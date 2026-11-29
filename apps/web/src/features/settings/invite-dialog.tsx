@@ -171,7 +171,7 @@ export function InviteDialog({
                 multiple
                 autoFocus
                 autoComplete="off"
-                placeholder={emails.length === 0 ? "sam@northwind.example, dana@northwind.example" : undefined}
+                placeholder={emails.length === 0 ? "sam@acme.example, dana@acme.example" : undefined}
                 value={typed}
                 aria-invalid={error ? true : undefined}
                 onChange={(event) => {

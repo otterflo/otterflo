@@ -27,7 +27,7 @@ describe("readable slugs", () => {
   // The same examples as the API's (apps/api/src/common/lib/__tests__/app-links.spec.ts).
   it("matches the API's examples", () => {
     expect(readableSlug("Launch plan")).toBe("launch-plan");
-    expect(readableSlug("Café Northwind!")).toBe("cafe-northwind");
+    expect(readableSlug("Café Acme!")).toBe("cafe-acme");
     expect(readableSlug("  Q4 — renewals  ")).toBe("q4-renewals");
     expect(readableSlug("Ünïcödé")).toBe("unicode");
     expect(readableSlug("東京")).toBe("");

@@ -468,7 +468,7 @@ function ConditionLine({
             onKeyDown={onKey}
             onBlur={commit}
             spellCheck={false}
-            placeholder={condition.values.length ? "" : domain ? "acme.example" : spec.values === "people" ? "riley@northwind.example" : spec.values === "channels" ? "#sales" : "pricing, quote"}
+            placeholder={condition.values.length ? "" : domain ? "acme.example" : spec.values === "people" ? "riley@acme.example" : spec.values === "channels" ? "#sales" : "pricing, quote"}
             className={cn("h-5 min-w-16 flex-1 bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground/70", domain && "font-mono")}
           />
         </div>

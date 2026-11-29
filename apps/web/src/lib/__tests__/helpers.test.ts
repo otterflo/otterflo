@@ -53,7 +53,7 @@ describe("authors", () => {
       "Claude Code for Alex",
     );
     expect(authorLabel({ name: "Alex Morgan", agent: null })).toBe("Alex Morgan");
-    expect(authorLabel({ name: "Sam Brooks" })).toBe("Sam Brooks");
+    expect(authorLabel({ name: "Sam Taylor" })).toBe("Sam Taylor");
     expect(firstName("  Robin  Stone ")).toBe("Robin");
   });
 });

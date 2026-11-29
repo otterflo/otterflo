@@ -481,7 +481,7 @@ mod tests {
             "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-secret", "baseUrl": null },
             "mcp": { "url": "http://api:4302/mcp", "token": "ofr_secret", "expiresAt": "2026-11-22T00:00:00Z" },
             "rules": { "shell": "ask", "*": "ask" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
-            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage:4303",
             "fastModel": { "provider": "anthropic", "id": "claude-haiku-5-5" }, "approvalTimeoutSeconds": 300,
         });
@@ -506,7 +506,7 @@ mod tests {
             "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
             "budget": { "maxCostCents": 500, "maxMinutes": 30 },
             "spend": { "borrow": true, "sliceCents": 100 },
-            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
         });
         let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
         assert_eq!(
@@ -531,7 +531,7 @@ mod tests {
                        "prices": [{ "model": "claude-sonnet-5-5", "input": 2, "output": 10, "cachedInput": 0.1 }] },
             "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
             "budget": { "maxCostCents": 500, "maxMinutes": 30 },
-            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
         });
         let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
         assert!(context.model.is_cloud());

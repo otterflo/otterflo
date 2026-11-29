@@ -20,7 +20,7 @@ async fn internal_workspaces_and_roots() {
         .internal(
             Method::POST,
             "/internal/v1/workspaces",
-            json!({ "workspaceId": ws, "name": "Northwind" }),
+            json!({ "workspaceId": ws, "name": "Acme" }),
         )
         .await;
     assert_eq!(again.status, StatusCode::OK);

@@ -151,7 +151,7 @@ describe('FakeMailClient.run: reads', () => {
   });
 
   it('imap.message cuts long bodies', async () => {
-    const sent = data<SentMail>(await fake.run(login, 'imap.send', { to: ['riley@northwind.example'], subject: 'Long', text: 'word '.repeat(100) }));
+    const sent = data<SentMail>(await fake.run(login, 'imap.send', { to: ['riley@globex.example'], subject: 'Long', text: 'word '.repeat(100) }));
     const message = data<MessageDetail>(await fake.run(login, 'imap.message', { id: sent.sentId!, maxBodyChars: 100 }));
     expect(message.text).toHaveLength(100);
     expect(message.textTruncated).toBe(true);
@@ -159,7 +159,7 @@ describe('FakeMailClient.run: reads', () => {
 
   it('imap.thread, oldest first, across Inbox and Sent', async () => {
     const thread = data<{ root: string; messages: MessageSummary[] }>(await fake.run(login, 'imap.thread', { id: INBOX(2) }));
-    expect(thread.root).toBe('<pricing-1@northwind.example>');
+    expect(thread.root).toBe('<pricing-1@globex.example>');
     expect(thread.messages.map((m) => m.id)).toEqual([INBOX(1), 'Sent/1700000002/1', INBOX(2)]);
     const alone = data<{ messages: MessageSummary[] }>(await fake.run(login, 'imap.thread', { id: INBOX(3) }));
     expect(alone.messages.map((m) => m.id)).toEqual([INBOX(3)]);
@@ -176,7 +176,7 @@ describe('FakeMailClient.run: reads', () => {
 
 describe('FakeMailClient.run: writes', () => {
   it('imap.create_draft', async () => {
-    const draft = data<{ id: string; folder: string }>(await fake.run(login, 'imap.create_draft', { to: ['riley@northwind.example'], subject: 'Pricing', text: 'Draft' }));
+    const draft = data<{ id: string; folder: string }>(await fake.run(login, 'imap.create_draft', { to: ['riley@globex.example'], subject: 'Pricing', text: 'Draft' }));
     expect(draft).toMatchObject({ id: 'Drafts/1700000003/1', folder: 'Drafts' });
     const read = data<MessageDetail>(await fake.run(login, 'imap.message', { id: draft.id }));
     expect(read).toMatchObject({ draft: true, seen: true, subject: 'Pricing' });
@@ -185,20 +185,20 @@ describe('FakeMailClient.run: writes', () => {
 
   it('imap.send records the email and files it in Sent', async () => {
     const result = await fake.run(login, 'imap.send', {
-      to: ['riley@northwind.example'],
+      to: ['riley@globex.example'],
       cc: ['sam@acme.example'],
       subject: 'Pricing for the team plan',
       text: 'Here it is.',
       attachments: [{ filename: 'pricing.txt', mimeType: 'text/plain', contentBase64: Buffer.from('$20').toString('base64') }],
     });
     const sent = data<SentMail>(result);
-    expect(sent).toMatchObject({ sent: true, accepted: ['riley@northwind.example', 'sam@acme.example'], rejected: [], filed: true, sentId: 'Sent/1700000002/2' });
+    expect(sent).toMatchObject({ sent: true, accepted: ['riley@globex.example', 'sam@acme.example'], rejected: [], filed: true, sentId: 'Sent/1700000002/2' });
     expect(sent.messageId).toMatch(/^<[0-9a-f-]+@acme\.example>$/);
     expect(fake.sent).toEqual([
       {
         sku: 'imap.send',
         from: 'sales@acme.example',
-        to: ['riley@northwind.example'],
+        to: ['riley@globex.example'],
         cc: ['sam@acme.example'],
         bcc: [],
         subject: 'Pricing for the team plan',
@@ -214,24 +214,24 @@ describe('FakeMailClient.run: writes', () => {
   });
 
   it('imap.send without a Sent copy, and with refused recipients', async () => {
-    const quiet = data<SentMail>(await fake.run(login, 'imap.send', { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hi', saveToSent: false }));
+    const quiet = data<SentMail>(await fake.run(login, 'imap.send', { to: ['riley@globex.example'], subject: 'Hi', text: 'Hi', saveToSent: false }));
     expect(quiet).toMatchObject({ filed: false, sentId: null });
-    const partly = data<SentMail>(await fake.run(login, 'imap.send', { to: ['riley@northwind.example', 'nobody@acme.invalid'], subject: 'Hi', text: 'Hi' }));
-    expect(partly).toMatchObject({ accepted: ['riley@northwind.example'], rejected: ['nobody@acme.invalid'] });
+    const partly = data<SentMail>(await fake.run(login, 'imap.send', { to: ['riley@globex.example', 'nobody@acme.invalid'], subject: 'Hi', text: 'Hi' }));
+    expect(partly).toMatchObject({ accepted: ['riley@globex.example'], rejected: ['nobody@acme.invalid'] });
     await expect(fake.run(login, 'imap.send', { to: ['nobody@acme.invalid'], subject: 'Hi', text: 'Hi' })).resolves.toMatchObject({ found: false, reason: 'recipients_rejected' });
     expect(fake.sent).toHaveLength(2);
   });
 
   it('imap.reply threads the reply and marks the original answered', async () => {
     const result = await fake.run(login, 'imap.reply', { id: INBOX(2), text: 'Monday works.' });
-    expect(data<SentMail>(result).accepted).toEqual(['riley@northwind.example']);
+    expect(data<SentMail>(result).accepted).toEqual(['riley@globex.example']);
     expect(fake.sent[0]).toMatchObject({
       sku: 'imap.reply',
-      to: ['riley@northwind.example'],
+      to: ['riley@globex.example'],
       cc: [],
       subject: 'Re: Pricing for the team plan',
-      inReplyTo: '<pricing-3@northwind.example>',
-      references: ['<pricing-1@northwind.example>', '<pricing-2@acme.example>', '<pricing-3@northwind.example>'],
+      inReplyTo: '<pricing-3@globex.example>',
+      references: ['<pricing-1@globex.example>', '<pricing-2@acme.example>', '<pricing-3@globex.example>'],
     });
     expect(data<MessageDetail>(await fake.run(login, 'imap.message', { id: INBOX(2) })).answered).toBe(true);
     await expect(fake.run(login, 'imap.reply', { id: INBOX(99), text: 'Hi' })).resolves.toMatchObject({ found: false, reason: 'not_found' });
@@ -239,7 +239,7 @@ describe('FakeMailClient.run: writes', () => {
 
   it('imap.reply to a message this mailbox sent goes to its recipients', async () => {
     await fake.run(login, 'imap.reply', { id: 'Sent/1700000002/1', text: 'One more thing.', replyAll: true, cc: ['sam@acme.example'] });
-    expect(fake.sent[0]).toMatchObject({ to: ['riley@northwind.example'], cc: ['sam@acme.example'], subject: 'Re: Pricing for the team plan' });
+    expect(fake.sent[0]).toMatchObject({ to: ['riley@globex.example'], cc: ['sam@acme.example'], subject: 'Re: Pricing for the team plan' });
   });
 
   it('imap.forward keeps the attachments unless told not to', async () => {
@@ -281,14 +281,14 @@ describe('FakeMailClient.run: errors', () => {
   });
 
   it('refuses to send without SMTP', async () => {
-    const error = await thrown(fake.run({ ...login, smtp: undefined }, 'imap.send', { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hi' }));
+    const error = await thrown(fake.run({ ...login, smtp: undefined }, 'imap.send', { to: ['riley@globex.example'], subject: 'Hi', text: 'Hi' }));
     expect(error).toMatchObject({ code: 'bad_input', message: "sales@acme.example has no outgoing (SMTP) server, so it can't send email." });
   });
 
   it('says a refused password needs a new one', async () => {
     expect(await thrown(fake.run({ ...login, password: 'wrong' }, 'imap.folders', {}))).toMatchObject({ code: 'auth_failed', message: 'Wrong password for sales@acme.example.' });
     expect(await thrown(fake.run({ ...login, password: 'imap-disabled' }, 'imap.folders', {}))).toMatchObject({ code: 'auth_failed' });
-    const smtp = await thrown(fake.run({ ...login, smtp: { ...login.smtp!, password: 'wrong-smtp' } }, 'imap.send', { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hi' }));
+    const smtp = await thrown(fake.run({ ...login, smtp: { ...login.smtp!, password: 'wrong-smtp' } }, 'imap.send', { to: ['riley@globex.example'], subject: 'Hi', text: 'Hi' }));
     expect(smtp).toMatchObject({ code: 'auth_failed', message: 'Wrong password for sales@acme.example on smtp.acme.example.' });
     expect(fake.sent).toEqual([]);
   });

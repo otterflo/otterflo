@@ -86,7 +86,7 @@ describe('what agent runs may do, and who answers their approvals (e2e)', () => 
   beforeAll(async () => {
     t = await startTestApp();
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = await withKey(owner);
     const member = await t.signUp('Casey Carter');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, member.userId]);

@@ -139,7 +139,7 @@ describe('ImapMailClient before connecting', () => {
 
   it('checks the input first', async () => {
     await expect(client.run(login, 'imap.search', { limit: 0 })).rejects.toMatchObject({ code: 'bad_input' });
-    await expect(client.run({ ...login, smtp: undefined }, 'imap.send', { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hi' })).rejects.toMatchObject({
+    await expect(client.run({ ...login, smtp: undefined }, 'imap.send', { to: ['riley@globex.example'], subject: 'Hi', text: 'Hi' })).rejects.toMatchObject({
       code: 'bad_input',
       message: "sales@acme.example has no outgoing (SMTP) server, so it can't send email.",
     });
@@ -149,14 +149,14 @@ describe('ImapMailClient before connecting', () => {
 describe('composeMessage', () => {
   it('sends without Bcc and files with it, under one Message-ID', async () => {
     const { wire, copy, messageId } = await composeMessage(login, {
-      to: ['riley@northwind.example'],
+      to: ['riley@globex.example'],
       cc: ['sam@acme.example'],
       bcc: ['dana@acme.example'],
       subject: 'Re: Pricing for the team plan',
       text: 'Monday works.',
       html: '<p>Monday works.</p>',
-      inReplyTo: '<pricing-3@northwind.example>',
-      references: ['<pricing-1@northwind.example>', '<pricing-3@northwind.example>'],
+      inReplyTo: '<pricing-3@globex.example>',
+      references: ['<pricing-1@globex.example>', '<pricing-3@globex.example>'],
       attachments: [{ filename: 'pricing.txt', contentType: 'text/plain', content: Buffer.from('$20 a person') }],
     });
     expect(messageId).toMatch(/^<[0-9a-f-]+@acme\.example>$/);
@@ -168,8 +168,8 @@ describe('composeMessage', () => {
     expect(parsed.messageId).toBe(messageId);
     expect(parsed.from?.value).toEqual([{ name: 'Acme Sales', address: 'sales@acme.example' }]);
     expect(parsed.subject).toBe('Re: Pricing for the team plan');
-    expect(parsed.inReplyTo).toBe('<pricing-3@northwind.example>');
-    expect(parsed.references).toEqual(['<pricing-1@northwind.example>', '<pricing-3@northwind.example>']);
+    expect(parsed.inReplyTo).toBe('<pricing-3@globex.example>');
+    expect(parsed.references).toEqual(['<pricing-1@globex.example>', '<pricing-3@globex.example>']);
     expect(parsed.text?.trim()).toBe('Monday works.');
     expect(parsed.attachments.map((a) => [a.filename, a.content.toString()])).toEqual([['pricing.txt', '$20 a person']]);
     expect((await simpleParser(copy)).messageId).toBe(messageId);

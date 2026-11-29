@@ -28,7 +28,7 @@ describe('settings screens (e2e)', () => {
   async function workspace(name: string) {
     const alex = await t.signUp('Alex Morgan');
     const jordan = await t.signUp('Jordan Bailey');
-    const sam = await t.signUp('Sam Carter');
+    const sam = await t.signUp('Sam Taylor');
     const drew = await t.signUp('Drew Foster');
     const { id } = await t.createWorkspace(alex.agent, name);
     for (const [person, role] of [[jordan, 'admin'], [sam, 'member'], [drew, 'member']] as const) {
@@ -86,7 +86,7 @@ describe('settings screens (e2e)', () => {
     const all = await keys(jordan, '?scope=all');
     expect(all.map((key) => [key.name, key.createdBy])).toEqual([
       ['Nightly', { userId: jordan.userId, name: 'Jordan Bailey' }],
-      ['Codex', { userId: sam.userId, name: 'Sam Carter' }],
+      ['Codex', { userId: sam.userId, name: 'Sam Taylor' }],
       ['Laptop', { userId: alex.userId, name: 'Alex Morgan' }],
     ]);
     expect((await keys(alex, '?scope=all')).map((key) => key.id)).toEqual([jordanKey.id, samKey.id, alexKey.id]);
@@ -164,15 +164,15 @@ describe('settings screens (e2e)', () => {
     expect(asOwner.personal.map((r: { tool: string }) => r.tool)).toEqual(['read_file']);
     expect(asOwner.overrides).toEqual([
       { tool: 'webfetch', rule: 'off', user: { userId: drew.userId, name: 'Drew Foster', image: null } },
-      { tool: 'shell', rule: 'ask', user: { userId: sam.userId, name: 'Sam Carter', image: null } },
-      { tool: 'write_file', rule: 'allowed', user: { userId: sam.userId, name: 'Sam Carter', image: null } },
+      { tool: 'shell', rule: 'ask', user: { userId: sam.userId, name: 'Sam Taylor', image: null } },
+      { tool: 'write_file', rule: 'allowed', user: { userId: sam.userId, name: 'Sam Taylor', image: null } },
     ]);
     const asAdmin = (await jordan.agent.get(path).expect(200)).body;
     expect(asAdmin.overrides.map((o: { tool: string; user: { name: string } }) => [o.user.name, o.tool])).toEqual([
       ['Alex Morgan', 'read_file'],
       ['Drew Foster', 'webfetch'],
-      ['Sam Carter', 'shell'],
-      ['Sam Carter', 'write_file'],
+      ['Sam Taylor', 'shell'],
+      ['Sam Taylor', 'write_file'],
     ]);
 
     const asMember = (await sam.agent.get(path).expect(200)).body;

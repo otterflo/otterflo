@@ -36,7 +36,7 @@ const SALES_ROOT = 'root-sales';
 const GENERAL_ROOT = 'root-general';
 const now = new Date('2026-11-28T09:00:00Z');
 
-const riley = { id: 'msg_1', from: 'Riley Hayes <riley@northwind.example>', to: ['sales@acme.example'], subject: 'Pricing for 40 seats', snippet: 'Hi, could you send pricing?' };
+const riley = { id: 'msg_1', from: 'Riley Hayes <riley@globex.example>', to: ['sales@acme.example'], subject: 'Pricing for 40 seats', snippet: 'Hi, could you send pricing?' };
 
 describe('plugin triggers: events and conditions', () => {
   it('offers each provider its events, and hears the connect service’s types', () => {
@@ -107,7 +107,7 @@ describe('plugin triggers: reading an item and checking it', () => {
 
   it('reads items in the shapes providers give', () => {
     expect(itemOf(riley)).toEqual({
-      from: 'Riley Hayes <riley@northwind.example>',
+      from: 'Riley Hayes <riley@globex.example>',
       to: ['sales@acme.example'],
       subject: 'Pricing for 40 seats',
       channel: null,
@@ -124,7 +124,7 @@ describe('plugin triggers: reading an item and checking it', () => {
     expect(itemOf({ user: { real_name: 'Dana Brooks' }, channel: { name: 'sales' }, text: 'Who has the Acme pricing?' })).toMatchObject({ from: 'Dana Brooks', channel: '#sales', text: 'Who has the Acme pricing?' });
     expect(itemOf(null)).toBeNull();
     expect(itemsOf({ messages: [riley, { id: 'msg_2', subject: 'Re: Launch' }] })).toHaveLength(2);
-    expect(addressOf('Riley Hayes <Riley@Northwind.example>')).toEqual({ email: 'riley@northwind.example', name: 'Riley Hayes' });
+    expect(addressOf('Riley Hayes <Riley@Globex.example>')).toEqual({ email: 'riley@globex.example', name: 'Riley Hayes' });
   });
 
   it('checks every condition and says why it matched', () => {
@@ -138,16 +138,16 @@ describe('plugin triggers: reading an item and checking it', () => {
         item,
       ),
     ).toEqual({ ok: true, matched: ['from outside acme.example', 'subject has “pricing”'] });
-    expect(checkItem(trigger([{ field: 'from', op: 'at', values: ['northwind.example'] }]), item)).toEqual({ ok: true, matched: ['from northwind.example'] });
-    expect(checkItem(trigger([{ field: 'from', op: 'at', values: ['wind.example'] }]), item).ok).toBe(false);
-    expect(checkItem(trigger([{ field: 'from', op: 'is', values: ['riley@northwind.example'] }]), item).ok).toBe(true);
+    expect(checkItem(trigger([{ field: 'from', op: 'at', values: ['globex.example'] }]), item)).toEqual({ ok: true, matched: ['from globex.example'] });
+    expect(checkItem(trigger([{ field: 'from', op: 'at', values: ['bex.example'] }]), item).ok).toBe(false);
+    expect(checkItem(trigger([{ field: 'from', op: 'is', values: ['riley@globex.example'] }]), item).ok).toBe(true);
     expect(checkItem(trigger([{ field: 'from', op: 'is', values: ['Riley Hayes'] }]), item).ok).toBe(true);
     expect(checkItem(trigger([{ field: 'subject', op: 'has_none', values: ['pricing'] }]), item).ok).toBe(false);
     expect(checkItem(trigger([{ field: 'has_file', op: 'no', values: [] }]), item)).toEqual({ ok: true, matched: ['no file'] });
     // A reply is told by reading it.
     expect(checkItem(trigger([], 'email.reply'), item).ok).toBe(false);
     expect(checkItem(trigger([], 'email.reply'), { ...item, isReply: true })).toEqual({ ok: true, matched: ['a reply'] });
-    const slack = itemOf({ user: 'Sam Taylor', channel: '#sales', text: 'Who has the latest Acme pricing for Northwind?' })!;
+    const slack = itemOf({ user: 'Sam Taylor', channel: '#sales', text: 'Who has the latest Acme pricing for Globex?' })!;
     expect(
       checkItem(
         trigger(
@@ -168,7 +168,7 @@ describe('plugin triggers: reading an item and checking it', () => {
     expect(keptItem({ from: null, to: [], subject: null, channel: null, text: null, url: 'javascript:alert(1)' }).url).toBeNull();
     expect(keptItem({ from: null, to: [], subject: null, channel: null, text: null, url: 'https://mail.example/m/1' }).url).toBe('https://mail.example/m/1');
     expect(sentByItself({ from: 'Sales <SALES@acme.example>' }, 'sales@acme.example')).toBe(true);
-    expect(sentByItself({ from: 'riley@northwind.example' }, 'sales@acme.example')).toBe(false);
+    expect(sentByItself({ from: 'riley@globex.example' }, 'sales@acme.example')).toBe(false);
     expect(madeIds({ ok: true, id: 'out_1', ts: 1732 })).toEqual(['out_1', '1732']);
     expect(madeIds(null)).toEqual([]);
   });

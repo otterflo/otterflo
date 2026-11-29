@@ -3,7 +3,7 @@ import { checkImage, checkName, checkUserFields, fitProfile, UserFieldError } fr
 
 describe('user fields people set themselves', () => {
   it('trims a name and takes 1 to 100 characters', () => {
-    expect(checkName('  Dana Ford  ')).toBe('Dana Ford');
+    expect(checkName('  Dana Brooks  ')).toBe('Dana Brooks');
     expect(checkName('é'.repeat(100))).toBe('é'.repeat(100));
     for (const bad of ['', '   ', 'x'.repeat(101), 42, null, ['Dana']]) expect(() => checkName(bad), String(bad)).toThrow(UserFieldError);
   });

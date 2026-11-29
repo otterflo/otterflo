@@ -142,13 +142,13 @@ describe('app accounts in shared chats (e2e)', () => {
     // A reply waits for Sam on a card that shows exactly what goes out; he says Not now.
     const held = client.callTool({
       name: 'run_plugin_api',
-      arguments: { api: 'gmail.send', plugin: 'sam.taylor@acme.example', input: { to: ['riley@northwind.example'], subject: 'Thursday', text: 'See you at 10.' } },
+      arguments: { api: 'gmail.send', plugin: 'sam.taylor@acme.example', input: { to: ['riley@globex.example'], subject: 'Thursday', text: 'See you at 10.' } },
     });
     const card = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === mailRun));
-    expect(card.plugin.preview).toMatchObject({ kind: 'email', to: ['riley@northwind.example'], body: 'See you at 10.' });
+    expect(card.plugin.preview).toMatchObject({ kind: 'email', to: ['riley@globex.example'], body: 'See you at 10.' });
     await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     await held;
-    await finish(mailRun, 'Riley at Northwind replied: they want a call on Thursday.', 'Found 1 reply.');
+    await finish(mailRun, 'Riley at Globex replied: they want a call on Thursday.', 'Found 1 reply.');
 
     for (const reader of [riley, dana]) {
       expect(await step(reader, mailRun, 'step.started', 'g1')).toEqual({ stepId: 'g1', hidden: true, plugin: 'sam.taylor@acme.example', seq: expect.any(Number) });
@@ -157,7 +157,7 @@ describe('app accounts in shared chats (e2e)', () => {
       // The API's own record never reaches a client, nor the step's.
       expect(stream.map((e) => e.event)).not.toContain('plugin.used');
       expect(JSON.stringify(stream)).not.toContain('pluginUses');
-      expect(JSON.stringify(stream)).not.toContain('Northwind');
+      expect(JSON.stringify(stream)).not.toContain('Globex');
       expect(JSON.stringify(stream)).not.toContain('See you at 10');
       // The card shows whom it waited for and how it ended, never what would have gone out.
       const asked = stream.find((e) => e.event === 'approval.requested')!.data.approval;
@@ -171,7 +171,7 @@ describe('app accounts in shared chats (e2e)', () => {
 
     // Sam, whose mailbox it is, sees it all.
     expect(await step(sam, mailRun, 'step.started', 'g1')).toMatchObject({ title: 'Run gmail.search', tool: RUN_TOOL });
-    expect((await messagesOf(sam, mailRun))[0]!.content).toBe('Riley at Northwind replied: they want a call on Thursday.');
+    expect((await messagesOf(sam, mailRun))[0]!.content).toBe('Riley at Globex replied: they want a call on Thursday.');
     expect((await run(mailRun)).summary).toBe('Found 1 reply.');
 
     const check = (await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body as Json;
@@ -180,7 +180,7 @@ describe('app accounts in shared chats (e2e)', () => {
 
     // Search finds the message for Sam only.
     const found = async (person: Person) =>
-      ((await person.agent.get(`/v1/workspaces/${ws}/search`).query({ q: 'Northwind', kind: 'chat' }).expect(200)).body.results as Json[]).length;
+      ((await person.agent.get(`/v1/workspaces/${ws}/search`).query({ q: 'Globex', kind: 'chat' }).expect(200)).body.results as Json[]).length;
     await eventually(async () => ((await found(sam)) > 0 ? true : undefined));
     expect(await found(riley)).toBe(0);
   });
@@ -211,7 +211,7 @@ describe('app accounts in shared chats (e2e)', () => {
   it("leaves what Riley can't see out of the history of Riley's own run, and keeps what Riley can", async () => {
     const runId = await ask(riley, 'Summarize this chat for me.');
     const history = ((await contextOf(runId)).history as Json[]).map((message) => message.content as string);
-    expect(history.some((content) => content.includes('Northwind'))).toBe(false);
+    expect(history.some((content) => content.includes('Globex'))).toBe(false);
     expect(history).toContain('Acme posted twice: the November release and a hiring note.');
     await emit(runId, 'run.started', {});
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Summarized.', usage: ZERO, changedFiles: [] });

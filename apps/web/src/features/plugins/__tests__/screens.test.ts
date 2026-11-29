@@ -119,7 +119,7 @@ describe("An account (W122)", () => {
     expect(html).toContain("Only the Leads folder");
     expect(html).toContain("Add a team or folder");
     expect(html).toContain("Marketing and Development can’t see it.");
-    expect(html).toContain("Sent a reply to riley@northwind.example");
+    expect(html).toContain("Sent a reply to riley@globex.example");
     expect(html).toContain("Claude Code for Sam · task SUP-41");
     expect(html).toContain("Sam Taylor said yes");
     expect(html).toContain("Routine · Sort the support inbox");
@@ -154,7 +154,7 @@ describe("Write cards (W125)", () => {
     const html = card();
     expect(html).toContain("Send this email to 3 people?");
     expect(html).toContain("Gmail · hello@acme.example");
-    for (const address of ["riley@northwind.example", "jamie@brightside.example", "morgan@harbor.example"]) expect(html).toContain(address);
+    for (const address of ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"]) expect(html).toContain(address);
     expect(html).toContain("Your Acme trial: a quick setup call?");
     expect(html).toContain("Hi Riley, thanks for trying Acme this week.");
     expect(html).toContain("Rule: sending email asks a person");
@@ -229,7 +229,7 @@ describe("Write cards in a chat and in the Inbox", () => {
     const html = renderToStaticMarkup(
       createElement(ApprovalInput, { approval: { tool: "otterflo:run_plugin_api", input: EMAIL_INPUT, details: "", plugin: EMAIL_CARD }, agentName: "Claude Code", mine: true }),
     );
-    expect(html).toContain("riley@northwind.example");
+    expect(html).toContain("riley@globex.example");
     expect(html).toContain("Rule: sending email asks a person");
     expect(html).not.toContain("&quot;inputs&quot;");
   });

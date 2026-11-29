@@ -848,7 +848,7 @@ function FiringMark({ firing }: { firing: Firing }) {
   return <HugeiconsIcon icon={TRIGGER_ICONS[firing.trigger.kind]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
 }
 
-/** W154's line for a plugin event: "Email from riley@northwind.example · “Pricing for 40 seats”", or which account for those who don't see more. */
+/** W154's line for a plugin event: "Email from riley@globex.example · “Pricing for 40 seats”", or which account for those who don't see more. */
 function PluginEventText({ event, more }: { event: FiringPluginEvent; more: number }) {
   const line = eventLine(event);
   return (

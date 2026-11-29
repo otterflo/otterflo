@@ -55,7 +55,7 @@ describe('what a budget has left', () => {
 describe('slices', () => {
   it('grants the most that fits in every budget and in the run, in whole cents', () => {
     const team = budget({ spentCents: 9_950.5 });
-    const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Northwind', limitCents: 1_000_000 });
+    const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Acme', limitCents: 1_000_000 });
     expect(planGrant({ budgets: [team, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100 })).toEqual({ grantedCents: 49 });
     // No budget: only the run's own limit.
     expect(planGrant({ budgets: [], runRemainingCents: 500, minCents: 30, wantCents: 100 })).toEqual({ grantedCents: 100 });
@@ -67,7 +67,7 @@ describe('slices', () => {
   it('refuses less than the call needs, naming the budget with the least left', () => {
     const team = budget({ spentCents: 9_990 });
     const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Alex Morgan', spentCents: 9_995 });
-    const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Northwind', limitCents: 1_000_000 });
+    const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Acme', limitCents: 1_000_000 });
     expect(planGrant({ budgets: [team, person, workspace], runRemainingCents: 500, minCents: 20, wantCents: 100 })).toEqual({ refused: person });
     expect(planGrant({ budgets: [workspace], runRemainingCents: 10, minCents: 20, wantCents: 100 })).toEqual({ refused: 'run' });
   });
@@ -75,7 +75,7 @@ describe('slices', () => {
   it('names the narrowest budget when several have as little left', () => {
     const team = budget({ spentCents: 10_000 });
     const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Alex Morgan', spentCents: 10_000 });
-    const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Northwind', spentCents: 10_000 });
+    const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Acme', spentCents: 10_000 });
     expect(bindingBudget([workspace, team, person])).toBe(person);
     expect(bindingBudget([workspace, team])).toBe(team);
     expect(bindingBudget([budget()])).toBeNull();
@@ -112,7 +112,7 @@ describe('messages', () => {
   it('names the budget and its month', () => {
     expect(budgetLabel(budget(), '2026-11-01')).toBe("Marketing's budget for November");
     expect(budgetLabel(budget({ name: 'Ops Ninjas' }), '2026-11-01')).toBe("Ops Ninjas' budget for November");
-    expect(budgetLabel(budget({ scope: 'workspace', name: 'Northwind' }), '2026-11-01')).toBe("The Northwind workspace's budget for November");
+    expect(budgetLabel(budget({ scope: 'workspace', name: 'Acme' }), '2026-11-01')).toBe("The Acme workspace's budget for November");
     expect(refusalSummary(budget({ spentCents: 10_000 }), '2026-11-01')).toBe("Marketing's budget for November is spent.");
     expect(refusalSummary(budget({ spentCents: 9_960 }), '2026-11-01')).toBe("Marketing's budget for November has $0.40 left, less than the next model call could cost.");
     expect(startRefusal(budget({ spentCents: 10_000 }), '2026-11-01')).toBe("Marketing's budget for November is spent: $100.00 of $100.00. An owner or admin can raise it.");

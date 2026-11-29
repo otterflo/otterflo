@@ -9,10 +9,10 @@ class InvitePreviewWorkspaceDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ example: 'Northwind' })
+  @ApiProperty({ example: 'Acme' })
   name: string;
 
-  @ApiProperty({ example: 'northwind' })
+  @ApiProperty({ example: 'acme' })
   slug: string;
 }
 
@@ -94,7 +94,7 @@ export class InvitationPreviewDto {
   @ApiProperty({ type: InvitePreviewPersonDto, description: 'Who sent it, whatever its status.' })
   invitedBy: InvitePreviewPersonDto;
 
-  @ApiProperty({ example: 's•••@northwind.example', description: 'The invited address, always masked.' })
+  @ApiProperty({ example: 's•••@acme.example', description: 'The invited address, always masked.' })
   emailHint: string;
 
   @ApiProperty({ description: 'The signed-in person is the one invited (by email). False when signed out.' })

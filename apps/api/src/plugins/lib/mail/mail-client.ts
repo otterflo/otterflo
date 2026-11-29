@@ -509,13 +509,13 @@ const ENTRIES: Record<MailSku, Pick<MailApi, 'title' | 'summary' | 'examples' | 
   'imap.create_draft': {
     title: 'Save an Email Draft (IMAP)',
     summary: 'Saves a draft (recipients, subject, text or HTML, attachments) in the Drafts folder of the mailbox.',
-    examples: [{ input: { to: ['riley@northwind.example'], subject: 'Pricing for the team plan', text: 'Hi Riley, here is our pricing.' } }],
+    examples: [{ input: { to: ['riley@globex.example'], subject: 'Pricing for the team plan', text: 'Hi Riley, here is our pricing.' } }],
     notes: `Saves a new draft in the mailbox. ${WRITE_NOTE} A mailbox without a Drafts folder is a miss with reason "folder_not_found".`,
   },
   'imap.send': {
     title: 'Send Email (IMAP and SMTP)',
     summary: 'Sends an email from the mailbox through its own outgoing server (SMTP), with attachments, and files a copy in Sent.',
-    examples: [{ input: { to: ['riley@northwind.example'], subject: 'Pricing for the team plan', text: 'Hi Riley, here is our pricing.' } }],
+    examples: [{ input: { to: ['riley@globex.example'], subject: 'Pricing for the team plan', text: 'Hi Riley, here is our pricing.' } }],
     notes: `Sends real email from this address. ${WRITE_NOTE} When the outgoing server refuses every recipient the answer is a miss with reason "recipients_rejected" (nothing was sent); a message over the server’s size limit is "too_large". The mailbox needs its outgoing (SMTP) server.`,
   },
   'imap.reply': {

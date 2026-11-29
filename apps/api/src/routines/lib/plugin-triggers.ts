@@ -232,7 +232,7 @@ export function itemsOf(data: unknown): Array<PluginItem & { hasFile: boolean; i
   });
 }
 
-/** An address's parts: `Riley Hayes <riley@northwind.example>` → riley@northwind.example, Riley Hayes. */
+/** An address's parts: `Riley Hayes <riley@globex.example>` → riley@globex.example, Riley Hayes. */
 export function addressOf(text: string): { email: string | null; name: string | null } {
   const angled = /^(.*?)<([^>]+)>\s*$/.exec(text);
   if (angled) return { email: angled[2]!.trim().toLowerCase(), name: str(angled[1]!.replace(/^"|"$/g, '')) };

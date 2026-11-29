@@ -9,7 +9,7 @@ import { versionsQuery } from "../../content";
 import { HistoryDrawer } from "../history-drawer";
 
 const alex = { userId: "u_alex", name: "Alex Morgan", agent: null };
-const sam = { userId: "u_sam", name: "Sam Carter", agent: null };
+const sam = { userId: "u_sam", name: "Sam Taylor", agent: null };
 const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
 const version = (n: number, by: Version["createdBy"], minutesAgo: number): Version => ({
   nodeId: "f1",

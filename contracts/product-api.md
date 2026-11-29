@@ -96,7 +96,7 @@ Better Auth's `GET /api/auth/list-sessions` is closed to browsers (`404`): it re
 ```json
 {
   "user": { "id": "u_…", "name": "Alex Morgan", "email": "alex@example.com", "image": null },
-  "workspaces": [{ "id": "0b9c…", "name": "Northwind", "slug": "northwind", "role": "owner", "plan": null, "logo": "http://api.otterflo.localhost:4300/v1/workspaces/0b9c…/avatar?v=1795500000000", "color": "#1F7A4D", "lastActiveAt": "2026-11-24T09:12:00.000Z" }],
+  "workspaces": [{ "id": "0b9c…", "name": "Acme", "slug": "acme", "role": "owner", "plan": null, "logo": "http://api.otterflo.localhost:4300/v1/workspaces/0b9c…/avatar?v=1795500000000", "color": "#1F7A4D", "lastActiveAt": "2026-11-24T09:12:00.000Z" }],
   "activeWorkspaceId": "0b9c…"
 }
 ```
@@ -138,7 +138,7 @@ A workspace is a Better Auth organization. Creating one through this endpoint al
 
 | Method and path | Body | Returns |
 |---|---|---|
-| `POST /v1/workspaces` | `{ "name": "Northwind", "slug"?: "northwind" }` | `201` Workspace |
+| `POST /v1/workspaces` | `{ "name": "Acme", "slug"?: "acme" }` | `201` Workspace |
 | `GET /v1/workspaces/:id` | | Workspace |
 | `PATCH /v1/workspaces/:id` | `{ "name"?, "slug"? }` (owner, admin) | Workspace. A new `slug` follows "Workspace addresses" (below) |
 | `GET /v1/workspace-addresses/check?slug=&workspaceId=` | | `{ slug, available, reason }` ("Workspace addresses") |
@@ -161,7 +161,7 @@ A workspace's `slug` is its address in the web app, `WEB_URL/w/{slug}`; every wo
 - **The rules** (`400` `invalid`, with a message that says which): 1 to 48 lowercase letters, digits and dashes, starting and ending with a letter or digit. Some are reserved, for the app's own names and the public pages' domains to come: `admin`, `api`, `app`, `apps`, `assets`, `auth`, `billing`, `blog`, `docs`, `help`, `invite`, `login`, `mail`, `new`, `otterflo`, `settings`, `signin`, `signup`, `static`, `status`, `support`, `w`, `www`, `workspaces`, and `check` (the address check's own path, below). Workspaces that had one before keep it; nobody can take one now.
 - **Taken** (`409` `conflict`): another workspace's slug, now or before.
 - **Old slugs are kept forever** (`workspace_slugs`: every slug each workspace has had, its current one included; migration `1795390000100`). A changed slug's old one keeps opening the workspace (`/w/old` redirects to `/w/new`), and no other workspace can ever take it, by any path (the database refuses it). The workspace itself can take an old slug of its own back.
-- A slug made from a name (`POST /v1/workspaces` without one, onboarding) skips taken and reserved slugs, adding a suffix (`northwind-k3x9`).
+- A slug made from a name (`POST /v1/workspaces` without one, onboarding) skips taken and reserved slugs, adding a suffix (`acme-k3x9`).
 
 `GET /v1/workspace-addresses/check?slug=&workspaceId=` checks a slug as someone types it (W88c, W91c). Signed-in people (`403` for an API key).
 
@@ -258,9 +258,9 @@ Invitation: `{ id, email, role, teamIds, status, expiresAt, createdAt, invitedBy
   "status": "pending",
   "expiresAt": "2026-11-30T09:00:00.000Z",
   "role": "member",
-  "workspace": { "id": "0b9c…", "name": "Northwind", "slug": "northwind" },
+  "workspace": { "id": "0b9c…", "name": "Acme", "slug": "acme" },
   "invitedBy": { "name": "Alex Morgan", "image": null },
-  "emailHint": "s•••@northwind.example",
+  "emailHint": "s•••@acme.example",
   "forYou": true,
   "alreadyMember": false,
   "teams": [

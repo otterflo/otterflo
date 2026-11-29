@@ -436,7 +436,7 @@ The Approval gains `plugin` (null on other cards):
 | `editable` | The person may change it before it goes ("Edit the draft", "Edit the post") |
 | `waitsUntil` | When the card expires if nobody answers: 24 hours after it was made ("Waiting actions") |
 
-`title`: "Send this email to 3 people?", "Send this email to riley@northwind.example?", "Post to LinkedIn as Acme?", "Send a message in #support?", "Save 3 drafts in Gmail?", "Refund $40.00 to Riley Hayes?", otherwise "<API title> as <account>?". `details`: "<agent> would <do it> through <provider> · <account>." `input` is the call's input (or the batch's), as on other cards: at most 64 KiB, with `inputTruncated` when cut, and then no Allow.
+`title`: "Send this email to 3 people?", "Send this email to riley@globex.example?", "Post to LinkedIn as Acme?", "Send a message in #support?", "Save 3 drafts in Gmail?", "Refund $40.00 to Riley Hayes?", otherwise "<API title> as <account>?". `details`: "<agent> would <do it> through <provider> · <account>." `input` is the call's input (or the batch's), as on other cards: at most 64 KiB, with `inputTruncated` when cut, and then no Allow.
 
 **Previews** (`preview.kind`):
 
@@ -509,7 +509,7 @@ Each plugin call is kept as an **action**, for W122's Recent agent actions and a
 
 PluginAction: `{ id, summary, api, ability, writes, agent: { id, name }, person: { userId, name }, where, outcome, reason, decidedBy, waitingFor, approvalId, runId, items, at }`. `items` is how many calls the action made (a batch's size).
 
-- `summary`: one line in plain words, past tense when it ran: "Sent a reply to riley@northwind.example", "Read 14 new emails", "Drafted 3 follow-ups"; the plain verb otherwise: "Archive 40 old threads".
+- `summary`: one line in plain words, past tense when it ran: "Sent a reply to riley@globex.example", "Read 14 new emails", "Drafted 3 follow-ups"; the plain verb otherwise: "Archive 40 old threads".
 - `where`: what the run worked on: `{ kind: "task", taskId, title }`, `{ kind: "chat", chatId }`, `{ kind: "routine", routineId, name }` or `{ kind: "folder", path }` ("Claude Code for Sam · task SUP-41", "Routine · Sort the support inbox", "Sales › Leads").
 - `outcome`: `ran`, `allowed` (with `decidedBy`: "Sam Taylor said yes"), `waiting` (with `waitingFor`: "Waiting for you"), `denied` (with `decidedBy`: "Dana Brooks said no"), `expired`, `failed` or `canceled`.
 - `reason`: why an approved call was `canceled` without running, one plain sentence, or null: "It didn't run: by the time it was approved, not everyone on its task's team could use alex@acme.example." (`task_team`, "Task runs"), or "It didn't run: by the time it was approved, the account or its rule no longer let it." (`no_longer_allowed`). Null for every other outcome, and for calls canceled because their account was disconnected.

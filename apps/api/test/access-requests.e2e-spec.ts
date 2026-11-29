@@ -58,11 +58,11 @@ describe('requesting access to a chat (e2e)', () => {
     t = await startTestApp();
     storageUrl = process.env.STORAGE_INTERNAL_URL!;
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     sam = await join(await t.signUp('Sam Taylor'), 'member');
     reese = await join(await t.signUp('Reese Lane'), 'member');
-    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
     logan = await join(await t.signUp('Logan Ward'), 'member');
     const outsider = await t.signUp('Peyton Mills');
     await t.createWorkspace(outsider.agent, 'Elsewhere');

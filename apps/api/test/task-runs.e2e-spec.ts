@@ -99,12 +99,12 @@ describe('agents working on tasks (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     const ownerKey = (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string;
     alex = { ...owner, key: ownerKey };
     casey = await join(await t.signUp('Casey Carter'), 'member');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
 
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     general = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body[0];
@@ -374,7 +374,7 @@ describe('agents working on tasks (e2e)', () => {
     await dana.agent.post(`/v1/runs/${watched.id}/stop`).expect(202);
     await waitForRun(watched.id, 'stopped');
     const events = await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'run.stopped'`, [watched.id]);
-    expect(events.rows[0].data).toEqual({ by: { userId: dana.userId, name: 'Dana Hunt' } });
+    expect(events.rows[0].data).toEqual({ by: { userId: dana.userId, name: 'Dana Brooks' } });
     expect(await task('MKT-3')).toMatchObject({ status: 'in_progress', running: null });
 
     // Chat runs stay with their person, as chats do. Admins see that one exists (agent, status,

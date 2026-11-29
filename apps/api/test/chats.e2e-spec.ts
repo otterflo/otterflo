@@ -84,7 +84,7 @@ describe('chats and messages (e2e)', () => {
 
     // Other people in the workspace don't see the chat until it is shared with them: 403, naming
     // whom to ask (contracts/chat-sharing.md). People outside the workspace get 404.
-    const member = await t.signUp('Sam Carter');
+    const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     expect((await member.agent.get(`/v1/chats/${untitled.body.id}`).expect(403)).body.error.details).toEqual({
       creator: { userId: owner.userId, name: 'Alex Morgan' },

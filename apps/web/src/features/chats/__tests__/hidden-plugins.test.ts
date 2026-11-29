@@ -59,10 +59,10 @@ describe("parts hidden by an app account", () => {
 });
 
 describe("a write card that waits past its call's hold", () => {
-  const plugin = { account: { id: "acc-1", provider: "gmail", providerName: "Gmail", name: "sam@acme.example" }, preview: { kind: "email", to: ["riley@northwind.example"] }, items: 1 };
+  const plugin = { account: { id: "acc-1", provider: "gmail", providerName: "Gmail", name: "sam@acme.example" }, preview: { kind: "email", to: ["riley@globex.example"] }, items: 1 };
   const waiting = parse([
     ["run.started", { run: null }],
-    ["approval.requested", { approval: { id: "a1", runId: "run-1", tool: "run_plugin_api", title: "Send this email to riley@northwind.example?", requestedFor: sam, status: "pending", plugin } }],
+    ["approval.requested", { approval: { id: "a1", runId: "run-1", tool: "run_plugin_api", title: "Send this email to riley@globex.example?", requestedFor: sam, status: "pending", plugin } }],
     ["approval.resolved", { approvalId: "a1", status: "waiting", decision: null, by: null }],
   ]);
 

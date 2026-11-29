@@ -67,9 +67,9 @@ describe('spend controls (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
     casey = await join(await t.signUp('Casey Carter'), 'member');
-    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     general = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body[0];
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: casey.userId }).expect(204);
@@ -280,7 +280,7 @@ describe('spend controls (e2e)', () => {
         .send({ provider: 'openai-compatible', model: 'llama3.3:70b', inputUsdPerMTok: 0.6, outputUsdPerMTok: 2.4 })
         .expect(200)
     ).body;
-    expect(price).toMatchObject({ model: 'llama3.3:70b', inputUsdPerMTok: 0.6, outputUsdPerMTok: 2.4, cachedInputUsdPerMTok: null, updatedBy: { name: 'Dana Hunt' } });
+    expect(price).toMatchObject({ model: 'llama3.3:70b', inputUsdPerMTok: 0.6, outputUsdPerMTok: 2.4, cachedInputUsdPerMTok: null, updatedBy: { name: 'Dana Brooks' } });
     const run = (await start(dana, taskId, { model }).expect(201)).body;
     expect((await contextOf(run.id)).model.prices).toEqual([{ model: 'llama3.3:70b', input: 0.6, output: 2.4, cachedInput: null }]);
     await finish(run.id, 0);

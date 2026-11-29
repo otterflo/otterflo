@@ -1770,7 +1770,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "rules": { "write_file": "allowed", "restore_version": "off", "shell": "ask", "*": "ask" },
             "budget": { "maxCostCents": budget.0, "maxMinutes": budget.1 },
             "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
-            "workspace": { "id": "w", "name": "Northwind" },
+            "workspace": { "id": "w", "name": "Acme" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "fastModel": { "provider": "openai", "id": "gpt-6-luna" }, "approvalTimeoutSeconds": timeout,
             "workspaceMap": "# Workspace map\n",
@@ -2001,7 +2001,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "rules": { "*": "ask" },
             "budget": { "maxCostCents": 500, "maxMinutes": 30 },
             "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
-            "workspace": { "id": "w", "name": "Northwind" },
+            "workspace": { "id": "w", "name": "Acme" },
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "approvalTimeoutSeconds": 300,
             "workspaceMap": "# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n",
@@ -2028,7 +2028,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 file["person"]["name"].as_str(),
                 file["workspace"]["name"].as_str()
             ),
-            (Some("Alex Morgan"), Some("Northwind"))
+            (Some("Alex Morgan"), Some("Acme"))
         );
         assert_eq!(
             (

@@ -200,7 +200,7 @@ enum DevHost {
             "Marketing/spring-campaign.design/manifest.json": "{ \"artboards\": [\"hero\"] }\n",
             "Marketing/spring-campaign.design/artboards/hero.html": "<section>Spring campaign</section>\n",
             "Sales/pricing-faq.md": "# Pricing FAQ\n",
-            "Sales/leads.csv": "name,company\nJordan Vale,Northwind Lumber\n",
+            "Sales/leads.csv": "name,company\nJordan Vale,Globex\n",
             "Development/Tasks/DEV-212 Fix export timeout.md": "---\nid: DEV-212\n---\n# Fix export timeout\n",
         ]
         for (path, text) in samples {

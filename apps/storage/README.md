@@ -88,7 +88,7 @@ prints a `DEV_SIGNING_KEY` and the matching `DEV_JWKS_JSON`. Add both lines to `
 
 ```sh
 curl -X POST localhost:4303/internal/v1/workspaces -H 'authorization: Bearer local-only-service-token' \
-  -H 'content-type: application/json' -d '{"workspaceId":"0b9c6c1e-0000-4000-8000-000000000001","name":"Northwind"}'
+  -H 'content-type: application/json' -d '{"workspaceId":"0b9c6c1e-0000-4000-8000-000000000001","name":"Acme"}'
 cargo run -p otterflo-storage -- dev-token --ws 0b9c6c1e-0000-4000-8000-000000000001
 ```
 

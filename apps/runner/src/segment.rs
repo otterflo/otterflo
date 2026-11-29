@@ -662,7 +662,7 @@ pub(crate) mod tests {
             "model": { "provider": model.0, "id": model.1, "apiKey": "sk-test", "baseUrl": null },
             "mcp": { "url": "http://api:4302/mcp", "token": "ofr_test" },
             "rules": {}, "budget": { "maxCostCents": budget.0, "maxMinutes": budget.1 },
-            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
             "approvalTimeoutSeconds": timeout,
         });
         Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap())
@@ -1116,7 +1116,7 @@ pub(crate) mod tests {
                        "prices": [{ "model": "llama3.3:70b", "input": 1.0, "output": 2.0 }] },
             "mcp": { "url": "http://api:4302/mcp", "token": "ofr_test" },
             "budget": { "maxCostCents": 50, "maxMinutes": 30 },
-            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+            "person": { "userId": "u1", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
         });
         let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
         let (segment, _) = make(ctx, TestApprovals::never(0));

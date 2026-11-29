@@ -77,7 +77,7 @@ function FileTree() {
           development
         </TreeRow>
         <TreeRow depth={1} expanded={false} icon={<ToolTile tool="github" size={16} label="" />}>
-          northwind/web
+          acme/web
         </TreeRow>
         <TreeRow depth={0} expanded={false} strong icon={<TeamSquare color="orange" icon={CustomerService01Icon} />}>
           customer success

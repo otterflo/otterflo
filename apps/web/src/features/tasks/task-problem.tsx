@@ -50,7 +50,7 @@ function armUndoKey(undo: () => void): void {
   };
 }
 
-/** "Sam Carter edited the file 10 min ago · showing what Otterflo last read". */
+/** "Sam Taylor edited the file 10 min ago · showing what Otterflo last read". */
 export function problemNote(task: Pick<TaskSummary, "updatedAt" | "unreadFields" | "lastGoodVersion">, by: AuthorRef | null | undefined, now = new Date()): string {
   const who = by ? (by.agent ? `${by.agent.name} for ${firstName(by.name)}` : by.name) : null;
   const when = timeAgo(task.updatedAt, now);

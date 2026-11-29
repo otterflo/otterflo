@@ -52,7 +52,7 @@ describe('invite preview (e2e)', () => {
   }
 
   it('shows anyone with the link the workspace, the inviter, the role and a masked address, and nothing more', async () => {
-    const { alex, workspaceId, slug, email, invitation } = await invited('Northwind Preview', 'admin');
+    const { alex, workspaceId, slug, email, invitation } = await invited('Acme Preview', 'admin');
     await t.db.query(`UPDATE users SET image = 'https://example.com/alex.png' WHERE id = $1`, [alex.userId]);
 
     const res = await preview(invitation.id).expect(200);
@@ -62,7 +62,7 @@ describe('invite preview (e2e)', () => {
       status: 'pending',
       expiresAt: invitation.expiresAt,
       role: 'admin',
-      workspace: { id: workspaceId, name: 'Northwind Preview', slug },
+      workspace: { id: workspaceId, name: 'Acme Preview', slug },
       invitedBy: { name: 'Alex Morgan', image: 'https://example.com/alex.png' },
       emailHint: `s•••@example.com`,
       forYou: false,
@@ -86,15 +86,15 @@ describe('invite preview (e2e)', () => {
   });
 
   it('shows the invitee, signed in, the teams they join, the people and the agents', async () => {
-    const { alex, workspaceId, design, email, invitation } = await invited('Northwind Teams');
-    const others = await Promise.all(['Jordan Bailey', 'Drew Foster', 'Dana Ford', 'Jesse Marsh'].map((name) => t.signUp(name)));
+    const { alex, workspaceId, design, email, invitation } = await invited('Acme Teams');
+    const others = await Promise.all(['Jordan Bailey', 'Drew Foster', 'Dana Brooks', 'Jesse Marsh'].map((name) => t.signUp(name)));
     for (const person of others) await join(workspaceId, person);
     await t.db.query(`UPDATE users SET name = '' WHERE id = $1`, [others[0]!.userId]);
     // A runner can run OpenCode here; Claude Code is verified, but no runner has it.
     const until = String(Date.now() + 120_000);
     await t.redis.hset(AVAILABLE, `opencode|${WORKER}`, until, `sandbox:docker|${WORKER}`, until);
 
-    const sam = await invitee(email.toUpperCase(), 'Sam Carter');
+    const sam = await invitee(email.toUpperCase(), 'Sam Taylor');
     const body = (await preview(invitation.id, sam.agent).expect(200)).body as Json;
     expect(body).toMatchObject({ status: 'pending', forYou: true, alreadyMember: false });
     // General first, then the invitation's own teams: not the teams it doesn't add them to.
@@ -108,7 +108,7 @@ describe('invite preview (e2e)', () => {
       { name: 'Alex Morgan', image: null },
       { name: `${others[0]!.email[0]}•••@example.com`, image: null },
       { name: 'Drew Foster', image: null },
-      { name: 'Dana Ford', image: null },
+      { name: 'Dana Brooks', image: null },
     ]);
     expect(JSON.stringify(body.people)).not.toContain(others[0]!.email);
     expect(body.agents).toEqual({
@@ -155,7 +155,7 @@ describe('invite preview (e2e)', () => {
     expect(await statusOf(accepted.invitation.id, drew.agent)).not.toHaveProperty('teams');
 
     const declined = await invited('Declined');
-    const dana = await invitee(declined.email, 'Dana Ford');
+    const dana = await invitee(declined.email, 'Dana Brooks');
     await dana.agent.post('/api/auth/organization/reject-invitation').send({ invitationId: declined.invitation.id }).expect(200);
     expect(await statusOf(declined.invitation.id)).toMatchObject({ status: 'rejected', invitedBy: { name: 'Alex Morgan' } });
   });

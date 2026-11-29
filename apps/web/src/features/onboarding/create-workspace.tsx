@@ -147,7 +147,7 @@ export function CreateWorkspacePage() {
                   aria-labelledby="step-name"
                   autoFocus
                   autoComplete="organization"
-                  placeholder="Northwind"
+                  placeholder="Acme"
                   value={name}
                   aria-invalid={errors.name ? true : undefined}
                   onChange={(event) => {
@@ -251,7 +251,7 @@ export function CreateWorkspacePage() {
                   type="email"
                   multiple
                   autoComplete="off"
-                  placeholder={emails.length === 0 ? "sam@northwind.example, dana@northwind.example" : undefined}
+                  placeholder={emails.length === 0 ? "sam@acme.example, dana@acme.example" : undefined}
                   value={typed}
                   onChange={(event) => {
                     const value = event.target.value;

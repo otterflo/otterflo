@@ -43,7 +43,7 @@ function runFile(overrides: Record<string, unknown> = {}, modelOverrides: Record
     history: [
       { role: 'user', content: 'Can you look at the launch notes?', name: 'Alex Morgan' },
       { role: 'assistant', content: 'Sure.', name: 'Otterflo' },
-      { role: 'user', content: 'And keep them short.', name: 'Sam Carter' },
+      { role: 'user', content: 'And keep them short.', name: 'Sam Taylor' },
     ],
     person: { userId: 'u1', name: 'Alex Morgan' },
     workspace: { id: 'w1', name: 'Acme' },
@@ -106,7 +106,7 @@ describe('the built-in agent over ACP', () => {
       { role: 'user', content: 'Can you look at the launch notes?' },
       { role: 'assistant', content: 'Sure.' },
       // Another person's message carries their name.
-      { role: 'user', content: 'Sam Carter: And keep them short.' },
+      { role: 'user', content: 'Sam Taylor: And keep them short.' },
       { role: 'user', content: 'Tidy the launch notes.' },
     ]);
     // The workspace's tools, from the MCP server, with the run token.

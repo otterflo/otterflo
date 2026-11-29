@@ -54,7 +54,7 @@ describe('invitations (e2e)', () => {
 
     // The invitee signs up and accepts with the Better Auth client endpoint.
     const sam = t.browser();
-    await sam.post('/api/auth/sign-up/email').send({ name: 'Sam Carter', email, password: 'another-horse-battery' }).expect(200);
+    await sam.post('/api/auth/sign-up/email').send({ name: 'Sam Taylor', email, password: 'another-horse-battery' }).expect(200);
     await sam.post('/api/auth/organization/accept-invitation').send({ invitationId: invited.body.id }).expect(200);
 
     const me = await sam.get('/v1/me').expect(200);
@@ -79,7 +79,7 @@ describe('invitations (e2e)', () => {
     const invited = (await owner.agent.post(`/v1/workspaces/${workspaceId}/invitations`).send({ email: 'jordan@example.com', role: 'admin' }).expect(201)).body;
     expect(invited.teamIds).toEqual([]);
 
-    const member = await t.signUp('Sam Carter');
+    const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     await member.agent.get(`/v1/workspaces/${workspaceId}/invitations`).expect(403);
     await member.agent.post(`/v1/workspaces/${workspaceId}/invitations`).send({ email: 'x@example.com', role: 'member' }).expect(403);
@@ -100,7 +100,7 @@ describe('invitations (e2e)', () => {
   async function workspace(name: string) {
     const alex = await t.signUp('Alex Morgan');
     const jordan = await t.signUp('Jordan Bailey');
-    const sam = await t.signUp('Sam Carter');
+    const sam = await t.signUp('Sam Taylor');
     const { id } = await t.createWorkspace(alex.agent, name);
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin'), ($1, $3, 'member')`, [id, jordan.userId, sam.userId]);
     return { id, alex, jordan, sam };

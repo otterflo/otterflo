@@ -69,7 +69,7 @@ describe('asking to go over a budget (e2e)', () => {
     alex = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alex.agent, 'Acme Software')).id;
     casey = await join(await t.signUp('Casey Carter'), 'member');
-    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'indigo' }).expect(201)).body;
@@ -123,7 +123,7 @@ describe('asking to go over a budget (e2e)', () => {
     await decide(dana, request.id, { decision: 'allow', amountCents: 100 }).expect(400);
 
     const allowed = (await decide(dana, request.id, { decision: 'allow' }).expect(200)).body as Json;
-    expect(allowed).toMatchObject({ status: 'allowed', role: 'approver', allowCents: 500, decidedBy: { userId: dana.userId, name: 'Dana Hunt' }, startedRunId: expect.any(String) });
+    expect(allowed).toMatchObject({ status: 'allowed', role: 'approver', allowCents: 500, decidedBy: { userId: dana.userId, name: 'Dana Brooks' }, startedRunId: expect.any(String) });
     await decide(alex, request.id, { decision: 'allow' }).expect(409);
     const runId = allowed.startedRunId as string;
     const run = (await casey.agent.get(`/v1/runs/${runId}`).expect(200)).body;
@@ -185,7 +185,7 @@ describe('asking to go over a budget (e2e)', () => {
     await start(sam, taskId).expect(403);
 
     const first = (await ask(sam, { task: { taskId, agent: 'otterflo' } }).expect(201)).body as Json;
-    expect((await decide(dana, first.id, { decision: 'deny' }).expect(200)).body).toMatchObject({ status: 'denied', decidedBy: { name: 'Dana Hunt' }, startedRunId: null });
+    expect((await decide(dana, first.id, { decision: 'deny' }).expect(200)).body).toMatchObject({ status: 'denied', decidedBy: { name: 'Dana Brooks' }, startedRunId: null });
     expect((await inbox(dana, 'handled')).map((item) => item.id)).toContain(first.id);
     expect((await inbox(alex, 'open')).map((item) => item.id)).not.toContain(first.id);
     expect((await inbox(sam, 'open')).map((item) => [item.id, item.status])).toEqual([[first.id, 'denied']]);

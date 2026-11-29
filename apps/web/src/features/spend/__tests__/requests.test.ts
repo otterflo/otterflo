@@ -105,8 +105,8 @@ describe("words", () => {
     expect(refusalTitle(refusal)).toBe("Marketing's November budget is spent");
     expect(refusalDetail(refusal)).toBe("$600.00 of $600. New runs in Marketing can't start until it resets on Dec 1, or an owner or admin lets one through.");
     expect(refusalTitle({ budget: { ...marketing, scope: "workspace", name: "Acme Software" }, month: "2026-11" })).toBe("The Acme Software workspace's November budget is spent");
-    expect(refusalTitle({ budget: { ...marketing, scope: "person", name: "Dana Hunt" }, month: "2026-12" })).toBe("Your December budget is spent");
-    expect(refusalDetail({ ...refusal, budget: { ...marketing, scope: "person", name: "Dana Hunt" } })).toBe("$600.00 of $600. Your new runs can't start until it resets on Dec 1, or an owner or admin lets one through.");
+    expect(refusalTitle({ budget: { ...marketing, scope: "person", name: "Dana Brooks" }, month: "2026-12" })).toBe("Your December budget is spent");
+    expect(refusalDetail({ ...refusal, budget: { ...marketing, scope: "person", name: "Dana Brooks" } })).toBe("$600.00 of $600. Your new runs can't start until it resets on Dec 1, or an owner or admin lets one through.");
   });
 
   it("writes the approver's card", () => {
@@ -122,7 +122,7 @@ describe("words", () => {
   });
 
   it("tells the asker how it went", () => {
-    const dana = { userId: "u-dana", name: "Dana Hunt" };
+    const dana = { userId: "u-dana", name: "Dana Brooks" };
     expect(outcomeTitle(request({ role: "asker", status: "allowed", decidedBy: dana }))).toBe("Dana allowed your run");
     expect(outcomeTitle(request({ role: "asker", status: "raised", decidedBy: dana, raisedCents: 10_000 }))).toBe("Dana raised Marketing's budget by $100");
     expect(outcomeTitle(request({ role: "asker", status: "denied", decidedBy: dana }))).toBe("Dana didn't let your run go over Marketing's budget");

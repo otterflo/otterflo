@@ -19,7 +19,7 @@ export const WORKSPACE = "/w/$workspace";
 export const MAX_SLUG = 60;
 
 /**
- * "Café Northwind!" → "cafe-northwind": accents dropped, lowercase, a dash for each run of other
+ * "Café Acme!" → "cafe-acme": accents dropped, lowercase, a dash for each run of other
  * characters, at most 60 characters. Empty when nothing readable is left.
  */
 export function readableSlug(text: string | null | undefined): string {

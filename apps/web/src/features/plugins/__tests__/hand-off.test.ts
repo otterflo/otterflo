@@ -33,8 +33,8 @@ describe("the hand-off to the provider (W121b)", () => {
 
 describe("a write card's plugin (W125)", () => {
   it("reads a card's plugin and fills in what the API left out", () => {
-    const read = readPluginApproval({ ...EMAIL_CARD, notes: undefined, items: undefined, preview: { kind: "email", to: ["riley@northwind.example"], subject: "Hi" } });
-    expect(read).toMatchObject({ items: 1, notes: [], preview: { kind: "email", to: ["riley@northwind.example"], cc: [], bcc: [], body: "", attachments: [] } });
+    const read = readPluginApproval({ ...EMAIL_CARD, notes: undefined, items: undefined, preview: { kind: "email", to: ["riley@globex.example"], subject: "Hi" } });
+    expect(read).toMatchObject({ items: 1, notes: [], preview: { kind: "email", to: ["riley@globex.example"], cc: [], bcc: [], body: "", attachments: [] } });
     expect(readPluginApproval({ account: EMAIL_CARD.account, preview: { kind: "video" } })).toBeNull();
     expect(readPluginApproval(null)).toBeNull();
   });

@@ -9,16 +9,16 @@ const pending: InvitePreview = {
   status: "pending",
   expiresAt: inDays(7),
   role: "member",
-  workspace: { id: "ws-1", name: "Northwind", slug: "northwind" },
+  workspace: { id: "ws-1", name: "Acme", slug: "acme" },
   invitedBy: { name: "Alex Morgan", image: null },
-  emailHint: "a•••@northwind.example",
+  emailHint: "a•••@acme.example",
   forYou: true,
   alreadyMember: false,
 };
 /** What the API sends someone signed out: no session, so neither for them nor a member. */
 const signedOutPreview: InvitePreview = { ...pending, forYou: false };
 
-const me = { email: "jordan@northwind.example", workspaceIds: ["ws-9"] };
+const me = { email: "jordan@acme.example", workspaceIds: ["ws-9"] };
 const view = (input: Partial<Parameters<typeof inviteView>[0]>) =>
   inviteView({ me, preview: pending, problem: null, now, ...input });
 
@@ -68,8 +68,8 @@ describe("which state the invite page shows", () => {
 
 describe("invite details", () => {
   it("masks the invited address", () => {
-    expect(maskEmail("jordan@northwind.example")).toBe("j•••@northwind.example");
-    expect(maskEmail("j•••@northwind.example")).toBe("j•••@northwind.example");
+    expect(maskEmail("jordan@acme.example")).toBe("j•••@acme.example");
+    expect(maskEmail("j•••@acme.example")).toBe("j•••@acme.example");
   });
 
   it("says when the invite expires", () => {

@@ -10,14 +10,14 @@ const LOGO_DESCRIPTION = "The workspace's avatar, served to members by GET /v1/w
 const COLOR_DESCRIPTION = "The workspace's brand color (#RRGGBB), set in onboarding. Null when unset.";
 
 export class CreateWorkspaceDto {
-  @ApiProperty({ example: 'Northwind', minLength: 1, maxLength: 64 })
+  @ApiProperty({ example: 'Acme', minLength: 1, maxLength: 64 })
   @Trim()
   @IsString()
   @Length(1, 64)
   name: string;
 
   @ApiPropertyOptional({
-    example: 'northwind',
+    example: 'acme',
     pattern: SLUG_PATTERN,
     description:
       "The workspace's address, WEB_URL/w/{slug}. Made from the name when omitted. Reserved slugs answer 400; one another workspace has or had answers 409.",
@@ -30,7 +30,7 @@ export class CreateWorkspaceDto {
 }
 
 export class UpdateWorkspaceDto {
-  @ApiPropertyOptional({ example: 'Northwind Studio', minLength: 1, maxLength: 64 })
+  @ApiPropertyOptional({ example: 'Acme Studio', minLength: 1, maxLength: 64 })
   @IsOptional()
   @Trim()
   @IsString()
@@ -38,7 +38,7 @@ export class UpdateWorkspaceDto {
   name?: string;
 
   @ApiPropertyOptional({
-    example: 'northwind-studio',
+    example: 'acme-studio',
     pattern: SLUG_PATTERN,
     description:
       'The new address. The old one keeps opening the workspace, and no other workspace can take it; the workspace can take an old slug of its own back. Reserved slugs answer 400; one another workspace has or had answers 409.',
@@ -54,10 +54,10 @@ export class WorkspaceDto {
   @ApiProperty({ format: 'uuid', example: '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41' })
   id: string;
 
-  @ApiProperty({ example: 'Northwind' })
+  @ApiProperty({ example: 'Acme' })
   name: string;
 
-  @ApiProperty({ example: 'northwind' })
+  @ApiProperty({ example: 'acme' })
   slug: string;
 
   @ApiProperty({ enum: WORKSPACE_ROLES, description: "The caller's role." })
@@ -80,10 +80,10 @@ export class WorkspaceSummaryDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ example: 'Northwind' })
+  @ApiProperty({ example: 'Acme' })
   name: string;
 
-  @ApiProperty({ example: 'northwind' })
+  @ApiProperty({ example: 'acme' })
   slug: string;
 
   @ApiProperty({ enum: WORKSPACE_ROLES })

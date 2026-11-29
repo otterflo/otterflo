@@ -85,11 +85,11 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     casey = await join(await t.signUp('Casey Carter'), 'member');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: casey.userId }).expect(204);
     project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
@@ -290,7 +290,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     await dana.agent.post(`/v1/runs/${runId}/stop`).expect(202);
     await eventually(async () => ((await run(runId, casey)).status === 'stopped' ? true : undefined));
     const stopped = await t.db.query(`SELECT data FROM run_events WHERE run_id = $1 AND type = 'run.stopped'`, [runId]);
-    expect(stopped.rows[0].data).toEqual({ by: { userId: dana.userId, name: 'Dana Hunt' } });
+    expect(stopped.rows[0].data).toEqual({ by: { userId: dana.userId, name: 'Dana Brooks' } });
   });
 
   it("hands the task to the agent while it works, and back to the person when it's done", async () => {

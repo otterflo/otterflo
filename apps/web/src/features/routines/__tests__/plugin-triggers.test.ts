@@ -39,7 +39,7 @@ const event = (patch: Partial<FiringPluginEvent> = {}): FiringPluginEvent => ({
   account: { id: "acc-1", handle: "sales@acme.example", provider: "gmail" },
   resource: { kind: "message", id: "m1" },
   at: "2026-11-28T09:41:00Z",
-  item: { from: "Riley Hayes <riley@northwind.example>", to: [], subject: "Pricing for 40 seats", channel: null, text: null },
+  item: { from: "Riley Hayes <riley@globex.example>", to: [], subject: "Pricing for 40 seats", channel: null, text: null },
   matched: ["from outside acme.example", "subject has “pricing”"],
   hidden: false,
   ...patch,
@@ -61,8 +61,8 @@ describe("plugin triggers: the draft (W152–W153)", () => {
   it("offers each kind's fields and switches a condition's field, keeping values that mean the same thing", () => {
     expect(fieldsFor("email.received").map((spec) => spec.label)).toEqual(["From", "To", "Subject", "Text", "Has a file"]);
     expect(fieldsFor("chat.message.created").map((spec) => spec.field)).toEqual(["channel", "from", "text"]);
-    const from = { ...newCondition("email.received"), values: ["riley@northwind.example"] };
-    expect(withField(from, "to")).toMatchObject({ field: "to", op: "is", values: ["riley@northwind.example"] });
+    const from = { ...newCondition("email.received"), values: ["riley@globex.example"] };
+    expect(withField(from, "to")).toMatchObject({ field: "to", op: "is", values: ["riley@globex.example"] });
     expect(withField(from, "subject")).toMatchObject({ field: "subject", op: "has_any", values: [] });
   });
 
@@ -104,7 +104,7 @@ describe("plugin triggers: in words", () => {
   });
 
   it("says what started a firing, to the owner and to others (W154)", () => {
-    expect(eventLine(event())).toEqual({ text: "Email from riley@northwind.example", subject: "Pricing for 40 seats" });
+    expect(eventLine(event())).toEqual({ text: "Email from riley@globex.example", subject: "Pricing for 40 seats" });
     expect(eventLine(event({ item: null, matched: null, hidden: true }))).toEqual({ text: "Email at sales@acme.example", subject: null });
     const mention = event({
       event: "chat.message.created",
@@ -113,7 +113,7 @@ describe("plugin triggers: in words", () => {
       matched: ["mentions Acme", "#sales"],
     });
     expect(eventLine(mention).text).toBe("Mention in #sales by Sam Taylor");
-    expect(firedByLine({ summary: "", plugin: { events: [event()], total: 1, problem: null } })).toBe("Email · riley@northwind");
+    expect(firedByLine({ summary: "", plugin: { events: [event()], total: 1, problem: null } })).toBe("Email · riley@globex");
     expect(firedByLine({ summary: "", plugin: { events: [mention], total: 1, problem: null } })).toBe("Mention in #sales · Sam Taylor");
     expect(firedByLine({ summary: "", plugin: { events: [event(), event({ at: "2026-11-28T09:41:40Z" })], total: 2, problem: null } })).toBe("2 emails · a minute apart");
     expect(problemWords({ plugin: { events: [event()], total: 1, problem: { code: "reconnect", account: "sales@acme.example" } } })).toBe("reconnect");

@@ -32,12 +32,12 @@ describe("product API client", () => {
   });
 
   it("sends JSON bodies", async () => {
-    const { api, call } = setup(jsonResponse({ id: "ws2", name: "Northwind", slug: "northwind", role: "owner" }, { status: 201 }));
-    await api.createWorkspace({ name: "Northwind" });
+    const { api, call } = setup(jsonResponse({ id: "ws2", name: "Acme", slug: "acme", role: "owner" }, { status: 201 }));
+    await api.createWorkspace({ name: "Acme" });
     expect(call().init.method).toBe("POST");
     expect(call().url).toBe("http://localhost:4302/v1/workspaces");
     expect(call().headers.get("Content-Type")).toBe("application/json");
-    expect(JSON.parse(call().init.body as string)).toEqual({ name: "Northwind" });
+    expect(JSON.parse(call().init.body as string)).toEqual({ name: "Acme" });
   });
 
   it("builds every route from the contract", async () => {

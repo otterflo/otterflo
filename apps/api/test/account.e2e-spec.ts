@@ -73,7 +73,7 @@ describe('Settings · Account (e2e)', () => {
   it("needs no fresh sign-in; Better Auth's list-sessions is closed; signing out other devices stays on Better Auth", async () => {
     const email = fresh('sam');
     const laptop = t.browser();
-    const signedUp = await laptop.post('/api/auth/sign-up/email').set('User-Agent', CHROME_MAC).send({ name: 'Sam Carter', email, password: PASSWORD }).expect(200);
+    const signedUp = await laptop.post('/api/auth/sign-up/email').set('User-Agent', CHROME_MAC).send({ name: 'Sam Taylor', email, password: PASSWORD }).expect(200);
     const userId = signedUp.body.user.id as string;
     await signIn(email, SAFARI_IPHONE);
     await signIn(email, FIREFOX_WINDOWS);
@@ -100,11 +100,11 @@ describe('Settings · Account (e2e)', () => {
   it("serves the other Account rows through Better Auth's routes: name, password, sign-in methods", async () => {
     const email = fresh('dana');
     const dana = t.browser();
-    await dana.post('/api/auth/sign-up/email').send({ name: 'Dana Ford', email, password: PASSWORD }).expect(200);
+    await dana.post('/api/auth/sign-up/email').send({ name: 'Dana Brooks', email, password: PASSWORD }).expect(200);
 
     // Name.
-    await dana.post('/api/auth/update-user').send({ name: 'Dana C. Ford' }).expect(200);
-    expect((await dana.get('/v1/me').expect(200)).body.user.name).toBe('Dana C. Ford');
+    await dana.post('/api/auth/update-user').send({ name: 'Dana C. Brooks' }).expect(200);
+    expect((await dana.get('/v1/me').expect(200)).body.user.name).toBe('Dana C. Brooks');
 
     // Sign-in methods: a password ("credential"), and whether the server offers Google.
     const accounts = (await dana.get('/api/auth/list-accounts').expect(200)).body as Json[];

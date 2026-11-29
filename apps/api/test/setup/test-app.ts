@@ -99,7 +99,7 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<TestAp
       const res = await agent.post('/api/auth/sign-up/email').send({ name, email, password: PASSWORD }).expect(200);
       return { agent, userId: res.body.user.id as string, email };
     },
-    async createWorkspace(agent, name = 'Northwind') {
+    async createWorkspace(agent, name = 'Acme') {
       const res = await agent.post('/v1/workspaces').send({ name }).expect(201);
       return { id: res.body.id as string, slug: res.body.slug as string };
     },

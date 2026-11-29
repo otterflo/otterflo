@@ -47,25 +47,25 @@ describe("split widths", () => {
 
 describe("the create-workspace form", () => {
   it("makes the slug the API would", () => {
-    expect(slugify("Northwind")).toBe("northwind");
-    expect(slugify("Café Northwind!")).toBe("cafe-northwind");
+    expect(slugify("Acme")).toBe("acme");
+    expect(slugify("Café Acme!")).toBe("cafe-acme");
     expect(slugify("  ---  ")).toBe("workspace");
     expect(slugify("a".repeat(60))).toHaveLength(40);
   });
 
   it("checks slugs people type", () => {
-    expect(slugProblem("northwind-2")).toBeNull();
+    expect(slugProblem("acme-2")).toBeNull();
     expect(slugProblem("")).toBe("Enter a slug.");
-    expect(slugProblem("-northwind")).not.toBeNull();
+    expect(slugProblem("-acme")).not.toBeNull();
     expect(slugProblem("North")).not.toBeNull();
     expect(slugProblem("a".repeat(49))).toBe("Keep it to 48 characters.");
   });
 
   it("adds typed and pasted addresses once, and returns the rest", () => {
-    expect(addEmails([], "sam@northwind.example, Dana@Northwind.example; <robin@northwind.example>\nnot-an-email")).toEqual({
-      emails: ["sam@northwind.example", "dana@northwind.example", "robin@northwind.example"],
+    expect(addEmails([], "sam@acme.example, Dana@Acme.example; <robin@acme.example>\nnot-an-email")).toEqual({
+      emails: ["sam@acme.example", "dana@acme.example", "robin@acme.example"],
       rejected: ["not-an-email"],
     });
-    expect(addEmails(["sam@northwind.example"], "SAM@northwind.example ").emails).toEqual(["sam@northwind.example"]);
+    expect(addEmails(["sam@acme.example"], "SAM@acme.example ").emails).toEqual(["sam@acme.example"]);
   });
 });

@@ -4,7 +4,7 @@ import type { Version } from "@/lib/storage/types";
 /**
  * Version history grouped the way the drawer shows it (W05): by day ("Today", "This week",
  * "Earlier"), then runs of versions by the same person or agent, close together in time, as one
- * row ("Sam Carter · 4 edits").
+ * row ("Sam Taylor · 4 edits").
  */
 
 export interface VersionGroup {

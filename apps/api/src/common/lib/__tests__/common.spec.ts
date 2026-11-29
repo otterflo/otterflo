@@ -30,9 +30,9 @@ describe('toErrorBody', () => {
 
 describe('helpers', () => {
   it('makes slugs', () => {
-    expect(slugify('Café Northwind & Co!')).toBe('cafe-northwind-co');
+    expect(slugify('Café Acme & Co!')).toBe('cafe-acme-co');
     expect(slugify('!!!')).toBe('workspace');
-    expect(withSuffix('northwind')).toMatch(/^northwind-[0-9a-f]{4}$/);
+    expect(withSuffix('acme')).toMatch(/^acme-[0-9a-f]{4}$/);
   });
 
   it('reads roles, key workspaces and invitation teams', () => {

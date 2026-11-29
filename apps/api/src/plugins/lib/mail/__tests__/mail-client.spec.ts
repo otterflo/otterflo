@@ -123,7 +123,7 @@ describe('parseMailInput', () => {
   });
 
   it('imap.send', () => {
-    const base = { to: ['riley@northwind.example'], subject: 'Pricing', text: 'Hi' };
+    const base = { to: ['riley@globex.example'], subject: 'Pricing', text: 'Hi' };
     expect(parseMailInput('imap.send', base)).toEqual({ ...base, saveToSent: true });
     expect(parseMailInput('imap.send', { ...base, html: '<p>Hi</p>', saveToSent: false }).saveToSent).toBe(false);
     expect(refusal('imap.send', { ...base, to: [] })).toContain('to:');

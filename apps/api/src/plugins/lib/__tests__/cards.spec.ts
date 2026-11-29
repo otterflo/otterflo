@@ -14,7 +14,7 @@ const facts = {
 describe('write cards (W125)', () => {
   it('shows one email to three people as one card, every address shown (default 5)', () => {
     const inputs = ['Riley', 'Jamie', 'Morgan'].map((name, n) => ({
-      to: [`${name.toLowerCase()}@${['northwind', 'brightside', 'harbor'][n]}.example`],
+      to: [`${name.toLowerCase()}@${['globex', 'brightside', 'harbor'][n]}.example`],
       subject: 'Your Acme trial: a quick setup call?',
       text: `Hi ${name}, thanks for trying Acme this week.\nWant 15 minutes on Thursday?`,
     }));
@@ -23,7 +23,7 @@ describe('write cards (W125)', () => {
     expect(card.details).toBe('Claude Code would send it through Gmail · hello@acme.example.');
     expect(card.preview).toMatchObject({
       kind: 'email',
-      to: ['riley@northwind.example', 'jamie@brightside.example', 'morgan@harbor.example'],
+      to: ['riley@globex.example', 'jamie@brightside.example', 'morgan@harbor.example'],
       subject: 'Your Acme trial: a quick setup call?',
       messages: 3,
       paths: { to: 'to', subject: 'subject', body: 'text' },
@@ -32,7 +32,7 @@ describe('write cards (W125)', () => {
   });
 
   it('names the one recipient of a single email', () => {
-    expect(buildCard({ ...facts, inputs: [{ to: 'riley@northwind.example', subject: 'Hi', text: 'Hello' }] }).title).toBe('Send this email to riley@northwind.example?');
+    expect(buildCard({ ...facts, inputs: [{ to: 'riley@globex.example', subject: 'Hi', text: 'Hello' }] }).title).toBe('Send this email to riley@globex.example?');
   });
 
   it('shows a post as it will appear, with its media and audience', () => {
@@ -58,7 +58,7 @@ describe('write cards (W125)', () => {
   });
 
   it('shows an API without input roles as fields, whatever it does', () => {
-    const card = buildCard({ ...facts, roles: null, inputs: [{ to: 'riley@northwind.example', subject: 'Hi' }] });
+    const card = buildCard({ ...facts, roles: null, inputs: [{ to: 'riley@globex.example', subject: 'Hi' }] });
     expect(card.preview.kind).toBe('fields');
   });
 
@@ -78,7 +78,7 @@ describe('write cards (W125)', () => {
 describe('action summaries (W122)', () => {
   it('reads like the board: past tense when it ran', () => {
     const base = { provider: 'gmail', providerName: 'Gmail', apiTitle: 'Send an email', items: 0 };
-    expect(actionSummary({ ...base, ability: 'send', sku: 'gmail.reply', inputs: [{ to: 'riley@northwind.example' }], ran: true })).toBe('Sent a reply to riley@northwind.example');
+    expect(actionSummary({ ...base, ability: 'send', sku: 'gmail.reply', inputs: [{ to: 'riley@globex.example' }], ran: true })).toBe('Sent a reply to riley@globex.example');
     expect(actionSummary({ ...base, ability: 'read', sku: 'gmail.search', inputs: [{}], ran: true, items: 14 })).toBe('Read 14 emails');
     expect(actionSummary({ ...base, ability: 'draft', sku: 'gmail.create_draft', inputs: [{}, {}, {}], ran: true })).toBe('Drafted 3 emails');
     expect(actionSummary({ ...base, ability: 'send', sku: 'gmail.send', inputs: [{ to: ['a@acme.example', 'b@acme.example'] }], ran: false })).toBe('Send an email to a@acme.example and 1 more');

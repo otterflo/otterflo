@@ -43,7 +43,7 @@ describe('tokens.json from onboarding (contracts/design.md, "The brand kit")', (
   });
 
   it('writes an empty kit when onboarding found no colors', () => {
-    expect(JSON.parse(tokensJson({ shortName: 'Northwind', colors: [] }, null))).toEqual({ format: 1, name: 'Northwind', colors: [], fonts: [], radii: [], logos: [] });
+    expect(JSON.parse(tokensJson({ shortName: 'Acme', colors: [] }, null))).toEqual({ format: 1, name: 'Acme', colors: [], fonts: [], radii: [], logos: [] });
   });
 });
 

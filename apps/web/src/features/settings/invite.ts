@@ -15,7 +15,7 @@ export interface InvitePreview {
   role: string | null;
   workspace: { id: string; name: string; slug?: string | null };
   invitedBy: { name: string; image?: string | null } | null;
-  /** The invited address, masked: "a•••@northwind.example". */
+  /** The invited address, masked: "a•••@acme.example". */
   emailHint?: string | null;
   /** The signed-in person is the one invited. False signed out. */
   forYou: boolean;
@@ -32,7 +32,7 @@ export interface InvitePreview {
 /** Why an invite couldn't be read: no such invite, too many tries, or something else went wrong. */
 export type InviteProblem = { kind: "not_found" } | { kind: "rate_limited"; message: string } | { kind: "failed"; message: string };
 
-/** "a•••@northwind.example" from an address; hints pass through. */
+/** "a•••@acme.example" from an address; hints pass through. */
 export function maskEmail(email: string): string {
   if (email.includes("•")) return email;
   const at = email.indexOf("@");

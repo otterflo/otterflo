@@ -142,7 +142,7 @@ const person = (name: string | null, address: string): MailAddress => ({ name, a
 export function seedMailbox(email: string, displayName: string | null = null): FakeMailbox {
   const domain = email.split('@')[1] ?? 'acme.example';
   const me = person(displayName, email);
-  const riley = person('Riley Hayes', 'riley@northwind.example');
+  const riley = person('Riley Hayes', 'riley@globex.example');
   const sam = person('Sam Taylor', 'sam@acme.example');
   const message = (uid: number, fields: Partial<FakeMessage> & Pick<FakeMessage, 'internalDate'>): FakeMessage => ({
     uid,
@@ -170,7 +170,7 @@ export function seedMailbox(email: string, displayName: string | null = null): F
     subscribed: true,
     messages,
   });
-  const first = '<pricing-1@northwind.example>';
+  const first = '<pricing-1@globex.example>';
   const answer = `<pricing-2@${domain}>`;
   return {
     email,
@@ -187,7 +187,7 @@ export function seedMailbox(email: string, displayName: string | null = null): F
         }),
         message(2, {
           internalDate: '2026-11-21T09:30:00.000Z',
-          messageId: '<pricing-3@northwind.example>',
+          messageId: '<pricing-3@globex.example>',
           inReplyTo: answer,
           references: [first, answer],
           from: riley,

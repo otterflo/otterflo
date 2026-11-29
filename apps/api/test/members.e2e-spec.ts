@@ -37,7 +37,7 @@ describe('workspace members (e2e)', () => {
   async function workspace(name: string) {
     const alex = await t.signUp('Alex Morgan');
     const jordan = await t.signUp('Jordan Bailey');
-    const sam = await t.signUp('Sam Carter');
+    const sam = await t.signUp('Sam Taylor');
     const drew = await t.signUp('Drew Foster');
     const { id } = await t.createWorkspace(alex.agent, name);
     await join(id, jordan, 'admin');
@@ -172,7 +172,7 @@ describe('workspace members (e2e)', () => {
     const promoted = await role(jordan, sam, 'admin').expect(200);
     expect(promoted.body).toEqual({
       userId: sam.userId,
-      name: 'Sam Carter',
+      name: 'Sam Taylor',
       email: sam.email,
       image: null,
       role: 'admin',

@@ -43,7 +43,7 @@ describe('storage access tokens and API keys (e2e)', () => {
     expect((claims.exp as number) - (claims.iat as number)).toBe(600);
     expect(new Date(minted.body.expiresAt).getTime()).toBe((claims.exp as number) * 1000);
 
-    const member = await t.signUp('Sam Carter');
+    const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams/${marketing.id}/members`).send({ userId: member.userId }).expect(204);
     const memberToken = (await member.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200)).body.token;
@@ -121,7 +121,7 @@ describe('storage access tokens and API keys (e2e)', () => {
   it("stops a key working once its owner leaves the workspace", async () => {
     const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Leaving');
-    const member = await t.signUp('Sam Carter');
+    const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     const key = (await member.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Codex' }).expect(201)).body.key;
     await t.browser().get(`/v1/workspaces/${workspaceId}`).set({ Authorization: `Bearer ${key}` }).expect(200);

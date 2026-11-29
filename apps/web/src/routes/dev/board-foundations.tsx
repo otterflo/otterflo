@@ -130,7 +130,7 @@ export function FoundationsBoard() {
             <OtterLockup capHeight={24} />
           </TypeRow>
           <TypeRow name="Sign-in heading" spec="22/28 · 600">
-            <span className="text-[22px]/7 font-semibold tracking-[-0.01em]">Welcome to Northwind</span>
+            <span className="text-[22px]/7 font-semibold tracking-[-0.01em]">Welcome to Acme</span>
           </TypeRow>
           <TypeRow name="Settings title" spec="18/24 · 600 · text-lg">
             <span className="text-lg font-semibold">Workspace settings</span>
@@ -184,7 +184,7 @@ export function FoundationsBoard() {
             <Button variant="outline" data-preview="focus">
               Cancel
             </Button>
-            <Input defaultValue="Northwind" data-preview="focus" className="w-40" aria-label="Focused field" />
+            <Input defaultValue="Acme" data-preview="focus" className="w-40" aria-label="Focused field" />
           </div>
         </div>
       </Group>

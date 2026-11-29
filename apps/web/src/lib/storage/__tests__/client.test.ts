@@ -38,7 +38,7 @@ const version = (n: number, extra: Partial<Version> = {}): Version => ({
   contentHash: "b".repeat(64),
   mediaType: "text/markdown",
   createdAt: "2026-11-21T12:00:00.000Z",
-  createdBy: { userId: "u_sam", name: "Sam Brooks", agent: null },
+  createdBy: { userId: "u_sam", name: "Sam Taylor", agent: null },
   restoredFrom: null,
   ...extra,
 });

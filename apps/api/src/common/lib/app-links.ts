@@ -13,7 +13,7 @@ export const READABLE_SLUG_MAX = 60;
 /**
  * An item's readable slug: Unicode NFKD, accents dropped, lowercase, every run of characters
  * other than a–z and 0–9 one dash, no dashes at either end, at most 60 characters.
- * "Café Northwind!" → "cafe-northwind"; "東京" → "".
+ * "Café Acme!" → "cafe-acme"; "東京" → "".
  */
 export function readableSlug(text: string | null | undefined): string {
   return (text ?? '')

@@ -102,9 +102,9 @@ describe('routines (e2e)', () => {
     // Slots fire at their time here: the routines' own delays (ROUTINE_JITTER_SECONDS) are off.
     t = await startTestApp({ env: { ROUTINE_JITTER_SECONDS: '0' } });
     const owner = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(owner.agent, 'Acme')).id;
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string };
-    dana = await join(await t.signUp('Dana Hunt'), 'admin');
+    dana = await join(await t.signUp('Dana Brooks'), 'admin');
     casey = await join(await t.signUp('Casey Carter'), 'member');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
@@ -202,7 +202,7 @@ describe('routines (e2e)', () => {
       expect((await get(weeklyReport.id, dana))).toMatchObject({ canEdit: false, canManage: true, instruction: 'Summarize what changed in Marketing this week.' });
 
       const paused = (await dana.agent.post(`/v1/routines/${weeklyReport.id}/pause`).expect(200)).body;
-      expect(paused).toMatchObject({ state: 'paused', pausedReason: 'manual', pausedBy: { userId: dana.userId, name: 'Dana Hunt' }, nextRunAt: null });
+      expect(paused).toMatchObject({ state: 'paused', pausedReason: 'manual', pausedBy: { userId: dana.userId, name: 'Dana Brooks' }, nextRunAt: null });
       expect((await dana.agent.post(`/v1/routines/${weeklyReport.id}/resume`).expect(200)).body).toMatchObject({ state: 'active', pausedReason: null });
 
       // Its owner changes it.
@@ -706,13 +706,13 @@ describe('routines (e2e)', () => {
       await casey.agent.post(`/v1/routines/${theirs.id}/take-over`).expect(403);
 
       const taken = (await dana.agent.post(`/v1/routines/${theirs.id}/take-over`).expect(200)).body;
-      expect(taken).toMatchObject({ owner: { userId: dana.userId, name: 'Dana Hunt' }, state: 'paused', pausedReason: 'taken_over', canEdit: true, webhookSecret: expect.stringMatching(/^ofwh_/) });
+      expect(taken).toMatchObject({ owner: { userId: dana.userId, name: 'Dana Brooks' }, state: 'paused', pausedReason: 'taken_over', canEdit: true, webhookSecret: expect.stringMatching(/^ofwh_/) });
       expect(taken.action.chatId).not.toBe(theirs.action.chatId);
       expect((await dana.agent.get(`/v1/chats/${taken.action.chatId}`).expect(200)).body.createdBy).toBe(dana.userId);
       expect(taken.triggers[0].hookId).not.toBe(hookId);
       expect((await hook(hookId, '{}', { secret: oldSecret })).status).toBe(404);
       expect((await inbox(dana)).find((item) => item.routine.id === theirs.id && item.reason === 'taken_over')).toMatchObject({
-        message: 'Dana Hunt took over this routine. It is paused until they resume it.',
+        message: 'Dana Brooks took over this routine. It is paused until they resume it.',
       });
       await dana.agent.post(`/v1/routines/${theirs.id}/take-over`).expect(400);
       // Now hers: she changes it and resumes it, and it acts for her.

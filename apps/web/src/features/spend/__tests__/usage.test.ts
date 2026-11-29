@@ -103,7 +103,7 @@ describe("teams against their budgets", () => {
       [
         budget({ id: "b-mkt", team: { id: "t-mkt", name: "Marketing" }, limitCents: 60_000, spentCents: 60_000 }),
         budget({ id: "b-eng", team: { id: "t-eng", name: "Engineering" }, name: "Engineering", limitCents: 150_000, spentCents: 0 }),
-        budget({ id: "b-ws", scope: "workspace", team: null, name: "Northwind", limitCents: 500_000 }),
+        budget({ id: "b-ws", scope: "workspace", team: null, name: "Acme", limitCents: 500_000 }),
       ],
     );
     expect(rows.map((row) => [row.team?.name ?? null, row.spentCents, row.limitCents, row.level])).toEqual([
@@ -150,6 +150,6 @@ describe("breakdowns", () => {
 
   it("names who a run acted for by first name", () => {
     expect(forPerson("Alex Morgan")).toBe("for Alex");
-    expect(forPerson("sam@northwind.test")).toBe("for sam@northwind.test");
+    expect(forPerson("sam@acme.example")).toBe("for sam@acme.example");
   });
 });

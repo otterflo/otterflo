@@ -83,7 +83,7 @@ describe('remote runners (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
     casey = await t.signUp('Casey Carter');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, casey.userId]);
     peyton = await t.signUp('Peyton Mills');

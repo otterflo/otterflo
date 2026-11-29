@@ -122,7 +122,7 @@ describe('Desktop sign-in (e2e)', () => {
   });
 
   it('grants only to a person in a browser, for a link that fits', async () => {
-    const { agent: browser, token } = await signedInApp('Sam Carter');
+    const { agent: browser, token } = await signedInApp('Sam Taylor');
     const challenge = challengeOf(newVerifier());
     const address = newAddress();
 
@@ -340,7 +340,7 @@ describe('Desktop sign-in (e2e)', () => {
     // Another address is counted on its own.
     await exchange({ code: randomBytes(32).toString('base64url'), verifier }).expect(400);
 
-    const { agent: browser } = await t.signUp('Sam Carter');
+    const { agent: browser } = await t.signUp('Sam Taylor');
     const grantsFrom = newAddress();
     for (let i = 0; i < 3; i += 1) await grant(browser, { challenge: challengeOf(newVerifier()), device: DEVICE }, grantsFrom).expect(201);
     const tooMany = await grant(browser, { challenge: challengeOf(newVerifier()), device: DEVICE }, grantsFrom).expect(429);

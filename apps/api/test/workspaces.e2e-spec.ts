@@ -57,11 +57,11 @@ describe('workspaces and teams (e2e)', () => {
       activeWorkspaceId: null,
     });
 
-    const created = await agent.post('/v1/workspaces').send({ name: 'Northwind Trading' }).expect(201);
+    const created = await agent.post('/v1/workspaces').send({ name: 'Acme Trading' }).expect(201);
     expect(created.body).toEqual({
       id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      name: 'Northwind Trading',
-      slug: expect.stringMatching(/^northwind-trading/),
+      name: 'Acme Trading',
+      slug: expect.stringMatching(/^acme-trading/),
       role: 'owner',
       plan: null,
       logo: null,
@@ -77,7 +77,7 @@ describe('workspaces and teams (e2e)', () => {
 
     const me = await agent.get('/v1/me').expect(200);
     expect(me.body.activeWorkspaceId).toBe(workspaceId);
-    expect(me.body.workspaces).toEqual([{ id: workspaceId, name: 'Northwind Trading', slug: created.body.slug, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: null }]);
+    expect(me.body.workspaces).toEqual([{ id: workspaceId, name: 'Acme Trading', slug: created.body.slug, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: null }]);
 
     const teams = await agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200);
     expect(teams.body).toEqual([
@@ -147,7 +147,7 @@ describe('workspaces and teams (e2e)', () => {
     expect(t.storage.nodes.get(team.rootId)?.name).toBe('Growth');
 
     // A member can read teams but not change them.
-    const member = await t.signUp('Sam Carter');
+    const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     const seen = await member.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200);
     expect(seen.body.map((x: { name: string; isMember: boolean; memberCount: number }) => [x.name, x.isMember, x.memberCount])).toEqual([

@@ -66,7 +66,7 @@ describe('the Inbox reviews (e2e)', () => {
   beforeAll(async () => {
     t = await startTestApp();
     alex = await t.signUp('Alex Morgan');
-    ws = (await t.createWorkspace(alex.agent, 'Northwind')).id;
+    ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
     sam = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
     general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;

@@ -87,7 +87,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     await owner.agent.patch(`/v1/workspaces/${workspaceId}/teams/${marketing.id}`).send({ key: 'SAL' }).expect(409);
     await owner.agent.patch(`/v1/workspaces/${workspaceId}/teams/${marketing.id}`).send({ key: 'M' }).expect(400);
 
-    const member = await t.signUp('Sam Carter');
+    const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     await member.agent.patch(`/v1/workspaces/${workspaceId}/teams/${marketing.id}`).send({ key: 'SAM' }).expect(403);
   });
@@ -101,7 +101,7 @@ describe('team keys, projects and tasks (e2e)', () => {
 
     beforeAll(async () => {
       owner = await t.signUp('Alex Morgan');
-      workspaceId = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+      workspaceId = (await t.createWorkspace(owner.agent, 'Acme')).id;
       marketing = (await owner.agent.post(`/v1/workspaces/${workspaceId}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
       general = (await owner.agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200)).body[0];
     });
@@ -385,7 +385,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       });
       expect(after.map((task) => [task.id, task.path, task.projectId])).toEqual(before.map((task) => [task.id, task.path, task.projectId]));
 
-      const member = await t.signUp('Sam Carter');
+      const member = await t.signUp('Sam Taylor');
       await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
       await member.agent.post(`/v1/workspaces/${workspaceId}/tasks/reindex`).expect(403);
     });

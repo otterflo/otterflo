@@ -157,7 +157,7 @@ export const HELLO_ACCOUNT: Account = {
 export const ACTIONS: PluginAction[] = [
   {
     id: "x1",
-    summary: "Sent a reply to riley@northwind.example",
+    summary: "Sent a reply to riley@globex.example",
     api: "gmail.reply",
     ability: "send",
     writes: true,
@@ -200,7 +200,7 @@ export const EMAIL_CARD: PluginApproval = {
   items: 3,
   preview: {
     kind: "email",
-    to: ["riley@northwind.example", "jamie@brightside.example", "morgan@harbor.example"],
+    to: ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"],
     cc: [],
     bcc: [],
     subject: "Your Acme trial: a quick setup call?",
@@ -218,7 +218,7 @@ export const EMAIL_CARD: PluginApproval = {
 export const EMAIL_INPUT = {
   api: "gmail.send",
   inputs: [
-    { to: ["riley@northwind.example"], subject: "Your Acme trial: a quick setup call?", text: BODY("Riley") },
+    { to: ["riley@globex.example"], subject: "Your Acme trial: a quick setup call?", text: BODY("Riley") },
     { to: ["jamie@brightside.example"], subject: "Your Acme trial: a quick setup call?", text: BODY("Jamie") },
     { to: ["morgan@harbor.example"], subject: "Your Acme trial: a quick setup call?", text: BODY("Morgan") },
   ],

@@ -13,7 +13,7 @@ export function previewStatus(stored: string, expiresAt: Date, now: Date = new D
 }
 
 /**
- * An address with all but its first character hidden, domain kept: "a•••@northwind.example".
+ * An address with all but its first character hidden, domain kept: "a•••@acme.example".
  * Anything that isn't an address is hidden whole.
  */
 export function maskEmail(email: string): string {

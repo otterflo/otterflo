@@ -600,7 +600,7 @@ describe('onboarding (e2e)', () => {
       expect(Buffer.from(avatar.body).equals(ICON)).toBe(true);
       const logoColumn = (await t.db.query(`SELECT logo FROM workspaces WHERE id = $1`, [ws])).rows[0].logo;
       expect(logoColumn).toBe(`http://api.otterflo.test/v1/workspaces/${ws}/avatar`);
-      const stranger = await signInWithCode('sam@clinicpartners.example', 'Sam Carter');
+      const stranger = await signInWithCode('sam@clinicpartners.example', 'Sam Taylor');
       await stranger.agent.get(`/v1/workspaces/${ws}/avatar`).expect(404);
 
       // A lookup makes one workspace.

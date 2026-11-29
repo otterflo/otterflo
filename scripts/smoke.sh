@@ -54,8 +54,8 @@ email="smoke-$(date +%s)-$RANDOM@example.com"
 api POST /api/auth/sign-up/email "{\"name\":\"Alex Morgan\",\"email\":\"$email\",\"password\":\"correct-horse-battery-staple\"}"
 [ "$STATUS" = 200 ] || fail "sign up"; ok "sign up as Alex Morgan"
 
-api POST /v1/workspaces '{"name":"Northwind"}'
-[ "$STATUS" = 201 ] || fail "create workspace"; WS=$(get 'd["id"]'); ok "create workspace Northwind"
+api POST /v1/workspaces '{"name":"Acme"}'
+[ "$STATUS" = 201 ] || fail "create workspace"; WS=$(get 'd["id"]'); ok "create workspace Acme"
 
 api POST "/v1/workspaces/$WS/teams" '{"name":"Marketing","color":"indigo"}'
 [ "$STATUS" = 201 ] || fail "create team"; ROOT=$(get 'd["rootId"]'); ok "create team folder Marketing"

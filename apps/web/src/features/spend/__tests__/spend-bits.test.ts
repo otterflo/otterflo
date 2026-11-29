@@ -20,7 +20,7 @@ describe("a budget's marks", () => {
   });
 
   it("draws the bar as a meter, without the 80% line once spent", () => {
-    const bar = renderToStaticMarkup(createElement(BudgetBar, { fraction: 0.68, level: "ok", marker: 0.8, label: "Northwind's budget" }));
+    const bar = renderToStaticMarkup(createElement(BudgetBar, { fraction: 0.68, level: "ok", marker: 0.8, label: "Acme's budget" }));
     expect(bar).toContain('aria-valuenow="68"');
     expect(bar).toContain("left:80%");
     expect(renderToStaticMarkup(createElement(BudgetBar, { fraction: 1, level: "spent", marker: 0.8 }))).not.toContain("left:80%");

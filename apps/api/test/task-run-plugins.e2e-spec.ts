@@ -206,11 +206,11 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [runId])).rowCount ? true : undefined));
     expect((await t.db.query(`SELECT plugins FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [runId])).rows[0].plugins).toEqual([samGmail]);
     // A reply waits for Sam on a card that shows exactly what goes out; he says Not now.
-    const held = tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@northwind.example'], subject: 'Your refund', text: 'It went out today.' } });
+    const held = tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@globex.example'], subject: 'Your refund', text: 'It went out today.' } });
     const card = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId));
     await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     await held;
-    await emit(runId, 'message.completed', { text: 'Riley at Northwind asked for a refund.' });
+    await emit(runId, 'message.completed', { text: 'Riley at Globex asked for a refund.' });
     await emit(runId, 'run.finished', { status: 'finished', summary: 'Found 1 refund request.', usage: ZERO, changedFiles: [] });
     await eventually(async () => ((await sam.agent.get(`/v1/runs/${runId}`).expect(200)).body.status === 'finished' ? true : undefined));
 
@@ -233,7 +233,7 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
         seq: expect.any(Number),
       });
       expect(stream.map((e) => e.event)).not.toContain('plugin.used');
-      for (const secret of ['Northwind', 'It went out today', 'refund', 'pluginUses']) expect(JSON.stringify(stream)).not.toContain(secret);
+      for (const secret of ['Globex', 'It went out today', 'refund', 'pluginUses']) expect(JSON.stringify(stream)).not.toContain(secret);
       const asked = stream.find((e) => e.event === 'approval.requested')!.data.approval;
       expect(asked).toMatchObject({ id: card.id, hidden: true, plugins: ['sam@acme.example'], requestedFor: { userId: sam.userId } });
       for (const field of ['tool', 'title', 'details', 'input', 'plugin']) expect(asked).not.toHaveProperty(field);
@@ -247,8 +247,8 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     // Sam, whose mailbox it is, sees it all.
     const own = await events(sam);
     expect(own.find((e) => e.event === 'step.started' && e.data.stepId === 'g1')!.data).toMatchObject({ title: 'Run gmail.search', tool: RUN_TOOL });
-    expect(own.find((e) => e.event === 'message.completed')!.data).toMatchObject({ text: 'Riley at Northwind asked for a refund.' });
-    expect(own.find((e) => e.event === 'approval.requested')!.data.approval).toMatchObject({ plugin: { preview: { kind: 'email', to: ['riley@northwind.example'] } } });
+    expect(own.find((e) => e.event === 'message.completed')!.data).toMatchObject({ text: 'Riley at Globex asked for a refund.' });
+    expect(own.find((e) => e.event === 'approval.requested')!.data.approval).toMatchObject({ plugin: { preview: { kind: 'email', to: ['riley@globex.example'] } } });
     expect(JSON.stringify(own)).not.toContain('pluginUses');
     expect((await sam.agent.get(`/v1/runs/${runId}`).expect(200)).body.summary).toBe('Found 1 refund request.');
     expect(((await sam.agent.get(`/v1/workspaces/${ws}/runs?startedBy=me`).expect(200)).body as Json[]).find((one) => one.id === runId)).toMatchObject({ summary: 'Found 1 refund request.' });
@@ -273,8 +273,8 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
   });
 
   it('cancels an approved write when the team changed while it waited, and says why', async () => {
-    const { client } = await taskRun(sam, { teamId: support.id, title: 'Reply to Northwind' });
-    const email = { to: ['riley@northwind.example'], subject: 'Your refund', text: 'Hi Riley,\nIt went out today.' };
+    const { client } = await taskRun(sam, { teamId: support.id, title: 'Reply to Globex' });
+    const email = { to: ['riley@globex.example'], subject: 'Your refund', text: 'Hi Riley,\nIt went out today.' };
     const before = sends();
     const { body } = await tool(client, 'run_plugin_api', { api: 'gmail.send', input: email });
     expect(body).toMatchObject({ status: 'waiting' });

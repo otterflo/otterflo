@@ -364,16 +364,16 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     });
 
     it("refuses an agent over a key a write that asks, follows the account's rule when set, and never offers Off", async () => {
-      const asked = await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hello' } });
+      const asked = await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@globex.example'], subject: 'Hi', text: 'Hello' } });
       expect(asked.result).toMatchObject({ isError: true });
       expect(asked.result.content[0]!.text).toBe('Send email and replies for sam@acme.example asks a person first, and only agent runs can ask. Start a chat or a task instead.');
 
       const accountId = (await t.db.query(`SELECT id FROM plugin_accounts WHERE handle = 'sam@acme.example' AND workspace_id = $1`, [ws])).rows[0].id;
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { send: 'allowed' } }).expect(200);
-      const sent = (await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hello' } })).body!;
+      const sent = (await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@globex.example'], subject: 'Hi', text: 'Hello' } })).body!;
       expect(sent).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { send: 'off', delete: 'off' } }).expect(200);
-      const off = await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@northwind.example'], subject: 'Hi', text: 'Hello' } });
+      const off = await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@globex.example'], subject: 'Hi', text: 'Hello' } });
       expect(off.result.content[0]!.text).toBe('Send email and replies is turned off for sam@acme.example. Carry on without it.');
       expect(((await tool(client, 'find_plugin_apis', { query: 'send' })).body!.apis as Json[]).map((api) => api.api)).not.toContain('gmail.send');
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { send: null, delete: null } }).expect(200);
@@ -381,7 +381,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { spend: 'ask' } }).expect(400);
 
       const actions = (await sam.agent.get(`/v1/plugins/accounts/${accountId}/actions`).expect(200)).body as Json[];
-      expect(actions[0]).toMatchObject({ summary: 'Sent an email to riley@northwind.example', outcome: 'ran', writes: true, person: { userId: sam.userId, name: 'Sam Taylor' }, agent: { id: 'claude-code' } });
+      expect(actions[0]).toMatchObject({ summary: 'Sent an email to riley@globex.example', outcome: 'ran', writes: true, person: { userId: sam.userId, name: 'Sam Taylor' }, agent: { id: 'claude-code' } });
       expect(actions.some((action) => action.summary === 'Read 1 email' && action.outcome === 'ran')).toBe(true);
     });
   });
@@ -407,7 +407,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     const card = () =>
       eventually(async () => ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId && one.plugin && !one.plugin.waiting));
     const batch = [
-      { to: ['riley@northwind.example'], subject: 'Your Acme trial: a quick setup call?', text: 'Hi Riley,\nWant 15 minutes on Thursday?' },
+      { to: ['riley@globex.example'], subject: 'Your Acme trial: a quick setup call?', text: 'Hi Riley,\nWant 15 minutes on Thursday?' },
       { to: ['jamie@brightside.example'], subject: 'Your Acme trial: a quick setup call?', text: 'Hi Jamie,\nWant 15 minutes on Thursday?' },
     ];
 
@@ -424,7 +424,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
           api: { sku: 'gmail.send' },
           ability: { id: 'send', label: 'Send email and replies' },
           items: 2,
-          preview: { kind: 'email', to: ['riley@northwind.example', 'jamie@brightside.example'], messages: 2 },
+          preview: { kind: 'email', to: ['riley@globex.example', 'jamie@brightside.example'], messages: 2 },
           rule: { label: 'sending email asks a person', source: 'account' },
           notes: ['2 separate emails', 'first names filled in'],
           editable: true,
@@ -439,7 +439,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(body).toMatchObject({ status: 'done', results: [{ output: { found: true } }], edited: 'Alex Morgan edited it before it went out.' });
       const sends = fake.calls.filter((call) => call.api === 'gmail.send');
       expect(sends.length - before).toBe(1);
-      expect(sends.at(-1)!.input).toMatchObject({ subject: 'A quick setup call?', to: ['riley@northwind.example'] });
+      expect(sends.at(-1)!.input).toMatchObject({ subject: 'A quick setup call?', to: ['riley@globex.example'] });
       const action = ((await alex.agent.get(`/v1/plugins/accounts/${alexGmail}/actions`).expect(200)).body as Json[])[0];
       expect(action).toMatchObject({ outcome: 'allowed', decidedBy: { userId: alex.userId }, approvalId: pending.id });
     });

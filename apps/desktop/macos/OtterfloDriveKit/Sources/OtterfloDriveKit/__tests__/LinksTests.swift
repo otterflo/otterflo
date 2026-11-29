@@ -8,7 +8,7 @@ final class LinksTests: XCTestCase {
     // The same examples as apps/web/src/lib/__tests__/links.test.ts.
     func testReadableSlugMatchesTheWebApp() {
         XCTAssertEqual(Links.readableSlug("Launch plan"), "launch-plan")
-        XCTAssertEqual(Links.readableSlug("Café Northwind!"), "cafe-northwind")
+        XCTAssertEqual(Links.readableSlug("Café Acme!"), "cafe-acme")
         XCTAssertEqual(Links.readableSlug("  Q4 — renewals  "), "q4-renewals")
         XCTAssertEqual(Links.readableSlug("Ünïcödé"), "unicode")
         XCTAssertEqual(Links.readableSlug("東京"), "")

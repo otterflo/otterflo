@@ -834,7 +834,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
         run_file: agent.tools_from_meta.then(|| {
             serde_json::json!({
                 "version": 1, "run": { "id": "run-start", "kind": "chat" }, "instruction": "Say hello.", "history": [],
-                "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+                "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
                 "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "api": "anthropic", "baseUrl": "http://127.0.0.1:9/v1", "apiKey": "ofp_not-a-real-token", "fastId": null },
                 "mcpToolTimeoutMs": 360_000,
             })

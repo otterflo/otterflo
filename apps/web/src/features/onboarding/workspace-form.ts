@@ -6,7 +6,7 @@
 /** 1–48 lowercase letters, digits and dashes, starting and ending with a letter or digit (the API's rule). */
 export const SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,46}[a-z0-9])?$/;
 
-/** The slug the API makes from a name when none is given: "Café Northwind!" → "cafe-northwind". */
+/** The slug the API makes from a name when none is given: "Café Acme!" → "cafe-acme". */
 export function slugify(name: string): string {
   const slug = name
     .normalize("NFKD")

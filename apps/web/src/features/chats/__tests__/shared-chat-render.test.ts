@@ -20,7 +20,7 @@ import { ViewOnlyBar } from "../view-only-bar";
  */
 
 const alex = { userId: "u-alex", name: "Alex Morgan" };
-const sam = { userId: "u-sam", name: "Sam Carter" };
+const sam = { userId: "u-sam", name: "Sam Taylor" };
 const html = (element: ReactElement) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, element));
 
 const step = (stepId: string, change: Partial<StepView> = {}): StepView => ({

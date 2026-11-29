@@ -15,7 +15,7 @@ import { isSharedChat, saveChatTitle } from "../use-chat-sharing";
  */
 
 const alex = { userId: "u-alex", name: "Alex Morgan" };
-const sam = { userId: "u-sam", name: "Sam Carter" };
+const sam = { userId: "u-sam", name: "Sam Taylor" };
 
 function events(...items: Array<[string, Record<string, unknown>]>): RunEvent[] {
   return items.map(([type, data], index) => {

@@ -99,7 +99,7 @@ pub async fn account(test: &str) -> Option<Account> {
         finance: String::new(),
     };
     let workspace = account
-        .api_post("/v1/workspaces", json!({ "name": "Northwind" }))
+        .api_post("/v1/workspaces", json!({ "name": "Acme" }))
         .await;
     account.workspace_id = workspace["id"].as_str().unwrap().to_string();
     let ws = account.workspace_id.clone();
@@ -159,7 +159,7 @@ impl Account {
             temp_dir: None,
             device_name: Some(device.to_string()),
             cache_max_bytes: None,
-            display_name: Some("Northwind".into()),
+            display_name: Some("Acme".into()),
         }
     }
 

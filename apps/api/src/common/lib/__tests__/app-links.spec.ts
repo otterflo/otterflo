@@ -21,7 +21,7 @@ const WEB = 'https://app.otterflo.test';
 describe('readableSlug', () => {
   it('passes the shared examples', () => {
     expect(readableSlug('Launch plan')).toBe('launch-plan');
-    expect(readableSlug('Café Northwind!')).toBe('cafe-northwind');
+    expect(readableSlug('Café Acme!')).toBe('cafe-acme');
     expect(readableSlug('  Q4 — renewals  ')).toBe('q4-renewals');
     expect(readableSlug('Ünïcödé')).toBe('unicode');
     expect(readableSlug('東京')).toBe('');

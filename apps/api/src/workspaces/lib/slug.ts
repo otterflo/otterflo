@@ -70,13 +70,13 @@ export function slugProblem(slug: string, holder: string | null, own: string | n
   return null;
 }
 
-/** "Café Northwind!" → "cafe-northwind"; reserved and taken slugs are skipped by the caller. */
+/** "Café Acme!" → "cafe-acme"; reserved and taken slugs are skipped by the caller. */
 export function slugify(name: string): string {
   const slug = readableSlug(name).slice(0, 40).replace(/-+$/, '');
   return slug || 'workspace';
 }
 
-/** "northwind" → "northwind-k3x9". */
+/** "acme" → "acme-k3x9". */
 export function withSuffix(slug: string): string {
   const suffix = randomBytes(4).toString('hex').slice(0, 4);
   return `${slug.slice(0, 43).replace(/-+$/, '')}-${suffix}`;

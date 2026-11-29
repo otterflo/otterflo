@@ -290,7 +290,7 @@ function Inputs() {
             <Checkbox /> Ferro &amp; Sons
           </Label>
           <Label>
-            <Checkbox defaultChecked /> Northwind
+            <Checkbox defaultChecked /> Acme
           </Label>
           <Label>
             <Checkbox indeterminate /> All accounts

@@ -68,7 +68,7 @@ describe('agent runs (e2e)', () => {
     t = await startTestApp();
     owner = await t.signUp('Alex Morgan');
     member = await t.signUp('Casey Carter');
-    workspaceId = (await t.createWorkspace(owner.agent, 'Northwind')).id;
+    workspaceId = (await t.createWorkspace(owner.agent, 'Acme')).id;
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     ownerKey = (await owner.agent.post(`/v1/workspaces/${workspaceId}/api-keys`).send({ name: 'Scripts' }).expect(201)).body.key;
     const { RunsService } = await import('../src/runs/services/runs.service.js');
@@ -220,7 +220,7 @@ describe('agent runs (e2e)', () => {
       rules: {},
       budget: { maxCostCents: 200, maxMinutes: 10 },
       person: { userId: owner.userId, name: 'Alex Morgan' },
-      workspace: { id: workspaceId, name: 'Northwind' },
+      workspace: { id: workspaceId, name: 'Acme' },
     });
 
     // The runner reports progress.

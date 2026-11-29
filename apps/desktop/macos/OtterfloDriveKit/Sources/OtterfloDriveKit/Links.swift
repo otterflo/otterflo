@@ -6,7 +6,7 @@ import Foundation
 public enum Links {
     public static let maxSlug = 60
 
-    /// "Café Northwind!" → "cafe-northwind": accents dropped, lowercase, a dash for each run of
+    /// "Café Acme!" → "cafe-acme": accents dropped, lowercase, a dash for each run of
     /// other characters, at most 60 characters. Empty when nothing readable is left.
     public static func readableSlug(_ text: String?) -> String {
         let decomposed = (text ?? "").decomposedStringWithCompatibilityMapping

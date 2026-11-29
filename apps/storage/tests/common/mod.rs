@@ -304,7 +304,7 @@ impl TestApp {
             .internal(
                 Method::POST,
                 "/internal/v1/workspaces",
-                json!({ "workspaceId": app.workspace_id, "name": "Northwind" }),
+                json!({ "workspaceId": app.workspace_id, "name": "Acme" }),
             )
             .await;
         assert_eq!(created.status, StatusCode::CREATED, "{}", created.text());

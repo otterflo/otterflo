@@ -162,7 +162,7 @@ describe("W122, an account", () => {
 describe("W125, a write card", () => {
   it("labels its buttons by what goes out", () => {
     expect(sendLabel(EMAIL_CARD)).toBe("Send to 3");
-    expect(sendLabel({ ...EMAIL_CARD, items: 1, preview: { ...EMAIL_CARD.preview, to: ["riley@northwind.example"] } as never })).toBe("Send");
+    expect(sendLabel({ ...EMAIL_CARD, items: 1, preview: { ...EMAIL_CARD.preview, to: ["riley@globex.example"] } as never })).toBe("Send");
     expect(sendLabel({ ...EMAIL_CARD, ability: { id: "draft", label: "Write drafts" } })).toBe("Save 3 drafts");
     expect(sendLabel(EMAIL_CARD, 2, 2)).toBe("Send to 2");
     expect(sendLabel(POST_CARD)).toBe("Post now");
@@ -190,7 +190,7 @@ describe("W125, a write card", () => {
     const edits = { subject: "Your Acme trial: a 15-minute call?", body: EMAIL_CARD.preview.kind === "email" ? EMAIL_CARD.preview.body.replace("Want 15", "Want 20") : "", removed: ["morgan@harbor.example"] };
     const inputs = editedInputs(EMAIL_CARD, EMAIL_INPUT, edits);
     expect(inputs).toHaveLength(3);
-    expect(inputs[0]).toEqual({ to: ["riley@northwind.example"], subject: "Your Acme trial: a 15-minute call?", text: expect.stringMatching(/^Hi Riley, .*Want 20 minutes/) });
+    expect(inputs[0]).toEqual({ to: ["riley@globex.example"], subject: "Your Acme trial: a 15-minute call?", text: expect.stringMatching(/^Hi Riley, .*Want 20 minutes/) });
     expect(inputs[1]).toEqual({ to: ["jamie@brightside.example"], subject: "Your Acme trial: a 15-minute call?", text: expect.stringMatching(/^Hi Jamie, .*Want 20 minutes/) });
     expect(inputs[2]).toBeNull();
     expect(hasEdits(EMAIL_CARD, edits)).toBe(true);
@@ -199,10 +199,10 @@ describe("W125, a write card", () => {
 
   it("takes one address out of a single email's list, and edits a post's text", () => {
     const single = { ...EMAIL_CARD, items: 1, preview: { ...EMAIL_CARD.preview, paths: { to: "message.to", subject: "message.subject" } } } as typeof EMAIL_CARD;
-    const input = { message: { to: ["riley@northwind.example", "jamie@brightside.example"], subject: "Hello" } };
-    expect(editedInputs(single, input, { removed: ["jamie@brightside.example"] })).toEqual([{ message: { to: ["riley@northwind.example"], subject: "Hello" } }]);
-    expect(editedInputs(single, { message: { to: "riley@northwind.example, jamie@brightside.example" } }, { removed: ["jamie@brightside.example"] })).toEqual([
-      { message: { to: "riley@northwind.example" } },
+    const input = { message: { to: ["riley@globex.example", "jamie@brightside.example"], subject: "Hello" } };
+    expect(editedInputs(single, input, { removed: ["jamie@brightside.example"] })).toEqual([{ message: { to: ["riley@globex.example"], subject: "Hello" } }]);
+    expect(editedInputs(single, { message: { to: "riley@globex.example, jamie@brightside.example" } }, { removed: ["jamie@brightside.example"] })).toEqual([
+      { message: { to: "riley@globex.example" } },
     ]);
     expect(editedInputs(POST_CARD, { api: "linkedin.post", input: { text: "Old" } }, { text: "New" })).toEqual([{ text: "New" }]);
     expect(hasEdits(POST_CARD, { text: "New" })).toBe(true);

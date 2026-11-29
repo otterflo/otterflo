@@ -49,7 +49,7 @@ describe('slug rules', () => {
 
 describe('slugs made from names', () => {
   it('makes a slug of at most 40 characters from a name', () => {
-    expect(slugify('Café Northwind & Co!')).toBe('cafe-northwind-co');
+    expect(slugify('Café Acme & Co!')).toBe('cafe-acme-co');
     expect(slugify('!!!')).toBe('workspace');
     expect(slugify('東京')).toBe('workspace');
     expect(slugify('word '.repeat(15))).toBe('word-'.repeat(8).slice(0, -1));
@@ -57,7 +57,7 @@ describe('slugs made from names', () => {
   });
 
   it('adds a short suffix that keeps it a slug', () => {
-    expect(withSuffix('northwind')).toMatch(/^northwind-[0-9a-f]{4}$/);
+    expect(withSuffix('acme')).toMatch(/^acme-[0-9a-f]{4}$/);
     const long = withSuffix('a'.repeat(42) + '-b');
     expect(long).toMatch(/^a{42}-[0-9a-f]{4}$/);
     expect(SLUG_REGEX.test(long)).toBe(true);

@@ -50,7 +50,7 @@ describe("a chat's asked messages", () => {
   });
 
   it("drops a message once it was sent, and keeps one that wasn't, saying why, until it's marked done", () => {
-    const decidedBy = { userId: "u-dana", name: "Dana Hunt" };
+    const decidedBy = { userId: "u-dana", name: "Dana Brooks" };
     const requests = [
       asked("allowed", { status: "allowed", decidedBy, startedRunId: "run-1" }),
       asked("raised", { status: "raised", decidedBy, raisedCents: 10_000, startedRunId: "run-2" }),

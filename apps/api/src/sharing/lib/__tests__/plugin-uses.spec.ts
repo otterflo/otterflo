@@ -103,12 +103,12 @@ describe('a chat run that used an app account, as each reader sees it', () => {
   const events = () => [
     event('step.started', { stepId: 's1', title: 'Search Gmail', tool, roots: [], pluginUses: [MAILBOX] }),
     event('plugin.used', { accounts: [MAILBOX] }),
-    event('step.finished', { stepId: 's1', status: 'ok', summary: '3 invoices from Northwind' }),
-    event('message.completed', { messageId: 'm1', text: 'Northwind sent 3 invoices this week.' }),
+    event('step.finished', { stepId: 's1', status: 'ok', summary: '3 invoices from Globex' }),
+    event('message.completed', { messageId: 'm1', text: 'Globex sent 3 invoices this week.' }),
     event('approval.requested', {
       roots: [],
       pluginUses: [MAILBOX],
-      approval: { id: 'a1', tool: 'run_plugin_api', title: 'Send this email to riley@northwind.example?', input: { api: 'gmail.send' }, plugin: { preview: { kind: 'email', body: 'Paid.' } }, status: 'pending' },
+      approval: { id: 'a1', tool: 'run_plugin_api', title: 'Send this email to riley@globex.example?', input: { api: 'gmail.send' }, plugin: { preview: { kind: 'email', body: 'Paid.' } }, status: 'pending' },
     }),
     event('run.finished', { status: 'finished', summary: 'Answered from 3 invoices.', changedFiles: [], conflicts: [] }),
   ];
@@ -131,9 +131,9 @@ describe('a chat run that used an app account, as each reader sees it', () => {
     const [started, used, finished, message, card, end] = events().map((item) => view.view(item));
     expect(started!.data).toEqual({ stepId: 's1', title: 'Search Gmail', tool });
     expect(used!.data).toEqual({});
-    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', summary: '3 invoices from Northwind' });
-    expect(message!.data).toEqual({ messageId: 'm1', text: 'Northwind sent 3 invoices this week.' });
-    expect(card!.data).toMatchObject({ approval: { title: 'Send this email to riley@northwind.example?', plugin: { preview: { kind: 'email' } } } });
+    expect(finished!.data).toEqual({ stepId: 's1', status: 'ok', summary: '3 invoices from Globex' });
+    expect(message!.data).toEqual({ messageId: 'm1', text: 'Globex sent 3 invoices this week.' });
+    expect(card!.data).toMatchObject({ approval: { title: 'Send this email to riley@globex.example?', plugin: { preview: { kind: 'email' } } } });
     expect(end!.data).toMatchObject({ summary: 'Answered from 3 invoices.' });
     expect(view.contentHidden()).toBe(false);
   });
@@ -200,9 +200,9 @@ describe("a task run's parts drawn from someone's own account (contracts/plugins
   const events = () => [
     event('step.started', { stepId: 's1', title: 'Search Gmail', tool, roots: [], pluginUses: [MAILBOX] }),
     event('plugin.used', { accounts: [MAILBOX] }),
-    event('step.finished', { stepId: 's1', status: 'ok', summary: '3 invoices from Northwind' }),
+    event('step.finished', { stepId: 's1', status: 'ok', summary: '3 invoices from Globex' }),
     event('step.started', { stepId: 's2', title: 'Read /Sales/plan.md', tool: { name: 'read_file', server: 'otterflo' } }),
-    event('message.completed', { messageId: null, text: 'Northwind sent 3 invoices this week.' }),
+    event('message.completed', { messageId: null, text: 'Globex sent 3 invoices this week.' }),
     event('run.finished', { status: 'finished', summary: 'Answered from 3 invoices.', changedFiles: ['/Sales/notes.md', '/Elsewhere/x.md'], conflicts: [] }),
   ];
 

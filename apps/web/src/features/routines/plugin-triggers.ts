@@ -242,7 +242,7 @@ export function listeningLine(triggers: readonly Trigger[]): string | null {
   return `Next ${list(words)}`;
 }
 
-/** A person's address or name, short: "Riley Hayes <riley@northwind.example>" → riley@northwind.example. */
+/** A person's address or name, short: "Riley Hayes <riley@globex.example>" → riley@globex.example. */
 export function addressOf(person: string | null): string | null {
   if (!person) return null;
   const angled = /<([^>]+)>/.exec(person);
@@ -255,7 +255,7 @@ function nameOf(person: string | null): string | null {
   return angled?.[1]?.replace(/^"|"$/g, "").trim() || (person.includes("@") ? null : person);
 }
 
-/** One event as a firing's row says it: "Email from riley@northwind.example", "Mention in #general by Dana Brooks", "Email at sales@acme.example". */
+/** One event as a firing's row says it: "Email from riley@globex.example", "Mention in #general by Dana Brooks", "Email at sales@acme.example". */
 export function eventLine(event: FiringPluginEvent): { text: string; subject: string | null } {
   const family = familyOf(event.event);
   if (event.item && family === "chat") {
@@ -270,7 +270,7 @@ export function eventLine(event: FiringPluginEvent): { text: string; subject: st
   return { text: `${NOUN[event.event][0]} at ${event.account.handle}`, subject: null };
 }
 
-/** The runs table's "Fired by": "Email · riley@northwind", "2 emails · a minute apart", "Mention in #sales · Sam Taylor". */
+/** The runs table's "Fired by": "Email · riley@globex", "2 emails · a minute apart", "Mention in #sales · Sam Taylor". */
 export function firedByLine(firing: Pick<Firing, "plugin" | "summary">): string {
   const plugin = firing.plugin;
   if (!plugin?.events.length) return firing.summary;
