@@ -203,6 +203,16 @@ impl RemoteRunner {
             }
             _ => None,
         };
+        // The registry proxy, for sandboxes on an internal network of their own: the package
+        // registries, and a task's repos on the deployment's git proxy (contracts/run-locations.md,
+        // "Repos on a server").
+        let registry = match (&provider, config.per_run) {
+            (Some(_), true) => {
+                crate::registry_proxy::start_from_config(&config, &|name| std::env::var(name).ok())
+                    .await?
+            }
+            _ => None,
+        };
         let runner_sessions = match (&provider, &session_store) {
             (Some(provider), Some(store)) => Some(Arc::new(crate::sessions::Sessions::new(
                 store.clone(),
@@ -239,12 +249,13 @@ impl RemoteRunner {
             undelivered: Mutex::default(),
             // A run gets its session's sandbox when its context names one.
             sessions: runner_sessions,
-            // Nor repos yet (contracts/github.md, "Not in v1").
+            // No git proxy of its own: a task's repos come through the deployment's
+            // (contracts/run-locations.md, "Repos on a server").
             git: None,
+            server_repos: true,
             view: host_views.as_ref().map(|views| views.proxy.clone()),
             host_view: host_views,
-            // Nor a registry proxy: its sandboxes' network is its own machine's.
-            registry: None,
+            registry,
         });
         let images = parse_images(config.images.as_deref(), &default_images());
         tracing::info!(

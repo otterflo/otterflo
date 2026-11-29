@@ -15,6 +15,8 @@
 //!   given: the storage proxy on loopback, the agent's ids, names to hide, where it may write;
 //! - `control`: a request to the daemon's control socket (`0600`, the daemon's own), from a
 //!   short list: `status`, `roots`, `changes`, `save-back`, `unmount`;
+//! - `hole`: a repo folder for a daemon already mounted (a session's next run), at a folder the
+//!   helper names itself, under the key's state (`repos/<mount id>`);
 //! - `stop` and `remove`: unmount (lazily, so a stuck daemon can't hold it), then the key's
 //!   folders.
 //!
@@ -69,6 +71,7 @@ impl Layout {
             root: self.views.join(key),
             mnt: self.views.join(key).join("mnt"),
             state: self.state.join(key),
+            repos: self.state.join(key).join("repos"),
             token: run.join("token.json"),
             map: run.join("map"),
             daemon: run.join("daemon"),
@@ -88,6 +91,8 @@ pub struct KeyPaths {
     pub mnt: PathBuf,
     /// Its cache and draft.
     pub state: PathBuf,
+    /// Its repo folders (holes), one per repo mount: `<state>/repos/<mount id>`.
+    pub repos: PathBuf,
     /// The runner's files for it: the token and the map.
     pub run: PathBuf,
     pub token: PathBuf,
@@ -117,12 +122,38 @@ pub enum Request {
         #[serde(default)]
         timeout_seconds: Option<u64>,
     },
+    /// A repo folder for the key's daemon, already mounted.
+    Hole {
+        key: String,
+        hole: Hole,
+    },
     Stop {
         key: String,
     },
     Remove {
         key: String,
     },
+}
+
+/// A repo folder in the view (contracts/workspace-view.md, "Repo folders"): its path there, and
+/// its repo mount's id, which names its folder on the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hole {
+    pub path: String,
+    pub mount: String,
+}
+
+impl Hole {
+    fn check(&self) -> Result<(), String> {
+        if !view_path(&self.path) || self.path == "/" {
+            return Err("a hole's path must be an absolute view path below the top".into());
+        }
+        if !valid_key(&self.mount) {
+            return Err("a hole's mount must be a repo mount's id".into());
+        }
+        Ok(())
+    }
 }
 
 /// What a daemon is started with: everything else the helper decides.
@@ -140,6 +171,9 @@ pub struct MountArgs {
     /// A task run's folder: changes only there.
     #[serde(default)]
     pub write_under: Option<String>,
+    /// Its repos' folders.
+    #[serde(default)]
+    pub holes: Vec<Hole>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -241,6 +275,12 @@ impl MountArgs {
         {
             return Err("writeUnder must be an absolute view path".into());
         }
+        if self.holes.len() > 32 {
+            return Err("a view takes up to 32 repo folders".into());
+        }
+        for hole in &self.holes {
+            hole.check()?;
+        }
         Ok(())
     }
 }
@@ -272,6 +312,12 @@ pub fn mount_command(layout: &Layout, key: &KeyPaths, args: &MountArgs) -> Vec<S
     ];
     for name in &args.hide {
         command.extend(["--hide".into(), name.clone()]);
+    }
+    for hole in &args.holes {
+        command.extend([
+            "--hole".into(),
+            format!("{}={}", hole.path, path(&key.repos.join(&hole.mount))),
+        ]);
     }
     for name in ["AGENTS.md", "CLAUDE.md"] {
         command.extend([
@@ -382,6 +428,7 @@ impl Helper {
             Request::Prepare { key }
             | Request::Mount { key, .. }
             | Request::Control { key, .. }
+            | Request::Hole { key, .. }
             | Request::Stop { key }
             | Request::Remove { key } => key.clone(),
         };
@@ -402,6 +449,9 @@ impl Helper {
                     .control(&paths, &command, timeout_seconds)
                     .await
                     .unwrap_or_else(Answer::error);
+            }
+            Request::Hole { hole, .. } => {
+                return self.hole(&paths, &hole).await.unwrap_or_else(Answer::error);
             }
             Request::Stop { .. } => self.stop(&paths).await,
             Request::Remove { .. } => self.remove(&paths).await,
@@ -427,6 +477,7 @@ impl Helper {
         make(&paths.state, view, 0o700)?;
         make(&paths.state.join("cache"), view, 0o700)?;
         make(&paths.state.join("draft"), view, 0o700)?;
+        make(&paths.repos, view, 0o700)?;
         // The runner writes the token and the map here; the daemon reads them (setgid group).
         make(&paths.run, (runner.0, view.1), 0o2750)?;
         make(&paths.map, (runner.0, view.1), 0o2750)?;
@@ -441,6 +492,11 @@ impl Helper {
             return Err("its view is mounted already: stop it first".into());
         }
         self.prepare(paths)?;
+        for hole in &args.holes {
+            self.system
+                .folder(&paths.repos.join(&hole.mount), view, 0o700)
+                .map_err(|e| format!("the repo folder {} couldn't be made ({e})", hole.path))?;
+        }
         let command = mount_command(&self.layout, paths, args);
         self.system
             .start(&self.layout.view_user, &command, &paths.log)
@@ -491,6 +547,39 @@ impl Helper {
             )
             .await
             .map_err(|e| format!("the control request didn't run ({e})"))?;
+        Ok(Answer {
+            ok: code == 0,
+            output: Some(output),
+            ..Answer::default()
+        })
+    }
+
+    /// A repo folder for a daemon already mounted: made on the host, then given to the daemon.
+    async fn hole(&self, paths: &KeyPaths, hole: &Hole) -> Result<Answer, String> {
+        let (view, _) = self.ids()?;
+        hole.check()?;
+        if !self.system.is_mount_point(&paths.mnt) {
+            return Err("its view isn't mounted: a new daemon takes its holes at mount".into());
+        }
+        let dir = paths.repos.join(&hole.mount);
+        self.system
+            .folder(&dir, view, 0o700)
+            .map_err(|e| format!("the repo folder {} couldn't be made ({e})", hole.path))?;
+        let (code, output) = self
+            .system
+            .run(
+                &[
+                    self.layout.fuse.to_string_lossy().into_owned(),
+                    "hole".into(),
+                    "--control".into(),
+                    paths.control.to_string_lossy().into_owned(),
+                    hole.path.clone(),
+                    dir.to_string_lossy().into_owned(),
+                ],
+                Duration::from_secs(30),
+            )
+            .await
+            .map_err(|e| format!("the hole request didn't run ({e})"))?;
         Ok(Answer {
             ok: code == 0,
             output: Some(output),
@@ -878,6 +967,10 @@ pub(crate) mod tests {
             gid: 1000,
             hide: vec![".claude".into(), ".mcp.json".into()],
             write_under: Some("/Marketing/Spring launch".into()),
+            holes: vec![Hole {
+                path: "/Marketing/Spring launch/site".into(),
+                mount: "4c1f8f4e-1111-4000-8000-000000000001".into(),
+            }],
         }
     }
 
@@ -926,6 +1019,10 @@ pub(crate) mod tests {
             at(&format!("/var/lib/otterflo-view/{KEY}/draft")),
             ((997, 997), 0o700)
         );
+        assert_eq!(
+            at(&format!("/var/lib/otterflo-view/{KEY}/repos")),
+            ((997, 997), 0o700)
+        );
     }
 
     #[tokio::test]
@@ -944,8 +1041,15 @@ pub(crate) mod tests {
         assert_eq!(
             command,
             format!(
-                "/usr/local/bin/otterflo-fuse mount --workspace 4d3c2b1a-0000-4000-8000-000000000001 --cache /var/lib/otterflo-view/{KEY}/cache --draft /var/lib/otterflo-view/{KEY}/draft --token-file /run/otterflo-view/{KEY}/token.json --storage-url http://127.0.0.1:4312/ --uid 1000 --gid 1000 --allow-other --hide .claude --hide .mcp.json --virtual AGENTS.md=/run/otterflo-view/{KEY}/map/AGENTS.md --virtual CLAUDE.md=/run/otterflo-view/{KEY}/map/CLAUDE.md --write-under /Marketing/Spring launch --control /run/otterflo-view/{KEY}/daemon/control.sock /var/lib/otterflo-runner/views/{KEY}/mnt"
+                "/usr/local/bin/otterflo-fuse mount --workspace 4d3c2b1a-0000-4000-8000-000000000001 --cache /var/lib/otterflo-view/{KEY}/cache --draft /var/lib/otterflo-view/{KEY}/draft --token-file /run/otterflo-view/{KEY}/token.json --storage-url http://127.0.0.1:4312/ --uid 1000 --gid 1000 --allow-other --hide .claude --hide .mcp.json --hole /Marketing/Spring launch/site=/var/lib/otterflo-view/{KEY}/repos/4c1f8f4e-1111-4000-8000-000000000001 --virtual AGENTS.md=/run/otterflo-view/{KEY}/map/AGENTS.md --virtual CLAUDE.md=/run/otterflo-view/{KEY}/map/CLAUDE.md --write-under /Marketing/Spring launch --control /run/otterflo-view/{KEY}/daemon/control.sock /var/lib/otterflo-runner/views/{KEY}/mnt"
             )
+        );
+        // Each repo's folder, the view's own, before the daemon starts.
+        assert_eq!(
+            system.folders.lock().unwrap()[&PathBuf::from(format!(
+                "/var/lib/otterflo-view/{KEY}/repos/4c1f8f4e-1111-4000-8000-000000000001"
+            ))],
+            ((997, 997), 0o700)
         );
         // Mounted already: not a second daemon.
         let again = helper
@@ -1004,6 +1108,25 @@ pub(crate) mod tests {
                 },
                 "isn't one of",
             ),
+            (
+                mount(|a| a.holes[0].mount = "../../etc".into()),
+                "repo mount's id",
+            ),
+            (mount(|a| a.holes[0].path = "/".into()), "below the top"),
+            (
+                mount(|a| a.holes[0].path = "/Marketing/../Finance".into()),
+                "below the top",
+            ),
+            (
+                Request::Hole {
+                    key: KEY.into(),
+                    hole: Hole {
+                        path: "/Marketing/site".into(),
+                        mount: "m/../../x".into(),
+                    },
+                },
+                "repo mount's id",
+            ),
         ];
         for (request, says) in cases {
             let answer = helper.handle(request.clone()).await;
@@ -1012,6 +1135,50 @@ pub(crate) mod tests {
             assert!(error.contains(says), "{request:?}: {error}");
         }
         assert!(system.started.lock().unwrap().is_empty(), "started nothing");
+    }
+
+    /// A session's next run with a new repo: the folder is made on the host, then given to the
+    /// daemon mounted already; with no daemon, it waits for the next mount.
+    #[tokio::test]
+    async fn gives_a_mounted_daemon_a_new_repo_folder_it_names_itself() {
+        let (helper, system) = helper();
+        let hole = Hole {
+            path: "/Marketing/Spring launch/api".into(),
+            mount: "4c1f8f4e-2222-4000-8000-000000000002".into(),
+        };
+        let early = helper
+            .handle(Request::Hole {
+                key: KEY.into(),
+                hole: hole.clone(),
+            })
+            .await;
+        assert!(early.error.unwrap().contains("isn't mounted"));
+        helper
+            .handle(Request::Mount {
+                key: KEY.into(),
+                mount: args(),
+            })
+            .await;
+        *system.control_output.lock().unwrap() = "{\"ok\":true}\n".into();
+        let answer = helper
+            .handle(Request::Hole {
+                key: KEY.into(),
+                hole,
+            })
+            .await;
+        assert!(answer.ok, "{answer:?}");
+        let dir =
+            format!("/var/lib/otterflo-view/{KEY}/repos/4c1f8f4e-2222-4000-8000-000000000002");
+        assert_eq!(
+            system.folders.lock().unwrap()[&PathBuf::from(&dir)],
+            ((997, 997), 0o700)
+        );
+        assert_eq!(
+            system.ran.lock().unwrap().last().unwrap().join(" "),
+            format!(
+                "/usr/local/bin/otterflo-fuse hole --control /run/otterflo-view/{KEY}/daemon/control.sock /Marketing/Spring launch/api {dir}"
+            )
+        );
     }
 
     #[tokio::test]

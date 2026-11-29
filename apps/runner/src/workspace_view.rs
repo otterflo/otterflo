@@ -1366,6 +1366,7 @@ pub(crate) mod tests {
                 author_email: "alex@acme.example".into(),
                 commit_message: String::new(),
                 sparse: false,
+                server: None,
             }],
         );
         let view = ViewRun {
@@ -1417,6 +1418,7 @@ pub(crate) mod tests {
                 author_email: "alex@acme.example".into(),
                 commit_message: String::new(),
                 sparse: false,
+                server: None,
             }],
         );
         let view = ViewRun {

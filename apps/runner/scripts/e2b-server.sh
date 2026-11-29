@@ -1,9 +1,10 @@
 #!/bin/sh
 # A runner installed on a server, checked on an E2B stand-in for one (contracts/run-locations.md,
 # "A personal or team server"): tests/server.rs, as root on Debian 13 with systemd, Docker
-# Engine (Debian's), gVisor (the install script's pinned release) and bindfs. Opt in: it costs a
-# little E2B time (E2B_API_KEY in apps/runner/.env), and the stand-in reaches Debian's mirrors,
-# gVisor's release and Docker Hub (busybox). Nothing is installed on this computer: the test is
+# Engine (Debian's), gVisor (the install script's pinned release), bindfs, git and socat (the git
+# proxy's TLS front, with a test CA made there). Opt in: it costs a little E2B time (E2B_API_KEY
+# in apps/runner/.env), and the stand-in reaches Debian's mirrors, gVisor's release, Docker Hub
+# (busybox, alpine) and Alpine's mirror (git). Nothing is installed on this computer: the test is
 # built for x86_64 in a throwaway container (Debian's cross toolchain, a volume of its own), and
 # the stand-in is removed when it ends.
 #
@@ -41,7 +42,7 @@ cat >"$work/setup.sh" <<'EOF'
 set -eu
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null
-apt-get install -y -qq docker.io docker-cli fuse3 bindfs bzip2 iproute2 procps >/dev/null
+apt-get install -y -qq docker.io docker-cli fuse3 bindfs bzip2 iproute2 procps git socat openssl >/dev/null
 base=https://storage.googleapis.com/gvisor/releases/release/20261116.0/x86_64
 mkdir -p /tmp/gv && cd /tmp/gv
 curl -fsSLO $base/gvisor.tar.bz2 && curl -fsSLO $base/gvisor.tar.bz2.sha512 && sha512sum -c gvisor.tar.bz2.sha512 >/dev/null
@@ -54,7 +55,17 @@ grep -qs '^user_allow_other' /etc/fuse.conf || echo user_allow_other >>/etc/fuse
 for user in otterflo-runner otterflo-view; do id "$user" >/dev/null 2>&1 || useradd --system --user-group --no-create-home --shell /usr/sbin/nologin "$user"; done
 docker pull -q busybox:1.37.0 >/dev/null
 printf 'FROM busybox:1.37.0\nUSER 65534:65534\n' | docker build -q -t otterflo-server-test:nobody - >/dev/null
-echo "docker $(docker version --format '{{.Server.Version}}'), $(runsc --version | head -n 1), $(bindfs --version | head -n 1)"
+tls=/root/otterflo-server-test-tls
+rm -rf "$tls" && mkdir -p "$tls/image" && cd "$tls"
+openssl req -x509 -newkey rsa:2048 -nodes -keyout ca.key -out ca.pem -days 1 -subj '/CN=Otterflo test CA' -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -keyout front.key -out front.csr -subj '/CN=git.otterflo.test' 2>/dev/null
+printf 'subjectAltName=DNS:git.otterflo.test\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\n' > ext
+openssl x509 -req -in front.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out front.pem -days 1 -extfile ext 2>/dev/null
+cp ca.pem image/otterflo-test-ca.crt
+printf 'FROM alpine:3.22\nRUN apk add --no-cache git ca-certificates >/dev/null\nCOPY otterflo-test-ca.crt /usr/local/share/ca-certificates/\nRUN update-ca-certificates 2>/dev/null\nUSER 65534:65534\n' > image/Dockerfile
+docker build -q -t otterflo-server-test:git image >/dev/null
+cd /
+echo "docker $(docker version --format '{{.Server.Version}}'), $(runsc --version | head -n 1), $(bindfs --version | head -n 1), $(git --version), $(socat -V | sed -n 's/^socat version \([^ ]*\).*/socat \1/p')"
 EOF
 $standin run "$work/setup.sh" 900
 $standin upload "$work/server" /root/server

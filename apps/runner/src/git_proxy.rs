@@ -7,6 +7,11 @@
 //!   upstream first, through `git http-backend`.
 //! - Pushes go to the run's branch only, into a scratch repo of the run's, then ask the person
 //!   (rule `git_push`), then go upstream with a lease, and only then into the mirror.
+//! - **Servers' runs** (contracts/run-locations.md, "Repos on a server"): a token this runner
+//!   didn't open comes with its run's id (`Otterflo-Run`), and the proxy asks the API whether a
+//!   server's runner holds that run (`GET /internal/runs/:runId/github/remote`), keeping the
+//!   answer a minute. Every rule stays here: their pushes ask through the API's card
+//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
@@ -44,6 +49,13 @@ const MAX_FETCH_REQUEST_BYTES: usize = 64 * 1024 * 1024;
 const WAITING_EVERY: Duration = Duration::from_secs(20);
 /// An upstream header is asked for again this long before it expires.
 const UPSTREAM_MARGIN_SECONDS: i64 = 5 * 60;
+/// The header a server's runner sends beside its run's token: the token is a MAC that names no
+/// run, and the API is asked by run.
+pub const RUN_HEADER: &str = "otterflo-run";
+/// How long the API's answer about a server's run is kept (a refusal too).
+pub const REMOTE_FRESH: Duration = Duration::from_secs(60);
+/// A refused run is forgotten this long after it was asked about.
+const REMOTE_FORGET: Duration = Duration::from_secs(10 * 60);
 
 /// One repo in a run's context (contracts/github.md, "Runs").
 #[derive(Clone, Deserialize)]
@@ -172,6 +184,14 @@ fn with_port(url: &str, port: u16) -> Option<String> {
     (!host.is_empty()).then(|| format!("{scheme}://{host}:{port}"))
 }
 
+/// Who answers a run's push that asks.
+enum Asks {
+    /// The run's own harness, in this runner.
+    Run(Arc<dyn Callbacks>),
+    /// A server's run: the API holds the card in its person's Inbox.
+    Api,
+}
+
 /// One run's access to one repo.
 pub struct RepoAccess {
     pub run_id: String,
@@ -181,7 +201,7 @@ pub struct RepoAccess {
     pub rules: Rules,
     pub repo: RepoContext,
     pub mirror: PathBuf,
-    callbacks: Arc<dyn Callbacks>,
+    asks: Asks,
     api: Arc<dyn Api>,
     upstream: AsyncMutex<Option<GitUpstream>>,
     /// An `always_allow` answered one of the run's pushes: the rest go without asking.
@@ -219,6 +239,25 @@ impl RepoAccess {
     pub fn pushed(&self) -> Option<String> {
         self.pushed.lock().unwrap().clone()
     }
+
+    /// A server's run's, taken through the API.
+    pub fn from_server(&self) -> bool {
+        matches!(self.asks, Asks::Api)
+    }
+}
+
+/// Where servers' runs are checked, and for how long an answer is kept.
+struct Remote {
+    api: Arc<dyn Api>,
+    fresh: Duration,
+}
+
+/// What the API last said about a server's run.
+#[derive(Default)]
+struct Checked {
+    at: Option<std::time::Instant>,
+    /// Its repos' tokens; none when the API refused it.
+    tokens: Vec<String>,
 }
 
 struct Inner {
@@ -226,6 +265,10 @@ struct Inner {
     tokens: Mutex<HashMap<String, Arc<RepoAccess>>>,
     mirrors: Arc<Mirrors>,
     public_url: Option<String>,
+    /// The API, for servers' runs' tokens. Unset: this runner's own runs only.
+    remote: std::sync::OnceLock<Remote>,
+    /// Servers' runs, by id, as the API last said.
+    remote_runs: Mutex<HashMap<String, Arc<AsyncMutex<Checked>>>>,
 }
 
 pub struct GitProxy {
@@ -243,6 +286,8 @@ impl GitProxy {
             tokens: Mutex::new(HashMap::new()),
             mirrors: Arc::new(Mirrors::new(options.mirror_dir.clone(), options.fresh)),
             public_url: options.public_url.clone(),
+            remote: std::sync::OnceLock::new(),
+            remote_runs: Mutex::new(HashMap::new()),
         });
         let shutdown = CancellationToken::new();
         let app = axum::Router::new()
@@ -291,6 +336,37 @@ impl GitProxy {
         self.inner.tokens.lock().unwrap().get(token).cloned()
     }
 
+    /// Takes servers' runs' tokens too, asking `api` (the deployment's, with the agents service
+    /// token) about each run, and every `REMOTE_FRESH` checks again the runs it took, so an
+    /// ended run's tokens stop and its push repos go. Once only: later calls change nothing.
+    pub fn take_servers_runs(&self, api: Arc<dyn Api>) {
+        self.take_servers_runs_for(api, REMOTE_FRESH);
+    }
+
+    /// As `take_servers_runs`, keeping each answer for `fresh` (tests).
+    pub fn take_servers_runs_for(&self, api: Arc<dyn Api>, fresh: Duration) {
+        let remote = Remote {
+            api: api.clone(),
+            fresh,
+        };
+        if self.inner.remote.set(remote).is_err() {
+            return;
+        }
+        let inner = self.inner.clone();
+        let stop = self.shutdown.clone();
+        tokio::spawn(async move {
+            let mut every = tokio::time::interval(fresh);
+            every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            every.tick().await;
+            loop {
+                tokio::select! {
+                    _ = stop.cancelled() => return,
+                    _ = every.tick() => sweep_remote(&inner, api.as_ref()).await,
+                }
+            }
+        });
+    }
+
     /// Opens a task run's repos: refreshes each mirror from upstream, decides whether its checkout
     /// is sparse, and lets the run's tokens in. The checkouts' paths are relative to the run's
     /// folder. An error says, in plain words, why the run can't work on its repos.
@@ -319,7 +395,7 @@ impl GitProxy {
                 rules: ctx.rules.clone(),
                 repo: repo.clone(),
                 mirror: mirror.clone(),
-                callbacks: callbacks.clone(),
+                asks: Asks::Run(callbacks.clone()),
                 api: api.clone(),
                 upstream: AsyncMutex::new(None),
                 always: AtomicBool::new(false),
@@ -380,6 +456,7 @@ impl GitProxy {
                     repo.commit_message.clone()
                 },
                 sparse,
+                server: None,
             });
         }
         Ok(checkouts)
@@ -405,6 +482,188 @@ impl GitProxy {
     pub fn stop(&self) {
         self.inner.tokens.lock().unwrap().clear();
         self.shutdown.cancel();
+    }
+}
+
+// --- Servers' runs -----------------------------------------------------------------------------
+
+/// The run id a server's runner sends beside its token: a run id's characters only.
+fn run_header(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(RUN_HEADER)?.to_str().ok()?.trim();
+    (!value.is_empty()
+        && value.len() <= 64
+        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    .then(|| value.to_string())
+}
+
+/// The rule `git_push` as the API says it for a server's run: None asks.
+fn push_rules(git_push: Option<&str>) -> Rules {
+    let rule = match git_push {
+        Some("allowed") => Some(Rule::Allowed),
+        Some("off") => Some(Rule::Off),
+        Some("ask") => Some(Rule::Ask),
+        _ => None,
+    };
+    rule.map(|rule| Rules::from_iter([(GIT_PUSH, rule)]))
+        .unwrap_or_default()
+}
+
+/// A server's run's access for `token`: what the API said within `REMOTE_FRESH`, else asked
+/// again. Ok(None): not a token of that run, or not a run the API lets in. Err: the API can't
+/// be asked now.
+async fn remote_access(
+    inner: &Inner,
+    api: &dyn Api,
+    run_id: &str,
+    token: &str,
+) -> Result<Option<Arc<RepoAccess>>, String> {
+    let cell = {
+        let mut runs = inner.remote_runs.lock().unwrap();
+        runs.entry(run_id.to_string()).or_default().clone()
+    };
+    let mut checked = cell.lock().await;
+    if checked.at.is_none_or(|at| at.elapsed() >= fresh_of(inner)) {
+        check_remote(inner, api, run_id, &mut checked).await?;
+    }
+    if !checked.tokens.iter().any(|known| known == token) {
+        return Ok(None);
+    }
+    Ok(inner.tokens.lock().unwrap().get(token).cloned())
+}
+
+/// Asks the API about a server's run, and lets its repos' tokens in (keeping the accesses it
+/// had, so `always_allow` and a push under way carry on), or closes it.
+async fn check_remote(
+    inner: &Inner,
+    api: &dyn Api,
+    run_id: &str,
+    checked: &mut Checked,
+) -> Result<(), String> {
+    let run = match api.git_remote_run(run_id).await {
+        Ok(run) if run.run_id == run_id => run,
+        Ok(_) => {
+            close_remote(inner, run_id, &[]);
+            checked.tokens.clear();
+            checked.at = Some(std::time::Instant::now());
+            return Ok(());
+        }
+        Err(error) if matches!(error.status, 400 | 403 | 404 | 409) => {
+            close_remote(inner, run_id, &[]);
+            checked.tokens.clear();
+            checked.at = Some(std::time::Instant::now());
+            return Ok(());
+        }
+        Err(error) => return Err(error.message),
+    };
+    let namespace = run
+        .workspace_id
+        .clone()
+        .unwrap_or_else(|| format!("runner-{}", run.runner_id));
+    let mut tokens = Vec::new();
+    for repo in &run.repos {
+        let had = inner
+            .tokens
+            .lock()
+            .unwrap()
+            .get(&repo.git_token)
+            .filter(|access| access.run_id == run_id && access.from_server())
+            .cloned();
+        if had.is_none() {
+            let mirror = inner.mirrors.path(&namespace, &repo.repo);
+            inner.mirrors.ensure(&mirror, &repo.base_branch).await?;
+            let access = Arc::new(RepoAccess {
+                run_id: run_id.to_string(),
+                workspace_id: namespace.clone(),
+                person: run.person.name.clone(),
+                agent: run.agent.name.clone(),
+                rules: push_rules(run.git_push.as_deref()),
+                repo: repo.clone(),
+                mirror,
+                asks: Asks::Api,
+                api: api_of(inner),
+                upstream: AsyncMutex::new(None),
+                always: AtomicBool::new(false),
+                pushing: AsyncMutex::new(()),
+                pushed: Mutex::new(None),
+            });
+            inner
+                .tokens
+                .lock()
+                .unwrap()
+                .insert(repo.git_token.clone(), access);
+        }
+        tokens.push(repo.git_token.clone());
+    }
+    close_remote(inner, run_id, &tokens);
+    checked.tokens = tokens;
+    checked.at = Some(std::time::Instant::now());
+    Ok(())
+}
+
+fn api_of(inner: &Inner) -> Arc<dyn Api> {
+    inner
+        .remote
+        .get()
+        .map(|remote| remote.api.clone())
+        .expect("servers' runs are taken with an API")
+}
+
+fn fresh_of(inner: &Inner) -> Duration {
+    inner
+        .remote
+        .get()
+        .map(|remote| remote.fresh)
+        .unwrap_or(REMOTE_FRESH)
+}
+
+/// A server's run's tokens stop working, but those in `keep`, and its push repos go with them.
+fn close_remote(inner: &Inner, run_id: &str, keep: &[String]) {
+    let closed: Vec<Arc<RepoAccess>> = {
+        let mut tokens = inner.tokens.lock().unwrap();
+        let gone: Vec<String> = tokens
+            .iter()
+            .filter(|(token, access)| {
+                access.run_id == run_id && access.from_server() && !keep.contains(token)
+            })
+            .map(|(token, _)| token.clone())
+            .collect();
+        gone.iter()
+            .filter_map(|token| tokens.remove(token))
+            .collect()
+    };
+    if !closed.is_empty() {
+        let mirrors: Vec<PathBuf> = closed.iter().map(|access| access.mirror.clone()).collect();
+        inner.mirrors.forget_run(&mirrors, run_id);
+    }
+}
+
+/// Checks again the servers' runs it took whose answer is older than its freshness, and forgets
+/// refusals after `REMOTE_FORGET`.
+async fn sweep_remote(inner: &Inner, api: &dyn Api) {
+    let runs: Vec<(String, Arc<AsyncMutex<Checked>>)> = inner
+        .remote_runs
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|(id, cell)| (id.clone(), cell.clone()))
+        .collect();
+    for (run_id, cell) in runs {
+        let Ok(mut checked) = cell.try_lock() else {
+            continue;
+        };
+        let age = checked.at.map(|at| at.elapsed());
+        if checked.tokens.is_empty() {
+            if age.is_none_or(|age| age >= REMOTE_FORGET) {
+                drop(checked);
+                inner.remote_runs.lock().unwrap().remove(&run_id);
+            }
+            continue;
+        }
+        if age.is_some_and(|age| age >= fresh_of(inner))
+            && let Err(message) = check_remote(inner, api, &run_id, &mut checked).await
+        {
+            tracing::warn!("Git proxy: run {run_id} couldn't be checked again: {message}");
+        }
     }
 }
 
@@ -476,8 +735,34 @@ async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
     let Some((repo, route)) = parse_path(request.uri().path()) else {
         return plain(StatusCode::NOT_FOUND, "Not found.");
     };
-    let access = bearer(request.headers())
-        .and_then(|token| inner.tokens.lock().unwrap().get(&token).cloned());
+    let token = bearer(request.headers());
+    let found = token
+        .as_ref()
+        .and_then(|token| inner.tokens.lock().unwrap().get(token).cloned());
+    let access = match (found, inner.remote.get(), &token) {
+        (Some(access), _, _) if !access.from_server() => Some(access),
+        // A server's run: its token is checked with the API at most every REMOTE_FRESH.
+        (found, Some(remote), Some(token)) => {
+            let api = &remote.api;
+            let run_id = found
+                .map(|access| access.run_id.clone())
+                .or_else(|| run_header(request.headers()));
+            match run_id {
+                None => None,
+                Some(run_id) => match remote_access(&inner, api.as_ref(), &run_id, token).await {
+                    Ok(access) => access,
+                    Err(message) => {
+                        tracing::warn!("Git proxy: run {run_id} can't be checked: {message}");
+                        return plain(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "Otterflo can't check this run's token right now. Try again in a minute.",
+                        );
+                    }
+                },
+            }
+        }
+        _ => None,
+    };
     let Some(access) = access.filter(|access| access.repo.repo.eq_ignore_ascii_case(&repo)) else {
         return plain(
             StatusCode::UNAUTHORIZED,
@@ -1267,7 +1552,20 @@ async fn gate(
             }
         })
     };
-    let decision = access.callbacks.request_approval(request).await;
+    let decision = match &access.asks {
+        Asks::Run(callbacks) => callbacks.request_approval(request).await,
+        // A server's run: the API's card, held until its person answers.
+        Asks::Api => match access.api.git_push_approval(&access.run_id, &request).await {
+            Ok(decision) => Some(decision),
+            Err(error) => {
+                waiting.abort();
+                return Some(format!(
+                    "the push couldn't be put to {}: {}",
+                    access.person, error.message
+                ));
+            }
+        },
+    };
     waiting.abort();
     match decision {
         None => Some("the run stopped before anyone answered".into()),
@@ -1303,6 +1601,32 @@ mod tests {
     }
 
     const SHA: &str = "1111111111111111111111111111111111111111";
+
+    /// A server's run (contracts/run-locations.md, "Repos on a server"): its id comes beside its
+    /// token, and its rule for pushes as the API says it.
+    #[test]
+    fn reads_a_servers_run_id_and_its_push_rule() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(run_header(&headers), None);
+        headers.insert(
+            RUN_HEADER,
+            HeaderValue::from_static("6a1b2c3d-0000-4000-8000-000000000001"),
+        );
+        assert_eq!(
+            run_header(&headers).as_deref(),
+            Some("6a1b2c3d-0000-4000-8000-000000000001")
+        );
+        for bad in ["../runs", "a b", ""] {
+            headers.insert(RUN_HEADER, HeaderValue::from_str(bad).unwrap());
+            assert_eq!(run_header(&headers), None, "{bad}");
+        }
+        let push = ToolRef::sandbox(GIT_PUSH, GIT_PUSH);
+        assert_eq!(rule_for(&push, &push_rules(Some("allowed"))), Rule::Allowed);
+        assert_eq!(rule_for(&push, &push_rules(Some("off"))), Rule::Off);
+        assert_eq!(rule_for(&push, &push_rules(Some("ask"))), Rule::Ask);
+        assert_eq!(rule_for(&push, &push_rules(None)), Rule::Ask);
+        assert_eq!(rule_for(&push, &push_rules(Some("sometimes"))), Rule::Ask);
+    }
 
     #[test]
     fn pushes_go_to_the_runs_branch_only_and_never_delete_it() {

@@ -177,9 +177,14 @@ fn host_reach(config: &Config) -> crate::docker::HostReach {
         Ok(ip) if !ip.is_unspecified() => ip,
         _ => std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST),
     };
+    // The model proxy (with the MCP relay), and the registry proxy beside it.
+    let mut ports = vec![config.proxy_port];
+    ports.extend(crate::registry_proxy::port_from(&|name| {
+        std::env::var(name).ok()
+    }));
     crate::docker::HostReach {
         names: Config::host_of(&config.proxy_url).into_iter().collect(),
-        relays: Arc::new(crate::host_reach::Relays::new(vec![config.proxy_port], to)),
+        relays: Arc::new(crate::host_reach::Relays::new(ports, to)),
     }
 }
 
@@ -339,6 +344,11 @@ impl Runner {
             },
         };
         let git = crate::git_proxy::GitProxy::from_env(&config.proxy_host, reach).await?;
+        // It also takes servers' runs' tokens, asking the API about each run
+        // (contracts/run-locations.md, "Repos on a server").
+        if let Some(git) = &git {
+            git.take_servers_runs(api.clone());
+        }
         // The workspace view's storage proxy: E2B only, behind WORKSPACE_VIEW=fuse
         // (contracts/workspace-view.md, "Runs").
         let view =
@@ -409,6 +419,7 @@ impl Runner {
             }),
             // The git proxy for task runs' repos (contracts/agent-runs.md, "Git proxy").
             git,
+            server_repos: false,
             view,
             host_view: None,
             registry,

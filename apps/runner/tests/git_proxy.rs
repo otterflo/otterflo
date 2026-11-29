@@ -6,7 +6,9 @@
 //! It needs only `git` (in the Docker images the tests run in).
 
 use async_trait::async_trait;
-use otterflo_runner::api::{Api, ApiError, ExpiredApproval, GitUpstream, StorageToken};
+use otterflo_runner::api::{
+    Api, ApiError, ExpiredApproval, GitUpstream, RemoteGitRun, StorageToken,
+};
 use otterflo_runner::git_proxy::{GitProxy, GitProxyOptions};
 use otterflo_runner::git_worktree::{self, CHECK_OUT, Checkout, FINISH};
 use otterflo_runner::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
@@ -72,6 +74,26 @@ struct FakeApi {
     upstream: PathBuf,
     pushes: Mutex<Vec<Value>>,
     upstream_calls: Mutex<u32>,
+    /// `GET …/github/remote`: a server's run, or the status it answers.
+    remote: Mutex<Result<Value, u16>>,
+    remote_calls: Mutex<Vec<String>>,
+    /// `POST …/github/push-approval`: the cards it held, and the person's answer.
+    held: Mutex<Vec<ApprovalRequest>>,
+    held_answer: Mutex<Option<ApprovalDecision>>,
+}
+
+impl FakeApi {
+    fn new(upstream: PathBuf) -> FakeApi {
+        FakeApi {
+            upstream,
+            pushes: Mutex::new(Vec::new()),
+            upstream_calls: Mutex::new(0),
+            remote: Mutex::new(Err(404)),
+            remote_calls: Mutex::new(Vec::new()),
+            held: Mutex::new(Vec::new()),
+            held_answer: Mutex::new(answer(Decision::AllowOnce, None)),
+        }
+    }
 }
 
 #[async_trait]
@@ -102,6 +124,29 @@ impl Api for FakeApi {
     async fn git_pushed(&self, _run_id: &str, push: &Value) -> Result<(), ApiError> {
         self.pushes.lock().unwrap().push(push.clone());
         Ok(())
+    }
+    async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
+        self.remote_calls.lock().unwrap().push(run_id.to_string());
+        match &*self.remote.lock().unwrap() {
+            Ok(run) if run["runId"] == run_id => Ok(serde_json::from_value(run.clone()).unwrap()),
+            Ok(_) | Err(404) => Err(ApiError {
+                status: 404,
+                message: "Run not found.".into(),
+            }),
+            Err(status) => Err(ApiError {
+                status: *status,
+                message: "This run has ended, so it gets no more GitHub access.".into(),
+            }),
+        }
+    }
+    async fn git_push_approval(
+        &self,
+        run_id: &str,
+        request: &ApprovalRequest,
+    ) -> Result<ApprovalDecision, ApiError> {
+        assert_eq!(run_id, RUN);
+        self.held.lock().unwrap().push(request.clone());
+        Ok(self.held_answer.lock().unwrap().clone().expect("an answer"))
     }
 }
 
@@ -226,11 +271,7 @@ async fn setup(rules: Value) -> Setup {
     })
     .await
     .unwrap();
-    let api = Arc::new(FakeApi {
-        upstream: upstream.clone(),
-        pushes: Mutex::new(Vec::new()),
-        upstream_calls: Mutex::new(0),
-    });
+    let api = Arc::new(FakeApi::new(upstream.clone()));
     let person = Arc::new(Person {
         answer: Mutex::new(answer(Decision::AllowOnce, None)),
         asked: Mutex::new(Vec::new()),
@@ -508,5 +549,158 @@ async fn a_huge_repo_is_checked_out_sparse_with_its_top_level_files_only() {
     assert_eq!(
         std::fs::read_to_string(repo.join("src/login.ts")).unwrap(),
         "login\n"
+    );
+}
+
+/// A run on a person's or a team's own server (contracts/run-locations.md, "Repos on a server"):
+/// its runner opened nothing here, so the deployment's proxy asks the API about the run its
+/// token comes with, keeps the answer a while, holds its pushes for the API's card, and stops
+/// taking its token once the API says the run ended.
+#[tokio::test]
+async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the_apis_card() {
+    let dir = TempDir::new();
+    ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
+    let upstream = dir.0.join("upstream.git");
+    let proxy = GitProxy::start(GitProxyOptions {
+        host: "127.0.0.1".into(),
+        port: 0,
+        public_url: None,
+        mirror_dir: dir.0.join("mirrors"),
+        fresh: Duration::from_millis(0),
+    })
+    .await
+    .unwrap();
+    let api = Arc::new(FakeApi::new(upstream.clone()));
+    // Long enough for the checkout's requests on a busy machine, short enough to wait out.
+    let fresh = Duration::from_secs(4);
+    proxy.take_servers_runs_for(api.clone(), fresh);
+    // The server's context, as the API gives it; the runner there makes its checkouts from it.
+    let ctx = context(&proxy, json!({}));
+    *api.remote.lock().unwrap() = Ok(json!({
+        "runId": RUN,
+        "runnerId": "9c0d1e2f-0000-4000-8000-000000000003",
+        "agent": { "id": "claude-code", "name": "Claude Code" },
+        "person": { "userId": "u1", "name": "Alex Morgan" },
+        "gitPush": null,
+        "repos": [{
+            "mountId": MOUNT, "path": "/Engineering/projects/app", "repo": "acme/app",
+            "baseBranch": "main", "branch": BRANCH,
+            "gitProxyUrl": ctx.repos[0].git_proxy_url, "gitToken": TOKEN,
+            "author": { "name": "Claude Code for Alex Morgan", "email": "agents@otterflo.invalid" },
+            "commitMessage": "DEV-12 Fix the login page",
+        }],
+    }));
+    let mut checkouts = git_worktree::server_checkouts(&ctx).unwrap();
+    let checkout = checkouts.remove(0);
+    let settings = dir.0.join("run-settings.config");
+    std::fs::write(&settings, git_worktree::settings_file(&checkout).content).unwrap();
+    let workdir = dir.0.join("workspace");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let repo = workdir.join(&checkout.relative);
+
+    // The token without its run: nothing, and the API isn't asked.
+    let script = format!(
+        "git -c include.path=/dev/null -c http.extraHeader='Authorization: Bearer {TOKEN}' ls-remote {}",
+        checkout.url
+    );
+    let (code, _, err) = sh(&dir.0, &script, &[]).await;
+    assert_ne!(code, 0, "{err}");
+    assert!(api.remote_calls.lock().unwrap().is_empty());
+
+    // The checkout, as the server's sandbox makes it: the API is asked once for all its requests.
+    let (code, out, err) = sh(
+        &workdir,
+        CHECK_OUT,
+        &[
+            repo.to_str().unwrap(),
+            &checkout.url,
+            "main",
+            BRANCH,
+            settings.to_str().unwrap(),
+            "0",
+            "",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(out, "checked-out origin/main");
+    assert_eq!(*api.remote_calls.lock().unwrap(), [RUN]);
+    let access = proxy.access(TOKEN).expect("the server's run's token is in");
+    assert!(access.from_server());
+    // Kept per workspace, or, when the API doesn't say which, per runner.
+    assert!(
+        access.mirror.starts_with(
+            dir.0
+                .join("mirrors")
+                .join("runner-9c0d1e2f-0000-4000-8000-000000000003")
+        )
+    );
+
+    // A push asks through the API's card, and "Always allow" stops asking for the rest of the run.
+    *api.held_answer.lock().unwrap() = answer(Decision::AlwaysAllow, None);
+    std::fs::write(repo.join("README.md"), "# App, fixed\n").unwrap();
+    let finish = |dir: PathBuf| async move {
+        sh(
+            &dir.clone(),
+            FINISH,
+            &[
+                dir.to_str().unwrap(),
+                BRANCH,
+                "main",
+                "DEV-12 Fix the login page",
+                "",
+            ],
+        )
+        .await
+    };
+    let (code, out, err) = finish(repo.clone()).await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("pushed 1"), "{out}\n{err}");
+    let held = api.held.lock().unwrap().clone();
+    assert_eq!(held.len(), 1);
+    assert_eq!(held[0].tool, "git_push");
+    assert_eq!(held[0].title, format!("Push 1 commit to {BRANCH}"));
+    assert_eq!(
+        held[0].details,
+        format!(
+            "Claude Code wants to push 1 commit to acme/app on GitHub, on the branch {BRANCH}."
+        )
+    );
+    assert_eq!(held[0].input["files"], json!(["README.md"]));
+    let tip = ok(&upstream, &format!("git rev-parse refs/heads/{BRANCH}")).await;
+    assert_eq!(api.pushes.lock().unwrap()[0]["after"], tip);
+    std::fs::write(repo.join("README.md"), "# App, fixed twice\n").unwrap();
+    let (code, out, err) = finish(repo.clone()).await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert!(out.contains("pushed 1"), "{out}\n{err}");
+    assert_eq!(api.held.lock().unwrap().len(), 1, "always allowed");
+
+    // A token it doesn't know, with another run's id: the API says no such server run, and git
+    // gets nothing. (The run's own token goes by the run it was taken for, whatever id comes with it.)
+    let other = "6a1b2c3d-0000-4000-8000-0000000000ff";
+    let script = format!(
+        "git -c include.path=/dev/null -c http.extraHeader='Authorization: Bearer ofg_someone-else' -c http.extraHeader='Otterflo-Run: {other}' ls-remote {}",
+        checkout.url
+    );
+    let (code, _, _) = sh(&dir.0, &script, &[]).await;
+    assert_ne!(code, 0);
+    assert!(
+        api.remote_calls
+            .lock()
+            .unwrap()
+            .contains(&other.to_string())
+    );
+
+    // The run ends: once the answer is older than it is kept, the token stops working, and its
+    // push repo goes.
+    *api.remote.lock().unwrap() = Err(409);
+    tokio::time::sleep(fresh + Duration::from_millis(100)).await;
+    let (code, _, err) = sh(&repo, "git fetch -q origin", &[]).await;
+    assert_ne!(code, 0, "{err}");
+    assert!(proxy.access(TOKEN).is_none());
+    let pushes = access.mirror.with_extension("pushes");
+    assert!(
+        std::fs::read_dir(&pushes).map(|d| d.count()).unwrap_or(0) == 0,
+        "the run's push repo is gone"
     );
 }

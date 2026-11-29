@@ -15,7 +15,7 @@
 //! later on a bind-mounted folder itself isn't seen (checked 2026-11-28), on its parent it is.
 
 use crate::sandbox::BindMount;
-use crate::view_helper::{Answer, KeyPaths, Layout, MountArgs, Request};
+use crate::view_helper::{Answer, Hole, KeyPaths, Layout, MountArgs, Request};
 use crate::workspace_view::{MountSpec, ViewPlace, control_answer};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -185,6 +185,25 @@ impl HostPlace {
     }
 }
 
+/// The view's repo folders as the helper takes them: each one's path in the view and its mount's
+/// id, the last part of the folder `workspace_view::hole_dir` names.
+fn host_holes(holes: &[(String, String)]) -> Result<Vec<Hole>, String> {
+    holes
+        .iter()
+        .map(|(path, dir)| {
+            let mount = Path::new(dir)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| crate::view_helper::valid_key(name))
+                .ok_or_else(|| format!("The repo folder {path} has no repo mount to name it"))?;
+            Ok(Hole {
+                path: path.clone(),
+                mount,
+            })
+        })
+        .collect()
+}
+
 /// Writes a file the daemon reads: the runner's, readable by the folder's group (`0640`),
 /// aside first, then in place.
 fn write_shared(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -273,17 +292,48 @@ impl ViewPlace for HostPlace {
         Ok(())
     }
 
+    /// The helper makes each repo's folder on the host, named by its mount (the sandbox's own
+    /// folder names aren't used). A new daemon takes them at mount; one mounted already, a
+    /// session's, is given the new ones. No dependency cache comes in on a server.
     async fn holes(
         &self,
         holes: &[(String, String)],
-        _fresh: bool,
+        fresh: bool,
         _run_id: &str,
     ) -> Result<(), String> {
-        if holes.is_empty() {
-            Ok(())
-        } else {
-            Err("Repo folders aren't in a server's workspace view yet: its runs check out no repos (contracts/run-locations.md, \"Repos on a server\").".into())
+        if fresh {
+            return Ok(());
         }
+        for hole in host_holes(holes)? {
+            let answer = self
+                .ask(
+                    Request::Hole {
+                        key: self.key.clone(),
+                        hole: hole.clone(),
+                    },
+                    Duration::from_secs(40),
+                )
+                .await?;
+            let said = answer.error.clone().or_else(|| {
+                answer
+                    .output
+                    .as_deref()
+                    .and_then(control_answer)
+                    .and_then(|value| {
+                        value
+                            .get("error")
+                            .and_then(|e| e.as_str())
+                            .map(str::to_string)
+                    })
+            });
+            if let Some(error) = said.filter(|error| !error.contains("exists")) {
+                return Err(format!(
+                    "The repo folder {} could not be set up: {error}",
+                    hole.path
+                ));
+            }
+        }
+        Ok(())
     }
 
     async fn start(&self, spec: &MountSpec) -> Result<(), String> {
@@ -294,6 +344,7 @@ impl ViewPlace for HostPlace {
             gid: spec.gid,
             hide: spec.hide.clone(),
             write_under: spec.write_under.clone(),
+            holes: host_holes(&spec.holes)?,
         };
         let answer = self
             .ask(
@@ -411,11 +462,22 @@ mod tests {
             uid: 1000,
             gid: 1000,
             hide: vec![],
-            holes: vec![],
+            holes: vec![(
+                "/Marketing/site".into(),
+                crate::workspace_view::hole_dir("4c1f8f4e-1111-4000-8000-000000000001"),
+            )],
             write_under: Some("/Marketing".into()),
         };
+        // A new daemon takes its repo folders at mount: nothing asked before it.
+        place.holes(&spec.holes, true, "run-1").await.unwrap();
         place.start(&spec).await.unwrap();
         assert_eq!(system.started.lock().unwrap()[0].0, "otterflo-view");
+        // Named by the repo mount, under the key's state on the host, not the sandbox's folder.
+        let command = system.started.lock().unwrap()[0].1.join(" ");
+        assert!(
+            command.contains(&format!("--hole /Marketing/site=/var/lib/otterflo-view/{key}/repos/4c1f8f4e-1111-4000-8000-000000000001 ")),
+            "{command}"
+        );
         *system.control_output.lock().unwrap() = "{\"roots\":[\"r1\"]}\n".into();
         let answer = place
             .control(&["roots"], Duration::from_secs(2))
@@ -430,11 +492,51 @@ mod tests {
             error.contains("isn't asked of a view on a server"),
             "{error}"
         );
+        // A session's daemon, mounted already, is given a new repo's folder; one it has stays.
+        *system.control_output.lock().unwrap() = "{\"ok\":true}\n".into();
+        place
+            .holes(
+                &[(
+                    "/Marketing/api".into(),
+                    crate::workspace_view::hole_dir("4c1f8f4e-2222-4000-8000-000000000002"),
+                )],
+                false,
+                "run-2",
+            )
+            .await
+            .unwrap();
+        assert!(
+            system
+                .ran
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .join(" ")
+                .contains(" hole --control ")
+        );
+        *system.control_output.lock().unwrap() =
+            "{\"error\":\"/Marketing/api exists already\"}\n".into();
+        place
+            .holes(
+                &[(
+                    "/Marketing/api".into(),
+                    crate::workspace_view::hole_dir("4c1f8f4e-2222-4000-8000-000000000002"),
+                )],
+                false,
+                "run-3",
+            )
+            .await
+            .unwrap();
         let error = place
-            .holes(&[("/Engineering/api".into(), "/x".into())], true, "run-1")
+            .holes(
+                &[("/Engineering/api".into(), "/x/../..".into())],
+                false,
+                "run-4",
+            )
             .await
             .unwrap_err();
-        assert!(error.contains("Repo folders aren't"), "{error}");
+        assert!(error.contains("no repo mount"), "{error}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

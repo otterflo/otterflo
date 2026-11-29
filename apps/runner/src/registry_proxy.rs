@@ -9,6 +9,8 @@
 //!   build ends, and the tunnels it opened close.
 //! - **Refusals are kept** by token, so the run's install step and its summary can say which host
 //!   the sandbox could not reach, and why.
+//! - **A token may reach a few more names**, on 443 too: a server's run reaches the deployment's
+//!   git proxy this way (contracts/run-locations.md, "Repos on a server").
 
 use base64::Engine;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -66,6 +68,15 @@ pub fn allowed(host: &str) -> bool {
 }
 
 // --- Settings ----------------------------------------------------------------------------------
+
+/// The port `REGISTRY_PROXY_PORT` says (default 4313), or None when it is off or unreadable: a
+/// runner on its server's host relays it to sandboxes beside the model proxy's.
+pub fn port_from(var: &dyn Fn(&str) -> Option<String>) -> Option<u16> {
+    match var("REGISTRY_PROXY_PORT").filter(|v| !v.trim().is_empty()) {
+        None => Some(DEFAULT_PORT),
+        Some(value) => value.trim().parse::<u16>().ok().filter(|port| *port != 0),
+    }
+}
 
 /// How sandboxes reach the registry proxy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -230,6 +241,8 @@ pub async fn start_from_config(
 /// One token's grant: its tunnels and what it was refused.
 struct Grant {
     owner: String,
+    /// Names beyond the registries this token reaches, lowercased.
+    hosts: Vec<String>,
     open: AtomicUsize,
     refused: Mutex<BTreeSet<String>>,
     /// Closes the grant's tunnels.
@@ -316,6 +329,11 @@ impl RegistryProxy {
     /// A token for a run or a build, with the variables for its sandbox's tools. Opening an
     /// owner again replaces its token.
     pub fn open(&self, owner: &str) -> Opened {
+        self.open_with_hosts(owner, &[])
+    }
+
+    /// As `open`, the token also reaching `hosts` (names, on 443): a server's run's git proxy.
+    pub fn open_with_hosts(&self, owner: &str, hosts: &[String]) -> Opened {
         self.close(owner);
         let mut bytes = [0u8; 32];
         aws_lc_rs::rand::fill(&mut bytes).expect("the system's random source works");
@@ -325,6 +343,11 @@ impl RegistryProxy {
         );
         let grant = Arc::new(Grant {
             owner: owner.to_string(),
+            hosts: hosts
+                .iter()
+                .map(|host| host.trim_end_matches('.').to_ascii_lowercase())
+                .filter(|host| !host.is_empty() && host.parse::<IpAddr>().is_err())
+                .collect(),
             open: AtomicUsize::new(0),
             refused: Mutex::default(),
             closed: CancellationToken::new(),
@@ -650,12 +673,13 @@ async fn serve(inner: Arc<Inner>, mut stream: TcpStream, stop: CancellationToken
         return None;
     };
     let literal = host.parse::<IpAddr>().is_ok() || host.contains(':');
-    if literal || port != PORT || !allowed(&host) {
+    let listed = allowed(&host) || grant.hosts.iter().any(|own| *own == host);
+    if literal || port != PORT || !listed {
         refuse(&host);
         tracing::info!("Registry proxy: refused {host}:{port} for {}", grant.owner);
         let reason = if literal {
             format!("Otterflo: {host} is an address, not a package registry this sandbox can reach")
-        } else if allowed(&host) {
+        } else if listed {
             format!("Otterflo: {host} is reachable on port 443 only")
         } else {
             format!("Otterflo: {host} is not a package registry this sandbox can reach")
@@ -674,7 +698,9 @@ async fn serve(inner: Arc<Inner>, mut stream: TcpStream, stop: CancellationToken
         .await;
         return None;
     }
-    let tunneled = tunnel(&inner, &grant, &host, head.rest, stream, &stop).await;
+    // A name the token was given (a server's git proxy) may be on a private network: the API named it.
+    let own = !allowed(&host);
+    let tunneled = tunnel(&inner, &grant, &host, own, head.rest, stream, &stop).await;
     grant.open.fetch_sub(1, Ordering::SeqCst);
     tunneled
 }
@@ -685,6 +711,7 @@ async fn tunnel(
     inner: &Inner,
     grant: &Grant,
     host: &str,
+    own: bool,
     early: Vec<u8>,
     mut client: TcpStream,
     stop: &CancellationToken,
@@ -694,7 +721,7 @@ async fn tunnel(
             .await
             .ok()
             .and_then(Result::ok),
-        None => connect_public(host).await,
+        None => connect_public(host, own).await,
     };
     let Some(mut upstream) = upstream else {
         answer(
@@ -739,13 +766,13 @@ async fn tunnel(
     Some(())
 }
 
-/// Connects to the first public address of `host`, on 443.
-async fn connect_public(host: &str) -> Option<TcpStream> {
+/// Connects to the first public address of `host`, on 443; to any of its addresses when `any`.
+async fn connect_public(host: &str, any: bool) -> Option<TcpStream> {
     let found = tokio::time::timeout(CONNECT_WAIT, tokio::net::lookup_host((host, PORT)))
         .await
         .ok()?
         .ok()?;
-    for address in found.filter(|a| !crate::endpoints::is_private(a.ip())) {
+    for address in found.filter(|a| any || !crate::endpoints::is_private(a.ip())) {
         if let Ok(Ok(stream)) =
             tokio::time::timeout(CONNECT_WAIT, TcpStream::connect(address)).await
         {
@@ -1003,6 +1030,66 @@ mod tests {
         );
         // Another run's refusals are its own.
         assert!(proxy.refused("run-4").is_empty());
+    }
+
+    /// A server's run reaches the deployment's git proxy too (contracts/run-locations.md, "Repos
+    /// on a server"): that name, for its token only, on 443 only.
+    #[tokio::test]
+    async fn a_token_given_a_name_reaches_it_and_no_other_token_does() {
+        let echo = echo().await;
+        let proxy = RegistryProxy::start(RegistryProxyOptions {
+            host: "127.0.0.1".into(),
+            port: 0,
+            public_url: "http://models.otterflo.internal:4313".into(),
+            no_proxy: vec![],
+            connect_to: HashMap::from([("git.otterflo.example".to_string(), echo)]),
+        })
+        .await
+        .unwrap();
+        let server = proxy.open_with_hosts(
+            "run-git",
+            &["Git.Otterflo.Example.".into(), "10.0.0.9".into()],
+        );
+        let other = proxy.open("run-other");
+        let connect = |target: &str, token: &str| {
+            format!(
+                "CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n{}\r\n",
+                basic(token)
+            )
+        };
+        let (mut stream, status) = ask(
+            &proxy,
+            &connect("git.otterflo.example:443", &server.token),
+            b"",
+        )
+        .await;
+        assert_eq!(status, "HTTP/1.1 200 Connection established");
+        let mut hello = [0u8; 6];
+        stream.read_exact(&mut hello).await.unwrap();
+        assert_eq!(&hello, b"hello ");
+        let (_, status) = ask(
+            &proxy,
+            &connect("git.otterflo.example:80", &server.token),
+            b"",
+        )
+        .await;
+        assert_eq!(
+            status,
+            "HTTP/1.1 403 Otterflo: git.otterflo.example is reachable on port 443 only"
+        );
+        // An address is never a name a token is given.
+        let (_, status) = ask(&proxy, &connect("10.0.0.9:443", &server.token), b"").await;
+        assert!(status.starts_with("HTTP/1.1 403"), "{status}");
+        let (_, status) = ask(
+            &proxy,
+            &connect("git.otterflo.example:443", &other.token),
+            b"",
+        )
+        .await;
+        assert_eq!(
+            status,
+            "HTTP/1.1 403 Otterflo: git.otterflo.example is not a package registry this sandbox can reach"
+        );
     }
 
     #[tokio::test]

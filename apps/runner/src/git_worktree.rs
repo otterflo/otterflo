@@ -5,7 +5,13 @@
 //!
 //! The checkouts of a run are registered here by `Coding::run` (`register`), so the harness's
 //! sandbox code finds them by run id without carrying them in its structs.
+//!
+//! On a person's or a team's own server (contracts/run-locations.md, "Repos on a server"), the
+//! checkouts go through the deployment's git proxy at the context's address (`server_checkouts`):
+//! the run's id beside its token, and through the runner's registry proxy when the sandbox has no
+//! internet. The server holds no mirror and nothing that could push.
 
+use crate::protocol::RunContext;
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::workspace::Snapshot;
 use std::collections::HashMap;
@@ -36,6 +42,18 @@ pub struct Checkout {
     pub commit_message: String,
     /// Only the top-level files are checked out at first.
     pub sparse: bool,
+    /// A server's checkout: through the deployment's git proxy. None: this runner's own.
+    pub server: Option<ServerRoute>,
+}
+
+/// How a server's checkout reaches the deployment's git proxy.
+#[derive(Clone)]
+pub struct ServerRoute {
+    /// Sent beside the token (`Otterflo-Run`): the proxy asks the API about the run by its id.
+    pub run_id: String,
+    /// The runner's registry proxy with the run's token, for a sandbox without the internet: the
+    /// git proxy's name is one more it reaches.
+    pub proxy: Option<String>,
 }
 
 impl std::fmt::Debug for Checkout {
@@ -83,16 +101,91 @@ fn quoted(value: &str) -> String {
 }
 
 /// The checkout's settings file: the run's token for the proxy as a header for its URL alone,
-/// and who commits ("<agent> for <person>").
+/// and who commits ("<agent> for <person>"). A server's checkout adds its run's id and, without
+/// the internet, the registry proxy, for that URL alone too.
 pub fn settings_file(checkout: &Checkout) -> SandboxFile {
+    let mut server = String::new();
+    if let Some(route) = &checkout.server {
+        server.push_str(&format!(
+            "\textraHeader = {}\n",
+            quoted(&format!("Otterflo-Run: {}", route.run_id))
+        ));
+        if let Some(proxy) = &route.proxy {
+            server.push_str(&format!(
+                "\tproxy = {}\n\tproxyAuthMethod = basic\n",
+                quoted(proxy)
+            ));
+        }
+    }
     let text = format!(
-        "# Written by Otterflo for this run. It changes with every run.\n[http {}]\n\textraHeader = {}\n[user]\n\tname = {}\n\temail = {}\n",
+        "# Written by Otterflo for this run. It changes with every run.\n[http {}]\n\textraHeader = {}\n{server}[user]\n\tname = {}\n\temail = {}\n",
         quoted(&checkout.url),
         quoted(&format!("Authorization: Bearer {}", checkout.token)),
         quoted(&checkout.author_name),
         quoted(&checkout.author_email),
     );
     SandboxFile::read_only(settings_path(checkout), text)
+}
+
+/// A server's run's checkouts: each repo at its `gitProxyUrl` on the deployment's git proxy, with
+/// the run's `gitToken`, relative to the run's folder. Never sparse: the server can't size a
+/// mirror it doesn't have. Err says, plainly, why the run can't work on its repos.
+pub fn server_checkouts(ctx: &RunContext) -> Result<Vec<Checkout>, String> {
+    let folder = ctx.folder.clone().unwrap_or_else(|| "/".into());
+    let mut checkouts = Vec::new();
+    for repo in &ctx.repos {
+        let Some(relative) = crate::git_proxy::relative_path(&repo.path, &folder) else {
+            return Err(format!(
+                "The repo {} is mounted at {}, outside the run's folder {folder}.",
+                repo.repo, repo.path
+            ));
+        };
+        let reachable = reqwest::Url::parse(&repo.git_proxy_url)
+            .is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.host_str().is_some());
+        if !reachable || repo.git_token.trim().is_empty() {
+            return Err(format!(
+                "{} can't be checked out here: the API gave no git proxy address for it.",
+                repo.repo
+            ));
+        }
+        checkouts.push(Checkout {
+            mount_id: repo.mount_id.clone(),
+            relative,
+            repo: repo.repo.clone(),
+            base_branch: repo.base_branch.clone(),
+            branch: repo.branch.clone(),
+            url: repo.git_proxy_url.clone(),
+            token: repo.git_token.clone(),
+            author_name: repo.author.name.clone(),
+            author_email: repo.author.email.clone(),
+            commit_message: if repo.commit_message.trim().is_empty() {
+                format!("Work by {}", repo.author.name)
+            } else {
+                repo.commit_message.clone()
+            },
+            sparse: false,
+            server: Some(ServerRoute {
+                run_id: ctx.run.id.clone(),
+                proxy: None,
+            }),
+        });
+    }
+    Ok(checkouts)
+}
+
+/// The names a server's checkouts reach the git proxy at, for the registry proxy's token.
+pub fn server_hosts(checkouts: &[Checkout]) -> Vec<String> {
+    let mut hosts: Vec<String> = Vec::new();
+    for checkout in checkouts.iter().filter(|c| c.server.is_some()) {
+        if let Some(host) = reqwest::Url::parse(&checkout.url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_ascii_lowercase))
+            && !hosts.contains(&host)
+        {
+            hosts.push(host);
+        }
+    }
+    hosts
 }
 
 pub fn settings_path(checkout: &Checkout) -> String {
@@ -392,6 +485,7 @@ mod tests {
             author_email: "agents@otterflo.invalid".into(),
             commit_message: "DEV-12 Fix login".into(),
             sparse: false,
+            server: None,
         }
     }
 
@@ -417,6 +511,83 @@ mod tests {
             "{text}"
         );
         assert!(!format!("{:?}", checkout("x")).contains("ofg_secret"));
+    }
+
+    /// A server's checkout (contracts/run-locations.md, "Repos on a server"): the run's id beside
+    /// its token and, without the internet, the registry proxy, for the git proxy's URL alone.
+    #[test]
+    fn a_servers_checkout_goes_to_the_deployments_proxy_with_its_run_and_through_the_registry_proxy()
+     {
+        let ctx = RunContext::parse(
+            serde_json::json!({
+                "run": { "id": "6a1b2c3d-0000-4000-8000-000000000001", "workspaceId": "ws-1", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+                "instruction": "Work on DEV-12.",
+                "model": { "provider": "anthropic", "id": "m" },
+                "mcp": { "url": "http://mcp", "token": "ofr_x" },
+                "rules": {},
+                "budget": { "maxCostCents": 100, "maxMinutes": 30 },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "workspace": { "id": "ws-1", "name": "Acme" },
+                "folder": "/Engineering",
+                "repos": [{
+                    "mountId": "4c1f8f4e-1111-4000-8000-000000000001", "path": "/Engineering/projects/app", "repo": "acme/app",
+                    "baseBranch": "main", "branch": "otterflo/DEV-12-fix-login",
+                    "gitProxyUrl": "https://git.otterflo.example/acme/app.git", "gitToken": "ofg_secret",
+                    "author": { "name": "Claude Code for Alex Morgan", "email": "agents@otterflo.invalid" },
+                    "commitMessage": "",
+                }],
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        let mut checkouts = server_checkouts(&ctx).unwrap();
+        assert_eq!(checkouts.len(), 1);
+        assert_eq!(checkouts[0].relative, "projects/app");
+        assert_eq!(
+            checkouts[0].url,
+            "https://git.otterflo.example/acme/app.git"
+        );
+        assert_eq!(
+            checkouts[0].commit_message,
+            "Work by Claude Code for Alex Morgan"
+        );
+        assert!(!checkouts[0].sparse);
+        assert_eq!(server_hosts(&checkouts), ["git.otterflo.example"]);
+        // With the internet: the run's id beside the token, and no proxy.
+        let text = String::from_utf8(settings_file(&checkouts[0]).content).unwrap();
+        assert!(
+            text.contains("[http \"https://git.otterflo.example/acme/app.git\"]\n\textraHeader = \"Authorization: Bearer ofg_secret\"\n\textraHeader = \"Otterflo-Run: 6a1b2c3d-0000-4000-8000-000000000001\"\n[user]"),
+            "{text}"
+        );
+        // Without it: the registry proxy, for that URL alone, its credentials sent at once.
+        checkouts[0].server.as_mut().unwrap().proxy =
+            Some("http://otterflo:ofi_x@models.otterflo.internal:4313".into());
+        let text = String::from_utf8(settings_file(&checkouts[0]).content).unwrap();
+        assert!(
+            text.contains("\tproxy = \"http://otterflo:ofi_x@models.otterflo.internal:4313\"\n\tproxyAuthMethod = basic\n[user]"),
+            "{text}"
+        );
+        // This runner's own checkouts say neither.
+        let own = String::from_utf8(settings_file(&checkout("x")).content).unwrap();
+        assert!(
+            !own.contains("Otterflo-Run") && !own.contains("proxy"),
+            "{own}"
+        );
+        assert!(server_hosts(&[checkout("x")]).is_empty());
+        // A repo outside the run's folder, or without an address, fails the run, plainly.
+        let mut outside = ctx.clone();
+        outside.repos[0].path = "/Marketing/app".into();
+        assert_eq!(
+            server_checkouts(&outside).err().unwrap(),
+            "The repo acme/app is mounted at /Marketing/app, outside the run's folder /Engineering."
+        );
+        let mut nowhere = ctx.clone();
+        nowhere.repos[0].git_proxy_url = String::new();
+        assert_eq!(
+            server_checkouts(&nowhere).err().unwrap(),
+            "acme/app can't be checked out here: the API gave no git proxy address for it."
+        );
     }
 
     #[test]

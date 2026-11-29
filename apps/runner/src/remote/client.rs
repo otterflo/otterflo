@@ -572,6 +572,17 @@ impl Api for RemoteRuns {
             .borrow_spend(run_id, spent_cents, min_cents, want_cents)
             .await
     }
+
+    /// A server's run's secrets, with its lease (`POST /v1/runner/runs/:runId/secrets`,
+    /// contracts/run-locations.md, "Secrets on a server"): those the workspace keeps from
+    /// servers come back refused, with the API's words. Never log the answer.
+    async fn secret_values(
+        &self,
+        run_id: &str,
+        refs: &[String],
+    ) -> Result<crate::secrets::SecretValues, ApiError> {
+        self.client(run_id)?.secret_values(run_id, refs).await
+    }
 }
 
 /// A remote runner's events: each run's, posted with its lease, in the order its sink writes them.
@@ -752,6 +763,11 @@ mod tests {
                     log.lock().unwrap().push((uri.path().to_string(), auth));
                     let body = if uri.path().ends_with("/storage-token") {
                         json!({ "token": "st", "expiresAt": "2026-11-24T10:10:00Z" })
+                    } else if uri.path().ends_with("/secrets") {
+                        json!({
+                            "secrets": [{ "name": "ORDERS_DB_URL", "valueRef": "ref-1", "value": "postgres://orders.acme.example/db" }],
+                            "refused": [{ "name": "STRIPE_SECRET_KEY", "valueRef": "ref-2", "reason": "not_on_servers", "message": "Acme doesn't send secrets to personal servers" }],
+                        })
                     } else if uri.path().ends_with("/expire") {
                         json!({ "status": "expired", "decision": null, "message": null, "expired": 1 })
                     } else {
@@ -777,6 +793,16 @@ mod tests {
                 .granted_cents,
             100.0
         );
+        let values = runs
+            .secret_values(RUN, &["ref-1".into(), "ref-2".into()])
+            .await
+            .unwrap();
+        assert_eq!(values.secrets[0].name, "ORDERS_DB_URL");
+        assert_eq!(values.refused[0].reason, "not_on_servers");
+        assert_eq!(
+            values.refused[0].message.as_deref(),
+            Some("Acme doesn't send secrets to personal servers")
+        );
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
@@ -790,6 +816,10 @@ mod tests {
                 ),
                 (
                     format!("/v1/runner/runs/{RUN}/spend/borrow"),
+                    "Bearer ofrl_the_runs_lease".to_string()
+                ),
+                (
+                    format!("/v1/runner/runs/{RUN}/secrets"),
                     "Bearer ofrl_the_runs_lease".to_string()
                 ),
             ]

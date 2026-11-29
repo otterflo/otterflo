@@ -147,6 +147,29 @@ pub trait Api: Send + Sync {
         let _ = (run_id, push);
         Ok(())
     }
+    /// A server's run, for the deployment's git proxy to take its tokens
+    /// (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md, "Repos on a
+    /// server"): `404` for any run that isn't a server's, `409` once it ended. Never log it.
+    async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
+        let _ = run_id;
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't serve servers' runs.".into(),
+        })
+    }
+    /// A push of a server's run that asks (`POST /internal/runs/:runId/github/push-approval`): the
+    /// same `git_push` card in its person's Inbox, held until they answer or it expires.
+    async fn git_push_approval(
+        &self,
+        run_id: &str,
+        request: &crate::harness::ApprovalRequest,
+    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
+        let _ = (run_id, request);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't hold servers' pushes.".into(),
+        })
+    }
     /// The values of the run's secrets it may have now (`POST /internal/runs/:runId/secrets`,
     /// contracts/secrets.md). They stay in memory: never log them.
     async fn secret_values(
@@ -182,6 +205,50 @@ impl std::fmt::Debug for GitUpstream {
             .finish()
     }
 }
+
+/// `GET /internal/runs/:runId/github/remote`: a server's run as the deployment's git proxy takes
+/// it. Its repos carry their tokens: never log it.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGitRun {
+    pub run_id: String,
+    pub runner_id: String,
+    /// The run's workspace, when the API says it: the mirrors are kept per workspace.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub agent: RemoteGitAgent,
+    pub person: RemoteGitPerson,
+    /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None asks.
+    #[serde(default)]
+    pub git_push: Option<String>,
+    #[serde(default)]
+    pub repos: Vec<crate::git_proxy::RepoContext>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemoteGitAgent {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemoteGitPerson {
+    pub name: String,
+}
+
+impl std::fmt::Debug for RemoteGitRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteGitRun")
+            .field("run_id", &self.run_id)
+            .field("runner_id", &self.runner_id)
+            .field("git_push", &self.git_push)
+            .field("repos", &self.repos)
+            .finish()
+    }
+}
+
+/// How long the git proxy waits for a push's card: the API holds it up to
+/// MCP_APPROVAL_TIMEOUT_SECONDS (at most 540).
+pub const PUSH_APPROVAL_WAIT: Duration = Duration::from_secs(11 * 60);
 
 pub struct ApiClient {
     base_url: String,
@@ -527,6 +594,80 @@ impl Api for ApiClient {
             .await
             .map(|_| ())
             .map_err(|(error, _)| error)
+    }
+
+    /// A server's run for the git proxy, tried again while the API is down.
+    async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
+        let bytes = self
+            .retrying(reqwest::Method::GET, &self.path(run_id, "/github/remote"))
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a server's run the git proxy can't read.".into(),
+        })
+    }
+
+    /// A push's card, held by the API until the person answers: asked once (asked again, it would
+    /// be a second card), with a wait as long as the card's.
+    async fn git_push_approval(
+        &self,
+        run_id: &str,
+        request: &crate::harness::ApprovalRequest,
+    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
+        #[derive(Deserialize)]
+        struct Held {
+            decision: Decision,
+            #[serde(default)]
+            message: Option<String>,
+            #[serde(default)]
+            expired: bool,
+        }
+        let url = format!(
+            "{}{}",
+            self.base_url,
+            self.path(run_id, "/github/push-approval")
+        );
+        let body = serde_json::json!({
+            "title": request.title,
+            "details": request.details,
+            "input": request.input,
+        });
+        let sent = self
+            .http
+            .post(&url)
+            .timeout(PUSH_APPROVAL_WAIT)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| ApiError {
+                status: 0,
+                message: format!("The API at {} is not reachable ({error}).", self.base_url),
+            })?;
+        let status = sent.status().as_u16();
+        let bytes = sent.bytes().await.unwrap_or_default();
+        if status >= 400 {
+            let message = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("The API answered {status}."));
+            return Err(ApiError { status, message });
+        }
+        let held: Held = serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API's answer about a push can't be read.".into(),
+        })?;
+        Ok(crate::harness::ApprovalDecision {
+            decision: held.decision,
+            message: held.message,
+            expired: held.expired,
+        })
     }
 
     /// The run's secret values, tried again while the API is down. Never log the answer.

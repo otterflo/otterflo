@@ -530,8 +530,12 @@ pub struct Coding {
     /// run gets a sandbox of its own (remote runners).
     pub sessions: Option<Arc<crate::sessions::Sessions>>,
     /// The git proxy, for task runs with repos (contracts/agent-runs.md, "Git proxy"). None: this
-    /// runner checks no repos out (a remote runner, or `GIT_PROXY_PORT=0`).
+    /// runner checks no repos out itself (a remote runner, or `GIT_PROXY_PORT=0`).
     pub git: Option<Arc<crate::git_proxy::GitProxy>>,
+    /// A person's or a team's own server: with no git proxy of its own, a task's repos are checked
+    /// out through the deployment's, at the context's address (contracts/run-locations.md, "Repos
+    /// on a server").
+    pub server_repos: bool,
     /// The storage proxy, with `WORKSPACE_VIEW=fuse` on E2B: coding agents' runs get the
     /// workspace view instead of a copy (contracts/workspace-view.md, "Runs"). None: they copy.
     pub view: Option<Arc<crate::storage_proxy::StorageProxy>>,
@@ -724,9 +728,15 @@ impl Coding {
             Networks::PerRun { egress: true } | Networks::EgressOnly
         );
         // A task run's repos: mirrors refreshed and its tokens let in, before anything starts
-        // (contracts/github.md, "Checkouts").
-        let checkouts = match (&self.git, built_in || ctx.repos.is_empty()) {
+        // (contracts/github.md, "Checkouts"). A server's go through the deployment's git proxy.
+        let mut checkouts = match (&self.git, built_in || ctx.repos.is_empty()) {
             (_, true) => Vec::new(),
+            (None, false) if self.server_repos => {
+                match crate::git_worktree::server_checkouts(&ctx) {
+                    Ok(checkouts) => checkouts,
+                    Err(message) => return Ended::Failed(message),
+                }
+            }
             (None, false) => {
                 return Ended::Failed(format!(
                     "This task works on {}, and this runner can't check repos out (its git proxy is off).",
@@ -742,18 +752,23 @@ impl Coding {
                 Err(message) => return Ended::Failed(message),
             },
         };
-        crate::git_worktree::register(&ctx.run.id, checkouts.clone());
         let view_on = self.mounts_view(&ctx);
         // A sandbox without the internet reaches the package registries through the registry
-        // proxy, with a token of the run's own (contracts/agent-runs.md, "Registry proxy").
+        // proxy, with a token of the run's own (contracts/agent-runs.md, "Registry proxy"), and a
+        // server's sandbox the deployment's git proxy too.
         if let (Some(registry), false, SandboxNetwork::Internal) = (
             &self.registry,
             built_in,
             sandbox_network(&ctx.rules, self.networks),
         ) {
-            let opened = registry.open(&ctx.run.id);
+            let opened = registry
+                .open_with_hosts(&ctx.run.id, &crate::git_worktree::server_hosts(&checkouts));
+            for route in checkouts.iter_mut().filter_map(|c| c.server.as_mut()) {
+                route.proxy = Some(opened.proxy_url.clone());
+            }
             crate::registry_proxy::register(&ctx.run.id, opened.env);
         }
+        crate::git_worktree::register(&ctx.run.id, checkouts.clone());
         // Their dependencies: a cache to start from, or an install in the sandbox
         // (contracts/agent-runs.md, "Dependency caches"). With the view, a checkout is at its
         // repo's own path under the mount, below the run's folder there. Never on a machine.
@@ -1801,6 +1816,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             undelivered: Mutex::default(),
             sessions: None,
             git: None,
+            server_repos: false,
             view: None,
             host_view: None,
             registry: None,
@@ -2573,6 +2589,96 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             Ended::Failed("This task works on acme/app, and this runner can't check repos out (its git proxy is off).".into())
         );
         assert!(setup.harness.seen.lock().unwrap().is_none());
+    }
+
+    /// A person's or a team's own server (contracts/run-locations.md, "Repos on a server"): no
+    /// git proxy of its own, so its task's repos are checked out at the context's address on the
+    /// deployment's, with the run's id, and its internal sandbox reaches that name through the
+    /// registry proxy.
+    #[tokio::test]
+    async fn a_servers_task_checks_its_repos_out_through_the_deployments_proxy_by_the_registry_proxy()
+     {
+        const SERVER_RUN: &str = "6f0c1a2b-0000-4000-8000-0000000000ab";
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let front = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let front_at = front.local_addr().unwrap();
+        tokio::spawn(async move { while front.accept().await.is_ok() {} });
+        let registry = Arc::new(
+            crate::registry_proxy::RegistryProxy::start(
+                crate::registry_proxy::RegistryProxyOptions {
+                    host: "127.0.0.1".into(),
+                    port,
+                    public_url: format!("http://127.0.0.1:{port}"),
+                    no_proxy: vec!["models.otterflo.internal".into()],
+                    connect_to: HashMap::from([("git.otterflo.example".to_string(), front_at)]),
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let setup = setup(Box::new(|run, _callbacks, _stop| {
+            Box::pin(async move {
+                let checkouts = crate::git_worktree::of_run(&run.run_id);
+                assert_eq!(checkouts.len(), 1);
+                let checkout = &checkouts[0];
+                assert_eq!(checkout.url, "https://git.otterflo.example/acme/app.git");
+                assert_eq!(checkout.relative, "app");
+                let route = checkout.server.as_ref().expect("a server's checkout");
+                assert_eq!(route.run_id, run.run_id);
+                let proxy = route.proxy.clone().expect("through the registry proxy");
+                assert!(proxy.starts_with("http://otterflo:ofi_"), "{proxy}");
+                assert!(run.instruction.contains("acme/app is checked out at app"));
+                // The run's token reaches the git proxy's name, on 443.
+                let proxy = reqwest::Url::parse(&proxy).unwrap();
+                use base64::Engine;
+                let auth = base64::engine::general_purpose::STANDARD.encode(format!(
+                    "{}:{}",
+                    proxy.username(),
+                    proxy.password().unwrap()
+                ));
+                let mut stream = tokio::net::TcpStream::connect((
+                    proxy.host_str().unwrap(),
+                    proxy.port().unwrap(),
+                ))
+                .await
+                .unwrap();
+                use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                stream
+                    .write_all(format!("CONNECT git.otterflo.example:443 HTTP/1.1\r\nHost: git.otterflo.example:443\r\nProxy-Authorization: Basic {auth}\r\n\r\n").as_bytes())
+                    .await
+                    .unwrap();
+                let mut answer = [0u8; 12];
+                stream.read_exact(&mut answer).await.unwrap();
+                assert_eq!(&answer, b"HTTP/1.1 200");
+                HarnessResult::new(Status::Finished, "Fixed the login page.")
+            })
+        }))
+        .await;
+        let coding = Coding {
+            registry: Some(registry.clone()),
+            server_repos: true,
+            ..setup.coding
+        };
+        let approvals = Arc::new(TestApprovals {
+            api: setup.api.clone(),
+            answer: Mutex::new(None),
+        });
+        let mut ctx: RunContext = (*context("x", (500.0, 30.0), 300.0)).clone();
+        ctx.run.id = SERVER_RUN.into();
+        ctx.repos = serde_json::from_value(json!([{
+            "mountId": "m1", "path": "/Marketing/Spring launch/app", "repo": "acme/app",
+            "baseBranch": "main", "branch": "otterflo/MKT-1-x", "gitProxyUrl": "https://git.otterflo.example/acme/app.git",
+            "gitToken": "ofg_x", "author": { "name": "OpenCode for Alex Morgan", "email": "agents@otterflo.invalid" },
+        }]))
+        .unwrap();
+        let ended = coding.run(Arc::new(ctx), approvals, |_| {}).await;
+        assert!(matches!(ended, Ended::Finished(_)), "{ended:?}");
+        assert!(crate::git_worktree::of_run(SERVER_RUN).is_empty());
+        assert!(!crate::registry_proxy::has(SERVER_RUN));
     }
 
     // --- Secrets (contracts/secrets.md) ----------------------------------------------------------

@@ -69,13 +69,16 @@ impl fmt::Debug for SecretValue {
     }
 }
 
-/// A secret the API didn't give: `not_allowed`, `not_approved` or `unreadable`.
+/// A secret the API didn't give: `not_allowed`, `not_approved`, `unreadable`, or, for a server's
+/// run, `not_on_servers` (contracts/run-locations.md, "Secrets on a server").
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RefusedSecret {
     pub name: String,
     pub value_ref: String,
     pub reason: String,
+    /// The API's own words for why, such as "Acme doesn't send secrets to personal servers".
+    pub message: Option<String>,
 }
 
 // --- Masking -----------------------------------------------------------------------------------
@@ -313,11 +316,19 @@ fn is_env_name(name: &str) -> bool {
 }
 
 /// The API's reason, in words for the agent.
-fn refusal_words(reason: &str) -> String {
+/// Why a secret wasn't given: the API's words when it sent some, else the reason's.
+fn refusal_words(reason: &str, message: Option<&str>) -> String {
+    if let Some(message) = message
+        .map(|m| m.trim().trim_end_matches('.').trim())
+        .filter(|m| !m.is_empty())
+    {
+        return truncate(message, 200);
+    }
     match reason {
         "not_allowed" => "it no longer applies to this run".into(),
         "not_approved" => "nobody approved it for this chat".into(),
         "unreadable" => "its saved value can't be read; an owner or admin can save it again".into(),
+        "not_on_servers" => "this workspace doesn't send secrets to this server".into(),
         _ => "Otterflo didn't give it".into(),
     }
 }
@@ -439,9 +450,10 @@ pub async fn open(
             continue;
         };
         if settled.insert(asked.value_ref.clone()) {
-            opened
-                .not_given
-                .push((asked.name.clone(), refusal_words(&refused.reason)));
+            opened.not_given.push((
+                asked.name.clone(),
+                refusal_words(&refused.reason, refused.message.as_deref()),
+            ));
         }
     }
     for asked in &wanted {
@@ -681,6 +693,8 @@ mod tests {
     struct FakeApi {
         asked: Mutex<Vec<Vec<String>>>,
         refuse: Mutex<Vec<(String, String)>>,
+        /// The API's words for a refusal, by reference.
+        said: Mutex<HashMap<String, String>>,
         down: bool,
     }
 
@@ -731,6 +745,7 @@ mod tests {
                         name: String::new(),
                         value_ref: value_ref.clone(),
                         reason: reason.clone(),
+                        message: self.said.lock().unwrap().get(value_ref).cloned(),
                     }),
                     None => values.secrets.push(SecretValue {
                         name: "IGNORED_NAME".into(),
@@ -839,6 +854,65 @@ mod tests {
 - Set as environment variables in your sandbox for this run: STRIPE_SECRET_KEY, ORDERS_DB_URL. People never see their values. Use them from the environment (such as $STRIPE_SECRET_KEY), and never print them, write them into files or put them in your messages.\n\
 - Not given: OLD_KEY (it no longer applies to this run)."
         );
+        forget(run);
+    }
+
+    /// A server's run (contracts/run-locations.md, "Secrets on a server"): what the workspace
+    /// keeps from servers is named with the API's own words.
+    #[tokio::test]
+    async fn names_a_secret_kept_from_a_server_with_the_apis_words() {
+        let run = "6a1d0f2e-5ec2-4000-8000-000000000016";
+        let ctx = context(
+            run,
+            json!([
+                { "name": "ORDERS_DB_URL", "valueRef": "ref-orders" },
+                { "name": "STRIPE_SECRET_KEY", "valueRef": "ref-stripe" },
+                { "name": "ANTHROPIC_API_KEY", "valueRef": "ref-model" },
+                { "name": "SENDGRID_API_KEY", "valueRef": "ref-mail" },
+            ]),
+        );
+        let (segment, _) = make_segment(&ctx, None);
+        let api = FakeApi::default();
+        for (value_ref, message) in [
+            (
+                "ref-stripe",
+                Some("Acme doesn't send secrets to personal servers."),
+            ),
+            (
+                "ref-model",
+                Some("a model or plan credential never goes to a plan run"),
+            ),
+            ("ref-mail", None),
+        ] {
+            api.refuse
+                .lock()
+                .unwrap()
+                .push((value_ref.into(), "not_on_servers".into()));
+            if let Some(message) = message {
+                api.said
+                    .lock()
+                    .unwrap()
+                    .insert(value_ref.into(), message.into());
+            }
+        }
+        let opened = open(&ctx, segment.as_ref(), &api).await.unwrap();
+        assert_eq!(opened.given, ["ORDERS_DB_URL"]);
+        let notes = instruction_notes(&ctx.instruction, &opened);
+        assert!(
+            notes.contains(
+                "- Not given: STRIPE_SECRET_KEY (Acme doesn't send secrets to personal servers).\n"
+            ),
+            "{notes}"
+        );
+        assert!(
+            notes.contains("- Not given: ANTHROPIC_API_KEY (a model or plan credential never goes to a plan run).\n"),
+            "{notes}"
+        );
+        assert!(
+            notes.ends_with("- Not given: SENDGRID_API_KEY (this workspace doesn't send secrets to this server)."),
+            "{notes}"
+        );
+        assert_eq!(env_for(run).len(), 1);
         forget(run);
     }
 

@@ -4251,6 +4251,7 @@ mod tests {
             author_email: "agents@otterflo.invalid".into(),
             commit_message: "DEV-1 Fix".into(),
             sparse,
+            server: None,
         }
     }
 
