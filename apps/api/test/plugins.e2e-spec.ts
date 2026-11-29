@@ -427,10 +427,19 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(unknown.result.content[0]!.text).toMatch(/No account nobody@acme.example/);
     });
 
-    it("refuses an agent over a key a write that asks, follows the account's rule when set, and never offers Off", async () => {
-      const asked = await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@globex.example'], subject: 'Hi', text: 'Hello' } });
-      expect(asked.result).toMatchObject({ isError: true });
-      expect(asked.result.content[0]!.text).toBe('Send email and replies for sam@acme.example asks a person first, and only agent runs can ask. Start a chat or a task instead.');
+    it("gives an agent over a key a card for a write that asks, sends it once allowed, follows the account's rule when set, and never offers Off", async () => {
+      // A key's write that asks gets a card, as a run's does (contracts/agents-anywhere.md, "Rules"); the hold (3 seconds here) ends unanswered.
+      const asked = (await tool(client, 'run_plugin_api', { api: 'gmail.send', input: { to: ['riley@globex.example'], subject: 'Hi', text: 'Hello' } })).body!;
+      expect(asked).toMatchObject({ status: 'waiting', approvalId: expect.any(String) });
+      const card = ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.id === asked.approvalId)!;
+      expect(card).toMatchObject({ tool: 'run_plugin_api', runId: null, run: null, agent: { id: 'claude-code', name: 'Claude Code', device: null } });
+      expect(card.plugin.preview).toMatchObject({ kind: 'email', to: ['riley@globex.example'], body: 'Hello' });
+      const before = fake.calls.length;
+      await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+      // check_approval answers what the call did once the API sent it.
+      const checked = (await tool(client, 'check_approval', { approvalId: asked.approvalId })).body!;
+      expect(checked).toMatchObject({ status: 'done', approvalId: asked.approvalId });
+      expect(fake.calls.slice(before).map((call) => call.api)).toEqual(['gmail.send']);
 
       const accountId = (await t.db.query(`SELECT id FROM plugin_accounts WHERE handle = 'sam@acme.example' AND workspace_id = $1`, [ws])).rows[0].id;
       await sam.agent.patch(`/v1/plugins/accounts/${accountId}`).send({ rules: { send: 'allowed' } }).expect(200);

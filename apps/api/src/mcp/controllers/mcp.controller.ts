@@ -73,10 +73,12 @@ import { bearerToken, RUN_LEASE_HEADER, RUN_LEASE_PREFIX } from '../../runners/l
 import { RunnersService } from '../../runners/services/runners.service.js';
 import { guardRepoFolders } from '../../github/lib/repo-folder-guard.js';
 import { RepoMountsService } from '../../github/services/repo-mounts.service.js';
+import { GithubToolsService } from '../../github/services/github-tools.service.js';
 import { PluginCallsService } from '../../plugins/services/plugin-calls.service.js';
 import { InstructionToolsService } from '../../instructions/services/instruction-tools.service.js';
 import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
+import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -210,6 +212,7 @@ export class McpController {
     private readonly pluginCalls: PluginCallsService,
     private readonly instructionTools: InstructionToolsService,
     private readonly connections: McpConnectionsService,
+    private readonly githubTools: GithubToolsService,
     @InjectEnv() private readonly env: Env,
   ) {
     this.cardStates = createRequestStateCodec<CardState>({
@@ -342,17 +345,31 @@ export class McpController {
           workspaceId: actor.apiKey!.workspaceId,
           agent: { id: agent.id, name: agent.name },
           run,
-          toolRule: async () => (run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : 'allowed'),
+          // A run's rule, or a local session's person's; with neither (a key listing tools), allowed.
+          toolRule: async () =>
+            run ? ruleForTool('run_plugin_api', await this.runCache.rulesFor(await run()), false) : local ? ruleForTool('run_plugin_api', local.rules, false) : 'allowed',
           held: run
             ? async () => {
                 const record = await run();
                 return { id: record.id, workspaceId: record.workspaceId, startedBy: record.startedBy, agentName: record.agent.name, harness: record.agent.harness };
               }
             : null,
+          // A connection's or a key's write that asks gets a card too (contracts/agents-anywhere.md, "Rules").
+          local: local?.session ?? null,
           signal: hangUp.signal,
         }),
       // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
       () => this.instructionTools.for({ actor, agent, run, team, signal: hangUp.signal }),
+      // The GitHub tools, for every caller: a task run reaches its team's repos only.
+      () =>
+        this.githubTools.for({
+          actor,
+          workspaceId: actor.apiKey!.workspaceId,
+          agent: { id: agent.id, name: agent.name },
+          device: actor.connection?.device ?? null,
+          run,
+          team,
+        }),
       // check_approval and the 2026-07-28 retries' requestState, for local sessions.
       local ? { checkApproval: local.checkApproval, requestState: { verify: this.cardStates.verify } } : undefined,
     );
@@ -380,7 +397,7 @@ export class McpController {
     era: 'legacy' | 'modern',
     meta: ReturnType<typeof clientMetaOf>,
     signal: AbortSignal,
-  ): Promise<{ gate: LocalToolGate; checkApproval: CheckApproval }> {
+  ): Promise<{ gate: LocalToolGate; checkApproval: CheckApproval; session: LocalSession; rules: Record<string, ToolRuleValue> }> {
     const workspaceId = actor.apiKey!.workspaceId;
     const connection = actor.connection ?? null;
     const session: LocalSession = {
@@ -412,6 +429,15 @@ export class McpController {
     const checkApproval: CheckApproval = async (approvalId, runCall, ctx) => {
       const card = await this.approvals.localCard(session, approvalId);
       if (!card?.expiresAt) return { isError: true, content: [{ type: 'text', text: `There's no approval card ${approvalId} of yours to wait on here.` }] };
+      if (card.plugin) {
+        // A write to an app account: the API sends it once allowed; this answers what it did.
+        const outcome = await this.approvals.holdLocal({ session, approvalId, expiresAt: card.expiresAt, signal, progress: progressFor(ctx, session.personName) });
+        if (outcome.status === 'allowed' || outcome.status === 'used') return pluginResult(await this.pluginCalls.localCardResult(approvalId));
+        if (outcome.status === 'denied') return deniedResult(card.tool, outcome.message);
+        if (outcome.status === 'waiting') return waitingResult({ approvalId, person: session.personName, tool: card.tool, expiresAt: outcome.expiresAt });
+        if (outcome.status === 'gone') return { isError: true, content: [{ type: 'text', text: 'The wait was ended before anyone answered.' }] };
+        return { isError: true, content: [{ type: 'text', text: `Nobody answered the card in time, so ${card.tool} did not run.` }] };
+      }
       if (!card.callDigest || card.callDigest !== callDigest(card.tool, card.args)) {
         return { isError: true, content: [{ type: 'text', text: `The call that card was for can't be run any more. Call ${card.tool} again to ask again.` }] };
       }
@@ -431,7 +457,7 @@ export class McpController {
           return expiredResult(card.tool);
       }
     };
-    return { gate, checkApproval };
+    return { gate, checkApproval, session, rules };
   }
 
   /**
@@ -702,4 +728,9 @@ function clientEra(req: Request, body: unknown): 'legacy' | 'modern' {
   return header >= '2026-07-28' || (meta && typeof meta['io.modelcontextprotocol/protocolVersion'] === 'string' && String(meta['io.modelcontextprotocol/protocolVersion']) >= '2026-07-28')
     ? 'modern'
     : 'legacy';
+}
+
+/** A write card's outcome as check_approval answers it. */
+function pluginResult(outcome: Record<string, unknown>): CallToolResult {
+  return { ...(outcome.status === 'failed' ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(outcome, null, 2) }] };
 }

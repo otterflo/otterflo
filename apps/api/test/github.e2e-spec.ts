@@ -6,7 +6,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { githubSignature } from '../src/github/lib/webhook-signature.js';
-import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { allowKeyWrites, eventually, startTestApp, takeBackKeyWrites, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 const WEBHOOK_SECRET = 'e2e-github-webhook-secret';
@@ -241,7 +241,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
       title: 'Push to GitHub',
       source: 'sandbox',
       readOnly: false,
-      group: { id: 'git', title: 'Push to GitHub' },
+      // The group covers the GitHub tools too (contracts/agents-anywhere.md, "GitHub tools").
+      group: { id: 'git', title: 'GitHub' },
       default: 'ask',
       takes: ['allowed', 'ask', 'off'],
     });
@@ -499,5 +500,56 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     const runId = (await alex.agent.post(`/v1/tasks/${created.id}/runs?workspaceId=${ws}`).send({ agent: 'opencode' }).expect(201)).body.id;
     expect((await contextOf(runId)).repos).toEqual([]);
     await finish(runId);
+  });
+
+  it('gives agents the GitHub tools: reads run, opening and commenting ask, and go out as the App with a footer', async () => {
+    // acme/lib, mounted for this test (acme/app was unmounted above).
+    await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: 'acme/lib', path: '/Engineering/projects/lib' }).expect(201);
+    fake.pushBranch('acme/lib', 'feature/faster');
+    fake.setChecks('acme/lib', 'feature/faster', [{ name: 'test', status: 'completed', conclusion: 'success', url: null }]);
+    const client = new Client({ name: 'claude-code', version: '2.1.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${alex.key}` } } }));
+    const call = async (name: string, args: Json) => (await client.callTool({ name, arguments: args })) as Json;
+    const body = (result: Json) => JSON.parse(result.content[0].text);
+    try {
+      // The two writes ask by default (the `git` group), the reads run (`read`).
+      const rules = (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body;
+      const defaults = Object.fromEntries((rules.tools as Json[]).map((tool) => [tool.tool, tool.default]));
+      expect(defaults).toMatchObject({ list_pull_requests: 'allowed', get_pull_request: 'allowed', get_checks: 'allowed', open_pull_request: 'ask', comment_on_pull_request: 'ask' });
+      expect(body(await call('get_checks', { repo: 'acme/lib', ref: 'feature/faster' })).checks).toEqual([
+        { name: 'test', status: 'completed', conclusion: 'success', url: null, completedAt: null },
+      ]);
+      expect((await call('list_pull_requests', { repo: 'acme/nope' })).content[0].text).toBe("acme/nope isn't a repo in a folder you can open.");
+
+      // Alex allows the two writes for this test (a key follows her rules).
+      await allowKeyWrites(alex.agent, ws, ['open_pull_request', 'comment_on_pull_request']);
+      expect((await call('open_pull_request', { repo: 'acme/lib', branch: 'main', title: 'No' })).isError).toBe(true);
+      const opened = body(await call('open_pull_request', { repo: 'acme/lib', branch: 'feature/faster', title: 'Faster pages', body: 'It caches.' }));
+      expect(opened).toEqual({ number: expect.any(Number), url: expect.stringContaining('/acme/lib/pull/') });
+      const pull = fake.pulls.find((one) => one.number === opened.number)!;
+      expect(pull).toMatchObject({ headRef: 'feature/faster', baseRef: 'main', actingFor: alex.userId });
+      expect(pull.body).toBe('It caches.\n\n---\nOpened by Claude Code for Alex Morgan, through Otterflo.');
+      // The same branch again answers the one open.
+      expect(body(await call('open_pull_request', { repo: 'acme/lib', branch: 'feature/faster', title: 'Again' }))).toMatchObject({ number: opened.number, alreadyOpen: true });
+
+      const listed = body(await call('list_pull_requests', { repo: 'acme/lib', branch: 'feature/faster' }));
+      expect(listed.pullRequests).toEqual([expect.objectContaining({ number: opened.number, title: 'Faster pages', branch: 'feature/faster', state: 'open' })]);
+      expect(body(await call('get_pull_request', { repo: 'acme/lib', number: opened.number }))).toMatchObject({ number: opened.number, checks: [] });
+
+      expect(body(await call('comment_on_pull_request', { repo: 'acme/lib', number: opened.number, body: 'Ready for review.' }))).toEqual({
+        repo: 'acme/lib',
+        number: opened.number,
+        commented: true,
+      });
+      expect(fake.comments.at(-1)).toEqual({
+        repo: 'acme/lib',
+        number: opened.number,
+        body: 'Ready for review.\n\n---\nBy Claude Code for Alex Morgan, through Otterflo.',
+        actingFor: alex.userId,
+      });
+    } finally {
+      await client.close();
+      await takeBackKeyWrites(alex.agent, ws, ['open_pull_request', 'comment_on_pull_request']);
+    }
   });
 });

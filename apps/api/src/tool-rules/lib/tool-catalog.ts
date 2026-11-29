@@ -22,7 +22,8 @@ export const TOOL_GROUPS = [
   { id: 'instructions', title: 'Change agent instructions' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
-  { id: 'git', title: 'Push to GitHub' },
+  // Pushes from runs, and pull requests from any agent (contracts/agents-anywhere.md, "GitHub tools").
+  { id: 'git', title: 'GitHub' },
   { id: 'secrets', title: 'Use secrets' },
   { id: 'web', title: 'Fetch web pages' },
   { id: 'post', title: 'Post to people' },
@@ -192,6 +193,18 @@ export const PLUGIN_TOOLS: readonly ToolInfo[] = [
   { tool: 'get_plugin_result', title: 'Get a plugin result', source: 'otterflo', readOnly: true, group: 'plugins' },
 ];
 
+/**
+ * The GitHub tools (src/github/lib/mcp-tools.ts, contracts/agents-anywhere.md, "GitHub tools"), for
+ * every caller: three reads, allowed by default; opening a pull request and commenting on one ask.
+ */
+export const GITHUB_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_pull_requests', title: 'List pull requests', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'get_pull_request', title: 'Get a pull request', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'get_checks', title: 'Get checks', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'open_pull_request', title: 'Open a pull request', source: 'otterflo', readOnly: false, group: 'git' },
+  { tool: 'comment_on_pull_request', title: 'Comment on a pull request', source: 'otterflo', readOnly: false, group: 'git' },
+];
+
 export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...OTTERFLO_TOOLS,
   ...SOURCE_TOOLS,
@@ -203,6 +216,7 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...COMMENT_TOOLS,
   ...DESIGN_TOOLS,
   ...DOCUMENT_TOOLS,
+  ...GITHUB_TOOLS,
   ...SECRET_TOOLS,
 ];
 

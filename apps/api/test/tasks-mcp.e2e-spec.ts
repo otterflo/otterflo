@@ -100,6 +100,12 @@ describe('MCP task tools (e2e)', () => {
       // contracts/documents.md: test/documents.e2e-spec.ts covers these.
       'read_document',
       'convert_document',
+      // contracts/agents-anywhere.md, "GitHub tools": test/github.e2e-spec.ts covers these.
+      'list_pull_requests',
+      'get_pull_request',
+      'get_checks',
+      'open_pull_request',
+      'comment_on_pull_request',
       // contracts/plugins.md, "Agent tools": run_plugin_api comes last, outside the rules gate's wrapping.
       'list_plugins',
       'find_plugin_apis',

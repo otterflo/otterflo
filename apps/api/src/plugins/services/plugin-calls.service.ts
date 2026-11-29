@@ -9,7 +9,7 @@ import { PluginDecisions, type PluginDecision } from '../../approvals/services/p
 import { readMountEntries } from '../../github/lib/mount-entries.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { ToolError } from '../../mcp/lib/paths.js';
-import { type HeldRun, McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
+import { type HeldRun, type LocalSession, McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { type RunPluginScope, RunStorageService } from '../../runs/services/run-storage.service.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
@@ -45,6 +45,13 @@ export interface PluginCaller {
   /** The run's rule for run_plugin_api, its mode applied; `allowed` for a key. */
   toolRule: () => Promise<PluginRule>;
   held: (() => Promise<HeldRun>) | null;
+  /**
+   * A local session (an agent signed in with OAuth, or a key's client, outside any run): its
+   * writes that ask get a card too (contracts/agents-anywhere.md, "Rules"). Null for a run.
+   */
+  local?: LocalSession | null;
+  /** Progress while a local session's call is held (a client that sent a `progressToken`). */
+  progress?: (elapsedSeconds: number) => Promise<void>;
   signal: AbortSignal;
 }
 
@@ -437,17 +444,29 @@ export class PluginCallsService implements OnModuleInit {
       return json(outcome);
     }
 
-    // Ask: only a run can ask (a key's agent has no person to show a card to).
-    if (!caller.run || !caller.held) {
+    // Ask: a run's card, or a local session's (an agent on the person's computer, or a key's client).
+    const local = !caller.run ? (caller.local ?? null) : null;
+    if (!local && (!caller.run || !caller.held)) {
       throw new ToolError(`${abilityLabel} for ${account.handle} asks a person first, and only agent runs can ask. Start a chat or a task instead.`);
     }
     await this.validate(caller.workspaceId, account, api, inputs);
-    const run = await caller.run();
-    const waiting: Array<{ count: number }> = await this.db.query(
-      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false)`,
-      [run.id],
-    );
-    if ((waiting[0]?.count ?? 0) >= MAX_WAITING) throw new ToolError(`${MAX_WAITING} changes of this run already wait for a person. Finish without more, and say what you need in your last message.`);
+    const waiting: Array<{ count: number }> = local
+      ? await this.db.query(
+          `SELECT count(*)::int AS "count" FROM "approvals" WHERE "connection_id" IS NOT DISTINCT FROM $1 AND "api_key_id" IS NOT DISTINCT FROM $2 AND "run_id" IS NULL
+             AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false)`,
+          [local.connectionId, local.apiKeyId],
+        )
+      : await this.db.query(
+          `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND COALESCE(("plugin"->>'waiting')::boolean, false)`,
+          [(await caller.run!()).id],
+        );
+    if ((waiting[0]?.count ?? 0) >= MAX_WAITING) {
+      throw new ToolError(
+        local
+          ? `${MAX_WAITING} changes of yours already wait for ${local.personName}. Wait for them with check_approval before sending more.`
+          : `${MAX_WAITING} changes of this run already wait for a person. Finish without more, and say what you need in your last message.`,
+      );
+    }
 
     const card = buildCard({
       provider: account.provider,
@@ -481,8 +500,10 @@ export class PluginCallsService implements OnModuleInit {
       options: { fields: input.fields ?? null, maxItems: input.maxItems ?? null },
     };
     let callId: string | null = null;
+    if (local) return this.askLocal(ctx, local, caller, { account, api, ability, writes, inputs, input, card, plugin, expiresAt });
+    const heldRun = caller.held!;
     const held = await this.approvals.holdPluginCard({
-      run: await caller.held(),
+      run: await heldRun(),
       args: input as unknown as Json,
       signal: caller.signal,
       card: { title: card.title, details: card.details, plugin },
@@ -505,7 +526,7 @@ export class PluginCallsService implements OnModuleInit {
       return held.result;
     }
     if (held.status === 'waiting') {
-      const person = (await caller.held()).startedBy;
+      const person = (await heldRun()).startedBy;
       const name = await this.nameOf(person);
       return json({
         status: 'waiting',
@@ -526,6 +547,107 @@ export class PluginCallsService implements OnModuleInit {
     });
     if (edited) (outcome as Json).edited = `${await this.nameOf(claimed.decidedBy)} edited it before it went out.`;
     return json(outcome);
+  }
+
+  /**
+   * A local session's write that asks: its card, held for as long as its client waits. Allowed
+   * meanwhile, it goes out now; else it answers `waiting` (check_approval reads its result once the
+   * person allows it, and the API sends it then) or the refusal.
+   */
+  private async askLocal(
+    ctx: CallContext,
+    local: LocalSession,
+    caller: PluginCaller,
+    call: {
+      account: AccountRow;
+      api: ConnectApi;
+      ability: AbilityId;
+      writes: boolean;
+      inputs: Json[];
+      input: RunInput;
+      card: { title: string; details: string };
+      plugin: Json;
+      expiresAt: Date;
+    },
+  ): Promise<CallToolResult> {
+    const { account, api, ability, writes, inputs, input } = call;
+    const held = await this.approvals.holdLocalPluginCard({
+      session: local,
+      signal: caller.signal,
+      card: { title: call.card.title, details: call.card.details, plugin: call.plugin },
+      args: input as unknown as Json,
+      expiresAt: call.expiresAt,
+      progress: caller.progress,
+      onCard: async (approvalId) => {
+        await this.record(ctx, account, api, ability, writes, inputs, 'waiting', { approvalId, ran: false });
+      },
+    });
+    if (held.status === 'denied') {
+      await this.db.query(
+        `UPDATE "plugin_calls" c SET "outcome" = 'denied', "finished_at" = now(),
+           "decided_by" = (SELECT a."decided_by" FROM "approvals" a WHERE a."id" = c."approval_id")
+         WHERE c."approval_id" = $1 AND c."outcome" = 'waiting'`,
+        [held.approvalId],
+      );
+      return {
+        isError: true,
+        content: [
+          {
+            type: 'text',
+            text: held.message
+              ? `The person you work for said no: ${held.message} Don't try it again; carry on without it.`
+              : "The person you work for said no. Don't try it again; carry on without it.",
+          },
+        ],
+        _meta: { otterflo: { approval: 'denied' } },
+      };
+    }
+    if (held.status === 'waiting') {
+      return json({
+        status: 'waiting',
+        approvalId: held.approvalId,
+        message: `${local.personName} hasn't answered yet. It waits in their Inbox and goes out when they approve, within ${CARD_HOURS} hours. Call check_approval with this approvalId to wait for it; don't send it again.`,
+      });
+    }
+    const claimed = await this.claim(held.approvalId);
+    if (!claimed) return json({ status: 'waiting', approvalId: held.approvalId, message: 'It was approved and goes out now. Carry on without waiting for it.' });
+    const edited = await this.editedInputs(held.approvalId);
+    const outcome = await this.execute(ctx, account, api, ability, edited ?? inputs, {
+      fields: input.fields,
+      maxItems: input.maxItems,
+      approvalId: held.approvalId,
+      callId: claimed.callId,
+      decidedBy: claimed.decidedBy,
+    });
+    if (edited) (outcome as Json).edited = `${await this.nameOf(claimed.decidedBy)} edited it before it went out.`;
+    return json(outcome);
+  }
+
+  /**
+   * What a local session's write card did, for check_approval: once the person allowed it, the
+   * API sends it; this waits a few seconds for the call to finish, and answers its outcome.
+   */
+  async localCardResult(approvalId: string): Promise<Json> {
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      const rows: Array<{ outcome: string; summary: string | null; request_ids: string[] | null; error_code: string | null }> = await this.db.query(
+        `SELECT "outcome", "summary", "request_ids", "error_code" FROM "plugin_calls" WHERE "approval_id" = $1 ORDER BY "created_at" DESC LIMIT 1`,
+        [approvalId],
+      );
+      const row = rows[0];
+      if (row && row.outcome !== 'waiting' && row.outcome !== 'running') {
+        return {
+          // As a call that runs at once answers: done, or how it ended.
+          status: row.outcome === 'ran' || row.outcome === 'allowed' ? 'done' : row.outcome,
+          approvalId,
+          summary: row.summary,
+          requestIds: row.request_ids ?? [],
+          ...(row.error_code ? { errorCode: row.error_code } : {}),
+          ...(row.request_ids?.length ? { message: 'Read what came back with get_plugin_result and a requestId.' } : {}),
+        };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return { status: 'running', approvalId, message: 'It was approved and is going out now. Carry on; check the account later.' };
   }
 
   /**
@@ -754,17 +876,30 @@ export class PluginCallsService implements OnModuleInit {
     return Array.isArray(edited) ? edited.filter((one): one is Json => !!one && typeof one === 'object') : null;
   }
 
-  /** The run, account and API of a write card, as they are now. */
-  private async cardParts(approvalId: string): Promise<{ run: Run; account: AccountRow; entries: AccessEntry[]; plugin: Json } | null> {
-    const rows: Array<{ run_id: string; plugin: Json | null }> = await this.db.query(`SELECT "run_id", "plugin" FROM "approvals" WHERE "id" = $1`, [approvalId]);
+  /**
+   * The run (null for a local session's card), the person, account and API of a write card, as
+   * they are now.
+   */
+  private async cardParts(approvalId: string): Promise<{
+    run: Run | null;
+    workspaceId: string;
+    personId: string;
+    agent: { id: string; name: string };
+    account: AccountRow;
+    entries: AccessEntry[];
+    plugin: Json;
+  } | null> {
+    const rows: Array<{ run_id: string | null; workspace_id: string; requested_for: string; agent: { id: string | null; name: string } | null; plugin: Json | null }> =
+      await this.db.query(`SELECT "run_id", "workspace_id", "requested_for", "agent", "plugin" FROM "approvals" WHERE "id" = $1`, [approvalId]);
     const row = rows[0];
     const accountId = (row?.plugin?.account as Json | undefined)?.id;
     if (!row?.plugin || typeof accountId !== 'string') return null;
     const account = await this.accounts.row(accountId);
-    const runs = await this.db.getRepository(Run).find({ where: { id: row.run_id } });
-    if (!account || !runs[0]) return null;
+    const run = row.run_id ? ((await this.db.getRepository(Run).find({ where: { id: row.run_id } }))[0] ?? null) : null;
+    if (!account || (row.run_id && !run)) return null;
     const entries = (await this.accounts.entries([account.id])).get(account.id) ?? [];
-    return { run: runs[0], account, entries, plugin: row.plugin };
+    const agent = run ? { id: run.agent.id, name: run.agent.name } : { id: row.agent?.id ?? 'mcp-client', name: row.agent?.name ?? 'An agent' };
+    return { run, workspaceId: row.workspace_id, personId: run?.startedBy ?? row.requested_for, agent, account, entries, plugin: row.plugin };
   }
 
   /** Before an answer is saved: edits fit the API, and a call nobody holds can still run now (409 otherwise). */
@@ -804,12 +939,12 @@ export class PluginCallsService implements OnModuleInit {
     }
     const parts = await this.cardParts(decision.approvalId);
     if (!parts) return;
-    const { run, account, entries, plugin } = parts;
-    const membership = await this.db.query(`SELECT "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [run.workspaceId, run.startedBy]);
+    const { run, workspaceId, personId, account, entries, plugin } = parts;
+    const membership = await this.db.query(`SELECT "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, personId]);
     const role = String((membership[0] as Json | undefined)?.role ?? '');
     if (!role) return;
-    const reach = await this.accounts.personReach(run.workspaceId, run.startedBy, role.includes('owner') ? 'owner' : role.includes('admin') ? 'admin' : 'member');
-    if (run.kind === 'task' && run.taskId) {
+    const reach = await this.accounts.personReach(workspaceId, personId, role.includes('owner') ? 'owner' : role.includes('admin') ? 'admin' : 'member');
+    if (run?.kind === 'task' && run.taskId) {
       const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
       reach.kind = 'task';
       reach.folder = folder ? { rootId: folder.rootId, path: folder.path } : null;
@@ -819,7 +954,7 @@ export class PluginCallsService implements OnModuleInit {
     const api = (await this.catalogOf(account)).find((candidate) => candidate.api === sku);
     const reaches = account.status !== 'disconnected' && accountReaches(account, entries, reach);
     let canceled: CanceledCode | null = !api || !reaches || this.accounts.ruleOf(account, ability) === 'off' ? 'no_longer_allowed' : null;
-    if (!canceled && run.kind === 'task') {
+    if (!canceled && run?.kind === 'task') {
       // A task run's card runs only while every member of its team, as it is now, could still use the account ("Task runs").
       const [kept, now] = await Promise.all([this.runStorage.pluginScopeFor(run), this.runStorage.pluginAccountsNow(run)]);
       if (!kept?.accounts.includes(account.id) || !now?.includes(account.id)) canceled = 'task_team';
@@ -837,11 +972,11 @@ export class PluginCallsService implements OnModuleInit {
     const inputs = decision.inputs ? decision.inputs.filter((one): one is Json => !!one) : original;
     const folder = reach.folder;
     const ctx: CallContext = {
-      workspaceId: run.workspaceId,
-      userId: run.startedBy,
-      agent: { id: run.agent.id, name: run.agent.name },
+      workspaceId,
+      userId: personId,
+      agent: parts.agent,
       run,
-      teamId: folder ? await this.ledger.teamOfRoot(run.workspaceId, folder.rootId) : null,
+      teamId: folder ? await this.ledger.teamOfRoot(workspaceId, folder.rootId) : null,
     };
     const options = (plugin.options ?? {}) as { fields?: string[] | null; maxItems?: number | null };
     // The person waits for nothing: the call runs after their answer is saved.

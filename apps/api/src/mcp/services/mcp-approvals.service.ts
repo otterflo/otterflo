@@ -54,6 +54,8 @@ export interface LocalCard {
   args: Record<string, unknown>;
   callDigest: string | null;
   expiresAt: Date | null;
+  /** A write to an app account: the API runs it once allowed, and check_approval reads its result. */
+  plugin: boolean;
 }
 
 const sessionKey = (session: Pick<LocalSession, 'connectionId' | 'apiKeyId'>) =>
@@ -255,6 +257,62 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   }
 
   /**
+   * A local session's write to an app account under Ask (contracts/agents-anywhere.md, "Rules":
+   * "A write that asks gets a card, as a run's does"): the card, with `plugin` and 24 hours, held
+   * for as long as the session's client waits (`holdSeconds`). Unanswered by then it stays pending
+   * as a waiting action, and the call answers `waiting` for check_approval. While held, a Redis key
+   * says so, so a decision made meanwhile is left to the holder.
+   */
+  async holdLocalPluginCard(input: {
+    session: LocalSession;
+    signal: AbortSignal;
+    card: { title: string; details: string; plugin: Record<string, unknown> };
+    args: Record<string, unknown>;
+    expiresAt: Date;
+    onCard: (approvalId: string) => Promise<void>;
+    progress?: (elapsedSeconds: number) => Promise<void>;
+  }): Promise<{ status: 'allowed' | 'waiting'; approvalId: string } | { status: 'denied'; approvalId: string; message: string | null }> {
+    const { session } = input;
+    const approvalId = randomUUID();
+    const heldKey = `${PLUGIN_HELD_PREFIX}${approvalId}`;
+    await this.redis.client.set(heldKey, '1', 'EX', session.holdSeconds + 60).catch(() => undefined);
+    try {
+      await this.dataSource.query(
+        `INSERT INTO "approvals" ("id", "run_id", "connection_id", "api_key_id", "agent", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin")
+         VALUES ($1, NULL, $2, $3, $4, $5, $6, 'run_plugin_api', $7, $8, $9, 'pending', 'mcp', $10, $11)`,
+        [
+          approvalId,
+          session.connectionId,
+          session.apiKeyId,
+          JSON.stringify(session.agent),
+          session.workspaceId,
+          session.userId,
+          input.card.title,
+          input.card.details,
+          JSON.stringify(redactInput(input.args)),
+          input.expiresAt,
+          JSON.stringify(input.card.plugin),
+        ],
+      );
+      await input.onCard(approvalId);
+      await this.events
+        .publish('approval', [{ userId: session.userId, data: { workspaceId: session.workspaceId, approvalId } }])
+        .catch((error: unknown) => this.logger.warn(`Could not announce approval ${approvalId}: ${String(error)}`));
+      const outcome = await this.holdLocal({ session, approvalId, expiresAt: input.expiresAt, signal: input.signal, progress: input.progress });
+      if (outcome.status === 'allowed' || outcome.status === 'used') return { status: 'allowed', approvalId };
+      if (outcome.status === 'denied') return { status: 'denied', approvalId, message: outcome.message };
+      // Unanswered within the hold, or the agent hung up: it waits as an action, and runs when the person allows it.
+      await this.dataSource.query(
+        `UPDATE "approvals" SET "plugin" = COALESCE("plugin", '{}'::jsonb) || '{"waiting": true}'::jsonb WHERE "id" = $1 AND "status" = 'pending'`,
+        [approvalId],
+      );
+      return { status: 'waiting', approvalId };
+    } finally {
+      await this.redis.client.del(heldKey).catch(() => undefined);
+    }
+  }
+
+  /**
    * A write to an app account under Ask (contracts/plugins.md, "Approval cards for writes"): its
    * card carries `plugin` (the preview) and expires at `expiresAt` (24 hours), while the call is
    * held for MCP_APPROVAL_TIMEOUT_SECONDS only (less for some agents: `holdSeconds`). Unanswered
@@ -433,16 +491,16 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
   async localCard(session: Pick<LocalSession, 'userId' | 'workspaceId' | 'connectionId' | 'apiKeyId'>, approvalId: string): Promise<LocalCard | null> {
     if (!/^[0-9a-f-]{36}$/i.test(approvalId)) return null;
     const rows = (await this.dataSource.query(
-      `SELECT "id", "tool", "expires_at", "connection_id", "api_key_id" FROM "approvals"
+      `SELECT "id", "tool", "expires_at", "connection_id", "api_key_id", "plugin" IS NOT NULL AS "plugin" FROM "approvals"
        WHERE "id" = $1 AND "workspace_id" = $2 AND "requested_for" = $3 AND "run_id" IS NULL`,
       [approvalId, session.workspaceId, session.userId],
-    )) as Array<{ id: string; tool: string; expires_at: Date | null; connection_id: string | null; api_key_id: string | null }>;
+    )) as Array<{ id: string; tool: string; expires_at: Date | null; connection_id: string | null; api_key_id: string | null; plugin: boolean }>;
     const row = rows[0];
     // Another session's card, even the same person's: each agent waits on its own.
     if (!row || row.connection_id !== session.connectionId || row.api_key_id !== session.apiKeyId) return null;
     const call = await this.redis.client.get(`${LOCAL_CALL_PREFIX}${approvalId}`).catch(() => null);
     const parsed = call ? (JSON.parse(call) as { digest?: string; args?: Record<string, unknown> }) : null;
-    return { id: row.id, tool: row.tool, args: parsed?.args ?? {}, callDigest: parsed?.digest ?? null, expiresAt: row.expires_at };
+    return { id: row.id, tool: row.tool, args: parsed?.args ?? {}, callDigest: parsed?.digest ?? null, expiresAt: row.expires_at, plugin: row.plugin };
   }
 
   /**
@@ -508,8 +566,9 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     try {
       const updated = returned<{ connection_id: string | null; api_key_id: string | null }>(
         (await this.dataSource.query(
+          // Write cards to app accounts end in the plugins' own hourly sweep, with their calls.
           `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now()
-           WHERE "run_id" IS NULL AND "status" = 'pending' AND "expires_at" < now() RETURNING "connection_id", "api_key_id"`,
+           WHERE "run_id" IS NULL AND "plugin" IS NULL AND "status" = 'pending' AND "expires_at" < now() RETURNING "connection_id", "api_key_id"`,
         )) as unknown[],
       );
       for (const row of updated) await this.countExpired({ connectionId: row.connection_id, apiKeyId: row.api_key_id });

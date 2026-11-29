@@ -20,6 +20,7 @@ import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
+import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -84,6 +85,7 @@ export function createMcpServer(
   documents?: () => DocumentToolset,
   plugins?: () => PluginToolset,
   instructions?: () => InstructionToolset,
+  github?: () => GithubToolset,
   /** A local session's check_approval and the server's `requestState` check (contracts/agents-anywhere.md, "Waiting"). */
   local?: { checkApproval: CheckApproval; requestState: McpServerOptions['requestState'] },
 ): McpServer {
@@ -202,6 +204,8 @@ export function createMcpServer(
   if (designData) registerDesignDataTools(server, designData, tools);
   // read_document and convert_document (contracts/documents.md).
   if (documents) registerDocumentTools(server, documents, tools);
+  // list_pull_requests, get_pull_request, get_checks, open_pull_request and comment_on_pull_request (contracts/agents-anywhere.md, "GitHub tools").
+  if (github) registerGithubTools(server, github, tools);
   // list_plugins, find_plugin_apis, describe_plugin_api, get_plugin_result and run_plugin_api (contracts/plugins.md, "Agent tools").
   if (plugins) registerPluginTools(server, plugins, tools, gate);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").

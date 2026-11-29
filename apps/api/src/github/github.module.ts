@@ -30,6 +30,7 @@ import { GithubRunsService } from './services/github-runs.service.js';
 import { GithubWebhooksService } from './services/github-webhooks.service.js';
 import { RepoMirrorClient } from './services/repo-mirror.client.js';
 import { RepoMountsService } from './services/repo-mounts.service.js';
+import { GithubToolsService } from './services/github-tools.service.js';
 import { RepoReadsService } from './services/repo-reads.service.js';
 
 /**
@@ -78,7 +79,9 @@ import { RepoReadsService } from './services/repo-reads.service.js';
     // The reads of a mounted repo: a runner's mirror first, else the provider's REST (contracts/github.md, "Reads").
     RepoMirrorClient,
     RepoReadsService,
+    // The GitHub tools on the MCP server (contracts/agents-anywhere.md, "GitHub tools").
+    GithubToolsService,
   ],
-  exports: [RepoMountsService],
+  exports: [RepoMountsService, GithubToolsService],
 })
 export class GithubModule {}
