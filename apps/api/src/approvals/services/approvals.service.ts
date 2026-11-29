@@ -73,6 +73,19 @@ export class ApprovalsService {
   }
 
   /**
+   * One approval, for its own page (`<WEB_URL>/w/<slug>/approvals/<id>`, the link an agent's
+   * terminal shows for URL elicitation): only the person it asks may know of it.
+   */
+  async get(actor: Actor, approvalId: string): Promise<ApprovalDto> {
+    const approval = isUuid(approvalId) ? await this.approvals.findOne({ where: { id: approvalId }, relations: { run: true } }) : null;
+    if (!approval || (approval.runId && !approval.run) || approval.requestedFor !== actor.userId) throw notFound('Approval not found.');
+    await this.access.membership(actor, approval.workspaceId).catch(() => {
+      throw notFound('Approval not found.');
+    });
+    return toApprovalDto(approval, approval.run ?? null, displayName(actor));
+  }
+
+  /**
    * Answers an approval. Only the person the run acts for, signed in: not an API key. A card
    * past its `expiresAt` is expired, whatever its status says.
    */

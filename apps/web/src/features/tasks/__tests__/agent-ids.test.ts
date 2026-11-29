@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 // The registry the API builds the agents list from.
 import { AGENTS, findAgent } from "../../../../../../packages/agent-registry/index.js";
-import { connectCommands } from "@/features/settings/connect-commands";
+import { connectLines } from "@/features/agent-connections/connect-lines";
 import { BUILT_IN_AGENT_ID } from "@/lib/agents";
 
 // Every source file of the web app, as text, without tests and generated code.
@@ -38,6 +38,6 @@ describe("agent ids in the web app", () => {
 
   it("names only registry agents where it names one: the built-in agent and the connect commands", () => {
     expect(findAgent(BUILT_IN_AGENT_ID)?.kind).toBe("builtin");
-    for (const command of connectCommands("http://api.example.test")) expect(registryIds.has(command.agent), command.agent).toBe(true);
+    for (const line of connectLines("http://api.example.test", "w1", "acme")) expect(registryIds.has(line.agent), line.agent).toBe(true);
   });
 });

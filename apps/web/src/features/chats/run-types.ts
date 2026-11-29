@@ -112,6 +112,11 @@ export interface Approval {
   /** Where the run came from, for the Inbox. */
   run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string } };
   /**
+   * A local session's card (an agent signed in on someone's machine, no run): which agent asks,
+   * on which device, "Claude Code on Alex's Mac" (contracts/agents-anywhere.md, "Attribution").
+   */
+  agent?: { id: string | null; name: string; device: string | null } | null;
+  /**
    * In a shared chat: a card the reader can't see, because its run used a folder they can't open
    * (contracts/chat-sharing.md). It comes without `tool`, `title`, `details` or `input` (empty
    * here); who it waits for, its status and its answer stay.
@@ -317,6 +322,9 @@ export function parseApproval(value: unknown): Approval | null {
     decidedAt: str(data.decidedAt),
     expiresAt: str(data.expiresAt),
     run: data.run && typeof data.run === "object" ? (data.run as Approval["run"]) : undefined,
+    ...(data.agent && typeof data.agent === "object" && str((data.agent as Data).name)
+      ? { agent: { id: str((data.agent as Data).id), name: str((data.agent as Data).name)!, device: str((data.agent as Data).device) } }
+      : {}),
     ...(hidden ? {} : withPlugin(data.plugin)),
   };
 }

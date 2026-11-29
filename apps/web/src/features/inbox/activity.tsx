@@ -35,5 +35,11 @@ export const inboxActivity = defineActivity({
       validateSearch: validateInboxSearch,
       component: lazyRouteComponent(() => import("./inbox-page"), "InboxPage"),
     }),
+    // An approval card's own page, which an agent's terminal links to (contracts/agents-anywhere.md, "Asking").
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/approvals/$approval",
+      component: lazyRouteComponent(() => import("@/features/agent-connections/approval-page"), "ApprovalPage"),
+    }),
   ],
 });

@@ -185,13 +185,19 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
     taskId ? { id: taskId, title: taskTitles.get(taskId) ?? null } : chatId ? { id: null, title: chatTitles.get(chatId) ?? null } : null;
 
   const approvalItem = (approval: Approval): InboxItem => {
-    const agentId = approval.run?.agent.id ?? "";
+    // A run's agent, or a local session's: "Claude Code on Alex's Mac".
+    const local = approval.run ? null : approval.agent;
+    const agentId = approval.run?.agent.id ?? local?.id ?? "";
     return {
       kind: "approval",
       key: `approval:${approval.id}`,
       at: approvalAt(approval),
       agentId,
-      agentName: agentDisplayName({ id: agentId, name: approval.run?.agent.name }, { list: true }),
+      agentName: local
+        ? local.device
+          ? `${local.name} on ${local.device}`
+          : local.name
+        : agentDisplayName({ id: agentId, name: approval.run?.agent.name }, { list: true }),
       agent: agentFor(agentId),
       approval,
       context: where(approval.run?.taskId, approval.run?.chatId),

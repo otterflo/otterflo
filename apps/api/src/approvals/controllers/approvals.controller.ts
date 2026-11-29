@@ -37,6 +37,19 @@ export class ApprovalsController {
     return this.approvals.list(actor, id, query);
   }
 
+  @Get('approvals/:approvalId')
+  @ApiOperation({
+    summary: 'One approval',
+    description:
+      "For the card's own page, which an agent's terminal links to (contracts/agents-anywhere.md, \"Asking\"). Only the person it asks: anyone else gets 404. " +
+      'A pending card past its `expiresAt` is expired.',
+  })
+  @ApiOkResponse({ type: ApprovalDto })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  get(@CurrentActor() actor: Actor, @Param('approvalId') approvalId: string): Promise<ApprovalDto> {
+    return this.approvals.get(actor, approvalId);
+  }
+
   @Post('approvals/:approvalId')
   @HttpCode(200)
   @ApiOperation({

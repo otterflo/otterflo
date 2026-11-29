@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { connectCommands, KEY_PLACEHOLDER, keyPreview } from "../connect-commands";
+import { KEY_PLACEHOLDER, keyPreview } from "../connect-commands";
 import { dayLabel, expiresLabel, lastSeenLabel, peopleLabel } from "../format";
 import { canManageWorkspace, memberControls, roleChangeAsksFirst } from "../permissions";
 import { normalizeTeamKey, suggestTeamKey, teamKeyProblem, teamNameProblem } from "../team-form";
@@ -78,29 +78,7 @@ describe("who can change a member", () => {
   });
 });
 
-describe("connect commands", () => {
-  const apiUrl = "http://api.otterflo.localhost:4300/";
-
-  it("show a placeholder until a new key fills them in", () => {
-    const [claude, codex] = connectCommands(apiUrl);
-    expect(claude?.command).toBe(
-      `claude mcp add --transport http otterflo http://api.otterflo.localhost:4300/mcp --header "Authorization: Bearer ${KEY_PLACEHOLDER}"`,
-    );
-    expect(codex?.command).toBe(
-      [
-        `export OTTERFLO_API_KEY=${KEY_PLACEHOLDER}`,
-        "codex mcp add otterflo --url http://api.otterflo.localhost:4300/mcp --bearer-token-env-var OTTERFLO_API_KEY",
-      ].join("\n"),
-    );
-  });
-
-  it("carry a new key, ready to paste", () => {
-    const commands = connectCommands(apiUrl, "ofk_abc123");
-    expect(commands.map((item) => item.agent)).toEqual(["claude-code", "codex"]);
-    expect(commands.every((item) => item.command.includes("ofk_abc123"))).toBe(true);
-    expect(commands.some((item) => item.command.includes(KEY_PLACEHOLDER))).toBe(false);
-  });
-
+describe("key previews", () => {
   it("shorten a key's first characters as the board does", () => {
     expect(keyPreview("ofk_7Hq2ab")).toBe("ofk_7Hq2…");
     expect(keyPreview(null)).toBe(KEY_PLACEHOLDER);

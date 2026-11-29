@@ -30,6 +30,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Add01Icon, Copy01Icon, Delete02Icon, HugeiconsIcon, Key01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
+import { ConnectAgentBox } from "@/features/agent-connections/connect-agent-box";
 import { ConnectedAgentsSection } from "@/features/agent-connections/connected-agents-section";
 import type { User } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -42,7 +43,7 @@ import {
   type CreatedApiKey,
   type SettingsApiKey,
 } from "./api";
-import { connectCommands, keyPreview, type ConnectCommand } from "./connect-commands";
+import { keyPreview } from "./connect-commands";
 import { lastSeenLabel } from "./format";
 import { canManageWorkspace } from "./permissions";
 import { EmptyBox, LoadError, PersonAvatar, RowMenuButton, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
@@ -55,9 +56,10 @@ function copy(text: string, what: string) {
 }
 
 /**
- * W11, API keys and agents: the commands that connect Claude Code and Codex to the workspace,
- * and the keys they use. A new key is shown once; while the page stays open, the commands carry
- * it, ready to paste. Owners and admins see and revoke everyone's keys; members, their own.
+ * W11, API keys and agents: connecting an agent, which signs in with the person's own account
+ * (contracts/agents-anywhere.md, "Signing agents in"), the agents connected, and the keys, for
+ * scripts. A new key is shown once. Owners and admins see and revoke everyone's keys; members,
+ * their own.
  */
 export function ApiKeysPage() {
   const { me, workspace } = useActiveWorkspace();
@@ -81,13 +83,13 @@ export function ApiKeysPage() {
         </Button>
       }
     >
-      <SettingsSection title="Connect an agent" aside={fresh ? `With ${fresh.name}` : undefined}>
-        <ConnectAgents commands={connectCommands(env.apiUrl, fresh?.key)} />
+      <SettingsSection title="Connect an agent" aside="It signs in with your account: no key needed">
+        <ConnectAgentBox apiUrl={env.apiUrl} workspaceId={workspace.id} workspaceSlug={workspace.slug} />
       </SettingsSection>
 
       <ConnectedAgentsSection />
 
-      <SettingsSection title="Keys" count={keys.data?.length}>
+      <SettingsSection title="Keys" count={keys.data?.length} aside="For scripts and CI: send one as Authorization: Bearer ofk_…">
         {keys.isPending ? (
           <SkeletonRows rows={3} height="h-9" />
         ) : keys.isError ? (
@@ -116,29 +118,6 @@ export function ApiKeysPage() {
         }}
       />
     </SettingsPage>
-  );
-}
-
-function ConnectAgents({ commands }: { commands: ConnectCommand[] }) {
-  return (
-    <div className="flex flex-col rounded-xl border border-border">
-      {commands.map((item, index) => (
-        <div key={item.agent} className={cn("flex flex-col gap-2.5 p-3.5", index > 0 && "border-t border-border")}>
-          <div className="flex items-center gap-3">
-            <AgentTile size="lg" className="size-7 rounded-[7px] [&_svg]:size-4" />
-            <span className="min-w-0 flex-1 truncate text-sm font-medium">{item.name}</span>
-            <Button variant="outline" size="sm" onClick={() => copy(item.command, "Command")}>
-              <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
-              Copy
-              <span className="sr-only"> the {item.name} command</span>
-            </Button>
-          </div>
-          <pre className="rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-[18px] whitespace-pre-wrap text-foreground [overflow-wrap:anywhere]">
-            {item.command}
-          </pre>
-        </div>
-      ))}
-    </div>
   );
 }
 
@@ -261,7 +240,7 @@ function CreateKeyDialog({
           <>
             <DialogHeader>
               <DialogTitle>Copy your key</DialogTitle>
-              <DialogDescription>Shown once. The commands on this page use it until you leave.</DialogDescription>
+              <DialogDescription>Shown once. Scripts send it as Authorization: Bearer, to the API or to this workspace's MCP address.</DialogDescription>
             </DialogHeader>
             <div className="flex items-start gap-2 rounded-md border border-border bg-muted py-2 pr-2 pl-3">
               <code className="min-w-0 flex-1 py-0.5 font-mono text-xs leading-[18px] break-all text-foreground">
