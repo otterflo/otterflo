@@ -264,6 +264,37 @@ describe('agent instructions (e2e)', () => {
     expect(text).toContain('## Your own instructions\n\nI like short, plain answers.\n');
   });
 
+  it('lets a person suggest a change in Settings, which waits as an agent\'s does', async () => {
+    const current = (await sam.agent.get(path()).expect(200)).body.workspace as Json;
+    const wanted = `${current.content}\nUse metric units.`;
+    const suggested = (await sam.agent.post(path('/requests')).send({ scope: 'workspace', content: wanted, baseVersion: current.version, reason: 'Our customers are in Europe.' }).expect(201)).body;
+    expect(suggested.message).toMatch(/approves changes to the workspace's instructions\. It waits in their Inbox; carry on\.$/);
+    const asked = (await inbox(dana, '?status=open')).find((item) => item.id === suggested.requestId);
+    expect(asked).toMatchObject({ kind: 'instructions_request', scope: 'workspace', reason: 'Our customers are in Europe.', asker: { person: { userId: sam.userId, name: 'Sam Taylor' }, agent: null, device: null } });
+    expect(asked!.diff).toContain('+ Use metric units.');
+    expect((await dana.agent.post(path(`/requests/${suggested.requestId}/approve`)).send({ message: 'Good call.' }).expect(200)).body).toMatchObject({ status: 'approved' });
+    const after = (await sam.agent.get(path()).expect(200)).body.workspace as Json;
+    expect(after).toMatchObject({ content: wanted, updatedBy: { userId: sam.userId, name: 'Sam Taylor', agent: null } });
+    expect((await inbox(sam, '?status=open')).find((item) => item.id === suggested.requestId)).toMatchObject({ kind: 'instructions_outcome', status: 'approved', message: 'Good call.' });
+    await sam.agent.post(`/v1/workspaces/${ws}/inbox/instructions/done`).send({ requestIds: [suggested.requestId] }).expect(200);
+
+    // A team's file, for a team they are on only.
+    const team = (await sam.agent.post(path('/requests')).send({ scope: 'team', teamId: marketing.id, content: 'Write for people first.', reason: 'Clearer.' }).expect(201)).body;
+    expect((await inbox(alex, '?status=open')).find((item) => item.id === team.requestId)).toMatchObject({ scope: 'team', team: { id: marketing.id, name: 'Marketing' } });
+    await alex.agent.post(path(`/requests/${team.requestId}/deny`)).send({}).expect(200);
+    await sam.agent.post(`/v1/workspaces/${ws}/inbox/instructions/done`).send({ all: true }).expect(200);
+    const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json;
+    const finance = ((teams.teams ?? teams) as Json[]).find((one) => one.name === 'Finance')!;
+    await sam.agent.post(path('/requests')).send({ scope: 'team', teamId: finance.id, content: 'x', reason: 'y' }).expect(404);
+
+    // Owners and admins change the workspace's themselves; a reason, a change and a fresh version are needed; keys can't.
+    expect((await dana.agent.post(path('/requests')).send({ scope: 'workspace', content: 'x', reason: 'y' }).expect(400)).body.error.message).toMatch(/yourself/);
+    await sam.agent.post(path('/requests')).send({ scope: 'workspace', content: 'x', reason: ' ' }).expect(400);
+    await sam.agent.post(path('/requests')).send({ scope: 'workspace', content: after.content, reason: 'Same.' }).expect(400);
+    expect((await sam.agent.post(path('/requests')).send({ scope: 'workspace', content: 'x', reason: 'y', baseVersion: 0 }).expect(409)).body.error).toMatchObject({ code: 'conflict', version: after.version });
+    await request(t.url).post(path('/requests')).set('Authorization', `Bearer ${sam.key}`).send({ scope: 'workspace', content: 'x', reason: 'y' }).expect(403);
+  });
+
   it("drops a person's own instructions and requests when they leave", async () => {
     const client = await mcpFor(sam);
     ok(await call(client, 'update_instructions', { scope: 'workspace', content: 'Leaving soon.', reason: 'Bye.' }));

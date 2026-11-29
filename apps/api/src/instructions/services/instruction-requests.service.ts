@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import type { Actor } from '../../auth/lib/actor.js';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError, conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { diffLines, type InstructionChange, layerName, REQUEST_DAYS, shownStatus } from '../lib/instruction-rules.js';
+import { diffLines, type InstructionChange, layerName, limitProblem, REQUEST_DAYS, shownStatus } from '../lib/instruction-rules.js';
 import type { InstructionAuthor, InstructionsRequestView, TeamRef } from '../lib/instruction-types.js';
 import { teamFilePath } from '../lib/team-file.js';
 import { InstructionsService } from './instructions.service.js';
@@ -103,6 +103,54 @@ export class InstructionRequestsService {
       ],
     );
     return { id: rows[0]!.id, message: await this.waitingMessage(input.workspaceId, input.asker.userId, input.scope, input.team) };
+  }
+
+  /**
+   * A person suggests a change in Settings (`POST …/instructions/requests`): a member, to the
+   * workspace's instructions, or anyone to a team's they are on (`/Marketing/AGENTS.md`). It
+   * waits for the owners and admins as an agent's request does; owners and admins change the
+   * workspace's themselves, and anyone who can edit a team's file does so in Files.
+   */
+  async suggest(
+    actor: Actor,
+    workspaceId: string,
+    input: { scope: 'workspace' | 'team'; teamId?: string; content: string; baseVersion?: number; reason: string },
+  ): Promise<{ requestId: string; message: string }> {
+    if (actor.apiKey || actor.run) throw forbidden('Suggest changes signed in, in Otterflo. Agents ask with update_instructions.');
+    const { role, workspace } = await this.access.membership(actor, workspaceId);
+    const reason = input.reason?.trim();
+    if (!reason) throw invalid('Say why in a sentence: the approvers read it.');
+    let team: TeamRef | null = null;
+    let current: { content: string; version: number };
+    if (input.scope === 'workspace') {
+      if (role !== 'member') throw invalid("You can change the workspace's instructions yourself, in Settings › Agent instructions.");
+      current = await this.instructions.stored(workspace.id, 'workspace', null);
+    } else {
+      const teams = await this.instructions.teams(workspace.id, actor.userId);
+      team = teams.mine.find((mine) => mine.id === input.teamId) ?? null;
+      if (!team) throw notFound("That team isn't one you're on.");
+      const { session } = await this.instructions.sessionFor(actor, workspace.id, null, [team.rootId]);
+      current = await this.instructions.teamLayer(session, team);
+    }
+    const name = layerName(input.scope, team?.name);
+    if (input.baseVersion !== undefined && input.baseVersion !== current.version) {
+      throw conflict(`${name.charAt(0).toUpperCase()}${name.slice(1)} changed since you opened them. Look at them again, then suggest your change.`, { version: current.version });
+    }
+    const problem = limitProblem(input.scope, input.content, name);
+    if (problem) throw invalid(problem);
+    if (input.content === current.content) throw invalid('Nothing would change: the text is the same.');
+    const asked = await this.ask({
+      workspaceId: workspace.id,
+      scope: input.scope,
+      team,
+      asker: { userId: actor.userId, name: displayName(actor), agent: null, device: null, runId: null, connectionId: null },
+      change: { content: input.content },
+      baseVersion: current.version,
+      before: current.content,
+      after: input.content,
+      reason,
+    });
+    return { requestId: asked.id, message: asked.message };
   }
 
   /** "Dana Brooks or another admin approves changes to the workspace's instructions. It waits in their Inbox; carry on." */

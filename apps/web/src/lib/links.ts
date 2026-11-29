@@ -122,6 +122,8 @@ export type SettingsPage =
   | "runners"
   | "runners/new"
   | "agent-rules"
+  // Agent instructions (contracts/agents-anywhere.md, "Instructions"): features/instructions.
+  | "agents"
   // Where runs go (contracts/run-locations.md): the person's run order, and the workspace's bounds.
   | "runs"
   | "usage"

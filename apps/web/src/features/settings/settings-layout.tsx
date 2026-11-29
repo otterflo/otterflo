@@ -11,6 +11,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Key01Icon,
+  NoteEditIcon,
   SecurityCheckIcon,
   Route01Icon,
   ServerStack01Icon,
@@ -66,6 +67,7 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
       { page: "models", label: "Models", icon: CpuIcon },
       { page: "runners", label: "Runners", icon: ServerStack01Icon, admins: true },
       { page: "agent-rules", label: "Agent rules", icon: SecurityCheckIcon },
+      { page: "agents", label: "Agent instructions", icon: NoteEditIcon },
     ],
   },
   // W42 and W43 (features/spend).

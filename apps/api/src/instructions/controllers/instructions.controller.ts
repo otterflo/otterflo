@@ -4,6 +4,7 @@ import {
   ApiBearerAuth,
   ApiConflictResponse,
   ApiCookieAuth,
+  ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiNotFoundResponse,
   ApiOkResponse,
@@ -24,6 +25,8 @@ import {
   InstructionVersionsQueryDto,
   PutInstructionsDto,
   RestoreInstructionsDto,
+  SuggestedInstructionsDto,
+  SuggestInstructionsDto,
 } from '../dto/instructions.dto.js';
 import { type InstructionScope, isScope } from '../lib/instruction-rules.js';
 import { InstructionRequestsService } from '../services/instruction-requests.service.js';
@@ -89,6 +92,22 @@ export class InstructionsController {
   @ApiNotFoundResponse({ type: ErrorResponse })
   restore(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('scope') scope: string, @Body() body: RestoreInstructionsDto): Promise<InstructionLayerDto> {
     return this.instructions.restore(actor, id, scopeOf(scope), body.version) as Promise<InstructionLayerDto>;
+  }
+
+  @Post('requests')
+  @ApiOperation({
+    summary: 'Suggest a change',
+    description:
+      "A member, to the workspace's instructions; anyone, to the instructions of a team they are on (its folder's AGENTS.md). Signed in. " +
+      "It waits for the workspace's owners and admins in their Inbox, as an agent's request does, and the outcome comes back to the caller's. " +
+      "Owners and admins change the workspace's instructions themselves (`400`).",
+  })
+  @ApiCreatedResponse({ type: SuggestedInstructionsDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: 'No reason, over the limit, nothing changed, or an owner or admin suggesting to the workspace.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'A stale `baseVersion`; `details.version` is the version now.' })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'A team the caller isn\'t on.' })
+  suggest(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: SuggestInstructionsDto): Promise<SuggestedInstructionsDto> {
+    return this.requests.suggest(actor, id, body);
   }
 
   @Get('requests/:requestId')

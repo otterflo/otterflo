@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-import { LIMITS, SCOPES } from '../lib/instruction-rules.js';
+import { LIMITS, MAX_REASON, SCOPES } from '../lib/instruction-rules.js';
 
 export class InstructionAgentDto {
   @ApiProperty({ example: 'claude-code' }) id: string;
@@ -110,6 +110,38 @@ export class MarkInstructionsDoneDto {
   @IsOptional()
   @IsBoolean()
   all?: boolean;
+}
+
+export class SuggestInstructionsDto {
+  @ApiProperty({ enum: ['workspace', 'team'] })
+  @IsIn(['workspace', 'team'])
+  scope: 'workspace' | 'team';
+
+  @ApiPropertyOptional({ description: 'The team, for `team`: one the caller is on.' })
+  @IsOptional()
+  @IsUUID()
+  teamId?: string;
+
+  @ApiProperty({ description: 'The whole new text, Markdown.' })
+  @IsString()
+  @MaxLength(LIMITS.team + 1)
+  content: string;
+
+  @ApiPropertyOptional({ description: 'The version this is based on; a newer one answers 409.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  baseVersion?: number;
+
+  @ApiProperty({ maxLength: MAX_REASON, description: 'One sentence the approvers read.' })
+  @IsString()
+  @MaxLength(MAX_REASON)
+  reason: string;
+}
+
+export class SuggestedInstructionsDto {
+  @ApiProperty() requestId: string;
+  @ApiProperty({ example: "Dana Brooks or another admin approves changes to the workspace's instructions. It waits in their Inbox; carry on." }) message: string;
 }
 
 export class InstructionsRequestDto {

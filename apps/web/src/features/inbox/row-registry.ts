@@ -1,4 +1,5 @@
 import { cloudInboxRows } from "@/features/cloud/inbox-rows";
+import { instructionsInboxRows } from "@/features/instructions/inbox-rows";
 import { runPlaceInboxRows } from "@/features/run-locations/run-place-rows";
 import { routineInboxRows } from "@/features/routines/inbox-rows";
 import { sourceInboxRows } from "@/features/sources/inbox-rows";
@@ -10,7 +11,7 @@ import type { InboxRow, InboxRowKind, InboxRowsOptions } from "./rows";
  * The row kinds other features add to the Inbox (./rows.ts). A feature adds its kind here; the
  * order doesn't matter, as the Inbox sorts every row by time.
  */
-export const INBOX_ROW_KINDS: readonly InboxRowKind[] = [spendInboxRows, joinRequestInboxRows, routineInboxRows, sourceInboxRows, cloudInboxRows, runPlaceInboxRows];
+export const INBOX_ROW_KINDS: readonly InboxRowKind[] = [spendInboxRows, joinRequestInboxRows, routineInboxRows, sourceInboxRows, cloudInboxRows, runPlaceInboxRows, instructionsInboxRows];
 
 /** A row of a registered kind, with the kind that draws it. */
 export interface RegisteredRow extends InboxRow {
