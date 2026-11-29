@@ -24,7 +24,7 @@ describe('the OAuth server for agents', () => {
   it('sets the provider as the contract says', () => {
     const provider = optionsOf('oauth-provider');
     expect(provider).toMatchObject({
-      loginPage: 'https://app.acme.example/sign-in',
+      loginPage: 'https://app.acme.example/authorize',
       consentPage: 'https://app.acme.example/authorize',
       scopes: ['workspace', 'offline_access'],
       enforcePerClientResources: false,

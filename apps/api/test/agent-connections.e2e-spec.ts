@@ -5,7 +5,7 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startTestApp, type TestApp } from './setup/test-app.js';
+import { PASSWORD, startTestApp, type TestApp } from './setup/test-app.js';
 import { WEB_ORIGIN } from './setup/test-env.js';
 
 type Json = Record<string, any>;
@@ -195,6 +195,35 @@ describe('Agents signing in (e2e)', () => {
     expect(audOf(claims)).toContain(resource);
     expect(claims).toMatchObject({ iss: ISSUER, sub: alex.userId, azp: clientId, ofc: prepared.body.connectionId, ws: acme.id, agent: 'cursor' });
     expect(claims.exp - claims.iat).toBe(600);
+  });
+
+  it('signs a signed-out person in on the consent page, then carries on with the same query', async () => {
+    const alex = await t.signUp('Alex Morgan');
+    const acme = await t.createWorkspace(alex.agent, 'Acme');
+    await alex.agent.post('/api/auth/sign-out').send({}).expect(200);
+    const clientId = await registerAgent('Cursor');
+
+    const started = await authorize(alex.agent, { clientId, resource: workspaceResource(acme.id), scope: 'workspace' });
+    expect(started.url?.origin + started.url!.pathname).toBe(`${WEB_ORIGIN}/authorize`);
+    await alex.agent.get('/v1/agent-connections/consent').query({ oauthQuery: started.oauthQuery }).expect(401);
+    await alex.agent.post('/api/auth/sign-in/email').send({ email: alex.email, password: PASSWORD }).expect(200);
+
+    const { prepared, url } = await allow(alex.agent, started.oauthQuery!, { device: DEVICE });
+    expect(prepared.status).toBe(200);
+    expect(url?.searchParams.get('code')).toEqual(expect.any(String));
+    expect(url?.searchParams.get('state')).toBe(started.state);
+  });
+
+  it('sends the agent back with access_denied when the person cancels', async () => {
+    const alex = await t.signUp('Alex Morgan');
+    const acme = await t.createWorkspace(alex.agent, 'Acme');
+    const started = await authorize(alex.agent, { clientId: await registerAgent('Cursor'), resource: workspaceResource(acme.id), scope: 'workspace' });
+    const canceled = nextUrl(await alex.agent.post('/api/auth/oauth2/consent').send({ accept: false, oauth_query: started.oauthQuery }).expect(200));
+    expect(canceled?.origin + canceled!.pathname).toBe('http://127.0.0.1:52914/callback');
+    expect(canceled?.searchParams.get('error')).toBe('access_denied');
+    expect(canceled?.searchParams.get('state')).toBe(started.state);
+    const { rows } = await t.db.query(`SELECT 1 FROM "agent_connections" WHERE "user_id" = $1`, [alex.userId]);
+    expect(rows).toHaveLength(0);
   });
 
   it('refreshes with rotation, and a retry within 30 seconds gets the same answer', async () => {
@@ -392,6 +421,39 @@ describe('Agents signing in (e2e)', () => {
     await alex.agent.post('/v1/agent-connections/consent').send({ oauthQuery: two.oauthQuery, device: DEVICE }).expect(200);
     const stale = await alex.agent.post('/api/auth/oauth2/continue').send({ postLogin: true, oauth_query: one.oauthQuery });
     expect(stale.status).toBe(400);
+  });
+
+  it("lets Cancel through for another sign-in in the browser, and leaves the other's alone", async () => {
+    const alex = await t.signUp('Alex Morgan');
+    const acme = await t.createWorkspace(alex.agent, 'Acme');
+    const resource = workspaceResource(acme.id);
+    const cursor = await registerAgent('Cursor');
+
+    // Client A: allowed, and its mark stays on this browser session for 10 minutes.
+    const a = await authorize(alex.agent, { clientId: cursor, resource, scope: 'workspace' });
+    const allowed = await allow(alex.agent, a.oauthQuery!, { device: DEVICE });
+    const code = allowed.url?.searchParams.get('code');
+    expect(code).toEqual(expect.any(String));
+    const marked = `SELECT "id", "pending_session_id", "pending_until" FROM "agent_connections" WHERE "user_id" = $1`;
+    const before = (await t.db.query(marked, [alex.userId])).rows;
+    expect(before).toHaveLength(1);
+    expect(before[0].pending_session_id).not.toBeNull();
+
+    // Client B, started after: Cancel sends it back with access_denied.
+    const b = await authorize(alex.agent, { clientId: await registerAgent('Kiro'), resource, scope: 'workspace' });
+    const canceled = nextUrl(await alex.agent.post('/api/auth/oauth2/consent').send({ accept: false, oauth_query: b.oauthQuery }).expect(200));
+    expect(canceled?.searchParams.get('error')).toBe('access_denied');
+    expect(canceled?.searchParams.get('state')).toBe(b.state);
+
+    // A is as it was: the same connection and mark, listed, and its code still trades.
+    expect((await t.db.query(marked, [alex.userId])).rows).toEqual(before);
+    const listed = await alex.agent.get(`/v1/workspaces/${acme.id}/agent-connections`).expect(200);
+    expect(listed.body.map((connection: { id: string }) => connection.id)).toEqual([allowed.prepared.body.connectionId]);
+    await token({ grant_type: 'authorization_code', code: code!, redirect_uri: REDIRECT, client_id: cursor, code_verifier: a.verifier, resource }).expect(200);
+
+    // Allowing B still needs its own prepared sign-in.
+    expect((await alex.agent.post('/api/auth/oauth2/continue').send({ postLogin: true, oauth_query: b.oauthQuery })).status).toBe(400);
+    expect((await alex.agent.post('/api/auth/oauth2/consent').send({ accept: true, oauth_query: b.oauthQuery })).status).toBe(400);
   });
 
   it('keeps the routes that would skip the product API closed', async () => {

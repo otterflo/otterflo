@@ -11,6 +11,9 @@ const ENDS_CONNECTIONS = new Set(['/revoke-other-sessions', '/change-password'])
 
 const isAuthorize = (path: string | undefined) => path === '/oauth2/authorize';
 const isConsentStep = (path: string | undefined) => path === '/oauth2/continue' || path === '/oauth2/consent';
+/** Cancel on the consent page: `/oauth2/consent` with `accept: false`. */
+export const isDenial = (path: string | undefined, body: unknown) =>
+  path === '/oauth2/consent' && (body as { accept?: unknown } | null | undefined)?.accept === false;
 
 export function oauthHooks(pool: Pool): BetterAuthPlugin {
   return {
@@ -28,8 +31,10 @@ export function oauthHooks(pool: Pool): BetterAuthPlugin {
         },
         {
           // The consent page's two calls must be for the sign-in it prepared, the newest of this
-          // browser session's: a second sign-in started in another tab replaces the first.
-          matcher: (ctx) => isConsentStep(ctx.path),
+          // browser session's: a second sign-in started in another tab replaces the first. A
+          // denial (Cancel) grants nothing, so it goes through for any sign-in: the agent hears
+          // `access_denied`, and the pending mark stays with the sign-in it belongs to.
+          matcher: (ctx) => isConsentStep(ctx.path) && !isDenial(ctx.path, ctx.body),
           handler: createAuthMiddleware(async (ctx) => {
             const query = readOAuthQuery((ctx.body as { oauth_query?: unknown } | undefined)?.oauth_query);
             const session = await getSessionFromCtx(ctx);

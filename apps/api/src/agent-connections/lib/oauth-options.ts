@@ -133,7 +133,8 @@ export function oauthServerPlugins({ apiPublicUrl, webUrl, pool }: OAuthServerDe
       schema: { jwks: { modelName: OAUTH_TABLES.jwks, fields: OAUTH_COLUMNS.jwks } },
     }),
     oauthProvider({
-      loginPage: `${web}/sign-in`,
+      // The consent page signs a signed-out person in itself, then carries on with the same query.
+      loginPage: `${web}/authorize`,
       consentPage: `${web}/authorize`,
       scopes: [...OAUTH_SCOPES],
       // No `resources` here: Better Auth would seed them at start, and fail every request while

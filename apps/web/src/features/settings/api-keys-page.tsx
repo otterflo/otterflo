@@ -30,6 +30,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Add01Icon, Copy01Icon, Delete02Icon, HugeiconsIcon, Key01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
+import { ConnectedAgentsSection } from "@/features/agent-connections/connected-agents-section";
 import type { User } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import {
@@ -83,6 +84,8 @@ export function ApiKeysPage() {
       <SettingsSection title="Connect an agent" aside={fresh ? `With ${fresh.name}` : undefined}>
         <ConnectAgents commands={connectCommands(env.apiUrl, fresh?.key)} />
       </SettingsSection>
+
+      <ConnectedAgentsSection />
 
       <SettingsSection title="Keys" count={keys.data?.length}>
         {keys.isPending ? (

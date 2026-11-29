@@ -143,6 +143,14 @@ const desktopSignInRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/auth/desktop-sign-in"), "DesktopSignInPage"),
 });
 
+// The consent page for agents signing in to the MCP server (contracts/agents-anywhere.md): signed
+// in or out, no workspace needed. The page reads Better Auth's signed query itself.
+const agentConsentRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/authorize",
+  component: lazyRouteComponent(() => import("@/features/agent-connections/consent-page"), "AgentConsentPage"),
+});
+
 // The tab a provider's sign-in comes back to (W121b, contracts/plugins.md): it tells the tab that
 // started the connect and closes itself. Signed in or out; it reads its query string itself.
 const pluginConnectedRoute = createRoute({
@@ -269,6 +277,7 @@ const routeTree = rootRoute.addChildren([
   newWorkspaceRoute,
   inviteRoute,
   desktopSignInRoute,
+  agentConsentRoute,
   pluginConnectedRoute,
   linkDoneRoute,
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
