@@ -67,13 +67,14 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
   /** Where the return sends the browser (W150): the flow, how it ended, the provider and the way back. */
   const backTo = (flowId: string, status: string, provider: string, name: string) =>
     `${WEB}/plugins/connected?${new URLSearchParams({ flow: flowId, status, provider, name, workspace: slug })}`;
-  /** Connect in a new tab: the fake consent screen (`account`, or `deny`), then the return. */
-  const connect = async (person: Person, body: Json, consent: { account?: string; deny?: boolean; also?: string } = {}) => {
+  /** Connect in a new tab: the fake consent screen (`account`, `deny`, or `admin` for an organization's admin to approve first), then the return. */
+  const connect = async (person: Person, body: Json, consent: { account?: string; deny?: boolean; also?: string; admin?: boolean } = {}) => {
     const flow = (await person.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send(body).expect(201)).body as Json;
     const query = new URLSearchParams();
     if (consent.account) query.set('account', consent.account);
     if (consent.also) query.set('also', consent.also);
     if (consent.deny) query.set('deny', '1');
+    if (consent.admin) query.set('admin', '1');
     const tab = await t.browser().get(`${path(flow.url)}?${query}`).expect(302);
     const back = await t.browser().get(path(tab.headers.location!)).expect(302);
     const done = (await person.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body as Json;
@@ -258,6 +259,17 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       await sam.agent.delete(`/v1/plugins/connect-flows/${flow.id}`).expect(204);
     });
 
+    it("ends with the admin's link when an organization's admin must approve Otterflo first", async () => {
+      const { flow, back, done } = await connect(sam, { provider: 'microsoft', owner: 'me' }, { admin: true });
+      expect(back).toBe(backTo(flow.id, 'failed', 'microsoft', 'Microsoft mail'));
+      expect(done).toMatchObject({ status: 'failed', account: null, error: { code: 'admin_consent_required', message: "Your organization's admin must approve Otterflo first." } });
+      expect(done.error.adminConsentUrl).toMatch(/^https:\/\/login\.microsoftonline\.fake\.invalid\/organizations\/v2\.0\/adminconsent\?client_id=otterflo&state=/);
+      // Only the flow's person reads it; nothing was saved.
+      await alex.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(404);
+      const accountId = (await t.db.query(`SELECT account_id FROM plugin_connect_flows WHERE id = $1`, [flow.id])).rows[0].account_id as string;
+      expect((await t.db.query(`SELECT 1 FROM plugin_accounts WHERE id = $1`, [accountId])).rowCount).toBe(0);
+    });
+
     it('refreshes the same account for the same owner, refuses it for the other, and lets another workspace connect it on its own', async () => {
       const again = await connect(sam, { provider: 'gmail', owner: 'me' }, { account: 'sam@acme.example' });
       expect(again.done).toMatchObject({ status: 'connected', refreshed: true, account: { id: samGmail } });
@@ -325,6 +337,58 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       // The same store again refreshes it.
       expect((await send({ shop: 'acme.myshopify.com' }).expect(201)).body.id).toBe(account.id);
       await alex.agent.delete(`/v1/plugins/accounts/${account.id}`).expect(200);
+    });
+
+    it('refuses an account that comes back for someone else, and saves nothing (the owner check)', async () => {
+      const OTHER_OWNER = `person:${'x'.repeat(32)}`;
+      const saved = async (accountId: string) => Number((await t.db.query(`SELECT count(*) FROM plugin_accounts WHERE id = $1`, [accountId])).rows[0].count);
+      try {
+        // A sign-in: the cloud answers the flow's account with another person's tag.
+        const flow = (await sam.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'slack', owner: 'me' }).expect(201)).body as Json;
+        const tab = await t.browser().get(`${path(flow.url)}?account=sam-owner-check`).expect(302);
+        fake.answerOwnerAs = OTHER_OWNER;
+        const back = await t.browser().get(path(tab.headers.location!)).expect(302);
+        expect(back.headers.location).toBe(backTo(flow.id, 'failed', 'slack', 'Slack'));
+        const done = (await sam.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body as Json;
+        expect(done).toMatchObject({ status: 'failed', account: null, error: { code: 'owner_mismatch', message: 'That account belongs to someone else, so nothing was saved.' } });
+        const flowAccount = (await t.db.query(`SELECT account_id FROM plugin_connect_flows WHERE id = $1`, [flow.id])).rows[0].account_id as string;
+        expect(await saved(flowAccount)).toBe(0);
+        // The account the cloud made for this flow is disconnected there too, so nothing is left.
+        expect(fake.accounts.get(flowAccount)?.status).toBe('revoked');
+
+        // The workspace's account, connected by an admin, answered as someone's own.
+        const theirs = await connect(dana, { provider: 'google-ads', owner: 'workspace', usedBy: [{ teamId: general.id }] }, { account: 'acme-ads' });
+        expect(theirs.done).toMatchObject({ status: 'failed', error: { code: 'owner_mismatch' } });
+
+        // A pasted key: 409, nothing saved, and a try once it is right connects it.
+        const key = (body: Json = {}) => alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'stripe', owner: 'me', apiKey: 'rk_test_acme-owner-check-0001', ...body });
+        const refused = (await key().expect(409)).body.error;
+        expect(refused).toMatchObject({ reason: 'owner_mismatch', message: 'That account belongs to someone else, so nothing was saved.' });
+        const before = Number((await t.db.query(`SELECT count(*) FROM plugin_accounts WHERE workspace_id = $1 AND provider = 'stripe'`, [ws])).rows[0].count);
+        expect(before).toBe(0);
+
+        // A merchant's own app: the same.
+        const shop = await alex.agent
+          .post(`/v1/workspaces/${ws}/plugins/accounts/client-credentials`)
+          .send({ provider: 'shopify', owner: 'me', shop: 'acme', clientId: 'acme-client-id', clientSecret: 'shpss_local-only-secret' })
+          .expect(409);
+        expect(shop.body.error).toMatchObject({ reason: 'owner_mismatch' });
+        expect(Number((await t.db.query(`SELECT count(*) FROM plugin_accounts WHERE workspace_id = $1 AND provider = 'shopify'`, [ws])).rows[0].count)).toBe(0);
+
+        fake.answerOwnerAs = null;
+        const stripe = (await key().expect(201)).body as Json;
+        expect(stripe).toMatchObject({ provider: 'stripe', owner: { kind: 'person', userId: alex.userId } });
+
+        // An account saved here for someone else is never refreshed for this person: Alex's key, now
+        // Sam's row here (as a mixed-up server would have it), is refused and left as it is.
+        await t.db.query(`UPDATE plugin_accounts SET owner_user_id = $2 WHERE id = $1`, [stripe.id, sam.userId]);
+        expect((await key().expect(409)).body.error).toMatchObject({ reason: 'owner_mismatch' });
+        expect((await t.db.query(`SELECT owner_user_id FROM plugin_accounts WHERE id = $1`, [stripe.id])).rows[0].owner_user_id).toBe(sam.userId);
+        expect(fake.accounts.get(stripe.id)?.status).toBe('active');
+        await t.db.query(`DELETE FROM plugin_accounts WHERE id = $1`, [stripe.id]);
+      } finally {
+        fake.answerOwnerAs = null;
+      }
     });
   });
 
@@ -593,6 +657,17 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const extra = (await t.db.query(`SELECT id, owner_kind FROM plugin_accounts WHERE handle = 'Acme Catering' AND workspace_id = $1`, [ws])).rows[0];
       expect(extra).toMatchObject({ owner_kind: 'workspace' });
       expect((await dana.agent.get(`/v1/plugins/accounts/${extra.id}`).expect(200)).body.usedBy).toEqual([{ teamId: sales.id, name: 'Sales', folder: null }]);
+
+      // The owner check: a further asset that comes back for someone else is not added.
+      const third = await connect(dana, { provider: 'facebook', owner: 'workspace', usedBy: [{ teamId: sales.id }] }, { account: 'Acme Deli', also: 'Acme Bistro' });
+      expect(third.done.status).toBe('connected');
+      fake.answerOwnerAs = `person:${'x'.repeat(32)}`;
+      try {
+        await cloud.events.pollOnce();
+      } finally {
+        fake.answerOwnerAs = null;
+      }
+      expect((await t.db.query(`SELECT 1 FROM plugin_accounts WHERE handle = 'Acme Bistro' AND workspace_id = $1`, [ws])).rowCount).toBe(0);
     });
 
     it('waits while another API instance reads', async () => {

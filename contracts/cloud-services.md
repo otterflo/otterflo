@@ -823,14 +823,16 @@ The cloud's side, built in the `otterflo-cloud` repository (streams CS1 to CS6: 
 | Routines (`routines/lib/plugin-triggers.ts`) | The listened types are the cloud's: `social.dm.received`, `payments.charge.failed` |
 | The fakes (`cloud/lib/fake-cloud.ts`, `plugins/lib/fake-connect-client.ts`, `github/lib/fake-cloud-github.ts`) | Sessions need the registered `apiUrl` and refuse a live `accountId` without `reconnect`; disconnected accounts are answered `revoked`; `DELETE` answers `{ accountId, status, revokedAtProvider }`; a key or mailbox refreshed answers `200`; a mailbox check (`dryRun`) answers `200` passed or not; Stripe's full keys are refused; `check` answers its problems with `200`; a call that writes needs an `Idempotency-Key`, and only calls replay one (`409` for another input); a deleted result is `result_gone`; uploads answer as the cloud does and take the bytes as `application/octet-stream`; the provider-events list takes at most 50 known types; hosted's storage credentials are `409`; install sessions need the registered `apiUrl`; a write git token for the default branch says `default_branch` |
 
-**Where the cloud's build differs from this contract, still open** (none needs a change on the server; the cloud's to do):
+**Fixed in the cloud 2026-11-28 (PINT, phase 2; the cloud's `build/cloud-services`):**
 
-- **The approval's return** (PINT): the account page's approve mode (`?approve=1`) doesn't read `return` yet ("Approved" and Close this tab). It should send the browser to `return` with `status=approved`, or `error=access_denied` when the person says no, and only to the instance's registered `apiUrl` plus `/v1/server/cloud/approve/return`, with no query of its own.
-- **Shopify's refusals** (PINT): the connect service answers every refusal of a merchant app as `400` `details.reason: "credentials_rejected"`, whatever Shopify's reason (`direct-connects.service.ts` passes its own default reason, not `ProviderGrantError`'s). The server maps `shop_invalid`, `shop_not_found`, `shop_mismatch`, `shop_not_permitted`, `admin_api_refused` and `credentials_missing` to their own words and fields once the cloud sends them.
+- **The approval's return:** the account page's approve mode sends the browser to `return` with `status=approved`, or `error=access_denied` when the person says no, and only when `return` is the instance's registered `apiUrl` plus `/v1/server/cloud/approve/return` with no query of its own (the connect service checks it). Any other `return` ends on the page's own "Approved. You can close this tab."
+- **Shopify's refusals:** the connect service keeps Shopify's reason (`shop_not_permitted`, `shop_not_found`, `shop_mismatch`, `shop_invalid`, `admin_api_refused`, `credentials_missing`, `credentials_rejected`), which the server maps to its own words and fields.
+- **`web` on a model token** is kept: the gateway lets web tools through only for a token minted with `web: true` (and only when it can price them); a call with web tools on another token is `400`.
+- **Long-context rates** are listed: each model's `prices.longContext` is `{ over, input, output, cachedInput, cacheWrite }` (the tier above `over` input tokens), or null. The server's budgets still count the base rates.
 
-- **`web` on a model token** is dropped by the cloud: the gateway lets web tools through whenever it can price them, and the run's `webfetch` rule is the runner's ("How a run uses it").
+**Where the cloud's build differs from this contract, still open** (none needs a change on the server; the cloud's to do, in its `docs/operations.md`, "Before hosting"):
+
 - **Provider availability** is the deployment's, not yet each plan's; `plugins.accounts`' daily gauge isn't recorded; storage's monthly listing check and its 30 days read-only after a Revoke aren't built.
-- **An admin consent link** (`admin_consent_required`, Microsoft's organizations) comes with the session, but the server doesn't show it yet: the connect dialog needs a board for it. The flow fails with "Your organization's admin must approve Otterflo first."
 - **Rate counters** (`429 rate_limited`, the mailbox and key limits) are counted in each connect process until they move to Redis.
 
 ## As built (PINT)

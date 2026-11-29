@@ -42,12 +42,11 @@ export function groupTitle(group: PluginGroup): string {
 
 /**
  * What connecting an entry opens: a sign-in at the provider (W121a), a merchant's own app's form
- * (Shopify, in the same dialog), the IMAP form (W123), Connect Postgres (W37) or GitHub's section
- * (W113a). Null when this person can't connect it here: not available, a pasted provider key (its
- * screen isn't built yet), or GitHub and databases for members (owners and admins add the
- * workspace's).
+ * (Shopify) or a pasted key's (Stripe), both in the same dialog, the IMAP form (W123), Connect
+ * Postgres (W37) or GitHub's section (W113a). Null when this person can't connect it here: not
+ * available, or GitHub and databases for members (owners and admins add the workspace's).
  */
-export type ConnectAction = "oauth" | "merchant_app" | "imap" | "postgres" | "github";
+export type ConnectAction = "oauth" | "merchant_app" | "api_key" | "imap" | "postgres" | "github";
 
 export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | null {
   if (!entry.available) return null;
@@ -58,6 +57,8 @@ export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | 
   if (entry.authMethods.includes("oauth")) return "oauth";
   // A merchant's own app (Shopify): the store and its app's client credentials, in the same dialog.
   if (entry.authMethods.includes("client_credentials")) return "merchant_app";
+  // A pasted key (Stripe's restricted keys), in the same dialog.
+  if (entry.authMethods.includes("api_key")) return "api_key";
   return null;
 }
 
@@ -69,7 +70,7 @@ export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | 
 export function isLockedEntry(entry: CatalogEntry): boolean {
   if (entry.available || entry.kind !== "account" || entry.via !== "cloud") return false;
   if (!entry.reason || !LOCKED_REASONS.includes(entry.reason)) return false;
-  return entry.authMethods.includes("oauth") || entry.authMethods.includes("client_credentials");
+  return entry.authMethods.includes("oauth") || entry.authMethods.includes("client_credentials") || entry.authMethods.includes("api_key");
 }
 
 const LOCKED_REASONS: ReadonlyArray<NonNullable<CatalogEntry["reason"]>> = ["not_linked", "service_off", "plan_limit", "cloud_unreachable"];

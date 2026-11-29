@@ -12,6 +12,7 @@ import {
   Folder01Icon,
   HugeiconsIcon,
   Key01Icon,
+  Link01Icon,
   LockIcon,
   Shield01Icon,
   Store01Icon,
@@ -25,7 +26,8 @@ import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { accountQuery, pluginsApi, useRefreshAfterConnect, useUpdateAccount } from "./api";
-import { connectEnding, type EndingBadge } from "./endings";
+import { isKeyProvider, keyCopy, keyError, keyProblem } from "./api-key";
+import { adminLinkLabel, connectEnding, type EndingBadge } from "./endings";
 import { providerLine, usedByLine } from "./format";
 import { onReturn, openBlankTab, sendTabTo, STALE_AFTER_MS } from "./hand-off";
 import { emptyMerchantApp, isMerchantApp, merchantAppBody, merchantAppError, merchantAppProblems, storeName, type MerchantAppDraft, type MerchantAppField } from "./merchant-app";
@@ -39,7 +41,8 @@ import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } fro
  * Connecting an account (W121a to W121c): whose account it is and who can use it, the hand-off
  * to the provider in a new tab and the wait for it, then the account connected with its rules.
  * A Reconnect (W122) starts at the wait. A merchant's own app (Shopify) takes the store and its
- * app's client ID and secret in place of the hand-off, and connects at once.
+ * app's client ID and secret in place of the hand-off, and a key provider (Stripe) a pasted
+ * restricted key; both connect at once.
  */
 
 /** A Reconnect brings the tab its click opened (`openBlankTab`): one opened later would be blocked. */
@@ -206,6 +209,30 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
     }
   }
 
+  /** A pasted key: connects at once, or says what's wrong with the key. */
+  async function connectKey(entry: CatalogEntry, owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string): Promise<{ field: "apiKey" | null; message: string } | null> {
+    setBusy(true);
+    setProblem(null);
+    try {
+      const account = await pluginsApi.apiKey(workspace.id, {
+        provider: entry.provider,
+        owner,
+        ...(owner === "workspace" ? { usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) } : {}),
+        apiKey: apiKey.trim(),
+      });
+      refresh(account.id);
+      onConnected?.(account.id, false);
+      setPhase({ step: "connected", accountId: account.id, refreshed: false });
+      return null;
+    } catch (error) {
+      const refused = keyError(error);
+      if (!refused.field) setProblem(refused.message);
+      return refused;
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <Choose
       entry={start.entry}
@@ -214,6 +241,7 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
       busy={busy}
       problem={problem}
       onConnectApp={(owner, usedBy, app) => connectApp(start.entry, owner, usedBy, app)}
+      onConnectKey={(owner, usedBy, apiKey) => connectKey(start.entry, owner, usedBy, apiKey)}
       onContinue={(owner, usedBy) => {
         // Open the tab on the click: browsers block one opened after the request returns.
         tab.current = openBlankTab();
@@ -253,6 +281,7 @@ function Choose({
   problem,
   onContinue,
   onConnectApp,
+  onConnectKey,
 }: {
   entry: CatalogEntry;
   workspace: ReturnType<typeof useActiveWorkspace>["workspace"];
@@ -262,6 +291,8 @@ function Choose({
   onContinue: (owner: OwnerChoice, usedBy: UsedByEntry[]) => void;
   /** A merchant's own app: the refusal's field and words, or null once connected. */
   onConnectApp: (owner: OwnerChoice, usedBy: UsedByEntry[], app: MerchantAppDraft) => Promise<{ field: MerchantAppField | null; message: string } | null>;
+  /** A pasted key: the refusal's words (under the key when it's about the key), or null once connected. */
+  onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string) => Promise<{ field: "apiKey" | null; message: string } | null>;
 }) {
   const admin = workspace.role !== "member";
   const [owner, setOwner] = useState<OwnerChoice>(admin ? "workspace" : "me");
@@ -270,6 +301,9 @@ function Choose({
   const merchant = isMerchantApp(entry);
   const [app, setApp] = useState<MerchantAppDraft>(emptyMerchantApp);
   const [appErrors, setAppErrors] = useState<Partial<Record<MerchantAppField, string>>>({});
+  const keyed = !merchant && isKeyProvider(entry);
+  const [apiKey, setApiKey] = useState("");
+  const [keyMessage, setKeyMessage] = useState<string | null>(null);
   const copy = ownerCopy(entry);
   const usedById = useId();
   const submit = () => {
@@ -284,6 +318,13 @@ function Choose({
       void onConnectApp(owner, usedBy, app).then((refused) => refused?.field && setAppErrors({ [refused.field]: refused.message }));
       return;
     }
+    if (keyed) {
+      const wrong = keyProblem(entry.provider, apiKey);
+      setKeyMessage(wrong);
+      if (wrong) return;
+      void onConnectKey(owner, usedBy, apiKey).then((refused) => refused?.field && setKeyMessage(refused.message));
+      return;
+    }
     onContinue(owner, usedBy);
   };
   return (
@@ -293,7 +334,11 @@ function Choose({
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Connect {entry.name}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            {merchant ? `Whose store is it? ${entry.name} connects with an app you make for the store.` : "Whose account is it? You can change who may use it later."}
+            {merchant
+              ? `Whose store is it? ${entry.name} connects with an app you make for the store.`
+              : keyed
+                ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.provider, entry.name).kind}.`
+                : "Whose account is it? You can change who may use it later."}
           </DialogDescription>
         </div>
       </div>
@@ -371,6 +416,17 @@ function Choose({
           }}
           onSubmit={submit}
         />
+      ) : keyed ? (
+        <KeyFields
+          entry={entry}
+          value={apiKey}
+          error={keyMessage}
+          onChange={(next) => {
+            setApiKey(next);
+            setKeyMessage(null);
+          }}
+          onSubmit={submit}
+        />
       ) : (
         <div className="mx-5 mt-5 flex items-center gap-2.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
           <Step mark={<ProviderTile provider={entry.provider} name={entry.name} size={28} />} text={`Sign in at ${entry.name}`} />
@@ -398,10 +454,10 @@ function Choose({
       <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
         <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 text-xs text-muted-foreground">
-          {merchant ? "The secret goes to Otterflo Cloud only, never kept here." : `Otterflo never sees your ${entry.name} password.`}
+          {merchant ? "The secret goes to Otterflo Cloud only, never kept here." : keyed ? "The key goes to Otterflo Cloud only, never kept here." : `Otterflo never sees your ${entry.name} password.`}
         </span>
         <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-        {merchant ? (
+        {merchant || keyed ? (
           <Button loading={busy} shortcut="mod+enter" onClick={submit}>
             Connect
           </Button>
@@ -542,6 +598,93 @@ function MerchantAppFields({
   );
 }
 
+/**
+ * A pasted key (Stripe): the three steps in the provider, then the key, hidden with Show. Enter
+ * connects; a refusal about the key shows under it.
+ */
+function KeyFields({
+  entry,
+  value,
+  error,
+  onChange,
+  onSubmit,
+}: {
+  entry: CatalogEntry;
+  value: string;
+  error: string | null;
+  onChange: (next: string) => void;
+  onSubmit: () => void;
+}) {
+  const id = useId();
+  const [revealed, setRevealed] = useState(false);
+  const copy = keyCopy(entry.provider, entry.name);
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        onSubmit();
+      }}
+      className="flex min-w-0 flex-col"
+    >
+      <div className="mx-5 mt-5 flex items-center gap-2.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
+        <Step mark={<ProviderTile provider={entry.provider} name={entry.name} size={28} />} text={copy.steps[0]} />
+        <StepArrow />
+        <Step
+          mark={
+            <span className="flex size-7 items-center justify-center rounded-[7px] border border-border bg-background">
+              <HugeiconsIcon icon={Shield01Icon} strokeWidth={1.8} aria-hidden className="size-4 text-foreground" />
+            </span>
+          }
+          text={copy.steps[1]}
+        />
+        <StepArrow />
+        <Step
+          mark={
+            <span className="flex size-7 items-center justify-center rounded-[7px] bg-tint">
+              <HugeiconsIcon icon={Key01Icon} strokeWidth={1.8} aria-hidden className="size-4 text-tint-foreground" />
+            </span>
+          }
+          text={copy.steps[2]}
+        />
+      </div>
+      <div className="flex flex-col gap-1.5 px-5 pt-4.5">
+        <label htmlFor={id} className="text-sm font-medium text-foreground">
+          {copy.label}
+        </label>
+        <InputGroup size="lg" className="h-8.5">
+          <InputGroupInput
+            id={id}
+            autoFocus
+            type={revealed ? "text" : "password"}
+            autoComplete="new-password"
+            spellCheck={false}
+            placeholder={copy.placeholder}
+            className="font-mono"
+            value={value}
+            aria-invalid={error ? true : undefined}
+            onChange={(event) => onChange(event.target.value)}
+          />
+          <InputGroupAddon align="end">
+            <button
+              type="button"
+              aria-label={revealed ? "Hide the key" : "Show the key"}
+              aria-pressed={revealed}
+              onClick={() => setRevealed((shown) => !shown)}
+              className="flex size-5 items-center justify-center rounded-sm outline-none hover:text-foreground focus-visible:text-foreground"
+            >
+              <HugeiconsIcon icon={revealed ? ViewIcon : ViewOffSlashIcon} strokeWidth={1.75} className="size-4" />
+            </button>
+          </InputGroupAddon>
+        </InputGroup>
+        {error ? <FieldError>{error}</FieldError> : <span className="text-xs text-muted-foreground">{copy.hint}</span>}
+      </div>
+      {/* Enter connects. */}
+      <button type="submit" hidden aria-hidden tabIndex={-1} />
+    </form>
+  );
+}
+
 function OwnerCard({
   checked,
   disabled = false,
@@ -632,6 +775,7 @@ function WaitingCard({
   line,
   spinning,
   badge,
+  below,
   children,
 }: {
   provider: { provider: string; name: string };
@@ -640,10 +784,12 @@ function WaitingCard({
   spinning: boolean;
   /** How it ended, marked on the stopped ring (W151). */
   badge?: EndingBadge;
+  /** Shown between the line and the buttons (the admin's link). */
+  below?: React.ReactNode;
   children?: React.ReactNode;
 }) {
   return (
-    <div className="flex flex-col items-center gap-3.5 px-5 pt-6 pb-5">
+    <div className="flex min-w-0 flex-col items-center gap-3.5 px-5 pt-6 pb-5">
       <span className="relative flex size-14 items-center justify-center">
         <ProviderTile provider={provider.provider} name={provider.name} size={36} />
         <svg aria-hidden width="56" height="56" viewBox="0 0 56 56" className="absolute inset-0" fill="none" strokeWidth="2.5">
@@ -656,6 +802,7 @@ function WaitingCard({
         <span className="text-[15px] leading-5 font-semibold text-foreground">{title}</span>
         <span className="text-xs text-muted-foreground">{line}</span>
       </span>
+      {below}
       {children ? <span className="flex gap-2">{children}</span> : null}
     </div>
   );
@@ -743,9 +890,9 @@ function Ended({
   const ending = connectEnding(flow, provider.name, { viewerId, workspaceName });
   const seeAccount = ending.seeAccount;
   return (
-    <DialogContent className="gap-0 p-0 sm:max-w-[300px]" showCloseButton={false}>
+    <DialogContent className={cn("gap-0 p-0", ending.adminLink ? "sm:max-w-[340px]" : "sm:max-w-[300px]")} showCloseButton={false}>
       <DialogTitle className="sr-only">{ending.title}</DialogTitle>
-      <WaitingCard provider={provider} title={ending.title} line={ending.line} spinning={false} badge={ending.badge}>
+      <WaitingCard provider={provider} title={ending.title} line={ending.line} spinning={false} badge={ending.badge} below={ending.adminLink ? <AdminLink link={ending.adminLink} /> : null}>
         {seeAccount ? (
           <Button variant="outline" size="sm" className="h-7.5 px-2.5" onClick={() => onSeeAccount(seeAccount)}>
             See the account
@@ -760,6 +907,40 @@ function Ended({
         </Button>
       </WaitingCard>
     </DialogContent>
+  );
+}
+
+/**
+ * The link the organization's admin opens to approve Otterflo: copied to send them, or opened by
+ * the person who is the admin.
+ */
+function AdminLink({ link }: { link: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => {
+    void navigator.clipboard.writeText(link).then(
+      () => {
+        setCopied(true);
+        toast.success("Link copied", { description: "Send it to your organization’s admin." });
+      },
+      () => toast.error("Couldn't copy the link", { description: "Open it, then copy it from the address bar." }),
+    );
+  };
+  return (
+    <div className="flex w-full flex-col items-center gap-2">
+      <div className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-sidebar py-1.5 pr-1.5 pl-2.5">
+        <HugeiconsIcon icon={Link01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={link}>
+          {adminLinkLabel(link)}
+        </span>
+        <Button variant="outline" size="sm" className="h-6.5 shrink-0 px-2" onClick={copy}>
+          {copied ? "Copied" : "Copy link"}
+        </Button>
+      </div>
+      <a href={link} target="_blank" rel="noopener noreferrer" className="flex items-center gap-1 text-xs font-medium text-link outline-none hover:underline focus-visible:underline">
+        You’re the admin? Open it
+        <OutMark className="text-link" />
+      </a>
+    </div>
   );
 }
 
@@ -781,6 +962,15 @@ function RingBadge({ badge }: { badge: EndingBadge }) {
           <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--color-warning)" strokeWidth="2.5" strokeLinecap="round">
             <circle cx="12" cy="12" r="8" />
             <path d="M12 8V12L14.5 13.5" />
+          </svg>
+        </span>
+      );
+    case "admin":
+      return (
+        <span data-badge={badge} className={cn(frame, "border-warning bg-background")}>
+          <svg aria-hidden width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--color-warning)" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3L19 6V11.5C19 15.6 16 19 12 21C8 19 5 15.6 5 11.5V6L12 3Z" />
+            <path d="M9.5 12L11.3 13.8L14.8 10.2" />
           </svg>
         </span>
       );

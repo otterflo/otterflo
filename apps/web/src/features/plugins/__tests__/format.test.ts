@@ -30,7 +30,7 @@ import { ACTIONS, ALEX_GMAIL, CATALOG, EMAIL_CARD, EMAIL_INPUT, GITHUB, HELLO_AC
 describe("W120's groups", () => {
   it("lists the groups in the contract's order, each with its rows, then its Connect chips", () => {
     const sections = pluginSections(PLUGINS, CATALOG, "owner");
-    expect(sections.map((section) => section.title)).toEqual(["Email", "Dev and chat", "Social", "Ads", "Files and data", "More"]);
+    expect(sections.map((section) => section.title)).toEqual(["Email", "Dev and chat", "Social", "Ads", "Commerce", "Files and data", "More"]);
     const email = sections[0]!;
     expect(email.rows.map((row) => row.name)).toEqual(["alex@acme.example", "hello@acme.example"]);
     // Gmail is connected already: only what isn't yet gets a chip.
@@ -38,10 +38,11 @@ describe("W120's groups", () => {
     expect(sections[1]!.chips.map((chip) => chip.provider)).toEqual(["discord"]);
   });
 
-  it("says Ads' spend changes always ask, and leaves out a provider that only takes a pasted key", () => {
+  it("says Ads' spend changes always ask, and offers a provider that only takes a pasted key (Stripe) its own chip", () => {
     const sections = pluginSections(PLUGINS, CATALOG, "owner");
     expect(sections.find((section) => section.group === "ads")).toMatchObject({ rows: [], note: "Spend changes always ask" });
-    expect(sections.find((section) => section.group === "commerce")).toBeUndefined();
+    expect(sections.find((section) => section.group === "commerce")?.chips.map((entry) => entry.provider)).toEqual(["stripe-keys"]);
+    expect(connectAction(CATALOG.entries.find((entry) => entry.provider === "stripe-keys")!, "member")).toBe("api_key");
     expect(groupCount(0)).toBe("None yet");
     expect(groupCount(2)).toBe("2 connected");
   });
@@ -65,6 +66,7 @@ describe("W120's groups", () => {
       "instagram",
       "meta-ads",
       "google-ads",
+      "stripe-keys",
       "google-calendar",
     ]);
   });

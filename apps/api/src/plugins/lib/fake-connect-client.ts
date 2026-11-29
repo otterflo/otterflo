@@ -134,6 +134,8 @@ export interface FakeConnectSession {
   refreshed: boolean;
   /** `handle`: the account signed in as; `accountId`: the account here that already holds it. */
   error: { code: string; message: string; accountId?: string; handle?: string } | null;
+  /** With `admin_consent_required`: the organization's admin's link (Microsoft). */
+  adminConsentUrl?: string | null;
   expiresAt: string;
 }
 
@@ -169,6 +171,12 @@ export class FakeConnect {
   private readonly gone = new Set<string>();
   /** The next calls answer `running` once, then their result: for get_plugin_result. */
   slowNext = 0;
+  /**
+   * Test helper for the owner check (contracts/plugins.md, "The owner check"): while set, every
+   * account the fake answers carries this owner tag instead of its own, as a service that mixed
+   * accounts up would. `reset` clears it.
+   */
+  answerOwnerAs: string | null = null;
   /**
    * Items at the providers, by account (emails, messages): what a read API (`gmail.message`,
    * `slack.message`, … with `{ id }`) and a mailbox's search answer, for routines' plugin triggers.
@@ -218,6 +226,7 @@ export class FakeConnect {
     this.results.clear();
     this.gone.clear();
     this.slowNext = 0;
+    this.answerOwnerAs = null;
     this.items.clear();
   }
 
@@ -291,7 +300,7 @@ export class FakeConnect {
   /** ConnectAccount as the service answers it: its owner tag included, never a token. */
   private strip(account: FakeConnectAccount): ConnectAccount {
     const { instanceId: _instance, workspaceId: _workspace, ...rest } = account;
-    return { ...rest, reason: rest.status === 'active' ? null : rest.reason, capabilities: [...rest.capabilities], resources: [...rest.resources] };
+    return { ...rest, owner: this.answerOwnerAs ?? rest.owner, reason: rest.status === 'active' ? null : rest.reason, capabilities: [...rest.capabilities], resources: [...rest.resources] };
   }
 
   /** An account of this instance and workspace, disconnected ones included (`GET` answers them `revoked`). */
@@ -345,9 +354,11 @@ export class FakeConnect {
   /**
    * The fake consent screen: the person signs in as `account` (or says no), and the browser goes
    * on to the session's `redirectUrl`. `also` adds a second asset of the same consent (Meta's
-   * Pages), which arrives as `account.connected` with `fromSession`.
+   * Pages), which arrives as `account.connected` with `fromSession`. `adminConsent` is an
+   * organization whose admin must approve Otterflo's app first (Microsoft): the session ends
+   * `admin_consent_required` with the admin's link.
    */
-  consent(sessionId: string, choice: { account?: string; deny?: boolean; also?: string }): string {
+  consent(sessionId: string, choice: { account?: string; deny?: boolean; also?: string; adminConsent?: boolean }): string {
     const session = this.sessions.get(sessionId);
     if (!session) throw new FakeError(404, 'not_found', 'No session with this id.');
     const back = new URL(session.redirectUrl);
@@ -366,6 +377,10 @@ export class FakeConnect {
       return back.toString();
     }
     if (choice.deny) return fail('access_denied', 'The person said no at the provider.');
+    if (choice.adminConsent) {
+      session.adminConsentUrl = `https://login.microsoftonline.fake.invalid/organizations/v2.0/adminconsent?client_id=otterflo&state=${randomBytes(16).toString('base64url')}`;
+      return fail('admin_consent_required', "Your organization's admin must approve Otterflo first.");
+    }
     const handle = choice.account?.trim() || `${session.provider}-account@acme.example`;
     if (session.reconnect) {
       const current = this.accounts.get(session.accountId);
@@ -456,7 +471,7 @@ export class FakeConnect {
         const error = session.error ?? (status === 'expired' ? { code: 'state_expired', message: 'The sign-in took too long, or it ended. Start it again.' } : null);
         return {
           status: 200,
-          body: { id: session.id, provider: session.provider, accountId: session.resultAccountId ?? session.accountId, status, refreshed: session.refreshed, error, adminConsentUrl: null, expiresAt: session.expiresAt },
+          body: { id: session.id, provider: session.provider, accountId: session.resultAccountId ?? session.accountId, status, refreshed: session.refreshed, error, adminConsentUrl: session.adminConsentUrl ?? null, expiresAt: session.expiresAt },
         };
       }
       if (method === 'DELETE') {

@@ -41,7 +41,9 @@ export interface AgentRef {
 @Entity({ name: 'chat_messages' })
 @Index(['chatId', 'createdAt'])
 @Check(`"role" IN (${MESSAGE_ROLES.map((role) => `'${role}'`).join(', ')})`)
-@Check(`"source" IS NULL OR "source" IN (${MESSAGE_SOURCES.map((source) => `'${source}'`).join(', ')})`)
+// Named as its migration made it (1795380000900-ConversationPosts): the naming strategy's own name
+// for this expression would cut the table's name to fit Postgres's 63 characters.
+@Check('chk_chat_messages_source_in_post_final_answer', `"source" IS NULL OR "source" IN (${MESSAGE_SOURCES.map((source) => `'${source}'`).join(', ')})`)
 export class ChatMessage {
   @PrimaryGeneratedColumn('uuid')
   id: string;

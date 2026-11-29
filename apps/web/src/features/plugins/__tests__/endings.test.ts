@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { KbdPlatformProvider } from "@otterflo/ui/components/kbd";
 import { ReturnView } from "../connected-page";
-import { connectEnding, returnPage } from "../endings";
+import { adminLinkLabel, connectEnding, returnPage } from "../endings";
 import type { ConnectFlow } from "../types";
 
 const CONTEXT = { viewerId: "user-alex", workspaceName: "Acme" };
@@ -111,6 +111,24 @@ describe("the connect dialog's endings (W151, suggested)", () => {
     expect(connectEnding(failed({ code: "wrong_account", message: "You signed in as bob@acme.example, not hello@acme.example." }), "Gmail", CONTEXT).line).toBe(
       "You signed in as bob@acme.example, not hello@acme.example.",
     );
+  });
+
+  it("gives the link for the organization's admin when Microsoft asks for their approval", () => {
+    const link = "https://login.microsoftonline.com/organizations/v2.0/adminconsent?client_id=otterflo&state=abc";
+    expect(connectEnding(failed({ code: "admin_consent_required", message: "Your organization's admin must approve Otterflo first.", adminConsentUrl: link }), "Microsoft", CONTEXT)).toEqual({
+      badge: "admin",
+      title: "Your admin must approve Otterflo",
+      line: "Microsoft lets only your organization’s admin allow Otterflo. Send them this link, then try again.",
+      tryAgain: true,
+      seeAccount: null,
+      adminLink: link,
+    });
+    // No link (or one that isn't https): it says who to ask, and offers no link.
+    for (const adminConsentUrl of [null, undefined, "http://login.microsoftonline.com/x", "javascript:alert(1)"]) {
+      const ending = connectEnding(failed({ code: "admin_consent_required", message: "…", adminConsentUrl }), "Microsoft", CONTEXT);
+      expect(ending).toMatchObject({ badge: "admin", adminLink: null, line: "Ask your organization’s admin to approve Otterflo in Microsoft, then try again." });
+    }
+    expect(adminLinkLabel(link)).toBe("login.microsoftonline.com/organizations/v2.0/adminconsent");
   });
 
   it("keeps a plain ending for anything else", () => {

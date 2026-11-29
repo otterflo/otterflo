@@ -39,7 +39,8 @@ export class CloudLink {
   @Column({ type: 'text', nullable: true })
   keySealed: string | null;
 
-  @Column({ type: 'text', nullable: true })
+  /** `key_last4`, as its migration made it and every query reads it (the naming strategy would say `key_last_4`). */
+  @Column({ name: 'key_last4', type: 'text', nullable: true })
   keyLast4: string | null;
 
   @Column({ type: 'text' })

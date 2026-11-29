@@ -48,12 +48,16 @@ export interface FlowError {
   signedInAs?: string | null;
   expected?: string | null;
   account?: { id: string; handle: string; owner: { kind: 'workspace' } | { kind: 'person'; userId: string; name: string } } | null;
+  /** `admin_consent_required`: the link the organization's admin opens to approve Otterflo's app (Microsoft). */
+  adminConsentUrl?: string | null;
 }
 
 /** What a failed session said about the accounts involved, kept with the flow. */
 interface ErrorDetails {
   accountId?: string;
   handle?: string;
+  /** The session's "ask your admin" link, with `admin_consent_required`. */
+  adminConsentUrl?: string;
 }
 
 interface FlowRow {
@@ -92,15 +96,45 @@ const ERROR_MESSAGES: Record<string, string> = {
   wrong_account: 'You signed in as another account than the one to reconnect.',
   internal_error: 'Something went wrong at Otterflo Cloud. Try again.',
   not_confirmed: "Otterflo Cloud didn't confirm the account, so nothing was saved. Try again.",
+  owner_mismatch: 'That account belongs to someone else, so nothing was saved.',
 };
 
-/** The accounts a failed session names, checked: an account id and a provider handle, nothing else. */
-function errorDetails(error: { accountId?: string | null; handle?: string | null } | null): ErrorDetails | null {
+/** Who an account belongs to here: its workspace, and its person for someone's own. */
+interface Ownership {
+  workspaceId: string;
+  ownerKind: 'workspace' | 'person';
+  /** The person who started the flow (or pasted the key); only someone's own account is theirs. */
+  userId: string;
+}
+
+/** Whether a saved account belongs to who the flow is for: the same workspace, owner kind and person. */
+function ownedBy(row: { workspace_id: string; owner_kind: 'workspace' | 'person'; owner_user_id: string | null }, owner: Ownership): boolean {
+  return row.workspace_id === owner.workspaceId && row.owner_kind === owner.ownerKind && (owner.ownerKind === 'workspace' || row.owner_user_id === owner.userId);
+}
+
+/** An admin consent link as the connect service gives it: https, no credentials, at most 2,048 characters. */
+function adminLink(raw: string | null | undefined): string | null {
+  if (!raw || raw.length > 2048) return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * What a failed session names, checked: an account id, a provider handle and, when the
+ * organization's admin must approve the app, the admin's link. Nothing else.
+ */
+function errorDetails(error: { code?: string; accountId?: string | null; handle?: string | null } | null, adminConsentUrl?: string | null): ErrorDetails | null {
   if (!error) return null;
   const details: ErrorDetails = {};
   if (error.accountId && isUuid(error.accountId)) details.accountId = error.accountId;
   const handle = error.handle?.trim();
   if (handle && handle.length <= 320 && !/[\u0000-\u001f]/.test(handle)) details.handle = handle;
+  const link = error.code === 'admin_consent_required' ? adminLink(adminConsentUrl) : null;
+  if (link) details.adminConsentUrl = link;
   return Object.keys(details).length ? details : null;
 }
 
@@ -152,6 +186,29 @@ export class ConnectFlowsService {
       throw invalid(words, { field: 'provider' });
     }
     return provider;
+  }
+
+  /**
+   * The owner check (contracts/plugins.md, "The owner check"; the founder's yes, 2026-11-28): an
+   * account the connect service answers must carry the owner tag of who started the flow, in its
+   * workspace (the tag is per workspace and person), or nothing is saved.
+   */
+  private ownerTagOf(owner: Ownership): string {
+    return this.connect.ownerTag(owner.workspaceId, owner.ownerKind, owner.ownerKind === 'person' ? owner.userId : null);
+  }
+
+  private flowOwner(flow: FlowRow): Ownership {
+    return { workspaceId: flow.workspace_id, ownerKind: flow.owner_kind, userId: flow.user_id };
+  }
+
+  /**
+   * Refused by the owner check: logged (ids only). An account the service made for this very
+   * request (`made`: the id Otterflo just picked) is disconnected there too, so nothing is left
+   * anywhere and the person can try again; one it already had is left alone.
+   */
+  private async ownerMismatch(what: string, workspaceId: string, accountId: string, made: boolean): Promise<void> {
+    this.logger.warn(`Owner check: ${what} answered account ${accountId} for another owner; nothing was saved.`);
+    if (made) await this.connect.client.disconnect(workspaceId, accountId).catch(() => undefined);
   }
 
   // --- through the connect service's sessions -------------------------------------------------
@@ -277,6 +334,7 @@ export class ConnectFlowsService {
       const expected = flow.reconnect ? ((await this.accounts.row(flow.account_id))?.handle ?? null) : null;
       return { ...error, signedInAs: details.handle ?? null, expected };
     }
+    if (error.code === 'admin_consent_required') return { ...error, adminConsentUrl: details.adminConsentUrl ?? null };
     if (error.code === 'bound_in_workspace') {
       let account: FlowError['account'] = null;
       if (details.accountId) {
@@ -371,7 +429,7 @@ export class ConnectFlowsService {
     }
     if (session.status === 'failed' || !session.accountId) {
       const code = session.error?.code && /^[a-z_]{1,40}$/.test(session.error.code) ? session.error.code : 'internal_error';
-      await this.finish(flow, 'failed', { code, message: session.error?.message ?? ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal_error, details: errorDetails(session.error) });
+      await this.finish(flow, 'failed', { code, message: session.error?.message ?? ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal_error, details: errorDetails(session.error ? { ...session.error, code } : null, session.adminConsentUrl) });
       return;
     }
     await this.complete(flow, session.accountId, session.refreshed);
@@ -385,24 +443,24 @@ export class ConnectFlowsService {
 
   /**
    * Saves (or refreshes) the account a connected session names, once. It must be the flow's own
-   * account, or, refreshed, an account of this workspace with the same provider and owner.
+   * account, or, refreshed, an account of this workspace with the same provider; either way it must
+   * belong to who started the flow (the owner check): here, and in its owner tag at the service.
    */
   private async complete(flow: FlowRow, accountId: string, refreshed: boolean): Promise<void> {
+    const owner = this.flowOwner(flow);
     const sameAccount = accountId === flow.account_id;
     const existing = await this.accounts.row(accountId);
     if (!sameAccount) {
-      const fits =
-        refreshed &&
-        !!existing &&
-        existing.workspace_id === flow.workspace_id &&
-        existing.provider === flow.provider &&
-        existing.via === 'cloud' &&
-        existing.owner_kind === flow.owner_kind &&
-        (flow.owner_kind === 'workspace' || existing.owner_user_id === flow.user_id);
+      const fits = refreshed && !!existing && existing.workspace_id === flow.workspace_id && existing.provider === flow.provider && existing.via === 'cloud';
       if (!fits) {
         await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
         return;
       }
+    }
+    if (existing && !ownedBy(existing, owner)) {
+      await this.ownerMismatch('a sign-in', flow.workspace_id, accountId, false);
+      await this.finish(flow, 'failed', { code: 'owner_mismatch', message: ERROR_MESSAGES.owner_mismatch });
+      return;
     }
     let account: ConnectAccount | null;
     try {
@@ -414,13 +472,22 @@ export class ConnectFlowsService {
       await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
       return;
     }
+    if (account.owner !== this.ownerTagOf(owner)) {
+      await this.ownerMismatch('a sign-in', flow.workspace_id, accountId, sameAccount && !refreshed && !existing);
+      await this.finish(flow, 'failed', { code: 'owner_mismatch', message: ERROR_MESSAGES.owner_mismatch });
+      return;
+    }
     await this.db.transaction(async (manager) => {
       const locked = await this.flowRow(flow.id, manager, true);
       if (!locked || locked.status !== 'pending') return;
       const row = await this.accounts.row(accountId, manager);
-      if (row && row.workspace_id === flow.workspace_id) {
+      if (row && !ownedBy(row, owner)) {
+        await this.finish(locked, 'failed', { code: 'owner_mismatch', message: ERROR_MESSAGES.owner_mismatch }, manager);
+        return;
+      }
+      if (row) {
         await this.refresh(manager, accountId, account);
-      } else if (!row) {
+      } else {
         await this.insert(manager, {
           id: accountId,
           workspaceId: flow.workspace_id,
@@ -432,9 +499,6 @@ export class ConnectFlowsService {
           createdBy: flow.user_id,
           usedBy: flow.used_by,
         });
-      } else {
-        await this.finish(locked, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed }, manager);
-        return;
       }
       await this.finish(locked, 'connected', { accountId, refreshed: !!row || refreshed }, manager);
     });
@@ -442,13 +506,17 @@ export class ConnectFlowsService {
 
   /**
    * A further account from one consent (Meta's Pages and ad accounts): `account.connected` with
-   * `fromSession`, added with the session's flow's owner and `usedBy`.
+   * `fromSession`, added with the session's flow's owner and `usedBy`, when it carries that owner's tag.
    */
   async addFromSession(sessionId: string, accountId: string): Promise<boolean> {
     const flow = await this.flowBySession(sessionId);
     if (!flow || !isUuid(accountId) || (await this.accounts.row(accountId))) return false;
     const account = await this.connect.client.account(flow.workspace_id, accountId).catch(() => null);
     if (!account || account.status === 'revoked') return false;
+    if (account.owner !== this.ownerTagOf(this.flowOwner(flow))) {
+      await this.ownerMismatch('a consent', flow.workspace_id, accountId, false);
+      return false;
+    }
     await this.db.transaction((manager) =>
       this.insert(manager, {
         id: accountId,
@@ -512,14 +580,23 @@ export class ConnectFlowsService {
     if (input.ownerKind === 'workspace') await this.accounts.replaceUsedBy(manager, input.id, input.usedBy);
   }
 
-  /** Saves an account the connect service made at once (a key, a mailbox): new, or the same one refreshed. */
+  /**
+   * Saves an account the connect service made at once (a key, a mailbox): new, or the same one
+   * refreshed. The owner check first: it must carry the owner tag that was sent, and an account
+   * already here must be the same owner's, or `409 owner_mismatch` and nothing is saved.
+   */
   private async saveNow(actor: Actor, workspaceId: string, ownerKind: 'workspace' | 'person', requested: string, usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>, account: ConnectAccount): Promise<string> {
+    const owner: Ownership = { workspaceId, ownerKind, userId: actor.userId };
     const existing = await this.accounts.row(account.accountId);
-    if (existing && existing.workspace_id === workspaceId) {
+    if (account.owner !== this.ownerTagOf(owner) || (existing && !ownedBy(existing, owner))) {
+      await this.ownerMismatch(`connecting ${providerName(account.provider)}`, workspaceId, account.accountId, !existing && account.accountId === requested);
+      throw conflict(ERROR_MESSAGES.owner_mismatch, { reason: 'owner_mismatch' });
+    }
+    if (existing) {
       await this.refresh(this.db.manager, existing.id, account);
       return existing.id;
     }
-    if (existing || account.accountId !== requested) throw conflict(ERROR_MESSAGES.not_confirmed, { reason: 'not_confirmed' });
+    if (account.accountId !== requested) throw conflict(ERROR_MESSAGES.not_confirmed, { reason: 'not_confirmed' });
     await this.db.transaction((manager) =>
       this.insert(manager, { id: account.accountId, workspaceId, provider: account.provider, via: 'cloud', ownerKind, ownerUserId: ownerKind === 'person' ? actor.userId : null, account, createdBy: actor.userId, usedBy }),
     );

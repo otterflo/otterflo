@@ -94,6 +94,7 @@ export function PluginsPage() {
     switch (connectAction(entry, role)) {
       case "oauth":
       case "merchant_app":
+      case "api_key":
         setConnecting({ kind: "connect", entry });
         break;
       case "imap":

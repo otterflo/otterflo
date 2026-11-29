@@ -48,8 +48,12 @@ function capitalize(id: string): string {
 
 // W151: the connect dialog's endings ---------------------------------------------------------------
 
-/** The mark on the ring: canceled (gray ×), timed out (amber clock), already here (green ✓), another account (red person), anything else (red ×). */
-export type EndingBadge = "canceled" | "expired" | "already" | "different" | "failed";
+/**
+ * The mark on the ring: canceled (gray ×), timed out (amber clock), already here (green ✓),
+ * another account (red person), the organization's admin to approve first (amber shield),
+ * anything else (red ×).
+ */
+export type EndingBadge = "canceled" | "expired" | "already" | "different" | "admin" | "failed";
 
 export interface Ending {
   badge: EndingBadge;
@@ -59,6 +63,8 @@ export interface Ending {
   tryAgain: boolean;
   /** "See the account": the account here that already holds it, when the person may open it. */
   seeAccount: { id: string; handle: string } | null;
+  /** The link to send the organization's admin (`admin_consent_required`), when the connect service gave one. */
+  adminLink?: string | null;
 }
 
 /**
@@ -92,5 +98,38 @@ export function connectEnding(flow: Pick<ConnectFlow, "status" | "error">, provi
         : (error?.message ?? "You signed in as another account than the one to reconnect.");
     return { badge: "different", title: "That’s a different account", line, tryAgain: true, seeAccount: null };
   }
+  if (code === "admin_consent_required") {
+    const link = adminLinkOf(error?.adminConsentUrl);
+    return {
+      badge: "admin",
+      title: "Your admin must approve Otterflo",
+      line: link
+        ? `${providerName} lets only your organization’s admin allow Otterflo. Send them this link, then try again.`
+        : `Ask your organization’s admin to approve Otterflo in ${providerName}, then try again.`,
+      tryAgain: true,
+      seeAccount: null,
+      adminLink: link,
+    };
+  }
   return { badge: "failed", title: `${providerName} didn’t connect`, line: error?.message ?? "Nothing was saved.", tryAgain: true, seeAccount: null };
+}
+
+/** The admin's link as the API gave it, when it is an https address; anything else isn't shown. */
+export function adminLinkOf(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    return new URL(raw).protocol === "https:" ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The admin's link, short enough for its row: host and path, no query. */
+export function adminLinkLabel(link: string): string {
+  try {
+    const url = new URL(link);
+    return `${url.host}${url.pathname === "/" ? "" : url.pathname}`;
+  } catch {
+    return link;
+  }
 }

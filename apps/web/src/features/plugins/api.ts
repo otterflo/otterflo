@@ -10,6 +10,7 @@ import { refreshRoleOnForbidden } from "@/features/settings/api";
 import type {
   Account,
   AccountPatch,
+  ApiKeyInput,
   ClientCredentialsInput,
   ConnectFlow,
   ConnectInput,
@@ -35,6 +36,8 @@ export function createPluginsApi(request: Requester) {
     catalog: (workspaceId: string) => request<PluginCatalog>("GET", `${ws(workspaceId)}/plugins/catalog`),
     /** Starts a sign-in at the provider (W121a): the flow's `url` opens in a new tab. */
     connect: (workspaceId: string, input: ConnectInput) => request<ConnectFlow>("POST", `${ws(workspaceId)}/plugins/accounts/connect`, input),
+    /** A pasted key (Stripe's restricted keys): 201 Account, or 400 with the connect service's reason. */
+    apiKey: (workspaceId: string, input: ApiKeyInput) => request<Account>("POST", `${ws(workspaceId)}/plugins/accounts/key`, input),
     /** A merchant's own app (Shopify), by its client credentials: 201 Account, or 400 with the field to fix. */
     clientCredentials: (workspaceId: string, input: ClientCredentialsInput) => request<Account>("POST", `${ws(workspaceId)}/plugins/accounts/client-credentials`, input),
     /** W123's lookup: a mailbox's servers, by its address. */

@@ -172,6 +172,11 @@ export interface ConnectInput {
   usedBy?: UsedByInput[];
 }
 
+/** A pasted key (Stripe's restricted keys): it goes to Otterflo Cloud only. */
+export interface ApiKeyInput extends ConnectInput {
+  apiKey: string;
+}
+
 /** A merchant's own app (Shopify): the store's address and the app's client ID and secret. */
 export interface ClientCredentialsInput extends ConnectInput {
   shop?: string;
@@ -213,8 +218,9 @@ export interface ConnectFlow {
 
 /**
  * Why a flow failed (W151): `signedInAs` is the provider account the person signed in as
- * (`bound_in_workspace`, `wrong_account`), `expected` the one a reconnect is for, and `account`
- * the account here that already holds it, when the person may open it.
+ * (`bound_in_workspace`, `wrong_account`), `expected` the one a reconnect is for, `account` the
+ * account here that already holds it, when the person may open it, and `adminConsentUrl` the link
+ * the organization's admin opens to approve Otterflo (`admin_consent_required`, Microsoft).
  */
 export interface FlowError {
   code: string;
@@ -222,6 +228,7 @@ export interface FlowError {
   signedInAs?: string | null;
   expected?: string | null;
   account?: { id: string; handle: string; owner: PluginOwner } | null;
+  adminConsentUrl?: string | null;
 }
 
 /** What W123's form sends (contracts/plugins.md, "The form"). */
