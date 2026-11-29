@@ -159,7 +159,7 @@ const DNS: Record<string, string[]> = {
 const catalog = {
   tables: [
     { schema: 'public', name: 'patients', kind: 'table', rows: 1240, columns: ['id', 'full_name', 'email', 'phone', 'date_of_birth', 'clinic_id'] },
-    { schema: 'public', name: 'clinics', kind: 'table', rows: 212, columns: ['id', 'name', 'billing_email', 'plan'] },
+    { schema: 'public', name: 'clinics', kind: 'table', rows: 212, columns: ['id', 'name', 'billing_email', 'plan', 'api_token'] },
   ].map((table) => ({ ...table, columns: table.columns.map((name) => ({ name, type: name.endsWith('id') ? 'int8' : 'text', nullable: true, primaryKey: name === 'id' })) })),
   truncated: false,
 };
@@ -823,7 +823,7 @@ describe('onboarding (e2e)', () => {
   });
 
   describe('tools', () => {
-    it('connects a database through the data sources flow, with the personal columns masked as confirmed', async () => {
+    it('connects a database through the data sources flow, on the recommended rules as confirmed', async () => {
       const connected = await alex.agent
         .post(`/v1/workspaces/${ws}/onboarding/database`)
         .send({ name: 'acme-prod', connection: { host: 'db.acme.example', database: 'acme', user: 'otterflo_reader', password: 'local-only-secret' } })
@@ -832,14 +832,16 @@ describe('onboarding (e2e)', () => {
       expect(body.source).toMatchObject({ name: 'acme-prod', kind: 'postgres', folder: { name: 'General' }, status: 'ready' });
       expect(JSON.stringify(body)).not.toContain('local-only-secret');
       expect(body.check).toMatchObject({ status: 'ready', tables: 2 });
-      expect(body.columns).toBe(10);
-      expect(body.personal.map((column: Json) => [`${column.table}.${column.column}`, column.mask])).toEqual([
-        ['patients.full_name', 'name'],
-        ['patients.email', 'email'],
-        ['patients.phone', 'phone'],
-        ['patients.date_of_birth', 'full'],
-        ['clinics.name', 'name'],
-        ['clinics.billing_email', 'email'],
+      expect(body.columns).toBe(11);
+      // The recommended rules: personal columns masked, secrets hidden.
+      expect(body.personal.map((column: Json) => [`${column.table}.${column.column}`, column.mask, column.kind, column.level])).toEqual([
+        ['patients.full_name', 'name', 'personal', 'masked'],
+        ['patients.email', 'email', 'personal', 'masked'],
+        ['patients.phone', 'phone', 'personal', 'masked'],
+        ['patients.date_of_birth', 'full', 'personal', 'masked'],
+        ['clinics.name', 'name', 'personal', 'masked'],
+        ['clinics.billing_email', 'email', 'personal', 'masked'],
+        ['clinics.api_token', 'full', 'secret', 'hidden'],
       ]);
       const sourceId = body.source.id as string;
       expect((await state()).tools.sourceId).toBe(sourceId);
@@ -863,6 +865,7 @@ describe('onboarding (e2e)', () => {
       expect(level('patients', 'date_of_birth')).toEqual(['hidden', 'hidden', 'full']);
       expect(level('clinics', 'billing_email')).toEqual(['masked', 'hidden', 'email']);
       expect(level('clinics', 'plan')).toEqual(['visible', 'visible', 'full']);
+      expect(level('clinics', 'api_token')).toEqual(['hidden', 'hidden', 'full']);
 
       // The source's own schema, as a member sees it: masked columns masked, hidden ones gone.
       const schema = (await alex.agent.get(`/v1/plugins/databases/${sourceId}/schema`).expect(200)).body as Json;

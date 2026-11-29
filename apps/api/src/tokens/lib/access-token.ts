@@ -82,8 +82,9 @@ export function accessTokenClaims(input: {
 
 /**
  * The agents the desktop app may label a storage token with (contracts/desktop.md, "Agent and
- * device labels"): Claude Code, the person's own, for now.
+ * device labels"): the person's own agents on their Mac, Claude Code and Codex.
  */
 export const LABEL_AGENTS: Readonly<Record<string, ActingAgent>> = {
   'claude-code': { id: 'claude-code', name: 'Claude Code' },
+  codex: { id: 'codex', name: 'Codex' },
 };

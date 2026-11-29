@@ -942,8 +942,9 @@ impl AppState {
         self.claude.lock().unwrap().open_with
     }
 
-    /// The hook told us Claude Code changed a file.
+    /// The hook told us Claude Code changed a file, or a run on this Mac reported its agent's edit.
     pub fn record_edit(&self, edit: hook_protocol::Edit) {
+        let agent = edits::label_agent(edit.agent.as_deref());
         let roots = self.roots.lock().unwrap().clone();
         let Some((drive_id, path)) = edits::locate(Path::new(&edit.path), &roots) else { return };
         if let Some(folder) = self.folder_root(&drive_id) {
@@ -952,12 +953,12 @@ impl AppState {
                 return;
             }
             // The folder's engine reads its own labels file (contracts/desktop.md, "Syncing both ways").
-            let _ = otterflo_sync::record_agent_edit(&otterflo_sync::Mirror::state_dir_for(&folder), &path, "claude-code");
+            let _ = otterflo_sync::record_agent_edit(&otterflo_sync::Mirror::state_dir_for(&folder), &path, agent);
         }
         let now = now_secs();
         let labels = {
             let mut log = self.edits.lock().unwrap();
-            log.record(edits::Entry { drive_id, path, tool: edit.tool, session: edit.session, at: now });
+            log.record(edits::Entry { drive_id, path, tool: edit.tool, session: edit.session, agent: agent.to_string(), at: now });
             let _ = log.save(&self.edits_file);
             log.labels(now)
         };

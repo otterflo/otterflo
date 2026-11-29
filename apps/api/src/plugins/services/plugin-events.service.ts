@@ -17,6 +17,7 @@ const RECONNECT_MESSAGES: Record<string, string> = {
   idle: 'It wasn’t used for 90 days, so Otterflo Cloud let it go. Reconnect it.',
   credentials_rejected: 'The mail server refused its password. Reconnect it.',
   app_replaced: 'Otterflo’s app for this provider changed. Reconnect it.',
+  deauthorized_at_meta: 'Otterflo’s app was removed in Meta’s settings, so its access and stored results are gone. Reconnect it.',
 };
 const RECONNECT_DEFAULT = 'The provider asks for the account to be connected again.';
 const DISCONNECTED = 'It was disconnected in Otterflo Cloud. Reconnect it, or remove it.';

@@ -152,6 +152,8 @@ Added to the tools in `contracts/product-api.md` and `contracts/search.md`. Both
 
 ### Coding agents (the runner)
 
+Proposed 2026-11-28 (`contracts/agents-anywhere.md`, "In a run"): the context's `agentFiles` carries the whole compiled `AGENTS.md` (Your access, the instruction layers and this map) and `CLAUDE.md`, the same as a person's folder gets, and a team folder's top `AGENTS.md` becomes its team's instructions.
+
 After the run's folder is copied in (`contracts/agent-runs.md`, "A coding agent's run"), and in a chat run's empty working folder, the runner writes the map into the sandbox's working folder, `/workspace`:
 
 | The run's folder has, at its root (names compare without case) | `/workspace/AGENTS.md` | `/workspace/CLAUDE.md` | `/workspace/.otterflo/MAP.md` |

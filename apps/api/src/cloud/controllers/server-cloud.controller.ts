@@ -7,6 +7,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { PasteCloudKeyDto, StartLinkDto, UpdateCloudLinkDto } from '../dto/cloud.dto.js';
 import { CloudEventsService } from '../services/cloud-events.service.js';
 import { CloudLinkService } from '../services/cloud-link.service.js';
+import { CloudUsesService } from '../services/cloud-uses.service.js';
 
 /**
  * The browser's return from app.otterflo.com, and the fake cloud's pages. Public: the state is the
@@ -23,6 +24,15 @@ export class ServerCloudReturnController {
   @ApiExcludeEndpoint()
   async return(@Req() req: Request, @Query() query: Record<string, unknown>, @Res() res: Response): Promise<void> {
     const next = await this.link.return(req, query);
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.redirect(302, next);
+  }
+
+  @Get('approve/return')
+  @ApiExcludeEndpoint()
+  async approveReturn(@Query() query: Record<string, unknown>, @Res() res: Response): Promise<void> {
+    const next = await this.link.approveReturn(query);
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.redirect(302, next);
@@ -52,6 +62,7 @@ export class ServerCloudController {
   constructor(
     private readonly link: CloudLinkService,
     private readonly events: CloudEventsService,
+    private readonly uses: CloudUsesService,
   ) {}
 
   @Get()
@@ -61,6 +72,14 @@ export class ServerCloudController {
   async get(@CurrentActor() actor: Actor) {
     void this.events.floor('opened').catch(() => undefined);
     return this.link.view(actor);
+  }
+
+  @Get('uses')
+  @Header('Cache-Control', 'no-store')
+  @ApiOperation({ summary: 'What this server uses Otterflo Cloud for', description: 'Server admins. Counts for Settings › Otterflo Cloud and Unlink’s “What stops”: app accounts through the cloud and their providers, routines that would pause, workspaces on cloud models, GitHub through Otterflo’s App, storage in use.' })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  usesOf(@CurrentActor() actor: Actor) {
+    return this.uses.view(actor);
   }
 
   @Post('link')

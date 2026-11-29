@@ -18,6 +18,19 @@ Code that runs on people's machines and is meant to be embedded in other softwar
 - You can use, change and self-host Otterflo.
 - If you run a modified version of the server or the web app for other people over a network, you must offer those people the source code of your version.
 
+## Software Otterflo installs
+
+Otterflo never bundles or redistributes third-party coding agents. Where it needs one, it installs it on the machine that runs it, from npm, pinned by Otterflo's own lockfiles (`sandbox/claude-code/` and `sandbox/codex/`: names, versions, npm URLs and integrity hashes, no package's bytes). Those packages keep their own licenses:
+
+| What | License | Where Otterflo installs it |
+|---|---|---|
+| `@agentclientprotocol/claude-agent-acp`, Claude Code's ACP adapter | Apache-2.0 (Copyright 2025 Zed Industries, Inc. and contributors) | On a person's Mac when they press Install in the desktop app (`contracts/desktop.md`, "Installing the adapter"), and in each E2B sandbox that runs Claude Code (`contracts/agent-runs.md`, "Claude Code at sandbox start") |
+| `@anthropic-ai/claude-agent-sdk`, the Claude Agent SDK, which the adapter needs | Anthropic's: "© Anthropic PBC. All rights reserved. Use is subject to the Legal Agreements" (code.claude.com/docs/en/legal-and-compliance), under Anthropic's Commercial Terms of Service | With the adapter. On a Mac without its native Claude Code binary (`--omit=optional`) |
+| Claude Code | Anthropic's, as above | Never on a person's Mac: the desktop app runs the person's own, unmodified `claude`. In E2B sandboxes, the SDK's native binary for the sandbox's platform; in the Docker images you build on your own machine, which are never published (`sandbox/README.md`) |
+| `@agentclientprotocol/codex-acp`, Codex's ACP adapter, with its dependencies (MIT, ISC and BSD-3-Clause) | Apache-2.0 (the Agent Client Protocol project) | On a person's Mac when they press Install in the desktop app (`contracts/desktop.md`, "Installing the adapter") |
+| `@openai/codex`'s launcher script, which the adapter depends on | Apache-2.0 (OpenAI) | With the adapter, without its platform packages (`--omit=optional`): it never runs |
+| Codex | Apache-2.0 (OpenAI) | Never on a person's Mac: the desktop app runs the person's own, unmodified `codex` (`CODEX_PATH`). In the Docker image you build on your own machine (`make sandbox-image-codex`), never published |
+
 ## Trademarks
 
 The licenses cover the code, not the Otterflo name or logo. See [TRADEMARK.md](TRADEMARK.md).

@@ -11,6 +11,8 @@ const ACCOUNT = '7c6d5e4f-3a2b-4c1d-8e9f-0a1b2c3d4e5f';
 function setup() {
   const fake = new FakeCloud();
   const { key, instance } = fake.issueKey();
+  // As `PUT /v1/instance` registers it: sign-ins return only under it.
+  instance.apiUrl = 'https://otterflo.acme.example';
   const connect = new FakeConnect(fake, 'https://otterflo.acme.example/v1/plugins/cloud/fake/consent', 'https://api.otterflo.example');
   connect.attach();
   const cloud = new CloudClient({
@@ -39,8 +41,24 @@ describe('the connect client against the fake connect service', () => {
     expect(session.url).toBe(`https://otterflo.acme.example/v1/plugins/cloud/fake/consent/${session.id}`);
     const back = new URL(connect.consent(session.id, { account: 'hello@acme.example' }));
     expect(back.searchParams.get('status')).toBe('connected');
-    expect(await client.session(WS, session.id)).toMatchObject({ status: 'connected', accountId: ACCOUNT, refreshed: false, error: null });
-    expect(await client.account(WS, ACCOUNT)).toMatchObject({ accountId: ACCOUNT, provider: 'gmail', handle: 'hello@acme.example', status: 'active', accountKind: 'mailbox' });
+    expect(await client.session(WS, session.id)).toMatchObject({ status: 'connected', provider: 'gmail', accountId: ACCOUNT, refreshed: false, error: null, adminConsentUrl: null, expiresAt: session.expiresAt });
+    expect(await client.account(WS, ACCOUNT)).toMatchObject({ accountId: ACCOUNT, provider: 'gmail', handle: 'hello@acme.example', status: 'active', accountKind: 'mailbox', owner: 'workspace', authMethod: 'oauth2' });
+    // The same account id again, without reconnect: refused. A return outside the registered address: refused.
+    await expect(client.startSession(WS, { accountId: ACCOUNT, provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r' })).rejects.toMatchObject({ status: 409 });
+    await expect(client.startSession(WS, { accountId: '2b3c4d5e-6f7a-4b1c-8d2e-3f4a5b6c7d8e', provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://elsewhere.example/r' })).rejects.toMatchObject({ status: 400, code: 'invalid' });
+    // Disconnected: the service still answers the account, `revoked`.
+    await client.disconnect(WS, ACCOUNT);
+    expect(await client.account(WS, ACCOUNT)).toMatchObject({ status: 'revoked', reason: 'disconnected' });
+  });
+
+  it('asks for the registered address first, and ends a pending session canceled', async () => {
+    const { client, instance } = setup();
+    instance.apiUrl = null;
+    await expect(client.startSession(WS, { accountId: ACCOUNT, provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r' })).rejects.toMatchObject({ status: 409 });
+    instance.apiUrl = 'https://otterflo.acme.example';
+    const session = await client.startSession(WS, { accountId: ACCOUNT, provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r' });
+    await client.endSession(WS, session.id);
+    expect(await client.session(WS, session.id)).toMatchObject({ status: 'canceled', accountId: ACCOUNT, error: null });
   });
 
   it('calls with the account id, never twice for one idempotency key, and checks whether one input writes', async () => {
@@ -54,11 +72,29 @@ describe('the connect client against the fake connect service', () => {
     expect(connect.calls).toHaveLength(1);
     expect((await client.check(WS, { api: 'slack.api_request', accountId: ACCOUNT, input: { method: 'conversations.history' } })).writes).toBe(false);
     expect((await client.check(WS, { api: 'slack.api_request', accountId: ACCOUNT, input: { method: 'chat.delete' } })).writes).toBe(true);
+    // What a call would answer, as an error object, not a string; no count for APIs that count no results.
+    expect(await client.check(WS, { api: 'slack.api_request', accountId: ACCOUNT, input: { method: 'chat.delete', invalid: true } })).toMatchObject({ valid: false, problem: { code: 'invalid' }, items: { max: null } });
+    // A call that writes needs an Idempotency-Key; the same key with another input is refused.
+    await expect(client.call(WS, { api: 'slack.channels', accountId: ACCOUNT, input: { other: 1 } }, { idempotencyKey: 'of-1-0', waitSeconds: 25 })).rejects.toMatchObject({ status: 409, code: 'conflict' });
     await expect(client.call(WS, { api: 'slack.channels', accountId: ACCOUNT, input: { rateLimited: true } }, { idempotencyKey: 'of-2-0', waitSeconds: 25 })).rejects.toMatchObject({
       status: 429,
       code: 'account_rate_limited',
       details: { reason: 'provider_limit', retryAfterSeconds: 240 },
     });
+  });
+
+  it('reads who a failed session signed in as, and the account here that already holds it', async () => {
+    const { client, connect } = setup();
+    const first = await client.startSession(WS, { accountId: ACCOUNT, provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r' });
+    connect.consent(first.id, { account: 'hello@acme.example' });
+    // The same mailbox under another owner: refused, naming the account that holds it.
+    const other = await client.startSession(WS, { accountId: '1a2b3c4d-5e6f-4a1b-8c2d-3e4f5a6b7c8d', provider: 'gmail', owner: 'person:abc', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r' });
+    connect.consent(other.id, { account: 'hello@acme.example' });
+    expect(await client.session(WS, other.id)).toMatchObject({ status: 'failed', error: { code: 'bound_in_workspace', accountId: ACCOUNT, handle: 'hello@acme.example' } });
+    // A reconnect as another account: refused, naming who signed in.
+    const again = await client.startSession(WS, { accountId: ACCOUNT, provider: 'gmail', owner: 'workspace', reconnect: true, redirectUrl: 'https://otterflo.acme.example/r' });
+    connect.consent(again.id, { account: 'sam@acme.example' });
+    expect(await client.session(WS, again.id)).toMatchObject({ status: 'failed', error: { code: 'wrong_account', handle: 'sam@acme.example', accountId: null } });
   });
 
   it("uploads media to the service's own address", async () => {

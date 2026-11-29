@@ -97,9 +97,10 @@ describe('agent and device labels (contracts/desktop.md)', () => {
     }
   });
 
-  it('takes only Claude Code, and device names that fit', () => {
-    for (const agent of ['codex', 'opencode', 'otterflo', 'api-key', '', 'Claude Code']) {
-      expect(() => storageTokenLabels(desktop, { agent })).toThrow(/agent must be one of: claude-code/);
+  it('takes only the agents a Mac runs (Claude Code and Codex), and device names that fit', () => {
+    expect(storageTokenLabels(desktop, { agent: 'codex', device: "Alex's Mac" })).toEqual({ agent: { id: 'codex', name: 'Codex' }, device: "Alex's Mac" });
+    for (const agent of ['opencode', 'otterflo', 'api-key', '', 'Claude Code', 'Codex']) {
+      expect(() => storageTokenLabels(desktop, { agent })).toThrow(/agent must be one of: claude-code, codex/);
     }
     for (const device of ['', '   ', 'M'.repeat(65), 'Alex\nMac']) {
       expect(() => storageTokenLabels(desktop, { device })).toThrow(/device must be 1 to 64 characters/);

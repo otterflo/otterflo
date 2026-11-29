@@ -47,7 +47,7 @@ describe('parseEnv', () => {
   });
 
   it("reads Otterflo Cloud's settings, and refuses the fake in production", () => {
-    expect(parseEnv(valid)).toMatchObject({ OTTERFLO_CLOUD: 'live', OTTERFLO_CLOUD_URL: 'https://api.otterflo.com', OTTERFLO_CLOUD_WEB_URL: 'https://app.otterflo.com', IMAP_PLUGIN: 'direct', SERVER_ADMIN_EMAILS: [] });
+    expect(parseEnv(valid)).toMatchObject({ OTTERFLO_CLOUD: 'live', OTTERFLO_CLOUD_URL: 'https://cloud.otterflo.com', OTTERFLO_CLOUD_WEB_URL: 'https://app.otterflo.com', IMAP_PLUGIN: 'direct', SERVER_ADMIN_EMAILS: [] });
     expect(parseEnv({ ...valid, SERVER_ADMIN_EMAILS: 'alex@acme.example, dana@acme.example' }).SERVER_ADMIN_EMAILS).toEqual(['alex@acme.example', 'dana@acme.example']);
     expect(() => parseEnv({ ...valid, NODE_ENV: 'production', OTTERFLO_CLOUD: 'fake' })).toThrow(/OTTERFLO_CLOUD: the fake Otterflo Cloud/);
     expect(() => parseEnv({ ...valid, OTTERFLO_CLOUD_KEY: 'pa_live_old_key_0000' })).toThrow(/OTTERFLO_CLOUD_KEY/);

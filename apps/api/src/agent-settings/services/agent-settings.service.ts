@@ -126,6 +126,8 @@ export class AgentSettingsService {
     // A run on the deployment's included models: their fast model, else the run's (contracts/agent-runs.md).
     if (await this.providers.servesIncluded(workspaceId, run)) return includedFastModel(this.providers.included!, run);
     const row = await this.settings.findOne({ where: { workspaceId }, select: { workspaceId: true, fastModel: true } });
+    // A run on Otterflo Cloud's models: a fast model the cloud serves, so the run's token names both.
+    if (await this.providers.servesCloud(workspaceId, run)) return this.providers.cloudFastModel(run, row?.fastModel ?? null);
     return fastModelFor(run, row?.fastModel ?? null);
   }
 

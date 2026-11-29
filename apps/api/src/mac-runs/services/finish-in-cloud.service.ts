@@ -16,6 +16,7 @@ import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import {
   carryOnNote,
+  CLAUDE_CODE_PROVIDER,
   cloudModel,
   FROM_OTTERFLO_ITSELF,
   noCloudAgent,
@@ -30,7 +31,7 @@ const STOP_WAIT_MS = 10_000;
 /**
  * "Finish in Otterflo cloud" (W119; contracts/remote-runners.md, "When the Mac is away"): a run
  * waiting for its person's Mac stops, and a new run carries it on in Otterflo cloud, on the
- * workspace's keys. Only for the run's own person, and only when the cloud can run Claude Code.
+ * workspace's keys. Only for the run's own person, and only when the cloud can run its agent.
  */
 @Injectable()
 export class FinishInCloudService {
@@ -54,7 +55,7 @@ export class FinishInCloudService {
     const model = await this.cloudModelFor(run, macName);
     await this.runs.stop(actor, run.id);
     await this.stopped(run.id);
-    const note = carryOnNote(macName);
+    const note = carryOnNote(macName, run.agent.name);
     if (run.kind === 'task' && run.taskId) {
       const input: StartTaskRunDto = { agent: run.agent.id, model, mode: run.mode };
       return this.taskRuns.start(actor, run.taskId, input, run.workspaceId, { extraInstruction: note });
@@ -78,7 +79,7 @@ export class FinishInCloudService {
     return created;
   }
 
-  /** The model the cloud run would use: 400, saying what is missing, when Claude Code can't run there. */
+  /** The model the cloud run would use: 400, saying what is missing, when its agent can't run there. */
   private async cloudModelFor(run: Run, macName: string): Promise<RunModel> {
     const [agent, settings, models] = await Promise.all([
       this.availability.find(run.agent.id),
@@ -87,8 +88,10 @@ export class FinishInCloudService {
     ]);
     if (!agent || !agent.available || !agent.harness) throw invalid(noCloudAgent(run.agent.name, macName));
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
-    const model = cloudModel(settings.defaultModel, models);
-    if (!model) throw invalid(noCloudModel(macName));
+    // The agent's own provider: Anthropic for Claude Code, OpenAI for Codex.
+    const provider = agent.modelProviders[0] ?? CLAUDE_CODE_PROVIDER;
+    const model = cloudModel(settings.defaultModel, models, provider);
+    if (!model) throw invalid(noCloudModel(macName, agent.name, provider));
     return model;
   }
 

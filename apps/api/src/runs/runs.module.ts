@@ -29,6 +29,7 @@ import { SessionsModule } from '../sessions/sessions.module.js';
 import { RunsController } from './controllers/runs.controller.js';
 import { RemoteRunEventsService } from './services/remote-run-events.service.js';
 import { RunSpendService } from './services/run-spend.service.js';
+import { RunCloudModelsService } from './services/run-cloud-models.service.js';
 import { RunStorageService } from './services/run-storage.service.js';
 import { RunsService } from './services/runs.service.js';
 import { TaskRunsController } from './controllers/task-runs.controller.js';
@@ -73,6 +74,8 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
     TaskRunsService,
     RunChangesService,
     RunSpendService,
+    // Otterflo Cloud model tokens end with their runs (contracts/cloud-services.md, "Models").
+    RunCloudModelsService,
     // Runs' storage tokens (contracts/access-token.md, "Run tokens").
     RunStorageService,
     RemoteRunEventsService,

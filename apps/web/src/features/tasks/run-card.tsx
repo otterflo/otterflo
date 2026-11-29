@@ -32,7 +32,6 @@ import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runner
 import { PresenceDot } from "@/features/runners/runner-mark";
 import { ranFor, runnerEnding, runnerWait } from "@/features/runners/run-wait";
 import { presenceOf } from "@/features/runners/status";
-import { PLAN_COST_TEXT } from "@/features/runners/macs";
 import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
 import { BudgetStopNotice } from "@/features/spend/ask";
@@ -157,7 +156,7 @@ export function RunCard({
 
   const files = state.changedFiles.length;
   const spend = onMac.mac
-    ? PLAN_COST_TEXT
+    ? onMac.planCost
     : state.usage.costCents !== null && state.usage.costCents !== undefined
       ? `${dollars(Math.round(state.usage.costCents))} of ${dollars(run.budget.maxCostCents)}`
       : `${run.budget.maxMinutes} min budget`;

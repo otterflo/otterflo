@@ -12,13 +12,13 @@ export interface PersonRef {
 
 export type RoutineState = "active" | "paused";
 
-export type PausedReason = "manual" | "failures" | "owner_left" | "lost_access" | "taken_over";
+export type PausedReason = "manual" | "failures" | "owner_left" | "lost_access" | "taken_over" | "plugin_disconnected";
 
 export type EventKind = "file.created" | "file.updated" | "file.deleted" | "task.created" | "task.status_changed";
 
 export const EVENT_KINDS: readonly EventKind[] = ["file.created", "file.updated", "file.deleted", "task.created", "task.status_changed"];
 
-export type TriggerKind = "schedule" | "event" | "webhook";
+export type TriggerKind = "schedule" | "event" | "webhook" | "plugin";
 
 export interface ScheduleTrigger {
   id: string;
@@ -47,13 +47,46 @@ export interface WebhookTrigger {
   url: string;
 }
 
-export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger;
+/** What happens in a plugin account (contracts/routines.md, "Plugin"). */
+export type PluginEvent =
+  | "email.received"
+  | "email.reply"
+  | "chat.message.created"
+  | "chat.interaction.created"
+  | "social.comment.created"
+  | "social.message.received"
+  | "payments.payment.failed"
+  | "payments.dispute.created"
+  | "commerce.order.created";
+
+export type ConditionField = "from" | "to" | "subject" | "text" | "channel" | "has_file";
+export type ConditionOp = "is" | "is_not" | "at" | "not_at" | "has_any" | "has_none" | "yes" | "no";
+
+/** One "Only if" line; all of a trigger's must hold. */
+export interface PluginCondition {
+  field: ConditionField;
+  op: ConditionOp;
+  values: string[];
+}
+
+export interface PluginTrigger {
+  id: string;
+  kind: "plugin";
+  accountId: string;
+  /** The account as it is now; null once it was removed. */
+  account: { id: string; handle: string; provider: string; providerName: string; status: string } | null;
+  event: PluginEvent;
+  conditions: PluginCondition[];
+}
+
+export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger | PluginTrigger;
 
 /** What a trigger is sent as, in a create or a change. An `id` of the same kind keeps it. */
 export type TriggerInput =
   | { id?: string; kind: "schedule"; cron: string; timeZone?: string }
   | { id?: string; kind: "event"; on: EventKind[]; path?: string | null; status?: string[] | null }
-  | { id?: string; kind: "webhook" };
+  | { id?: string; kind: "webhook" }
+  | { id?: string; kind: "plugin"; accountId: string; event: PluginEvent; conditions: PluginCondition[] };
 
 export type RoutineAction =
   | { kind: "chat"; chatId?: string | null }
@@ -83,7 +116,7 @@ export interface RoutineBudget {
   maxMinutes: number | null;
 }
 
-export type FiringKind = "schedule" | "event" | "webhook" | "manual";
+export type FiringKind = "schedule" | "event" | "webhook" | "manual" | "plugin";
 export type FiringStatus = "starting" | "started" | "skipped" | "failed_to_start";
 export type SkipReason = "still_running" | "daily_limit" | "budget_spent" | "paused" | "missed" | "lost_access";
 
@@ -178,7 +211,73 @@ export interface Firing {
   /** A webhook's body, to the owner only. */
   payload: FiringPayload | null;
   by: PersonRef | null;
+  /** A plugin event's firing: what Otterflo read of each event, and why it matched, to the owner only. */
+  plugin?: FiringPlugin | null;
   createdAt: string;
+}
+
+/** What Otterflo read of an item to check a trigger's conditions. */
+export interface PluginItem {
+  from: string | null;
+  to: string[];
+  subject: string | null;
+  channel: string | null;
+  text: string | null;
+  /** Where to open it at the provider, when it gave one. */
+  url?: string | null;
+}
+
+export interface FiringPluginEvent {
+  triggerId: string;
+  event: PluginEvent;
+  account: { id: string; handle: string; provider: string };
+  resource: { kind: string; id: string };
+  at: string;
+  /** The owner's only, and only when Otterflo read it. */
+  item: PluginItem | null;
+  matched: string[] | null;
+  /** Held back from this reader: "sender and subject for Alex only". */
+  hidden: boolean;
+  /** Discord's button or command, as the event carried it; the owner's only. */
+  interaction?: { name: string | null; userId: string | null; channelId: string | null; messageId: string | null; values: string[] } | null;
+}
+
+export interface FiringPlugin {
+  events: FiringPluginEvent[];
+  total: number;
+  problem: { code: "reconnect" | "read_off" | "not_usable" | "unreachable" | "unreadable"; account: string } | null;
+}
+
+/** An account W152's picker offers, with whether a routine in the folder could start on it. */
+export interface PluginTriggerAccount {
+  id: string;
+  provider: string;
+  providerName: string;
+  group: string;
+  handle: string;
+  owner: "you" | "workspace";
+  status: string;
+  usable: boolean;
+  why: string | null;
+  /** "Gmail · Acme’s · Sales can use it". */
+  line: string;
+  events: Array<{ event: PluginEvent; label: string; hint: string }>;
+}
+
+export interface PluginTriggerAccounts {
+  folder: { name: string; path: string };
+  /** The server can use Otterflo Cloud's plugins now. */
+  cloud: boolean;
+  accounts: PluginTriggerAccount[];
+}
+
+/** W153's "9 emails from the last 7 days match". */
+export interface PluginPreview {
+  supported: boolean;
+  days?: number;
+  matches?: number;
+  checked?: number;
+  items?: Array<{ at: string | null; from: string | null; subject: string | null }>;
 }
 
 export interface WebhookSecret {

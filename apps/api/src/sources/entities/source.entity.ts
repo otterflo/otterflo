@@ -7,6 +7,8 @@ import {
   type Audience,
   ENFORCEMENTS,
   type Enforcement,
+  NEW_COLUMN_POLICIES,
+  type NewColumnPolicy,
   SOURCE_KINDS,
   SOURCE_STATUSES,
   type SourceCatalog,
@@ -28,6 +30,7 @@ const among = (column: string, values: readonly string[]) => `"${column}" IN (${
 @Check(among('kind', SOURCE_KINDS))
 @Check(among('enforcement', ENFORCEMENTS))
 @Check(among('status', SOURCE_STATUSES))
+@Check(among('new_columns', NEW_COLUMN_POLICIES))
 // Names are unique in a workspace regardless of case (created in the migration).
 @Index('uq_sources_workspace_id_lower_name', { synchronize: false })
 export class Source {
@@ -95,6 +98,13 @@ export class Source {
   /** What the last introspection found. */
   @Column({ type: 'jsonb', nullable: true })
   catalog: SourceCatalog | null;
+
+  /**
+   * What columns that appear later get: the name rules, or no rule (hidden until reviewed).
+   * Sources connected before 2026-11-28 have `hidden` (the migration).
+   */
+  @Column({ type: 'text', default: 'recommended' })
+  newColumns: NewColumnPolicy;
 
   @Column({ type: 'text', default: 'untested' })
   status: SourceStatus;

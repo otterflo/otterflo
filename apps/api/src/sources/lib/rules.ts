@@ -1,6 +1,7 @@
 // Who gets which audience, and what each audience sees of each column (contracts/data-sources.md,
 // "Audiences" and "Column rules"). Everything not set is hidden. Framework-free.
-import type { Audience, ColumnAccess, Mask, SourceCatalog, SourceRules } from './source-types.js';
+import { nameRule } from './name-rules.js';
+import type { Audience, ColumnAccess, Level, Mask, SourceCatalog, SourceRules } from './source-types.js';
 
 const HIDDEN: ColumnAccess = { access: 'hidden', mask: 'full' };
 
@@ -69,13 +70,20 @@ export function strictestTables(a: readonly TableRules[], b: readonly TableRules
   return out;
 }
 
-/** The levels a new audience starts with: the default audience's. */
-export function withNewAudience(rules: SourceRules, audienceId: string): SourceRules {
+/**
+ * The levels a new audience starts with (contracts/data-sources.md, "Audiences"). For a database
+ * on the recommended rules (`newColumns: "recommended"`), the recommended team levels: what the
+ * default audience sees stays visible, a column whose name looks personal is masked with its
+ * mask, and the rest (secrets included) stays hidden. Otherwise the default audience's levels.
+ * Columns with no rule stay without one.
+ */
+export function withNewAudience(rules: SourceRules, audienceId: string, recommended = false): SourceRules {
   const next: SourceRules = structuredClone(rules);
   for (const tables of Object.values(next)) {
-    for (const columns of Object.values(tables)) {
-      for (const rule of Object.values(columns)) {
-        rule.audiences = { ...rule.audiences, [audienceId]: rule.default === 'visible' ? 'visible' : 'hidden' };
+    for (const [table, columns] of Object.entries(tables)) {
+      for (const [column, rule] of Object.entries(columns)) {
+        const level: Level = rule.default === 'visible' ? 'visible' : recommended && nameRule(column, table).kind === 'personal' ? 'masked' : 'hidden';
+        rule.audiences = { ...rule.audiences, [audienceId]: level };
       }
     }
   }

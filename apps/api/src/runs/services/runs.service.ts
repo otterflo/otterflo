@@ -11,6 +11,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { CLOUD_MODEL_MESSAGES, CLOUD_PROVIDER_ID } from '../../model-providers/lib/cloud-models.js';
 import { type ModelCredentials, ModelProvidersService } from '../../model-providers/services/model-providers.service.js';
 import { storageJson } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
@@ -71,8 +72,8 @@ import {
   type RunModel,
   type RunStatus,
   type RunWhere,
-  MAC_MODEL,
   macIdOf,
+  macModelFor,
   runnerIdOf,
 } from '../lib/run-types.js';
 import { RunnerTargetsService } from '../../runners/services/runner-targets.service.js';
@@ -340,7 +341,7 @@ export class RunsService {
     const macId = macIdOf(input.where);
     const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
     const agent = mac
-      ? await this.runnerTargets.requireMacAgent(mac, agentId)
+      ? await this.runnerTargets.requireMacAgent(mac, agentId, input.kind)
       : runner
         ? await this.runnerTargets.requireAgent(runner, agentId)
         : await this.availability.find(agentId);
@@ -370,8 +371,8 @@ export class RunsService {
       maxCostCents: clamp(cap.maxCostCents, 1, BUDGET_LIMITS.maxCostCents),
       maxMinutes: clamp(input.budget?.maxMinutes ?? settings.defaultBudget.maxMinutes, 1, BUDGET_LIMITS.maxMinutes),
     };
-    // A Mac's Claude Code uses the model the person's own Claude Code picks.
-    const model = mac ? MAC_MODEL : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
+    // A Mac's agent uses the model the person's own CLI picks (Claude Code, Codex).
+    const model = mac ? macModelFor(agent.harness) : input.model ? { provider: input.model.provider, id: input.model.id } : settings.defaultModel;
     // A remote runner calls models with its own keys only: never the workspace's, never the deployment's.
     if (runner) await this.runnerTargets.requireModel(runner, input.workspaceId, model, !!agent.personalSignIn);
     // The deployment's included models (contracts/agent-runs.md): for verified people only, and capped (contracts/spend.md).
@@ -379,12 +380,23 @@ export class RunsService {
     if (included && !(await this.users.exists({ where: { id: input.startedBy.userId, emailVerified: true } }))) {
       throw emailUnverified("Verify your email address to use this deployment's included AI, or add your own model key in Settings.");
     }
+    // Otterflo Cloud's models (contracts/cloud-services.md, "Models"): on this server's own runners
+    // only, for verified people, and while the plan's allowance lasts and the cloud answers.
+    const onCloud = !included && !mac && !runner && !agent.personalSignIn && (await this.providers.servesCloud(input.workspaceId, model));
+    if (onCloud) {
+      if (!(await this.users.exists({ where: { id: input.startedBy.userId, emailVerified: true } }))) throw emailUnverified(CLOUD_MODEL_MESSAGES.emailUnverified);
+      await this.providers.cloud.checkStart();
+    }
     // A Mac's run is the person's own Claude plan: it charges the workspace no money.
     const charge = await this.chargeFor(input, !agent.personalSignIn && !mac, included);
     // A price for every model the run may call, and money left in each budget that charges it.
-    const fast = included ? includedFastModel(this.providers.included!, model) : fastModelFor(model, settings.fastModel);
+    const fast = included
+      ? includedFastModel(this.providers.included!, model)
+      : onCloud
+        ? await this.providers.cloudFastModel(model, settings.fastModel)
+        : fastModelFor(model, settings.fastModel);
     const models = fast.id === model.id ? [model] : [model, fast];
-    await this.ledger.checkStart(input.workspaceId, charge, models);
+    await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : []);
     return {
       workspaceId: input.workspaceId,
       kind: input.kind,
@@ -741,6 +753,20 @@ export class RunsService {
       // A remote runner keeps one sandbox per run: no session.
       remote ? Promise.resolve(null) : this.sessions.refOf(run.sessionId),
     ]);
+    // Otterflo Cloud's models: a token for this run from the cloud, and the gateway's address for
+    // its provider (contracts/cloud-services.md, "How a run uses it"). Never the server's key.
+    const runModel: ModelCredentials =
+      model.providerId === CLOUD_PROVIDER_ID
+        ? {
+            ...model,
+            ...(await this.providers.cloud.forRun(
+              { id: run.id, workspaceId: run.workspaceId, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
+              run.model,
+              fastModel,
+              rules.webfetch === 'allowed',
+            )),
+          }
+        : model;
     // The inline workspace map (contracts/workspace-map.md): null when it can't be built, never a failed run.
     const workspaceMap = await this.workspaceMaps.forRun({
       runId: run.id,
@@ -769,7 +795,7 @@ export class RunsService {
       // A coding agent's run with posts is told to post (contracts/agent-runs.md, "Posts and the session").
       instruction: instructionWithPosting(run, instruction),
       history,
-      model: { ...model, prices },
+      model: { ...runModel, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
       // a remote runner's sandbox reaches the public relay path through its runner.
       mcp: { url: remote ? this.remoteMcpUrl : this.sandboxMcpUrl, token, expiresAt },
@@ -802,8 +828,9 @@ export class RunsService {
     return run.writeScope ? { ...settled, ...SCOPED_RUN_OFF } : settled;
   }
 
-  /** The prices a run's context carries: the workspace's, and the deployment's for included models. */
+  /** The prices a run's context carries: the workspace's, the deployment's for included models, Otterflo Cloud's for its models. */
   private async pricesFor(workspaceId: string, model: RunModel): Promise<CustomPrice[]> {
+    if (await this.providers.servesCloud(workspaceId, model)) return this.providers.cloudPricesFor(model.provider);
     const custom = await this.modelPrices.forProvider(workspaceId, model.provider);
     const included = this.providers.included;
     if (!included || !(await this.providers.servesIncluded(workspaceId, model))) return custom;

@@ -1,8 +1,11 @@
-//! Which of the run's rules a Claude Code permission request falls under (contracts/agent-runs.md,
+//! Which of the run's rules an agent's permission request falls under (contracts/agent-runs.md,
 //! "Rule keys"), the way the runner reads an ACP tool call (apps/runner/src/acp.rs, rules.rs):
 //! a built-in tool's name first, then the call's kind (`execute` is `shell`; `edit`, `delete` and
 //! `move` are `edit`; `read` is `read`; `search` is `grep`; `fetch` is `webfetch`), and an MCP
-//! tool's name only from its name or, for a call of no known kind, its title.
+//! tool's name only from its name or, for a call of no known kind, its title. Codex's MCP calls
+//! (`codex-acp`) are `execute` calls naming their `server` and `tool` in `rawInput`, titled
+//! `mcp.<server>.<tool>`: read as MCP tools before the kind. Its web searches are `search` calls
+//! with a query and an action: `websearch`, not `grep`.
 //!
 //! On a Mac, Otterflo's own MCP tools are always allowed here: the MCP server applies the run's
 //! rules to them itself. Everything else follows the run's rules, with the runner's defaults.
@@ -142,11 +145,48 @@ fn mcp_tool(candidate: Option<&str>) -> Option<ToolRef> {
     candidate.strip_prefix(&prefix).filter(|tool| !tool.is_empty()).map(|tool| ToolRef::new(tool, tool, OTTERFLO_SERVER))
 }
 
+/// Codex's MCP tool call: `rawInput: { server, tool, arguments }` with the title
+/// `mcp.<server>.<tool>`, or its standalone approval naming only `rawInput.serverName`.
+fn codex_mcp_tool(call: &Value) -> Option<ToolRef> {
+    if text(call, "kind").as_deref() != Some("execute") {
+        return None;
+    }
+    let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    if let (Some(server), Some(tool)) = (text(&input, "server"), text(&input, "tool"))
+        && input.get("arguments").is_some()
+    {
+        return Some(ToolRef::new(&tool, &tool, &server));
+    }
+    if let Some(title) = text(call, "title")
+        && let Some(rest) = title.strip_prefix("mcp.")
+        && let Some((server, tool)) = rest.split_once('.')
+        && !server.is_empty()
+        && !tool.is_empty()
+    {
+        return Some(ToolRef::new(tool, tool, server));
+    }
+    if text(call, "title").as_deref() == Some("MCP tool call approval")
+        && let Some(server) = text(&input, "serverName")
+    {
+        return Some(ToolRef::new("tool", "tool", &server));
+    }
+    None
+}
+
 /// Which tool an ACP tool call is.
 pub fn tool_ref(call: &Value) -> ToolRef {
     let name = text(call, "name");
     if let Some(by_name) = mcp_tool(name.as_deref()) {
         return by_name;
+    }
+    if let Some(codex) = codex_mcp_tool(call) {
+        return codex;
+    }
+    // Codex's web search: a `search` call with its query and action, not a search of the files.
+    if text(call, "kind").as_deref() == Some("search")
+        && call.get("rawInput").is_some_and(|input| input.get("query").is_some() && input.get("action").is_some())
+    {
+        return sandbox("websearch");
     }
     if let Some(known) = name.as_ref().and_then(|name| {
         let lower = name.to_lowercase();
@@ -266,8 +306,9 @@ fn host(url: &str) -> String {
     url::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_else(|| url.to_string())
 }
 
-/// A card's one plain sentence: what the tool does here, on the person's own Mac.
-pub fn details(tool: &ToolRef, call: &Value, device: &str) -> String {
+/// A card's one plain sentence: what the tool does here, on the person's own Mac, with `agent`
+/// ("Claude Code", "Codex").
+pub fn details(tool: &ToolRef, call: &Value, device: &str, agent: &str) -> String {
     let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
     let sentence = match (tool.server.as_str(), tool.rule_key.as_str()) {
         ("sandbox", "shell") => format!("It runs on {device}, in the run's folder, as you."),
@@ -276,8 +317,8 @@ pub fn details(tool: &ToolRef, call: &Value, device: &str) -> String {
         ("sandbox", "webfetch") => format!("It downloads {} from the internet.", input_text(&input, &["url"]).unwrap_or_else(|| "a page".into())),
         ("sandbox", "websearch") => "It sends the search to a web search service.".to_string(),
         ("sandbox", "skill") => "It loads the skill's instructions.".to_string(),
-        ("agent", _) => format!("Claude Code on {device} asks before it uses {}.", tool.name),
-        (server, _) => format!("It uses {} on {server}, one of your Claude Code's MCP servers.", tool.name),
+        ("agent", _) => format!("{agent} on {device} asks before it uses {}.", tool.name),
+        (server, _) => format!("It uses {} on {server}, one of your {agent}'s MCP servers.", tool.name),
     };
     clip(&sentence, 240)
 }
@@ -375,10 +416,37 @@ mod tests {
         assert_eq!(title(&tool_ref(&edit), &edit, folder), "Edit notes.md");
         assert_eq!(title(&tool_ref(&shell), &shell, folder), "Run npm test");
         assert_eq!(title(&tool_ref(&json!({ "title": "x".repeat(200) })), &json!({ "title": "x".repeat(200) }), folder).chars().count(), 80);
-        assert_eq!(details(&tool_ref(&shell), &shell, "Alex’s Mac"), "It runs on Alex’s Mac, in the run's folder, as you.");
-        assert!(details(&tool_ref(&edit), &edit, "Alex’s Mac").contains("rewind"));
+        assert_eq!(details(&tool_ref(&shell), &shell, "Alex’s Mac", "Claude Code"), "It runs on Alex’s Mac, in the run's folder, as you.");
+        assert!(details(&tool_ref(&edit), &edit, "Alex’s Mac", "Claude Code").contains("rewind"));
+        let linear = json!({ "name": "mcp__linear__create_issue" });
+        assert_eq!(details(&tool_ref(&linear), &linear, "Alex’s Mac", "Codex"), "It uses create_issue on linear, one of your Codex's MCP servers.");
         assert_eq!(first_path(&json!({ "rawInput": { "file_path": "/a/b.md" } })).as_deref(), Some("/a/b.md"));
         assert_eq!(safe_input(&json!({ "text": "y".repeat(3000) }))["text"].as_str().unwrap().chars().count(), 2_000);
+    }
+
+    #[test]
+    fn reads_codexs_calls_as_codex_acp_reports_them() {
+        // An MCP tool call, and its approval naming the same call: Otterflo's own is allowed.
+        let call = json!({ "kind": "execute", "title": "mcp.otterflo.write_file", "rawInput": { "server": "otterflo", "tool": "write_file", "arguments": { "path": "/a.md" } } });
+        assert_eq!(tool_ref(&call), ToolRef::new("write_file", "write_file", "otterflo"));
+        assert_eq!(rule_for(&tool_ref(&call), &rules(json!({ "*": "off" }))), Rule::Allowed);
+        assert_eq!(tool_ref(&json!({ "kind": "execute", "title": "mcp.linear.create_issue" })), ToolRef::new("create_issue", "create_issue", "linear"));
+        let standalone = json!({ "kind": "execute", "title": "MCP tool call approval", "rawInput": { "serverName": "linear", "description": "Create an issue?" } });
+        assert_eq!(rule_for(&tool_ref(&standalone), &rules(json!({ "linear:*": "allowed" }))), Rule::Allowed);
+        // A command is still a command, its network access too.
+        let command = json!({ "kind": "execute", "title": "npm test", "rawInput": { "command": "npm test", "cwd": "/w" } });
+        assert_eq!(tool_ref(&command).rule_key, "shell");
+        assert_eq!(title(&tool_ref(&command), &command, Path::new("/w")), "Run npm test");
+        let network = json!({ "kind": "execute", "title": "https network access to registry.npmjs.org", "rawInput": { "command": "npm i", "url": "https://registry.npmjs.org" } });
+        assert_eq!(tool_ref(&network).rule_key, "shell");
+        // A file change, and a web search.
+        let edit = json!({ "kind": "edit", "title": "Editing files", "locations": [{ "path": "/w/notes.md" }] });
+        assert_eq!((tool_ref(&edit).rule_key.as_str(), title(&tool_ref(&edit), &edit, Path::new("/w")).as_str()), ("edit", "Edit notes.md"));
+        let search = json!({ "kind": "search", "title": "Web search: otterflo", "rawInput": { "query": "otterflo", "action": { "type": "search" } } });
+        assert_eq!(tool_ref(&search), ToolRef::new("websearch", "websearch", "sandbox"));
+        assert_eq!(tool_ref(&json!({ "kind": "search", "rawInput": { "pattern": "TODO" } })).rule_key, "grep");
+        // Plan mode's "Implement this plan?" is the agent's own.
+        assert!(is_internal(&json!({ "kind": "switch_mode", "title": "Implement this plan?" })));
     }
 
     #[test]

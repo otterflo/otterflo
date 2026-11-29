@@ -6,7 +6,7 @@ A server admin links the server in **Settings › Otterflo Cloud** and picks the
 
 ## Linking the server
 
-**Status:** the product API's side is in this release (`/v1/server/cloud…`); the Settings › Otterflo Cloud screens come next, so for now an admin links with the API or with `OTTERFLO_CLOUD_KEY`.
+**Status:** in this release: the product API's side (`/v1/server/cloud…`) and the Settings › Otterflo Cloud screens (a Server group under Spend: link the server, paste a key, turn each service on or off, rotate the key, unlink, and the Storage page with the storage key). `OTTERFLO_CLOUD_KEY` links it from the server's settings instead.
 
 ### Who links
 
@@ -20,7 +20,7 @@ A server admin links the server in **Settings › Otterflo Cloud** and picks the
 | Paste a key | On app.otterflo.com, Linked servers › **Add a server with a key** shows a key once (`ofck_live_…`). Paste it in **Paste a key instead** (`PUT /v1/server/cloud/key`); the server checks it with Otterflo Cloud before keeping it | An admin who can't open a browser on the server's address |
 | From the settings | `OTTERFLO_CLOUD_KEY=ofck_live_…` in the API's environment. It wins over any other key, is never stored, and Settings shows "Linked by this server's settings" with no Unlink or Rotate | Infrastructure as code |
 
-The return goes to `API_PUBLIC_URL`, so it must be the address browsers reach the API at. Behind a proxy, route `/v1/server/cloud/link/return` and `/v1/plugins/connect/return/` to the API as plain browser `GET`s.
+The return goes to `API_PUBLIC_URL`, so it must be the address browsers reach the API at. Behind a proxy, route `/v1/server/cloud/link/return`, `/v1/server/cloud/approve/return` (the way back after the account approves another service) and `/v1/plugins/connect/return/` to the API as plain browser `GET`s.
 
 ### The key
 
@@ -52,11 +52,11 @@ Things that happen in the cloud first (an account the provider revoked, a sign-i
 | Variable (API) | What |
 |---|---|
 | `OTTERFLO_CLOUD` | `live` (the default), `fake` (in memory, for development; refused in production) or `off` (never talks to the cloud) |
-| `OTTERFLO_CLOUD_URL`, `OTTERFLO_CLOUD_WEB_URL` | Default `https://api.otterflo.com` and `https://app.otterflo.com` |
+| `OTTERFLO_CLOUD_URL`, `OTTERFLO_CLOUD_WEB_URL` | Default `https://cloud.otterflo.com` and `https://app.otterflo.com` |
 | `OTTERFLO_CLOUD_KEY` | A key from the environment (above) |
 | `SERVER_ADMIN_EMAILS` | Who manages the link (above) |
 
-The API needs outbound HTTPS to `api.otterflo.com`; the runner and the storage service to `git.otterflo.com` and `storage.otterflo.com` when those services are on. Sandboxes reach none of them.
+The API needs outbound HTTPS to `cloud.otterflo.com`; the runner and the storage service to `git.otterflo.com` and `storage.otterflo.com` when those services are on. Sandboxes reach none of them.
 
 ## Storage
 

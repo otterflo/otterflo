@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "@/lib/http/errors";
-import { checksFromError, checkTitle, emptyImapDraft, guessSmtpHost, imapBody, imapProblems, sendingLine, verdict } from "../imap";
+import { applyLookup, checksFromError, checkTitle, emptyImapDraft, guessSmtpHost, imapBody, imapProblems, lookupDomain, lookupLine, sendingLine, verdict } from "../imap";
+import type { MailLookup } from "../types";
 
 const draft = {
   ...emptyImapDraft("workspace"),
@@ -69,5 +70,44 @@ describe("W123, the IMAP form", () => {
     expect(checksFromError(error)).toEqual({ ok: false, checks });
     expect(checksFromError(new ApiError("api", 400, "invalid", "Bad"))).toBeNull();
     expect(checksFromError(new Error("network"))).toBeNull();
+  });
+});
+
+describe("W123's settings lookup", () => {
+  const found = (overrides: Partial<MailLookup> = {}): MailLookup => ({
+    email: "sales@acme.example",
+    from: "cloud",
+    route: "imap",
+    provider: null,
+    useProvider: null,
+    source: "ispdb",
+    imap: { host: "imap.acme.example", port: 993, security: "tls" },
+    smtp: { host: "smtp.acme.example", port: 465, security: "tls" },
+    auth: { kind: "password", helpUrl: null, steps: [] },
+    ...overrides,
+  });
+
+  it("looks up whole addresses only", () => {
+    expect(lookupDomain("sales@Acme.Example")).toBe("acme.example");
+    expect(lookupDomain("sales@acme")).toBeNull();
+    expect(lookupDomain("sales")).toBeNull();
+  });
+
+  it("fills the incoming server, and the sending one only when it isn't the guess", () => {
+    const draft = { ...emptyImapDraft("me"), username: "sales@acme.example" };
+    expect(applyLookup(draft, found())).toMatchObject({ host: "imap.acme.example", port: "993", security: "tls", smtp: null });
+    const icloud = applyLookup(draft, found({ imap: { host: "imap.mail.me.com", port: 993, security: "tls" }, smtp: { host: "smtp.mail.me.com", port: 587, security: "starttls" } }));
+    expect(icloud.smtp).toEqual({ host: "smtp.mail.me.com", port: "587", security: "starttls" });
+    expect(applyLookup(draft, found({ route: "use_oauth", imap: null }))).toBe(draft);
+  });
+
+  it("says what it filled in and from where, what to connect instead, or that it found nothing", () => {
+    expect(lookupLine(found())).toEqual({ tone: "found", text: "Filled in from Thunderbird’s list", help: null, appPassword: false });
+    const fastmail = lookupLine(found({ from: "server", provider: "Fastmail", source: "preset", auth: { kind: "app_password", helpUrl: "https://help.fastmail.example/app-passwords", steps: [] } }));
+    expect(fastmail).toEqual({ tone: "found", text: "Filled in Fastmail’s settings, from Otterflo’s list", help: "https://help.fastmail.example/app-passwords", appPassword: true });
+    expect(lookupLine(found({ source: "guess" })).text).toBe("Filled in from a guess, so test it");
+    expect(lookupLine(found({ route: "use_oauth", provider: "Gmail", useProvider: "gmail", imap: null }))).toMatchObject({ tone: "instead", text: "Gmail mailboxes connect with their own sign-in. Connect Gmail instead." });
+    expect(lookupLine(found({ route: "unsupported", imap: null, smtp: null, source: null })).text).toBe("No settings found for acme.example. Your mail provider’s help pages list its IMAP server.");
+    expect(lookupLine(found({ route: "unsupported", provider: "Proton Mail", imap: null, auth: { kind: "password", helpUrl: null, steps: ["Proton Mail needs Bridge."] } })).text).toBe("Proton Mail needs Bridge.");
   });
 });

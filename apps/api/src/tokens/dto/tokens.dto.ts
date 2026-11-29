@@ -7,8 +7,8 @@ import { IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
  */
 export class StorageTokenRequestDto {
   @ApiPropertyOptional({
-    enum: ['claude-code'],
-    description: 'The agent whose changes these are: puts `act` (Claude Code) in the token. Desktop sign-in sessions only.',
+    enum: ['claude-code', 'codex'],
+    description: 'The agent whose changes these are: puts `act` (Claude Code or Codex) in the token. Desktop sign-in sessions only.',
   })
   @IsOptional()
   @IsString()

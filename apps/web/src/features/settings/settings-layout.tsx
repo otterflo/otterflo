@@ -1,8 +1,10 @@
 import { Link, Outlet } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import {
   ArrowLeft01Icon,
   ChartColumnIcon,
+  CloudIcon,
   ConnectIcon,
   CpuIcon,
   FilterHorizontalIcon,
@@ -21,6 +23,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, type SettingsPage } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
 import { useDesktopSettingsNav } from "@/features/desktop/settings-nav";
+import { cloudLinkQuery } from "@/features/cloud/api";
 import { canManageWorkspace } from "./permissions";
 
 export interface NavItem {
@@ -75,6 +78,12 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
 ];
 
 /**
+ * Server (W126 to W135b, under Spend): the server's own settings. Shown on a self-hosted server;
+ * members see Otterflo Cloud read only (W130). Hosted Otterflo and `OTTERFLO_CLOUD=off` have none.
+ */
+export const SERVER_NAV: NavGroup = { label: "Server", items: [{ page: "otterflo-cloud", label: "Otterflo Cloud", icon: CloudIcon }] };
+
+/**
  * Settings (W09–W12): a 240 navigation column on the sidebar gray, and the open page, which
  * scrolls on its own and centers an 896 column.
  */
@@ -85,7 +94,9 @@ export function SettingsLayout() {
   const runners = useRunners(workspace.id, workspace.role);
   // This Mac (D16), after Account, in the Otterflo app only (features/desktop).
   const desktop = useDesktopSettingsNav();
-  const nav = desktop ? [SETTINGS_NAV[0]!, desktop.group, ...SETTINGS_NAV.slice(1)] : SETTINGS_NAV;
+  const cloud = useQuery(cloudLinkQuery());
+  const base = cloud.data?.mode === "self_hosted" ? [...SETTINGS_NAV, SERVER_NAV] : SETTINGS_NAV;
+  const nav = desktop ? [base[0]!, desktop.group, ...base.slice(1)] : base;
   const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length, ...desktop?.counts };
   return (
     <div className="flex min-h-0 flex-1">

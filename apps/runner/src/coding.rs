@@ -123,6 +123,7 @@ pub fn remote_route(
         model: model.id.clone(),
         fast_model,
         prices: model.prices.clone(),
+        cloud: false,
     })
 }
 
@@ -152,6 +153,9 @@ pub fn proxy_route(
         ));
     }
     let base = model.base_url.clone().filter(|b| !b.trim().is_empty());
+    if model.is_cloud() {
+        return cloud_route(model, base, fast);
+    }
     // The development key serves only runs that no provider of the workspace serves, at the
     // provider's own address. It never goes to a workspace's provider or a custom base URL.
     let dev = match model.provider.as_str() {
@@ -208,6 +212,44 @@ pub fn proxy_route(
         model: model.id.clone(),
         fast_model,
         prices: model.prices.clone(),
+        cloud: false,
+    })
+}
+
+/// A run on Otterflo Cloud's models (contracts/cloud-services.md, "How a run uses it"): every
+/// call goes to the cloud's model gateway at the context's `baseUrl`, whatever the provider, with
+/// the run's token (`ofcm_…`) as the provider key. The gateway checks each call again; the proxy's
+/// own rules, budget and counting stay as for any provider.
+fn cloud_route(
+    model: &crate::protocol::ContextModel,
+    base: Option<String>,
+    fast: Option<&ModelRef>,
+) -> Result<ProxyRoute, String> {
+    let api = match model.provider.as_str() {
+        "anthropic" => ProxyApi::Anthropic,
+        "openai" => ProxyApi::OpenAi,
+        _ => {
+            return Err(format!(
+                "Otterflo Cloud doesn't serve {} models. Pick an Anthropic or OpenAI model, or add a model provider of the workspace's own.",
+                label(&model.provider)
+            ));
+        }
+    };
+    let (Some(base_url), Some(api_key)) = (base, model.api_key.clone().filter(|k| !k.is_empty())) else {
+        return Err("Otterflo Cloud gave this run no token for its models. Start the run again.".into());
+    };
+    let fast_model = fast
+        .filter(|f| f.provider == model.provider && f.id != model.id)
+        .map(|f| f.id.clone());
+    Ok(ProxyRoute {
+        api,
+        provider: model.provider.clone(),
+        base_url,
+        api_key: Some(api_key),
+        model: model.id.clone(),
+        fast_model,
+        prices: model.prices.clone(),
+        cloud: true,
     })
 }
 
@@ -977,6 +1019,56 @@ mod tests {
             json!({ "provider": provider, "id": id, "apiKey": key, "baseUrl": base }),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn sends_a_cloud_run_to_otterflo_clouds_gateway_with_its_token_for_every_provider() {
+        let keys = DevKeys {
+            anthropic: Some("sk-dev-anthropic".into()),
+            openai: Some("sk-dev-openai".into()),
+        };
+        let route = |model: Value| {
+            proxy_route(
+                &serde_json::from_value(model).unwrap(),
+                &keys,
+                "https://api.anthropic.com",
+                Some(&ModelRef {
+                    provider: "anthropic".into(),
+                    id: "claude-haiku-5-5".into(),
+                }),
+            )
+        };
+        let anthropic = route(json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "ofcm_run", "baseUrl": "https://api.otterflo.example/models/anthropic", "providerId": "cloud", "keyUnreadable": false })).unwrap();
+        assert_eq!(
+            (
+                anthropic.api,
+                anthropic.base_url.as_str(),
+                anthropic.api_key.as_deref(),
+                anthropic.cloud,
+                anthropic.fast_model.as_deref()
+            ),
+            (
+                ProxyApi::Anthropic,
+                "https://api.otterflo.example/models/anthropic",
+                Some("ofcm_run"),
+                true,
+                Some("claude-haiku-5-5")
+            )
+        );
+        let openai = route(json!({ "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "ofcm_run", "baseUrl": "https://api.otterflo.example/models/openai/v1", "providerId": "cloud" })).unwrap();
+        assert_eq!(
+            (openai.api, openai.base_url.as_str(), openai.api_key.as_deref()),
+            (ProxyApi::OpenAi, "https://api.otterflo.example/models/openai/v1", Some("ofcm_run"))
+        );
+        // Never the development key, and nothing without the cloud's token and address.
+        assert_eq!(
+            route(json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": null, "baseUrl": "https://api.otterflo.example/models/anthropic", "providerId": "cloud" })).unwrap_err(),
+            "Otterflo Cloud gave this run no token for its models. Start the run again."
+        );
+        assert!(route(json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "ofcm_run", "baseUrl": null, "providerId": "cloud" })).is_err());
+        assert!(route(json!({ "provider": "mistral", "id": "mistral-large-4", "apiKey": "ofcm_run", "baseUrl": "https://x.example", "providerId": "cloud" })).unwrap_err().starts_with("Otterflo Cloud doesn't serve Mistral models"));
+        // Any other run isn't the cloud's.
+        assert!(!route(json!({ "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-ws", "providerId": "p1" })).unwrap().cloud);
     }
 
     #[test]

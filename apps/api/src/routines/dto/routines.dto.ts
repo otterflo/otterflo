@@ -42,6 +42,9 @@ import {
   type SkipReason,
   TRIGGER_KINDS,
   type TriggerKind,
+  CONDITION_FIELDS,
+  CONDITION_OPS,
+  PLUGIN_EVENTS,
 } from '../lib/routine-types.js';
 import { GITHUB_TRIGGER_EVENTS } from '../../github/lib/github-types.js';
 
@@ -182,6 +185,41 @@ export class RoutineTriggerInputDto {
   @ArrayMaxSize(TASK_STATUSES.length)
   @IsIn(TASK_STATUSES, { each: true })
   status?: string[] | null;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'For `plugin`: an app account of the workspace, through Otterflo Cloud.' })
+  @IsOptional()
+  @IsUUID('all')
+  accountId?: string;
+
+  @ApiPropertyOptional({ enum: PLUGIN_EVENTS, description: "For `plugin`: what happens in the account (contracts/routines.md, \"Plugin\")." })
+  @IsOptional()
+  @IsIn(PLUGIN_EVENTS)
+  event?: string;
+
+  @ApiPropertyOptional({ type: () => PluginConditionDto, isArray: true, description: 'For `plugin`: at most 5, all must hold. Otterflo reads the item, as the owner, to check them.' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => PluginConditionDto)
+  conditions?: PluginConditionDto[];
+}
+
+export class PluginConditionDto {
+  @ApiProperty({ enum: CONDITION_FIELDS })
+  @IsIn(CONDITION_FIELDS)
+  field: string;
+
+  @ApiProperty({ enum: CONDITION_OPS })
+  @IsIn(CONDITION_OPS)
+  op: string;
+
+  @ApiProperty({ type: String, isArray: true, example: ['pricing', 'quote'], description: '1 to 20; none for `has_file`.' })
+  @IsArray()
+  @ArrayMaxSize(20)
+  @IsString({ each: true })
+  @Length(1, 200, { each: true })
+  values: string[];
 }
 
 export class RoutineLimitsInputDto {
@@ -480,6 +518,35 @@ export class RoutineTriggerDto {
 
   @ApiPropertyOptional({ example: 'https://api.example.com/v1/hooks/ofh_…' })
   url?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'For `plugin`.' })
+  accountId?: string;
+
+  @ApiPropertyOptional({ type: () => PluginTriggerAccountRefDto, nullable: true, description: 'For `plugin`: the account, as it is now; null when it was removed.' })
+  account?: PluginTriggerAccountRefDto | null;
+
+  @ApiPropertyOptional({ enum: PLUGIN_EVENTS })
+  event?: string;
+
+  @ApiPropertyOptional({ type: () => PluginConditionDto, isArray: true })
+  conditions?: PluginConditionDto[];
+}
+
+export class PluginTriggerAccountRefDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ example: 'sales@acme.example' })
+  handle: string;
+
+  @ApiProperty({ example: 'gmail' })
+  provider: string;
+
+  @ApiProperty({ example: 'Gmail' })
+  providerName: string;
+
+  @ApiProperty({ example: 'connected', description: '`connected`, `needs_reconnect` or `disconnected`.' })
+  status: string;
 }
 
 export class RoutineLimitsDto {
@@ -675,6 +742,14 @@ export class FiringDto {
   })
   github: Record<string, unknown> | null;
 
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    description:
+      'For `plugin`: `{ events: [{ triggerId, event, account: { id, handle, provider }, resource, at, item, matched, hidden }], total, problem }`. `item` and `matched` to the owner only.',
+  })
+  plugin: Record<string, unknown> | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 }
@@ -727,4 +802,135 @@ export class InboxRoutineNoticeDto {
 export class MarkRoutineNoticesDoneResultDto {
   @ApiProperty({ type: String, isArray: true, format: 'uuid' })
   noticeIds: string[];
+}
+
+// --- plugin triggers (contracts/routines.md, "Plugin") ------------------------------------------
+
+const ROUTINE_ACTIONS = ['chat', 'task'] as const;
+
+export class PluginTriggerAccountsQueryDto {
+  @ApiProperty({ format: 'uuid', description: "The routine's team folder." })
+  @IsUUID('all')
+  teamId: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'A project folder inside it.' })
+  @IsOptional()
+  @IsUUID('all')
+  projectId?: string;
+
+  @ApiPropertyOptional({ enum: ROUTINE_ACTIONS, default: 'chat', description: "The routine's action: a task's runs keep to the accounts every member of the team could use." })
+  @IsOptional()
+  @IsIn(ROUTINE_ACTIONS)
+  action?: 'chat' | 'task';
+}
+
+class PluginTriggerEventDto {
+  @ApiProperty({ enum: PLUGIN_EVENTS })
+  event: string;
+
+  @ApiProperty({ example: 'An email arrives' })
+  label: string;
+
+  @ApiProperty({ example: 'In the inbox, from anyone' })
+  hint: string;
+}
+
+export class PluginTriggerAccountDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ example: 'gmail' })
+  provider: string;
+
+  @ApiProperty({ example: 'Gmail' })
+  providerName: string;
+
+  @ApiProperty({ example: 'email', description: "W120's group: `email`, `dev_and_chat`, `social`, `commerce`, …" })
+  group: string;
+
+  @ApiProperty({ example: 'sales@acme.example' })
+  handle: string;
+
+  @ApiProperty({ enum: ['you', 'workspace'] })
+  owner: 'you' | 'workspace';
+
+  @ApiProperty({ example: 'connected' })
+  status: string;
+
+  @ApiProperty({ description: 'A routine of yours in this folder could start on it.' })
+  usable: boolean;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Support only · Sales can’t use it' })
+  why: string | null;
+
+  @ApiProperty({ example: 'Gmail · Acme’s · Sales can use it' })
+  line: string;
+
+  @ApiProperty({ type: PluginTriggerEventDto, isArray: true })
+  events: PluginTriggerEventDto[];
+}
+
+class PluginTriggerFolderDto {
+  @ApiProperty({ example: 'Sales' })
+  name: string;
+
+  @ApiProperty({ example: '/Sales' })
+  path: string;
+}
+
+export class PluginTriggerAccountsDto {
+  @ApiProperty({ type: PluginTriggerFolderDto })
+  folder: PluginTriggerFolderDto;
+
+  @ApiProperty({ description: 'This server can use the connect service now (linked, with its plugins service on).' })
+  cloud: boolean;
+
+  @ApiProperty({ type: PluginTriggerAccountDto, isArray: true })
+  accounts: PluginTriggerAccountDto[];
+}
+
+export class PluginPreviewInputDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('all')
+  accountId: string;
+
+  @ApiProperty({ enum: PLUGIN_EVENTS })
+  @IsIn(PLUGIN_EVENTS)
+  event: string;
+
+  @ApiPropertyOptional({ type: PluginConditionDto, isArray: true })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => PluginConditionDto)
+  conditions?: PluginConditionDto[];
+}
+
+class PluginPreviewItemDto {
+  @ApiProperty({ type: String, nullable: true, format: 'date-time' })
+  at: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  from: string | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  subject: string | null;
+}
+
+export class PluginPreviewDto {
+  @ApiProperty({ description: 'False for kinds of events with no preview yet (all but email).' })
+  supported: boolean;
+
+  @ApiPropertyOptional({ example: 7 })
+  days?: number;
+
+  @ApiPropertyOptional({ example: 9, description: 'How many items of the last `days` the trigger would have matched.' })
+  matches?: number;
+
+  @ApiPropertyOptional({ example: 48, description: 'How many it looked at.' })
+  checked?: number;
+
+  @ApiPropertyOptional({ type: PluginPreviewItemDto, isArray: true, description: 'At most 20 that match, newest first: "See them".' })
+  items?: PluginPreviewItemDto[];
 }

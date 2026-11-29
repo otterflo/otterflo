@@ -133,7 +133,7 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     leads = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: sales.id, name: 'Leads' }).expect(201)).body;
 
     await resetCloud(t);
-    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY);
+    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY, { models: false });
     samGmail = await connect(sam, { provider: 'gmail', owner: 'me' }, 'sam@acme.example');
     linkedin = await connect(alex, { provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: sales.id }] }, 'Acme');
     // The workspace's Slack, for one folder of Sales only.

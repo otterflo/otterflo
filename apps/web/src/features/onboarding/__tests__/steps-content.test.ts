@@ -99,15 +99,22 @@ describe("people (W58)", () => {
 
 describe("the database's personal columns (W59)", () => {
   const personal: PersonalColumn[] = [
-    { schema: "public", table: "patients", column: "email", type: "text", mask: "email", reason: "Looks like an email" },
-    { schema: "public", table: "patients", column: "phone", type: "text", mask: "phone", reason: "Looks like a phone" },
+    { schema: "public", table: "patients", column: "email", type: "text", mask: "email", reason: "Looks like an email", kind: "personal", level: "masked" },
+    { schema: "public", table: "patients", column: "phone", type: "text", mask: "phone", reason: "Looks like a phone", kind: "personal", level: "masked" },
   ];
+  const secret: PersonalColumn = { schema: "public", table: "patients", column: "api_token", type: "text", mask: "full", reason: "Looks like a secret", kind: "secret", level: "hidden" };
 
-  it("keeps every personal column masked until the person changes one", () => {
+  it("keeps every column at its recommended level until the person changes one", () => {
     expect(levelOf({}, personal[0]!)).toBe("masked");
-    expect(rulesInput(personal, {})).toEqual({});
-    expect(personalLabel(4)).toBe("4 columns look personal");
+    expect(levelOf({}, secret)).toBe("hidden");
+    // Older answers had no level: personal, masked.
+    expect(levelOf({}, { ...personal[0]!, kind: undefined, level: undefined })).toBe("masked");
+    expect(rulesInput([...personal, secret], {})).toEqual({});
+    expect(personalLabel(personal)).toBe("2 columns look personal");
+    expect(personalLabel([secret])).toBe("1 column looks like a secret");
+    expect(personalLabel([...personal, secret])).toBe("2 look personal, 1 like a secret");
     expect(personalNote(personal, {})).toBe("Masked for everyone until you change it");
+    expect(personalNote([...personal, secret], {})).toBe("Personal ones masked, secrets hidden, until you change them");
   });
 
   it("sends only the columns the person changed", () => {
@@ -116,5 +123,10 @@ describe("the database's personal columns (W59)", () => {
     choices = chooseLevel(choices, personal[0]!, "masked");
     expect(rulesInput(personal, choices)).toEqual({ columns: [{ schema: "public", table: "patients", column: "phone", level: "hidden" }] });
     expect(personalNote(personal, choices)).toBe("1 masked, 1 changed");
+    // A secret back at hidden is no change; shown, it is.
+    expect(chooseLevel(choices, secret, "hidden")).toEqual(choices);
+    const shown = chooseLevel({}, secret, "masked");
+    expect(rulesInput([...personal, secret], shown)).toEqual({ columns: [{ schema: "public", table: "patients", column: "api_token", level: "masked" }] });
+    expect(personalNote([...personal, secret], shown)).toBe("2 masked, 1 changed");
   });
 });

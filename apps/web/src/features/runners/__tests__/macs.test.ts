@@ -7,11 +7,13 @@ import {
   cloudCostText,
   isMacRun,
   macAccountLine,
+  macAccountOf,
   macIdOf,
   macOfRun,
   macReason,
   macWait,
   macWhere,
+  planCostText,
   planName,
   runsOnMac,
   runsWithText,
@@ -36,6 +38,8 @@ const agent = (id: string, overrides: Partial<AgentEntry> = {}): AgentEntry => (
 
 const CLAUDE_CODE = agent("claude-code", { name: "Claude Code", models: [{ id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5", provider: "anthropic" }] });
 const OPENCODE = agent("opencode", { name: "OpenCode" });
+// Codex isn't verified in Otterflo cloud yet: unavailable there, and still runs on a Mac.
+const CODEX = agent("codex", { name: "Codex", available: false, unavailableReason: "unverified", modelProviders: ["openai"] });
 
 const mac = (overrides: Partial<Runner> = {}): Runner => ({
   id: "mac-1",
@@ -72,10 +76,41 @@ describe("where a run on a Mac goes", () => {
     expect(whereName("mac:gone", [], [])).toBe("your Mac");
   });
 
-  it("runs Claude Code only", () => {
+  it("runs Claude Code and Codex only", () => {
     expect(runsOnMac(CLAUDE_CODE)).toBe(true);
+    expect(runsOnMac(CODEX)).toBe(true);
     expect(runsOnMac(OPENCODE)).toBe(false);
     expect(runsOnMac(null)).toBe(false);
+  });
+
+  it("offers a Mac for Codex once the app there found it, with Codex's account", () => {
+    const both = mac({
+      serves: { agents: ["claude-code", "codex"], models: [], sandbox: false, sources: [] },
+      accounts: {
+        "claude-code": { version: "2.1.323", plan: "Max", email: "alex@acme.example", method: "claude.ai" },
+        codex: { version: "0.171.0", plan: "Plus", email: "alex@acme.example", method: "chatgpt" },
+      },
+    });
+    const options = whereOptions([], { ...CONTEXT, agent: CODEX }, [both]);
+    expect(options.map((option) => [option.kind, option.agentId ?? null, option.reason?.kind ?? null])).toEqual([
+      ["cloud", null, "cloud"],
+      ["mac", "codex", null],
+    ]);
+    // Not found there: the API's own words, Codex's.
+    expect(whereOptions([], { ...CONTEXT, agent: CODEX }, [mac()])[1]!.reason).toEqual({
+      kind: "agent",
+      short: "Codex isn’t set up there",
+      full: "The Otterflo app on Alex’s Mac didn't find Codex and its ACP adapter. Set them up there, then try again.",
+    });
+    // Off in the cloud, on in the person's Mac.
+    expect(canStartSomewhere(CODEX, [], [both])).toBe(true);
+    expect(canStartSomewhere(CODEX, [], [mac()])).toBe(false);
+    expect(macAccountLine(macAccountOf(both, "codex"), "codex")).toBe("Your own Codex · Plus plan · alex@acme.example");
+    expect(macAccountLine({ version: null, plan: null, email: null, method: "apiKey" }, "codex")).toBe("Your own Codex · OpenAI API key");
+    // An older server: Claude Code's account only, under claudeCode.
+    expect(macAccountOf(mac(), "claude-code")?.plan).toBe("max");
+    expect(macAccountOf(mac(), "codex")).toBeNull();
+    expect([planCostText("codex"), planCostText("claude-code"), planCostText(null)]).toEqual(["Your ChatGPT plan", "Your Claude plan", "Your Claude plan"]);
   });
 
   it("offers the person's Macs after the cloud, for Claude Code only", () => {
@@ -218,6 +253,11 @@ describe("Finish in Otterflo cloud", () => {
     expect(canFinishInCloud({ ...base, cloudAgent: { ...cloudAgent, enabled: false } })).toBe(false);
     expect(canFinishInCloud({ ...base, cloudAgent: { ...cloudAgent, models: [] } })).toBe(false);
     expect(canFinishInCloud({ ...base, cloudAgent: null })).toBe(false);
+  });
+
+  it("isn't offered for a Codex run while the cloud can't run Codex", () => {
+    const base = { viewerId: "alex", startedBy: "alex", mac: { whenAway: "ask" as const } };
+    expect(canFinishInCloud({ ...base, cloudAgent: { available: false, enabled: true, models: [] } })).toBe(false);
   });
 
   it("says what the cloud costs", () => {

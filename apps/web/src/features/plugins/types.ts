@@ -172,6 +172,30 @@ export interface ConnectInput {
   usedBy?: UsedByInput[];
 }
 
+/** A merchant's own app (Shopify): the store's address and the app's client ID and secret. */
+export interface ClientCredentialsInput extends ConnectInput {
+  shop?: string;
+  clientId: string;
+  clientSecret: string;
+}
+
+/**
+ * `GET …/plugins/accounts/imap/settings?email=` (W123's lookup): where a mailbox's servers are,
+ * from Otterflo Cloud's list on a linked server or this server's own (`from`).
+ */
+export interface MailLookup {
+  email: string;
+  from: "cloud" | "server";
+  /** `imap`: the form, prefilled. `use_oauth`: connect `useProvider` instead. `unsupported`: nothing found, or no IMAP. */
+  route: "imap" | "use_oauth" | "unsupported";
+  provider: string | null;
+  useProvider: "gmail" | "microsoft" | null;
+  source: "preset" | "ispdb" | "mx" | "srv" | "autoconfig" | "guess" | null;
+  imap: { host: string; port: number; security: MailSecurity; username?: string } | null;
+  smtp: { host: string; port: number; security: MailSecurity; username?: string } | null;
+  auth: { kind: "app_password" | "password"; helpUrl: string | null; steps: string[] };
+}
+
 export type FlowStatus = "pending" | "connected" | "failed" | "canceled" | "expired";
 
 export interface ConnectFlow {
@@ -184,7 +208,20 @@ export interface ConnectFlow {
   expiresAt: string;
   account: { id: string } | null;
   refreshed: boolean;
-  error: { code: string; message: string } | null;
+  error: FlowError | null;
+}
+
+/**
+ * Why a flow failed (W151): `signedInAs` is the provider account the person signed in as
+ * (`bound_in_workspace`, `wrong_account`), `expected` the one a reconnect is for, and `account`
+ * the account here that already holds it, when the person may open it.
+ */
+export interface FlowError {
+  code: string;
+  message: string;
+  signedInAs?: string | null;
+  expected?: string | null;
+  account?: { id: string; handle: string; owner: PluginOwner } | null;
 }
 
 /** What W123's form sends (contracts/plugins.md, "The form"). */

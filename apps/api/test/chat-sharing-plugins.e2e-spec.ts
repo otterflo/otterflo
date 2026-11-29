@@ -114,7 +114,7 @@ describe('app accounts in shared chats (e2e)', () => {
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${sales.id}/members`).send({ userId: sam.userId }).expect(204);
 
     await resetCloud(t);
-    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY);
+    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY, { models: false });
     samGmail = await connect(sam, { provider: 'gmail', owner: 'me' }, 'sam.taylor@acme.example');
     linkedin = await connect(alex, { provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id, folder: null }] }, 'Acme Sharing');
 

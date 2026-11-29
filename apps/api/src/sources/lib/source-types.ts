@@ -13,6 +13,10 @@ export const SOURCE_STATUSES = ['untested', 'ready', 'warning', 'refused', 'unre
 export type SourceStatus = (typeof SOURCE_STATUSES)[number];
 
 export const LEVELS = ['visible', 'masked', 'hidden'] as const;
+
+/** What columns that appear later get (contracts/data-sources.md, "New columns"). */
+export const NEW_COLUMN_POLICIES = ['recommended', 'hidden'] as const;
+export type NewColumnPolicy = (typeof NEW_COLUMN_POLICIES)[number];
 export type Level = (typeof LEVELS)[number];
 
 /** How a masked value is shown (apps/runner/src/sources/mask.rs). */

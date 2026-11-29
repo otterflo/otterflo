@@ -19,7 +19,7 @@ A run is one agent working for one person, on a chat message or a task.
 | `mode` | `ask_before_changes` (the default), `accept_edits` or `full_access`: see "Run modes" |
 | `budget` | `{ maxCostCents, maxMinutes }`. Default `{ 500, 30 }`. `maxCostCents` is capped by the person's role (`runBudgetCaps`), and the run also spends only what fits in the monthly budgets that charge it (`contracts/spend.md`) |
 | `usage` | `{ inputTokens, outputTokens, costCents }`. `costCents` is null when the model has no price in the runner's price table |
-| `sandbox` | `{ kind }`: `docker` (development and self-host), `runner`, `desktop` or `hosted`, from a task run's `where`: where a coding agent runs. `{ kind: "runner", runnerId }` for a run sent to a remote runner (`where: "runner:<id>"`, `contracts/remote-runners.md`), whatever its agent. `{ kind: "mac", runnerId, name }` for a run its person sent to their own Mac (`where: "mac:<id>"`: Claude Code on their Claude plan, `contracts/remote-runners.md`, "A person's Mac"). Null for the built-in agent on the server's own runner |
+| `sandbox` | `{ kind }`: `docker` (development and self-host), `runner`, `desktop` or `hosted`, from a task run's `where`: where a coding agent runs. `{ kind: "runner", runnerId }` for a run sent to a remote runner (`where: "runner:<id>"`, `contracts/remote-runners.md`), whatever its agent. `{ kind: "mac", runnerId, name }` for a run its person sent to their own Mac (`where: "mac:<id>"`: Claude Code on their Claude plan, `contracts/remote-runners.md`, "A person's Mac"). Not built yet: `{ kind: "machine", machineId }` for a run its person sent to their own cloud machine (`where: "machine"`, "A person's cloud machine"). Null for the built-in agent on the server's own runner |
 | `summary` | Set when the run finishes |
 | `error` | Set when the run failed |
 | `changedFiles` | Workspace paths the agent changed, set when the run ends |
@@ -115,9 +115,9 @@ A chat's `query_source` and `describe_source` steps show what the call returned 
 
 Which model a run uses, and whose key pays for it:
 
-1. The model the run asks for (`agent.model`, `model`), else the workspace's default model: the agent settings' `defaultModel`, else the first model of its oldest model provider, else, for a workspace with no provider of its own, the first **included model**, else `anthropic/claude-sonnet-5-5`.
-2. The key: the workspace's provider that serves the model. A workspace with **no model provider of its own** runs the deployment's included models with the deployment's key. Once it adds a provider, its own models and default win, and included models serve it no more.
-3. Without either, the runner's development key serves it (development only, `docs/development.md`).
+1. The model the run asks for (`agent.model`, `model`), else the workspace's default model: the agent settings' `defaultModel`, else the first model of its oldest model provider, else, for a workspace with no provider of its own, the first **included model**, else Otterflo Cloud's default model (2026-11-28, `contracts/cloud-services.md`, "Models"), else `anthropic/claude-sonnet-5-5`.
+2. The key: the workspace's provider that serves the model. A workspace with **no model provider of its own** runs the deployment's included models with the deployment's key; without included models, and on a server linked to Otterflo Cloud with `models` on, Otterflo Cloud's models with a token for the run (`providerId: "cloud"`). Once it adds a provider, its own models and default win, and neither serves it any more.
+3. Without any of them, the runner's development key serves it (development only, `docs/development.md`).
 
 **Included models** (2026-11-24) are set by the deployment's operator only, in the API's environment (`INCLUDED_MODELS_*`, `docs/development.md`). They are off unless configured, so a self-hosted install behaves as before.
 
@@ -271,7 +271,7 @@ Rules:
 
 ### Rules on the MCP server
 
-The MCP server applies the run's rules, with the run's mode and the workspace's cap, to every tool call made with a run token (`ofr_…`), as the rules are when the call is made. Workspace API keys (`ofk_…`) act as their owner and are not gated.
+The MCP server applies the run's rules, with the run's mode and the workspace's cap, to every tool call made with a run token (`ofr_…`), as the rules are when the call is made. Workspace API keys (`ofk_…`) act as their owner and are not gated. (Proposed 2026-11-28, `contracts/agents-anywhere.md`, "A local session is the person's": OAuth connections, and keys, follow their person's rules the same way, with approvals that carry a `connection` instead of a `run`.)
 
 - **Off:** the tool is left out of `tools/list`. A call to it anyway answers the tool error "<tool> is turned off in this workspace, so this run can't use it. Carry on without it."
 - **Ask:** the server creates an approval card for the person (`approval.requested`, with `source` `mcp` and `expiresAt`), tells the runner it holds a call (`hold`, below), and keeps the call open until:
@@ -488,7 +488,7 @@ The built-in agent's run differs: nothing is copied in or saved back (it works o
 
 ## Sessions
 
-**Status: built 2026-11-27** for server runners with Docker sandboxes; the E2B provider implements the same sandbox interface (`apps/runner/src/e2b.rs`). Remote runners keep one sandbox per run: their runs' contexts have no `session`.
+**Status: built 2026-11-27** for server runners with Docker sandboxes; the E2B provider implements the same sandbox interface (`apps/runner/src/e2b.rs`). Remote runners keep one sandbox per run: their runs' contexts have no `session`. Proposed 2026-11-28 (`contracts/run-locations.md`, "Continuity"): sessions on remote runners, session keys per place, `session.missed` for a session another place ran past, and Run's `location`, `fallback` and `waiting`.
 
 A sandbox belongs to a **session**, not to one run: one session per chat and person, and one per task and person. The session's runs share its sandbox, which is paused between them instead of made again for every message.
 
@@ -508,7 +508,7 @@ A sandbox belongs to a **session**, not to one run: one session per chat and per
 | `lastUsedAt` | When a run last started or ended in it |
 | `stateSince` | When its `state` began, such as when it paused ("Paused since 4:12 PM"). A runner report that changes nothing is not saved, so it stays put |
 | `expiresAt` | `lastUsedAt` plus `SESSION_TTL_HOURS`, or null once it is `gone` |
-| `createdAt`, `endedAt`, `endReason` | `endReason`: `start_fresh`, `expired`, `deleted` (its chat or task), `access_lost`, `folder_changed`, `sandbox_lost`, or null while it lasts |
+| `createdAt`, `endedAt`, `endReason` | `endReason`: `start_fresh`, `expired`, `deleted` (its chat or task), `access_lost`, `folder_changed`, `sandbox_lost`, `machine_gone` (not built yet; its person's cloud machine ended: "A person's cloud machine"), or null while it lasts |
 
 ### States
 
@@ -712,6 +712,228 @@ Each agent's sandbox image is an E2B template, named for the agent and tagged wi
 
 - An E2B runner reports `sandbox:docker|<runner>` while E2B answers, as a Docker runner does while Docker answers ("Runner protocol"): the field means the runner can start sandboxes.
 
+## A person's cloud machine
+
+**Status: decided 2026-11-28; proven on E2B the same day (M0: `apps/runner/tests/e2b_machine.rs`, run by `apps/runner/scripts/e2b-machine.sh`); not built (M1).** Decided by the founder the same day, with the lead's picks (the model below, the network change, retention, hardening in v1): a person can run Claude Code **on their own Claude plan in Otterflo cloud**, in an E2B sandbox of their own where they signed in to Claude themselves. It is the cloud's counterpart of a person's Mac (`contracts/remote-runners.md`, "A person's Mac"; `contracts/desktop.md`, "Run my tasks on this Mac"), with the same rule above everything else. The screens say "Your cloud machine", never "sandbox". "Measured" below means the spike and M0's test of 2026-11-28 on this E2B team, which never signed in and never called a model: a sign-in with a real account, end to end, is still to be tried, and is the build's first check.
+
+Anthropic's terms for hosting Claude Code are at code.claude.com/docs/en/legal-and-compliance ("Can customers offer Claude Code in their products?", "Authentication and credential use"). The rules here follow them and the founder's decisions:
+
+1. **One machine per person per workspace,** never shared: no one else's run, terminal or session ever uses it, and it is never handed to anyone else. A person in two workspaces has two machines and signs in to each.
+2. **The person signs in themselves, inside the machine, through Claude Code's own sign-in** (`claude auth login`, "Signing in"). Otterflo never asks for, uploads, copies, reads, moves, backs up or injects a Claude credential: no `claude setup-token`, no `CLAUDE_CODE_OAUTH_TOKEN`, no API key, base URL or `apiKeyHelper` for Claude Code. The credentials stay in that machine's Claude Code config folder, written and read by Claude Code alone.
+3. **Only chat and task runs the person starts themselves** run on it ("Which runs"). Never a routine's run, a teammate's, an API key's, an agent's over MCP, or one Otterflo starts on its own.
+4. **No Otterflo charge for what the plan pays,** and no workspace budget counts it.
+5. **The unmodified Claude Code,** installed from npm as published and pinned by Otterflo's lockfile ("Claude Code at sandbox start"). Otterflo never turns off or restricts one of its sign-in methods: the machine's managed settings hold the run's rules only, never `forceLoginMethod`, `forceLoginOrgUUID` or `apiKeyHelper`.
+6. **Naming.** The screens say "Otterflo, powered by Claude", and plain text may say the machine runs Claude Code. No screen, setting or feature is named after Claude Code.
+
+### Machine
+
+| Field | Notes |
+|---|---|
+| `id` | UUID |
+| `workspaceId` | |
+| `person` | `{ userId, name }`: whose machine it is. Only they see it; owners and admins don't list it, and get `404` on it |
+| `state` | `creating`, `ready`, `paused`, `resuming` or `gone` ("States") |
+| `signIn` | `signed_out`, `signing_in` (a sign-in terminal is open) or `signed_in`, from the last account probe ("The account") |
+| `account` | `{ method, email, plan, loginExpiresAt }` from the probe: the first three each a string or null ("claude.ai", "alex@acme.example", "Max"), and `loginExpiresAt` the latest date Claude Code expects its sign-in to end (RFC 3339), or null when it doesn't say; or null while signed out. Never a token, never a credential |
+| `claudeCodeVersion` | `claude --version` of the Claude Code installed in it, or null |
+| `runs` | Its runs going now (`[runId]`) |
+| `lastUsedAt` | When a run or a sign-in last started or ended in it |
+| `expiresAt` | `lastUsedAt` plus `MACHINE_RETENTION_DAYS` ("Retention"), or null once it is `gone` |
+| `createdAt`, `endedAt`, `endReason` | `endReason`: `forgotten`, `expired`, `sandbox_lost`, `access_lost` (its person left the workspace), `turned_off` (the workspace turned Claude Code off, or the server stopped offering machines), or null while it lasts |
+
+The E2B sandbox's id, its access tokens and its traffic token stay in the runner's memory and records: the API never stores or returns them.
+
+### States
+
+| State | What it means |
+|---|---|
+| `creating` | The runner is making its sandbox and installing Claude Code in it (about 1 s and 10 s, "Claude Code at sandbox start") |
+| `ready` | Running: a run or a sign-in works in it, or it waits for one |
+| `paused` | Paused with its memory: no CPU, its disk and processes kept at E2B |
+| `resuming` | A run or a sign-in is waking it (about 0.7 s) |
+| `gone` | It ended. A new one can be set up, and signed in to again |
+
+### Endpoints
+
+Signed in (a browser or desktop session) only. An API key or a run token answers `403`: "Only you can set up your cloud machine, from Otterflo itself." Anyone but its person gets `404`.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| `GET /v1/workspaces/:id/machines/mine` | | `200 { machine }`: the caller's machine in the workspace, or `null` |
+| `POST /v1/workspaces/:id/machines/mine` | | `201` Machine, `creating`; `200` with the one the caller has. `400` `machines_off` ("This server doesn't offer cloud machines.") or `claude_code_unavailable` (no runner can start Claude Code on E2B, or the workspace turned it off) |
+| `POST /v1/machines/:machineId/sign-in` | | `201 { terminal: { id, expiresAt } }`: starts Claude Code's sign-in in the machine ("Signing in"). `409` `signed_in` ("You're signed in to Claude already. Sign out first to use another account."), except within 3 days of `loginExpiresAt`, when it renews the sign-in; `409` `terminal_open` with the open terminal's id |
+| `GET /v1/machines/:machineId/terminals/:terminalId` | | Server-sent events: `output` `{ data }` (the terminal's bytes, base64, as they come) and `ended` `{ reason, signIn }` (`exited`, `closed`, `expired`, `machine_gone`), after which the stream ends. Answered with `Cache-Control: no-store`. No `since`: what was sent is not kept, so a reconnect gets only what comes after it |
+| `POST /v1/machines/:machineId/terminals/:terminalId/input` | `{ data?, cols?, rows? }`: keystrokes as UTF-8 text (at most 4 KiB a request), or the terminal's size | `204`. `409` once the terminal ended |
+| `DELETE /v1/machines/:machineId/terminals/:terminalId` | | `204`: the terminal closes and the sign-in stops, as Ctrl-C would |
+| `POST /v1/machines/:machineId/sign-out` | | `202`: Claude Code's own `claude auth logout` in the machine, which removes and revokes its sign-in; `signIn` becomes `signed_out`. The machine and its conversations stay. `409` while runs go on it |
+| `DELETE /v1/machines/:machineId` | | `202`: "Forget this machine" ("Signing out and forgetting"). Runs going on it end first |
+
+### Conversations on a machine
+
+A machine holds **many conversations, each in a box of its own.** A session ("Sessions") whose runs go to the machine is a box in it instead of a sandbox: one box per chat and person, and one per task and person, as sessions are today. The person's Claude Code sign-in is the machine's; everything else is the box's.
+
+| | Each box's own | The machine's, shared by its boxes |
+|---|---|---|
+| Files | `/workspace`: its own workspace view (`contracts/workspace-view.md`), with its own daemon, draft, write scope and reported reads; its repo checkouts | |
+| Home | The agent's home and `/tmp`, `/var/tmp`: what the agent installs for itself (`npm -g` with a prefix in its home, `pip --user`) and its scratch files | |
+| Claude Code | Its conversations and memory: its own `projects` folder, mounted over the config folder's, so `session/load` goes on with the box's own | The config folder, `CLAUDE_CONFIG_DIR=/var/lib/otterflo-claude` (the agent's user's, `0700`, outside every home): its sign-in, its settings and its `.claude.json`, which Claude Code keeps there (measured); and its install (`/opt/otterflo/claude-code`, root's, read only) |
+| Processes | What the agent left running, which only the box's processes see | |
+
+- **Why boxes.** A task run reads only what every member of its team can open, and a shared chat's run only what every reader can open (`contracts/access-token.md`, "Run tokens"; `contracts/chat-sharing.md`). Files, notes or memories one conversation left in a shared home would carry what it read into another, past that narrowing. A box keeps each conversation as apart as its own sandbox is today.
+- **How.** A box is a mount and process namespace the runner makes as root in the machine (`unshare`, `nsenter`, `setpriv` from the template's util-linux), with the box's folders bind-mounted over the machine's: the agent and everything it starts run as the agent's user inside it and see no other box. Its view daemon mounts inside the box's namespace only.
+- **Proven on E2B (M0, measured).** A box's process 1 is a `sleep` in a mount and process namespace of its own (`unshare --mount --pid --fork --mount-proc --propagation private`), joined with `nsenter --target <it> --mount --pid` and, for the agent, `setpriv` to its user. The box's home, `/tmp`, `/var/tmp`, Claude Code `projects` folder and the view's `/var/lib/otterflo-view` and `/run/otterflo-view` are folders of its own bind-mounted over the machine's, and a tmpfs hides every box's folders. From another box the agent's user finds none of its files, mounts or processes (its `/proc` lists its own four), can't `nsenter` anywhere ("Operation not permitted"), and reads the shared config folder. The runner's own `workspace_view::mount` works in a box unchanged, through a sandbox that runs its root commands there: `/workspace` is mounted in that box and in no other, nor on the machine. Two boxes take about 0.9 s to make; a pause and a resume keep them, their processes, files and the view's mount.
+- **At once.** At most `MACHINE_RUNS` (default 2) runs work on one machine at a time, from any of its boxes; one run at a time in a box, as in a session. A run past that waits, `queued`, with "Waiting for your cloud machine: 2 of your runs are going on it", and starts when one ends. It waits at most an hour, then fails: "Your cloud machine was busy for an hour, so this run didn't start. Start it again." The 10-minute rule for queued runs ("Queued too long") doesn't apply while it waits for its machine.
+- **Start fresh** ends the box: its view and draft, its home, its Claude Code conversations and its processes. The machine and the Claude sign-in stay; the confirmation says so ("Your Claude sign-in stays.").
+- **No warm pool and no dependency caches.** A machine is its person's own, so none is made ahead; caches start sandboxes from snapshots, which a machine never is ("Never"). A task run installs its repos' dependencies in its box, which keeps them for the box's later runs.
+- A box lasts as a session does (`SESSION_TTL_HOURS` without a run), and ends with it.
+
+### Signing in
+
+The machine's card (Settings, and the picker's "Sign in to Claude") starts it:
+
+1. **The person presses Sign in to Claude.** `POST /v1/machines/:machineId/sign-in`. The API puts `{ type: "terminal.open", machineId, terminalId, apiInstance }` on `otterflo:machine-control` (ids only), and opens the terminal's stream to the person.
+2. **The runner holding the machine** wakes it, and starts in a terminal (a pseudo-terminal through E2B's envd, 100 by 30), as the agent's user, with the machine's Claude Code environment ("The agent's environment") and nothing else: `claude auth login --claudeai`. Claude Code's sign-in needs a terminal: without one it prints nothing (measured). The terminal runs that command only, never a shell, and ends when it exits.
+3. **Claude Code says what to do,** in the terminal: "Opening browser to sign in… If the browser didn't open, visit: https://claude.ai/oauth/authorize?… Paste code here if prompted >". The terminal shows its link as a link, which opens claude.ai in a new tab.
+4. **The person signs in at claude.ai, in their own browser**: their password, single sign-on and 2-step verification are between them and Anthropic. claude.ai then shows them a code to paste ("If your browser shows a login code instead of redirecting back after you sign in, paste it into the terminal", Anthropic's authentication docs).
+5. **The person pastes the code into the terminal.** Claude Code, in the machine, completes the sign-in with Anthropic itself and saves it in its config folder, as on any computer.
+6. **"Login successful."** The command exits, the terminal ends (`ended`, `exited`), and the runner runs the account probe ("The account"). The card shows "Signed in to Claude · Max · alex@acme.example".
+
+A terminal closes after 10 minutes, when its person closes it, or when the command exits. A machine has at most one open. A sign-in that failed (a wrong code, a closed tab) ends the same way; Sign in again starts a new one.
+
+**What passes through Otterflo, and only in memory:**
+
+| Direction | What | Where it goes |
+|---|---|---|
+| Machine to person | Claude Code's terminal output: its prompt, its sign-in link (claude.ai with one opaque handle in it: 79 characters, no OAuth parameters, measured), "Login successful" or its error | Through the runner and the API instance holding the person's stream, to the browser |
+| Person to machine | What the person types into the terminal: the code claude.ai showed them | The other way, to the command's standard input |
+| Never | The person's Claude password, single sign-on or 2-step steps (claude.ai, in their browser); the tokens Claude Code gets for the code, and its credentials file (in the machine) | |
+
+This is Claude Code's own sign-in, which Anthropic's terms ask for ("sign-in to a Claude account must complete through Anthropic's own flow"): the page is claude.ai's, Anthropic shows the code to the person, and the unmodified Claude Code in the machine trades it for its sign-in and keeps it where it always does. Otterflo carries a terminal's keystrokes and output, as SSH or an editor's terminal would; it is ACP's terminal sign-in, which Claude Code's ACP adapter offers itself (its `authMethods`: `claude-ai-login`, "Claude Subscription", `type: "terminal"`, measured). Otterflo never reads the code out of the input, never sends it anywhere but the terminal, and keeps none of it.
+
+**The relay keeps nothing:**
+
+- The terminal's bytes are never in a run's events, a Redis stream or channel, the database, a log (the API's, the runner's or the proxy's: request bodies are never logged) or an error report. The control entry carries ids only.
+- The API instance that holds the person's stream relays it: the runner holding the machine connects to that instance (`apiInstance`) at `/internal/machines/:machineId/terminals/:terminalId` (agents service token), one stream each way, and the two are joined in memory. Nothing is kept for a reconnect.
+- The web app keeps nothing of it (no storage, no history), and clears the terminal when it closes.
+
+### The account
+
+The **account probe** is Claude Code's own `claude auth status`, run in the machine as the agent's user: after a sign-in terminal ends, when the machine wakes for a run (before its agent starts), and after a sign-out. The runner keeps what the Mac keeps (`apps/desktop/src-tauri/src/claude_code/account.rs`): `authMethod`, the email and the plan (`subscriptionType`, as "Max"), with the heartbeat's limits on each (`contracts/remote-runners.md`, "A personal runner": `claudeCode`), and `loginExpiresAt`, a date (decided 2026-11-28). Everything else it prints (`orgName`, `configDirectory`, …) is dropped where it is read, and it never prints a token. `loggedIn: false` is `signed_out`. Signed out, it reads `configDirectory` `/var/lib/otterflo-claude` and `loginExpiresAt` null (measured).
+
+**Before the sign-in ends.** Using Claude Code doesn't extend a sign-in (Anthropic's authentication docs, "Check when a stored login ends"). From 3 days before `loginExpiresAt`, the machine's card and the picker say "Your Claude sign-in ends on December 2. Sign in again before then.", as Claude Code warns itself, and Sign in to Claude renews it.
+
+`POST /internal/machines/:machineId/state` (agents service token) `{ state?, signIn?, account?, claudeCodeVersion?, reason? }`: the runner says what became of the machine. `204`; `404` for an unknown machine. A `gone` machine stays gone.
+
+During a run, the adapter's own reports say the same (`_auth/status_update`, `{ kind: "none" }` when signed out, measured), and a prompt refused for want of a sign-in (`authRequired`) makes it `signed_out` ("A run on the machine").
+
+### Signing out and forgetting
+
+- **Sign out** (`POST …/sign-out`) runs Claude Code's `claude auth logout` in the machine: Claude Code removes its sign-in and revokes it with Anthropic. The machine, its boxes and their files stay; the next run asks to sign in again.
+- **Forget this machine** (`DELETE /v1/machines/:machineId`) ends its runs ("Your cloud machine was forgotten, so this run ended."), closes its terminal, runs `claude auth logout` in it (at most 15 seconds; a machine that can't be woken skips it), then deletes the sandbox at E2B: its disk, its memory, its boxes, what was installed in them and Claude Code's sign-in go with it. Its sessions end (`machine_gone`), and it is `gone` (`forgotten`). The confirmation says what goes.
+- Otterflo forgets a machine the same way, sign-out first, when its person leaves the workspace (`access_lost`), when the workspace turns Claude Code off or the server stops offering machines (`turned_off`), and after `MACHINE_RETENTION_DAYS` unused (`expired`).
+
+### Network
+
+A machine runs on `internal` unless a run on it may use the web (as "A coding agent's run" decides: its `webfetch` rule and `SANDBOX_EGRESS`). It reaches Anthropic **itself, directly**: Claude Code talks to Anthropic from the machine as it would from the person's computer, never through Otterflo's proxies.
+
+| On `internal`, a machine reaches | How |
+|---|---|
+| The MCP gateway, and the storage, git and registry proxies | As every `internal` E2B sandbox ("What an E2B sandbox reaches") |
+| **`api.anthropic.com`, `claude.ai` and `platform.claude.com`** | **New for machines only**: named in E2B's `allowOut` (matched by name on port 443), their addresses pinned in the machine's `/etc/hosts` by the runner when a run or a sign-in starts and every 10 minutes while one goes, with no DNS server. Claude Code's model calls, its account and feature checks (`api.anthropic.com`), and its sign-in's exchange and refresh (`platform.claude.com`, `claude.ai`: Anthropic's network requirements, code.claude.com/docs/en/network-config) |
+
+- **Nothing else.** Not the model proxy (a machine's runs don't use it). Not `claude.com` or `sso.claude.com`: only the person's browser opens them. Not `mcp-proxy.anthropic.com`: claude.ai's connectors are off in machines (`ENABLE_CLAUDEAI_MCP_SERVERS=false`), so a run's MCP servers are Otterflo's and the run's own. Not `downloads.claude.ai` (`DISABLE_AUTOUPDATER=1`), nor Anthropic's telemetry hosts (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`). Measured: with those three hosts allowed, each answers and every other host is refused, by name and pinned alike.
+- **Not through the registry proxy.** `NO_PROXY` gains the three hosts, so Claude Code's own calls never go to the registry proxy, which would refuse them ("Registry proxy").
+- **Set for each run.** The runner sets the machine's network before the agent starts (E2B's `PUT /sandboxes/:id/network`, which applies to a running sandbox at once, measured), so a machine never has to be made again for another network. Its runs at once share one network: a run whose network differs from the runs going waits for them, as for `MACHINE_RUNS`. Between runs, and while signing in, it is `internal`.
+- **Its ports.** Made with `allowPublicTraffic: false`: its ports answer only with its traffic token, which only the runner holds. `exposeLocalhostPorts: false` would also keep loopback services off its URLs (Claude Code's sign-in listens on 127.0.0.1 while it waits, measured), but E2B refuses it for this template today: E2B's builds put envd 0.11.1 in it, and the setting needs 0.12.0 (measured). The runner sets it once E2B's builds take it.
+- On `egress` the machine has the internet, those hosts included, as any `egress` sandbox.
+
+### Retention
+
+- **Paused when idle.** With no run and no terminal for `MACHINE_IDLE_SECONDS` (default 120), the runner pauses the machine with its memory (0.6 s, measured with little memory in use; E2B says about 4 s per GiB). The next run or sign-in wakes it (0.7 s, measured), its processes and Claude Code's sign-in as they were. Auto-resume is off: only the runner wakes it. E2B pauses it on its own when its time to live runs out (`E2B_SANDBOX_TIMEOUT_SECONDS`), as a backstop.
+- **How long E2B keeps it.** A paused E2B sandbox is kept with no end unless it has a paused retention (`pausedRetentionSeconds`: null keeps it, else 1 hour to 100 years, its clock starting again each time it pauses; measured: E2B takes 3,153,600,000 and null, and refuses 1,800). Paused sandboxes cost no compute and don't count toward E2B's limit on sandboxes running at once. A machine's retention is `MACHINE_RETENTION_DAYS` plus a day, a backstop behind Otterflo's own sweep, which forgets it at `MACHINE_RETENTION_DAYS` with a sign-out first ("Signing out and forgetting").
+- **Running time.** E2B caps how long a sandbox runs without a pause: 1 hour on Hobby (this team's plan: a 2-hour time to live is refused, measured) and 24 hours on Pro. A pause starts it again, so the runner pauses a machine between runs whenever it can; a run longer than the plan allows fails, as any E2B run.
+- **When a machine is gone,** the next run or sign-in says so: "Your cloud machine was removed after 30 days without use. Set it up again and sign in to Claude." A machine E2B lost ends `sandbox_lost`, with "Your cloud machine was lost. Set it up again and sign in to Claude."
+- **Claude's own sign-in ends too,** on Anthropic's clock, not Otterflo's: the probe reads `signed_out`, and the card says "Your Claude sign-in in your cloud machine ended. Sign in again."
+
+### Which runs
+
+`where: "machine"` (`POST /v1/tasks/:taskId/runs`) or `agent.where: "machine"` (`POST /v1/chats/:chatId/messages`, for that message's run). Routines can't name it (`POST` and `PATCH /v1/workspaces/:id/routines`: `403`). Checked at start, in this order, before anything is saved:
+
+1. A routine's run: `403` `forbidden`, "Routines never run on someone's Claude plan. They run in Otterflo cloud on the workspace's keys, or on one of the workspace's runners." A firing checks again (`failed_to_start`).
+2. Started by the person themselves, signed in: a start with an API key, or by an agent's run token acting for them (an MCP tool), is `403`, "Only you can send work to your cloud machine, from Otterflo itself: not with an API key, and not from an agent."
+3. The server offers machines (`MACHINES=on`): otherwise `400` `machines_off`.
+4. The agent is Claude Code (harness `claude-code`): otherwise `400`, "Only Claude Code runs on your cloud machine, with your own Claude plan. Pick Claude Code, or run <agent> in Otterflo cloud." A workspace that turned Claude Code off refuses it as everywhere.
+5. The person has a machine in the run's workspace that isn't `gone`: otherwise `400` `no_machine`, "Set up your cloud machine and sign in to Claude first."
+6. Its last probe says `signed_in`: otherwise `400` `machine_signed_out`, "Sign in to Claude in your cloud machine first." The runner checks again when the run starts.
+7. The workspace's `maxRunMode` caps the mode, as for every run (`403`).
+
+The run is an ordinary chat or task run acting for its person, on the server's own runners, with:
+
+- `sandbox: { kind: "machine", machineId }`; teammates who see the run see "on Alex's Claude plan";
+- `model: { provider: "anthropic", id: "default" }`: Claude Code uses the model the person's own Claude Code picks. A `model` in the start is ignored;
+- **no money**, as a Mac's run: it charges no budget, borrows no slices, and `budget_spent`, `model_unpriced` and the included models' checks don't apply. `usage` has the tokens Claude Code reports, with `costCents` stored as `0`. Clients show "Your Claude plan". `budget.maxMinutes` still holds (the runner's clock, as for every run), `maxCostCents` has nothing to count;
+- the context of a server runner's run ("Runner protocol"), with `model.apiKey`, `model.baseUrl`, `model.providerId` and `fastModel` null, `spend: null`, and `machine: { id }` (null for every other run). `secrets` leaves out any named `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_OAUTH_TOKEN`, which would take Claude Code off the person's plan;
+- its session's key with the machine in it: `machine:<machineId>:chat:<chatId>` or `machine:<machineId>:task:<taskId>` ("Which session a run gets"), so a chat's runs on the machine and in Otterflo cloud keep sessions of their own. `GET /v1/chats/:chatId/session` and `GET /v1/tasks/:taskId/session` answer the caller's session for where the latest run went; Start fresh ends both.
+
+**The picker** (the task's run menu and the chat's agent menu), for Claude Code and its person only: "Your cloud machine · Your Claude plan · Max" while signed in, "Sign in to Claude…" while not (it opens the sign-in), and nothing when the server doesn't offer machines. A routine's form never offers it. The screens are built in code beside the ones they join (the founder, 2026-11-28), with screenshots of every state for review.
+
+### A run on the machine
+
+As "A coding agent's run", with these differences:
+
+1. **No model route.** No proxy token, no key, no base URL: the run never fails for want of a model provider.
+2. **The machine.** The runner holding it wakes it (a run on a `gone` machine fails, saying so), sets its network and pins ("Network"), installs Claude Code again only when the pin changed (the stamp, "Claude Code at sandbox start"; the config folder isn't touched), and runs the probe: signed out ends the run before its agent starts: "Claude Code in your cloud machine isn't signed in. Sign in to Claude again, then start the run again."
+3. **The box.** It enters the session's box, or makes it, and mounts the box's view, holes and map as "A run with the view" does (`contracts/workspace-view.md`).
+4. **The agent's environment** is the Mac's ("nothing added but `CLAUDE_CODE_ENTRYPOINT=otterflo`", `contracts/desktop.md`, "A run on this Mac") plus what Otterflo cloud needs and nothing about a model or a key: `CLAUDE_CONFIG_DIR=/var/lib/otterflo-claude` (the machine's config folder, as for its sign-in terminal and its probe), `MCP_TOOL_TIMEOUT` and `CLAUDE_AGENT_ACP_PROTOCOL` as today, `DISABLE_AUTOUPDATER=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `ENABLE_CLAUDEAI_MCP_SERVERS=false`, the registry proxy's variables with the Anthropic hosts in `NO_PROXY`, and the run's secrets. Never `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_BASE_URL` or `CLAUDE_CODE_OAUTH_TOKEN`, which Claude Code's own credential order puts above the person's sign-in, nor `ANTHROPIC_MODEL`: the person's own Claude Code picks the model. Measured: with this environment and no key, the adapter in a box offers the terminal sign-in (`claude-ai-login`, `console-login`), says "Not logged in", and starts a session.
+5. **Its settings.** The run's rules go in `/etc/claude-code/managed-settings.json`, as today, and its instructions in `/etc/claude-code/CLAUDE.md`, Claude Code's place for managed instructions on Linux, so the runner writes nothing in the person's Claude Code folder.
+6. **The plan's limits** end the run as on a Mac (`contracts/desktop.md`, "Plan limits": the same events, windows and words), "Your Claude plan's 5-hour limit ran out. It resets in 2 hours 10 minutes.", and `run.failed` gains `planLimit: { window, resetsAt }` so clients show the time in the reader's own zone. Otterflo never asks Anthropic for usage.
+7. **A prompt refused for want of a sign-in** (`authRequired`) ends the run with the message of step 2, and the machine reads `signed_out`.
+8. **The end** saves back and closes the run's tokens as any run; the box stays for the session's next run, and the machine pauses once it is idle.
+
+### Runner protocol for machines
+
+- **Control.** `otterflo:machine-control` (API to runner, consumer group `runner`): `machineId`, `type` (`create`, `terminal.open`, `terminal.close`, `sign-out`, `forget`), and `terminalId` and `apiInstance` for terminals. Never a terminal's bytes.
+- **State.** `POST /internal/machines/:machineId/state` ("The account").
+- **Terminals.** `/internal/machines/:machineId/terminals/:terminalId` on the API instance the control entry names ("Signing in").
+- **The runner's records.** `otterflo:runner:machines` (field: the machine id; value: JSON with the runner that holds it, the sandbox id, its state, network and boxes). Only runners read it. Each runner sweeps its machines every 10 seconds, as its sessions ("Sweeps"), and takes over a stale runner's.
+- **Concurrency.** A machine between runs takes no place in `RUNNER_CONCURRENCY`; its runs count as runs at work.
+
+### Never
+
+- **The person's Claude credentials are never touched.** The runner never reads or writes a file in the machine's Claude Code config folder (`/var/lib/otterflo-claude`): its file calls refuse paths there, and a box's own `projects` folder is a folder of the box's, mounted over the machine's, which the runner never reads. Save-back and the view never reach the agent's home; a machine is never snapshotted (no dependency cache, no template), never given an E2B volume, and its disk is never copied anywhere. E2B holds its disk and memory as it holds every sandbox's.
+- **Nothing that would take Claude Code off the person's sign-in** is ever set for it ("A run on the machine", step 4), and nothing that restricts how it signs in.
+- **Never `claude setup-token`,** never Claude Code's `/usage` or Anthropic's usage endpoints, never a sign-in Otterflo starts for anyone but the machine's person.
+- **No run but its person's own** (rule 3), and never a routine's.
+- **The sign-in terminal runs `claude auth login` only,** keeps nothing, and is never a shell. Measured: envd starts Claude Code itself in the pseudo-terminal (`…/claude auth login --claudeai`, no shell and no child process), its prompt comes in about 0.5 s, a resize answers, and Ctrl-C ends it (exit 130), with no credentials file made.
+
+### Hardening
+
+**Decided 2026-11-28, in v1 (M1).** Claude Code runs its tools as the agent's user, as itself, so without more a command the agent runs could reach the sign-in. Measured on E2B: such a command reads the config folder; and E2B's kernel has no Yama, so a process of the agent's user reads the environment and memory (`/proc/<pid>/mem`) of any other, Claude Code's included.
+
+1. **Commands can't reach the sign-in.** Every command Claude Code runs for the agent runs in a namespace of its own, where the config folder is an empty folder and only the command's own processes exist (its own `/proc`), so neither the credentials file nor Claude Code's memory is there to read. Measured: the agent's user can make one (`bwrap --unshare-pid --tmpfs /var/lib/otterflo-claude`: the folder empty, four processes; unprivileged user namespaces are on). Claude Code's own file tools get deny rules for the folder in the managed settings (`Read`, `Edit`). Which way commands get it, Claude Code's own sandbox (`sandbox.enabled`, `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.denyRead` of the folder, with `bubblewrap` and `socat` in the template) or a wrapper of Otterflo's, is M1's first choice, with what each does to the registry proxy and to the run's rules.
+2. **Token-shaped text is refused at Otterflo's doors.** Text shaped like an Anthropic credential (`sk-ant-` and what follows it) never leaves the machine through Otterflo: masked in the run's events, as secrets are; a tool error from `write_file` and every other MCP tool that writes, posts and plugin calls; left out of MCP results the API keeps; a file holding it isn't saved back (skipped, with the reason); and a push holding it is refused (`ng`, with the reason).
+
+### Settings
+
+| Variable | Default | Where |
+|---|---|---|
+| `MACHINES` | `off` | API and runner: `on` offers cloud machines. Needs an E2B runner (`SANDBOX_PROVIDER=e2b`) with `REGISTRY_PROXY_PUBLIC_URL` ("Claude Code at sandbox start") |
+| `MACHINE_IDLE_SECONDS` | `120` | Runner |
+| `MACHINE_RETENTION_DAYS` | `30` | API and runner: set it the same in both |
+| `MACHINE_RUNS` | `2` | Runner: runs at once on one machine |
+| `MACHINE_MEMORY_MB` | the template's (2048) | Runner: a machine's memory, within the E2B plan's limit |
+
+### Self-hosted servers
+
+A self-hosted server with its own E2B team gets the same with `MACHINES=on`: its people's machines run in that E2B account, and no part of Otterflo outside the server (Otterflo Cloud included) sees them. The server's operator then hosts Claude Code for their people, under Anthropic's terms (above). Docker runners, remote runners and Macs never have machines.
+
+### Not in v1
+
+- Machines on Docker, and on a person's own Linux server.
+- Several Claude accounts in one machine.
+- "Finish in Otterflo cloud" (`contracts/remote-runners.md`, "When the Mac is away") onto the person's machine.
+- The plan's windows on the machine's card, as D19's card shows them for a Mac.
+
 ## Dependency caches
 
 **Status: built 2026-11-27 (stream DC)** for server runners, on Docker and on E2B (`apps/runner/src/dep_cache.rs`). Runs on remote runners and on a person's Mac get no checkouts (`repos: []`), so they have none. Nothing changes for the API.
@@ -897,6 +1119,17 @@ On E2B runs mount the workspace view at `/workspace` by default (`contracts/work
 - Caches for repos too big to check out whole, and for remote runners.
 - Sharing one cache between repos (a monorepo's packages mounted one by one).
 
+## What changed for a person's cloud machine (2026-11-28, decided, proven on E2B, not built)
+
+Decided by the founder on 2026-11-28, with the lead's picks; the contract is "A person's cloud machine". Proven on E2B the same day (M0: `apps/runner/tests/e2b_machine.rs`); nothing else is built yet.
+
+- **Machines:** one E2B sandbox per person per workspace, long lived and paused when idle, where the person signs in to Claude themselves through Claude Code's own `claude auth login`, relayed as a terminal that keeps nothing. New endpoints under `/v1/workspaces/:id/machines/mine` and `/v1/machines/:machineId` (sign-in terminal, sign-out, forget), `POST /internal/machines/:machineId/state`, the stream `otterflo:machine-control` and the runner's `otterflo:runner:machines`.
+- **Runs:** `where: "machine"` and `agent.where: "machine"`, for Claude Code and its person only, never routines; `sandbox: { kind: "machine", machineId }`; no money; the context gains `machine`; `run.failed` gains `planLimit` for such runs; session keys gain `machine:<machineId>:` for them.
+- **Sessions on a machine are boxes** in it (their own view, home and processes), sharing only Claude Code's sign-in and install.
+- **Network:** a machine on `internal` also reaches `api.anthropic.com`, `claude.ai` and `platform.claude.com` directly, by name, pinned, with no DNS, and `NO_PROXY` names them. No other sandbox's network changes.
+- The machine's Claude Code config folder is `CLAUDE_CONFIG_DIR=/var/lib/otterflo-claude`; the account keeps `loginExpiresAt` and warns 3 days before it. `exposeLocalhostPorts: false` waits for E2B's envd 0.12.0. Hardening (commands kept from the sign-in, token-shaped text refused at Otterflo's doors) is in v1.
+- New settings: `MACHINES` (off by default), `MACHINE_IDLE_SECONDS`, `MACHINE_RETENTION_DAYS`, `MACHINE_RUNS`, `MACHINE_MEMORY_MB`.
+
 ## What changed for someone's own account in task runs, and cards' images (2026-11-28)
 
 - **Task runs** record `plugin.used`, their plugin steps' accounts and their write cards' accounts for someone's own app account only (a one-person team's run), and hide what followed from everyone but that person, owners and admins included: in `GET /v1/runs/:runId` and its events, `GET /v1/workspaces/:id/runs` and a task's activity ("Who can see runs"; `contracts/plugins.md`, "Task runs", "What people see"). Every reader of a task run, its person included, now gets its events through the hidden-parts view, which hides nothing from that person and leaves out the API's own fields (`pluginUses`).
@@ -909,16 +1142,17 @@ Both decided by the founder on 2026-11-28. Nothing changes for the API.
 - **Yarn 1.** The registry proxy reaches `registry.yarnpkg.com` too, and only that `yarnpkg.com` host, so a Yarn 1 `yarn.lock` with its default URLs installs on `internal` as it is ("Registry proxy", "What is blocked").
 - **Claude Code on E2B** is installed in each run's sandbox as it starts, from npm, pinned by Otterflo's lockfile (`sandbox/claude-code`), as root into `/opt/otterflo/claude-code`, through the registry proxy on `internal`: about 10 s on a sandbox's first run, nothing on a session's later ones ("Claude Code at sandbox start"). Its template, now `otterflo-claude-code:start-1`, holds no Claude Code, and no dependency cache's snapshot does either. An E2B runner without `REGISTRY_PROXY_PUBLIC_URL` doesn't offer Claude Code. Docker images are unchanged.
 
-## What changed for Otterflo Cloud (2026-11-28, contract, not built)
+## What changed for Otterflo Cloud (2026-11-28, built by stream OF-2)
 
-A self-hosted server linked to Otterflo Cloud, and hosted Otterflo, can run models through Otterflo Cloud's model gateway (`contracts/cloud-services.md`, "Models"). For runs:
+A self-hosted server linked to Otterflo Cloud, and hosted Otterflo, can run models through Otterflo Cloud's model gateway (`contracts/cloud-services.md`, "Models"; what the build settled: "As built (OF-2)"). For runs:
 
 - **Model resolution:** a workspace with no model provider of its own runs on **Otterflo Cloud models** when the server is linked with `models` on; the operator's `INCLUDED_MODELS_*` win when both are set, and the workspace's own providers win over both, as today. `GET …/model-providers` shows them as one read-only row, `{ id: "cloud", label: "Otterflo Cloud", included: true, … }`. Only verified email addresses run them.
-- **The context:** `model.providerId` is `cloud`, `model.apiKey` is a token for this run from the cloud (`ofcm_…`, minted when the runner reads the context, revoked when the run ends), never the server's key, and `model.baseUrl` is the gateway's base for the model's provider. `model.prices` are the cloud's rates.
-- **The model proxy** sends every call of a `cloud` run to `model.baseUrl`, whatever the provider (today only OpenAI-compatible providers take a `baseUrl`), with the run token as the provider key. Everything else in "Model proxy" stays; the gateway checks each call again.
-- **A refusal from the gateway** (`plan_limit`: the plan's model allowance is used up) stops the run as a spent budget does, with its message.
+- **The context:** `model.providerId` is `cloud`, `model.apiKey` is a token for this run from the cloud (`ofcm_…`, minted when the runner reads the context, revoked when the run ends; a context read again gets a new one and the one before stops), never the server's key, and `model.baseUrl` is the gateway's base for the model's provider. `model.prices` are the cloud's rates, and they win over the runner's price table. A refused mint answers the context with the refusal (`403 plan_limit`, `403 service_off`, `409`, `503`), and the run fails with its words.
+- **Starting one:** only on the server's own runners, for a verified email (`403 email_unverified`), and refused while the plan's allowance is used up (`403 plan_limit`) or the cloud can't be reached (`503`). The fast model is one the cloud serves ("Fast model").
+- **The model proxy** sends every call of a `cloud` run to `model.baseUrl`, whatever the provider (Anthropic: `<baseUrl>/v1/messages`; OpenAI-style: `<baseUrl>/chat/completions`), with the run token as the provider key (`x-api-key`, or `Authorization: Bearer`), never the development key. Everything else in "Model proxy" stays; the gateway checks each call again, and answers `404` for stored responses.
+- **A refusal from the gateway** comes in the provider's own error shape and reaches the agent as a model error; `plan_limit` (the plan's model allowance is used up) also stops the run as a spent budget does, its summary "Stopped: " and the gateway's words.
 - **Remote runners and a person's Mac** never get a cloud model in v1: a run on one sent there answers `400`, as for included models.
-- **Git:** under `GITHUB_PROVIDER=cloud`, `POST /internal/runs/:runId/github/upstream` answers Otterflo Cloud's git proxy and a git token for the run's repo and branch; the git proxy here works as today (`contracts/github.md`, "Providers").
+- **Git:** under the `cloud` GitHub provider (`GITHUB_PROVIDER=auto` with no App of the server's own, or `cloud`), `POST /internal/runs/:runId/github/upstream` answers Otterflo Cloud's git proxy and a write git token for the run's repo and the task's branch; the git proxy here works as today (`contracts/github.md`, "Providers").
 
 ## What changed for plugins (2026-11-28)
 

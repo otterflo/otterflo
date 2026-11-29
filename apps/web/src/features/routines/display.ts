@@ -248,7 +248,7 @@ const STATUS_NAMES: Record<string, string> = {
 const statusLabel = (status: string) => STATUS_NAMES[status] ?? status;
 
 /** A firing's kind as a word, for icons' labels. */
-export const FIRING_KIND_WORDS: Record<FiringKind, string> = { schedule: "Schedule", event: "Change", webhook: "Webhook", manual: "Run now" };
+export const FIRING_KIND_WORDS: Record<FiringKind, string> = { schedule: "Schedule", event: "Change", webhook: "Webhook", manual: "Run now", plugin: "Plugin" };
 
 /** The HTTP answer a webhook firing got: `429` when today's runs were used up, else `202`. */
 export function deliveryStatus(firing: Pick<Firing, "status" | "reason">): 202 | 429 {
@@ -338,6 +338,8 @@ export function pausedText(
         title: by ? `Paused after ${by === "you" ? "you" : by} took it over` : "Paused after a take-over",
         chip: "Taken over",
       };
+    case "plugin_disconnected":
+      return { title: "Paused because a plugin it uses was disconnected", chip: "Plugin disconnected" };
     case "manual":
       return { title: by ? `Paused by ${by}` : "Paused", chip: by ? `Paused by ${by === "you" ? "you" : by.split(/\s+/)[0]}` : "Paused" };
   }

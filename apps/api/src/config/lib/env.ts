@@ -116,11 +116,13 @@ export const envSchema = z
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
     /**
-     * What talks to GitHub for Otterflo (contracts/github.md, "Providers"): `direct`, our own GitHub
-     * App; `fake`, in memory, for tests and development (never in production); `primaryapi`, a
-     * placeholder for PrimaryAPI's GitHub connection (not built: GitHub stays off).
+     * What talks to GitHub for Otterflo (contracts/github.md, "Providers"): `auto` (the default),
+     * `direct` when this server has a GitHub App of its own (GITHUB_APP_ID), else `cloud`;
+     * `direct`, this server's own GitHub App; `cloud`, Otterflo's App through Otterflo Cloud (on
+     * while the server is linked with `github` on); `fake`, in memory, for tests and development
+     * (never in production).
      */
-    GITHUB_PROVIDER: z.enum(['direct', 'fake', 'primaryapi']).default('direct'),
+    GITHUB_PROVIDER: z.enum(['auto', 'direct', 'cloud', 'fake']).default('auto'),
     /** Development: a JSON file the `fake` provider starts with (contracts/github.md, "Providers"). */
     GITHUB_FAKE_SEED: z.string().optional(),
     /**
@@ -148,7 +150,7 @@ export const envSchema = z
      * development (never in production); `off`, never talks to the cloud.
      */
     OTTERFLO_CLOUD: z.enum(['live', 'fake', 'off']).default('live'),
-    OTTERFLO_CLOUD_URL: httpUrl.default('https://api.otterflo.com'),
+    OTTERFLO_CLOUD_URL: httpUrl.default('https://cloud.otterflo.com'),
     /** The link page and the account's pages. */
     OTTERFLO_CLOUD_WEB_URL: httpUrl.default('https://app.otterflo.com'),
     /** A key from the environment links the server (infrastructure as code). Never stored, returned or logged. */
@@ -176,7 +178,7 @@ export const envSchema = z
     message: 'Set both GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET, or neither',
     path: ['GITHUB_CLIENT_SECRET'],
   })
-  .refine((env) => env.GITHUB_PROVIDER !== 'direct' || new Set([!!env.GITHUB_APP_ID, !!env.GITHUB_APP_PRIVATE_KEY_PATH, !!env.GITHUB_WEBHOOK_SECRET]).size === 1, {
+  .refine((env) => (env.GITHUB_PROVIDER !== 'direct' && env.GITHUB_PROVIDER !== 'auto') || new Set([!!env.GITHUB_APP_ID, !!env.GITHUB_APP_PRIVATE_KEY_PATH, !!env.GITHUB_WEBHOOK_SECRET]).size === 1, {
     message: 'Set GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH and GITHUB_WEBHOOK_SECRET together, or none of them',
     path: ['GITHUB_APP_ID'],
   })

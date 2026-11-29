@@ -7,8 +7,10 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   Add01Icon,
+  AlertCircleIcon,
   ArrowRight01Icon,
   Cancel01Icon,
+  CloudIcon,
   FolderLibraryIcon,
   GitBranchIcon,
   GitPullRequestIcon,
@@ -25,6 +27,7 @@ import { at } from "@/lib/links";
 import { useTeamsByRoot } from "@/features/files/use-teams";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { LoadError } from "@/features/settings/settings-page";
+import { cloudLinkQuery } from "@/features/cloud/api";
 import { githubStatusQuery, isUnavailable, mountsQuery, repositoriesQuery, useDisconnectGithub, useInstallGithub } from "./api";
 import { AddToFilesDialog } from "./add-to-files-dialog";
 import { languageColor, updatedAgo } from "./format";
@@ -43,29 +46,96 @@ const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" })
 
 /**
  * Settings › Plugins, GitHub (W113a, W113b): install the app, then each repo it can see,
- * where it is in Files, and "Add to Files" for the ones that aren't.
+ * where it is in Files, and "Add to Files" for the ones that aren't. Through Otterflo Cloud,
+ * the same card installs Otterflo's App (W134), and an account another workspace has comes back
+ * as a card under it.
  */
 export function GithubSection() {
   const { workspace } = useActiveWorkspace();
   const status = useQuery(githubStatusQuery(workspace.id));
-  useInstallResult();
+  const [inUse, setInUse] = useState<{ login: string | null } | null>(null);
+  useInstallResult({ onInUse: setInUse });
+  const manage = canManageWorkspace(workspace.role);
   if (status.isPending) return <GithubCardSkeleton />;
   if (status.isError && !isUnavailable(status.error)) return <LoadError error={status.error} onRetry={() => void status.refetch()} />;
-  return <GithubCard status={status.data ?? null} manage={canManageWorkspace(workspace.role)} workspaceName={workspace.name} workspaceId={workspace.id} />;
+  return (
+    <div className="flex flex-col gap-6">
+      <GithubCard status={status.data ?? null} manage={manage} workspaceName={workspace.name} workspaceId={workspace.id} />
+      {inUse && !status.data?.installation ? <InstallationInUse login={inUse.login} workspaceId={workspace.id} manage={manage} onTryAgain={() => setInUse(null)} /> : null}
+    </div>
+  );
 }
 
-/** `?github=connected` or `?github=error&reason=…`, from GitHub's install page: said once. */
-export function useInstallResult() {
+/** What GitHub's install page came back with (`?github=connected`, `?github=error&reason=…`). */
+export type InstallResult = { kind: "connected" } | { kind: "in_use"; login: string | null } | { kind: "error"; reason: string | null };
+
+/**
+ * Reads the return. An account another Otterflo workspace has comes as
+ * `code=installation_in_use&account=<login>` (no `account` when the cloud didn't say which);
+ * every other failure as its sentence in `reason`.
+ */
+export function installResult(search: Record<string, unknown>): InstallResult | null {
+  const result = typeof search.github === "string" ? search.github : null;
+  if (!result) return null;
+  if (result === "connected") return { kind: "connected" };
+  if (search.code === "installation_in_use") return { kind: "in_use", login: typeof search.account === "string" && search.account ? search.account : null };
+  return { kind: "error", reason: typeof search.reason === "string" ? search.reason : null };
+}
+
+/**
+ * `?github=connected` or `?github=error&reason=…`, from GitHub's install page: said once. An
+ * account another workspace has is shown as W134's card in GitHub's section (`onInUse`); on the
+ * Plugins list, which the install comes back to, it opens that section with the answer.
+ */
+export function useInstallResult({ onInUse }: { onInUse?: (inUse: { login: string | null }) => void } = {}) {
   const navigate = useNavigate();
   const search = useRouterState({ select: (router) => router.location.search as Record<string, unknown> });
-  const result = typeof search.github === "string" ? search.github : null;
-  const reason = typeof search.reason === "string" ? search.reason : null;
+  const result = installResult(search ?? {});
+  const key = result ? JSON.stringify(result) : null;
   useEffect(() => {
     if (!result) return;
-    if (result === "connected") toast.success("GitHub is connected", { description: "Add a repo to Files to put agents to work on it." });
-    else toast.error("GitHub didn't connect", { description: reason ?? "Try installing the app again." });
+    if (result.kind === "in_use") {
+      if (onInUse) {
+        onInUse({ login: result.login });
+        void navigate({ to: ".", search: {}, replace: true });
+      } else {
+        void navigate({ ...at.settings("plugins/github"), search: { github: "error", code: "installation_in_use", ...(result.login ? { account: result.login } : {}) }, replace: true });
+      }
+      return;
+    }
+    if (result.kind === "connected") toast.success("GitHub is connected", { description: "Add a repo to Files to put agents to work on it." });
+    else toast.error("GitHub didn't connect", { description: result.reason ?? "Try installing the app again." });
     void navigate({ to: ".", search: {}, replace: true });
-  }, [result, reason, navigate]);
+    // Once per answer: `key` names it.
+  }, [key, navigate]);
+}
+
+/** W134: back from GitHub with an account another Otterflo workspace has. Try again installs again. */
+export function InstallationInUse({ login, workspaceId, manage, onTryAgain }: { login: string | null; workspaceId: string; manage: boolean; onTryAgain: () => void }) {
+  const install = useInstallGithub(workspaceId);
+  return (
+    <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/20 bg-destructive/5 py-3 pr-3 pl-4">
+      <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.8} aria-hidden className="size-4.5 shrink-0 text-destructive" />
+      <div className="flex min-w-0 flex-1 flex-col gap-px">
+        <p className="text-sm font-medium text-foreground">{login ?? "This GitHub account"} is linked to another Otterflo workspace</p>
+        <p className="text-xs text-muted-foreground">One GitHub account works with one workspace. Remove it there first, then install again.</p>
+      </div>
+      {manage ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 px-2.5"
+          loading={install.isPending}
+          onClick={() => {
+            onTryAgain();
+            install.mutate(undefined, { onError: (error) => toast.error(error.message) });
+          }}
+        >
+          Try again
+        </Button>
+      ) : null}
+    </div>
+  );
 }
 
 export function GithubCard({
@@ -82,7 +152,8 @@ export function GithubCard({
   workspaceId: string;
 }) {
   const installation = status?.configured ? status.installation : null;
-  if (!installation) return <InstallCard configured={status?.configured ?? false} manage={manage} workspaceName={workspaceName} workspaceId={workspaceId} />;
+  if (!status?.configured) return <NotSetUpCard />;
+  if (!installation) return <InstallCard cloud={status.provider === "cloud"} manage={manage} workspaceName={workspaceName} workspaceId={workspaceId} />;
   return <ConnectedCard installation={installation} manage={manage} workspaceId={workspaceId} />;
 }
 
@@ -101,6 +172,7 @@ function GithubCardSkeleton() {
 // --- W113a: not connected -------------------------------------------------------------------------
 
 const STEPS: Array<{ label: string; icon: ReactNode }> = [
+  // "Install Otterflo’s app" through Otterflo Cloud (W134).
   { label: "Install the app", icon: <GithubTile size={32} className="size-12 rounded-xl [&_svg]:size-6" /> },
   {
     label: "Pick repos to share",
@@ -123,14 +195,15 @@ const STEPS: Array<{ label: string; icon: ReactNode }> = [
 const CAN = ["Read code and check results", "Push branches named otterflo/…", "Open pull requests and comment"];
 const NEVER = ["Pushes without a person saying yes", "Merges, or writes to main", "Sees repos you didn't pick"];
 
-function InstallCard({ configured, manage, workspaceName, workspaceId }: { configured: boolean; manage: boolean; workspaceName: string; workspaceId: string }) {
+/** W113a, or W134 through Otterflo Cloud: its badge, its line, and how it shows on GitHub. */
+function InstallCard({ cloud, manage, workspaceName, workspaceId }: { cloud: boolean; manage: boolean; workspaceName: string; workspaceId: string }) {
   const install = useInstallGithub(workspaceId);
-  const subtitle = !configured
-    ? "GitHub isn't set up on this server yet."
-    : manage
-      ? `Put ${workspaceName}'s repos in Files. Agents work on them in branches and pull requests.`
-      : `An owner or admin can install it, to put ${workspaceName}'s repos in Files.`;
-  return (
+  const subtitle = !manage
+    ? `An owner or admin can install it, to put ${workspaceName}'s repos in Files.`
+    : cloud
+      ? `Put ${workspaceName}’s repos in Files with Otterflo’s GitHub App. Nothing to register on this server.`
+      : `Put ${workspaceName}'s repos in Files. Agents work on them in branches and pull requests.`;
+  const card = (
     <section aria-label="GitHub" className="flex flex-col rounded-xl border border-border">
       <div className="flex items-center gap-3 px-4 py-4">
         <GithubTile />
@@ -138,10 +211,16 @@ function InstallCard({ configured, manage, workspaceName, workspaceId }: { confi
           <div className="flex items-baseline gap-2">
             <h2 className="text-sm font-semibold">GitHub</h2>
             <span className="text-xs text-muted-foreground">Not connected</span>
+            {cloud ? (
+              <span className="flex h-4.5 items-center gap-1 self-center rounded-[4px] bg-tint px-1.5 text-2xs font-medium text-primary">
+                <HugeiconsIcon icon={CloudIcon} strokeWidth={2.2} aria-hidden className="size-[11px]" />
+                Through Otterflo Cloud
+              </span>
+            ) : null}
           </div>
           <p className="truncate text-xs text-muted-foreground">{subtitle}</p>
         </div>
-        {manage && configured ? (
+        {manage ? (
           <Button loading={install.isPending} onClick={() => install.mutate(undefined, { onError: (error) => toast.error(error.message) })}>
             Install on GitHub
             <ExternalMark />
@@ -159,7 +238,7 @@ function InstallCard({ configured, manage, workspaceName, workspaceId }: { confi
                   {index + 1}
                 </span>
               </span>
-              <span className="text-sm text-foreground">{step.label}</span>
+              <span className="text-sm text-foreground">{cloud && index === 0 ? "Install Otterflo’s app" : step.label}</span>
             </div>
           </li>
         ))}
@@ -168,6 +247,59 @@ function InstallCard({ configured, manage, workspaceName, workspaceId }: { confi
         <PromiseList title="The app can" items={CAN} icon={Tick02Icon} tone="text-success" />
         <PromiseList title="It never" items={NEVER} icon={Cancel01Icon} tone="text-destructive" />
       </div>
+    </section>
+  );
+  if (!cloud) return card;
+  return (
+    <div className="flex flex-col gap-6">
+      {card}
+      <BotLine />
+    </div>
+  );
+}
+
+/** W134's line under the card: on GitHub the App acts as itself; commits stay the agent's, for its person. */
+function BotLine() {
+  const { me } = useActiveWorkspace();
+  const name = me?.user?.name || null;
+  return (
+    <p className="flex items-center gap-2.5 px-1 text-xs text-muted-foreground">
+      <GithubTile size={20} className="rounded-lg [&_svg]:size-[11px]" />
+      <span>
+        On GitHub, pushes and pull requests show as <span className="font-medium text-foreground">otterflo[bot]</span>. Commits stay “Agent for {name ?? "you"}”.
+      </span>
+    </p>
+  );
+}
+
+/** Where people register a GitHub App of their own (`GITHUB_PROVIDER=direct`). */
+export const OWN_GITHUB_APP_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/contracts/github.md#the-direct-provider";
+
+/**
+ * W134's dashed card: no GitHub App on this server and GitHub through Otterflo Cloud isn't on.
+ * Server admins get Link this server first (Settings › Otterflo Cloud), then a GitHub App of their own.
+ */
+function NotSetUpCard() {
+  const link = useQuery(cloudLinkQuery());
+  const canLink = link.data?.canManage === true && link.data.mode === "self_hosted";
+  const linked = link.data?.status === "linked";
+  return (
+    <section aria-label="GitHub" className="flex items-center gap-3 rounded-lg border border-dashed border-border-focus bg-background px-4 py-3.5">
+      <GithubTile className="opacity-45" />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <h2 className="text-sm font-semibold">GitHub isn’t set up on this server</h2>
+        <p className="text-xs text-muted-foreground">Use Otterflo’s app through Otterflo Cloud, or register a GitHub App of your own.</p>
+      </div>
+      <a href={OWN_GITHUB_APP_DOCS_URL} target="_blank" rel="noreferrer" className={cn(buttonVariants({ variant: "ghost" }), "shrink-0 px-2.5")}>
+        Your own app
+        <ExternalMark />
+      </a>
+      {canLink ? (
+        <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants(), "shrink-0 pr-2 pl-3")}>
+          {linked ? "Otterflo Cloud" : "Link this server"}
+          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden data-icon="inline-end" className="size-3.5" />
+        </Link>
+      ) : null}
     </section>
   );
 }

@@ -3,6 +3,10 @@
 
 COMPOSE := docker compose -f .docker/docker-compose.dev.yml
 SVC ?= app
+# HOSTED=1: the API runs as hosted Otterflo on the fake cloud (.docker/docker-compose.hosted.yml).
+ifeq ($(HOSTED),1)
+COMPOSE += -f .docker/docker-compose.hosted.yml
+endif
 
 # Sandbox images (sandbox/). Each agent's version is set in one place, sandbox/versions.ts, and
 # read from there.
@@ -13,11 +17,19 @@ CLAUDE_CODE_VERSION ?= $(call sandbox_version,CLAUDE_CODE_VERSION)
 CODEX_VERSION ?= $(call sandbox_version,CODEX_VERSION)
 OTTERFLO_AGENT_VERSION ?= $(call sandbox_version,OTTERFLO_AGENT_VERSION)
 
-.PHONY: up infra down logs ps restart sh deps migrate test spelling smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
+.PHONY: up hosted self-hosted infra down logs ps restart sh deps migrate test spelling smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
 
 ## Build and start the whole stack, the runner (apps/runner) included.
 up:
 	$(COMPOSE) up --build -d --wait --remove-orphans
+
+## Preview hosted Otterflo locally: recreates only the app container with a dev service token.
+hosted:
+	docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.hosted.yml up -d --wait app
+
+## Back to a self-hosted server (the default): recreates only the app container.
+self-hosted:
+	docker compose -f .docker/docker-compose.dev.yml up -d --wait app
 
 ## Start only Postgres, Redis, object storage and Mailpit (for running apps on the host).
 infra:

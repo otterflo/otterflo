@@ -49,7 +49,7 @@ export class GithubWebhooksService {
   ) {}
 
   async receive(headers: IncomingHttpHeaders, body: Buffer): Promise<WebhookResultDto> {
-    if (!this.provider.configured) throw unavailable("GitHub isn't set up on this server.");
+    if (!(await this.provider.isConfigured())) throw unavailable("GitHub isn't set up on this server.");
     const delivery = this.provider.readWebhook(headers, body);
     if (!delivery) throw unauthorized('The webhook is not signed with this server\'s secret.');
     let fresh: string | null;

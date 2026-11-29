@@ -30,7 +30,7 @@ export class GithubCheckFixesService implements OnModuleInit {
   }
 
   async verify({ workspaceId, taskId }: { workspaceId: string; taskId: string }, claim: CheckFixClaim): Promise<RunFixesCheck> {
-    if (!this.provider.configured) throw unavailable("GitHub isn't set up on this server.");
+    if (!(await this.provider.isConfigured())) throw unavailable("GitHub isn't set up on this server.");
     const number = claim.pullRequest;
     const row = await this.branches.findOne({ where: { workspaceId, taskId, prNumber: number }, relations: { mount: true } });
     if (!row?.mount) throw invalid(`Pull request #${number} isn't linked to ${taskId}.`);

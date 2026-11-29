@@ -1,0 +1,5 @@
+{
+  "cloud": {
+    "models": { "gatewayUrl": "http://app:9996" }
+  }
+}

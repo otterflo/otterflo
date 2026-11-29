@@ -20,6 +20,8 @@ export type Level = "visible" | "masked" | "hidden";
 export type Mask = "email" | "phone" | "card" | "name" | "full";
 
 export const LEVELS: readonly Level[] = ["visible", "masked", "hidden"];
+/** What columns that appear later get (contracts/data-sources.md, "New columns"). */
+export type NewColumnsPolicy = "recommended" | "hidden";
 export const MASKS: readonly Mask[] = ["email", "phone", "card", "name", "full"];
 
 export interface SourceConnection {
@@ -61,6 +63,8 @@ export interface Source {
   statusMessage: string | null;
   checkedAt: string | null;
   tables: number;
+  /** What columns that appear later get. Older APIs leave it out. */
+  newColumns?: NewColumnsPolicy;
   /** The caller's audience. */
   audience: AudienceRef;
   createdBy: { userId: string; name: string } | null;
@@ -107,12 +111,18 @@ export interface Audience {
   dbRole: string | null;
 }
 
+/** The name rules' proposal for a column (contracts/data-sources.md, "Name rules"): a secret is hidden, personal data masked. */
 export interface Suggestion {
-  access: "masked";
+  access: "masked" | "hidden";
   mask: Mask;
   defaultAccess: "hidden";
+  /** Older APIs leave it out: their suggestions were personal data only. */
+  kind?: "personal" | "secret";
   reason: string;
 }
+
+/** What the name rules make of a column: `plain` ones are visible to everyone. */
+export type NameKind = "personal" | "secret" | "plain";
 
 export interface RulesColumn {
   name: string;
@@ -121,6 +131,8 @@ export interface RulesColumn {
   default: "visible" | "hidden";
   audiences: Record<string, Level>;
   mask: Mask;
+  /** Whether it has a rule: one with none is hidden for everyone. Older APIs leave it out. */
+  set?: boolean;
   suggestion: Suggestion | null;
 }
 
@@ -136,7 +148,103 @@ export interface RulesTable {
 export interface SourceRules {
   audiences: Audience[];
   defaultAudience: { dbRole: string };
+  newColumns?: NewColumnsPolicy;
+  /** Columns with no rule, hidden for everyone. Older APIs leave it out. */
+  unset?: number;
   tables: RulesTable[];
+}
+
+/** Columns counted once each: visible to everyone, hidden from everyone, or anything between. */
+export interface LevelCounts {
+  columns: number;
+  visible: number;
+  masked: number;
+  hidden: number;
+}
+
+/** `POST …/rules/recommended` (contracts/data-sources.md, "Recommended rules"). */
+export interface RecommendedInput {
+  dryRun?: boolean;
+  schema?: string;
+  table?: string;
+  /** Replace rules already set, not only columns with none. */
+  replace?: boolean;
+  overrides?: RulesPatchColumn[];
+}
+
+/** A column the recommended rules don't leave visible to everyone. */
+export interface RecommendedColumn {
+  schema: string;
+  table: string;
+  column: string;
+  type: string;
+  level: "masked" | "hidden";
+  kind: NameKind;
+  reason: string | null;
+  default: "visible" | "hidden";
+  audiences: Record<string, Level>;
+  mask: Mask;
+  overridden: boolean;
+}
+
+export interface RecommendedResult {
+  dryRun: boolean;
+  counts: LevelCounts;
+  /** Each audience in order, then the default audience (`id` null). */
+  audiences: Array<{ id: string | null; name: string; visible: number; masked: number; hidden: number }>;
+  columns: RecommendedColumn[];
+  truncated: boolean;
+  /** The rules after the change; null on a dry run. */
+  rules: SourceRules | null;
+}
+
+/** `POST …/rules/bulk` (contracts/data-sources.md, "Bulk rules"). */
+export interface BulkInput {
+  schema: string;
+  table?: string;
+  default?: "visible" | "hidden";
+  audiences?: Record<string, Level>;
+  mask?: Mask;
+  includeSecrets?: boolean;
+  dryRun?: boolean;
+}
+
+export interface BulkResult {
+  dryRun: boolean;
+  /** How many columns it sets. */
+  columns: number;
+  /** Secret-looking columns it left out. */
+  skipped: Array<{ schema: string; table: string; column: string; type: string; reason: string | null }>;
+  rules: SourceRules | null;
+}
+
+/** One column of `GET …/rules/columns` (contracts/data-sources.md, "Column search"). */
+export interface FoundColumn {
+  schema: string;
+  table: string;
+  tableKind?: string;
+  column: string;
+  type: string;
+  default: "visible" | "hidden";
+  audiences: Record<string, Level>;
+  mask: Mask;
+  set: boolean;
+  suggestion: Suggestion | null;
+}
+
+export interface ColumnSearch {
+  columns: FoundColumn[];
+  total: number;
+  truncated: boolean;
+}
+
+export interface ColumnSearchParams {
+  q?: string;
+  schema?: string;
+  table?: string;
+  /** A new-columns Inbox item: its columns. */
+  notice?: string;
+  limit?: number;
 }
 
 /** One column's change, as `PATCH /rules` takes it. */
@@ -182,6 +290,7 @@ export interface CreateSourceInput {
   connection?: ConnectionInput;
   runnerId?: string;
   schemas?: string[];
+  newColumns?: NewColumnsPolicy;
 }
 
 export interface UpdateSourceInput {
@@ -193,6 +302,7 @@ export interface UpdateSourceInput {
   schemas?: string[];
   enforcement?: Enforcement;
   defaultDbRole?: string;
+  newColumns?: NewColumnsPolicy;
 }
 
 export interface AudienceInput {
@@ -211,6 +321,9 @@ export const sourceKeys = {
   rules: (sourceId: string) => ["sources", sourceId, "rules"] as const,
   setupScript: (sourceId: string) => ["sources", sourceId, "setup-script"] as const,
   rows: (sourceId: string, sql: string) => ["sources", sourceId, "rows", sql] as const,
+  recommended: (sourceId: string, input: RecommendedInput) => ["sources", sourceId, "recommended", input] as const,
+  bulk: (sourceId: string, input: BulkInput) => ["sources", sourceId, "bulk", input] as const,
+  columns: (sourceId: string, params: ColumnSearchParams) => ["sources", sourceId, "columns", params] as const,
 };
 
 /** The sources whose folder the caller can read, by name. */
@@ -234,6 +347,37 @@ export const schemaQuery = (sourceId: string) =>
 /** Owners and admins. */
 export const rulesQuery = (sourceId: string) =>
   queryOptions({ queryKey: sourceKeys.rules(sourceId), queryFn: () => api.request<SourceRules>("GET", `${src(sourceId)}/rules`) });
+
+/** The recommended rules' dry run: what Apply would set, with the admin's overrides. Saves nothing. */
+export const recommendedDryRunQuery = (sourceId: string, input: Omit<RecommendedInput, "dryRun">) =>
+  queryOptions({
+    queryKey: sourceKeys.recommended(sourceId, input),
+    queryFn: () => api.request<RecommendedResult>("POST", `${src(sourceId)}/rules/recommended`, { ...input, dryRun: true }),
+    staleTime: 0,
+    retry: false,
+  });
+
+/** A bulk change's dry run: how many columns it sets, and the secret-looking ones it leaves out. */
+export const bulkDryRunQuery = (sourceId: string, input: Omit<BulkInput, "dryRun">) =>
+  queryOptions({
+    queryKey: sourceKeys.bulk(sourceId, input),
+    queryFn: () => api.request<BulkResult>("POST", `${src(sourceId)}/rules/bulk`, { ...input, dryRun: true }),
+    staleTime: 0,
+    retry: false,
+  });
+
+/** Columns across every table whose name contains `q`, or an Inbox item's (`notice`). */
+export const columnSearchQuery = (sourceId: string, params: ColumnSearchParams) =>
+  queryOptions({
+    queryKey: sourceKeys.columns(sourceId, params),
+    queryFn: () => {
+      const query = new URLSearchParams();
+      for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== "") query.set(key, String(value));
+      return api.request<ColumnSearch>("GET", `${src(sourceId)}/rules/columns?${query}`);
+    },
+    staleTime: 10_000,
+    retry: false,
+  });
 
 /** A `text/plain` answer, such as the setup script. The API client reads JSON only. */
 async function requestText(path: string): Promise<string> {
@@ -341,15 +485,44 @@ export function usePutAudiences(sourceId: string) {
   });
 }
 
-export function usePatchRules(sourceId: string) {
+/** Puts saved rules in the cache, and refreshes what they change. */
+function useStoreRules(sourceId: string) {
   const queryClient = useQueryClient();
+  return (rules: SourceRules) => {
+    queryClient.setQueryData(sourceKeys.rules(sourceId), rules);
+    for (const part of ["schema", "setup-script", "rows", "recommended", "bulk", "columns"]) {
+      void queryClient.invalidateQueries({ queryKey: ["sources", sourceId, part] });
+    }
+  };
+}
+
+export function usePatchRules(sourceId: string) {
+  const store = useStoreRules(sourceId);
   return useMutation({
     mutationFn: (columns: RulesPatchColumn[]) => api.request<SourceRules>("PATCH", `${src(sourceId)}/rules`, { columns }),
-    onSuccess: (rules) => {
-      queryClient.setQueryData(sourceKeys.rules(sourceId), rules);
-      void queryClient.invalidateQueries({ queryKey: sourceKeys.schema(sourceId) });
-      void queryClient.invalidateQueries({ queryKey: sourceKeys.setupScript(sourceId) });
-      void queryClient.invalidateQueries({ queryKey: ["sources", sourceId, "rows"] });
+    onSuccess: store,
+  });
+}
+
+/** Applies the recommended rules (with the admin's overrides) in one change. */
+export function useApplyRecommended(sourceId: string) {
+  const store = useStoreRules(sourceId);
+  return useMutation({
+    mutationFn: (input: Omit<RecommendedInput, "dryRun">) =>
+      api.request<RecommendedResult>("POST", `${src(sourceId)}/rules/recommended`, { ...input, dryRun: false }),
+    onSuccess: (result) => {
+      if (result.rules) store(result.rules);
+    },
+  });
+}
+
+/** Sets a whole table or schema per audience. */
+export function useApplyBulk(sourceId: string) {
+  const store = useStoreRules(sourceId);
+  return useMutation({
+    mutationFn: (input: Omit<BulkInput, "dryRun">) => api.request<BulkResult>("POST", `${src(sourceId)}/rules/bulk`, { ...input, dryRun: false }),
+    onSuccess: (result) => {
+      if (result.rules) store(result.rules);
     },
   });
 }

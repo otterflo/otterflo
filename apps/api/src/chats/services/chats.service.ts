@@ -9,6 +9,7 @@ import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
 import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
+import { startedByOf } from '../../routines/lib/plugin-triggers.js';
 import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
 import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
@@ -607,6 +608,12 @@ function shownMessage(
     if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden };
     // A post's attachments follow the attachment rule too (their folders are among its roots already).
     return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };
+  }
+  // A routine's message about a plugin event: the account's, as what followed it (contracts/routines.md, "Plugin").
+  const unusable = message.authorAgent?.id === 'routine' ? (message.pluginUses ?? []).filter((accountId) => !plugins.canUse(accountId)) : [];
+  if (unusable.length) {
+    const line = startedByOf(message.content) ?? 'Started by a plugin event';
+    return { ...dto, content: line, attachments: [], hidden: true, sources: [], dataSources: [], plugins: [...new Set(unusable.map((accountId) => plugins.nameOf(accountId)))] };
   }
   return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, message.authorUserId === readerId)) };
 }

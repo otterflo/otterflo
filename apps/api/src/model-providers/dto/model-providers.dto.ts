@@ -59,6 +59,48 @@ class ModelProviderAdderDto {
   name: string;
 }
 
+class CloudModelDto {
+  @ApiProperty({ example: 'claude-sonnet-5-5' })
+  id: string;
+
+  @ApiProperty({ enum: ['anthropic', 'openai'] })
+  provider: 'anthropic' | 'openai';
+
+  @ApiProperty({ example: 'Claude Sonnet 5.5' })
+  name: string;
+
+  @ApiProperty({ description: "The provider's small, quick model (\"Fast model\")." })
+  fast: boolean;
+
+  @ApiProperty({ description: 'The model a workspace on Otterflo Cloud models runs by default.' })
+  default: boolean;
+}
+
+class CloudAllowanceDto {
+  @ApiProperty({ description: "This month's use of the plan's model allowance, at the cloud's rates (micro-dollars)." })
+  used: number;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'The allowance; null when the plan has no limit.' })
+  limit: number | null;
+}
+
+export class CloudModelsDto {
+  @ApiProperty({ type: CloudModelDto, isArray: true, description: "The cloud's models, each with its provider." })
+  models: CloudModelDto[];
+
+  @ApiProperty({ type: String, nullable: true, description: "The default model's provider's fast model." })
+  fastModel: string | null;
+
+  @ApiProperty({
+    enum: ['ok', 'plan_limit', 'unavailable'],
+    description: "`plan_limit`: the plan's model allowance is used up this month. `unavailable`: the cloud's models can't be reached (or their list was never read). Runs refuse to start on them in both.",
+  })
+  state: 'ok' | 'plan_limit' | 'unavailable';
+
+  @ApiProperty({ type: CloudAllowanceDto, nullable: true, description: "This month's allowance, or null when it can't be read." })
+  allowance: CloudAllowanceDto | null;
+}
+
 export class ModelProviderDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -88,12 +130,19 @@ export class ModelProviderDto {
   })
   addedBy: ModelProviderAdderDto | null;
 
-  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Null for the Included row.' })
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'Null for the Included and Otterflo Cloud rows.' })
   createdAt: Date | null;
 
   @ApiPropertyOptional({
     description:
-      'Only on the read-only Included row (id "included"): the deployment\'s included models, for a workspace without a provider of its own (contracts/agent-runs.md, "Model resolution and included models").',
+      'Only on the read-only rows: Included (id "included", the deployment\'s included models) and Otterflo Cloud (id "cloud"), for a workspace without a provider of its own (contracts/agent-runs.md, "Model resolution and included models").',
   })
   included?: true;
+
+  @ApiPropertyOptional({
+    type: CloudModelsDto,
+    description:
+      'Only on the read-only Otterflo Cloud row (id "cloud"): the cloud\'s models with their providers, and the plan\'s allowance (contracts/cloud-services.md, "Models"). Its `models` lists ids of both providers.',
+  })
+  cloud?: CloudModelsDto;
 }

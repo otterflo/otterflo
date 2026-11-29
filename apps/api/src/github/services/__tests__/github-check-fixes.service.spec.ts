@@ -20,7 +20,7 @@ function service(options: { row?: object | null; checks?: CheckInfo[] | Error; c
   };
   const installations = { forWorkspace: async () => (options.installation === undefined ? installation : options.installation) };
   const provider = {
-    configured: options.configured ?? true,
+    isConfigured: async () => options.configured ?? true,
     checks: async () => {
       if (options.checks instanceof Error) throw options.checks;
       return options.checks ?? [];

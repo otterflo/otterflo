@@ -87,7 +87,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
   });
 
   it('connects the workspace: an owner installs the App, and GitHub sends them back', async () => {
-    expect((await sam.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body).toEqual({ configured: true, provider: 'fake', actsAs: 'app', installation: null });
+    expect((await sam.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body).toEqual({ configured: true, provider: 'fake', actsAs: 'app', installation: null, reason: null });
     await casey.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(403);
     const { url } = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(200)).body;
     const state = new URL(url).searchParams.get('state')!;
@@ -247,7 +247,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     const upstream = await internal(`/${firstRun}/github/upstream`, { mountId: mount.id });
     expect(upstream.status).toBe(200);
     expect(await upstream.json()).toEqual({ repo: 'acme/app', upstreamUrl: 'https://github.com/acme/app.git', authorization: 'Bearer fake-token-1', expiresAt: expect.any(String) });
-    expect(fake.upstreams.at(-1)).toEqual({ repo: 'acme/app', access: 'write', actingFor: alex.userId });
+    // A write names the run and its branch: Otterflo Cloud's git tokens push only that branch.
+    expect(fake.upstreams.at(-1)).toEqual({ repo: 'acme/app', access: 'write', actingFor: alex.userId, run: { runId: firstRun, branch: BRANCH } });
     expect((await internal(`/${firstRun}/github/upstream`, { mountId: mount.id }, 'not-the-service-token')).status).toBe(401);
     expect((await internal(`/${firstRun}/github/upstream`, { mountId: randomUUID() })).status).toBe(404);
   });

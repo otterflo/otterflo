@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -27,9 +27,10 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@otterflo/ui/co
 import { Input } from "@otterflo/ui/components/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Add01Icon, AiChipIcon, Delete02Icon, HugeiconsIcon, SquareLock02Icon, StarIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, AiChipIcon, Clock01Icon, CloudIcon, ComputerIcon, Delete02Icon, HugeiconsIcon, SquareLock02Icon, StarIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { CloudBanners } from "@/features/cloud/banners";
 import { isApiError } from "@/lib/http/errors";
 import {
   automaticFastModel,
@@ -56,10 +57,12 @@ import {
   useRemoveProvider,
   useUpdateAgentSettings,
   type AgentSettingsInput,
+  type CloudModels,
   type ModelProvider,
   type ModelProviderKind,
   type ModelRef,
 } from "./api";
+import { allowanceMonth, allowancePercent, cloudModelsRow, cloudRowLine, modelDotClass, ownProviders } from "./cloud-models";
 import { ProviderLogo } from "./provider-logo";
 import { canManageWorkspace } from "./permissions";
 import {
@@ -76,6 +79,8 @@ import {
 /**
  * W22, Models: the providers whose keys agents run on, and the workspace's defaults (the
  * model, a fast model for small steps, and each run's budget). Owners and admins change them.
+ * With no provider of its own on a server linked to Otterflo Cloud, the workspace runs on the
+ * cloud's models: one read-only row, what changes when it adds one, and its notes (W133).
  */
 export function ModelsPage() {
   const { workspace } = useActiveWorkspace();
@@ -85,6 +90,7 @@ export function ModelsPage() {
   const update = useUpdateAgentSettings(workspace.id);
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ModelProvider | null>(null);
+  const cloud = cloudModelsRow(providers.data);
 
   function save(input: AgentSettingsInput, what: string) {
     update.mutate(input, {
@@ -96,22 +102,30 @@ export function ModelsPage() {
   return (
     <SettingsPage
       title="Models"
+      description={`The models ${workspace.name}’s agents run on.`}
       action={
         manage ? (
-          <Button shortcut="mod+enter" onClick={() => setAdding(true)}>
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3.5" />
+          <Button variant="outline" shortcut="mod+enter" onClick={() => setAdding(true)} className="h-8 pr-3 pl-2.5">
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
             Add provider
           </Button>
         ) : null
       }
     >
-      <SettingsSection title="Providers" count={providers.data?.length}>
+      <CloudBanners place="models" />
+      <SettingsSection
+        title="Providers"
+        count={cloud ? undefined : providers.data?.length}
+        aside={cloud && ownProviders(providers.data).length === 0 ? `None of ${workspace.name}’s own yet` : undefined}
+      >
         {providers.isPending ? (
           <SkeletonRows rows={2} height="h-[57px]" />
         ) : providers.isError ? (
           <LoadError error={providers.error} onRetry={() => void providers.refetch()} />
         ) : providers.data.length === 0 ? (
           <EmptyBox icon={AiChipIcon}>No providers yet. Agents use the server's own key, if it has one.</EmptyBox>
+        ) : cloud ? (
+          <CloudModelsCard row={cloud} workspaceName={workspace.name} />
         ) : (
           <SettingsCard>
             {providers.data.map((provider) => (
@@ -127,6 +141,8 @@ export function ModelsPage() {
           </SettingsCard>
         )}
       </SettingsSection>
+
+      {cloud ? <WhenOwnProvider workspaceName={workspace.name} /> : null}
 
       <SettingsSection title="Defaults">
         {settings.isPending ? (
@@ -179,10 +195,14 @@ export function ModelsPage() {
                 </Select>
               </SettingsRow>
             </SettingsCard>
-            <p className="flex items-center gap-1.5 px-1 pt-1 text-xs text-muted-foreground">
-              <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
-              Keys are encrypted, and no one can see them again after saving.
-            </p>
+            {cloud ? (
+              <CloudNotes workspaceName={workspace.name} />
+            ) : (
+              <p className="flex items-center gap-1.5 px-1 pt-1 text-xs text-muted-foreground">
+                <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0" />
+                Keys are encrypted, and no one can see them again after saving.
+              </p>
+            )}
             {!manage ? <p className="px-1 text-xs text-muted-foreground">Only owners and admins can change these.</p> : null}
           </>
         )}
@@ -310,12 +330,7 @@ function ModelSelect({
                 </span>
               );
             }
-            return option ? (
-              <span className="flex min-w-0 items-center gap-2">
-                <ProviderLogo provider={option.provider} size={16} />
-                <span className="truncate">{option.label}</span>
-              </span>
-            ) : (
+            return option ? <OptionLabel option={option} /> : (
               <span className="text-muted-foreground">None</span>
             );
           }}
@@ -330,12 +345,176 @@ function ModelSelect({
         ) : null}
         {options.map((option) => (
           <SelectItem key={option.key} value={option.key}>
-            <ProviderLogo provider={option.provider} size={16} />
+            {option.source === "cloud" ? <ModelDot provider={option.provider} /> : <ProviderLogo provider={option.provider} size={16} />}
             {option.label}
+            {option.source === "cloud" ? <span className="ml-auto pl-2 text-xs text-muted-foreground">Otterflo Cloud</span> : null}
           </SelectItem>
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+/** A chosen model in its select: the provider's logo and the name; a cloud model's dot, its name and "Otterflo Cloud" (W133). */
+function OptionLabel({ option }: { option: ModelOption }) {
+  if (option.source === "cloud") {
+    return (
+      <span className="flex min-w-0 flex-1 items-center gap-2">
+        <ModelDot provider={option.provider} />
+        <span className="min-w-0 flex-1 truncate">{option.label}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">Otterflo Cloud</span>
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      <ProviderLogo provider={option.provider} size={16} />
+      <span className="truncate">{option.label}</span>
+    </span>
+  );
+}
+
+/** A cloud model's provider as a small dot (W133): 10 in selects, 12 in the row's chips. */
+function ModelDot({ provider, size = 10 }: { provider: string; size?: 10 | 12 }) {
+  return <span aria-hidden className={cn("shrink-0", size === 12 ? "size-3 rounded-[4px]" : "size-2.5 rounded-[3px]", modelDotClass(provider))} />;
+}
+
+/** Otterflo Cloud's mark: the cloud in white on the primary tile, 28 in the row and 22 in the explainer. */
+function CloudTile({ size = 28 }: { size?: 22 | 28 }) {
+  return (
+    <span
+      aria-hidden
+      className={cn("flex shrink-0 items-center justify-center bg-primary text-primary-foreground", size === 28 ? "size-7 rounded-[7px]" : "size-[22px] rounded-sm")}
+    >
+      <HugeiconsIcon icon={CloudIcon} strokeWidth={size === 28 ? 1.8 : 2} className={size === 28 ? "size-4" : "size-[13px]"} />
+    </span>
+  );
+}
+
+/**
+ * W133's row: Otterflo Cloud, Default while it serves the default model, this month's use of the
+ * plan's allowance, "Set by the server", then its models in chips. Its state replaces the gray
+ * line when the allowance is used up or the cloud can't be reached.
+ */
+export function CloudModelsCard({ row, workspaceName, now = new Date() }: { row: ModelProvider & { cloud: CloudModels }; workspaceName: string; now?: Date }) {
+  const { cloud } = row;
+  const line = cloudRowLine(cloud, workspaceName, now);
+  const percent = allowancePercent(cloud.allowance);
+  const used = cloud.state === "plan_limit";
+  return (
+    <section aria-label="Otterflo Cloud" className="flex flex-col overflow-hidden rounded-lg border border-border">
+      <div className="flex items-center gap-3 px-4 py-3.5">
+        <CloudTile />
+        <div className="flex min-w-0 flex-1 basis-0 flex-col gap-px">
+          <div className="flex items-center gap-2">
+            <span className="text-sm font-medium text-foreground">Otterflo Cloud</span>
+            {row.isDefault ? (
+              <Badge variant="tint" className="h-4.5 rounded-[4px] px-1.5 text-2xs font-medium text-primary">
+                Default
+              </Badge>
+            ) : null}
+          </div>
+          <span className={cn("truncate text-xs", line.tone === "warning" ? "text-warning" : "text-muted-foreground")}>{line.text}</span>
+        </div>
+        {percent !== null || used ? (
+          <div className="flex w-50 shrink-0 flex-col gap-1.25">
+            <div className="flex items-baseline justify-end gap-1.25 text-xs">
+              <span className="font-semibold text-foreground tabular-nums">{used ? 100 : percent}%</span>
+              <span className="text-muted-foreground">{used ? "of the allowance" : `of ${allowanceMonth(now)}’s allowance`}</span>
+            </div>
+            <div
+              role="meter"
+              aria-label={`${allowanceMonth(now)}’s model allowance used`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={used ? 100 : (percent ?? 0)}
+              className="flex h-1 shrink-0 overflow-hidden rounded-[2px] bg-border"
+            >
+              <span className={cn("h-1 rounded-[2px]", used ? "bg-warning" : "bg-primary")} style={{ width: `${used ? 100 : percent}%` }} />
+            </div>
+          </div>
+        ) : null}
+        <span className="flex h-6 shrink-0 items-center gap-1.25 px-1.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={SquareLock02Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0" />
+          Set by the server
+        </span>
+      </div>
+      {cloud.models.length ? (
+        <div className="flex flex-wrap items-center gap-2 border-t border-border bg-sidebar py-2.5 pr-4 pl-14">
+          {cloud.models.map((model) => (
+            <span key={`${model.provider}:${model.id}`} className="flex h-6.5 items-center gap-1.5 rounded-sm border border-border bg-background px-2">
+              <ModelDot provider={model.provider} size={12} />
+              <span className="text-xs font-medium text-foreground">{model.name}</span>
+              {model.fast ? <span className="text-2xs text-muted-foreground">fast</span> : null}
+            </span>
+          ))}
+          <span className="text-xs text-muted-foreground">The list comes from Otterflo Cloud</span>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** W133's explainer: Otterflo Cloud runs the agents now; once the workspace adds a key of its own, that runs them instead. */
+function WhenOwnProvider({ workspaceName }: { workspaceName: string }) {
+  return (
+    <section aria-label={`When ${workspaceName} adds a provider of its own`} className="flex flex-col gap-3.5 rounded-lg border border-border bg-sidebar px-5 pt-4 pb-4.5">
+      <h2 className="text-xs font-medium text-muted-foreground">When {workspaceName} adds a provider of its own</h2>
+      <div className="flex items-center gap-4">
+        <div className="flex min-w-0 flex-1 basis-0 flex-col rounded-lg border border-border bg-background">
+          <ExplainerRow mark={<CloudTile size={22} />} name="Otterflo Cloud" state={`Runs ${workspaceName}’s agents`} on />
+        </div>
+        <div aria-hidden className="flex shrink-0 flex-col items-center gap-1">
+          <span className="flex h-5.5 shrink-0 items-center gap-1.25 rounded-[11px] border border-border bg-background px-2">
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={2.4} className="size-[11px] text-foreground" />
+            <span className="text-2xs font-medium text-foreground">Anthropic key</span>
+          </span>
+          <svg width="80" height="12" viewBox="0 0 80 12" fill="none" stroke="var(--color-border-focus)" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 6H76M72 2L76 6L72 10" />
+          </svg>
+        </div>
+        <div className="flex min-w-0 flex-1 basis-0 flex-col rounded-lg border border-border bg-background">
+          <ExplainerRow
+            mark={
+              <span aria-hidden className="flex size-[22px] shrink-0 items-center justify-center rounded-sm bg-[#FBEFE9]">
+                <span className="size-2.5 rounded-[3px] bg-[#D97757]" />
+              </span>
+            }
+            name={`Anthropic · ${workspaceName}’s key`}
+            state={`Runs ${workspaceName}’s agents`}
+            on
+            className="border-b border-border"
+          />
+          <ExplainerRow mark={<CloudTile size={22} />} name="Otterflo Cloud" state="Not used here" className="opacity-55" />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function ExplainerRow({ mark, name, state, on = false, className }: { mark: ReactNode; name: string; state: string; on?: boolean; className?: string }) {
+  return (
+    <div className={cn("flex items-center gap-2.5 px-3 py-2.5", className)}>
+      {mark}
+      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name}</span>
+      <span className={cn("shrink-0 text-2xs font-medium", on ? "text-success" : "text-muted-foreground")}>{state}</span>
+    </div>
+  );
+}
+
+/** W133's two notes under Defaults: cloud runs count in budgets, and never run on a Mac or a remote runner. */
+function CloudNotes({ workspaceName }: { workspaceName: string }) {
+  return (
+    <div className="flex flex-col gap-1.5 px-1 pt-1">
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.7} aria-hidden className="size-3.5 shrink-0" />
+        Cloud model runs count in {workspaceName}’s budgets at Otterflo Cloud’s prices. Only people with a verified email can start them.
+      </p>
+      <p className="flex items-center gap-2 text-xs text-muted-foreground">
+        <HugeiconsIcon icon={ComputerIcon} strokeWidth={1.7} aria-hidden className="size-3.5 shrink-0" />
+        Runs on a Mac or a remote runner need a provider of {workspaceName}’s own.
+      </p>
+    </div>
   );
 }
 

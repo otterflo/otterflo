@@ -22,6 +22,7 @@ import {
   type PullDetails,
   type PullInfo,
   type RepoInfo,
+  type UpstreamRun,
   type WebhookDelivery,
 } from '../lib/github-provider.js';
 import { readGithubWebhook } from './direct-github.provider.js';
@@ -40,7 +41,7 @@ export interface FakeBranch {
   message: string;
 }
 
-interface FakeRepo extends RepoInfo {
+export interface FakeRepo extends RepoInfo {
   installationId: string;
   branches: Map<string, FakeBranch>;
   checks: Map<string, CheckInfo[]>;
@@ -55,8 +56,8 @@ export interface FakePull extends PullDetails {
   actingFor: string;
 }
 
-/** What `GITHUB_FAKE_SEED` holds (contracts/github.md, "Providers"). */
-interface FakeSeed {
+/** What `GITHUB_FAKE_SEED` holds (contracts/github.md, "Providers"); also the fake cloud's `github` seed. */
+export interface FakeSeed {
   installations?: Array<{ id: string; login?: string }>;
   repos?: Array<{
     installationId: string;
@@ -85,13 +86,13 @@ const notFound = () => new ProviderError(404, 'GitHub answered 404: Not Found');
 @Injectable()
 export class FakeGithubProvider implements GithubProvider, GithubReads {
   readonly id = 'fake' as const;
-  /** Tests may flip it to `person`, as PrimaryAPI's connection would act. */
+  /** Tests may flip it to `person`, as a person-acting provider would act. */
   actsAs: ActsAs = 'app';
   readonly installations = new Map<string, LinkInfo>();
   readonly repos = new Map<string, FakeRepo>();
   readonly pulls: FakePull[] = [];
   readonly comments: Array<{ repo: string; number: number; body: string; actingFor: string }> = [];
-  readonly upstreams: Array<{ repo: string; access: 'read' | 'write'; actingFor: string }> = [];
+  readonly upstreams: Array<{ repo: string; access: 'read' | 'write'; actingFor: string; run?: UpstreamRun }> = [];
   /** Every read call, `<method> <repo>`, for tests that count them. */
   readonly reads: string[] = [];
   /** The next call fails with this, once. */
@@ -111,6 +112,10 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
 
   get configured(): boolean {
     return this.env.GITHUB_PROVIDER === 'fake';
+  }
+
+  async isConfigured(): Promise<boolean> {
+    return this.configured;
   }
 
   get webhookSecret(): string {
@@ -194,7 +199,8 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     found.checks.set(found.branches.get(ref)?.sha ?? ref, checks);
   }
 
-  private seed(seed: FakeSeed): void {
+  /** Installations, repos, branches, pull requests and checks from a seed (GITHUB_FAKE_SEED's shape). */
+  seed(seed: FakeSeed): void {
     for (const installation of seed.installations ?? []) this.addInstallation(String(installation.id), installation.login);
     for (const repo of seed.repos ?? []) {
       const branches = repo.branches ?? {};
@@ -231,8 +237,8 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
 
   // --- the provider ----------------------------------------------------------------------------
 
-  installUrl(state: string): string {
-    return `${this.env.GITHUB_URL}/apps/otterflo-fake/installations/new?state=${encodeURIComponent(state)}`;
+  async installUrl(input: { state: string }): Promise<string> {
+    return `${this.env.GITHUB_URL}/apps/otterflo-fake/installations/new?state=${encodeURIComponent(input.state)}`;
   }
 
   async confirmLink(input: { installationId: string; code?: string }): Promise<LinkInfo & { verifiedPerson: boolean }> {
@@ -242,10 +248,10 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     return { ...found, verifiedPerson: input.code === `fake-code:${input.installationId}` };
   }
 
-  async gitUpstream(link: GithubLink, repo: string, access: 'read' | 'write', actingFor: ActingFor): Promise<GitUpstream> {
+  async gitUpstream(link: GithubLink, repo: string, access: 'read' | 'write', actingFor: ActingFor, run?: UpstreamRun): Promise<GitUpstream> {
     this.failing();
     const found = this.visible(link, repo);
-    this.upstreams.push({ repo, access, actingFor: actingFor.userId });
+    this.upstreams.push({ repo, access, actingFor: actingFor.userId, ...(run ? { run } : {}) });
     this.tokens += 1;
     return {
       url: found.gitUrl ?? `${this.env.GITHUB_URL}/${repo}.git`,

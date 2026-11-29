@@ -1,0 +1,313 @@
+// GitHub's REST calls Otterflo makes (contracts/github.md, "Providers", seam (b), and "Reads"),
+// written once for every provider that reaches GitHub's REST API: the direct provider sends them
+// to GitHub with an installation token it mints; the cloud provider sends the same calls through
+// Otterflo Cloud's pass-through, which mints the token and answers GitHub's answer as it is
+// (contracts/cloud-services.md, "The three seams"). Only `send` differs: the mapping, the ETag
+// cache and the rate-limit reading are shared. Framework-free.
+import {
+  type ActingFor,
+  type BranchInfo,
+  type CheckInfo,
+  checkFromGithub,
+  type CommitInfo,
+  type CompareInfo,
+  type FileBytes,
+  type FolderEntryInfo,
+  type GithubLink,
+  type GithubReads,
+  ProviderError,
+  type PullDetails,
+  pullDetailsFromGithub,
+  type PullInfo,
+  pullFromGithub,
+  type RepoInfo,
+} from './github-provider.js';
+import { clockUtc, FIXED_MS, FRESH_MS, RateLimits, RestCache } from './rest-cache.js';
+
+/** Repository permissions an installation token asks for: only what its call needs. */
+export type TokenPermissions = Partial<Record<'contents' | 'pull_requests' | 'checks' | 'metadata' | 'issues', 'read' | 'write'>>;
+
+/** One REST call, as both providers send it. */
+export interface RestRequest {
+  method: 'GET' | 'POST';
+  /** GitHub's path and query: `/repos/acme/app/pulls?state=open`. */
+  path: string;
+  /** What an installation token for it needs (the direct provider mints one; the cloud mints its own). */
+  permissions: TokenPermissions;
+  /** The repo it is about (`owner/name`): its token is narrowed to it. */
+  repo?: string;
+  accept?: string;
+  ifNoneMatch?: string;
+  body?: unknown;
+  timeoutMs?: number;
+  /** Read only the answer's first bytes (a raw file over 1 MB). */
+  maxBytes?: number;
+}
+
+/** GitHub's answer, any status. Throwing ProviderError is for when there is none (status 0) or the provider refused. */
+export interface RestAnswer {
+  status: number;
+  headers: { get(name: string): string | null };
+  text: string;
+  /** With `maxBytes`: the first bytes (at most `maxBytes` + 1). */
+  bytes?: Buffer;
+}
+
+export const GITHUB_JSON = 'application/vnd.github+json';
+export const GITHUB_API_VERSION = '2022-11-28';
+
+interface GithubRepo {
+  id: number;
+  full_name: string;
+  private: boolean;
+  default_branch: string;
+  description?: string | null;
+  language?: string | null;
+  pushed_at?: string | null;
+}
+
+const repoInfo = (repo: GithubRepo): RepoInfo => ({
+  id: String(repo.id),
+  repo: repo.full_name,
+  private: repo.private,
+  defaultBranch: repo.default_branch,
+  description: repo.description ?? null,
+  language: repo.language ?? null,
+  pushedAt: repo.pushed_at ?? null,
+});
+
+/** A path in a REST URL: each name encoded, the slashes kept. */
+const urlPath = (path: string) => path.split('/').filter(Boolean).map(encodeURIComponent).join('/');
+const isSha = (ref: string) => /^[0-9a-f]{40}$/.test(ref);
+
+/** A GitHub contents answer for one item. */
+interface GithubContent {
+  type: 'file' | 'dir' | 'symlink' | 'submodule';
+  name: string;
+  path: string;
+  size: number;
+  content?: string;
+  encoding?: string;
+}
+
+/** GitHub's words for a refusal, when its body has them. */
+export function githubMessage(status: number, text: string): string {
+  try {
+    const parsed = JSON.parse(text) as { message?: string };
+    if (parsed.message) return `GitHub answered ${status}: ${parsed.message}`;
+  } catch {
+    // Not JSON: the status says enough.
+  }
+  return `GitHub answered ${status}.`;
+}
+
+/**
+ * The REST calls and reads of a provider that reaches GitHub's REST API, through `send`. GET reads
+ * are kept with their ETags (contracts/github.md, "Where reads come from") and each installation's
+ * rate limit is read from GitHub's headers, whichever way they came.
+ */
+export abstract class GithubRest implements GithubReads {
+  /** GET answers with their ETags. */
+  readonly cache = new RestCache();
+  readonly limits = new RateLimits();
+
+  /** One call to GitHub for the link's installation. Throws ProviderError when no answer came. */
+  protected abstract send(link: GithubLink, request: RestRequest): Promise<RestAnswer>;
+
+  async repositories(link: GithubLink, max: number): Promise<RepoInfo[]> {
+    const found: GithubRepo[] = [];
+    for (let page = 1; found.length < max; page += 1) {
+      const answer = await this.rest<{ repositories: GithubRepo[] }>(link, { method: 'GET', path: `/installation/repositories?per_page=100&page=${page}`, permissions: { metadata: 'read' } });
+      found.push(...answer.repositories);
+      if (answer.repositories.length < 100) break;
+    }
+    return found
+      .slice(0, max)
+      .map(repoInfo)
+      .sort((a, b) => a.repo.localeCompare(b.repo));
+  }
+
+  async repository(link: GithubLink, repo: string): Promise<RepoInfo> {
+    return repoInfo(await this.rest<GithubRepo>(link, { method: 'GET', path: `/repos/${repo}`, permissions: { metadata: 'read' }, repo }));
+  }
+
+  async branchExists(link: GithubLink, repo: string, branch: string): Promise<boolean> {
+    try {
+      await this.rest(link, { method: 'GET', path: `/repos/${repo}/branches/${branch.split('/').map(encodeURIComponent).join('/')}`, permissions: { contents: 'read' }, repo });
+      return true;
+    } catch (error) {
+      if (error instanceof ProviderError && error.status === 404 && !error.problem) return false;
+      throw error;
+    }
+  }
+
+  async openPullFrom(link: GithubLink, repo: string, branch: string): Promise<PullInfo | null> {
+    const owner = repo.split('/')[0]!;
+    const pulls = await this.rest<Parameters<typeof pullFromGithub>[0][]>(link, {
+      method: 'GET',
+      path: `/repos/${repo}/pulls?state=open&head=${encodeURIComponent(`${owner}:${branch}`)}`,
+      permissions: { pull_requests: 'read' },
+      repo,
+    });
+    return pulls[0] ? pullFromGithub(pulls[0]) : null;
+  }
+
+  /** As the App: the pull request shows as the App's bot, whoever the run's person is. */
+  async openPull(link: GithubLink, repo: string, input: { title: string; head: string; base: string; body: string; draft: boolean }, _actingFor?: ActingFor): Promise<PullInfo> {
+    return pullFromGithub(await this.rest(link, { method: 'POST', path: `/repos/${repo}/pulls`, permissions: { pull_requests: 'write' }, repo, body: input }));
+  }
+
+  async checks(link: GithubLink, repo: string, ref: string): Promise<CheckInfo[]> {
+    const answer = await this.get<{ check_runs: Array<Parameters<typeof checkFromGithub>[0]> }>(
+      link,
+      repo,
+      { checks: 'read' },
+      `/repos/${repo}/commits/${encodeURIComponent(ref)}/check-runs?per_page=100`,
+      FRESH_MS,
+    );
+    return answer.check_runs.map(checkFromGithub);
+  }
+
+  async comment(link: GithubLink, repo: string, number: number, body: string, _actingFor: ActingFor): Promise<void> {
+    await this.rest(link, { method: 'POST', path: `/repos/${repo}/issues/${number}/comments`, permissions: { pull_requests: 'write' }, repo, body: { body } });
+  }
+
+  // --- reads (contracts/github.md, "Reads"): REST, for when no runner's mirror answers ----------
+
+  async commitOf(link: GithubLink, repo: string, ref: string): Promise<string> {
+    if (isSha(ref)) return ref;
+    const sha = await this.get<string>(link, repo, { contents: 'read' }, `/repos/${repo}/commits/${encodeURIComponent(ref)}`, FRESH_MS, 'application/vnd.github.sha');
+    return sha.trim();
+  }
+
+  async branches(link: GithubLink, repo: string, max: number): Promise<BranchInfo[]> {
+    const found: BranchInfo[] = [];
+    for (let page = 1; found.length < max && page <= 10; page += 1) {
+      const answer = await this.get<Array<{ name: string; commit: { sha: string } }>>(link, repo, { contents: 'read' }, `/repos/${repo}/branches?per_page=100&page=${page}`, FRESH_MS);
+      found.push(...answer.map((branch) => ({ name: branch.name, sha: branch.commit.sha })));
+      if (answer.length < 100) break;
+    }
+    return found.slice(0, max);
+  }
+
+  async listPulls(link: GithubLink, repo: string, state: 'open' | 'closed' | 'all', max: number): Promise<PullDetails[]> {
+    const answer = await this.get<Array<Parameters<typeof pullDetailsFromGithub>[0]>>(
+      link,
+      repo,
+      { pull_requests: 'read' },
+      `/repos/${repo}/pulls?state=${state}&sort=created&direction=desc&per_page=${Math.min(Math.max(max, 1), 100)}`,
+      FRESH_MS,
+    );
+    return answer.slice(0, max).map(pullDetailsFromGithub);
+  }
+
+  async folder(link: GithubLink, repo: string, sha: string, path: string): Promise<FolderEntryInfo[]> {
+    const answer = await this.get<GithubContent | GithubContent[]>(link, repo, { contents: 'read' }, `/repos/${repo}/contents/${urlPath(path)}?ref=${sha}`, FIXED_MS);
+    if (!Array.isArray(answer)) throw new ProviderError(404, `${path} is a file, not a folder.`);
+    return answer.map((item) => ({
+      name: item.name,
+      path: item.path,
+      kind: item.type === 'dir' ? 'folder' : 'file',
+      size: item.type === 'file' || item.type === 'symlink' ? item.size : null,
+    }));
+  }
+
+  async lastCommit(link: GithubLink, repo: string, sha: string, path: string): Promise<CommitInfo | null> {
+    const query = `sha=${sha}&per_page=1${path ? `&path=${encodeURIComponent(path)}` : ''}`;
+    const answer = await this.get<Array<{ sha: string; commit: { message: string; author: { name: string; date: string } | null } }>>(
+      link,
+      repo,
+      { contents: 'read' },
+      `/repos/${repo}/commits?${query}`,
+      FIXED_MS,
+    );
+    const commit = answer[0];
+    if (!commit) return null;
+    return { sha: commit.sha, message: commit.commit.message.split('\n')[0]!.slice(0, 200), author: commit.commit.author?.name ?? '', date: commit.commit.author?.date ?? '' };
+  }
+
+  async file(link: GithubLink, repo: string, sha: string, path: string, maxBytes: number): Promise<FileBytes> {
+    const answer = await this.get<GithubContent | GithubContent[]>(link, repo, { contents: 'read' }, `/repos/${repo}/contents/${urlPath(path)}?ref=${sha}`, FIXED_MS);
+    if (Array.isArray(answer) || answer.type === 'dir') throw new ProviderError(404, `${path} is a folder, not a file.`);
+    if (answer.type === 'submodule') return { size: 0, bytes: Buffer.alloc(0), truncated: false };
+    if (answer.encoding === 'base64' && typeof answer.content === 'string' && (answer.content || answer.size === 0)) {
+      const bytes = Buffer.from(answer.content, 'base64');
+      return { size: answer.size, bytes: bytes.subarray(0, maxBytes), truncated: bytes.length > maxBytes };
+    }
+    // Over 1 MB GitHub leaves the content out: its first bytes, raw, and no more.
+    const bytes = await this.rawStart(link, repo, `/repos/${repo}/contents/${urlPath(path)}?ref=${sha}`, maxBytes);
+    return { size: answer.size, bytes, truncated: answer.size > bytes.length };
+  }
+
+  async compare(link: GithubLink, repo: string, base: string, head: string): Promise<CompareInfo> {
+    const answer = await this.get<{ ahead_by: number; behind_by: number; files?: Array<{ filename: string; status: string; patch?: string }> }>(
+      link,
+      repo,
+      { contents: 'read' },
+      `/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`,
+      isSha(base) && isSha(head) ? FIXED_MS : FRESH_MS,
+    );
+    return {
+      aheadBy: answer.ahead_by,
+      behindBy: answer.behind_by,
+      files: (answer.files ?? []).map((file) => ({
+        path: file.filename,
+        status: file.status === 'added' || file.status === 'removed' || file.status === 'renamed' ? file.status : 'modified',
+        patch: file.patch ?? null,
+      })),
+    };
+  }
+
+  // --- the calls ------------------------------------------------------------------------------
+
+  /** One call: a 2xx answer's JSON, else ProviderError with GitHub's words. */
+  protected async rest<T>(link: GithubLink, request: RestRequest): Promise<T> {
+    const answer = await this.send(link, { timeoutMs: 15_000, ...request });
+    if (answer.status < 200 || answer.status >= 300) throw new ProviderError(answer.status, githubMessage(answer.status, answer.text));
+    return (answer.text ? JSON.parse(answer.text) : null) as T;
+  }
+
+  /**
+   * A GET for a read, kept with its ETag (contracts/github.md, "Where reads come from"): a kept
+   * answer is used for `keepMs`, then asked again with `If-None-Match` (GitHub's 304 doesn't count
+   * against its rate limit). While the installation's rate limit is used up, or GitHub is out of
+   * reach, a kept answer is used however old it is.
+   */
+  protected async get<T>(link: GithubLink, repo: string, permissions: TokenPermissions, path: string, keepMs: number, accept = GITHUB_JSON): Promise<T> {
+    const key = `${link.installationId} ${accept} ${path}`;
+    const parse = (body: string): T => (accept === GITHUB_JSON ? (JSON.parse(body) as T) : (body as T));
+    const fresh = this.cache.fresh(key);
+    if (fresh) return parse(fresh.body);
+    const kept = this.cache.get(key);
+    const held = this.limits.heldUntil(link.installationId);
+    if (held) {
+      if (kept) return parse(kept.body);
+      throw new ProviderError(429, `GitHub's rate limit for ${repo} is used up until ${clockUtc(held)}. Try again then.`);
+    }
+    let res: RestAnswer;
+    try {
+      res = await this.send(link, { method: 'GET', path, permissions, repo, accept, ...(kept?.etag ? { ifNoneMatch: kept.etag } : {}), timeoutMs: 15_000 });
+    } catch (error) {
+      if (kept && (!(error instanceof ProviderError) || error.transient)) return parse(kept.body);
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(0, `GitHub can't be reached (${error instanceof Error ? error.message : String(error)}).`);
+    }
+    this.limits.note(link.installationId, res.status, res.headers);
+    if (res.status === 304 && kept) return parse(this.cache.renew(key, keepMs)!.body);
+    if (res.status >= 200 && res.status < 300) return parse(this.cache.set(key, res.headers.get('etag'), res.text, keepMs).body);
+    if (RateLimits.refused(res.status, res.headers)) {
+      if (kept) return parse(kept.body);
+      throw new ProviderError(429, `GitHub's rate limit for ${repo} is used up until ${clockUtc(this.limits.heldUntil(link.installationId) ?? Date.now() + 60_000)}. Try again then.`);
+    }
+    if (res.status >= 500 && kept) return parse(kept.body);
+    throw new ProviderError(res.status, githubMessage(res.status, res.text));
+  }
+
+  /** A file's first `maxBytes`, raw: what is past them is never read. */
+  protected async rawStart(link: GithubLink, repo: string, path: string, maxBytes: number): Promise<Buffer> {
+    const res = await this.send(link, { method: 'GET', path, permissions: { contents: 'read' }, repo, accept: 'application/vnd.github.raw+json', timeoutMs: 30_000, maxBytes });
+    this.limits.note(link.installationId, res.status, res.headers);
+    if (res.status < 200 || res.status >= 300) throw new ProviderError(res.status, `GitHub answered ${res.status}.`);
+    return (res.bytes ?? Buffer.from(res.text)).subarray(0, maxBytes);
+  }
+}

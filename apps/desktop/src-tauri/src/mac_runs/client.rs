@@ -89,12 +89,26 @@ pub struct Work {
 #[serde(rename_all = "camelCase")]
 pub struct Heartbeat {
     pub version: String,
+    /// The agents ready here: their CLI and adapter both found (`claude-code`, `codex`).
     pub agents: Vec<String>,
     pub models: Vec<String>,
     pub sandbox: bool,
     pub sources: Vec<String>,
     pub runs: Vec<String>,
+    /// Each ready agent's account, as its own CLI reports it, by harness. Never a credential.
+    pub accounts: std::collections::BTreeMap<String, AccountReport>,
+    /// Claude Code's alone, for an API from before 2026-11-28 (deprecated).
     pub claude_code: ClaudeCodeReport,
+}
+
+/// One agent's account in the heartbeat.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct AccountReport {
+    pub version: Option<String>,
+    pub plan: Option<String>,
+    pub email: Option<String>,
+    /// How its CLI says it is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`.
+    pub method: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -254,16 +268,27 @@ mod tests {
 
     #[test]
     fn sends_the_heartbeat_the_contract_lists() {
+        let codex = AccountReport { version: Some("0.171.0".into()), plan: Some("Plus".into()), email: None, method: Some("chatgpt".into()) };
         let body = serde_json::to_value(Heartbeat {
             version: "0.0.1".into(),
-            agents: vec!["claude-code".into()],
+            agents: vec!["claude-code".into(), "codex".into()],
+            accounts: [("codex".to_string(), codex)].into_iter().collect(),
             claude_code: ClaudeCodeReport { version: Some("2.1.323".into()), plan: Some("Max".into()), email: None },
             ..Heartbeat::default()
         })
         .unwrap();
         assert_eq!(
             body,
-            json!({ "version": "0.0.1", "agents": ["claude-code"], "models": [], "sandbox": false, "sources": [], "runs": [], "claudeCode": { "version": "2.1.323", "plan": "Max", "email": null } })
+            json!({
+                "version": "0.0.1",
+                "agents": ["claude-code", "codex"],
+                "models": [],
+                "sandbox": false,
+                "sources": [],
+                "runs": [],
+                "accounts": { "codex": { "version": "0.171.0", "plan": "Plus", "email": null, "method": "chatgpt" } },
+                "claudeCode": { "version": "2.1.323", "plan": "Max", "email": null }
+            })
         );
     }
 

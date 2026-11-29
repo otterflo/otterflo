@@ -239,7 +239,7 @@ export type MacRunsState = "off" | "connecting" | "online" | "offline" | "error"
 
 /**
  * "Run my tasks on this Mac" for one account's workspace (D19; contracts/desktop.md, "Run my
- * tasks on this Mac"): tasks and chats the person starts run here with their own Claude Code.
+ * tasks on this Mac"): tasks and chats the person starts run here with their own Claude Code or Codex.
  */
 export interface MacRuns {
   on: boolean;
@@ -259,9 +259,65 @@ export interface MacRuns {
     /** "max", as `claude auth status` says. */
     plan: string | null;
     email: string | null;
+    /**
+     * The plan's windows Claude Code's ACP adapter reported in this app's runs, each until it
+     * resets; empty until a run reports one. Apps from before 2026-11-28 don't send it.
+     */
+    limits?: PlanWindow[];
+    /** Installing the adapter (`installClaudeAdapter`). Apps from before 2026-11-28 don't send it. */
+    install?: AdapterInstall;
   };
+  /** Every agent a Mac runs, in the card's order (Claude Code, then Codex). Apps from before 2026-11-28 don't send it. */
+  agents?: MacAgentStatus[];
   /** Runs going on here for this workspace. */
   runs: number;
+}
+
+/** One agent on D19's card: the person's own CLI and its ACP adapter, as the app found them. */
+export interface MacAgentStatus {
+  /** The harness: `claude-code`, `codex`. */
+  id: string;
+  /** "Claude Code", "Codex". */
+  name: string;
+  /** Its CLI was found. */
+  installed: boolean;
+  version: string | null;
+  /** Its ACP adapter was found. */
+  adapter: boolean;
+  /** Both: runs here can use it. */
+  ready: boolean;
+  /** "Max", "Plus", as its CLI says; null for a key, or signed out. */
+  plan: string | null;
+  email: string | null;
+  /** How its CLI is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`. */
+  method: string | null;
+  /** A line for the card, such as a CLI older than its adapter expects. */
+  note: string | null;
+  /** Its plan's windows, each until it resets. */
+  limits: PlanWindow[];
+  install: AdapterInstall;
+}
+
+/** One of the person's plan windows, as the agent reported it (contracts/desktop.md, "Plan limits", "Codex's limits"). */
+export interface PlanWindow {
+  /** `five_hour` (and Codex's `<n>_hour`) is the session; `monthly` Codex's month; the others are weekly. */
+  window: "five_hour" | "seven_day" | "seven_day_opus" | "seven_day_sonnet" | "monthly" | `${number}_hour`;
+  /** 0 to 100, when the adapter said. */
+  percent: number | null;
+  status: "allowed" | "allowed_warning" | "rejected" | null;
+  /** RFC 3339. */
+  resetsAt: string;
+}
+
+/** Install on D19's card (contracts/desktop.md, "Installing the adapter"). */
+export interface AdapterInstall {
+  state: "idle" | "installing" | "failed";
+  /** Why, for `failed`. */
+  message: string | null;
+  /** The adapter's version Install installs: "0.109.1". */
+  version: string;
+  /** The app's folder has an older copy, which isn't used. */
+  update: boolean;
 }
 
 /** Run my tasks on this Mac on the bridge (D19). Apps from before it don't have these. */
@@ -270,6 +326,14 @@ export interface DesktopMacRuns {
   /** Turns it on or off. Refusals: `not_a_drive`, `claude_not_found`, `adapter_not_found`, `signed_out`, `network`, `failed`. */
   setMacRuns(workspaceId: string, on: boolean, options?: AccountOption): Promise<MacRuns>;
   setWhenAway(workspaceId: string, whenAway: WhenAway, options?: AccountOption): Promise<MacRuns>;
+  /**
+   * Installs Claude Code's ACP adapter, pinned, into the app's own folder, and resolves with
+   * `macRuns` once it is done. Refusals: `node_not_found`, `install_failed`. Apps from before
+   * 2026-11-28 don't have it.
+   */
+  installClaudeAdapter?(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
+  /** The same for any agent's adapter (`"claude-code"`, `"codex"`). Apps from before 2026-11-28 don't have it. */
+  installAdapter?(workspaceId: string, agent: string, options?: AccountOption): Promise<MacRuns>;
 }
 
 /** The menu bar extra's own actions (not part of the bridge). */

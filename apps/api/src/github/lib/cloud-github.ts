@@ -1,0 +1,101 @@
+// GitHub through Otterflo Cloud (contracts/cloud-services.md, "GitHub: the `cloud` provider"): the
+// wire's names, the cloud's refusals as the provider's errors, and the words people read when an
+// install comes back refused. Framework-free.
+import { AppError, unavailable } from '../../common/lib/errors.js';
+import { CloudError } from '../../cloud/lib/cloud-wire.js';
+import { ProviderError } from './github-provider.js';
+
+/** On every answer of the REST pass-through that is GitHub's own, so its 404 is told apart from the cloud's. */
+export const GITHUB_UPSTREAM_HEADER = 'otterflo-upstream';
+
+/** The server's setup route, under `API_PUBLIC_URL`: where an install session sends the browser back. */
+export const GITHUB_SETUP_PATH = '/v1/github/setup';
+
+/** Why an install session failed (the cloud's `INSTALL_SESSION_ERRORS`). */
+export const INSTALL_SESSION_ERRORS = [
+  'installation_in_use',
+  'not_your_installation',
+  'oauth_missing',
+  'oauth_refused',
+  'installation_not_found',
+  'install_requested',
+  'expired',
+  'github_unavailable',
+] as const;
+export type InstallSessionError = (typeof INSTALL_SESSION_ERRORS)[number];
+
+/** `GET /v1/github/install-sessions/:id`. */
+export interface InstallSession {
+  id: string;
+  status: 'pending' | 'bound' | 'failed' | 'expired';
+  setupAction: string | null;
+  installation: { installationId: string; account: { login: string; type: string }; repositorySelection: string; suspended: boolean } | null;
+  verifiedPerson: boolean;
+  error: InstallSessionError | null;
+  expiresAt: string;
+}
+
+/** `GET /v1/github/installations`: one installation bound to a workspace of this server. */
+export interface CloudInstallation {
+  installationId: string;
+  workspaceId: string;
+  account: { login: string; type: string };
+  repositorySelection: string;
+  suspended: boolean;
+  boundAt: string;
+}
+
+/** What the browser's return says when an install failed (`?github=error&reason=`), in people's words. */
+export function installErrorMessage(error: string | null | undefined, login: string | null = null): string {
+  switch (error) {
+    case 'installation_in_use':
+      return `${login ?? 'This GitHub account'} is linked to another Otterflo workspace. Remove it there first.`;
+    case 'not_your_installation':
+      return "Your GitHub account can't open that installation.";
+    case 'oauth_missing':
+    case 'oauth_refused':
+      return "GitHub didn't confirm who installed the App. Try again.";
+    case 'installation_not_found':
+      return "GitHub doesn't know that installation any more. Install the App again.";
+    case 'install_requested':
+      return 'GitHub asked an owner of the account to approve the install. Connect GitHub again once they have.';
+    case 'expired':
+      return 'The install link expired. Start again from Otterflo.';
+    case 'github_unavailable':
+      return "GitHub can't be reached right now. Try again shortly.";
+    default:
+      return "GitHub didn't confirm the installation.";
+  }
+}
+
+const NOT_LINKED = "This server isn't linked to Otterflo Cloud, so GitHub through it is off. A server admin can link it again in Settings › Otterflo Cloud.";
+const SERVICE_OFF = 'GitHub through Otterflo Cloud is off on this server. A server admin can turn it on in Settings › Otterflo Cloud.';
+const PLAN_LIMIT = "This server's plan has used its GitHub calls for the month. A server admin can change the plan on app.otterflo.com.";
+const LINK_GONE = "GitHub isn't connected for this workspace through Otterflo Cloud any more. An owner or admin installs the App again in Settings › Plugins.";
+const UNREACHABLE = "Otterflo Cloud can't be reached right now. Try again shortly.";
+
+/**
+ * A refusal or failure of Otterflo Cloud's GitHub service as the provider's error. GitHub's own
+ * answers never come here (they carry `Otterflo-Upstream`); these are the cloud's: unreachable and
+ * 5xx are transient; a repo the App can't see, or that moved, is GitHub's 404 to the callers; the
+ * rest answer the API's request with the cloud's reason (`problem`).
+ */
+export function cloudProviderError(error: unknown): ProviderError {
+  if (error instanceof ProviderError) return error;
+  if (!(error instanceof CloudError)) return new ProviderError(0, error instanceof Error ? error.message : String(error));
+  const reason = typeof error.details?.reason === 'string' ? error.details.reason : null;
+  if (error.status === 0) return new ProviderError(0, error.message, unavailable(UNREACHABLE));
+  if (error.code === 'plan_limit') return new ProviderError(403, error.message, new AppError('plan_limit', PLAN_LIMIT, 403, { service: 'github', ...(error.details ?? {}) }));
+  if (error.code === 'service_off') return new ProviderError(403, error.message, new AppError('service_off', SERVICE_OFF, 403));
+  if (error.status === 401 || error.code === 'not_linked' || error.code === 'server_mismatch') return new ProviderError(409, error.message, unavailable(NOT_LINKED));
+  if (error.status === 426) return new ProviderError(409, error.message, new AppError('upgrade_required', error.message, 503));
+  if (error.status === 429) return new ProviderError(429, error.message, new AppError('rate_limited', error.message, 429));
+  if (error.status >= 500) return new ProviderError(error.status, error.message, unavailable(error.message));
+  if (error.status === 404) {
+    if (reason === 'repository_not_reachable' || reason === 'other_account' || reason === 'moved') return new ProviderError(404, error.message);
+    if (reason === 'not_allowlisted') return new ProviderError(501, error.message);
+    return new ProviderError(409, error.message, unavailable(LINK_GONE));
+  }
+  if (error.code === 'installation_in_use') return new ProviderError(409, error.message);
+  return new ProviderError(error.status, error.message);
+}

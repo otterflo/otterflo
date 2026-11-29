@@ -1,11 +1,11 @@
 //! "Run my tasks on this Mac" (contracts/desktop.md; the API side is contracts/remote-runners.md,
 //! "A person's Mac"): tasks and chats a person starts themselves, and sends to this Mac, run here
-//! with their own signed-in Claude Code, in the workspace's folder or drive.
+//! with their own signed-in agent (Claude Code or Codex), in the workspace's folder or drive.
 //!
 //! The rule above everything else: only runs the person starts themselves come here. The API
 //! sends this Mac's token nothing else, and the app takes only what its token is sent. Otterflo
-//! never touches the person's Claude login: the app starts their own `claude` through its ACP
-//! adapter, and Claude Code calls Anthropic itself.
+//! never touches the person's Claude or ChatGPT login: the app starts their own `claude` or
+//! `codex` through its ACP adapter, and the agent calls Anthropic or OpenAI itself.
 //!
 //! The app makes the runner's calls itself rather than embedding `otterflo-runner remote`: a run
 //! here has no sandbox, model proxy, budget, save-back or data source, which is most of what the
@@ -14,31 +14,41 @@
 //!
 //! - [`MacRuns`]: the switch per account and workspace (D19), each Mac's channel (heartbeats and
 //!   the work poll) and its runs, at most [`MAX_RUNS`] at once.
+//! - [`agents`]: the agents a Mac runs, and what differs between them.
 //! - [`run`]: one run, from its context to its last event.
+//! - [`limits`]: the person's plan limits, as the agents report them.
 
 pub mod acp;
+pub mod agents;
 pub mod client;
 pub mod events;
+pub mod limits;
 pub mod rules;
 pub mod run;
 pub mod signal;
 pub mod store;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::{Value, json};
 
-use self::client::{ClaudeCodeReport, Client, ClientError, Heartbeat};
+pub use self::agents::{AgentInfo, ENTRYPOINT, Harness};
+/// What a parent Claude Code session exports (kept under its first name).
+pub use self::agents::CLAUDE_PARENT_SESSION_VARS as PARENT_SESSION_VARS;
+use self::client::{AccountReport, ClaudeCodeReport, Client, ClientError, Heartbeat};
 use self::events::{LeasePoster, Outbox};
-use self::run::{AgentCommand, RunHandle, RunIo, RunSpec, StopReason};
+use self::limits::{PlanLimit, Seen, Usage, WindowView};
+use self::run::{RunHandle, RunIo, RunSpec, StopReason};
 use self::signal::Signal;
 use self::store::{MacRecord, Store, WhenAway};
 use crate::accounts::keychain::SecretStore;
+use crate::claude_code::adapter_install::{self, Pinned};
 use crate::state::{BridgeError, BridgeResult};
 
 /// Runs at once on this Mac, all its tokens together.
@@ -47,8 +57,11 @@ const HEARTBEAT: Duration = Duration::from_secs(15);
 /// How long a work poll waits for work.
 const WORK_WAIT: u64 = 25;
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
-/// How often the app looks for Claude Code, its adapter and its sign-in again.
-const CLAUDE_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often the app looks for the agents, their adapters and their sign-ins again (and, while a
+/// Mac is on, asks Codex about its account and limits).
+const AGENTS_EVERY: Duration = Duration::from_secs(5 * 60);
+/// D19's card opening asks Codex again at most this often.
+const CARD_PROBE_EVERY: Duration = Duration::from_secs(60);
 /// How often the app checks each Mac's account and workspace are still here.
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 /// How long a quitting app waits for its runs to end.
@@ -57,37 +70,6 @@ const QUIT_WAIT: Duration = Duration::from_secs(5);
 /// What the app says when the API refuses a Mac's token.
 pub const REFUSED_MESSAGE: &str =
     "Otterflo turned down this Mac's token: it was turned off somewhere else, or you left the workspace. Turn it on again to use it.";
-
-/// What the app found of the person's Claude Code.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ClaudeInfo {
-    /// Their `claude`.
-    pub claude: Option<PathBuf>,
-    pub version: Option<String>,
-    /// `claude-agent-acp`.
-    pub adapter: Option<PathBuf>,
-    /// The login shell's `PATH`.
-    pub path_var: Option<String>,
-    pub plan: Option<String>,
-    pub email: Option<String>,
-}
-
-impl ClaudeInfo {
-    /// Claude Code and its adapter are both here: this Mac can run Claude Code's runs.
-    pub fn ready(&self) -> bool {
-        self.claude.is_some() && self.adapter.is_some()
-    }
-
-    /// How a run starts the adapter: the login shell's `PATH`, and the person's own `claude`.
-    pub fn command(&self) -> Option<AgentCommand> {
-        let (claude, adapter) = (self.claude.as_ref()?, self.adapter.as_ref()?);
-        let mut env = vec![("CLAUDE_CODE_EXECUTABLE".to_string(), claude.display().to_string())];
-        if let Some(path) = &self.path_var {
-            env.push(("PATH".to_string(), path.clone()));
-        }
-        Some(AgentCommand { program: adapter.clone(), env })
-    }
-}
 
 /// What the manager needs from the rest of the app (AppState, or a test's stand-in).
 #[async_trait]
@@ -98,16 +80,20 @@ pub trait Host: Send + Sync {
     fn session(&self, user_id: &str) -> Option<String>;
     /// The workspace on this Mac: its workspace folder, or its drive's folder.
     async fn root(&self, user_id: &str, workspace_id: &str) -> Option<PathBuf>;
-    /// Claude Code changed a file: record it as the hook does.
-    fn edited(&self, path: &Path, session: Option<&str>);
+    /// An agent changed a file in a run here: record it as the hook does, labeled for that agent.
+    fn edited(&self, path: &Path, session: Option<&str>, agent: Harness);
     /// D19's card changed (`mac-runs`).
     fn changed(&self);
-    /// Claude Code, its adapter and its sign-in, looked for again.
-    async fn claude(&self) -> ClaudeInfo;
+    /// The login shell's `PATH`, once for a look at every agent.
+    async fn shell_path(&self) -> String;
+    /// One agent, looked for again: its CLI, its adapter and its sign-in. With `probe`, Codex's
+    /// account probe runs too (its plan, email and windows, in `usage`).
+    async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo;
 }
 
 // Views -------------------------------------------------------------------------------------------
 
+/// D19's Claude Code, in the shape web builds from before 2026-11-28 read (`claudeCode`).
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ClaudeView {
@@ -116,6 +102,69 @@ pub struct ClaudeView {
     pub adapter: bool,
     pub plan: Option<String>,
     pub email: Option<String>,
+    /// The plan's windows the adapter reported in this app's runs ("Session 62% · resets
+    /// 3:40 PM"), each until it resets. Empty until a run reports one.
+    pub limits: Vec<WindowView>,
+    /// Installing the adapter (`installClaudeAdapter`).
+    pub install: InstallView,
+}
+
+/// One agent on D19's card (`agents`).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentView {
+    /// The harness: `claude-code`, `codex`.
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Its CLI was found.
+    pub installed: bool,
+    pub version: Option<String>,
+    /// Its ACP adapter was found.
+    pub adapter: bool,
+    /// Both: this Mac reports it, and runs it.
+    pub ready: bool,
+    pub plan: Option<String>,
+    pub email: Option<String>,
+    pub method: Option<String>,
+    /// A line for the card: a CLI older than its adapter expects.
+    pub note: Option<String>,
+    /// Its plan's windows, each until it resets.
+    pub limits: Vec<WindowView>,
+    /// Installing its adapter (`installAdapter`).
+    pub install: InstallView,
+}
+
+/// Install on D19's card.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InstallView {
+    /// `idle`, `installing` or `failed`.
+    pub state: &'static str,
+    /// Why, for `failed`.
+    pub message: Option<String>,
+    /// The adapter's version Install installs.
+    pub version: String,
+    /// The app's folder has an older copy, which isn't used: Install updates it.
+    pub update: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Installing {
+    Idle,
+    Now,
+    Failed(String),
+}
+
+/// Puts `Now` back to `Idle` when an install's call ends without saying how it went.
+struct ResetInstalling<'a>(&'a Mutex<BTreeMap<Harness, Installing>>, Harness);
+
+impl Drop for ResetInstalling<'_> {
+    fn drop(&mut self) {
+        let mut installing = self.0.lock().unwrap();
+        if installing.get(&self.1) == Some(&Installing::Now) {
+            installing.insert(self.1, Installing::Idle);
+        }
+    }
 }
 
 /// D19's card (`macRuns`).
@@ -129,7 +178,10 @@ pub struct MacRunsView {
     /// `off`, `connecting`, `online`, `offline` or `error`.
     pub state: &'static str,
     pub message: Option<String>,
+    /// Claude Code's entry of `agents`, in its older shape.
     pub claude_code: ClaudeView,
+    /// Every agent a Mac runs, in D19's order.
+    pub agents: Vec<AgentView>,
     /// Runs going on here for this workspace.
     pub runs: usize,
 }
@@ -166,9 +218,20 @@ pub struct MacRuns {
     starting: Mutex<HashMap<String, String>>,
     /// Stops that came for runs still starting.
     stops: Mutex<HashSet<String>>,
-    claude: Mutex<ClaudeInfo>,
+    /// What the app found of each agent a Mac runs.
+    agents: Mutex<BTreeMap<Harness, AgentInfo>>,
     /// Why a Mac turned off by itself (its token refused), by key, for D19.
     messages: Mutex<HashMap<String, String>>,
+    /// Each agent's plan windows, as it reported them, for D19.
+    limits: Mutex<BTreeMap<Harness, Seen>>,
+    /// The app's data folder: Install's folders and the account probe's are in it.
+    data_dir: PathBuf,
+    /// What Install installs, for each agent.
+    pins: BTreeMap<Harness, Pinned>,
+    installing: Mutex<BTreeMap<Harness, Installing>>,
+    /// When Codex was last asked about its account and limits, and whether it is being asked now.
+    last_probe: Mutex<Option<Instant>>,
+    probing: AtomicBool,
 }
 
 impl MacRuns {
@@ -185,8 +248,14 @@ impl MacRuns {
             runs: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
             stops: Mutex::new(HashSet::new()),
-            claude: Mutex::new(ClaudeInfo::default()),
+            agents: Mutex::new(Harness::ALL.into_iter().map(|harness| (harness, AgentInfo::none(harness))).collect()),
             messages: Mutex::new(HashMap::new()),
+            limits: Mutex::new(BTreeMap::new()),
+            data_dir: data_dir.to_path_buf(),
+            pins: Harness::ALL.into_iter().map(|harness| (harness, Pinned::of(harness))).collect(),
+            installing: Mutex::new(BTreeMap::new()),
+            last_probe: Mutex::new(None),
+            probing: AtomicBool::new(false),
         }))
     }
 
@@ -212,8 +281,8 @@ impl MacRuns {
         if self.host.set(host).is_err() {
             return;
         }
-        self.refresh_claude().await;
         let records = self.store.lock().unwrap().macs.clone();
+        self.refresh_agents(!records.is_empty()).await;
         for record in records {
             match self.tokens.get(&record.key()) {
                 Ok(Some(token)) => self.open(&record.key(), token),
@@ -227,8 +296,10 @@ impl MacRuns {
         let me = self.clone();
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(CLAUDE_EVERY).await;
-                me.refresh_claude().await;
+                tokio::time::sleep(AGENTS_EVERY).await;
+                // Codex is asked about its account and limits only while a Mac is on.
+                let on = !me.store.lock().unwrap().macs.is_empty();
+                me.refresh_agents(on).await;
             }
         });
         let me = self.clone();
@@ -240,23 +311,81 @@ impl MacRuns {
         });
     }
 
-    async fn refresh_claude(&self) -> ClaudeInfo {
-        let Some(host) = self.host() else { return ClaudeInfo::default() };
-        let found = host.claude().await;
-        let changed = {
-            let mut claude = self.claude.lock().unwrap();
-            let changed = *claude != found;
-            *claude = found.clone();
-            changed
-        };
+    /// Every agent, looked for again; with `probe`, Codex is asked about its account and limits.
+    async fn refresh_agents(&self, probe: bool) -> BTreeMap<Harness, AgentInfo> {
+        let Some(host) = self.host().cloned() else { return self.agents_now() };
+        let path_var = host.shell_path().await;
+        let mut changed = false;
+        for harness in Harness::ALL {
+            let asked = probe && harness == Harness::Codex;
+            let found = host.agent(harness, &path_var, asked).await;
+            if asked {
+                *self.last_probe.lock().unwrap() = Some(Instant::now());
+            }
+            changed |= self.found(found);
+        }
         if changed {
             self.changed();
         }
-        found
+        self.agents_now()
     }
 
-    fn claude_now(&self) -> ClaudeInfo {
-        self.claude.lock().unwrap().clone()
+    /// Asks Codex about its account and limits now (the card opened, or a run hit a limit), unless
+    /// it is being asked already. Returns what it said.
+    async fn probe_codex(&self) -> Option<Usage> {
+        if self.probing.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        let Some(host) = self.host().cloned() else {
+            self.probing.store(false, Ordering::SeqCst);
+            return None;
+        };
+        let path_var = host.shell_path().await;
+        let found = host.agent(Harness::Codex, &path_var, true).await;
+        *self.last_probe.lock().unwrap() = Some(Instant::now());
+        let usage = found.usage.clone();
+        if self.found(found) {
+            self.changed();
+        }
+        self.probing.store(false, Ordering::SeqCst);
+        usage
+    }
+
+    /// Takes what was found of an agent. A look without its probe keeps the last probe's account
+    /// for the same CLI; another account forgets the windows the last one reported. True when the
+    /// card changes.
+    fn found(&self, mut found: AgentInfo) -> bool {
+        let harness = found.harness;
+        let usage = found.usage.take();
+        let changed = {
+            let mut agents = self.agents.lock().unwrap();
+            let previous = agents.get(&harness).cloned();
+            if harness == Harness::Codex
+                && usage.is_none()
+                && let Some(previous) = &previous
+                && previous.cli == found.cli
+            {
+                found.plan = previous.plan.clone();
+                found.email = previous.email.clone();
+                found.method = previous.method.clone();
+            }
+            let changed = previous.as_ref() != Some(&found);
+            agents.insert(harness, found.clone());
+            changed
+        };
+        let mut limits = self.limits.lock().unwrap();
+        let seen = limits.entry(harness).or_default();
+        let forgot = seen.account(found.email.as_deref());
+        let replaced = usage.is_some_and(|usage| seen.replace(&usage.windows));
+        changed || forgot || replaced
+    }
+
+    fn agents_now(&self) -> BTreeMap<Harness, AgentInfo> {
+        self.agents.lock().unwrap().clone()
+    }
+
+    fn agent_now(&self, harness: Harness) -> AgentInfo {
+        self.agents.lock().unwrap().get(&harness).cloned().unwrap_or_else(|| AgentInfo::none(harness))
     }
 
     // The bridge ----------------------------------------------------------------------------------
@@ -269,15 +398,23 @@ impl MacRuns {
         Ok((store::key(&owner, workspace_id), owner))
     }
 
-    /// D19's card for one account's workspace.
-    pub fn view(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+    /// D19's card for one account's workspace. Its opening asks Codex about its account and
+    /// limits again, at most once a minute.
+    pub fn view(self: &Arc<Self>, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
         let (key, _) = self.key_for(workspace_id, user_id)?;
+        let stale = self.last_probe.lock().unwrap().is_none_or(|at| at.elapsed() >= CARD_PROBE_EVERY);
+        if stale
+            && self.agent_now(Harness::Codex).cli.is_some()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            let me = self.clone();
+            runtime.spawn(async move { me.probe_codex().await });
+        }
         Ok(self.view_of(&key))
     }
 
     fn view_of(&self, key: &str) -> MacRunsView {
         let record = self.store.lock().unwrap().get(key).cloned();
-        let claude = self.claude_now();
         let link = self.channels.lock().unwrap().get(key).map(|channel| *channel.link.lock().unwrap());
         let message = self.messages.lock().unwrap().get(key).cloned();
         let runs = self.runs.lock().unwrap().values().filter(|run| run.key == key).count()
@@ -289,6 +426,17 @@ impl MacRuns {
             (Some(_), Some(Link::Offline), _) => "offline",
             (Some(_), _, _) => "connecting",
         };
+        let agents: Vec<AgentView> = Harness::ALL.into_iter().map(|harness| self.agent_view(harness)).collect();
+        let claude = &agents[0];
+        let claude_code = ClaudeView {
+            installed: claude.installed,
+            version: claude.version.clone(),
+            adapter: claude.adapter,
+            plan: claude.plan.clone(),
+            email: claude.email.clone(),
+            limits: claude.limits.clone(),
+            install: claude.install.clone(),
+        };
         MacRunsView {
             on: record.is_some(),
             runner_id: record.as_ref().map(|r| r.runner_id.clone()),
@@ -296,14 +444,82 @@ impl MacRuns {
             when_away: record.as_ref().map(|r| r.when_away).unwrap_or_default(),
             state,
             message,
-            claude_code: ClaudeView {
-                installed: claude.claude.is_some(),
-                version: claude.version.clone(),
-                adapter: claude.adapter.is_some(),
-                plan: claude.plan.clone(),
-                email: claude.email.clone(),
-            },
+            claude_code,
+            agents,
             runs,
+        }
+    }
+
+    fn agent_view(&self, harness: Harness) -> AgentView {
+        let agent = self.agent_now(harness);
+        let limits = self.limits.lock().unwrap().get(&harness).map(|seen| seen.views(unix_now())).unwrap_or_default();
+        AgentView {
+            id: harness.id(),
+            name: harness.name(),
+            installed: agent.cli.is_some(),
+            version: agent.version.clone(),
+            adapter: agent.adapter.is_some(),
+            ready: agent.ready(),
+            plan: agent.plan.clone(),
+            email: agent.email.clone(),
+            method: agent.method.clone(),
+            note: agent.note.clone(),
+            limits,
+            install: self.install_view(harness),
+        }
+    }
+
+    fn install_view(&self, harness: Harness) -> InstallView {
+        let (state, message) = match self.installing.lock().unwrap().get(&harness) {
+            None | Some(Installing::Idle) => ("idle", None),
+            Some(Installing::Now) => ("installing", None),
+            Some(Installing::Failed(message)) => ("failed", Some(message.clone())),
+        };
+        let pinned = &self.pins[&harness];
+        InstallView { state, message, version: pinned.version.clone(), update: adapter_install::outdated(&pinned.folder(&self.data_dir), pinned) }
+    }
+
+    /// `installClaudeAdapter(workspaceId)`: `installAdapter(workspaceId, "claude-code")`.
+    pub async fn install_adapter(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        self.install_agent_adapter(workspace_id, Harness::ClaudeCode.id(), user_id).await
+    }
+
+    /// `installAdapter(workspaceId, agent)`: installs that agent's pinned adapter into the app's
+    /// own folder (src/claude_code/adapter_install.rs), with the login shell's `npm`, and looks for
+    /// it again. Resolves with `macRuns` once it is done; a second press while it installs changes
+    /// nothing.
+    pub async fn install_agent_adapter(&self, workspace_id: &str, agent: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
+        let harness = Harness::parse(agent).ok_or_else(|| BridgeError::new("invalid", format!("There is no adapter to install for \"{agent}\".")))?;
+        let (key, _) = self.key_for(workspace_id, user_id)?;
+        {
+            let mut installing = self.installing.lock().unwrap();
+            if installing.get(&harness) == Some(&Installing::Now) {
+                drop(installing);
+                return Ok(self.view_of(&key));
+            }
+            installing.insert(harness, Installing::Now);
+        }
+        // A call dropped halfway leaves Install pressable again.
+        let _reset = ResetInstalling(&self.installing, harness);
+        self.changed();
+        let path_var = match self.agent_now(harness).path_var {
+            Some(path) => path,
+            None => crate::claude_code::detect::shell_path_or_default().await,
+        };
+        let pinned = &self.pins[&harness];
+        let result = adapter_install::install(&pinned.folder(&self.data_dir), pinned, &path_var, &[]).await;
+        self.installing.lock().unwrap().insert(
+            harness,
+            match &result {
+                Ok(_) => Installing::Idle,
+                Err(error) => Installing::Failed(error.message.clone()),
+            },
+        );
+        self.refresh_agents(false).await;
+        self.changed();
+        match result {
+            Ok(_) => Ok(self.view_of(&key)),
+            Err(error) => Err(BridgeError::new(error.code, error.message)),
         }
     }
 
@@ -321,15 +537,15 @@ impl MacRuns {
         if host.root(owner, workspace_id).await.is_none() {
             return Err(BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder on this Mac first."));
         }
-        let claude = self.refresh_claude().await;
-        if claude.claude.is_none() {
-            return Err(BridgeError::new("claude_not_found", "Claude Code isn't installed on this Mac."));
-        }
-        if claude.adapter.is_none() {
-            return Err(BridgeError::new(
-                "adapter_not_found",
-                "Claude Code's ACP adapter isn't installed. Install it with npm install -g @agentclientprotocol/claude-agent-acp.",
-            ));
+        // At least one agent ready: its CLI and its adapter both found.
+        let agents = self.refresh_agents(true).await;
+        if !agents.values().any(AgentInfo::ready) {
+            return Err(match Harness::ALL.into_iter().find(|harness| agents.get(harness).is_some_and(|agent| agent.cli.is_some())) {
+                Some(harness) => {
+                    BridgeError::new("adapter_not_found", format!("{}'s ACP adapter isn't installed. Install it, then turn this on.", harness.name()))
+                }
+                None => BridgeError::new("agent_not_found", "Neither Claude Code nor Codex is installed on this Mac."),
+            });
         }
         let session = host.session(owner).ok_or_else(|| BridgeError::new("signed_out", "This account is signed out. Sign in again."))?;
         let created = self.client.create_mac(&session, workspace_id, &self.device).await.map_err(bridge_error)?;
@@ -525,12 +741,23 @@ impl MacRuns {
         runs
     }
 
+    /// Each agent whose CLI and adapter are here, with its account as its CLI reports it; and
+    /// Claude Code's alone under its older name, for an API from before 2026-11-28.
     pub fn heartbeat_body(&self, key: &str) -> Heartbeat {
-        let claude = self.claude_now();
+        let agents = self.agents_now();
+        let ready: Vec<&AgentInfo> = Harness::ALL.iter().filter_map(|harness| agents.get(harness)).filter(|agent| agent.ready()).collect();
+        let claude = agents.get(&Harness::ClaudeCode).cloned().unwrap_or_else(|| AgentInfo::none(Harness::ClaudeCode));
         Heartbeat {
             version: env!("CARGO_PKG_VERSION").to_string(),
-            agents: if claude.ready() { vec!["claude-code".into()] } else { Vec::new() },
+            agents: ready.iter().map(|agent| agent.harness.id().to_string()).collect(),
             runs: self.runs_of(key),
+            accounts: ready
+                .iter()
+                .map(|agent| {
+                    let report = AccountReport { version: agent.version.clone(), plan: agent.plan.clone(), email: agent.email.clone(), method: agent.method.clone() };
+                    (agent.harness.id().to_string(), report)
+                })
+                .collect(),
             claude_code: ClaudeCodeReport { version: claude.version, plan: claude.plan, email: claude.email },
             ..Heartbeat::default()
         }
@@ -651,7 +878,7 @@ impl MacRuns {
         self.changed();
     }
 
-    async fn run(&self, channel: Arc<Channel>, handle: Arc<RunHandle>, lease: String, outbox: Arc<Outbox>) {
+    async fn run(self: &Arc<Self>, channel: Arc<Channel>, handle: Arc<RunHandle>, lease: String, outbox: Arc<Outbox>) {
         let run_id = handle.run_id.clone();
         let context = match self.context(&lease, &run_id).await {
             Ok(context) => context,
@@ -688,9 +915,19 @@ impl MacRuns {
             Some(record) => host.root(&record.user_id, &record.workspace_id).await,
             None => None,
         };
-        let claude = self.claude_now();
-        let io: Arc<dyn RunIo> = Arc::new(LeaseIo { client: self.client.clone(), lease, run_id, host });
-        run::execute(spec, root, claude.command(), outbox, handle, io).await;
+        // The run's own agent: the person's Claude Code or Codex, as found here.
+        let harness = spec.harness;
+        let agent = self.agent_now(harness);
+        let io: Arc<dyn RunIo> = Arc::new(LeaseIo { client: self.client.clone(), lease, run_id, host, macs: self.clone(), harness });
+        run::execute(spec, root, agent.command(), outbox, handle, io).await;
+    }
+
+    /// A window a run's adapter reported (Claude Code's `usage_update`, or the error of a prompt
+    /// that hit the limit), for D19.
+    fn note_limit(&self, harness: Harness, limit: &PlanLimit) {
+        if self.limits.lock().unwrap().entry(harness).or_default().note(limit) {
+            self.changed();
+        }
     }
 
     /// The run's context, tried again for about a minute while the API is out of reach.
@@ -710,12 +947,15 @@ impl MacRuns {
     }
 }
 
-/// A run's calls with its lease, and its edits through the app.
+/// A run's calls with its lease, its edits through the app, and the plan's windows for D19.
 struct LeaseIo {
     client: Client,
     lease: String,
     run_id: String,
     host: Arc<dyn Host>,
+    macs: Arc<MacRuns>,
+    /// The run's agent: whose edits these are, and whose plan.
+    harness: Harness,
 }
 
 #[async_trait]
@@ -732,8 +972,23 @@ impl RunIo for LeaseIo {
     }
 
     fn edited(&self, path: &Path, session: Option<&str>) {
-        self.host.edited(path, session);
+        self.host.edited(path, session, self.harness);
     }
+
+    fn plan_limit(&self, limit: &PlanLimit) {
+        self.macs.note_limit(self.harness, limit);
+    }
+
+    async fn usage_now(&self) -> Option<Usage> {
+        match self.harness {
+            Harness::Codex => self.macs.probe_codex().await,
+            Harness::ClaudeCode => None,
+        }
+    }
+}
+
+fn unix_now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 fn is_uuid(value: &str) -> bool {
@@ -751,7 +1006,7 @@ fn bridge_error(error: ClientError) -> BridgeError {
 
 // The app as the host ----------------------------------------------------------------------------
 
-/// The app itself: its accounts, places, Claude Code and edit labels (src/state.rs).
+/// The app itself: its accounts, places, agents and edit labels (src/state.rs).
 pub struct AppHost(pub tauri::AppHandle);
 
 #[async_trait]
@@ -772,12 +1027,13 @@ impl Host for AppHost {
         state.workspace_root(&crate::drive_host::domain_id(user_id, workspace_id)).await
     }
 
-    fn edited(&self, path: &Path, session: Option<&str>) {
+    fn edited(&self, path: &Path, session: Option<&str>, agent: Harness) {
         use tauri::Manager;
         self.0.state::<crate::state::AppState>().record_edit(crate::hook_protocol::Edit {
             path: path.display().to_string(),
             tool: "Edit".into(),
             session: session.map(str::to_string),
+            agent: Some(agent.id().to_string()),
         });
     }
 
@@ -786,23 +1042,59 @@ impl Host for AppHost {
         self.0.state::<crate::state::AppState>().notify(crate::state::Change::MacRuns);
     }
 
-    async fn claude(&self) -> ClaudeInfo {
+    async fn shell_path(&self) -> String {
+        crate::claude_code::detect::shell_path_or_default().await
+    }
+
+    async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo {
         use crate::claude_code::{account, detect};
-        let path_var = detect::shell_path_or_default().await;
-        let installed = detect::detect(&self.home()).await;
-        let claude = installed.path.filter(|_| installed.installed).map(PathBuf::from);
-        let adapter = account::find_adapter(Some(&path_var), claude.as_deref());
-        let auth = match &claude {
-            Some(claude) => account::auth_status(claude, &path_var).await,
-            None => None,
-        };
-        ClaudeInfo {
-            claude,
-            version: installed.version,
-            adapter,
-            path_var: Some(path_var),
-            plan: auth.as_ref().and_then(|auth| auth.plan.clone()),
-            email: auth.and_then(|auth| auth.email),
+        let pinned = Pinned::of(harness);
+        let own = adapter_install::installed(&pinned.folder(&self.data_dir()), &pinned);
+        match harness {
+            Harness::ClaudeCode => {
+                let claude = detect::find_in(Some(path_var), &detect::usual_places(&self.home()), detect::executable);
+                let version = match &claude {
+                    Some(claude) => detect::version_of(claude, Some(path_var)).await,
+                    None => None,
+                };
+                let adapter = account::find_adapter(Some(path_var), claude.as_deref(), own);
+                let auth = match &claude {
+                    Some(claude) => account::auth_status(claude, path_var).await,
+                    None => None,
+                };
+                AgentInfo {
+                    cli: claude,
+                    version,
+                    adapter,
+                    path_var: Some(path_var.to_string()),
+                    plan: auth.as_ref().and_then(|auth| auth.plan.clone()),
+                    email: auth.as_ref().and_then(|auth| auth.email.clone()),
+                    method: auth.and_then(|auth| auth.auth_method),
+                    ..AgentInfo::none(harness)
+                }
+            }
+            Harness::Codex => {
+                let (codex, version) = crate::codex::detect::detect(&self.home(), path_var).await;
+                let adapter = crate::codex::account::find_adapter(Some(path_var), codex.as_deref(), own);
+                // The account probe: the person's own `codex app-server`, for a moment.
+                let probed = match (&codex, probe) {
+                    (Some(codex), true) => crate::codex::account::probe(codex, path_var, &self.data_dir().join("codex-probe"), &[]).await,
+                    _ => None,
+                };
+                let account = probed.as_ref().and_then(|probe| probe.account.clone()).unwrap_or_default();
+                AgentInfo {
+                    note: crate::codex::version_note(version.as_deref()),
+                    cli: codex,
+                    version,
+                    adapter,
+                    path_var: Some(path_var.to_string()),
+                    plan: account.plan,
+                    email: account.email,
+                    method: account.method,
+                    usage: probed.map(|probe| probe.usage.unwrap_or_default()),
+                    ..AgentInfo::none(harness)
+                }
+            }
         }
     }
 }
@@ -811,6 +1103,11 @@ impl AppHost {
     fn home(&self) -> PathBuf {
         use tauri::Manager;
         self.0.state::<crate::state::AppState>().config.home.clone()
+    }
+
+    fn data_dir(&self) -> PathBuf {
+        use tauri::Manager;
+        self.0.state::<crate::state::AppState>().config.data_dir.clone()
     }
 }
 
@@ -821,8 +1118,16 @@ mod tests {
 
     struct Fake {
         root: Option<PathBuf>,
-        claude: ClaudeInfo,
+        agents: Vec<AgentInfo>,
         session: Option<String>,
+        /// What Codex's probe answers, when the app asks it: its windows, and its plan and email.
+        probe: Mutex<Option<Usage>>,
+        account: Mutex<Option<(String, String)>>,
+        probes: Mutex<u32>,
+    }
+
+    fn fake(root: Option<PathBuf>, agents: Vec<AgentInfo>, session: Option<String>) -> Arc<Fake> {
+        Arc::new(Fake { root, agents, session, probe: Mutex::new(None), account: Mutex::new(None), probes: Mutex::new(0) })
     }
 
     #[async_trait]
@@ -836,10 +1141,21 @@ mod tests {
         async fn root(&self, _user_id: &str, _workspace_id: &str) -> Option<PathBuf> {
             self.root.clone()
         }
-        fn edited(&self, _path: &Path, _session: Option<&str>) {}
+        fn edited(&self, _path: &Path, _session: Option<&str>, _agent: Harness) {}
         fn changed(&self) {}
-        async fn claude(&self) -> ClaudeInfo {
-            self.claude.clone()
+        async fn shell_path(&self) -> String {
+            "/usr/bin:/bin".into()
+        }
+        async fn agent(&self, harness: Harness, _path_var: &str, probe: bool) -> AgentInfo {
+            let mut found = self.agents.iter().find(|agent| agent.harness == harness).cloned().unwrap_or_else(|| AgentInfo::none(harness));
+            if probe {
+                *self.probes.lock().unwrap() += 1;
+                found.usage = self.probe.lock().unwrap().clone();
+                if let Some((plan, email)) = self.account.lock().unwrap().clone() {
+                    (found.plan, found.email, found.method) = (Some(plan), Some(email), Some("chatgpt".into()));
+                }
+            }
+            found
         }
     }
 
@@ -847,48 +1163,75 @@ mod tests {
         MacRuns::new(url::Url::parse("http://127.0.0.1:9").unwrap(), "test", "Alex’s Mac", dir, Arc::new(MemoryStore::default())).unwrap()
     }
 
+    fn claude(cli: Option<&str>, adapter: Option<&str>) -> AgentInfo {
+        AgentInfo { cli: cli.map(PathBuf::from), adapter: adapter.map(PathBuf::from), ..AgentInfo::none(Harness::ClaudeCode) }
+    }
+
+    fn codex(cli: Option<&str>, adapter: Option<&str>) -> AgentInfo {
+        AgentInfo { cli: cli.map(PathBuf::from), adapter: adapter.map(PathBuf::from), ..AgentInfo::none(Harness::Codex) }
+    }
+
     #[tokio::test]
-    async fn refuses_to_turn_on_without_the_workspace_claude_code_or_its_adapter() {
+    async fn refuses_to_turn_on_without_the_workspace_or_an_agent_with_its_adapter() {
         let dir = tempfile::tempdir().unwrap();
-        let claude = ClaudeInfo {
-            claude: Some("/usr/local/bin/claude".into()),
-            adapter: Some("/usr/local/bin/claude-agent-acp".into()),
-            ..ClaudeInfo::default()
-        };
-        let cases = [
-            (None, claude.clone(), "not_a_drive"),
-            (Some(dir.path().to_path_buf()), ClaudeInfo::default(), "claude_not_found"),
-            (Some(dir.path().to_path_buf()), ClaudeInfo { adapter: None, ..claude.clone() }, "adapter_not_found"),
+        let ready = claude(Some("/usr/local/bin/claude"), Some("/usr/local/bin/claude-agent-acp"));
+        let cases: [(Option<PathBuf>, Vec<AgentInfo>, &str, &str); 5] = [
+            (None, vec![ready.clone()], "not_a_drive", "Turn this workspace on as a drive or a folder on this Mac first."),
+            (Some(dir.path().to_path_buf()), vec![], "agent_not_found", "Neither Claude Code nor Codex is installed on this Mac."),
+            (
+                Some(dir.path().to_path_buf()),
+                vec![claude(Some("/usr/local/bin/claude"), None)],
+                "adapter_not_found",
+                "Claude Code's ACP adapter isn't installed. Install it, then turn this on.",
+            ),
+            (
+                Some(dir.path().to_path_buf()),
+                vec![codex(Some("/opt/homebrew/bin/codex"), None)],
+                "adapter_not_found",
+                "Codex's ACP adapter isn't installed. Install it, then turn this on.",
+            ),
+            // Ready, but nobody to tell the API with.
+            (Some(dir.path().to_path_buf()), vec![codex(Some("/opt/homebrew/bin/codex"), Some("/opt/homebrew/bin/codex-acp"))], "signed_out", "This account is signed out. Sign in again."),
         ];
-        for (root, claude, code) in cases {
+        for (root, agents, code, message) in cases {
             let macs = manager(dir.path());
-            macs.start(Arc::new(Fake { root, claude, session: Some("ofd_x".into()) })).await;
+            let session = (code != "signed_out").then(|| "ofd_x".to_string());
+            macs.start(fake(root, agents, session)).await;
             let refused = macs.set("w1", true, None).await.unwrap_err();
-            assert_eq!(refused.code, code);
+            assert_eq!((refused.code, refused.message.as_str()), (code, message));
             assert_eq!(macs.view("w1", None).unwrap().state, "off");
         }
         // Turning off what is off is fine.
         let macs = manager(dir.path());
-        macs.start(Arc::new(Fake { root: None, claude, session: None })).await;
+        macs.start(fake(None, vec![ready], None)).await;
         assert!(!macs.set("w1", false, None).await.unwrap().on);
     }
 
     #[tokio::test]
-    async fn reports_claude_code_in_the_heartbeat_only_with_its_adapter() {
+    async fn reports_each_agent_in_the_heartbeat_only_with_its_adapter() {
         let dir = tempfile::tempdir().unwrap();
         let macs = manager(dir.path());
-        let claude = ClaudeInfo {
-            claude: Some("/c/claude".into()),
+        let claude = AgentInfo {
             version: Some("2.1.323".into()),
-            adapter: Some("/c/claude-agent-acp".into()),
             path_var: Some("/c:/usr/bin".into()),
             plan: Some("Max".into()),
             email: Some("alex@acme.example".into()),
+            method: Some("claude.ai".into()),
+            ..claude(Some("/c/claude"), Some("/c/claude-agent-acp"))
         };
-        macs.start(Arc::new(Fake { root: None, claude: claude.clone(), session: None })).await;
+        let codex = AgentInfo {
+            version: Some("0.171.0".into()),
+            plan: Some("Plus".into()),
+            email: Some("alex@acme.example".into()),
+            method: Some("chatgpt".into()),
+            ..codex(Some("/opt/homebrew/bin/codex"), Some("/opt/homebrew/bin/codex-acp"))
+        };
+        macs.start(fake(None, vec![claude.clone(), codex.clone()], None)).await;
         let body = macs.heartbeat_body("u1.w1");
-        assert_eq!((body.agents, body.models.len(), body.sandbox, body.sources.len()), (vec!["claude-code".to_string()], 0, false, 0));
+        assert_eq!((body.agents.clone(), body.models.len(), body.sandbox, body.sources.len()), (vec!["claude-code".to_string(), "codex".to_string()], 0, false, 0));
         assert_eq!(body.claude_code.plan.as_deref(), Some("Max"));
+        assert_eq!(body.accounts["codex"], AccountReport { version: Some("0.171.0".into()), plan: Some("Plus".into()), email: Some("alex@acme.example".into()), method: Some("chatgpt".into()) });
+        assert_eq!(body.accounts["claude-code"].method.as_deref(), Some("claude.ai"));
         let view = macs.view("w1", None).unwrap();
         assert_eq!(
             view.claude_code,
@@ -897,17 +1240,163 @@ mod tests {
                 version: Some("2.1.323".into()),
                 adapter: true,
                 plan: Some("Max".into()),
-                email: Some("alex@acme.example".into())
+                email: Some("alex@acme.example".into()),
+                limits: Vec::new(),
+                install: InstallView { state: "idle", message: None, version: Pinned::app().version, update: false },
             }
         );
+        assert_eq!(view.agents.iter().map(|agent| (agent.id, agent.ready, agent.plan.as_deref())).collect::<Vec<_>>(), [
+            ("claude-code", true, Some("Max")),
+            ("codex", true, Some("Plus"))
+        ]);
+        assert_eq!(view.agents[1].install, InstallView { state: "idle", message: None, version: "2.9.0".into(), update: false });
         let command = claude.command().unwrap();
         assert_eq!(command.program, PathBuf::from("/c/claude-agent-acp"));
-        // Only the person's own claude and their PATH: no key, base URL or model.
+        // Only the person's own claude, the app as the entrypoint, and their PATH: no key, base URL or model.
         assert_eq!(
             command.env,
-            vec![("CLAUDE_CODE_EXECUTABLE".to_string(), "/c/claude".to_string()), ("PATH".to_string(), "/c:/usr/bin".to_string())]
+            vec![
+                ("CLAUDE_CODE_EXECUTABLE".to_string(), "/c/claude".to_string()),
+                ("CLAUDE_CODE_ENTRYPOINT".to_string(), "otterflo".to_string()),
+                ("PATH".to_string(), "/c:/usr/bin".to_string())
+            ]
         );
-        assert!(ClaudeInfo { adapter: None, ..claude }.command().is_none());
+        assert!(AgentInfo { adapter: None, ..claude }.command().is_none());
+
+        // Codex without its adapter: not in the heartbeat, its account not sent.
+        let macs = manager(dir.path());
+        macs.start(fake(None, vec![AgentInfo { adapter: None, ..codex }], None)).await;
+        let body = macs.heartbeat_body("u1.w1");
+        assert!(body.agents.is_empty() && body.accounts.is_empty());
+    }
+
+    #[test]
+    fn starts_the_adapter_without_a_parent_sessions_variables() {
+        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 2), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
+            let command = agent.command().unwrap();
+            let process = run::adapter_command(&command, Path::new("/tmp"));
+            let set: HashMap<String, Option<String>> = process
+                .as_std()
+                .get_envs()
+                .map(|(name, value)| (name.to_string_lossy().into_owned(), value.map(|v| v.to_string_lossy().into_owned())))
+                .collect();
+            for name in agent.harness.taken_out() {
+                assert_eq!(set.get(*name), Some(&None), "{name} is taken out");
+            }
+            // Nothing else is set: no key, base URL, model, settings or override.
+            assert_eq!(set.values().filter(|value| value.is_some()).count(), set_count, "{set:?}");
+            match agent.harness {
+                Harness::ClaudeCode => {
+                    assert_eq!(command.remove.len(), 19);
+                    assert_eq!(set.get("CLAUDE_CODE_ENTRYPOINT"), Some(&Some("otterflo".to_string())));
+                    assert_eq!(set.get("CLAUDE_CODE_EXECUTABLE"), Some(&Some("/c/claude".to_string())));
+                }
+                Harness::Codex => {
+                    assert_eq!(set.get("CODEX_PATH"), Some(&Some("/c/codex".to_string())));
+                    for name in ["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE"] {
+                        assert_eq!(set.get(name), Some(&None), "{name}");
+                    }
+                    assert!(!set.contains_key("CODEX_CONFIG") && !set.contains_key("INITIAL_AGENT_MODE") && !set.contains_key("MODEL_PROVIDER"));
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn shows_the_plans_windows_the_adapter_reported_for_this_claude_code_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let macs = manager(dir.path());
+        let claude = AgentInfo { email: Some("alex@acme.example".into()), ..AgentInfo::none(Harness::ClaudeCode) };
+        let host = fake(None, vec![claude], None);
+        macs.start(host.clone()).await;
+        assert!(macs.view("w1", None).unwrap().claude_code.limits.is_empty());
+        let soon = unix_now() + 3600;
+        let five = PlanLimit { window: Some("five_hour".into()), status: Some("allowed_warning".into()), resets_at: Some(soon), percent: Some(62) };
+        macs.note_limit(Harness::ClaudeCode, &five);
+        let limits = macs.view("w1", None).unwrap().claude_code.limits;
+        assert_eq!(
+            limits,
+            vec![WindowView {
+                window: "five_hour".into(),
+                percent: Some(62),
+                status: Some("allowed_warning".into()),
+                resets_at: crate::claude_code::rfc3339(soon as u64)
+            }]
+        );
+        // Every workspace's card: it is this Mac's Claude Code, whatever the workspace.
+        assert_eq!(macs.view("w2", None).unwrap().claude_code.limits.len(), 1);
+        // Codex's windows are its own.
+        assert!(macs.view("w1", None).unwrap().agents[1].limits.is_empty());
+        // Claude Code signed in as someone else: their windows aren't known.
+        assert!(macs.found(AgentInfo { email: Some("sam@acme.example".into()), ..AgentInfo::none(Harness::ClaudeCode) }));
+        assert!(macs.view("w1", None).unwrap().claude_code.limits.is_empty());
+    }
+
+    #[tokio::test]
+    async fn asks_codex_about_its_account_and_keeps_it_between_looks() {
+        let dir = tempfile::tempdir().unwrap();
+        let macs = manager(dir.path());
+        let soon = unix_now() + 3600;
+        let found = codex(Some("/opt/homebrew/bin/codex"), Some("/opt/homebrew/bin/codex-acp"));
+        let host = fake(None, vec![found], None);
+        *host.account.lock().unwrap() = Some(("Plus".into(), "alex@acme.example".into()));
+        *host.probe.lock().unwrap() = Some(Usage {
+            windows: vec![
+                PlanLimit { window: Some("five_hour".into()), status: Some("allowed".into()), resets_at: Some(soon), percent: Some(62) },
+                PlanLimit { window: Some("seven_day".into()), status: Some("allowed".into()), resets_at: Some(soon + 86_400), percent: Some(31) },
+            ],
+            reached: None,
+        });
+        // No Mac on: the app doesn't ask Codex at start.
+        macs.start(host.clone()).await;
+        assert_eq!(*host.probes.lock().unwrap(), 0);
+        // The card opening asks it, once a minute at most.
+        let _ = macs.view("w1", None).unwrap();
+        for _ in 0..50 {
+            if *host.probes.lock().unwrap() == 1 && !macs.view_of("u1.w1").agents[1].limits.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let view = macs.view("w1", None).unwrap();
+        assert_eq!(*host.probes.lock().unwrap(), 1);
+        let windows: Vec<(&str, Option<u8>)> = view.agents[1].limits.iter().map(|w| (w.window.as_str(), w.percent)).collect();
+        assert_eq!(windows, [("five_hour", Some(62)), ("seven_day", Some(31))]);
+        assert_eq!(view.agents[1].plan.as_deref(), Some("Plus"));
+        // A look without asking keeps what Codex said last.
+        macs.refresh_agents(false).await;
+        assert_eq!(macs.view_of("u1.w1").agents[1].email.as_deref(), Some("alex@acme.example"));
+        // A run that hit a limit asks again, whatever the time.
+        assert!(macs.probe_codex().await.is_some());
+        assert_eq!(*host.probes.lock().unwrap(), 2);
+    }
+
+    #[tokio::test]
+    async fn install_says_what_it_installs_and_why_it_couldnt() {
+        let dir = tempfile::tempdir().unwrap();
+        let macs = manager(dir.path());
+        let claude = AgentInfo { path_var: Some("/nonexistent".into()), ..claude(Some("/c/claude"), None) };
+        let codex = AgentInfo { path_var: Some("/nonexistent".into()), ..codex(Some("/c/codex"), None) };
+        macs.start(fake(None, vec![claude, codex], None)).await;
+        let install = macs.view("w1", None).unwrap().claude_code.install;
+        assert_eq!((install.state, install.message.as_deref(), install.update), ("idle", None, false));
+        assert_eq!(install.version, Pinned::app().version);
+        // No Node.js on the login shell's PATH: it says so, and the card keeps saying it.
+        let refused = macs.install_adapter("w1", None).await.unwrap_err();
+        assert_eq!(refused.code, "node_not_found");
+        let install = macs.view("w1", None).unwrap().claude_code.install;
+        assert_eq!((install.state, install.message), ("failed", Some(refused.message)));
+        // Codex's adapter has its own state and words.
+        assert_eq!(macs.view("w1", None).unwrap().agents[1].install.state, "idle");
+        let refused = macs.install_agent_adapter("w1", "codex", None).await.unwrap_err();
+        assert_eq!(refused.message, "Installing Codex's ACP adapter needs Node.js 22 or later, with npm. Install Node.js, then try again.");
+        assert_eq!(macs.view("w1", None).unwrap().agents[1].install.state, "failed");
+        assert_eq!(macs.install_agent_adapter("w1", "opencode", None).await.unwrap_err().code, "invalid");
+        // An older copy of the app's own (another pin) isn't used, and Install offers to update it.
+        std::fs::create_dir_all(dir.path().join("claude-agent-acp")).unwrap();
+        std::fs::write(dir.path().join("claude-agent-acp/.otterflo-installed"), "0.0.1 abc\n").unwrap();
+        assert!(macs.view("w1", None).unwrap().claude_code.install.update);
+        assert!(!macs.view("w1", None).unwrap().agents[1].install.update);
     }
 
     #[tokio::test]
@@ -925,7 +1414,7 @@ mod tests {
         store.save(&dir.path().join("mac-runs.json")).unwrap();
         let macs = manager(dir.path());
         assert!(macs.view_of("u1.w1").on);
-        macs.start(Arc::new(Fake { root: None, claude: ClaudeInfo::default(), session: None })).await;
+        macs.start(fake(None, vec![], None)).await;
         assert!(!macs.view_of("u1.w1").on);
         assert!(Store::load(&dir.path().join("mac-runs.json")).macs.is_empty());
     }

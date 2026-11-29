@@ -5,6 +5,7 @@ import { defineActivity } from "@/shell/activity";
 import { validateUsageSearch } from "@/features/spend/usage";
 import { desktopSettingsRoutes } from "@/features/desktop/routes";
 import { validateSecretsSearch } from "@/features/secrets/search";
+import { validateCloudSearch, validateStorageSearch } from "@/features/cloud/banners";
 import { SettingsLayout } from "./settings-layout";
 
 /** `/settings/teams?team=<id>`: the team open on the right. */
@@ -75,6 +76,20 @@ export const settingsActivity = defineActivity({
           component: lazyRouteComponent(() => import("@/features/spend/usage-page"), "UsagePage"),
         }),
         page("budgets", lazyRouteComponent(() => import("@/features/spend/budgets-page"), "BudgetsPage")),
+        // Otterflo Cloud (W126 to W135b): features/cloud. `?start=link|paste` comes from another page's banner.
+        createRoute({
+          getParentRoute: () => settings,
+          path: "otterflo-cloud",
+          validateSearch: validateCloudSearch,
+          component: lazyRouteComponent(() => import("@/features/cloud/cloud-page"), "OtterfloCloudPage"),
+        }),
+        // Its Storage page (W135a); `?backup=1` opens W135b's dialog.
+        createRoute({
+          getParentRoute: () => settings,
+          path: "otterflo-cloud/storage",
+          validateSearch: validateStorageSearch,
+          component: lazyRouteComponent(() => import("@/features/cloud/storage-page"), "CloudStoragePage"),
+        }),
         // This Mac (D16, D17, D13): the Otterflo app only (features/desktop).
         ...desktopSettingsRoutes(settings),
       ]),

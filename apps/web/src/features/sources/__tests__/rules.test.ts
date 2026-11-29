@@ -2,15 +2,12 @@ import { describe, expect, it } from "vitest";
 import type { Audience, RulesColumn, RulesTable, SourceRules } from "../api";
 import {
   applyMask,
-  applySuggestions,
   audienceForPerson,
   audienceProblem,
   audiencesInput,
   changeCount,
   columnKey,
   emptyDraft,
-  followsSuggestions,
-  isPayment,
   maskedCount,
   moveAudience,
   rebase,
@@ -18,7 +15,6 @@ import {
   setLevel,
   setMask,
   setTableLevel,
-  suggestedColumn,
   toPatch,
   whoGetsWhich,
   withDraft,
@@ -137,38 +133,6 @@ describe("unsaved changes to the rules", () => {
       ],
     };
     expect(rebase(draft, saved)).toEqual({});
-  });
-});
-
-describe("suggestions", () => {
-  it("keeps personal columns visible for the source's own team, masks them elsewhere, and hides payment columns", () => {
-    expect(suggestedColumn(contacts.columns[2]!, rules.audiences, TEAMS.data)).toEqual({
-      audiences: { [owners.id]: "visible", [gtm.id]: "masked", [dev.id]: "masked" },
-      default: "hidden",
-      mask: "email",
-    });
-    expect(isPayment(contacts.columns[3]!)).toBe(true);
-    expect(isPayment(column("iban"))).toBe(true);
-    expect(suggestedColumn(contacts.columns[3]!, rules.audiences, TEAMS.data)?.audiences).toEqual({
-      [owners.id]: "visible",
-      [gtm.id]: "hidden",
-      [dev.id]: "hidden",
-    });
-    expect(suggestedColumn(contacts.columns[4]!, rules.audiences, TEAMS.data)).toBeNull();
-  });
-
-  it("applies only as unsaved changes, and says when a table follows them", () => {
-    expect(followsSuggestions(contacts, emptyDraft, rules.audiences, TEAMS.data)).toBe(false);
-    const draft = applySuggestions(emptyDraft, rules, [contacts], TEAMS.data);
-    expect(Object.keys(draft)).toHaveLength(3);
-    expect(toPatch(draft).find((entry) => entry.column === "full_name")).toEqual({
-      schema: "public",
-      table: "contacts",
-      column: "full_name",
-      audiences: { [owners.id]: "visible", [gtm.id]: "masked", [dev.id]: "masked" },
-      mask: "name",
-    });
-    expect(followsSuggestions(contacts, draft, rules.audiences, TEAMS.data)).toBe(true);
   });
 });
 

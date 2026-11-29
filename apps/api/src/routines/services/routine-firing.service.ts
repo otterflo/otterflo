@@ -5,7 +5,7 @@ import { AgentSettingsService } from '../../agent-settings/services/agent-settin
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
-import { AppError } from '../../common/lib/errors.js';
+import { AppError, unavailable } from '../../common/lib/errors.js';
 import { cappedMode } from '../../runs/lib/run-modes.js';
 import type { RunBudget } from '../../runs/lib/run-types.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
@@ -23,6 +23,7 @@ import {
   type FiringChange,
   type FiringKind,
   type FiringPayload,
+  type FiringPlugin,
   type FiringStatus,
   type GithubFiring,
   LIMITS,
@@ -33,6 +34,8 @@ import { routineInstruction, type FiringContext, firingSummary, renderTemplate, 
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { RoutineFoldersService, type FolderRef } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
+import { RunStreamsService } from '../../runs/services/run-streams.service.js';
+import { RoutineListeningService } from './routine-listening.service.js';
 import { actorFor, RoutinesService, lockRoutine } from './routines.service.js';
 
 /** A firing to record: what fired, and when. */
@@ -55,6 +58,10 @@ export interface NewFiring {
   skipped?: SkipReason;
   /** For a GitHub trigger: the event, its pull request and task (`payload` holds a comment's text). */
   github?: GithubFiring | null;
+  /** For a plugin trigger: its events, what Otterflo read of them and why they matched. */
+  plugin?: FiringPlugin | null;
+  /** Record it as already failed to start, with this reason (a plugin event that couldn't be checked). */
+  failed?: string;
 }
 
 /** What became of a firing. */
@@ -90,6 +97,7 @@ function contextOf(firing: RoutineFiring, routine: Routine, byName: string | nul
     by: byName,
     payload: firing.payload,
     github: firing.github,
+    plugin: firing.plugin,
   };
 }
 
@@ -112,6 +120,8 @@ export class RoutineFiringService implements OnModuleInit {
     private readonly notices: RoutineNoticesService,
     private readonly routines: RoutinesService,
     private readonly searchIndex: SearchIndexService,
+    private readonly streams: RunStreamsService,
+    private readonly listening: RoutineListeningService,
   ) {}
 
   onModuleInit(): void {
@@ -137,11 +147,12 @@ export class RoutineFiringService implements OnModuleInit {
       by: input.byName ?? null,
       payload: input.payload ?? null,
       github: input.github ?? null,
+      plugin: input.plugin ?? null,
     };
     const rows: Array<{ id: string }> = await manager.query(
       `INSERT INTO "routine_firings" ("routine_id", "workspace_id", "trigger_id", "trigger_kind", "scheduled_for", "received_at",
-         "status", "reason", "summary", "changes", "total", "payload", "by_user_id", "github", "created_at")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, clock_timestamp())
+         "status", "reason", "summary", "changes", "total", "payload", "by_user_id", "github", "plugin", "error", "created_at")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, clock_timestamp())
        ON CONFLICT ("routine_id", "trigger_id", "scheduled_for") DO NOTHING
        RETURNING "id"`,
       [
@@ -151,17 +162,26 @@ export class RoutineFiringService implements OnModuleInit {
         input.kind,
         input.scheduledFor ?? null,
         input.receivedAt,
-        input.skipped ? 'skipped' : 'starting',
-        input.skipped ?? null,
+        input.failed ? 'failed_to_start' : input.skipped ? 'skipped' : 'starting',
+        input.failed ? null : (input.skipped ?? null),
         firingSummary(ctx, input.folderPath ?? ''),
         input.changes ? JSON.stringify(input.changes) : null,
         input.total ?? null,
         input.payload ? JSON.stringify(input.payload) : null,
         input.byUserId ?? null,
         input.github ? JSON.stringify(input.github) : null,
+        input.plugin ? JSON.stringify(input.plugin) : null,
+        input.failed ?? null,
       ],
     );
     if (rows[0]) await this.prune(input.routine.id, manager);
+    // A firing that failed before any run counts toward the three that pause the routine.
+    if (rows[0] && input.failed) {
+      await this.dataSource.transaction(async (tx) => {
+        await lockRoutine(tx, input.routine.id);
+        await this.countFailure(tx, input.routine.id, input.failed!);
+      });
+    }
     return rows[0]?.id ?? null;
   }
 
@@ -345,6 +365,8 @@ export class RoutineFiringService implements OnModuleInit {
           authorUserId: owner.userId,
           authorName: displayName(owner),
           authorAgent: { id: ROUTINE_AGENT_ID, name: routine.name },
+          // Readers of a shared chat who couldn't use these accounts don't see what started it (contracts/routines.md, "Plugin").
+          pluginUses: pluginAccounts(ctx),
         }),
       );
       const created = await this.runs.create(
@@ -369,9 +391,30 @@ export class RoutineFiringService implements OnModuleInit {
       return { message: saved, run: created };
     });
     this.searchIndex.messagePosted(message.id);
+    await this.noteUses(run.id, pluginAccounts(ctx));
     // When Redis is down the run fails at once and this throws: the firing fails to start, naming the run.
     await this.runs.enqueue(run);
     return run.id;
+  }
+
+  /**
+   * A plugin firing's run used its accounts from its first moment: `plugin.used` before anything
+   * else, so a shared chat hides what follows from readers who couldn't use them, and a task run
+   * what follows someone's own account from everyone but its person (contracts/routines.md, "Plugin").
+   */
+  private async noteUses(runId: string, accounts: string[]): Promise<void> {
+    if (!accounts.length) return;
+    try {
+      await this.streams.appendEvent(runId, 'plugin.used', { accounts });
+    } catch (error) {
+      // Fails closed, as a plugin call that can't be recorded doesn't run: the run doesn't start.
+      this.logger.error(`Run ${runId}: could not record its plugin accounts: ${String(error)}`);
+      await this.dataSource.query(`UPDATE "runs" SET "status" = 'failed', "error" = $2, "finished_at" = now() WHERE "id" = $1 AND "status" = 'queued'`, [
+        runId,
+        'Otterflo could not record the plugin event that started this run, so it did not start. Try again in a moment.',
+      ]);
+      throw unavailable('The agent queue is unavailable. Try again in a moment.');
+    }
   }
 
   /**
@@ -417,6 +460,7 @@ export class RoutineFiringService implements OnModuleInit {
         extraInstruction: `The routine ${JSON.stringify(routine.name)} made this task, and asks:\n\n${routine.instruction.trim()}\n\n${whatFiredIt(ctx)}`,
       },
     );
+    await this.noteUses(run.id, pluginAccounts(ctx)).catch((error: unknown) => this.logger.warn(`Run ${run.id}: could not record its plugin accounts: ${String(error)}`));
     return run.id;
   }
 
@@ -434,6 +478,8 @@ export class RoutineFiringService implements OnModuleInit {
       [routine.id, reason],
     ).then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as Array<{ id: string }>) : (result as Array<{ id: string }>)));
     if (!rows.length) return false;
+    // A routine that stops listening may change what the server listens for (plugin triggers).
+    this.listening.changed();
     await this.notices.add(
       { workspaceId: routine.workspaceId, routineId: routine.id, reason, message, recipients: [reason === 'owner_left' ? null : routine.ownerId] },
       manager,
@@ -486,4 +532,9 @@ export class RoutineFiringService implements OnModuleInit {
       }
     });
   }
+}
+
+/** The accounts a plugin firing's events came from, each once. */
+function pluginAccounts(ctx: FiringContext): string[] {
+  return [...new Set((ctx.plugin?.events ?? []).map((event) => event.account.id))];
 }

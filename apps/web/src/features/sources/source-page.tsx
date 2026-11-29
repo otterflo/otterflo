@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
@@ -17,7 +17,7 @@ import { MaskingActions, MaskingTab } from "./masking-tab";
 import { emptyDraft, type RulesDraft } from "./rules";
 import { CONNECT } from "./side-panel";
 import { DatabaseTile, ReadOnlyChip, StatusDot } from "./source-bits";
-import type { SourceSearch, SourceTab } from "./search";
+import type { MaskingSearch, SourceSearch, SourceTab } from "./search";
 import { TablesTab } from "./tables-tab";
 import { at, idFromSlug, namedParam } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
@@ -83,6 +83,12 @@ export function SourcePage() {
   const tab: SourceTab = manage && search.tab ? search.tab : "tables";
   const setTab = (next: SourceTab) =>
     void navigate({ to: ".", search: (previous: SourceSearch) => ({ ...previous, tab: next === "tables" ? undefined : next }) });
+  // Masking's own part of the address: an Inbox item's columns, or the recommended rules to open.
+  const setMaskingSearch = useCallback(
+    (next: MaskingSearch) =>
+      void navigate({ to: ".", replace: true, search: (previous: SourceSearch) => ({ ...previous, notice: next.notice, recommend: next.recommend }) }),
+    [navigate],
+  );
 
   const team = useMemo(() => teams.data?.find((item) => item.id === source.data?.teamId), [teams.data, source.data?.teamId]);
   useCanonicalAddress(source.data ? at.database(source.data) : null, source.data ? params.source === namedParam(source.data) : true);
@@ -138,7 +144,14 @@ export function SourcePage() {
       {tab === "tables" ? (
         <TablesTab source={data} tableId={search.table} manage={manage} onManage={(next) => setTab(next)} />
       ) : tab === "masking" ? (
-        <MaskingTab source={data} tableId={search.table} draft={draft} setDraft={setDraft} />
+        <MaskingTab
+          source={data}
+          tableId={search.table}
+          draft={draft}
+          setDraft={setDraft}
+          search={{ notice: search.notice, recommend: search.recommend }}
+          onSearch={setMaskingSearch}
+        />
       ) : (
         <AccessTab source={data} />
       )}

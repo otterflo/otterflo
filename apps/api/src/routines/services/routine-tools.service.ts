@@ -47,7 +47,15 @@ function summary(dto: RoutineDto) {
   };
 }
 
-const toTrigger = (input: TriggerToolInput): TriggerInput => ({
+/** Agents can't add plugin triggers (W152's picker chooses the account): only keep one, by its id. */
+const PLUGIN_BY_PEOPLE = "Plugin triggers are chosen in the routine's editor, so agents can't add them. Keep one by passing just its id and kind.";
+
+const toTrigger = (input: TriggerToolInput): TriggerInput => {
+  if (input.kind === 'plugin' && !input.id) throw new RoutineToolError(PLUGIN_BY_PEOPLE);
+  return toTriggerInput(input);
+};
+
+const toTriggerInput = (input: TriggerToolInput): TriggerInput => ({
   ...(input.id ? { id: input.id } : {}),
   kind: input.kind,
   ...(input.cron !== undefined ? { cron: input.cron } : {}),

@@ -72,17 +72,34 @@ describe("Settings › Plugins (W120)", () => {
     role = "owner";
   });
 
-  it("shows no Connect chips for app accounts while the server isn't linked to Otterflo Cloud; IMAP, GitHub and Postgres stay", () => {
+  it("grays app accounts' chips with a lock while the server isn't linked, under one line to link it (W132); IMAP, GitHub and Postgres stay", () => {
     role = "owner";
-    const notLinked = {
-      cloud: { mode: "self_hosted" as const, ready: false, canLink: true },
+    const notLinked = (canLink: boolean) => ({
+      cloud: { mode: "self_hosted" as const, ready: false, canLink },
       entries: CATALOG.entries.map((entry) => (entry.via === "cloud" ? { ...entry, available: false, reason: "not_linked" as const, connected: 0 } : { ...entry, connected: 0 })),
-    };
-    const html = page(null, notLinked, []);
+    });
+    const html = page(null, notLinked(true), []);
     expect(html).not.toContain('aria-label="Connect Microsoft email"');
+    expect(html).toContain('aria-label="Microsoft email: link this server to Otterflo Cloud to connect it"');
+    expect(html).toContain("Link this server to Otterflo Cloud to connect Gmail, Slack and more");
+    expect(html).toContain(">Link this server<");
     expect(html).toContain('aria-label="Connect IMAP email"');
     expect(html).toContain('aria-label="Connect Postgres"');
     expect(html).not.toContain("PrimaryAPI");
+    // A member sees who can link it, and the chips stay locked (default 3).
+    role = "member";
+    const member = page(null, notLinked(false), []);
+    expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Gmail, Slack and more.");
+    expect(member).not.toContain(">Link this server<");
+    expect(member).toContain('aria-label="Gmail: link this server to Otterflo Cloud to connect it"');
+    role = "owner";
+  });
+
+  it("shows no lock and no line once the server is linked", () => {
+    role = "owner";
+    const html = page(null);
+    expect(html).not.toContain("link this server to Otterflo Cloud");
+    expect(html).not.toContain("Link this server");
   });
 });
 

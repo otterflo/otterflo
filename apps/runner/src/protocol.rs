@@ -105,6 +105,13 @@ pub struct ContextModel {
     pub prices: Vec<CustomPrice>,
 }
 
+impl ContextModel {
+    /// The run is on Otterflo Cloud's models.
+    pub fn is_cloud(&self) -> bool {
+        self.provider_id.as_deref() == Some(CLOUD_PROVIDER_ID)
+    }
+}
+
 impl fmt::Debug for ContextModel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ContextModel")
@@ -216,10 +223,21 @@ pub const SHARED_KEYS: [&str; 8] = [
     "workspaceMap",
 ];
 
+/// `model.providerId` of a run on Otterflo Cloud's models (contracts/cloud-services.md, "How a run
+/// uses it"): `apiKey` is the run's token for the cloud's model gateway (`ofcm_…`) and `baseUrl`
+/// the gateway's address for the model's provider; `prices` are the cloud's.
+pub const CLOUD_PROVIDER_ID: &str = "cloud";
+
 impl RunContext {
     pub fn parse(body: &[u8]) -> Result<RunContext, serde_json::Error> {
         let raw: Value = serde_json::from_slice(body)?;
         let mut context: RunContext = serde_json::from_value(raw.clone())?;
+        // A cloud run pays the cloud's rates: they win over the runner's table.
+        if context.model.is_cloud() {
+            for price in &mut context.model.prices {
+                price.over_table = true;
+            }
+        }
         context.run_raw = raw.get("run").cloned().unwrap_or(Value::Null);
         context.shared = SHARED_KEYS
             .iter()
@@ -500,6 +518,25 @@ mod tests {
         );
         assert_eq!(context.model.prices.len(), 1);
         assert_eq!(context.model.prices[0].output, 2.4);
+        assert!(!context.model.prices[0].over_table);
+    }
+
+    #[test]
+    fn reads_a_cloud_run_whose_prices_are_otterflo_clouds() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "ofcm_secret", "baseUrl": "https://cloud.otterflo.com/models/anthropic",
+                       "providerId": "cloud", "keyUnreadable": false,
+                       "prices": [{ "model": "claude-sonnet-5-5", "input": 2, "output": 10, "cachedInput": 0.1 }] },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Northwind" },
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert!(context.model.is_cloud());
+        assert!(context.model.prices.iter().all(|price| price.over_table));
+        assert!(!format!("{context:?}").contains("ofcm_secret"));
     }
 
     #[test]

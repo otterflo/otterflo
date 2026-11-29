@@ -9,7 +9,8 @@ const text = (value: unknown) => (typeof value === 'string' ? value : undefined)
 
 /**
  * GitHub's Setup URL (contracts/github.md, "Install"): the browser comes back here after the App
- * is installed, signed in to Otterflo, and goes on to the web app.
+ * is installed, signed in to Otterflo, and goes on to the web app. Through Otterflo Cloud, the
+ * cloud's Setup URL sends it here with `cloud_session` (and `error` when the install failed).
  */
 @ApiTags('GitHub')
 @ApiCookieAuth()
@@ -25,6 +26,8 @@ export class GithubSetupController {
       setup_action: text(query.setup_action),
       state: text(query.state),
       code: text(query.code),
+      cloud_session: text(query.cloud_session),
+      error: text(query.error),
     });
     res.setHeader('Cache-Control', 'no-store');
     res.redirect(302, next);

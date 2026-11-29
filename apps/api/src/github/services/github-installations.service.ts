@@ -10,10 +10,12 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { GithubRepositoryDto, GithubStatusDto } from '../dto/github.dto.js';
 import { GithubInstallation } from '../entities/github-installation.entity.js';
 import { RepoMount } from '../entities/repo-mount.entity.js';
+import { installErrorMessage } from '../lib/cloud-github.js';
 import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../lib/github-provider.js';
 import { GITHUB_LIMITS } from '../lib/github-types.js';
 import { readSetupState, signSetupState } from '../lib/github-tokens.js';
 import { providerProblem } from '../lib/provider-errors.js';
+import { CloudGithubProvider } from './cloud-github.provider.js';
 
 /** What the provider's setup redirect brings back. */
 export interface SetupQuery {
@@ -21,9 +23,18 @@ export interface SetupQuery {
   setup_action?: string;
   state?: string;
   code?: string;
+  /** Otterflo Cloud's install session (the `cloud` provider). */
+  cloud_session?: string;
+  /** Why the cloud's install failed (`installation_in_use`, …). */
+  error?: string;
 }
 
+/** Why GitHub can't serve this server now, in the plugins catalog's words (contracts/plugins.md, "The catalog"). */
+export type GithubOffReason = 'github_not_set_up' | 'service_off' | 'plan_limit' | 'cloud_unreachable';
+
 const NOT_SET_UP = "GitHub isn't set up on this server. Its operator sets GITHUB_APP_ID, GITHUB_APP_PRIVATE_KEY_PATH and GITHUB_WEBHOOK_SECRET.";
+const CLOUD_NOT_SET_UP =
+  "GitHub isn't set up on this server. A server admin can link it to Otterflo Cloud with GitHub on (Settings › Otterflo Cloud), or its operator can register a GitHub App of its own.";
 
 /** The workspace's link as the provider's calls take it. */
 export const linkOf = (installation: GithubInstallation): GithubLink => ({ installationId: installation.installationId, workspaceId: installation.workspaceId });
@@ -44,13 +55,24 @@ export class GithubInstallationsService {
     @InjectEnv() private readonly env: Env,
   ) {}
 
-  get configured(): boolean {
-    return this.provider.configured;
+  /** The provider can serve workspaces now (the cloud provider: while the server is linked with `github` on). */
+  isConfigured(): Promise<boolean> {
+    return this.provider.isConfigured();
   }
 
   /** 503 unless the provider can serve workspaces. */
-  requireConfigured(): void {
-    if (!this.provider.configured) throw unavailable(NOT_SET_UP);
+  async requireConfigured(): Promise<void> {
+    if (await this.provider.isConfigured()) return;
+    throw unavailable(this.provider.id === 'cloud' ? CLOUD_NOT_SET_UP : NOT_SET_UP);
+  }
+
+  /**
+   * Why GitHub is off or limited here, or null: `github_not_set_up` (no App of this server's, and
+   * no link with `github`), `service_off`, `plan_limit` (REST calls only), `cloud_unreachable`.
+   */
+  async offReason(): Promise<GithubOffReason | null> {
+    if (this.provider instanceof CloudGithubProvider) return this.provider.reason();
+    return (await this.provider.isConfigured()) ? null : 'github_not_set_up';
   }
 
   /** The workspace's link, if it has one, made by the provider configured now. */
@@ -66,11 +88,13 @@ export class GithubInstallationsService {
 
   async status(actor: Actor, workspaceId: string): Promise<GithubStatusDto> {
     await this.access.membership(actor, workspaceId);
-    const installation = this.provider.configured ? await this.forWorkspace(workspaceId) : null;
+    const configured = await this.provider.isConfigured();
+    const installation = configured ? await this.forWorkspace(workspaceId) : null;
     return {
-      configured: this.provider.configured,
+      configured,
       provider: this.provider.id,
       actsAs: this.provider.actsAs,
+      reason: await this.offReason(),
       installation: installation
         ? {
             id: installation.installationId,
@@ -87,7 +111,7 @@ export class GithubInstallationsService {
   /** The provider's install page, with a signed state naming the workspace and the person. */
   async installLink(actor: Actor, workspaceId: string): Promise<{ url: string }> {
     await this.access.requireAdmin(actor, workspaceId, 'connect GitHub');
-    this.requireConfigured();
+    await this.requireConfigured();
     if (await this.forWorkspace(workspaceId)) throw conflict('This workspace is connected to GitHub already. Disconnect it first to install the App somewhere else.');
     const state = signSetupState(this.env.BETTER_AUTH_SECRET, {
       workspaceId,
@@ -95,7 +119,7 @@ export class GithubInstallationsService {
       exp: Math.floor(Date.now() / 1000) + GITHUB_LIMITS.stateSeconds,
     });
     try {
-      return { url: this.provider.installUrl(state) };
+      return { url: await this.provider.installUrl({ state, workspaceId }) };
     } catch (error) {
       throw providerProblem(error, "GitHub's install link can't be made.");
     }
@@ -113,25 +137,70 @@ export class GithubInstallationsService {
     const back = (outcome: string) =>
       slug ? workspaceUrl(this.env.WEB_URL, slug, `/settings/plugins?${outcome}`) : `${this.env.WEB_URL.replace(/\/+$/, '')}/settings/plugins?${outcome}`;
     const failed = (reason: string) => back(`github=error&reason=${encodeURIComponent(reason)}`);
-    if (!this.provider.configured) return failed("GitHub isn't set up on this server.");
+    if (!(await this.provider.isConfigured())) return failed("GitHub isn't set up on this server.");
+    const installationId = query.installation_id?.trim() ?? '';
+    const cloudSession = this.provider.id === 'cloud' ? query.cloud_session?.trim().slice(0, 200) || undefined : undefined;
+    // Otterflo Cloud bound the installation to the workspace before sending the browser here: a
+    // return this server refuses lets it go again, unless the workspace already had it.
+    const release = async () => {
+      if (!cloudSession || !this.provider.forget || !/^[0-9]{1,20}$/.test(installationId)) return;
+      const signed = readSetupState(this.env.BETTER_AUTH_SECRET, query.state, 0);
+      if (!signed || (await this.installations.findOneBy({ workspaceId: signed.workspaceId, installationId }))) return;
+      await this.provider.forget({ installationId, workspaceId: signed.workspaceId }).catch((error: unknown) => {
+        this.logger.warn(`GitHub installation ${installationId} wasn't released at Otterflo Cloud: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    };
     const state = readSetupState(this.env.BETTER_AUTH_SECRET, query.state);
-    if (!state) return failed('The install link expired. Start again from Otterflo.');
-    if (state.userId !== actor.userId) return failed('Sign in as the person who started the install, then try again.');
+    // The cloud's install failed (taken by another workspace, GitHub refused…): nothing was bound here.
+    if (cloudSession && query.error) {
+      const signed = state ?? readSetupState(this.env.BETTER_AUTH_SECRET, query.state, 0);
+      if (signed && signed.userId === actor.userId) slug = await this.slugOf(signed.workspaceId);
+      let login: string | null = null;
+      if (query.error === 'installation_in_use' && signed && this.provider instanceof CloudGithubProvider) {
+        login = (await this.provider.session(signed.workspaceId, cloudSession).catch(() => null))?.installation?.account.login ?? null;
+      }
+      // W134 reads the code and the account; `reason` stays the sentence, for anything else.
+      if (query.error === 'installation_in_use') {
+        const account = login ? `&account=${encodeURIComponent(login)}` : '';
+        return back(`github=error&code=installation_in_use${account}&reason=${encodeURIComponent(installErrorMessage(query.error, login))}`);
+      }
+      return failed(installErrorMessage(query.error, login));
+    }
+    if (!state) {
+      await release();
+      return failed('The install link expired. Start again from Otterflo.');
+    }
+    if (state.userId !== actor.userId) {
+      await release();
+      return failed('Sign in as the person who started the install, then try again.');
+    }
     try {
       slug = (await this.access.requireAdmin(actor, state.workspaceId, 'connect GitHub')).workspace.slug;
     } catch {
+      await release();
       return failed('Only owners and admins can connect GitHub.');
     }
-    const installationId = query.installation_id?.trim() ?? '';
     if (!/^[0-9A-Za-z_-]{1,64}$/.test(installationId)) return failed("GitHub didn't say which installation it made.");
     const claimed = await this.installations.findOneBy({ installationId });
-    if (claimed && claimed.workspaceId !== state.workspaceId) return failed('That GitHub installation belongs to another workspace.');
+    if (claimed && claimed.workspaceId !== state.workspaceId) {
+      await release();
+      return failed('That GitHub installation belongs to another workspace.');
+    }
     const existing = await this.installations.findOneBy({ workspaceId: state.workspaceId });
-    if (existing && existing.installationId !== installationId) return failed('This workspace is connected to GitHub already.');
+    if (existing && existing.installationId !== installationId) {
+      await release();
+      return failed('This workspace is connected to GitHub already.');
+    }
     try {
       // Proves the person can open the installation when the provider can (the direct App with its
-      // OAuth client); without that, only an installation no other workspace has is taken (above).
-      const info = await this.provider.confirmLink({ installationId, ...(query.code ? { code: query.code } : {}) });
+      // OAuth client, the cloud's install session); without that, only an installation no other
+      // workspace has is taken (above).
+      const info = await this.provider.confirmLink({
+        installationId,
+        workspaceId: state.workspaceId,
+        ...(query.code ? { code: query.code } : {}),
+        ...(cloudSession ? { cloudSession } : {}),
+      });
       await this.installations.upsert(
         {
           workspaceId: state.workspaceId,
@@ -147,6 +216,7 @@ export class GithubInstallationsService {
       );
       return back('github=connected');
     } catch (error) {
+      await release();
       if (error instanceof ProviderError) {
         this.logger.warn(`GitHub setup for workspace ${state.workspaceId}: ${error.message}`);
         if (error.transient) return failed("GitHub can't be reached right now. Try again shortly.");
@@ -158,13 +228,20 @@ export class GithubInstallationsService {
 
   async remove(actor: Actor, workspaceId: string): Promise<void> {
     await this.access.requireAdmin(actor, workspaceId, 'disconnect GitHub');
+    const installation = await this.forWorkspace(workspaceId);
     await this.installations.delete({ workspaceId });
+    // Through Otterflo Cloud: the installation is free for another workspace. GitHub keeps the App installed.
+    if (installation && this.provider.forget) {
+      await this.provider.forget(linkOf(installation)).catch((error: unknown) => {
+        this.logger.warn(`GitHub installation ${installation.installationId} wasn't released at Otterflo Cloud: ${error instanceof Error ? error.message : String(error)}`);
+      });
+    }
   }
 
   /** The repos the link can see, for the mount picker. */
   async repositories(actor: Actor, workspaceId: string, q?: string): Promise<GithubRepositoryDto[]> {
     await this.access.requireAdmin(actor, workspaceId, 'mount repos');
-    this.requireConfigured();
+    await this.requireConfigured();
     const installation = await this.forWorkspace(workspaceId);
     if (!installation) throw notFound('This workspace is not connected to GitHub. Install the App first.');
     let repos;
@@ -203,9 +280,14 @@ export class GithubInstallationsService {
     return found && found.provider === this.provider.id ? found : null;
   }
 
+  private async slugOf(workspaceId: string): Promise<string | null> {
+    const rows: Array<{ slug: string }> = await this.installations.manager.query(`SELECT "slug" FROM "workspaces" WHERE "id" = $1`, [workspaceId]);
+    return rows[0]?.slug ?? null;
+  }
+
   /** 400 unless the workspace has a connected link; the link. */
   async requireConnected(workspaceId: string): Promise<GithubInstallation> {
-    this.requireConfigured();
+    await this.requireConfigured();
     const installation = await this.forWorkspace(workspaceId);
     if (!installation) throw invalid('This workspace is not connected to GitHub. An owner or admin installs the App first.');
     if (installation.suspendedAt) throw invalid('The GitHub App is suspended on this account. Unsuspend it on GitHub first.');

@@ -20,5 +20,16 @@ describe('Finish in Otterflo cloud', () => {
       "Claude Code started this on Alex's Mac, which went to sleep before it finished. Carry on from what is in the folder now: changes it made on that Mac after it went to sleep aren't here yet.",
     );
     expect(noCloudModel("Alex's Mac")).toContain('keeps waiting for Alex\'s Mac');
+    expect(noCloudModel("Alex's Mac")).toContain('Claude Code needs an Anthropic model');
+  });
+
+  it("carries a Codex run on with an OpenAI model, in Codex's name", () => {
+    expect(cloudModel(gpt, [opus, gpt], 'openai')).toEqual(gpt);
+    expect(cloudModel(sonnet, [opus, gpt], 'openai')).toEqual(gpt);
+    expect(cloudModel(sonnet, [opus], 'openai')).toBeNull();
+    expect(carryOnNote("Alex's Mac", 'Codex')).toMatch(/^Codex started this on Alex's Mac/);
+    expect(noCloudModel("Alex's Mac", 'Codex', 'openai')).toBe(
+      "Codex needs an OpenAI model in Otterflo cloud, and this workspace has none, so the run keeps waiting for Alex's Mac. An owner or admin can add an OpenAI key under model providers.",
+    );
   });
 });

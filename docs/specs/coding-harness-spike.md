@@ -121,11 +121,11 @@ Tool kinds `think` and `switch_mode`, and Claude Code's `ToolSearch`, are not sh
 | OpenCode | native `opencode acp` | provider keys in config | `opencode auth login` | any provider | HTTP harness (default), ACP |
 | Claude Code | adapter `@agentclientprotocol/claude-agent-acp` | `ANTHROPIC_API_KEY`, Bedrock, Vertex, a gateway | `claude auth login` | Claude only | ACP |
 | Codex | adapter `@agentclientprotocol/codex-acp` | `CODEX_API_KEY`, `OPENAI_API_KEY` | `codex login` (ChatGPT) | OpenAI, Responses-API providers | ACP |
-| Gemini CLI | native `gemini --acp` | `GEMINI_API_KEY`, Vertex | Google | Gemini | later |
+| Gemini CLI | native `gemini --acp` | `GEMINI_API_KEY`, Vertex | Google, for Gemini Code Assist Standard and Enterprise only: "Login with Google" ended for consumer plans (Code Assist for individuals, Google AI Pro and Ultra) on June 18, 2026, and Google points them to Antigravity | Gemini | later |
 | Cursor | native `cursor-agent acp` | `CURSOR_API_KEY` | Cursor account | Cursor's catalog | later |
 | Grok Build | native `grok agent stdio`, with xAI extensions | `XAI_API_KEY` | `grok login` | xAI, own endpoints | later |
 | Kiro | native `kiro-cli acp --agent-engine=v3` | `KIRO_API_KEY` (paid tiers) | `kiro-cli login` | Kiro's catalog | later |
-| Antigravity | native `agy acp` | `GEMINI_API_KEY`, Google Cloud credentials | Google | Gemini only for other clients | later |
+| Antigravity | native `agy acp` | `gemini-api-key` (`GEMINI_API_KEY`), `agent-platform` (Google Cloud credentials: ADC with `GOOGLE_CLOUD_PROJECT` and `GOOGLE_CLOUD_LOCATION`) | Google: `oauth-personal` (Google's FAQ: wrapping `agy` in third-party apps isn't supported on consumer plans), `oauth-business` (Gemini Enterprise), `terminal-login` | Gemini | later |
 | Muse Code | native `muse acp`, experimental | `META_API_KEY` | `muse login` | Muse | later |
 | fx | native `fx acp` (not in the registry) | AI Gateway or provider keys | `fx login` | many providers | later |
 | Pi | adapter `pi-acp` | provider keys | `/login` in pi | many providers | needs its own adapter |

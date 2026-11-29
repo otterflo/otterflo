@@ -66,7 +66,7 @@ import {
  * once the routine is saved).
  */
 
-const TITLES: Record<TriggerDraft["kind"], string> = { schedule: "Schedule", event: "Event", webhook: "Webhook" };
+const TITLES: Record<TriggerDraft["kind"], string> = { schedule: "Schedule", event: "Event", webhook: "Webhook", plugin: "Plugin" };
 
 export function TriggerEditor({
   draft,
@@ -106,9 +106,9 @@ export function TriggerEditor({
           <ScheduleEditor draft={draft} onChange={onChange} />
         ) : draft.kind === "event" ? (
           <EventEditor draft={draft} folderName={folderName} onChange={onChange} />
-        ) : (
+        ) : draft.kind === "webhook" ? (
           <WebhookEditor draft={draft} />
-        )}
+        ) : null}
       </div>
       {problem ? <p className="border-t border-destructive/20 bg-destructive/6 px-3 py-1.5 text-xs text-destructive">{problem}</p> : null}
     </div>

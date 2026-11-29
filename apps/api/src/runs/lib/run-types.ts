@@ -1,5 +1,6 @@
 // Shapes from contracts/agent-runs.md, shared by the run entities, DTOs and services.
 // Framework-free with relative imports only, so entity files can use it.
+import { macAgentOf } from '../../runners/lib/runner-types.js';
 
 export const RUN_KINDS = ['chat', 'task'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
@@ -51,10 +52,19 @@ export function whereOf(sandbox: RunSandbox | null | undefined): RunWhere | null
 }
 
 /**
- * A Mac's run uses the model the person's own Claude Code picks: recorded as this
- * (contracts/remote-runners.md, "A person's Mac").
+ * A Mac's Claude Code run uses the model the person's own Claude Code picks: recorded as this
+ * (contracts/remote-runners.md, "A person's Mac"). Every Mac agent's is `macModelFor`.
  */
 export const MAC_MODEL: RunModel = { provider: 'anthropic', id: 'default' };
+
+/**
+ * The model a Mac's run records for its agent's harness: `{ provider: "openai", id: "default" }`
+ * for Codex. The person's own CLI picks the real one.
+ */
+export function macModelFor(harness: string | null | undefined): RunModel {
+  const agent = macAgentOf(harness);
+  return agent ? { provider: agent.model.provider, id: agent.model.id } : MAC_MODEL;
+}
 
 /**
  * How much a run may do without asking, on top of the workspace's tool rules: Ask before

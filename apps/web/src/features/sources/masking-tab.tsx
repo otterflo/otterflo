@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -19,6 +19,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
+import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
@@ -31,15 +32,15 @@ import {
   MoreHorizontalIcon,
   ShieldCheckIcon,
   GridTableIcon,
+  Layers01Icon,
+  Search01Icon,
   UserIcon,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery, teamsQuery } from "@/lib/api/queries";
 import type { Member, Team } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
-import { TeamFolderSquare } from "@/features/files/file-icon";
 import {
-  MASKS,
   rulesQuery,
   setupScriptQuery,
   usePatchRules,
@@ -47,23 +48,20 @@ import {
   useTestSource,
   useUpdateSource,
   type Audience,
-  type Level,
-  type Mask,
-  type RulesColumn,
   type RulesTable,
   type Source,
   type SourceRules,
 } from "./api";
 import { AudienceDialog, type AudienceDialogState } from "./audience-dialog";
+import { BulkDialog } from "./bulk-dialog";
+import { ColumnSearchView } from "./column-search";
+import { RecommendedDialog } from "./recommended-dialog";
+import { AudienceSquares, CELL, DEFAULT_CELL, LevelControl, MaskMenu, NoRuleChip } from "./rule-controls";
 import {
-  applySuggestions,
   audiencesInput,
   changeCount,
   columnKey,
   emptyDraft,
-  followsSuggestions,
-  MASK_EXAMPLES,
-  MASK_LABELS,
   moveAudience,
   rebase,
   sampleRows,
@@ -71,13 +69,13 @@ import {
   setLevel,
   setMask,
   setTableLevel,
-  suggestedColumns,
   toPatch,
   whoGetsWhich,
   withDraft,
   type RulesDraft,
 } from "./rules";
 import { Chip, CopyButton, LEVEL_LABELS, LevelIcon, MaskedIcon } from "./source-bits";
+import type { MaskingSearch } from "./search";
 import { findTable } from "./table-query";
 import { queryErrorText } from "./errors";
 
@@ -137,22 +135,45 @@ export function MaskingTab({
   tableId,
   draft,
   setDraft,
+  search,
+  onSearch,
 }: {
   source: Source;
   tableId: string | undefined;
   draft: RulesDraft;
   setDraft: (draft: RulesDraft | ((previous: RulesDraft) => RulesDraft)) => void;
+  /** An Inbox item's columns to list, or the recommended rules to open (from Connect). */
+  search: MaskingSearch;
+  onSearch: (next: MaskingSearch) => void;
 }) {
   const { workspace } = useActiveWorkspace();
   const rules = useQuery(rulesQuery(source.id));
   const teams = useQuery(teamsQuery(workspace.id));
   const members = useQuery(membersQuery(workspace.id));
   const [dialog, setDialog] = useState<AudienceDialogState | null>(null);
+  const [recommending, setRecommending] = useState(false);
+  const [bulk, setBulk] = useState(false);
+  const [text, setText] = useState("");
+  const [q, setQ] = useState("");
 
   // Saved elsewhere, or an audience removed: unsaved changes keep only what still applies.
   useEffect(() => {
     if (rules.data) setDraft((previous) => rebase(previous, rules.data));
   }, [rules.data, setDraft]);
+
+  // The search runs a moment after typing stops.
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(text.trim()), 250);
+    return () => clearTimeout(timer);
+  }, [text]);
+
+  // From Connect: offer the recommended rules once, while columns have none.
+  const unset = rules.data?.unset ?? 0;
+  useEffect(() => {
+    if (!search.recommend || !rules.data) return;
+    if (unset > 0) setRecommending(true);
+    onSearch({ notice: search.notice });
+  }, [search.recommend, search.notice, rules.data, unset, onSearch]);
 
   if (rules.isPending) return <MaskingSkeleton />;
   if (rules.isError) {
@@ -179,27 +200,71 @@ export function MaskingTab({
   const general = teamList.find((team) => team.isGeneral)?.id ?? null;
   const people = whoGetsWhich((members.data ?? []) as Person[], data.audiences, source.teamId, general);
 
+  const searching = Boolean(search.notice) || q.length > 0;
   return (
     <div className="flex min-h-0 flex-1 gap-6 overflow-auto px-6 pt-4 pb-6">
       <div className="flex min-w-0 flex-1 flex-col gap-3">
-        <TableHeading table={table} />
-        <SuggestionBar
-          table={table}
-          draft={draft}
-          rules={data}
-          source={source}
-          onApply={(tables) => setDraft((previous) => applySuggestions(previous, data, tables, source.teamId))}
-        />
-        <RulesGrid
-          table={table}
-          rules={data}
-          draft={draft}
-          teams={teamList}
-          people={people}
-          setDraft={setDraft}
-          sourceId={source.id}
-          onEdit={(audience) => setDialog({ mode: "edit", audience })}
-        />
+        {searching ? null : <TableHeading table={table} />}
+        <div className="flex items-center gap-2">
+          <InputGroup className="h-7 max-w-[320px]">
+            <InputGroupAddon>
+              <HugeiconsIcon icon={Search01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+            </InputGroupAddon>
+            <InputGroupInput
+              aria-label="Find columns in every table"
+              placeholder="Find columns in every table"
+              spellCheck={false}
+              value={text}
+              onChange={(event) => {
+                setText(event.target.value);
+                if (search.notice) onSearch({});
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && text) {
+                  event.stopPropagation();
+                  setText("");
+                }
+              }}
+            />
+          </InputGroup>
+          <span className="flex-1" />
+          <Button variant="ghost" size="sm" onClick={() => setBulk(true)}>
+            <HugeiconsIcon icon={Layers01Icon} strokeWidth={1.75} data-icon="inline-start" />
+            Set a whole table
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setRecommending(true)}>
+            <HugeiconsIcon icon={ShieldCheckIcon} strokeWidth={1.75} data-icon="inline-start" />
+            Recommended rules
+          </Button>
+        </div>
+        {unset > 0 && !searching ? <UnsetBar unset={unset} onRecommend={() => setRecommending(true)} /> : null}
+        {searching ? (
+          <ColumnSearchView
+            source={source}
+            rules={data}
+            draft={draft}
+            setDraft={setDraft}
+            teams={teamList}
+            q={search.notice ? "" : q}
+            notice={search.notice ?? null}
+            onClear={() => {
+              setText("");
+              setQ("");
+              onSearch({});
+            }}
+          />
+        ) : (
+          <RulesGrid
+            table={table}
+            rules={data}
+            draft={draft}
+            teams={teamList}
+            people={people}
+            setDraft={setDraft}
+            sourceId={source.id}
+            onEdit={(audience) => setDialog({ mode: "edit", audience })}
+          />
+        )}
         <section aria-label="Who gets which view" className="flex flex-col gap-2 pt-3">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold">Who gets which view</h2>
@@ -242,6 +307,8 @@ export function MaskingTab({
         <EnforceCard source={source} rules={data} />
       </aside>
       <AudienceDialog state={dialog} sourceId={source.id} audiences={data.audiences} teams={teamList} onClose={() => setDialog(null)} />
+      <RecommendedDialog open={recommending} onOpenChange={setRecommending} source={source} rules={data} teams={teamList} />
+      <BulkDialog open={bulk} onOpenChange={setBulk} source={source} rules={data} table={table} />
     </div>
   );
 }
@@ -268,61 +335,22 @@ function TableHeading({ table }: { table: RulesTable }) {
   );
 }
 
-function SuggestionBar({
-  table,
-  draft,
-  rules,
-  source,
-  onApply,
-}: {
-  table: RulesTable;
-  draft: RulesDraft;
-  rules: SourceRules;
-  source: Source;
-  onApply: (tables: RulesTable[]) => void;
-}) {
-  const personal = suggestedColumns(table);
-  const others = rules.tables.filter((other) => other !== table && suggestedColumns(other).length > 0);
-  if (personal.length === 0) return null;
-  const done = followsSuggestions(table, draft, rules.audiences, source.teamId);
+/** Columns with no rule are hidden from everyone: the recommended rules set them in one go. */
+function UnsetBar({ unset, onRecommend }: { unset: number; onRecommend: () => void }) {
   return (
     <div className="flex min-h-[34px] shrink-0 items-center gap-2 rounded-md bg-tint px-2.5 py-1.5">
       <MaskedIcon className="size-3.5 text-tint-foreground" />
       <span className="text-xs font-medium whitespace-nowrap text-tint-foreground">
-        {personal.length} {personal.length === 1 ? "column looks" : "columns look"} personal
+        {unset.toLocaleString("en-US")} {unset === 1 ? "column has" : "columns have"} no rule yet
       </span>
-      <span className="min-w-0 truncate text-xs text-foreground" title={personal.map((column) => `${column.name}: ${column.suggestion!.reason}`).join("\n")}>
-        {personal.map((column) => column.name).join(", ")} · {done ? "masked as suggested" : `suggested masked outside ${source.folder.name}`}
-      </span>
+      <span className="min-w-0 truncate text-xs text-foreground">Nobody sees {unset === 1 ? "it" : "them"} until you set {unset === 1 ? "it" : "them"}.</span>
       <span className="flex-1" />
-      {others.length > 0 ? (
-        <Button variant="link" size="sm" className="h-5 px-1 text-xs" onClick={() => onApply([table, ...others])}>
-          Every table
-        </Button>
-      ) : null}
-      {!done ? (
-        <Button variant="link" size="sm" className="h-5 px-1 text-xs" onClick={() => onApply([table])}>
-          Apply suggestions
-        </Button>
-      ) : null}
+      <Button variant="link" size="sm" className="h-5 px-1 text-xs" onClick={onRecommend}>
+        Use recommended rules
+      </Button>
     </div>
   );
 }
-
-/** One or two team squares for an audience; a dashed one for Everyone else. */
-function AudienceSquares({ audience, teams, size }: { audience: Audience | null; teams: readonly Team[]; size: 12 | 14 }) {
-  if (!audience) return <span aria-hidden className={cn("shrink-0 rounded-[3px] border border-dashed border-border-focus", size === 12 ? "size-3" : "size-3.5")} />;
-  const shown = audience.teamIds.map((id) => teams.find((team) => team.id === id)).filter((team): team is Team => Boolean(team)).slice(0, 3);
-  return (
-    <span className="flex shrink-0 gap-px">
-      {shown.map((team) => (
-        <TeamFolderSquare key={team.id} team={team} size={size} />
-      ))}
-    </span>
-  );
-}
-
-const CELL = "w-[158px] shrink-0";
 
 function RulesGrid({
   table,
@@ -407,7 +435,7 @@ function RulesGrid({
               </div>
             );
           })}
-          <div role="columnheader" className="flex w-[150px] shrink-0 items-center gap-1 pr-2">
+          <div role="columnheader" className={cn(DEFAULT_CELL, "flex items-center gap-1 pr-2")}>
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <div className="flex items-center gap-1.5">
                 <AudienceSquares audience={null} teams={teams} size={14} />
@@ -446,7 +474,8 @@ function RulesGrid({
                   {saved.name}
                 </span>
                 <span className="shrink-0 truncate text-xs text-muted-foreground">{saved.type}</span>
-                {maskedAnywhere || saved.suggestion ? (
+                {saved.set === false && !changes ? <NoRuleChip /> : null}
+                {maskedAnywhere || saved.suggestion?.access === "masked" ? (
                   <MaskMenu
                     column={maskedAnywhere || changes?.mask || !saved.suggestion ? column : { ...column, mask: saved.suggestion.mask }}
                     changed={changes?.mask !== undefined}
@@ -464,7 +493,7 @@ function RulesGrid({
                   />
                 </div>
               ))}
-              <div role="cell" className="flex w-[150px] shrink-0 items-center">
+              <div role="cell" className={cn(DEFAULT_CELL, "flex items-center")}>
                 <LevelControl
                   label={`${saved.name} for everyone else`}
                   value={column.default}
@@ -507,83 +536,6 @@ function RulesGrid({
         </AlertDialogContent>
       </AlertDialog>
     </div>
-  );
-}
-
-/**
- * Three icon segments (W38): an eye, the masked mark, a crossed eye, and the level in words.
- * Native radios, so the arrow keys move between them. Focus darkens the segment's line.
- */
-function LevelControl({
-  label,
-  value,
-  levels = ["visible", "masked", "hidden"],
-  changed,
-  onChange,
-}: {
-  label: string;
-  value: Level;
-  levels?: readonly Level[];
-  changed: boolean;
-  onChange: (level: Level) => void;
-}) {
-  const name = useId();
-  return (
-    <div className="flex items-center gap-[7px]">
-      <div role="radiogroup" aria-label={label} className="flex gap-0.5 rounded-[7px] bg-muted p-0.5">
-        {levels.map((level) => {
-          const checked = level === value;
-          return (
-            <label
-              key={level}
-              title={LEVEL_LABELS[level]}
-              className={cn(
-                "flex h-5 w-[26px] cursor-default items-center justify-center rounded-[5px] border border-transparent text-border-focus transition-colors hover:text-foreground has-[:focus-visible]:border-border-focus has-[:focus-visible]:text-foreground",
-                checked && level !== "masked" && "border-border bg-background text-foreground dark:bg-accent",
-                checked && level === "masked" && "border-tint-foreground/30 bg-tint text-tint-foreground",
-              )}
-            >
-              <input type="radio" name={name} value={level} checked={checked} onChange={() => onChange(level)} className="sr-only" aria-label={LEVEL_LABELS[level]} />
-              <LevelIcon level={level} />
-            </label>
-          );
-        })}
-      </div>
-      <span className={cn("text-xs whitespace-nowrap", value === "masked" ? "font-medium text-tint-foreground" : "text-foreground")}>{LEVEL_LABELS[value]}</span>
-      {changed ? <span aria-label="Not saved" role="img" className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
-    </div>
-  );
-}
-
-/** The mask's chip next to a column's name; it opens the masks, each with what it leaves. */
-function MaskMenu({ column, changed, onPick }: { column: RulesColumn; changed: boolean; onPick: (mask: Mask) => void }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger
-        render={
-          <button
-            type="button"
-            aria-label={`Mask for ${column.name}: ${MASK_LABELS[column.mask]}`}
-            className="flex h-[18px] shrink-0 items-center gap-1 rounded-sm bg-tint pr-1.5 pl-1 text-2xs font-medium text-tint-foreground outline-none hover:bg-tint-hover focus-visible:bg-tint-hover aria-expanded:bg-tint-hover"
-          />
-        }
-      >
-        <HugeiconsIcon icon={UserIcon} strokeWidth={2} className="size-3" />
-        {MASK_LABELS[column.mask]}
-        {changed ? <span aria-hidden className="size-1 rounded-full bg-warning" /> : null}
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-64">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>How masked values read</DropdownMenuLabel>
-          {MASKS.map((mask) => (
-            <DropdownMenuItem key={mask} onClick={() => onPick(mask)}>
-              <span className={cn("w-12 shrink-0", mask === column.mask && "font-semibold")}>{MASK_LABELS[mask]}</span>
-              <span className="truncate text-muted-foreground">{MASK_EXAMPLES[mask].masked}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }
 

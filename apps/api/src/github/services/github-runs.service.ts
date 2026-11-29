@@ -62,7 +62,7 @@ export class GithubRunsService implements OnModuleInit {
    */
   async reposFor(run: Run, options: { remote: boolean }): Promise<RunRepo[]> {
     if (options.remote || run.kind !== 'task' || !run.taskId || run.agent.harness === BUILT_IN_HARNESS) return [];
-    if (!this.provider.configured || !this.env.AGENTS_SERVICE_TOKEN) return [];
+    if (!this.env.AGENTS_SERVICE_TOKEN || !(await this.provider.isConfigured())) return [];
     const installation = await this.installations.forWorkspace(run.workspaceId);
     if (!installation || installation.suspendedAt) return [];
     const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
@@ -150,8 +150,11 @@ export class GithubRunsService implements OnModuleInit {
     const { run, mount } = await this.runRepo(runId, mountId);
     const installation = await this.installations.requireConnected(run.workspaceId);
     if (installation.installationId !== mount.installationId) throw invalid(`${mount.repo} was mounted through another GitHub installation. Mount it again.`);
+    // The run's branch for this repo: through Otterflo Cloud, a write token pushes only it.
+    const branch = await this.branches.findOne({ where: { mountId: mount.id, taskId: run.taskId! }, select: { id: true, branch: true } });
+    if (!branch) throw conflict(`This run has no branch of ${mount.repo} yet. Read the run's context first.`);
     try {
-      const upstream = await this.provider.gitUpstream(linkOf(installation), mount.repo, 'write', { userId: run.startedBy });
+      const upstream = await this.provider.gitUpstream(linkOf(installation), mount.repo, 'write', { userId: run.startedBy }, { runId: run.id, branch: branch.branch });
       return { repo: mount.repo, upstreamUrl: upstream.url, authorization: upstream.authorization, expiresAt: upstream.expiresAt };
     } catch (error) {
       throw providerProblem(error, `GitHub refused access to ${mount.repo}. Check that the App can still see it.`);
@@ -177,7 +180,7 @@ export class GithubRunsService implements OnModuleInit {
    * pull requests"). A draft when the run failed or was stopped. Tried again until it succeeds.
    */
   async ended(event: RunEndedEvent): Promise<void> {
-    if (event.kind !== 'task' || !event.taskId || !this.provider.configured) return;
+    if (event.kind !== 'task' || !event.taskId || !(await this.provider.isConfigured())) return;
     const rows = await this.branches.find({ where: { workspaceId: event.workspaceId, lastRunId: event.runId }, relations: { mount: true } });
     if (!rows.length) return;
     const installation = await this.installations.forWorkspace(event.workspaceId);

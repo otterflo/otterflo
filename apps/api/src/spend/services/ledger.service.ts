@@ -9,7 +9,7 @@ import { type IncludedModels, includedModelsFrom, includedPriced } from '../../m
 import { isUuid } from '../../common/lib/ids.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, startRefusal, subjectsOf } from '../lib/budget-math.js';
-import { hasPrice } from '../lib/prices.js';
+import { type CustomPrice, hasPrice } from '../lib/prices.js';
 import { withAllowances } from '../lib/spend-requests.js';
 import { spendError } from '../lib/spend-errors.js';
 import type { BudgetRef, BudgetScope, BudgetState, Subject } from '../lib/spend-types.js';
@@ -210,9 +210,10 @@ export class LedgerService {
   /**
    * Whether a run can start (contracts/spend.md, "Starting a run", steps 2 and 3): with any monthly
    * budget charging it, its models need a price, and no budget may be spent. A spent budget sends
-   * its owners its `budget_spent` item.
+   * its owners its `budget_spent` item. `cloudPrices`: Otterflo Cloud's prices, which price every
+   * model of a run on the cloud's models.
    */
-  async checkStart(workspaceId: string, charge: RunCharge, models: RunModel[]): Promise<void> {
+  async checkStart(workspaceId: string, charge: RunCharge, models: RunModel[], cloudPrices: CustomPrice[] = []): Promise<void> {
     if (!charge.money) return;
     if (charge.included) await this.checkIncluded(workspaceId, charge, models);
     const budgets = await this.budgetsFor(workspaceId, charge.month, charge);
@@ -220,7 +221,7 @@ export class LedgerService {
     for (const model of models) {
       const own = await this.prices.forProvider(workspaceId, model.provider);
       const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
-      if (!hasPrice(model.provider, model.id, custom)) {
+      if (!hasPrice(model.provider, model.id, custom) && !cloudPrices.some((price) => price.model === model.id)) {
         throw spendError(
           'model_unpriced',
           `${model.id} has no price, and runs here have a spending budget, so Otterflo can't keep this run inside it. ` +

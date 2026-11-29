@@ -67,6 +67,10 @@ export class PluginConnectFlow {
   @Column({ type: 'text', nullable: true })
   errorMessage: string | null;
 
+  /** What a failed session said about the accounts involved: `{ accountId?, handle? }` (W151's endings). */
+  @Column({ type: 'jsonb', nullable: true })
+  errorDetails: { accountId?: string; handle?: string } | null;
+
   @Column({ type: 'uuid', nullable: true })
   resultAccountId: string | null;
 

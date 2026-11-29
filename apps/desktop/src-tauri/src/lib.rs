@@ -8,6 +8,7 @@ pub mod accounts;
 pub mod api;
 pub mod bridge;
 pub mod claude_code;
+pub mod codex;
 pub mod config;
 pub mod deep_link;
 pub mod drive_host;

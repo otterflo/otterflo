@@ -4,7 +4,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { workspaceAgentsQuery } from "@/features/settings/api";
-import { canFinishInCloud, cloudCostText, MAC_AGENT_ID, macOfRun, macWait, type MacWait, type RunSandboxRef } from "./macs";
+import { canFinishInCloud, cloudCostText, MAC_AGENT_ID, macOfRun, macWait, planCostText, type MacWait, type RunSandboxRef } from "./macs";
 import { useFinishInCloud, useMyMacs } from "./macs-api";
 
 /** The API's own words for a refusal, or a plain fallback. */
@@ -25,6 +25,8 @@ export interface MacRunView {
   finishing: boolean;
   onWait: () => void;
   cloudCost: string;
+  /** What the run costs instead of money: "Your Claude plan", "Your ChatGPT plan". */
+  planCost: string;
 }
 
 /**
@@ -32,7 +34,7 @@ export interface MacRunView {
  * person: only they list their Macs), whether the run waits for it, and W119's choice.
  */
 export function useMacRun(
-  run: { id: string; sandbox?: RunSandboxRef | null; startedBy?: { userId: string } | null } | null | undefined,
+  run: { id: string; sandbox?: RunSandboxRef | null; startedBy?: { userId: string } | null; agent?: { id: string } | null } | null | undefined,
   status: string | null | undefined,
   viewerId: string,
   steps: number,
@@ -44,7 +46,9 @@ export function useMacRun(
   const myMac = mine && mac?.runnerId ? (macs.find((candidate) => candidate.id === mac.runnerId) ?? null) : null;
   const wait = macWait({ status }, myMac, steps);
   const agents = useQuery({ ...workspaceAgentsQuery(workspace.id), enabled: Boolean(wait), staleTime: 60_000, retry: false });
-  const cloudAgent = agents.data?.find((agent) => agent.id === MAC_AGENT_ID) ?? null;
+  // The run's own agent: the cloud must be able to run it (Codex isn't verified there yet).
+  const agentId = run?.agent?.id ?? MAC_AGENT_ID;
+  const cloudAgent = agents.data?.find((agent) => agent.id === agentId) ?? null;
   const [waiting, setWaiting] = useState(false);
   const finish = useFinishInCloud(workspace.id);
   const choice =
@@ -62,5 +66,6 @@ export function useMacRun(
     finishing: finish.isPending,
     onWait: () => setWaiting(true),
     cloudCost: cloudCostText(workspace.name),
+    planCost: planCostText(agentId),
   };
 }

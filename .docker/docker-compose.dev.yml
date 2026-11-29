@@ -14,7 +14,9 @@ x-node-env: &node-env
   API_PORT: "4302"
   API_PUBLIC_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
   WEB_URL: http://app.otterflo.localhost:${NGINX_PORT:-4300}
-  CORS_ORIGINS: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+  # The web app, and the cloud's dev account pages (otterflo-cloud's apps/account), which sign in
+  # with this server's session as app.otterflo.com does with hosted's.
+  CORS_ORIGINS: http://app.otterflo.localhost:${NGINX_PORT:-4300},http://app.otterflo.localhost:4405
   AUTH_COOKIE_DOMAIN: otterflo.localhost
   AUTH_COOKIE_PREFIX: otterflo
   TRUST_PROXY: uniquelocal

@@ -292,12 +292,13 @@ export class RepoReadsService {
   async taskBranches(actor: Actor, taskId: string, workspaceId?: string): Promise<TaskBranchDto[]> {
     const branches = await this.mounts.taskBranches(actor, taskId, workspaceId);
     if (!branches.length) return branches;
-    const reads = this.provider.configured ? readsOf(this.provider) : null;
+    const configured = await this.provider.isConfigured();
+    const reads = configured ? readsOf(this.provider) : null;
     const mounts: Array<{ id: string; workspace_id: string; repo: string; default_branch: string; installation_id: string }> = await this.dataSource.query(
       `SELECT "id", "workspace_id", "repo", "default_branch", "installation_id" FROM "repo_mounts" WHERE "id" = ANY($1::uuid[])`,
       [[...new Set(branches.map((branch) => branch.mountId))]],
     );
-    const installation = mounts[0] && this.provider.configured ? await this.installations.forWorkspace(mounts[0].workspace_id) : null;
+    const installation = mounts[0] && configured ? await this.installations.forWorkspace(mounts[0].workspace_id) : null;
     return Promise.all(
       branches.map(async (branch) => {
         const mount = mounts.find((each) => each.id === branch.mountId);
@@ -321,7 +322,7 @@ export class RepoReadsService {
   /** Each mount's open pull requests, or null when GitHub can't be read now; at most 1.5 seconds. */
   async withOpenPullRequests(mounts: RepoMountDto[]): Promise<RepoMountDto[]> {
     if (!mounts.length) return mounts;
-    const reads = this.provider.configured ? readsOf(this.provider) : null;
+    const reads = (await this.provider.isConfigured()) ? readsOf(this.provider) : null;
     const installations = new Map<string, Awaited<ReturnType<GithubInstallationsService['forWorkspace']>>>();
     for (const workspaceId of new Set(mounts.map((mount) => mount.workspaceId))) {
       installations.set(workspaceId, reads ? await this.installations.forWorkspace(workspaceId) : null);
@@ -345,7 +346,7 @@ export class RepoReadsService {
   /** The mount, when the caller can read its folder and its link serves it. */
   private async open(actor: Actor, mountId: string): Promise<Ctx> {
     const mount = await this.mounts.get(actor, mountId);
-    this.installations.requireConfigured();
+    await this.installations.requireConfigured();
     const installation = await this.installations.forWorkspace(mount.workspaceId);
     if (!this.installations.connected(installation, mount.installationId)) {
       throw unavailable(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);

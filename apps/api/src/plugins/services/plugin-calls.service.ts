@@ -577,7 +577,15 @@ export class PluginCallsService implements OnModuleInit {
       } catch (error) {
         throw this.toolErrorOf(error, account);
       }
-      if (!check.valid) throw new ToolError((check.problem ?? 'The input does not fit the API.').split('\n')[0]!.slice(0, 300));
+      if (!check.valid) {
+        // The error the call would answer: an input that doesn't fit in its own words, the rest as the call's refusal.
+        const problem = check.problem;
+        if (problem && problem.code !== 'invalid') {
+          const status = problem.code === 'not_found' ? 404 : problem.code === 'unavailable' ? 503 : ['account_needs_reconnect', 'missing_capability', 'plan_limit', 'service_off'].includes(problem.code) ? 403 : 400;
+          throw this.toolErrorOf(new CloudError(status, problem.code, problem.message, problem.details ?? null), account);
+        }
+        throw new ToolError((problem?.message || 'The input does not fit the API.').split('\n')[0]!.slice(0, 300));
+      }
     }
   }
 

@@ -22,6 +22,7 @@ import { CardMediaService } from './services/card-media.service.js';
 import { ConnectFlowsService } from './services/connect-flows.service.js';
 import { ConnectService } from './services/connect.service.js';
 import { MailClientService } from './services/mail-client.service.js';
+import { MailSettingsService } from './services/mail-settings.service.js';
 import { PluginAccountsService } from './services/plugin-accounts.service.js';
 import { PluginCallsService } from './services/plugin-calls.service.js';
 import { PluginEventsService } from './services/plugin-events.service.js';
@@ -56,6 +57,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
   providers: [
     ConnectService,
     MailClientService,
+    MailSettingsService,
     PluginAccountsService,
     ConnectFlowsService,
     PluginCallsService,

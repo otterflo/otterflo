@@ -54,16 +54,35 @@ pub fn parse_version(output: &str) -> Option<String> {
 
 /// The first `claude` that is a file and executable: each `PATH` folder in order, then the usual places.
 pub fn find_in(path_var: Option<&str>, usual: &[PathBuf], is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+    find_named_in(path_var, "claude", usual, is_executable)
+}
+
+/// The first `name` that is a file and executable: each absolute `PATH` folder in order, then the
+/// usual places (src/codex/detect.rs looks for `codex` this way).
+pub fn find_named_in(path_var: Option<&str>, name: &str, usual: &[PathBuf], is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     path_var
         .into_iter()
         .flat_map(|path| path.split(':'))
         .filter(|dir| !dir.is_empty() && dir.starts_with('/'))
-        .map(|dir| Path::new(dir).join("claude"))
+        .map(|dir| Path::new(dir).join(name))
         .chain(usual.iter().cloned())
         .find(|candidate| is_executable(candidate))
 }
 
-fn executable(path: &Path) -> bool {
+/// `<program> --version`'s version, with the login shell's `PATH`, at most 10 seconds.
+pub async fn version_of(program: &Path, path_var: Option<&str>) -> Option<String> {
+    let mut command = Command::new(program);
+    command.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
+    if let Some(path) = path_var {
+        command.env("PATH", path);
+    }
+    match tokio::time::timeout(Duration::from_secs(10), command.output()).await {
+        Ok(Ok(output)) if output.status.success() => parse_version(&String::from_utf8_lossy(&output.stdout)),
+        _ => None,
+    }
+}
+
+pub fn executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     std::fs::metadata(path).map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
@@ -92,15 +111,7 @@ pub async fn detect(home: &Path) -> Installed {
     let Some(found) = find_in(path_var.as_deref(), &usual_places(home), executable) else {
         return Installed::default();
     };
-    let mut command = Command::new(&found);
-    command.arg("--version").stdin(std::process::Stdio::null()).kill_on_drop(true);
-    if let Some(path) = &path_var {
-        command.env("PATH", path);
-    }
-    let version = match tokio::time::timeout(Duration::from_secs(10), command.output()).await {
-        Ok(Ok(output)) if output.status.success() => parse_version(&String::from_utf8_lossy(&output.stdout)),
-        _ => None,
-    };
+    let version = version_of(&found, path_var.as_deref()).await;
     Installed { installed: true, version, path: Some(found.display().to_string()) }
 }
 

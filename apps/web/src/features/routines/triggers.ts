@@ -1,5 +1,6 @@
 import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { checkCron, defaultSchedule, describeSchedule, scheduleCron, scheduleDraft, shortSchedule, isTimeZone, type ScheduleDraft } from "./cron";
+import { describePlugin, pluginDraft, pluginInput, pluginProblem, triggerFact, type PluginTriggerDraft } from "./plugin-triggers";
 import type { EventKind, Trigger, TriggerInput } from "./types";
 
 /*
@@ -53,13 +54,15 @@ export interface WebhookTriggerDraft {
   url?: string;
 }
 
-export type TriggerDraft = ScheduleTriggerDraft | EventTriggerDraft | WebhookTriggerDraft;
+export type TriggerDraft = ScheduleTriggerDraft | EventTriggerDraft | WebhookTriggerDraft | PluginTriggerDraft;
+
+export type { PluginTriggerDraft };
 
 let keys = 0;
 const newKey = () => `t${++keys}`;
 
-/** A new trigger of a kind, as the editor adds it. */
-export function newTrigger(kind: TriggerDraft["kind"], timeZone?: string): TriggerDraft {
+/** A new trigger of a kind, as the editor adds it. A plugin's comes from W152's picker (newPluginTrigger). */
+export function newTrigger(kind: Exclude<TriggerDraft["kind"], "plugin">, timeZone?: string): TriggerDraft {
   switch (kind) {
     case "schedule":
       return { key: newKey(), kind, schedule: defaultSchedule(timeZone) };
@@ -79,6 +82,8 @@ export function triggerDraft(trigger: Trigger): TriggerDraft {
       return { key: newKey(), id: trigger.id, kind: "event", on: [...trigger.on], path: trigger.path ?? "", statuses: [...(trigger.status ?? [])] };
     case "webhook":
       return { key: newKey(), id: trigger.id, kind: "webhook", url: trigger.url };
+    case "plugin":
+      return pluginDraft(trigger);
   }
 }
 
@@ -100,6 +105,8 @@ export function triggerInput(draft: TriggerDraft): TriggerInput {
     }
     case "webhook":
       return { ...id, kind: "webhook" };
+    case "plugin":
+      return pluginInput(draft);
   }
 }
 
@@ -139,12 +146,14 @@ export function triggerProblem(draft: TriggerDraft): string | null {
       return null;
     case "webhook":
       return null;
+    case "plugin":
+      return pluginProblem(draft);
   }
 }
 
 /** Why the list of triggers can't be saved, or null: one to five, at most one webhook. */
 export function triggersProblem(drafts: readonly TriggerDraft[]): string | null {
-  if (drafts.length === 0) return "Add a trigger: a schedule, a change or a webhook.";
+  if (drafts.length === 0) return "Add a trigger: a schedule, a change, a webhook or a plugin.";
   if (drafts.length > MAX_TRIGGERS) return `A routine has at most ${MAX_TRIGGERS} triggers.`;
   if (drafts.filter((draft) => draft.kind === "webhook").length > 1) return "A routine has one webhook at most.";
   return null;
@@ -198,6 +207,8 @@ export function describeTrigger(trigger: Trigger, options: { short?: boolean } =
       return describeEvent(trigger);
     case "webhook":
       return "Webhook";
+    case "plugin":
+      return options.short ? triggerFact(trigger) : describePlugin(trigger, trigger.account?.handle ?? null);
   }
 }
 
@@ -215,6 +226,8 @@ export function describeDraft(draft: TriggerDraft, folderName: string): string {
     }
     case "webhook":
       return draft.url ? "Signed POST to its URL" : "Its URL and secret appear once you save";
+    case "plugin":
+      return describePlugin(draft, draft.account?.handle ?? null);
   }
 }
 

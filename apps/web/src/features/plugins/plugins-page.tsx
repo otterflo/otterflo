@@ -11,7 +11,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
-import { Button } from "@otterflo/ui/components/button";
+import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -26,6 +26,7 @@ import { toast } from "@otterflo/ui/components/sonner";
 import {
   Add01Icon,
   ArrowRight01Icon,
+  CloudIcon,
   FolderLockedIcon,
   HugeiconsIcon,
   MoreHorizontalIcon,
@@ -40,6 +41,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, type Target } from "@/lib/links";
 import { useInstallResult } from "@/features/github/plugins-github";
 import { LoadError, SettingsPage } from "@/features/settings/settings-page";
+import { CloudBanners } from "@/features/cloud/banners";
 import { catalogQuery, pluginsQuery, useDisconnectAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
 import {
@@ -47,6 +49,8 @@ import {
   canOpen,
   connectAction,
   groupCount,
+  isLockedEntry,
+  serverNotLinked,
   pluginSections,
   rowSubtitle,
   rowTitle,
@@ -64,8 +68,8 @@ import type { CatalogEntry, Plugin } from "./types";
  * Settings › Plugins (W120; was Connections until 2026-11-28): every plugin the person can see,
  * by group, each with its owner and its rules in a line, then the group's Connect chips. A row
  * opens its plugin: an account's page (W122), GitHub's section (W113), a database's page (W38).
- * App accounts connect through the server's Otterflo Cloud link; while it has none, their chips
- * don't show (W132's not-linked state is stream OF-3's, from its board).
+ * App accounts connect through the server's Otterflo Cloud link; while it has none (W132), their
+ * chips are gray with a lock under one line to link it (server admins) or that says who can.
  */
 export function PluginsPage() {
   const { workspace, me } = useActiveWorkspace();
@@ -82,8 +86,14 @@ export function PluginsPage() {
   const markNew = (accountId: string) => setFresh((previous) => new Set([...previous, accountId]));
 
   const connect = (entry: CatalogEntry) => {
+    // A locked chip (W132): a server admin goes to link the server.
+    if (isLockedEntry(entry)) {
+      if (catalog.data?.cloud.canLink) void navigate(at.settings("otterflo-cloud"));
+      return;
+    }
     switch (connectAction(entry, role)) {
       case "oauth":
+      case "merchant_app":
         setConnecting({ kind: "connect", entry });
         break;
       case "imap":
@@ -101,6 +111,8 @@ export function PluginsPage() {
   };
 
   const sections = pluginSections(plugins.data ?? [], catalog.data, role);
+  const notLinked = serverNotLinked(catalog.data);
+  const canLink = !!catalog.data?.cloud.canLink;
 
   return (
     <SettingsPage
@@ -109,6 +121,8 @@ export function PluginsPage() {
       action={<AddPluginMenu catalog={catalog.data} role={role} onConnect={connect} />}
     >
       <div className="flex flex-col gap-6">
+        <CloudBanners place="plugins" />
+        {notLinked ? <LinkLine canLink={canLink} /> : null}
         <RulesStrip />
         {plugins.isPending ? (
           <GroupsSkeleton />
@@ -123,6 +137,7 @@ export function PluginsPage() {
                 viewerId={me.user.id}
                 workspace={workspace}
                 fresh={fresh}
+                canLink={canLink}
                 onConnect={connect}
               />
             ))}
@@ -130,8 +145,46 @@ export function PluginsPage() {
         )}
       </div>
       <ConnectDialog start={connecting} onClose={() => setConnecting(null)} onConnected={(accountId, refreshed) => !refreshed && markNew(accountId)} />
-      <ImapDialog open={imap} onClose={() => setImap(false)} onConnected={markNew} />
+      <ImapDialog
+        open={imap}
+        onClose={() => setImap(false)}
+        onConnected={markNew}
+        connectInstead={(provider) => {
+          // W123's lookup: a Gmail or Microsoft mailbox connects with its own sign-in, where this server offers it.
+          const entry = catalog.data?.entries.find((candidate) => candidate.provider === provider && candidate.available);
+          return entry && connectAction(entry, role) === "oauth" ? () => setConnecting({ kind: "connect", entry }) : null;
+        }}
+      />
     </SettingsPage>
+  );
+}
+
+/**
+ * W132's line while the server isn't linked: Link this server, for a server admin (to Settings ›
+ * Otterflo Cloud); for everyone else, who can.
+ */
+function LinkLine({ canLink }: { canLink: boolean }) {
+  if (!canLink) {
+    return (
+      <div className="flex items-center gap-3 rounded-lg border border-dashed border-border-focus py-2.5 pr-2.5 pl-3.5">
+        <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-muted text-muted-foreground">
+          <HugeiconsIcon icon={CloudIcon} strokeWidth={1.8} className="size-4" />
+        </span>
+        <p className="min-w-0 flex-1 text-sm text-foreground">A server admin can link this server to Otterflo Cloud to connect Gmail, Slack and more.</p>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-primary/15 bg-tint py-2.5 pr-2.5 pl-3.5">
+      <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary text-primary-foreground">
+        <HugeiconsIcon icon={CloudIcon} strokeWidth={1.8} className="size-4" />
+      </span>
+      <p className="min-w-0 flex-1 text-sm font-medium text-foreground">Link this server to Otterflo Cloud to connect Gmail, Slack and more</p>
+      <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants(), "h-7.5 shrink-0 gap-1 pr-2 pl-3")}>
+        Link this server
+        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" className="size-3.5" />
+      </Link>
+    </div>
   );
 }
 
@@ -192,12 +245,15 @@ function Group({
   viewerId,
   workspace,
   fresh,
+  canLink,
   onConnect,
 }: {
   section: PluginSection;
   viewerId: string;
   workspace: WorkspaceSummary;
   fresh: ReadonlySet<string>;
+  /** A locked chip takes a server admin to link the server; for anyone else it does nothing. */
+  canLink: boolean;
   onConnect: (entry: CatalogEntry) => void;
 }) {
   return (
@@ -218,7 +274,7 @@ function Group({
           <div className="flex flex-wrap items-center gap-2 bg-sidebar px-4 py-2.5 not-first:border-t not-first:border-border">
             {section.chips.length ? <span className="w-13 shrink-0 text-xs text-muted-foreground">Connect</span> : null}
             {section.chips.map((entry) => (
-              <ConnectChip key={entry.provider} entry={entry} onClick={() => onConnect(entry)} />
+              <ConnectChip key={entry.provider} entry={entry} locked={isLockedEntry(entry)} disabled={isLockedEntry(entry) && !canLink} onClick={() => onConnect(entry)} />
             ))}
             {section.note ? (
               <>

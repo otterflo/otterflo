@@ -118,7 +118,7 @@ export class SearchQueryService {
          WHERE m.kind IN ('chat', 'message') AND $6::boolean AND ($7::uuid IS NULL OR m.chat_id = $7::uuid)
            AND (c.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members mem WHERE mem.chat_id = c.id AND mem.user_id = $8::uuid))
            AND (m.kind = 'chat' OR (cm.id IS NOT NULL AND (
-             cm.role = 'user'
+             (cm.role = 'user' AND cm.plugin_uses <@ $14::uuid[])
              OR (cm.role = 'assistant' AND (
                $4::boolean
                OR (cm.source_roots IS NOT NULL AND cm.source_roots <@ $5::uuid[])

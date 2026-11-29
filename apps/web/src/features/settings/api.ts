@@ -82,11 +82,33 @@ export interface ModelProvider {
   /** It serves the workspace's default model. */
   isDefault: boolean;
   hasKey: boolean;
-  /** Null for the included row. */
+  /** Null for the included and Otterflo Cloud rows. */
   createdAt: string | null;
   addedBy?: PersonRef | null;
-  /** The deployment's included models (contracts/agent-runs.md): one read-only row, never removed. */
+  /** The deployment's included models, or Otterflo Cloud's (contracts/agent-runs.md): one read-only row, never removed. */
   included?: boolean;
+  /** Only on the Otterflo Cloud row (id `cloud`, W133): its models with their providers, and the plan's allowance. */
+  cloud?: CloudModels;
+}
+
+/** One of Otterflo Cloud's models (contracts/cloud-services.md, "Models"). */
+export interface CloudModel {
+  id: string;
+  provider: "anthropic" | "openai";
+  name: string;
+  /** The provider's small, quick model. */
+  fast: boolean;
+  default: boolean;
+}
+
+/** The Otterflo Cloud row's `cloud` (W133). */
+export interface CloudModels {
+  models: CloudModel[];
+  fastModel: string | null;
+  /** `plan_limit`: this month's allowance is used up; `unavailable`: the cloud's models can't be reached. */
+  state: "ok" | "plan_limit" | "unavailable";
+  /** This month's use of the plan's allowance (micro-dollars at the cloud's rates); null when it can't be read, `limit` null with no limit. */
+  allowance: { used: number; limit: number | null } | null;
 }
 
 export interface AddProviderInput {

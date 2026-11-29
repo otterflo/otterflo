@@ -19,7 +19,7 @@ export class RoutineToolError extends Error {}
 
 const trigger = z.object({
   id: z.string().min(1).max(64).optional().describe('update_routine: keep this trigger (its id from list_routines).'),
-  kind: z.enum(TRIGGER_KINDS),
+  kind: z.enum(TRIGGER_KINDS).describe('plugin: only to keep an existing plugin trigger, with its id (people add them in the editor).'),
   cron: z.string().min(1).max(200).optional().describe('schedule: five cron fields, at most every 5 minutes, such as "0 9 * * 1".'),
   timeZone: z.string().min(1).max(64).optional().describe('schedule: an IANA time zone. Default UTC.'),
   on: z.array(z.enum(EVENT_KINDS)).min(1).max(EVENT_KINDS.length).optional().describe('event: the changes to listen to.'),

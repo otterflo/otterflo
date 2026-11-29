@@ -51,7 +51,13 @@ export async function resetCloud(t: TestApp): Promise<void> {
   fakeConnect.reset();
 }
 
-/** Links the server with a pasted fake key, as a server admin in Settings › Otterflo Cloud. */
-export async function linkWithKey(admin: Person, key = CLOUD_KEY): Promise<Record<string, any>> {
-  return (await admin.agent.put('/v1/server/cloud/key').set('Origin', WEB_ORIGIN).send({ key }).expect(200)).body;
+/**
+ * Links the server with a pasted fake key, as a server admin in Settings › Otterflo Cloud. A fake
+ * key approves all four services; `models: false` then turns Otterflo Cloud's models off, so the
+ * suite's runs keep the models they had before the link (cloud models need verified people).
+ */
+export async function linkWithKey(admin: Person, key = CLOUD_KEY, options: { models?: boolean } = {}): Promise<Record<string, any>> {
+  const linked = (await admin.agent.put('/v1/server/cloud/key').set('Origin', WEB_ORIGIN).send({ key }).expect(200)).body;
+  if (options.models !== false) return linked;
+  return (await admin.agent.patch('/v1/server/cloud').set('Origin', WEB_ORIGIN).send({ services: { models: false } }).expect(200)).body;
 }

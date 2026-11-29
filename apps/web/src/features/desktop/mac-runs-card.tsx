@@ -1,19 +1,40 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { Button } from "@otterflo/ui/components/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
+import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { Alert02Icon, HugeiconsIcon, LaptopProgrammingIcon, UserIcon } from "@otterflo/ui/lib/icons";
+import { Alert02Icon, Download04Icon, HugeiconsIcon, LaptopProgrammingIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo } from "@/lib/agents";
 import { desktopMacRuns, type MacRuns, type WhenAway } from "./bridge";
-import { ClaudeCodeMark } from "./claude-code-actions";
-import { macRunsDescription, macRunsProblem, macRunsWith, WHEN_AWAY_OPTIONS, whenAwayLabel } from "./mac-runs";
+import {
+  adapterOffers,
+  macRunsDescription,
+  macRunsProblem,
+  planSections,
+  planWindowText,
+  runsWithLines,
+  WHEN_AWAY_OPTIONS,
+  whenAwayLabel,
+} from "./mac-runs";
 import { desktopKeys } from "./queries";
 
 /*
  * D19: "Run my tasks on this Mac" on Settings › This Mac. Tasks and chats the person starts can
- * run here, with their own Claude Code on their own plan (contracts/desktop.md, "Run my tasks on
- * this Mac"). Only they can send work here; routines and teammates' requests never come.
+ * run here, with their own agent on their own plan: Claude Code or Codex (contracts/desktop.md,
+ * "Run my tasks on this Mac"). Only they can send work here; routines and teammates' requests
+ * never come.
+ *
+ * Install puts an agent's ACP adapter in the app's own folder when it isn't on this Mac, one row
+ * per agent. The plan's windows show as each agent reported them (Claude Code in runs here, Codex
+ * when the app asks it), never asked of Anthropic or OpenAI by Otterflo.
  */
+
+/** An agent's mark, its own tile. */
+function AgentMark({ id, size = 15 }: { id: string; size?: number }) {
+  return <AgentLogo agent={{ id, logo: id }} size={size} />;
+}
 export function MacRunsCard({
   macRuns,
   workspaceId,
@@ -31,7 +52,11 @@ export function MacRunsCard({
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
   const key = desktopKeys.macRuns(userId, workspaceId);
-  const problem = macRunsProblem(macRuns, failure);
+  const offers = adapterOffers(macRuns);
+  const installing = offers.some((offer) => offer.installing);
+  const problem = macRunsProblem(macRuns, failure) ?? offers.find((offer) => offer.problem)?.problem ?? null;
+  const runsWith = runsWithLines(macRuns);
+  const plans = planSections(macRuns);
 
   const act = async (call: () => Promise<MacRuns>) => {
     setBusy(true);
@@ -45,6 +70,23 @@ export function MacRunsCard({
     }
   };
   const toggle = (on: boolean) => bridge && void act(() => bridge.setMacRuns(workspaceId, on, { userId }));
+  const canInstall = (agent: string) => Boolean(bridge?.installAdapter || (agent === "claude-code" && bridge?.installClaudeAdapter));
+  const install = async (agent: string) => {
+    if (!bridge || !canInstall(agent)) return;
+    setBusy(true);
+    setFailure(null);
+    try {
+      const installed = bridge.installAdapter
+        ? await bridge.installAdapter(workspaceId, agent, { userId })
+        : await bridge.installClaudeAdapter!(workspaceId, { userId });
+      queryClient.setQueryData(key, installed);
+    } catch {
+      // The card's install line says why (the app keeps it).
+      void queryClient.invalidateQueries({ queryKey: key });
+    } finally {
+      setBusy(false);
+    }
+  };
   const setWhenAway = (whenAway: WhenAway) => bridge && void act(() => bridge.setWhenAway(workspaceId, whenAway, { userId }));
 
   return (
@@ -58,15 +100,39 @@ export function MacRunsCard({
             <span className="text-sm font-semibold text-foreground">Run my tasks on this Mac</span>
             <span className="flex h-[18px] items-center rounded-[4px] bg-tint px-1.5 text-[11px] font-medium text-primary">New</span>
           </span>
-          <span className="text-xs text-muted-foreground">{macRunsDescription(macRuns.name ?? device)}</span>
+          <span className="text-xs text-muted-foreground">{macRunsDescription(macRuns.name ?? device, macRuns)}</span>
         </div>
         <Switch
           checked={macRuns.on}
-          disabled={busy || !bridge}
+          disabled={busy || installing || !bridge}
           onCheckedChange={(on) => toggle(on)}
           aria-label="Run my tasks on this Mac"
         />
       </div>
+      {offers.map((offer) => (
+        <div key={offer.agent} className="flex items-center gap-3 border-t border-border py-3 pr-4 pl-[58px]">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
+              {offers.length > 1 ? <AgentMark id={offer.agent} size={14} /> : null}
+              {offer.title}
+            </span>
+            <span className="text-xs text-muted-foreground">{offer.detail}</span>
+          </div>
+          <Button
+            size="sm"
+            variant={offer.problem ? "outline" : "default"}
+            disabled={busy || offer.installing || !canInstall(offer.agent)}
+            onClick={() => void install(offer.agent)}
+          >
+            {offer.installing ? (
+              <Spinner variant="current" data-icon="inline-start" className="size-3.5" />
+            ) : (
+              <HugeiconsIcon icon={Download04Icon} strokeWidth={1.75} data-icon="inline-start" />
+            )}
+            {offer.installing ? "Installing…" : offer.action}
+          </Button>
+        </div>
+      ))}
       {macRuns.on ? (
         <div className="flex flex-wrap gap-7 border-t border-border pt-3 pr-4 pb-3.5 pl-[58px]">
           <div className="flex flex-col gap-[5px]">
@@ -78,10 +144,15 @@ export function MacRunsCard({
           </div>
           <div className="flex flex-col gap-[5px]">
             <span className="text-xs text-muted-foreground">Runs with</span>
-            <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
-              <ClaudeCodeMark size={15} />
-              {macRunsWith(macRuns)}
-            </span>
+            {runsWith.map((line) => (
+              <span key={line.id} className="flex flex-col gap-0.5">
+                <span className="flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-foreground">
+                  <AgentMark id={line.id} />
+                  {line.text}
+                </span>
+                {line.note ? <span className="max-w-[260px] pl-[21px] text-xs text-muted-foreground">{line.note}</span> : null}
+              </span>
+            ))}
           </div>
           <div className="flex flex-col gap-[5px]">
             <span className="text-xs text-muted-foreground">If this Mac sleeps</span>
@@ -98,6 +169,19 @@ export function MacRunsCard({
               </SelectContent>
             </Select>
           </div>
+          {plans.map((plan) => (
+            <div key={plan.id} className="flex flex-col gap-[5px]" title={plan.hint}>
+              <span className="text-xs text-muted-foreground">{plan.title}</span>
+              {plan.windows.map((window) => (
+                <span
+                  key={window.window}
+                  className={cn("text-[13px] leading-[18px] font-medium", window.status === "rejected" ? "text-warning" : "text-foreground")}
+                >
+                  {planWindowText(window)}
+                </span>
+              ))}
+            </div>
+          ))}
         </div>
       ) : null}
       {problem ? (

@@ -54,6 +54,8 @@
     macRuns: (workspaceId, options) => call("macRuns", workspaceId, options ?? null),
     setMacRuns: (workspaceId, on, options) => call("setMacRuns", workspaceId, on, options ?? null),
     setWhenAway: (workspaceId, whenAway, options) => call("setWhenAway", workspaceId, whenAway, options ?? null),
+    installClaudeAdapter: (workspaceId, options) => call("installClaudeAdapter", workspaceId, options ?? null),
+    installAdapter: (workspaceId, agent, options) => call("installAdapter", workspaceId, agent, options ?? null),
   });
 
   // The menu bar extra's own actions: not part of the bridge.

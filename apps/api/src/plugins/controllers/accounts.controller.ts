@@ -3,8 +3,9 @@ import type { Response } from 'express';
 import { ApiBearerAuth, ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
+import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithClientCredentialsDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
 import { ConnectFlowsService } from '../services/connect-flows.service.js';
+import { MailSettingsService } from '../services/mail-settings.service.js';
 import { PluginAccountsService } from '../services/plugin-accounts.service.js';
 import { PluginCallsService } from '../services/plugin-calls.service.js';
 
@@ -17,6 +18,7 @@ export class WorkspaceAccountsController {
   constructor(
     private readonly accounts: PluginAccountsService,
     private readonly flows: ConnectFlowsService,
+    private readonly mailSettings: MailSettingsService,
   ) {}
 
   @Get()
@@ -38,6 +40,26 @@ export class WorkspaceAccountsController {
   @ApiCreatedResponse({ schema: { type: 'object' } })
   key(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectWithKeyDto) {
     return this.flows.connectWithKey(actor, id, body);
+  }
+
+  @Post('client-credentials')
+  @ApiOperation({
+    summary: "Connect a merchant's own app (Shopify)",
+    description: "The store's myshopify.com address and its app's client ID and secret, which go to Otterflo Cloud only. 400 with `reason` when the store or Shopify refuses them (contracts/plugins.md, \"A merchant's own app\").",
+  })
+  @ApiCreatedResponse({ schema: { type: 'object' } })
+  clientCredentials(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectWithClientCredentialsDto) {
+    return this.flows.connectWithClientCredentials(actor, id, body);
+  }
+
+  @Get('imap/settings')
+  @ApiOperation({
+    summary: "A mailbox's IMAP and SMTP settings, looked up (W123)",
+    description: "Through Otterflo Cloud's lookup (Thunderbird's list) on a linked server, else this server's own (well-known providers, then the domain's DNS). `from` says which. Never connects to a mail server.",
+  })
+  @ApiOkResponse({ schema: { type: 'object' } })
+  imapSettings(@CurrentActor() actor: Actor, @Param('id') id: string, @Query('email') email: string) {
+    return this.mailSettings.lookUp(actor, id, email);
   }
 
   @Post('imap')

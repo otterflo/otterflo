@@ -41,12 +41,13 @@ export function groupTitle(group: PluginGroup): string {
 // What a chip does -------------------------------------------------------------------------------
 
 /**
- * What connecting an entry opens: a sign-in at the provider (W121a), the IMAP form (W123),
- * Connect Postgres (W37) or GitHub's section (W113a). Null when this person can't connect it
- * here: not available, a pasted provider key (its screen needs a board first), or GitHub and
- * databases for members (owners and admins add the workspace's).
+ * What connecting an entry opens: a sign-in at the provider (W121a), a merchant's own app's form
+ * (Shopify, in the same dialog), the IMAP form (W123), Connect Postgres (W37) or GitHub's section
+ * (W113a). Null when this person can't connect it here: not available, a pasted provider key (its
+ * screen isn't built yet), or GitHub and databases for members (owners and admins add the
+ * workspace's).
  */
-export type ConnectAction = "oauth" | "imap" | "postgres" | "github";
+export type ConnectAction = "oauth" | "merchant_app" | "imap" | "postgres" | "github";
 
 export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | null {
   if (!entry.available) return null;
@@ -55,14 +56,34 @@ export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | 
   if (entry.kind === "database") return admin && entry.authMethods.includes("credentials") ? "postgres" : null;
   if (entry.provider === "imap" && entry.authMethods.includes("credentials")) return "imap";
   if (entry.authMethods.includes("oauth")) return "oauth";
+  // A merchant's own app (Shopify): the store and its app's client credentials, in the same dialog.
+  if (entry.authMethods.includes("client_credentials")) return "merchant_app";
   return null;
+}
+
+/**
+ * W132: an app account the server can't connect yet because it isn't linked to Otterflo Cloud
+ * (or its plugins service is off, or a plan limit or the cloud being out of reach stops it). Its
+ * chip shows gray with a lock (default 3), for everyone who could connect it once it's linked.
+ */
+export function isLockedEntry(entry: CatalogEntry): boolean {
+  if (entry.available || entry.kind !== "account" || entry.via !== "cloud") return false;
+  if (!entry.reason || !LOCKED_REASONS.includes(entry.reason)) return false;
+  return entry.authMethods.includes("oauth") || entry.authMethods.includes("client_credentials");
+}
+
+const LOCKED_REASONS: ReadonlyArray<NonNullable<CatalogEntry["reason"]>> = ["not_linked", "service_off", "plan_limit", "cloud_unreachable"];
+
+/** Whether the catalog says the server isn't linked: W132's line to link it. */
+export function serverNotLinked(catalog: PluginCatalog | undefined): boolean {
+  return !!catalog && catalog.cloud.mode === "self_hosted" && catalog.entries.some((entry) => entry.reason === "not_linked");
 }
 
 export interface PluginSection {
   group: PluginGroup;
   title: string;
   rows: Plugin[];
-  /** The group's Connect chips: what isn't connected yet and this person can connect. */
+  /** The group's Connect chips: what isn't connected yet and this person can connect, or could once the server is linked (`isLockedEntry`). */
   chips: CatalogEntry[];
   /** "Spend changes always ask" in Ads. */
   note: string | null;
@@ -76,7 +97,7 @@ export function pluginSections(plugins: readonly Plugin[], catalog: PluginCatalo
   const entries = catalog?.entries ?? [];
   return GROUPS.flatMap(({ id, title }) => {
     const rows = plugins.filter((plugin) => (GROUPS.some((group) => group.id === plugin.group) ? plugin.group : "more") === id);
-    const chips = entries.filter((entry) => entry.group === id && entry.connected === 0 && connectAction(entry, role) !== null);
+    const chips = entries.filter((entry) => entry.group === id && entry.connected === 0 && (connectAction(entry, role) !== null || isLockedEntry(entry)));
     if (rows.length === 0 && chips.length === 0) return [];
     return [{ group: id, title, rows, chips, note: id === "ads" ? "Spend changes always ask" : null }];
   });

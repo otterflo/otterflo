@@ -228,6 +228,15 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             let when_away: String = arg(&args, 1, "whenAway")?;
             json(app.state::<Arc<MacRuns>>().set_when_away(&arg::<String>(&args, 0, "workspaceId")?, &when_away, options.user_id.as_deref()).await?)
         }
+        "installClaudeAdapter" => {
+            let options = options(&args, 1)?;
+            json(app.state::<Arc<MacRuns>>().install_adapter(&arg::<String>(&args, 0, "workspaceId")?, options.user_id.as_deref()).await?)
+        }
+        "installAdapter" => {
+            let options = options(&args, 2)?;
+            let agent: String = arg(&args, 1, "agent")?;
+            json(app.state::<Arc<MacRuns>>().install_agent_adapter(&arg::<String>(&args, 0, "workspaceId")?, &agent, options.user_id.as_deref()).await?)
+        }
 
         // The menu bar extra's own actions (window.otterfloDesktopShell, src/bridge.js).
         "shell.openWindow" => {

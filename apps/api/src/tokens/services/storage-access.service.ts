@@ -52,7 +52,7 @@ export interface StorageTokenLabels {
 
 /**
  * The agent and device a storage token is labeled with. Only a session made by desktop sign-in
- * may ask for labels (`400` otherwise); `agent` may only be `claude-code`. A label grants nothing:
+ * may ask for labels (`400` otherwise); `agent` may only be `claude-code` or `codex`. A label grants nothing:
  * the token's roots stay the person's.
  */
 export function storageTokenLabels(actor: Actor, labels: StorageTokenLabels | undefined): { agent?: ActingAgent; device?: string } {

@@ -33,6 +33,8 @@ export interface FakeInstance {
   /** Events at or below this were dropped (the 7-day floor): an `after` below it answers `resync`. */
   floor: number;
   acked: number;
+  /** The `provider.event` types this server listens for (`PUT /v1/instance/provider-events`): only these are queued. None at first. */
+  providerEventTypes: Set<string>;
   usage: { pluginCalls: number; inputTokens: number; outputTokens: number; allowanceUsed: number; allowanceLimit: number | null; gitBytes: number; storageBytes: number };
   linkedAt: string | null;
 }
@@ -82,6 +84,8 @@ export interface FakeRequest {
 export interface FakeAnswer {
   status: number;
   body?: unknown;
+  /** A body that isn't JSON, sent as it is (GitHub's raw answers through the pass-through). */
+  text?: string;
   headers?: Record<string, string>;
 }
 
@@ -102,6 +106,10 @@ interface Mount {
 export interface FakeCloudSeed {
   /** What `POST /v1/storage/credentials` answers; made-up values unless the seed points it at a real store. */
   storage?: { endpoint: string; bucket?: string; region?: string; accessKeyId: string; secretAccessKey: string; sessionToken?: string | null };
+  /** The models service's list and the gateway's address (model-providers/lib/fake-cloud-models.ts). */
+  models?: Record<string, unknown>;
+  /** The GitHub service's installations and repos, as GITHUB_FAKE_SEED's (github/lib/fake-cloud-github.ts). */
+  github?: Record<string, unknown>;
 }
 
 export class FakeError extends Error {
@@ -114,6 +122,33 @@ export class FakeError extends Error {
     super(message);
   }
 }
+
+/**
+ * The `provider.event` types a server may listen for (`PUT /v1/instance/provider-events`): the
+ * connect service's PROVIDER_EVENT_TYPES, but `account.revoked_at_provider`, which the cloud turns
+ * into `account.needs_reconnect` itself.
+ */
+export const LISTENABLE_PROVIDER_EVENT_TYPES: readonly string[] = [
+  'email.received',
+  'chat.message.created',
+  'chat.interaction.created',
+  'social.comment.created',
+  'social.mention.created',
+  'social.dm.received',
+  'social.post.published',
+  'github.pull_request',
+  'github.issue',
+  'github.check_run.completed',
+  'github.workflow_run.completed',
+  'github.push',
+  'commerce.order.created',
+  'commerce.order.updated',
+  'payments.charge.succeeded',
+  'payments.charge.failed',
+  'payments.dispute.created',
+  'billing.subscription.updated',
+  'ads.lead.created',
+];
 
 /** A pasted key the fake makes an instance for on first use: `ofck_test_<name>_<letters and digits>`. */
 export const FAKE_KEY_PATTERN = /^ofck_test_([a-z0-9]+)_([A-Za-z0-9]+)$/;
@@ -143,7 +178,7 @@ export class FakeCloud {
   private readonly mounts: Mount[] = [];
   private readonly publicMounts: Array<{ prefix: string; handler: FakePublicHandler }> = [];
   private readonly waiters = new Map<string, Set<() => void>>();
-  private readonly idempotent = new Map<string, FakeAnswer>();
+  private readonly idempotent = new Map<string, { hash: string; answer: FakeAnswer }>();
   private readonly unlinkHooks: Array<(instance: FakeInstance) => void> = [];
 
   constructor(
@@ -199,6 +234,7 @@ export class FakeCloud {
       seq: 0,
       floor: 0,
       acked: 0,
+      providerEventTypes: new Set(),
       usage: { pluginCalls: 0, inputTokens: 0, outputTokens: 0, allowanceUsed: 0, allowanceLimit: 5_000_000, gitBytes: 0, storageBytes: 0 },
       linkedAt: kind === 'hosted' ? null : now(),
     };
@@ -231,6 +267,16 @@ export class FakeCloud {
     instance.status = 'revoked';
     for (const key of this.keys.values()) if (key.instanceId === instanceId) key.revoked = true;
     for (const hook of this.unlinkHooks) hook(instance);
+  }
+
+  /**
+   * A `provider.event`, queued only when the instance listens for its type (the cloud's rule,
+   * contracts/cloud-services.md, "Events from the cloud"); null when it doesn't.
+   */
+  emitProviderEvent(instanceId: string, workspaceId: string | null, data: Json & { type: string }): FakeEvent | null {
+    const instance = this.instances.get(instanceId);
+    if (!instance || !instance.providerEventTypes.has(data.type)) return null;
+    return this.emit(instanceId, 'provider.event', workspaceId, data);
   }
 
   /** Queues an event for an instance and wakes its long poll. */
@@ -311,10 +357,12 @@ export class FakeCloud {
           ? { status: error.status, body: { error: { code: error.code, message: error.message, ...(error.details ? { details: error.details } : {}) } } }
           : { status: 500, body: { error: { code: 'internal', message: String(error) } } };
     }
+    const text = answer.text ?? (answer.body === undefined ? '' : JSON.stringify(answer.body));
     return {
       status: answer.status,
       headers: { 'content-type': 'application/json', [CLOUD_HEADERS.requestId]: requestId, ...(answer.headers ?? {}) },
-      text: answer.body === undefined ? '' : JSON.stringify(answer.body),
+      text,
+      ...(request.maxBytes !== undefined ? { bytes: Buffer.from(text).subarray(0, request.maxBytes + 1) } : {}),
     };
   };
 
@@ -335,11 +383,18 @@ export class FakeCloud {
     const instance = this.authenticate(headers);
     const workspaceId = headers[CLOUD_HEADERS.workspace] ?? null;
     const idem = headers[CLOUD_HEADERS.idempotencyKey];
-    // Writes repeat their first answer within the day (rotation never does: a repeat mints a newer key).
-    const cacheKey = idem && method !== 'GET' && path !== '/v1/instance/keys' ? `${instance.id}:${method}:${path}:${idem}` : null;
-    if (cacheKey && this.idempotent.has(cacheKey)) return this.idempotent.get(cacheKey)!;
+    // As the connect service: a call (`POST /v1/calls`) repeats its first answer within the day for the same key and
+    // input, and the key with another call is `409`. Nothing else replays: a repeated session, key, upload, model token
+    // or rotation makes a new one.
+    const cacheKey = idem && method === 'POST' && path === '/v1/calls' ? `${instance.id}:${workspaceId ?? ''}:${idem}` : null;
+    const inputHash = cacheKey ? createHash('sha256').update(JSON.stringify(body)).digest('hex') : '';
+    const kept = cacheKey ? this.idempotent.get(cacheKey) : undefined;
+    if (kept) {
+      if (kept.hash !== inputHash) throw new FakeError(409, 'conflict', 'This Idempotency-Key was used for another call.');
+      return kept.answer.body && typeof kept.answer.body === 'object' ? { ...kept.answer, body: { ...(kept.answer.body as Json), replayed: true } } : kept.answer;
+    }
     const answer = await this.instanceRoute(instance, method, path, url.searchParams, body, request, headers, workspaceId);
-    if (cacheKey && answer.status < 500) this.idempotent.set(cacheKey, answer);
+    if (cacheKey && answer.status < 500) this.idempotent.set(cacheKey, { hash: inputHash, answer });
     return answer;
   }
 
@@ -447,6 +502,25 @@ export class FakeCloud {
     workspaceId: string | null,
   ): Promise<FakeAnswer> {
     const token = (headers.authorization ?? '').replace(/^bearer\s+/i, '').trim();
+    // The provider events this server listens for: only these are queued (none by default). The `plugins` service's
+    // route; at most 50 types, each one a server may listen for (anything else is `400`, and nothing changes).
+    if (path === '/v1/instance/provider-events') {
+      if (!instance.services.plugins.approved) throw new FakeError(403, 'service_off', 'This key isn’t approved for plugins.');
+      if (method === 'PUT') {
+        const types = Array.isArray(body.types) ? body.types : null;
+        if (!types || types.length > 50 || types.some((type) => typeof type !== 'string')) {
+          throw new FakeError(400, 'invalid', 'types: a list of at most 50 event types, such as email.received.');
+        }
+        const unknown = [...new Set(types as string[])].filter((type) => !LISTENABLE_PROVIDER_EVENT_TYPES.includes(type)).sort();
+        if (unknown.length) {
+          throw new FakeError(400, 'invalid', `These aren't event types a server can listen for: ${unknown.join(', ')}.`, { unknown, types: LISTENABLE_PROVIDER_EVENT_TYPES });
+        }
+        instance.providerEventTypes = new Set(types as string[]);
+      } else if (method !== 'GET') {
+        throw new FakeError(404, 'not_found', 'Not found.');
+      }
+      return { status: 200, body: { types: [...instance.providerEventTypes].sort() } };
+    }
     if (path === '/v1/instance') {
       if (method === 'GET') return { status: 200, body: this.view(instance, token) };
       if (method === 'PUT') {
@@ -509,6 +583,7 @@ export class FakeCloud {
     }
     if (path === '/v1/storage/credentials' && method === 'POST') {
       if (!instance.services.storage.approved) throw new FakeError(403, 'service_off', 'This key isn’t approved for storage.');
+      if (instance.kind === 'hosted') throw new FakeError(409, 'conflict', 'Hosted Otterflo keeps its files in its own bucket, not in Otterflo Cloud storage.', { reason: 'hosted' });
       const seeded = this.options.seed?.storage;
       return {
         status: 200,

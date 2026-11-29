@@ -23,6 +23,9 @@ import type { CreateModelProviderDto, ModelProviderDto } from '../dto/model-prov
 import { privateEndpointProblem } from '../lib/private-endpoints.js';
 import { deriveProviderKeyKek, openProviderKey, sealProviderKey } from '../lib/provider-key-crypto.js';
 import { INCLUDED_PROVIDER_ID, type IncludedModels, includedModelsFrom, isIncludedModel } from '../lib/included-models.js';
+import { CLOUD_PROVIDER_ID, type CloudModelList, cloudDefault, cloudFastModel, cloudHas, cloudPrices } from '../lib/cloud-models.js';
+import type { CustomPrice } from '../../spend/lib/prices.js';
+import { CloudModelsService } from './cloud-models.service.js';
 
 /** What the runner needs to call a model. The key stays in the runner's memory. */
 export interface ModelCredentials {
@@ -63,6 +66,7 @@ export class ModelProvidersService {
     @InjectRepository(AgentSettings) private readonly settings: Repository<AgentSettings>,
     private readonly access: WorkspaceAccessService,
     @InjectEnv() env: Env,
+    readonly cloud: CloudModelsService,
   ) {
     this.kek = deriveProviderKeyKek(env.BETTER_AUTH_SECRET);
     this.allowPrivateEndpoints = env.ALLOW_PRIVATE_MODEL_ENDPOINTS;
@@ -75,6 +79,9 @@ export class ModelProvidersService {
     const defaultModel = await this.defaultModel(workspaceId, rows);
     const serving = pickProvider(rows, defaultModel);
     const own = rows.map((row) => this.toDto(row, row.id === serving?.id));
+    // Otterflo Cloud's models: one read-only row while the workspace has no provider of its own (W133).
+    const cloud = await this.cloudFor(rows);
+    if (cloud) return [...own, await this.cloudRow(cloud, defaultModel, workspaceId)];
     // The deployment's included models: one read-only row, the default while the workspace has none of its own.
     if (!this.included) return own;
     return [
@@ -101,6 +108,38 @@ export class ModelProvidersService {
   async servesIncluded(workspaceId: string, model: RunModel, rows?: ModelProvider[]): Promise<boolean> {
     if (!isIncludedModel(this.included, model)) return false;
     return !(rows ?? (await this.rows(workspaceId))).length;
+  }
+
+  /**
+   * Otterflo Cloud's models when they serve the workspace (contracts/agent-runs.md, "Model
+   * resolution and included models"): it has no model provider of its own, the operator includes
+   * none (`INCLUDED_MODELS_*` win), and the server is linked with `models` on. The list is null
+   * while the cloud's list was never read (it can't be reached): runs refuse to start then.
+   */
+  async cloudFor(rows: ModelProvider[]): Promise<{ list: CloudModelList | null } | null> {
+    if (rows.length || this.included) return null;
+    if (!(await this.cloud.state()).on) return null;
+    return { list: await this.cloud.list() };
+  }
+
+  /** Whether Otterflo Cloud's models serve `model` here (an unread list serves the gateway's providers, to refuse at start). */
+  async servesCloud(workspaceId: string, model: RunModel, rows?: ModelProvider[]): Promise<boolean> {
+    if (model.provider !== 'anthropic' && model.provider !== 'openai') return false;
+    const cloud = await this.cloudFor(rows ?? (await this.rows(workspaceId)));
+    if (!cloud) return false;
+    return cloud.list ? cloudHas(cloud.list, model) : true;
+  }
+
+  /** A cloud run's fast model ("Fast model"): one the cloud serves, so the run's token names both. */
+  async cloudFastModel(run: RunModel, settingsFast: RunModel | null): Promise<RunModel> {
+    const list = await this.cloud.list();
+    return list ? cloudFastModel(list, run, settingsFast) : { provider: run.provider, id: run.id };
+  }
+
+  /** The cloud's prices for a provider's models: what cloud runs count with in every budget. */
+  async cloudPricesFor(provider?: string): Promise<CustomPrice[]> {
+    const list = await this.cloud.list();
+    return list ? cloudPrices(list, provider) : [];
   }
 
   async create(actor: Actor, workspaceId: string, input: CreateModelProviderDto): Promise<ModelProviderDto> {
@@ -158,6 +197,9 @@ export class ModelProvidersService {
       if (first) return { provider: row.provider, id: first };
     }
     if (!list.length && this.included) return { provider: this.included.provider, id: this.included.models[0]! };
+    const cloud = await this.cloudFor(list);
+    const cloudModel = cloud?.list ? cloudDefault(cloud.list) : null;
+    if (cloudModel) return cloudModel;
     return { ...FALLBACK_MODEL };
   }
 
@@ -168,6 +210,8 @@ export class ModelProvidersService {
   async models(workspaceId: string): Promise<RunModel[]> {
     const rows = await this.rows(workspaceId);
     if (!rows.length && this.included) return this.included.models.map((id) => ({ provider: this.included!.provider, id }));
+    const cloud = await this.cloudFor(rows);
+    if (cloud?.list?.models.length) return cloud.list.models.map((model) => ({ provider: model.provider, id: model.id }));
     if (!rows.length) return [await this.defaultModel(workspaceId, rows)];
     const seen = new Set<string>();
     const models: RunModel[] = [];
@@ -193,6 +237,10 @@ export class ModelProvidersService {
     if (this.included && (await this.servesIncluded(workspaceId, model, rows))) {
       return { provider: model.provider, id: model.id, apiKey: this.included.apiKey, baseUrl: this.included.baseUrl, providerId: null, keyUnreadable: false };
     }
+    // Otterflo Cloud's models: the run's token and the gateway's address come when the runner reads the context.
+    if (await this.servesCloud(workspaceId, model, rows)) {
+      return { provider: model.provider, id: model.id, apiKey: null, baseUrl: null, providerId: CLOUD_PROVIDER_ID, keyUnreadable: false };
+    }
     const row = pickProvider(rows, model);
     let apiKey: string | null = null;
     let keyUnreadable = false;
@@ -206,6 +254,31 @@ export class ModelProvidersService {
       }
     }
     return { provider: model.provider, id: model.id, apiKey, baseUrl: row?.baseUrl ?? null, providerId: row?.id ?? null, keyUnreadable };
+  }
+
+  /** The read-only Otterflo Cloud row (W133): the cloud's models, the default while the workspace has none of its own. */
+  private async cloudRow(cloud: { list: CloudModelList | null }, defaultModel: RunModel, workspaceId: string): Promise<ModelProviderDto> {
+    const [state, allowance] = await Promise.all([this.cloud.state(), this.cloud.allowance(workspaceId)]);
+    const models = cloud.list?.models ?? [];
+    const first = cloud.list ? cloudDefault(cloud.list) : null;
+    return {
+      id: CLOUD_PROVIDER_ID,
+      provider: (first?.provider ?? 'anthropic') as ModelProviderDto['provider'],
+      label: 'Otterflo Cloud',
+      baseUrl: null,
+      models: models.map((model) => model.id),
+      isDefault: models.some((model) => model.provider === defaultModel.provider && model.id === defaultModel.id),
+      hasKey: true,
+      addedBy: null,
+      createdAt: null,
+      included: true,
+      cloud: {
+        models: models.map(({ id, provider, name, fast, default: isDefault }) => ({ id, provider, name, fast, default: isDefault })),
+        fastModel: cloud.list?.fastModel ?? null,
+        state: !cloud.list || state.block === 'cloud_unreachable' ? 'unavailable' : state.block === 'plan_limit' ? 'plan_limit' : 'ok',
+        allowance,
+      },
+    };
   }
 
   private rows(workspaceId: string, options: { withAdder?: boolean } = {}): Promise<ModelProvider[]> {

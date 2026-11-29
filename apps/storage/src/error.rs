@@ -230,6 +230,15 @@ impl From<object_store::Error> for ApiError {
             tracing::error!(error = %err, "object storage unavailable");
             return Self::unavailable("Otterflo Cloud storage can't be reached right now");
         }
+        if crate::cloud::plan_limit_reached(&err) {
+            tracing::warn!("Otterflo Cloud storage refused an upload: the plan's storage is full");
+            return Self::new(
+                StatusCode::FORBIDDEN,
+                "plan_limit",
+                "This plan's Otterflo Cloud storage is full, so new files can't be uploaded. \
+                 A server admin can change the plan on app.otterflo.com.",
+            );
+        }
         if crate::encryption::store::sealing_error(&err).is_some() {
             tracing::error!(
                 error = %err,

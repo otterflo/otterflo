@@ -9,6 +9,7 @@ import { RunsModule } from '../runs/runs.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { GithubFakeCloudController } from './controllers/github-fake-cloud.controller.js';
 import { GithubInternalController } from './controllers/github-internal.controller.js';
 import { GithubSetupController } from './controllers/github-setup.controller.js';
 import { GithubWebhooksController } from './controllers/github-webhooks.controller.js';
@@ -18,7 +19,8 @@ import { RepoReadsController } from './controllers/repo-reads.controller.js';
 import { GithubInstallation } from './entities/github-installation.entity.js';
 import { GithubTaskBranch } from './entities/github-task-branch.entity.js';
 import { RepoMount } from './entities/repo-mount.entity.js';
-import { GITHUB_PROVIDER, type GithubProvider } from './lib/github-provider.js';
+import { GITHUB_PROVIDER, type GithubProvider, resolveGithubProvider } from './lib/github-provider.js';
+import { CloudGithubProvider } from './services/cloud-github.provider.js';
 import { DirectGithubProvider } from './services/direct-github.provider.js';
 import { FakeGithubProvider } from './services/fake-github.provider.js';
 import { GithubCheckFixesService } from './services/github-check-fixes.service.js';
@@ -26,7 +28,6 @@ import { GithubCloudEventsService } from './services/github-cloud-events.service
 import { GithubInstallationsService } from './services/github-installations.service.js';
 import { GithubRunsService } from './services/github-runs.service.js';
 import { GithubWebhooksService } from './services/github-webhooks.service.js';
-import { PrimaryApiGithubProvider } from './services/primaryapi-github.provider.js';
 import { RepoMirrorClient } from './services/repo-mirror.client.js';
 import { RepoMountsService } from './services/repo-mounts.service.js';
 import { RepoReadsService } from './services/repo-reads.service.js';
@@ -34,23 +35,37 @@ import { RepoReadsService } from './services/repo-reads.service.js';
 /**
  * GitHub (contracts/github.md): a workspace's link to GitHub, repos mounted at paths in team
  * folders, task runs' repos and their pull requests, and GitHub's webhooks. Everything that
- * talks to GitHub goes through one GithubProvider (GITHUB_PROVIDER): `direct` (our GitHub App),
- * `fake` (in memory, for tests), or later `primaryapi`. Runs gain `repos` through RunContextParts;
+ * talks to GitHub goes through one GithubProvider (GITHUB_PROVIDER, `auto` by default): `direct`
+ * (this server's GitHub App), `cloud` (Otterflo's App through Otterflo Cloud) or `fake` (in
+ * memory, for tests). Runs gain `repos` through RunContextParts;
  * comments and failed checks fire routines through RoutineGithubService. The MCP server's file
  * tools refuse writes in repo folders with RepoMountsService.
  */
 @Module({
   imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule],
-  controllers: [GithubController, GithubSetupController, GithubWebhooksController, WorkspaceReposController, ReposController, RepoReadsController, TaskPullRequestsController, GithubInternalController],
+  controllers: [
+    GithubController,
+    GithubSetupController,
+    GithubWebhooksController,
+    WorkspaceReposController,
+    ReposController,
+    RepoReadsController,
+    TaskPullRequestsController,
+    GithubInternalController,
+    // The fake cloud's install page (OTTERFLO_CLOUD=fake only).
+    GithubFakeCloudController,
+  ],
   providers: [
     DirectGithubProvider,
     FakeGithubProvider,
-    PrimaryApiGithubProvider,
+    CloudGithubProvider,
     {
       provide: GITHUB_PROVIDER,
-      inject: [ENV, DirectGithubProvider, FakeGithubProvider, PrimaryApiGithubProvider],
-      useFactory: (env: Env, direct: DirectGithubProvider, fake: FakeGithubProvider, primaryApi: PrimaryApiGithubProvider): GithubProvider =>
-        env.GITHUB_PROVIDER === 'fake' ? fake : env.GITHUB_PROVIDER === 'primaryapi' ? primaryApi : direct,
+      inject: [ENV, DirectGithubProvider, FakeGithubProvider, CloudGithubProvider],
+      useFactory: (env: Env, direct: DirectGithubProvider, fake: FakeGithubProvider, cloud: CloudGithubProvider): GithubProvider => {
+        const id = resolveGithubProvider(env);
+        return id === 'fake' ? fake : id === 'cloud' ? cloud : direct;
+      },
     },
     GithubInstallationsService,
     RepoMountsService,

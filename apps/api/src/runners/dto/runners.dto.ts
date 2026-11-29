@@ -92,7 +92,16 @@ export class RunnerDto {
   @ApiProperty({
     type: Object,
     nullable: true,
-    description: "A Mac's Claude Code from its last heartbeat: { version, plan, email }, as Claude Code reports them. Never a credential.",
+    description:
+      "A Mac's agents' accounts from its last heartbeat, by harness: { \"claude-code\": { version, plan, email, method }, codex: { … } }, as each agent's own CLI reports them. Never a credential. Null for a workspace runner.",
+  })
+  accounts: Record<string, { version: string | null; plan: string | null; email: string | null; method: string | null }> | null;
+
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    deprecated: true,
+    description: "A Mac's Claude Code from its last heartbeat: { version, plan, email }, as Claude Code reports them. Never a credential. Use `accounts`.",
   })
   claudeCode: { version: string | null; plan: string | null; email: string | null } | null;
 }
@@ -136,7 +145,20 @@ export class HeartbeatDto {
   @IsArray()
   runs?: unknown[];
 
-  @ApiPropertyOptional({ type: Object, description: "A person's Mac: { version, plan, email } of its Claude Code, as Claude Code reports them. Cleaned, not refused." })
+  @ApiPropertyOptional({
+    type: Object,
+    description:
+      "A person's Mac: { \"<harness>\": { version, plan, email, method } } for each agent it lists, as the agent's own CLI reports them. Cleaned, not refused.",
+  })
+  @IsOptional()
+  @IsObject()
+  accounts?: Record<string, unknown>;
+
+  @ApiPropertyOptional({
+    type: Object,
+    deprecated: true,
+    description: "A person's Mac, from an app before 2026-11-28: { version, plan, email } of its Claude Code. Stands for accounts[\"claude-code\"]. Cleaned, not refused.",
+  })
   @IsOptional()
   @IsObject()
   claudeCode?: Record<string, unknown>;

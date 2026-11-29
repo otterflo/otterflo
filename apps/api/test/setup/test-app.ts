@@ -65,6 +65,11 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<TestAp
     GOOGLE_CLIENT_SECRET: '',
     ...options.env,
   });
+  // Each suite starts on a server linked to no Otterflo Cloud: a link a suite before it left
+  // (the cloud suites link in their tests) would change the models and GitHub this one gets.
+  const reset = new pg.Pool({ connectionString: E2E_DATABASE_URL, max: 1 });
+  await reset.query(`DELETE FROM "cloud_links"; DELETE FROM "cloud_link_requests"`).catch(() => undefined);
+  await reset.end();
   const { AppModule } = await import('../../src/app.module.js');
   const { configureApp } = await import('../../src/app.setup.js');
   const { ENV } = await import('../../src/config/config.module.js');

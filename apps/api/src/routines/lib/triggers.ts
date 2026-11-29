@@ -5,6 +5,8 @@ import { TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { checkGlob, GlobError } from './glob.js';
 import { checkSchedule, nextSlot, ScheduleError } from './cron.js';
 import { GITHUB_TRIGGER_EVENTS, type GithubTriggerEvent } from '../../github/lib/github-types.js';
+import { isUuid } from '../../common/lib/ids.js';
+import { ConditionError, isPluginEvent, normalizeConditions } from './plugin-triggers.js';
 import { EVENT_KINDS, type EventKind, LIMITS, type Trigger, type TriggerKind } from './routine-types.js';
 
 /** A trigger as a request sends it. */
@@ -16,6 +18,10 @@ export interface TriggerInput {
   on?: string[];
   path?: string | null;
   status?: string[] | null;
+  /** For `plugin`: the app account, its event and the conditions on what the item holds. */
+  accountId?: string;
+  event?: string;
+  conditions?: unknown;
 }
 
 /** Why triggers can't be used, in words for a person. */
@@ -31,7 +37,7 @@ const newTriggerId = () => randomUUID().replace(/-/g, '').slice(0, 16);
  * one webhook.
  */
 export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Trigger[], now: Date): Trigger[] {
-  if (!inputs.length) throw new TriggerError('A routine needs at least one trigger: a schedule, an event or a webhook.');
+  if (!inputs.length) throw new TriggerError('A routine needs at least one trigger: a schedule, an event, a webhook or a plugin.');
   if (inputs.length > LIMITS.triggers) throw new TriggerError(`A routine has at most ${LIMITS.triggers} triggers.`);
   if (inputs.filter((input) => input.kind === 'webhook').length > 1) throw new TriggerError('A routine has at most one webhook.');
   if (inputs.filter((input) => input.kind === 'github').length > 1) throw new TriggerError('A routine has at most one GitHub trigger.');
@@ -43,6 +49,7 @@ export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Tri
     if (used.has(id)) id = newTriggerId();
     used.add(id);
     const foreign = (fields: Array<keyof TriggerInput>) => {
+      if (input.kind !== 'plugin') fields = [...fields, 'accountId', 'event', 'conditions'];
       const given = fields.filter((field) => input[field] !== undefined && input[field] !== null);
       if (given.length) throw new TriggerError(`${where}: ${given.join(', ')} ${given.length === 1 ? "isn't" : "aren't"} for ${input.kind} triggers.`);
     };
@@ -83,6 +90,19 @@ export function normalizeTriggers(inputs: TriggerInput[], existing: readonly Tri
       case 'webhook':
         foreign(['cron', 'timeZone', 'on', 'path', 'status']);
         return { id, kind: 'webhook' };
+      case 'plugin': {
+        foreign(['cron', 'timeZone', 'on', 'path', 'status']);
+        // Sent with only its id: kept as it is (an agent's update_routine keeps it so).
+        if (kept?.kind === 'plugin' && input.accountId === undefined && input.event === undefined && input.conditions === undefined) return { ...kept, id };
+        if (!isUuid(input.accountId)) throw new TriggerError(`${where}: a plugin trigger needs accountId: an app account of this workspace.`);
+        if (!isPluginEvent(input.event)) throw new TriggerError(`${where}: a plugin trigger needs event, such as email.received.`);
+        try {
+          return { id, kind: 'plugin', accountId: input.accountId.toLowerCase(), event: input.event, conditions: normalizeConditions(input.conditions, input.event, where) };
+        } catch (error) {
+          if (error instanceof ConditionError) throw new TriggerError(error.message);
+          throw error;
+        }
+      }
       case 'github': {
         foreign(['cron', 'timeZone', 'path', 'status']);
         const on = [...new Set(input.on ?? [])].filter((kind): kind is GithubTriggerEvent => (GITHUB_TRIGGER_EVENTS as readonly string[]).includes(kind));
@@ -109,3 +129,5 @@ export function nextRunOf(triggers: readonly Trigger[]): Date | null {
 }
 
 export const hasWebhook = (triggers: readonly Trigger[]) => triggers.some((trigger) => trigger.kind === 'webhook');
+
+export const pluginTriggers = (triggers: readonly Trigger[]) => triggers.filter((trigger) => trigger.kind === 'plugin');

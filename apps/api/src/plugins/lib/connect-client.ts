@@ -2,6 +2,7 @@
 // "Plugins: the connect service", "The client"; PLG-A's PrimaryApiClient, renamed). Everything the
 // API asks the connect service goes through this interface. It holds no key: the cloud client
 // under it adds the link's credentials and the workspace's header. Framework-free.
+import type { MailDiscovery } from './mail/lookup.js';
 
 /** A provider the connect service can connect (`GET /v1/providers`): availability is this instance's and plan's. */
 export interface ConnectProvider {
@@ -38,32 +39,65 @@ export interface ConnectApi {
   notes: string | null;
 }
 
-/** An account at the connect service (`GET /v1/accounts/:accountId`). Never a token. */
+/**
+ * An account at the connect service (`GET /v1/accounts/:accountId`), as the cloud's ConnectAccount
+ * (contracts/cloud-services.md, "As built (Otterflo Cloud)"). Never a token. `status: "revoked"`
+ * is a disconnected account: the cloud still answers it, with its `reason`.
+ */
 export interface ConnectAccount {
   accountId: string;
   provider: string;
   /** The account at the provider: `hello@acme.example`, `@acme`, `Acme`. */
   handle: string;
+  /** The provider's display name for it, when it has one. */
+  name: string | null;
   accountKind: string | null;
+  /** `personal`, `business` or `creator`, where the provider says. */
+  accountType: string | null;
   resources: Array<{ kind: string; count: number }>;
   status: 'active' | 'needs_reconnect' | 'revoked';
+  /** Why it needs reconnecting, or why it was disconnected; null while active. */
   reason: string | null;
+  /** The owner tag it was connected with (`workspace` or `person:<opaque>`). */
+  owner: string | null;
+  /** `oauth2`, `api_key`, `credentials` or `client_credentials`. */
+  authMethod: string | null;
+  /** The provider's capabilities this account's grant covers. */
+  capabilities: string[];
+  /** A step still needed at the provider after connecting, or null. */
+  setupUrl: string | null;
   connectedAt: string | null;
+  lastUsedAt: string | null;
 }
 
 /** A sign-in (`GET /v1/sessions/:id`): what the return reads, never the query. */
 export interface ConnectSession {
   id: string;
-  status: 'pending' | 'connected' | 'failed' | 'expired';
+  /** `canceled`: the server ended it (`DELETE /v1/sessions/:id`) while it was pending. */
+  status: 'pending' | 'connected' | 'failed' | 'expired' | 'canceled';
+  provider: string | null;
+  /** The account connected (an existing one when `refreshed`); the session's own before that. */
   accountId: string | null;
   refreshed: boolean;
-  error: { code: string; message: string | null } | null;
+  /** With `admin_consent_required`: the link the organization's admin opens to approve Otterflo's app. */
+  adminConsentUrl: string | null;
+  expiresAt: string | null;
+  /**
+   * Why it failed. `handle` is the provider account the person signed in as (`bound_in_workspace`,
+   * `wrong_account`); `accountId` is the account of this workspace that already holds it
+   * (`bound_in_workspace`). Both null when the service doesn't say.
+   */
+  error: { code: string; message: string | null; accountId?: string | null; handle?: string | null } | null;
 }
 
-/** `POST /v1/calls/check`: free and unmetered. `writes` is for this input. */
+/**
+ * `POST /v1/calls/check`: free and unmetered. `writes` is for this input. `problem` is the error a
+ * call would answer (`invalid`, `not_found`, `account_needs_reconnect`, `missing_capability`,
+ * `plan_limit`); `items.max` is null for APIs that don't count results.
+ */
 export interface ConnectCheck {
   valid: boolean;
-  problem: string | null;
+  problem: { code: string; message: string; details?: Record<string, unknown> } | null;
   writes: boolean | null;
   items: { max: number | null };
 }
@@ -102,16 +136,14 @@ export interface CredentialCheck {
   problem: string | null;
 }
 
+/** `useProvider`: with `use_oauth`, the provider to connect instead (`gmail`, `microsoft`). */
 export type ConnectMailboxResult =
-  | { dryRun: true; ok: boolean; reason: string | null; checks: CredentialCheck[] }
-  | { dryRun: false; ok: true; account: ConnectAccount; checks: CredentialCheck[] };
+  | { dryRun: true; ok: boolean; reason: string | null; checks: CredentialCheck[]; useProvider: string | null }
+  | { dryRun: false; ok: true; account: ConnectAccount; refreshed: boolean; checks: CredentialCheck[] };
 
 /** A mailbox's settings (`GET /v1/mail-discovery`): Thunderbird's ISPDB, then RFC 6186's SRV records. */
-export interface MailSettings {
-  imap: { host: string; port: number; security: 'tls' | 'starttls' } | null;
-  smtp: { host: string; port: number; security: 'tls' | 'starttls' } | null;
-  source: string | null;
-}
+/** `POST /v1/mail-discovery`'s answer: where a mailbox's servers are (the server's own lookup answers the same). */
+export type { MailDiscovery };
 
 /**
  * The connect service, as Otterflo uses it. `ws` is the Otterflo workspace a call is for (its
@@ -136,7 +168,8 @@ export interface ConnectClient {
   connectWithKey(ws: string, input: { accountId: string; provider: string; owner: string; apiKey: string }): Promise<ConnectAccount>;
   connectMailbox(ws: string, input: { accountId: string; owner: string; login: MailLogin; dryRun: boolean }): Promise<ConnectMailboxResult>;
   connectWithClientCredentials(ws: string, input: { accountId: string; provider: string; owner: string; clientId: string; clientSecret: string; shop?: string }): Promise<ConnectAccount>;
-  /** Media for a call's input: `{ uploadId }`, kept 24 hours, at most 96 MB. */
+  /** Media for a call's input: `{ uploadId }`, kept 24 hours, at most 95 MiB. */
   upload(ws: string, file: { name: string; size: number; contentType: string }, bytes: Uint8Array): Promise<{ uploadId: string }>;
-  mailDiscovery(ws: string, email: string): Promise<MailSettings | null>;
+  /** Where a mailbox's servers are: Thunderbird's ISPDB, bundled, then SRV records (the connect service's). */
+  mailDiscovery(ws: string, email: string): Promise<MailDiscovery>;
 }

@@ -317,9 +317,15 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
         await this.updateFromInstance(instance);
       }
       this.invalidate();
+    } else if (this.mode === 'self_hosted') {
+      // A link a hosted run (the service token: `make hosted` in development) or a key from the
+      // environment left behind, with nothing to reach the cloud with now: the server isn't linked.
+      await this.db.query(`DELETE FROM "cloud_links" WHERE "key_source" IN ('service', 'environment')`);
+      this.invalidate();
     }
     const row = await this.link(true);
-    if (this.mode === 'self_hosted' && row && row.status !== 'revoked' && (row.key_sealed || this.keyFromEnvironment)) await this.putInstance(row.name);
+    // Hosted too: the connect service sends sign-ins back only under the registered `apiUrl` (`409` before it is).
+    if (row && row.status !== 'revoked' && (this.mode === 'hosted' || (this.mode === 'self_hosted' && (row.key_sealed || this.keyFromEnvironment)))) await this.putInstance(row.name);
   }
 
   /** `PUT /v1/instance`: the server's name and addresses, at link and on every start. */

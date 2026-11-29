@@ -18,7 +18,7 @@ export class GithubInstallation {
   @JoinColumn({ name: 'workspace_id' })
   workspace?: Relation<Workspace>;
 
-  /** The provider that linked it (`direct`, `fake`, later `primaryapi`). */
+  /** The provider that linked it (`direct`, `cloud` or `fake`). */
   @Column({ type: 'text', default: 'direct' })
   provider: string;
 

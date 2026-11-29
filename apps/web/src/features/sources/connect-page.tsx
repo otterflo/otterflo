@@ -50,7 +50,8 @@ const DEMO = {
 /**
  * Connect Postgres (W37), under Settings › Plugins: the connection string, the checks, and
  * the team folder it is mounted in. "Check" saves the source and tests it; "Connect and set
- * masking" opens its Masking tab, where every column starts hidden.
+ * masking" opens its Masking tab, where every column starts hidden, with the recommended rules
+ * offered first.
  *
  * Owners and admins with a runner can connect it from that runner instead (W104): Otterflo keeps
  * no connection, only where it goes; the runner's sources file holds the settings, keyed by the
@@ -228,7 +229,7 @@ export function ConnectSourcePage() {
       }
     }
     toast.success(`Connected ${shownName.trim()}`);
-    void navigate({ ...at.database({ id: result.source.id, name: shownName.trim() }), search: { tab: "masking" } });
+    void navigate({ ...at.database({ id: result.source.id, name: shownName.trim() }), search: { tab: "masking", recommend: true } });
   }
 
   async function cancel() {
@@ -477,7 +478,7 @@ export function ConnectSourcePage() {
           {errors.form ??
             (from === "runner" && folder
               ? `Mounts as ${folder.name} / ${shownName.trim() || "…"} · masking comes next`
-              : "Masking comes next. Every column stays hidden until you set it.")}
+              : "Masking comes next, with recommended rules to start from. Every column stays hidden until you set it.")}
         </p>
         <Button variant="ghost" shortcut="escape" disabled={remove.isPending} onClick={() => void cancel()}>
           Cancel

@@ -1,4 +1,5 @@
-//! Claude Code's edits in the drives, as the hook reports them (src/bin/otterflo-hook.rs).
+//! Claude Code's edits in the drives, as the hook reports them (src/bin/otterflo-hook.rs), and the
+//! edits of a run on this Mac, labeled for its agent (Claude Code or Codex).
 //!
 //! - "Changes from this Mac" (D14) lists today's, per file.
 //! - The sync engine commits the next change to an edited file within 2 minutes with a storage
@@ -25,8 +26,23 @@ pub struct Entry {
     pub tool: String,
     #[serde(default)]
     pub session: Option<String>,
+    /// Whose edit: `claude-code` (the hook's, and older logs'), or `codex`.
+    #[serde(default = "claude_code")]
+    pub agent: String,
     /// Unix seconds.
     pub at: u64,
+}
+
+fn claude_code() -> String {
+    LABEL_AGENTS[0].to_string()
+}
+
+/// The agents the API labels storage tokens for (contracts/desktop.md, "Agent and device labels").
+pub const LABEL_AGENTS: [&str; 2] = ["claude-code", "codex"];
+
+/// An edit's agent, as the engine is told it: one the API labels for, else Claude Code.
+pub fn label_agent(agent: Option<&str>) -> &'static str {
+    agent.and_then(|agent| LABEL_AGENTS.iter().find(|known| **known == agent)).copied().unwrap_or(LABEL_AGENTS[0])
 }
 
 /// One file's edits, for D14.
@@ -98,7 +114,7 @@ impl Log {
         self.entries
             .iter()
             .filter(|entry| now.saturating_sub(entry.at) <= LABEL_FOR_SECS)
-            .map(|entry| Label { domain_id: entry.drive_id.clone(), path: entry.path.clone(), agent: "claude-code", at: entry.at })
+            .map(|entry| Label { domain_id: entry.drive_id.clone(), path: entry.path.clone(), agent: label_agent(Some(&entry.agent)), at: entry.at })
             .collect()
     }
 }
@@ -122,7 +138,7 @@ mod tests {
     use super::*;
 
     fn entry(drive: &str, path: &str, tool: &str, at: u64) -> Entry {
-        Entry { drive_id: drive.into(), path: path.into(), tool: tool.into(), session: None, at }
+        Entry { drive_id: drive.into(), path: path.into(), tool: tool.into(), session: None, agent: "claude-code".into(), at }
     }
 
     #[test]
@@ -153,6 +169,16 @@ mod tests {
         assert_eq!(log.labels(now).len(), 1);
         assert_eq!(log.labels(now + LABEL_FOR_SECS).len(), 0);
         assert_eq!(log.labels(now)[0].agent, "claude-code");
+    }
+
+    #[test]
+    fn labels_a_codex_runs_edit_as_codexs_and_an_older_log_as_claude_codes() {
+        let mut log = Log::default();
+        log.record(Entry { agent: "codex".into(), ..entry("d1", "/a.md", "Edit", 100) });
+        assert_eq!(log.labels(110)[0].agent, "codex");
+        let old: Entry = serde_json::from_str(r#"{"driveId":"d1","path":"/b.md","tool":"Edit","at":5}"#).unwrap();
+        assert_eq!(old.agent, "claude-code");
+        assert_eq!((label_agent(Some("codex")), label_agent(Some("opencode")), label_agent(None)), ("codex", "claude-code", "claude-code"));
     }
 
     #[test]

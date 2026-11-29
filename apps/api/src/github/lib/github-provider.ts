@@ -1,12 +1,29 @@
 // The seam between Otterflo and whatever talks to GitHub for it (contracts/github.md,
 // "Providers"). Three things go through it: (a) how the runner's git proxy reaches upstream,
-// (b) GitHub's REST calls, (c) webhook intake. `direct` is our own GitHub App (self-hosting);
-// `fake` is in memory, for tests and development; `primaryapi` is a placeholder for PrimaryAPI's
-// GitHub connection, which acts as the person who connected. Framework-free.
+// (b) GitHub's REST calls, (c) webhook intake. `direct` is this server's own GitHub App
+// (self-hosting); `cloud` is Otterflo's App through Otterflo Cloud (contracts/cloud-services.md,
+// "GitHub"); `fake` is in memory, for tests and development. Framework-free.
 import type { IncomingHttpHeaders } from 'node:http';
+import type { AppError } from '../../common/lib/errors.js';
 
-export const GITHUB_PROVIDERS = ['direct', 'fake', 'primaryapi'] as const;
+export const GITHUB_PROVIDERS = ['direct', 'cloud', 'fake'] as const;
 export type GithubProviderId = (typeof GITHUB_PROVIDERS)[number];
+
+/** What `GITHUB_PROVIDER` may say: a provider, or `auto` (the default). */
+export const GITHUB_PROVIDER_SETTINGS = ['auto', 'direct', 'cloud', 'fake'] as const;
+
+/**
+ * The provider `GITHUB_PROVIDER` names (contracts/github.md, "Providers"). `auto`: `direct` when
+ * this server has a GitHub App of its own (`GITHUB_APP_ID`), else `cloud` (on while the server is
+ * linked to Otterflo Cloud with `github` on), else, with `OTTERFLO_CLOUD=off`, `direct`, which is
+ * off without an App.
+ */
+export function resolveGithubProvider(env: { GITHUB_PROVIDER?: string; GITHUB_APP_ID?: string; OTTERFLO_CLOUD?: string }): GithubProviderId {
+  const setting = env.GITHUB_PROVIDER ?? 'auto';
+  if (setting === 'direct' || setting === 'cloud' || setting === 'fake') return setting;
+  if (env.GITHUB_APP_ID) return 'direct';
+  return env.OTTERFLO_CLOUD === 'off' ? 'direct' : 'cloud';
+}
 
 /** Nest's injection token for the configured provider. */
 export const GITHUB_PROVIDER = Symbol('GITHUB_PROVIDER');
@@ -19,9 +36,9 @@ export const GITHUB_PROVIDER = Symbol('GITHUB_PROVIDER');
  */
 export type ActsAs = 'app' | 'person';
 
-/** A workspace's link to GitHub through a provider: its installation (direct) or connection (PrimaryAPI). */
+/** A workspace's link to GitHub through a provider: its installation of the provider's App. */
 export interface GithubLink {
-  /** The provider's id for it: GitHub's installation id, or a connection id. */
+  /** GitHub's id of the installation. */
   installationId: string;
   workspaceId: string;
 }
@@ -123,7 +140,7 @@ export interface FileBytes {
 
 /**
  * The reads' REST fallback (contracts/github.md, "Reads"), for when no runner's mirror answers.
- * Optional on a provider: one without them (PrimaryAPI's placeholder) leaves the reads to mirrors.
+ * Optional on a provider: one without them leaves the reads to mirrors.
  * Every call throws ProviderError: 404 when the repo, ref or path isn't there.
  */
 export interface GithubReads {
@@ -156,8 +173,9 @@ export function readsOf(provider: GithubProvider): GithubReads | null {
 
 /**
  * (a) Where the runner's git proxy fetches from and pushes to, and the one header it adds on the
- * way out. Direct: GitHub, with an installation token for that repo alone, as Basic auth.
- * PrimaryAPI: its own git proxy, with a credential for this run, so GitHub tokens never leave it.
+ * way out. Direct: GitHub, with an installation token for that repo alone, as Basic auth. Cloud:
+ * Otterflo Cloud's git proxy, with a git token for this run, repo and branch (`ofcg_…`), so
+ * GitHub tokens never leave the cloud (hosted: GitHub itself, as direct).
  */
 export interface GitUpstream {
   url: string;
@@ -176,23 +194,41 @@ export interface WebhookDelivery {
   payload: Record<string, unknown>;
 }
 
+/** The run a git upstream is for: a write pushes only its branch (the cloud's fence). A mirror's read has none. */
+export interface UpstreamRun {
+  runId: string;
+  branch: string;
+}
+
 export interface GithubProvider {
   readonly id: GithubProviderId;
   readonly actsAs: ActsAs;
-  /** It can serve workspaces now (its settings are there). */
-  readonly configured: boolean;
+  /**
+   * It can serve workspaces now: its settings are there (direct, fake), or the server is linked to
+   * Otterflo Cloud with `github` on (cloud).
+   */
+  isConfigured(): Promise<boolean>;
 
   // --- linking a workspace --------------------------------------------------------------------
-  /** Where an owner or admin goes to link the workspace; `state` comes back with them. */
-  installUrl(state: string): string;
+  /**
+   * Where an owner or admin goes to link the workspace; `state` comes back with them, to
+   * `GET /v1/github/setup`. Async: the cloud makes an install session first.
+   */
+  installUrl(input: { state: string; workspaceId: string }): Promise<string>;
   /**
    * What came back from that page, checked: the person (`code`, when the provider proves who
-   * installed it) can open the installation, and what it is. Throws ProviderError otherwise.
+   * installed it; the cloud's `cloudSession`, which says so) can open the installation, and what
+   * it is. Throws ProviderError otherwise.
    */
-  confirmLink(input: { installationId: string; code?: string }): Promise<LinkInfo & { verifiedPerson: boolean }>;
+  confirmLink(input: { installationId: string; workspaceId: string; code?: string; cloudSession?: string }): Promise<LinkInfo & { verifiedPerson: boolean }>;
+  /**
+   * The workspace let go of its link, or this server refused an install the provider had bound
+   * already: the cloud unbinds the installation, so another workspace may install it. Optional.
+   */
+  forget?(link: GithubLink): Promise<void>;
 
   // --- (a) git ---------------------------------------------------------------------------------
-  gitUpstream(link: GithubLink, repo: string, access: 'read' | 'write', actingFor: ActingFor): Promise<GitUpstream>;
+  gitUpstream(link: GithubLink, repo: string, access: 'read' | 'write', actingFor: ActingFor, run?: UpstreamRun): Promise<GitUpstream>;
 
   // --- (b) REST --------------------------------------------------------------------------------
   repositories(link: GithubLink, max: number): Promise<RepoInfo[]>;
@@ -213,6 +249,8 @@ export class ProviderError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** The API's answer for it, when the provider knows better than the caller's words (Otterflo Cloud's refusals). */
+    readonly problem: AppError | null = null,
   ) {
     super(message);
   }

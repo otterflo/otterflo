@@ -1,7 +1,7 @@
 /**
  * The masking screen's logic (W38), as plain functions on immutable data: unsaved changes to
- * column rules, suggestions, audiences in order, who gets which audience, and masks as the
- * runner applies them. contracts/data-sources.md, "Audiences", "Column rules" and "Masking".
+ * column rules, audiences in order, who gets which audience, and masks as the runner applies
+ * them. What the name rules recommend comes from the API (./recommended.ts). contracts/data-sources.md, "Audiences", "Column rules" and "Masking".
  */
 import type { Audience, AudienceInput, Level, Mask, RulesColumn, RulesPatchColumn, RulesTable, SourceRules } from "./api";
 
@@ -162,72 +162,6 @@ export function rebase(draft: RulesDraft, rules: SourceRules): RulesDraft {
     if (!saved) continue;
     const audiences = Object.fromEntries(Object.entries(column.audiences ?? {}).filter(([id]) => id in saved.audiences));
     next = settle(next, key, saved, { ...column, audiences });
-  }
-  return next;
-}
-
-// Suggestions ------------------------------------------------------------------------------------
-
-/** Card numbers and bank accounts start hidden, even where other personal columns are masked. */
-export function isPayment(column: RulesColumn): boolean {
-  if (column.suggestion?.mask === "card") return true;
-  const words = column.name
-    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
-    .toLowerCase()
-    .split(/[^a-z0-9]+/);
-  return words.some((word) => word === "iban" || word === "cvv" || word === "cvc");
-}
-
-/** The audiences that hold the source's own team: they keep personal columns visible. */
-export function owningAudienceIds(audiences: readonly Audience[], folderTeamId: string): Set<string> {
-  return new Set(audiences.filter((audience) => audience.teamIds.includes(folderTeamId)).map((audience) => audience.id));
-}
-
-/**
- * What a suggestion asks of a column: visible for the audiences of the source's own team, masked
- * (hidden for payment columns) for the others, hidden for everyone else, with the suggested mask.
- */
-export function suggestedColumn(column: RulesColumn, audiences: readonly Audience[], folderTeamId: string): ColumnDraft | null {
-  if (!column.suggestion) return null;
-  const owners = owningAudienceIds(audiences, folderTeamId);
-  const outside: Level = isPayment(column) ? "hidden" : "masked";
-  return {
-    audiences: Object.fromEntries(audiences.map((audience) => [audience.id, owners.has(audience.id) ? "visible" : outside])),
-    default: "hidden",
-    mask: column.suggestion.mask,
-  };
-}
-
-/** The columns of a table whose names look personal. */
-export const suggestedColumns = (table: RulesTable) => table.columns.filter((column) => column.suggestion !== null);
-
-/** Whether a table's personal columns are already as suggested (with unsaved changes). */
-export function followsSuggestions(table: RulesTable, draft: RulesDraft, audiences: readonly Audience[], folderTeamId: string): boolean {
-  return suggestedColumns(table).every((column) => {
-    const wanted = suggestedColumn(column, audiences, folderTeamId)!;
-    const now = withDraft(column, draft[columnKey({ schema: table.schema, table: table.name, column: column.name })]);
-    return (
-      now.default === wanted.default &&
-      now.mask === wanted.mask &&
-      Object.entries(wanted.audiences ?? {}).every(([id, level]) => now.audiences[id] === level)
-    );
-  });
-}
-
-/** Applies the suggestions of the given tables as unsaved changes. Nothing is saved on its own. */
-export function applySuggestions(
-  draft: RulesDraft,
-  rules: SourceRules,
-  tables: readonly RulesTable[],
-  folderTeamId: string,
-): RulesDraft {
-  let next = draft;
-  for (const table of tables) {
-    for (const column of suggestedColumns(table)) {
-      const wanted = suggestedColumn(column, rules.audiences, folderTeamId)!;
-      const key = columnKey({ schema: table.schema, table: table.name, column: column.name });
-      next = settle(next, key, column, { ...next[key], ...wanted, audiences: { ...next[key]?.audiences, ...wanted.audiences } });
-    }
   }
   return next;
 }

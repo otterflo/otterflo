@@ -24,6 +24,7 @@ const unavailableMessage = 'No runner answered to test the connection. Test it a
 /** The audience a database set up in onboarding gets: General, so every member. */
 const EVERYONE = 'Everyone';
 
+/** A column the name rules don't show as it is: personal (masked) or a secret (hidden). */
 export interface PersonalColumn {
   schema: string;
   table: string;
@@ -31,6 +32,9 @@ export interface PersonalColumn {
   type: string;
   mask: Mask;
   reason: string;
+  kind: 'personal' | 'secret';
+  /** What Everyone gets unless the person changes it: the recommended team level. */
+  level: 'masked' | 'hidden';
 }
 
 /** Teams (W57), people (W58) and tools (W59): what each step needs beyond the existing endpoints. */
@@ -151,16 +155,18 @@ export class OnboardingStepsService {
     for (const table of rules.tables) {
       for (const column of table.columns) {
         columns += 1;
-        if (column.suggestion) personal.push({ schema: table.schema, table: table.name, column: column.name, type: column.type, mask: column.suggestion.mask, reason: column.suggestion.reason });
+        const suggestion = column.suggestion;
+        if (suggestion) personal.push({ schema: table.schema, table: table.name, column: column.name, type: column.type, mask: suggestion.mask, reason: suggestion.reason, kind: suggestion.kind, level: suggestion.access });
       }
     }
     return { source, check, personal, columns };
   }
 
   /**
-   * What the person confirmed for the database (W59): an audience Everyone (General), personal
-   * columns masked with their suggested mask and the rest visible, the default audience seeing the
-   * visible ones only. `columns` overrides any column. Replaces the source's audiences and rules.
+   * What the person confirmed for the database (W59): an audience Everyone (General) on the
+   * recommended rules (contracts/data-sources.md, "Name rules"): secrets hidden, personal columns
+   * masked with their mask, the rest visible; the default audience sees the visible ones only.
+   * `columns` overrides any column. Replaces the source's audiences and rules.
    */
   async databaseRules(actor: Actor, workspaceId: string, sourceId: string, input: DatabaseRulesDto) {
     const record = await this.onboarding.record(actor, workspaceId, { open: true });
@@ -176,9 +182,9 @@ export class OnboardingStepsService {
       for (const column of table.columns) {
         const key = `${table.schema}\u0000${table.name}\u0000${column.name}`;
         known.add(key);
-        const suggestion = suggest(column.name);
+        const suggestion = suggest(column.name, table.name);
         const override = overrides.get(key);
-        const level: Level = override?.level ?? (suggestion ? 'masked' : 'visible');
+        const level: Level = override?.level ?? suggestion?.access ?? 'visible';
         const mask: Mask = override?.mask ?? suggestion?.mask ?? 'full';
         columns.push({
           schema: table.schema,

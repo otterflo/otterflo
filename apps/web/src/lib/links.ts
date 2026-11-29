@@ -124,6 +124,9 @@ export type SettingsPage =
   | "agent-rules"
   | "usage"
   | "budgets"
+  // Settings › Otterflo Cloud and its Storage page (W126 to W135b; contracts/cloud-services.md).
+  | "otterflo-cloud"
+  | "otterflo-cloud/storage"
   // Settings › This Mac, in the Otterflo app only (contracts/desktop.md, D13, D16, D17).
   | "this-mac"
   | "this-mac/drives"

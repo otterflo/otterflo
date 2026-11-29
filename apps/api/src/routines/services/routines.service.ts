@@ -39,6 +39,10 @@ import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, type TriggerInp
 import { deriveWebhookSecretKek, sealWebhookSecret } from '../lib/webhook-secret-crypto.js';
 import { RoutineFoldersService, type FolderRef, type Reach, type TeamFolder } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
+import { RoutinePluginsService } from './routine-plugins.service.js';
+import { RoutineListeningService } from './routine-listening.service.js';
+import { providerName } from '../../plugins/services/plugin-accounts.service.js';
+import type { FiringPlugin, PluginTrigger } from '../lib/routine-types.js';
 
 /** Creates in one workspace take turns, so its 100 can't be passed (two-key form, "ofau"). */
 const WORKSPACE_LOCK = 0x6f66_6175;
@@ -97,6 +101,8 @@ export class RoutinesService {
     private readonly searchIndex: SearchIndexService,
     @InjectEnv() env: Env,
     private readonly runnerTargets: RunnerTargetsService,
+    private readonly plugins: RoutinePluginsService,
+    private readonly listening: RoutineListeningService,
   ) {
     this.kek = deriveWebhookSecretKek(env.BETTER_AUTH_SECRET);
     this.publicUrl = env.API_PUBLIC_URL;
@@ -177,6 +183,14 @@ export class RoutinesService {
     return this.firingDtos(rows, isOwner);
   }
 
+  /** One firing, as its list shows it: a run's "Started by" (W155). */
+  async firingOf(actor: Actor, routineId: string, firingId: string): Promise<FiringDto> {
+    const { routine, isOwner } = await this.view(actor, routineId);
+    const row = isUuid(firingId) ? await this.firings.findOneBy({ id: firingId, routineId: routine.id }) : null;
+    if (!row) throw notFound('Firing not found.');
+    return (await this.firingDtos([row], isOwner))[0]!;
+  }
+
   /** Firings as clients see them; the webhook body only for the owner. */
   async firingDtos(rows: RoutineFiring[], isOwner: boolean): Promise<FiringDto[]> {
     const runIds = rows.flatMap((row) => (row.runId ? [row.runId] : []));
@@ -205,6 +219,7 @@ export class RoutinesService {
       payload: isOwner ? row.payload : null,
       by: row.byUserId ? { userId: row.byUserId, name: names.get(row.byUserId) ?? 'Former member' } : null,
       github: (row.github as unknown as Record<string, unknown> | null) ?? null,
+      plugin: row.plugin ? pluginFor(row.plugin, isOwner) : null,
       createdAt: row.createdAt,
     }));
   }
@@ -224,6 +239,7 @@ export class RoutinesService {
     const action = this.actionFor(input.action, null);
     const now = new Date();
     const triggers = this.triggersFor(input.triggers, [], now);
+    await this.plugins.checkTriggers(workspaceId, actor.userId, folder, action.kind, triggers);
     const secret = hasWebhook(triggers) ? newWebhookSecret() : null;
 
     const saved = await this.dataSource.transaction(async (tx) => {
@@ -262,6 +278,7 @@ export class RoutinesService {
       );
     });
     if (saved.chatId) this.searchIndex.chatChanged(saved.chatId);
+    this.pluginsChanged(saved.triggers);
     return this.dtoWith({ routine: saved, ...(secret ? { webhookSecret: secret } : {}) }, actor, reach);
   }
 
@@ -276,11 +293,13 @@ export class RoutinesService {
     const patch: Partial<Routine> = {};
     if (input.name !== undefined) patch.name = input.name;
     if (input.description !== undefined) patch.description = input.description ?? '';
+    let movedTo: FolderRef | null = null;
     if (input.folder) {
       const folder = await this.folderFor(workspaceId, input.folder.teamId, input.folder.projectId ?? null);
       if (!this.folders.canRead(view.reach, folder.teamId)) throw forbidden(`You can't open ${folder.path}, so the routine can't move there.`);
       patch.teamId = folder.teamId;
       patch.projectId = folder.projectId;
+      movedTo = folder;
     }
     // Only its owner changes it (requireOwner above), so the role is the owner's.
     if (input.agent) patch.agent = await this.agentFor(workspaceId, input.agent, settings, current.agent, view.reach.role);
@@ -303,6 +322,11 @@ export class RoutinesService {
         patch.webhookSecretSealed = null;
       }
     }
+    // Its plugin triggers' accounts must be ones its runs could use, in its folder with its action.
+    if (input.triggers || input.folder || input.action !== undefined) {
+      const folder = movedTo ?? (await this.folderFor(workspaceId, current.teamId, current.projectId));
+      await this.plugins.checkTriggers(workspaceId, current.ownerId, folder, (patch.action ?? current.action).kind, patch.triggers ?? current.triggers);
+    }
     const saved = await this.dataSource.transaction(async (tx) => {
       await lockRoutine(tx, current.id);
       const fresh = await tx.findOneByOrFail(Routine, { id: current.id });
@@ -316,6 +340,7 @@ export class RoutinesService {
       return tx.findOneByOrFail(Routine, { id: fresh.id });
     });
     if (patch.chatId) this.searchIndex.chatChanged(patch.chatId);
+    this.pluginsChanged(current.triggers, saved.triggers);
     return this.dtoWith({ routine: saved, ...(secret ? { webhookSecret: secret } : {}) }, actor, view.reach);
   }
 
@@ -323,6 +348,7 @@ export class RoutinesService {
     const view = await this.view(actor, routineId);
     this.requireManage(view);
     await this.routines.delete({ id: view.routine.id });
+    this.pluginsChanged(view.routine.triggers);
   }
 
   async pause(actor: Actor, routineId: string): Promise<RoutineDto> {
@@ -334,6 +360,7 @@ export class RoutinesService {
       .set({ state: 'paused', pausedReason: 'manual', pausedAt: () => 'now()', pausedBy: actor.userId, updatedAt: () => 'now()' })
       .where('id = :id AND state = :state', { id: view.routine.id, state: 'active' })
       .execute();
+    this.pluginsChanged(view.routine.triggers);
     return this.get(actor, routineId);
   }
 
@@ -360,6 +387,7 @@ export class RoutinesService {
       { id: routine.id },
       { state: 'active', pausedReason: null, pausedAt: null, pausedBy: null, consecutiveFailures: 0, triggers, nextRunAt: nextRunOf(triggers), updatedAt: () => 'now()' } as never,
     );
+    this.pluginsChanged(triggers);
     return this.get(actor, routineId);
   }
 
@@ -402,6 +430,7 @@ export class RoutinesService {
       return { routine: await tx.findOneByOrFail(Routine, { id: fresh.id }), chatId: chatId !== fresh.chatId ? chatId : null };
     });
     if (result.chatId) this.searchIndex.chatChanged(result.chatId);
+    this.pluginsChanged(result.routine.triggers);
     return this.dtoWith({ routine: result.routine, ...(secret ? { webhookSecret: secret } : {}) }, actor, view.reach);
   }
 
@@ -418,6 +447,11 @@ export class RoutinesService {
   }
 
   // --- helpers ---------------------------------------------------------------------------------
+
+  /** A routine with a plugin trigger came, changed, paused, resumed or went: the server's listening set follows. */
+  private pluginsChanged(...lists: ReadonlyArray<readonly Trigger[]>): void {
+    if (lists.some((triggers) => triggers.some((trigger) => trigger.kind === 'plugin'))) this.listening.changed();
+  }
 
   private async folderFor(workspaceId: string, teamId: string, projectId: string | null, teams?: Map<string, TeamFolder>): Promise<FolderRef> {
     const folder = await this.folders.folder(workspaceId, teamId, projectId, teams);
@@ -536,6 +570,8 @@ export class RoutinesService {
     const workspaceId = rows[0]!.workspaceId;
     const ids = rows.map((row) => row.id);
     const userIds = [...new Set(rows.flatMap((row) => [row.ownerId, ...(row.pausedBy ? [row.pausedBy] : [])]))];
+    const pluginIds = rows.flatMap((row) => row.triggers.flatMap((trigger) => (trigger.kind === 'plugin' ? [trigger.accountId] : [])));
+    const pluginAccounts = pluginIds.length ? await this.plugins.accountsByIds(workspaceId, pluginIds) : new Map();
     const [teams, projects, users, today, last] = await Promise.all([
       this.folders.teams(workspaceId),
       this.folders.projects(workspaceId, rows.flatMap((row) => (row.projectId ? [row.projectId] : []))),
@@ -588,6 +624,17 @@ export class RoutinesService {
               return { id: trigger.id, kind: trigger.kind, hookId: row.hookId ?? '', url: row.hookId ? this.hookUrl(row.hookId) : '' };
             case 'github':
               return { id: trigger.id, kind: trigger.kind, on: trigger.on };
+            case 'plugin': {
+              const account = pluginAccounts.get(trigger.accountId);
+              return {
+                id: trigger.id,
+                kind: trigger.kind,
+                accountId: trigger.accountId,
+                account: account ? { id: account.id, handle: account.handle, provider: account.provider, providerName: providerName(account.provider), status: account.status } : null,
+                event: trigger.event,
+                conditions: (trigger as PluginTrigger).conditions.map((condition) => ({ ...condition, values: [...condition.values] })),
+              };
+            }
           }
         }),
         limits: { maxRunsPerDay: row.maxRunsPerDay },
@@ -607,4 +654,23 @@ export class RoutinesService {
       };
     });
   }
+}
+
+/**
+ * A plugin firing as one reader sees it (contracts/routines.md, "Plugin"): what Otterflo read of
+ * each event (sender, subject, channel, text) and why it matched go to the owner only; everyone
+ * else sees which account and which kind of event, with `hidden` when something was held back.
+ */
+export function pluginFor(plugin: FiringPlugin, isOwner: boolean): Record<string, unknown> {
+  return {
+    events: plugin.events.map(({ key: _key, item, matched, interaction, ...event }) => ({
+      ...event,
+      item: isOwner ? item : null,
+      matched: isOwner ? matched : null,
+      interaction: isOwner ? (interaction ?? null) : null,
+      hidden: !isOwner && (!!item || !!matched || !!interaction),
+    })),
+    total: plugin.total,
+    problem: plugin.problem,
+  };
 }

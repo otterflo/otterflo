@@ -2,7 +2,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "@otterflo/ui/components/dropdown-menu";
 import { CloudIcon, HugeiconsIcon, InformationCircleIcon, LaptopIcon, Moon02Icon, Shield01Icon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { asleepText, macAccountLine, onMacText, type MacWait } from "./macs";
+import { asleepText, macAccountLine, macAccountOf, onMacText, type MacWait } from "./macs";
 import type { RunnerPresence, Where } from "./types";
 import type { WhereOption } from "./where";
 
@@ -10,7 +10,7 @@ import type { WhereOption } from "./where";
  * "Runs on: Otterflo cloud | Alex's Mac" (W119): a two-way segmented control in the chat
  * composer's agent menu and the task's Start menu, the account line under the Mac, the line an
  * asleep Mac gets, the "on Alex's Mac" chip teammates see on its runs, and the card of a run that
- * waits for the Mac. Only Claude Code is offered a Mac (features/runners/macs.ts).
+ * waits for the Mac. Only Claude Code and Codex are offered a Mac (features/runners/macs.ts).
  */
 
 /** Whether W119's control applies: the person's Macs are the only places besides the cloud. */
@@ -55,7 +55,7 @@ const segmentClass = (selected: boolean, off: boolean) =>
     off ? "cursor-not-allowed opacity-55" : !selected && "hover:text-foreground focus-visible:text-foreground",
   );
 
-/** The line under the control: the Mac's Claude Code account, or why the Mac can't take the run. */
+/** The line under the control: the Mac's account for the run's agent, or why the Mac can't take the run. */
 function RunsOnNote({ options, value }: { options: readonly WhereOption[]; value: Where }) {
   const picked = options.find((option) => option.where === value);
   const away = options.find((option) => option.kind === "mac" && option.reason?.kind === "away");
@@ -63,7 +63,7 @@ function RunsOnNote({ options, value }: { options: readonly WhereOption[]; value
     return (
       <p className="flex items-center gap-1.5 px-2 pt-2 pb-1 text-xs text-muted-foreground">
         <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-[13px] shrink-0" />
-        <span className="truncate">{macAccountLine(picked.runner?.claudeCode)}</span>
+        <span className="truncate">{macAccountLine(macAccountOf(picked.runner, picked.agentId ?? undefined), picked.agentId ?? undefined)}</span>
       </p>
     );
   }

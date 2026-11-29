@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Add01Icon, ArrowUpRight01Icon, HugeiconsIcon, UserIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowUpRight01Icon, HugeiconsIcon, SquareLock01Icon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { initials } from "@/lib/api/use-workspace";
@@ -51,8 +51,23 @@ export function OwnerChip({
   );
 }
 
-/** A group's Connect chip (W120): the provider's 18px tile, its name and a +. */
-export function ConnectChip({ entry, onClick, disabled }: { entry: CatalogEntry; onClick: () => void; disabled?: boolean }) {
+/** A group's Connect chip (W120): the provider's 18px tile, its name and a +; gray with a lock while the server can't connect it (W132). */
+export function ConnectChip({ entry, onClick, disabled, locked }: { entry: CatalogEntry; onClick: () => void; disabled?: boolean; locked?: boolean }) {
+  if (locked) {
+    return (
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={onClick}
+        aria-label={`${entry.name}: link this server to Otterflo Cloud to connect it`}
+        className="flex h-7 items-center gap-1.5 rounded-sm border border-muted bg-muted pr-2.25 pl-1.25 transition-colors outline-none enabled:hover:border-border focus-visible:border-border-focus disabled:cursor-default"
+      >
+        <ProviderTile provider={entry.provider} name={entry.name} size={18} className="opacity-45" />
+        <span className="text-xs font-medium text-muted-foreground">{entry.name}</span>
+        <HugeiconsIcon icon={SquareLock01Icon} strokeWidth={2.2} aria-hidden className="size-2.75 text-muted-foreground" />
+      </button>
+    );
+  }
   return (
     <button
       type="button"

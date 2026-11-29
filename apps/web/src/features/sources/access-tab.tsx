@@ -13,13 +13,14 @@ import {
 import { Button } from "@otterflo/ui/components/button";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
+import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
 import { toast } from "@otterflo/ui/components/sonner";
 import { AiMagicIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { InlineTextField } from "@/features/settings/settings-page";
-import { useDeleteSource, useTestSource, useUpdateSource, type Source, type SourceCheck } from "./api";
+import { useDeleteSource, useTestSource, useUpdateSource, type NewColumnsPolicy, type Source, type SourceCheck } from "./api";
 import { checkRows, checksSummary, connectionInput, formatConnection, parseConnectionString } from "./connect";
 import { ConnectionField, FolderPicker } from "./connection-form";
 import { CheckList } from "./source-bits";
@@ -170,6 +171,10 @@ export function AccessTab({ source }: { source: Source }) {
           />
         </Section>
 
+        <Section title="New columns" aside="Columns that appear when the database changes. Owners and admins get an Inbox item either way">
+          <NewColumnsChoice source={source} />
+        </Section>
+
         <Section title="Name in the tree">
           <div className="w-[300px]">
             <InlineTextField
@@ -237,6 +242,49 @@ export function AccessTab({ source }: { source: Source }) {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  );
+}
+
+const NEW_COLUMNS: ReadonlyArray<{ value: NewColumnsPolicy; label: string; detail: string }> = [
+  {
+    value: "recommended",
+    label: "Follow the recommended rules",
+    detail: "Secrets are hidden from everyone, personal data is masked for your audiences and hidden from everyone else, and the rest is visible.",
+  },
+  { value: "hidden", label: "Hidden until reviewed", detail: "Nobody sees a new column until you set it." },
+];
+
+/** What columns found later get (contracts/data-sources.md, "New columns"). Rules already set never change. */
+function NewColumnsChoice({ source }: { source: Source }) {
+  const { workspace } = useActiveWorkspace();
+  const update = useUpdateSource(workspace.id);
+  const value = source.newColumns ?? "hidden";
+  return (
+    <RadioGroup
+      aria-label="New columns"
+      value={value}
+      disabled={update.isPending}
+      onValueChange={(next) =>
+        update.mutate(
+          { sourceId: source.id, newColumns: next as NewColumnsPolicy },
+          {
+            onSuccess: () => toast.success(next === "recommended" ? "New columns follow the recommended rules" : "New columns stay hidden until reviewed"),
+            onError: (error) => toast.error(queryErrorText(error)),
+          },
+        )
+      }
+      className="gap-0 overflow-hidden rounded-xl border border-border"
+    >
+      {NEW_COLUMNS.map((option) => (
+        <label key={option.value} className="flex cursor-default items-start gap-2.5 border-b border-border px-3.5 py-2.5 last:border-b-0 has-[:focus-visible]:bg-accent">
+          <RadioGroupItem value={option.value} className="mt-0.5" />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-sm font-medium">{option.label}</span>
+            <span className="text-xs text-muted-foreground">{option.detail}</span>
+          </span>
+        </label>
+      ))}
+    </RadioGroup>
   );
 }
 

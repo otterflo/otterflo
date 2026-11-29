@@ -9,7 +9,15 @@ import type { RunModel } from '../../runs/lib/run-types.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { Runner } from '../entities/runner.entity.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { MAC_HARNESS, MACS_ARE_STARTED_BY_PEOPLE, ONLY_YOUR_OWN_MAC, ROUTINES_NEVER_ON_A_MAC, servesOf } from '../lib/runner-types.js';
+import {
+  macAgentNames,
+  macAgentOf,
+  MAC_HARNESSES,
+  MACS_ARE_STARTED_BY_PEOPLE,
+  ONLY_YOUR_OWN_MAC,
+  ROUTINES_NEVER_ON_A_MAC,
+  servesOf,
+} from '../lib/runner-types.js';
 import { RunnersService } from './runners.service.js';
 
 /** What a member hears when a run names a runner: runners are for owners and admins. */
@@ -75,17 +83,21 @@ export class RunnerTargetsService {
   }
 
   /**
-   * Claude Code, the person's own, is the only agent a Mac runs: 400 for any other, and while the
-   * app there didn't find Claude Code and its ACP adapter. The server's own runners need not have it.
+   * A Mac runs the agents of MAC_AGENTS, each the person's own (Claude Code, Codex): 400 for any
+   * other, for a kind of run the agent doesn't take there, and while the app there didn't find the
+   * agent and its ACP adapter. Whether the server's own runners can run it, or the registry has
+   * it verified for the cloud, doesn't matter here.
    */
-  async requireMacAgent(mac: Runner, agentId: string): Promise<AgentDefinition> {
-    const agent = this.availability.agentsFor({ harnesses: new Set([MAC_HARNESS]) }).find((entry) => entry.id === agentId);
+  async requireMacAgent(mac: Runner, agentId: string, kind: 'task' | 'chat' = 'task'): Promise<AgentDefinition> {
+    const agent = this.availability.agentsFor({ harnesses: new Set(MAC_HARNESSES) }).find((entry) => entry.id === agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
-    if (agent.harness !== MAC_HARNESS) {
-      throw invalid(`Only Claude Code runs on your Mac, with your own Claude plan. Pick Claude Code, or run ${agent.name} in Otterflo cloud.`);
+    const macAgent = macAgentOf(agent.harness);
+    if (!macAgent) {
+      throw invalid(`Only agents you've set up on your Mac run there, on your own plan: ${macAgentNames()}. Pick one of them, or run ${agent.name} in Otterflo cloud.`);
     }
-    if (!servesOf(mac.serves).agents.includes(MAC_HARNESS)) {
-      throw invalid(`The Otterflo app on ${mac.name} didn't find Claude Code and its ACP adapter. Set them up there, then try again.`);
+    if (!macAgent.kinds.includes(kind)) throw invalid(`${agent.name} runs on your Mac only for chats you type yourself.`);
+    if (!servesOf(mac.serves).agents.includes(macAgent.harness)) {
+      throw invalid(`The Otterflo app on ${mac.name} didn't find ${agent.name} and its ACP adapter. Set them up there, then try again.`);
     }
     return { ...agent, available: true };
   }

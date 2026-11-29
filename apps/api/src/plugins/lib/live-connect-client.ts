@@ -18,8 +18,8 @@ import type {
   ConnectSession,
   ConnectWrites,
   CredentialCheck,
+  MailDiscovery,
   MailLogin,
-  MailSettings,
 } from './connect-client.js';
 
 type Json = Record<string, unknown>;
@@ -66,27 +66,44 @@ export function toAccount(raw: Json): ConnectAccount {
     accountId: String(raw.accountId),
     provider: String(raw.provider),
     handle: str(raw.handle) ?? '',
+    name: str(raw.name),
     accountKind: str(raw.accountKind),
+    accountType: str(raw.accountType),
     resources: Array.isArray(raw.resources) ? (raw.resources as Array<{ kind: string; count: number }>).filter((item) => item && typeof item.kind === 'string') : [],
     status: status === 'needs_reconnect' || status === 'revoked' ? status : 'active',
     reason: str(raw.reason),
+    owner: str(raw.owner),
+    authMethod: str(raw.authMethod),
+    capabilities: Array.isArray(raw.capabilities) ? raw.capabilities.filter((capability): capability is string => typeof capability === 'string') : [],
+    setupUrl: str(raw.setupUrl),
     connectedAt: str(raw.connectedAt),
+    lastUsedAt: str(raw.lastUsedAt),
   };
 }
+
+const SESSION_STATUSES = ['connected', 'failed', 'expired', 'canceled'] as const;
 
 function toSession(raw: Json): ConnectSession {
   const status = str(raw.status);
   const error = raw.error;
   return {
     id: String(raw.id),
-    status: status === 'connected' || status === 'failed' || status === 'expired' ? status : 'pending',
+    status: (SESSION_STATUSES as readonly string[]).includes(status ?? '') ? (status as ConnectSession['status']) : 'pending',
+    provider: str(raw.provider),
     accountId: str(raw.accountId),
     refreshed: raw.refreshed === true,
+    adminConsentUrl: str(raw.adminConsentUrl),
+    expiresAt: str(raw.expiresAt),
     error:
       typeof error === 'string'
         ? { code: error, message: null }
         : error && typeof error === 'object'
-          ? { code: str((error as Json).code) ?? 'internal_error', message: str((error as Json).message) }
+          ? {
+              code: str((error as Json).code) ?? 'internal_error',
+              message: str((error as Json).message),
+              accountId: str((error as Json).accountId),
+              handle: str((error as Json).handle),
+            }
           : null,
   };
 }
@@ -135,7 +152,8 @@ export class HttpConnectClient implements ConnectClient {
     const cached = this.apisCache && this.apisCache.scope === scope ? this.apisCache : null;
     if (cached && Date.now() - cached.at < CACHE_MS) return cached.value;
     try {
-      const response = await this.cloud.request({ method: 'GET', path: '/v1/apis', workspaceId: ws });
+      // The list kept past its 10 minutes is asked for again with its ETag: `304` keeps it.
+      const response = await this.cloud.request({ method: 'GET', path: '/v1/apis', workspaceId: ws, ...(cached?.etag ? { headers: { 'if-none-match': cached.etag } } : {}) });
       const value = list(response.body, 'apis', 'items').map(toApi);
       this.apisCache = { scope, at: Date.now(), etag: response.headers.etag ?? null, value };
       return value;
@@ -162,7 +180,15 @@ export class HttpConnectClient implements ConnectClient {
   async check(ws: string, input: { api: string; accountId: string; input: Json }): Promise<ConnectCheck> {
     const { body } = await this.cloud.request({ method: 'POST', path: '/v1/calls/check', workspaceId: ws, body: input, idempotencyKey: writeKey('check') });
     const items = (body.items as Json | undefined) ?? {};
-    return { valid: body.valid !== false, problem: str(body.problem), writes: typeof body.writes === 'boolean' ? body.writes : null, items: { max: typeof items.max === 'number' ? items.max : null } };
+    const raw = body.problem;
+    // The error a call would answer: `{ code, message, details? }` (a bare string is read as its message).
+    const problem =
+      raw && typeof raw === 'object'
+        ? { code: str((raw as Json).code) ?? 'invalid', message: str((raw as Json).message) ?? '', ...((raw as Json).details && typeof (raw as Json).details === 'object' ? { details: (raw as Json).details as Json } : {}) }
+        : typeof raw === 'string'
+          ? { code: 'invalid', message: raw }
+          : null;
+    return { valid: body.valid !== false, problem, writes: typeof body.writes === 'boolean' ? body.writes : null, items: { max: typeof items.max === 'number' ? items.max : null } };
   }
 
   async call(ws: string, input: { api: string; accountId: string; input: Json; fields?: string[]; maxItems?: number }, options: ConnectCallOptions): Promise<ConnectCallResult> {
@@ -257,12 +283,12 @@ export class HttpConnectClient implements ConnectClient {
         idempotencyKey: writeKey('credentials'),
       });
       const checks = (body.checks as CredentialCheck[] | undefined) ?? [];
-      if (body.dryRun === true || input.dryRun) return { dryRun: true, ok: body.ok === true, reason: str(body.reason), checks };
-      return { dryRun: false, ok: true, account: toAccount((body.account as Json | undefined) ?? body), checks };
+      if (body.dryRun === true || input.dryRun) return { dryRun: true, ok: body.ok === true, reason: str(body.reason), checks, useProvider: str(body.useProvider) };
+      return { dryRun: false, ok: true, account: toAccount((body.account as Json | undefined) ?? body), refreshed: body.refreshed === true, checks };
     } catch (error) {
-      // A failed check: 400 with the reason and every step (item 13).
+      // A failed check: 400 with the reason, every step and, for `use_oauth`, the provider to connect instead (item 13).
       if (error instanceof CloudError && error.status === 400 && error.details && Array.isArray(error.details.checks)) {
-        return { dryRun: true, ok: false, reason: str(error.details.reason), checks: error.details.checks as CredentialCheck[] };
+        return { dryRun: true, ok: false, reason: str(error.details.reason), checks: error.details.checks as CredentialCheck[], useProvider: str(error.details.useProvider) };
       }
       throw error;
     }
@@ -276,18 +302,32 @@ export class HttpConnectClient implements ConnectClient {
   async upload(ws: string, file: { name: string; size: number; contentType: string }, bytes: Uint8Array): Promise<{ uploadId: string }> {
     const { body } = await this.cloud.request({ method: 'POST', path: '/v1/uploads', workspaceId: ws, body: file, idempotencyKey: writeKey('upload') });
     const putUrl = str(body.putUrl);
-    if (!putUrl) throw new CloudError(502, 'invalid', 'Otterflo Cloud sent no upload address.');
-    await this.cloud.request({ method: 'PUT', path: putUrl, raw: { bytes, contentType: file.contentType }, timeoutMs: 120_000 });
-    return { uploadId: String(body.uploadId) };
+    const uploadId = str(body.id) ?? str(body.uploadId);
+    if (!putUrl || !uploadId) throw new CloudError(502, 'invalid', 'Otterflo Cloud sent no upload address.');
+    // The bytes go as the upload's `putHeaders` say (`content-type: application/octet-stream`); the URL is the credential.
+    const putHeaders = body.putHeaders && typeof body.putHeaders === 'object' ? (body.putHeaders as Json) : {};
+    const contentType = str(putHeaders['content-type']) ?? 'application/octet-stream';
+    await this.cloud.request({ method: 'PUT', path: putUrl, raw: { bytes, contentType }, timeoutMs: 120_000 });
+    return { uploadId };
   }
 
-  async mailDiscovery(ws: string, email: string): Promise<MailSettings | null> {
-    try {
-      const { body } = await this.cloud.request({ method: 'GET', path: '/v1/mail-discovery', workspaceId: ws, query: { email } });
-      return { imap: (body.imap as MailSettings['imap']) ?? null, smtp: (body.smtp as MailSettings['smtp']) ?? null, source: str(body.source) };
-    } catch (error) {
-      if (error instanceof CloudError && error.status === 404 && error.details?.workspace !== 'not_registered') return null;
-      throw error;
-    }
+  async mailDiscovery(ws: string, email: string): Promise<MailDiscovery> {
+    const { body } = await this.cloud.request({ method: 'POST', path: '/v1/mail-discovery', workspaceId: ws, body: { email } });
+    const server = (value: unknown): MailDiscovery['imap'] => {
+      const data = value && typeof value === 'object' ? (value as Json) : null;
+      if (!data || typeof data.host !== 'string' || typeof data.port !== 'number') return null;
+      return { host: data.host, port: data.port, security: data.security === 'starttls' ? 'starttls' : 'tls', ...(typeof data.username === 'string' ? { username: data.username } : {}) };
+    };
+    const auth = (body.auth && typeof body.auth === 'object' ? body.auth : {}) as Json;
+    return {
+      route: body.route === 'use_oauth' || body.route === 'unsupported' ? body.route : 'imap',
+      provider: str(body.provider),
+      useProvider: body.useProvider === 'gmail' || body.useProvider === 'microsoft' ? body.useProvider : null,
+      source: (str(body.source) as MailDiscovery['source']) ?? null,
+      imap: server(body.imap),
+      smtp: server(body.smtp),
+      auth: { kind: auth.kind === 'app_password' ? 'app_password' : 'password', helpUrl: str(auth.helpUrl), steps: Array.isArray(auth.steps) ? auth.steps.filter((step): step is string => typeof step === 'string') : [] },
+    };
   }
+
 }

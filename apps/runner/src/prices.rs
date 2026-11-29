@@ -136,7 +136,10 @@ pub const PRICES: &[ModelPrice] = &[
 ];
 
 /// A workspace's own price for a model the table doesn't have, in US dollars per million tokens
-/// (contracts/spend.md, "Model prices"). It comes in the run's context as `model.prices`.
+/// (contracts/spend.md, "Model prices"). It comes in the run's context as `model.prices`. For a
+/// run on Otterflo Cloud's models they are the cloud's own prices, which win over the table
+/// (`over_table`): the cloud is the provider such a run pays (contracts/cloud-services.md,
+/// "Billing hooks").
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomPrice {
@@ -145,6 +148,9 @@ pub struct CustomPrice {
     pub output: f64,
     #[serde(default)]
     pub cached_input: Option<f64>,
+    /// Set by the runner, never sent: Otterflo Cloud's price, used before the table's.
+    #[serde(skip)]
+    pub over_table: bool,
 }
 
 impl CustomPrice {
@@ -161,7 +167,8 @@ impl CustomPrice {
 }
 
 /// The rates for a call: the table's, else the workspace's own price for the model. The table
-/// always wins, so a workspace can't price a model below what its provider charges.
+/// always wins, so a workspace can't price a model below what its provider charges. Otterflo
+/// Cloud's prices (`over_table`) win over the table: a cloud run pays the cloud's rates.
 pub fn rates_with(
     custom: &[CustomPrice],
     provider: &str,
@@ -169,6 +176,13 @@ pub fn rates_with(
     input_tokens: u64,
     date: DateTime<Utc>,
 ) -> Option<Rates> {
+    if let Some(rates) = custom
+        .iter()
+        .find(|price| price.over_table && price.model == model)
+        .and_then(CustomPrice::rates)
+    {
+        return Some(rates);
+    }
     rates_for(provider, model, input_tokens, date).or_else(|| {
         custom
             .iter()
@@ -484,6 +498,7 @@ mod tests {
             input: 0.6,
             output: 2.4,
             cached_input: None,
+            over_table: false,
         }];
         let call = StepUsage::tokens(1_000_000, 100_000, 500_000);
         assert_eq!(
@@ -511,6 +526,7 @@ mod tests {
             input: 0.0,
             output: 0.0,
             cached_input: None,
+            over_table: false,
         }];
         assert!(near(
             step_cost_cents_with(
@@ -527,6 +543,7 @@ mod tests {
             input: f64::NAN,
             output: 1.0,
             cached_input: None,
+            over_table: false,
         }];
         assert!(!has_price_with(&broken, "openai-compatible", "m"));
         let total = add_step_with(
@@ -538,6 +555,41 @@ mod tests {
             now,
         );
         assert!(near(total.cost_cents, 60.0));
+    }
+
+    #[test]
+    fn prices_a_cloud_run_at_otterflo_clouds_rates_over_the_table() {
+        let now = at("2026-11-22");
+        // The cloud charges more than the table's list price: its rates count.
+        let cloud = [CustomPrice {
+            model: "claude-sonnet-5-5".into(),
+            input: 3.0,
+            output: 15.0,
+            cached_input: Some(0.3),
+            over_table: true,
+        }];
+        let call = StepUsage::tokens(1_000_000, 100_000, 0);
+        assert!(near(
+            step_cost_cents_with(&cloud, "anthropic", "claude-sonnet-5-5", call, now),
+            450.0
+        ));
+        assert!(near(
+            step_cost_cents("anthropic", "claude-sonnet-5-5", call, now),
+            300.0
+        ));
+        assert_eq!(
+            highest_rates_with(&cloud, "anthropic", "claude-sonnet-5-5", now),
+            Some(Rates {
+                input: 3.0,
+                output: 15.0,
+                cached_input: Some(0.3)
+            })
+        );
+        // Other models keep the table's.
+        assert!(near(
+            step_cost_cents_with(&cloud, "anthropic", "claude-opus-5-5", StepUsage::tokens(1_000_000, 0, 0), now),
+            400.0
+        ));
     }
 
     #[test]

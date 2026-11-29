@@ -28,6 +28,10 @@ pub struct Edit {
     /// Claude Code's session id, so edits of one session group together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
+    /// Whose edit it is, when the app records a run's (`codex` for a Codex run on this Mac). The
+    /// helper never sends one: its edits are Claude Code's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// The file a `PostToolUse` hook's input names: `tool_input.file_path`, or `notebook_path` for
@@ -52,6 +56,7 @@ pub fn edit_from_hook_input(input: &Value) -> Option<Edit> {
         path: normalize(&path).display().to_string(),
         tool: tool.to_string(),
         session: input.get("session_id").and_then(Value::as_str).map(str::to_string),
+        agent: None,
     })
 }
 

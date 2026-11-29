@@ -179,7 +179,7 @@ describe('images on write cards, fetched by Otterflo (e2e)', () => {
     const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
 
     await resetCloud(t);
-    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY);
+    await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY, { models: false });
     const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id }] }).expect(201))
       .body as Json;
     const tab = await t.browser().get(`${path(flow.url)}?account=Acme`).expect(302);

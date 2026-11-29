@@ -5,8 +5,16 @@ import {
   Cancel01Icon,
   CheckmarkSquare02Icon,
   Clock01Icon,
+  Comment01Icon,
+  CreditCardIcon,
+  Cursor01Icon,
   FlashIcon,
   HugeiconsIcon,
+  Mail01Icon,
+  MailReply01Icon,
+  MessageMultiple01Icon,
+  Plug01Icon,
+  ShoppingCart01Icon,
   PauseIcon,
   PlayIcon,
   RepeatIcon,
@@ -19,7 +27,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { initials } from "@/lib/api/use-workspace";
 import { describeTrigger } from "./triggers";
 import { runsTodayTone, type Tone } from "./display";
-import type { FiringKind, PersonRef, Routine, Trigger } from "./types";
+import type { FiringKind, PersonRef, PluginEvent, Routine, Trigger } from "./types";
 
 /*
  * Small pieces the Routines screens share (W48–W53): the activity's repeat icon, a routine's
@@ -29,11 +37,28 @@ import type { FiringKind, PersonRef, Routine, Trigger } from "./types";
 
 export { RepeatIcon as RoutineIcon };
 
+/** A plugin trigger's mark (W152–W153): a plug. */
+export const PLUGIN_ICON = Plug01Icon;
+
 export const TRIGGER_ICONS: Record<Trigger["kind"] | FiringKind, IconSvgElement> = {
   schedule: Clock01Icon,
   event: FlashIcon,
   webhook: WebhookIcon,
   manual: PlayIcon,
+  plugin: PLUGIN_ICON,
+};
+
+/** What happens in a plugin account, in W152's event column. */
+export const EVENT_ICONS: Record<PluginEvent, IconSvgElement> = {
+  "email.received": Mail01Icon,
+  "email.reply": MailReply01Icon,
+  "chat.message.created": MessageMultiple01Icon,
+  "chat.interaction.created": Cursor01Icon,
+  "social.comment.created": Comment01Icon,
+  "social.message.received": MessageMultiple01Icon,
+  "payments.payment.failed": CreditCardIcon,
+  "payments.dispute.created": CreditCardIcon,
+  "commerce.order.created": ShoppingCart01Icon,
 };
 
 export const TONE_TEXT: Record<Tone, string> = {

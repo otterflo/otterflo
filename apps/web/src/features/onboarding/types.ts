@@ -225,6 +225,10 @@ export interface PersonalColumn {
   type: string;
   mask: "email" | "phone" | "card" | "name" | "full";
   reason: string;
+  /** Older APIs leave these out: every column they listed looked personal, masked. */
+  kind?: "personal" | "secret";
+  /** What Everyone gets unless the person changes it (the recommended rules). */
+  level?: "masked" | "hidden";
 }
 
 export interface DatabaseResult {

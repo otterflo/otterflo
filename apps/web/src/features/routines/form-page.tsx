@@ -22,6 +22,7 @@ import {
   InformationCircleIcon,
   LockKeyIcon,
   Logout03Icon,
+  Unlink04Icon,
   MinusSignIcon,
   PencilEdit02Icon,
   RepeatIcon,
@@ -66,6 +67,7 @@ import type { NewRoutineSearch } from "./paths";
 import { draftFromProposal, findTeam, readProposal } from "./proposal";
 import { TRIGGER_ICONS } from "./bits";
 import { proposalStore, shownSecrets } from "./secret-store";
+import { PluginPicker, PluginTriggerCard } from "./plugin-editor";
 import { Segmented, TriggerEditor } from "./trigger-editors";
 import { MAX_TRIGGERS, newTrigger, type TriggerDraft } from "./triggers";
 import type { Routine, RunMode } from "./types";
@@ -259,7 +261,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
 
   const setTrigger = (key: string, next: TriggerDraft) => set({ triggers: draft.triggers.map((trigger) => (trigger.key === key ? next : trigger)) });
   const removeTrigger = (key: string) => set({ triggers: draft.triggers.filter((trigger) => trigger.key !== key) });
-  const addTrigger = (kind: TriggerDraft["kind"]) => {
+  const addTrigger = (kind: Exclude<TriggerDraft["kind"], "plugin">) => {
     const zone = draft.triggers.find((trigger) => trigger.kind === "schedule");
     set({ triggers: [...draft.triggers, newTrigger(kind, zone?.kind === "schedule" ? zone.schedule.timeZone : localTimeZone())] });
   };
@@ -364,16 +366,29 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
               note={`${draft.triggers.length} of ${MAX_TRIGGERS} · any one starts a run`}
             >
               <div className="flex flex-col gap-2">
-                {draft.triggers.map((trigger) => (
-                  <TriggerEditor
-                    key={trigger.key}
-                    draft={trigger}
-                    folderName={folderName}
-                    showProblem={tried}
-                    onChange={(next) => setTrigger(trigger.key, next)}
-                    onRemove={draft.triggers.length > 1 || trigger.kind !== "schedule" ? () => removeTrigger(trigger.key) : undefined}
-                  />
-                ))}
+                {draft.triggers.map((trigger) =>
+                  trigger.kind === "plugin" ? (
+                    <PluginTriggerCard
+                      key={trigger.key}
+                      workspaceId={workspace.id}
+                      draft={trigger}
+                      folder={draft.teamId ? { teamId: draft.teamId, projectId: draft.projectId ?? null } : null}
+                      action={draft.action}
+                      showProblem={tried}
+                      onChange={(next) => setTrigger(trigger.key, next)}
+                      onRemove={() => removeTrigger(trigger.key)}
+                    />
+                  ) : (
+                    <TriggerEditor
+                      key={trigger.key}
+                      draft={trigger}
+                      folderName={folderName}
+                      showProblem={tried}
+                      onChange={(next) => setTrigger(trigger.key, next)}
+                      onRemove={draft.triggers.length > 1 || trigger.kind !== "schedule" ? () => removeTrigger(trigger.key) : undefined}
+                    />
+                  ),
+                )}
               </div>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-xs text-muted-foreground">Add</span>
@@ -391,6 +406,14 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                     {kind === "schedule" ? "Schedule" : kind === "event" ? "Event" : "Webhook"}
                   </Button>
                 ))}
+                <PluginPicker
+                  workspaceId={workspace.id}
+                  folder={draft.teamId ? { teamId: draft.teamId, projectId: draft.projectId ?? null, name: folderName } : null}
+                  action={draft.action}
+                  disabled={!canAddTrigger(draft) || !draft.teamId}
+                  isNew={!draft.triggers.some((trigger) => trigger.kind === "plugin")}
+                  onPick={(trigger) => set({ triggers: [...draft.triggers.map((item) => (item.kind === "plugin" ? { ...item, open: false } : item)), trigger] })}
+                />
                 <span className="flex-1" />
                 <span className="text-xs text-muted-foreground">Schedules run at most every 5 min</span>
               </div>
@@ -991,6 +1014,12 @@ function Summary({
               <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
             </span>
             You lose access to {folderName}
+          </li>
+          <li className="flex items-center gap-2">
+            <span className="flex w-12 shrink-0 justify-center">
+              <HugeiconsIcon icon={Unlink04Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+            </span>
+            A plugin it uses is disconnected
           </li>
         </ul>
         <p className="flex items-center gap-1.5 text-xs text-muted-foreground">

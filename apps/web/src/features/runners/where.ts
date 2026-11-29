@@ -118,8 +118,10 @@ export function cloudReason(agent: WhereAgent | null | undefined): WhereReason |
 
 export interface WhereOption {
   where: Where;
-  /** `mac`: the person's own Mac (W119), for Claude Code on their own plan. */
+  /** `mac`: the person's own Mac (W119), for Claude Code or Codex on their own plan. */
   kind: "cloud" | "runner" | "mac";
+  /** A Mac's: the run's agent, whose account the line under the control names. */
+  agentId?: string | null;
   /** "Otterflo cloud", or the runner's or Mac's name. */
   name: string;
   runner: Runner | null;
@@ -130,8 +132,9 @@ export interface WhereOption {
 }
 
 /**
- * The places a run can go: Otterflo cloud first, then the person's own Macs when the agent is
- * Claude Code (W119: only Claude Code runs there), then each runner the person may use, by name.
+ * The places a run can go: Otterflo cloud first, then the person's own Macs when the agent runs
+ * on a Mac (W119: Claude Code and Codex, the person's own), then each runner the person may use,
+ * by name.
  */
 export function whereOptions(runners: readonly Runner[], context: WhereContext, macs: readonly Runner[] = []): WhereOption[] {
   const cloud: WhereOption = { where: CLOUD, kind: "cloud", name: "Otterflo cloud", runner: null, presence: null, reason: cloudReason(context.agent) };
@@ -144,10 +147,11 @@ export function whereOptions(runners: readonly Runner[], context: WhereContext, 
       (mac): WhereOption => ({
         where: macWhere(mac.id),
         kind: "mac",
+        agentId: context.agent?.id ?? null,
         name: mac.name,
         runner: mac,
         presence: presenceOf(mac),
-        reason: macReason(mac),
+        reason: macReason(mac, context.agent),
       }),
     ),
     ...sorted.map(
@@ -179,7 +183,7 @@ export function settleWhere(options: readonly WhereOption[], wanted: Where | nul
 /** Whether an agent can start somewhere the person may send it: Otterflo cloud, one of their runners, or their Mac. */
 export function canStartSomewhere(agent: WhereAgent, runners: readonly Runner[], macs: readonly Runner[] = []): boolean {
   if (canStartAgent(agent) || runners.some((runner) => runnerRunsAgent(runner, agent))) return true;
-  return runsOnMac(agent) && agent.enabled && macs.some((mac) => macReason(mac) === null);
+  return runsOnMac(agent) && agent.enabled && macs.some((mac) => macReason(mac, agent) === null);
 }
 
 /**

@@ -9,11 +9,11 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected'] as const;
 export type PausedReason = (typeof PAUSED_REASONS)[number];
 
-export const TRIGGER_KINDS = ['schedule', 'event', 'webhook', 'github'] as const;
+export const TRIGGER_KINDS = ['schedule', 'event', 'webhook', 'github', 'plugin'] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
 /** What a firing came from: a trigger, or the owner's "Run now". */
-export const FIRING_KINDS = ['schedule', 'event', 'webhook', 'manual', 'github'] as const;
+export const FIRING_KINDS = ['schedule', 'event', 'webhook', 'manual', 'github', 'plugin'] as const;
 export type FiringKind = (typeof FIRING_KINDS)[number];
 
 export const FIRING_STATUSES = ['starting', 'started', 'skipped', 'failed_to_start'] as const;
@@ -86,8 +86,17 @@ export interface WebhookTrigger {
 
 export type { GithubFiring, GithubTrigger };
 
-/** A comment on a task's pull request, or a failed check (contracts/routines.md, "GitHub"). */
-export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger | GithubTrigger;
+/** Something that happens in a plugin account (contracts/routines.md, "Plugin"). */
+export interface PluginTrigger {
+  id: string;
+  kind: 'plugin';
+  accountId: string;
+  event: PluginEvent;
+  conditions: PluginCondition[];
+}
+
+/** A comment on a task's pull request, or a failed check (contracts/routines.md, "GitHub"); a plugin's event. */
+export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger | GithubTrigger | PluginTrigger;
 
 export interface ChatAction {
   kind: 'chat';
@@ -135,4 +144,92 @@ export interface FiringPayload {
   bytes: number;
   truncated: boolean;
   text: string;
+}
+
+// --- plugin triggers (contracts/routines.md, "Plugin") ------------------------------------------
+
+export const PLUGIN_EVENTS = [
+  'email.received',
+  'email.reply',
+  'chat.message.created',
+  'chat.interaction.created',
+  'social.comment.created',
+  'social.message.received',
+  'payments.payment.failed',
+  'payments.dispute.created',
+  'commerce.order.created',
+] as const;
+export type PluginEvent = (typeof PLUGIN_EVENTS)[number];
+
+export const CONDITION_FIELDS = ['from', 'to', 'subject', 'text', 'channel', 'has_file'] as const;
+export type ConditionField = (typeof CONDITION_FIELDS)[number];
+
+export const CONDITION_OPS = ['is', 'is_not', 'at', 'not_at', 'has_any', 'has_none', 'yes', 'no'] as const;
+export type ConditionOp = (typeof CONDITION_OPS)[number];
+
+/** One "Only if" line: all of a trigger's must hold. */
+export interface PluginCondition {
+  field: ConditionField;
+  op: ConditionOp;
+  values: string[];
+}
+
+/** What Otterflo read of an item to check conditions: the owner's to see. */
+export interface PluginItem {
+  from: string | null;
+  to: string[];
+  subject: string | null;
+  channel: string | null;
+  text: string | null;
+  /** Where the person opens it at the provider, when the provider gives one ("Open in Gmail"). */
+  url: string | null;
+}
+
+/** Why a plugin firing failed before any run. */
+export const PLUGIN_PROBLEMS = ['reconnect', 'read_off', 'not_usable', 'unreachable', 'unreadable'] as const;
+export type PluginProblemCode = (typeof PLUGIN_PROBLEMS)[number];
+
+/** Discord's button or command, as `provider.event` carries it for `chat.interaction.created`. */
+export interface PluginInteraction {
+  name: string | null;
+  userId: string | null;
+  channelId: string | null;
+  messageId: string | null;
+  values: string[];
+}
+
+/** One event a plugin firing lists, as stored (`routine_firings.plugin`). */
+export interface FiringPluginEvent {
+  /** The cloud's event id: an event delivered twice is listed once. Not shown. */
+  key: string;
+  triggerId: string;
+  event: PluginEvent;
+  account: { id: string; handle: string; provider: string };
+  resource: { kind: string; id: string };
+  at: string;
+  /** Read for the conditions; the owner's only. */
+  item: PluginItem | null;
+  /** Why it matched, in words; the owner's only. */
+  matched: string[] | null;
+  /** Discord's interaction, as the event carried it; the owner's only. */
+  interaction?: PluginInteraction | null;
+}
+
+export interface FiringPlugin {
+  events: FiringPluginEvent[];
+  total: number;
+  problem: { code: PluginProblemCode; account: string } | null;
+}
+
+/** An event in a routine's open window of plugin events (`routine_plugin_pending.events`). */
+export interface PendingPluginEvent {
+  key: string;
+  triggerId: string;
+  accountId: string;
+  type: string;
+  resource: { kind: string; id: string };
+  occurredAt: string;
+  receivedAt: string;
+  /** Only on Discord's `chat.interaction.created`: what was pressed or run. */
+  interaction?: PluginInteraction | null;
 }

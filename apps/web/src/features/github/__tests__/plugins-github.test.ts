@@ -58,9 +58,9 @@ describe("GitHub on Plugins, not connected (W113a)", () => {
     expect(html).not.toContain("Install on GitHub");
   });
 
-  it("says when GitHub isn't set up on this server", () => {
+  it("says when GitHub isn't set up on this server (W134's dashed card)", () => {
     const html = render(null);
-    expect(html).toContain("GitHub isn&#x27;t set up on this server yet.");
+    expect(html).toContain("GitHub isn’t set up on this server");
     expect(html).not.toContain("Install on GitHub");
   });
 });

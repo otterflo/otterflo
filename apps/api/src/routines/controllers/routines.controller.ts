@@ -141,6 +141,14 @@ export class RoutinesController {
     return this.routines.rotateSecret(actor, routineId);
   }
 
+  @Get('firings/:firingId')
+  @ApiOperation({ summary: 'One firing', description: 'As the list shows it: a run’s “Started by”. A plugin event’s sender and subject go to its owner only.' })
+  @ApiOkResponse({ type: FiringDto })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  firingOf(@CurrentActor() actor: Actor, @Param('routineId') routineId: string, @Param('firingId') firingId: string): Promise<FiringDto> {
+    return this.routines.firingOf(actor, routineId, firingId);
+  }
+
   @Get('firings')
   @ApiOperation({ summary: 'Its firings', description: 'Newest first. A webhook’s body is shown to its owner only.' })
   @ApiOkResponse({ type: FiringDto, isArray: true })

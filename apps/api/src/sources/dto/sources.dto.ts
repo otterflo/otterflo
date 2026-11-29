@@ -4,7 +4,9 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
+  IsISO8601,
   IsInt,
   IsObject,
   IsOptional,
@@ -26,6 +28,8 @@ import {
   type Level,
   MASKS,
   type Mask,
+  NEW_COLUMN_POLICIES,
+  type NewColumnPolicy,
   SOURCE_KINDS,
   SOURCE_STATUSES,
   type SourceKind,
@@ -116,6 +120,15 @@ export class CreateSourceDto {
   @ArrayMaxSize(10)
   @Matches(NAME_PATTERN, { each: true, message: 'each schema must be a schema name' })
   schemas?: string[];
+
+  @ApiPropertyOptional({
+    enum: NEW_COLUMN_POLICIES,
+    default: 'recommended',
+    description: 'What columns that appear later get: the name rules, or no rule (hidden until reviewed).',
+  })
+  @IsOptional()
+  @IsIn(NEW_COLUMN_POLICIES)
+  newColumns?: NewColumnPolicy;
 }
 
 export class UpdateConnectionDto {
@@ -204,6 +217,11 @@ export class UpdateSourceDto {
   @IsOptional()
   @Matches(DB_ROLE_PATTERN, { message: 'defaultDbRole must start with otterflo_ and use lower-case letters, digits and _' })
   defaultDbRole?: string;
+
+  @ApiPropertyOptional({ enum: NEW_COLUMN_POLICIES, description: 'What columns that appear later get. Changes no rule already set.' })
+  @IsOptional()
+  @IsIn(NEW_COLUMN_POLICIES)
+  newColumns?: NewColumnPolicy;
 }
 
 export class AudienceInputDto {
@@ -282,6 +300,191 @@ export class PatchRulesDto {
   columns: ColumnRuleInputDto[];
 }
 
+/** `POST /v1/plugins/databases/:databaseId/rules/recommended` (contracts/data-sources.md, "Recommended rules"). */
+export class RecommendedRulesDto {
+  @ApiPropertyOptional({ default: false, description: 'Work it out and save nothing.' })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+
+  @ApiPropertyOptional({ example: 'public', description: 'Only this schema.' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 63)
+  schema?: string;
+
+  @ApiPropertyOptional({ example: 'contacts', description: 'Only this table of `schema`.' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 63)
+  table?: string;
+
+  @ApiPropertyOptional({ default: false, description: 'Every column in scope, replacing rules already set. Default: only columns with no rule.' })
+  @IsOptional()
+  @IsBoolean()
+  replace?: boolean;
+
+  @ApiPropertyOptional({ type: ColumnRuleInputDto, isArray: true, description: "The admin's changes, merged onto each column's recommendation." })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(2000)
+  @ValidateNested({ each: true })
+  @Type(() => ColumnRuleInputDto)
+  overrides?: ColumnRuleInputDto[];
+}
+
+/** `POST /v1/plugins/databases/:databaseId/rules/bulk` (contracts/data-sources.md, "Bulk rules"). */
+export class BulkRulesDto {
+  @ApiProperty({ example: 'public' })
+  @IsString()
+  @Length(1, 63)
+  schema: string;
+
+  @ApiPropertyOptional({ example: 'contacts', description: 'Only this table. Without it, every table of the schema.' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 63)
+  table?: string;
+
+  @ApiPropertyOptional({ enum: ['visible', 'hidden'], description: "The default audience's level." })
+  @IsOptional()
+  @IsIn(LEVELS)
+  default?: Level;
+
+  @ApiPropertyOptional({ type: 'object', additionalProperties: { type: 'string', enum: [...LEVELS] }, description: 'Levels by audience id.' })
+  @IsOptional()
+  @IsObject()
+  audiences?: Record<string, Level>;
+
+  @ApiPropertyOptional({ enum: MASKS, description: 'Every column in scope gets it. Without it, each keeps its own.' })
+  @IsOptional()
+  @IsIn(MASKS)
+  mask?: Mask;
+
+  @ApiPropertyOptional({ default: false, description: 'Also show columns whose names look like secrets. Default: they are left out of a change that would show them.' })
+  @IsOptional()
+  @IsBoolean()
+  includeSecrets?: boolean;
+
+  @ApiPropertyOptional({ default: false })
+  @IsOptional()
+  @IsBoolean()
+  dryRun?: boolean;
+}
+
+/** `GET /v1/plugins/databases/:databaseId/rules/columns` (contracts/data-sources.md, "Column search"). */
+export class SearchColumnsQueryDto {
+  @ApiPropertyOptional({ example: 'email', description: "The column's name contains it, ignoring case." })
+  @IsOptional()
+  @IsString()
+  @Length(1, 63)
+  q?: string;
+
+  @ApiPropertyOptional({ example: 'public' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 63)
+  schema?: string;
+
+  @ApiPropertyOptional({ example: 'contacts' })
+  @IsOptional()
+  @IsString()
+  @Length(1, 63)
+  table?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'Only the columns of this new-columns Inbox item.' })
+  @IsOptional()
+  @IsUUID()
+  notice?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 500, default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  limit?: number;
+}
+
+export const NEW_COLUMNS_FILTERS = ['open', 'handled', 'all'] as const;
+
+/** `GET /v1/workspaces/:id/inbox/new-columns`. */
+export class ListNewColumnsQueryDto {
+  @ApiPropertyOptional({ enum: NEW_COLUMNS_FILTERS, default: 'all' })
+  @IsOptional()
+  @IsIn(NEW_COLUMNS_FILTERS)
+  status?: (typeof NEW_COLUMNS_FILTERS)[number];
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only items made (handled ones: marked done) at or after it.' })
+  @IsOptional()
+  @IsISO8601()
+  since?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+export class MarkNewColumnsDoneDto {
+  @ApiPropertyOptional({ type: String, isArray: true, format: 'uuid', maxItems: 200 })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  noticeIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Every item still open.' })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
+}
+
+export class MarkNewColumnsDoneResultDto {
+  @ApiProperty({ type: String, isArray: true, format: 'uuid' })
+  noticeIds: string[];
+}
+
+class NoticeDatabaseDto {
+  @ApiProperty({ format: 'uuid' }) id: string;
+  @ApiProperty({ example: 'Larkspur' }) name: string;
+  @ApiProperty({ format: 'uuid' }) teamId: string;
+}
+
+class LevelCountsDto {
+  @ApiProperty({ example: 8 }) columns: number;
+  @ApiProperty({ example: 6 }) visible: number;
+  @ApiProperty({ example: 1 }) masked: number;
+  @ApiProperty({ example: 1 }) hidden: number;
+}
+
+class NoticeColumnDto {
+  @ApiProperty({ example: 'public' }) schema: string;
+  @ApiProperty({ example: 'contacts' }) table: string;
+  @ApiProperty({ example: 'work_email' }) column: string;
+  @ApiProperty({ example: 'text' }) type: string;
+  @ApiProperty({ enum: ['visible', 'masked', 'hidden'], description: 'Counted once: everyone sees it, no one does, or in between.' }) level: Level;
+  @ApiProperty({ enum: ['secret', 'personal', 'plain'] }) kind: 'secret' | 'personal' | 'plain';
+  @ApiProperty({ type: String, nullable: true, example: 'Looks like an email address' }) reason: string | null;
+  @ApiProperty({ enum: MASKS }) mask: Mask;
+}
+
+/** A `new_columns` Inbox item. */
+export class InboxNewColumnsDto {
+  @ApiProperty({ format: 'uuid' }) id: string;
+  @ApiProperty({ enum: ['new_columns'] }) kind: 'new_columns';
+  @ApiProperty({ type: NoticeDatabaseDto }) database: NoticeDatabaseDto;
+  @ApiProperty({ enum: NEW_COLUMN_POLICIES, description: "The database's new-column policy when they were found." }) policy: NewColumnPolicy;
+  @ApiProperty({ type: LevelCountsDto }) counts: LevelCountsDto;
+  @ApiProperty({ type: NoticeColumnDto, isArray: true, description: 'The first 1,000, with what each got then.' }) columns: NoticeColumnDto[];
+  @ApiProperty({ description: 'More than 1,000 were found.' }) truncated: boolean;
+  @ApiProperty({ type: String, format: 'date-time' }) createdAt: Date;
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When the caller marked it done.' }) doneAt: Date | null;
+}
+
 export class QuerySourceDto {
   @ApiProperty({ example: 'SELECT id, name, plan FROM accounts ORDER BY id LIMIT 10' })
   @IsString()
@@ -345,6 +548,7 @@ export class SourceDto {
   @ApiProperty({ type: String, nullable: true }) statusMessage: string | null;
   @ApiProperty({ type: String, format: 'date-time', nullable: true }) checkedAt: Date | null;
   @ApiProperty() tables: number;
+  @ApiProperty({ enum: NEW_COLUMN_POLICIES, description: 'What columns that appear later get.' }) newColumns: NewColumnPolicy;
   @ApiProperty({ type: SourceAudienceRefDto }) audience: SourceAudienceRefDto;
   @ApiProperty({ type: Object, nullable: true, description: '{ userId, name }' }) createdBy: { userId: string; name: string } | null;
   @ApiProperty({ type: String, format: 'date-time' }) createdAt: Date;

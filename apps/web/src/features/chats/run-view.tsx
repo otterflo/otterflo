@@ -29,7 +29,7 @@ import { BudgetStopNotice } from "@/features/spend/ask";
 import { useRunners } from "@/features/runners/api";
 import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runnerOf } from "@/features/runners/run-notice";
 import { ranFor, runnerEnding, runnerWait, type RunnerEnding } from "@/features/runners/run-wait";
-import { isMacRun, PLAN_COST_TEXT } from "@/features/runners/macs";
+import { isMacRun, planCostText } from "@/features/runners/macs";
 import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
 import { useMacRun } from "@/features/runners/use-mac-run";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
@@ -526,7 +526,7 @@ function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: s
               Stop
             </Button>
           ) : isMacRun(run.run) ? (
-            PLAN_COST_TEXT
+            planCostText(run.run?.agent.id)
           ) : typeof cost === "number" && cost > 0 ? (
             `$${(cost / 100).toFixed(2)}`
           ) : undefined

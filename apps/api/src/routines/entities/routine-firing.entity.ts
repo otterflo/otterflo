@@ -7,6 +7,7 @@ import {
   type FiringKind,
   type GithubFiring,
   type FiringPayload,
+  type FiringPlugin,
   type FiringStatus,
   SKIP_REASONS,
   type SkipReason,
@@ -91,6 +92,10 @@ export class RoutineFiring {
   /** For a GitHub trigger: the event, its pull request and task (contracts/routines.md, "GitHub"). */
   @Column({ type: 'jsonb', nullable: true })
   github: GithubFiring | null;
+
+  /** For a plugin trigger: its events, what Otterflo read of them (the owner's only) and why they matched (contracts/routines.md, "Plugin"). */
+  @Column({ type: 'jsonb', nullable: true })
+  plugin: FiringPlugin | null;
 
   /** Who asked, for run now. */
   @Column({ type: 'uuid', nullable: true })

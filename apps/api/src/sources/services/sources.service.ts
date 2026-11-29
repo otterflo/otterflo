@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
@@ -11,6 +11,7 @@ import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type {
   AudienceDto,
+  ColumnRuleInputDto,
   CreateSourceDto,
   PatchRulesDto,
   PutAudiencesDto,
@@ -22,6 +23,8 @@ import type {
 } from '../dto/sources.dto.js';
 import { Source } from '../entities/source.entity.js';
 import { deriveSourcePasswordKek, openSourcePassword, sealSourcePassword } from '../lib/password-crypto.js';
+import { nameRule } from '../lib/name-rules.js';
+import { merged, newColumns, recommendedRule, withRule } from '../lib/recommended.js';
 import { audienceFor, columnAccess, strictestTables, type TableRules, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
 import { rulesFingerprint, type SetupInput, setupScript } from '../lib/setup-script.js';
 import {
@@ -32,12 +35,14 @@ import {
   type RunnerCheck,
   type SourceCatalog,
   type SourceCheck,
+  type SourceRules,
 } from '../lib/source-types.js';
 import { statusFrom } from '../lib/status.js';
 import type { Runner } from '../../runners/entities/runner.entity.js';
 import { isOnline } from '../../runners/lib/runner-types.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
 import { suggest } from '../lib/suggestions.js';
+import { SourceNoticesService } from './source-notices.service.js';
 import { type RunnerError, SourceRunnerService, type SourceSpec } from './source-runner.service.js';
 
 /** How long the API waits for a runner's answer. */
@@ -89,6 +94,7 @@ export class SourcesService {
     private readonly access: WorkspaceAccessService,
     private readonly runner: SourceRunnerService,
     private readonly runners: RunnersService,
+    private readonly notices: SourceNoticesService,
     @InjectEnv() env: Env,
   ) {
     this.kek = deriveSourcePasswordKek(env.BETTER_AUTH_SECRET);
@@ -138,7 +144,8 @@ export class SourcesService {
     return loaded;
   }
 
-  private async managed(actor: Actor, sourceId: string): Promise<{ source: Source; viewer: Viewer }> {
+  /** A source the caller manages: 403 for members. */
+  async managed(actor: Actor, sourceId: string): Promise<{ source: Source; viewer: Viewer }> {
     const loaded = await this.load(actor, sourceId);
     if (loaded.viewer.role === 'member') throw forbidden('Only owners and admins can manage data sources.');
     return loaded;
@@ -191,6 +198,7 @@ export class SourcesService {
       audiences: [],
       rules: {},
       catalog: null,
+      newColumns: input.newColumns ?? 'recommended',
       status: 'untested',
       lastCheck: null,
       checkedAt: null,
@@ -266,6 +274,8 @@ export class SourcesService {
       source.defaultDbRole = input.defaultDbRole;
       retest = true;
     }
+    // What later columns get. Changes no rule already set, and needs no new test.
+    if (input.newColumns !== undefined) source.newColumns = input.newColumns;
     if (source.enforcement === 'database' && source.schemas.length !== 1) {
       throw invalid('Under database roles a source reads one schema: the audiences’ views are made from it.');
     }
@@ -296,6 +306,7 @@ export class SourcesService {
     const roles = source.enforcement === 'database' ? this.dbRoles(source) : [];
     const tested = await this.runner.request<RunnerCheck>({ op: 'test', source: spec, roles }, TEST_WAIT_MS, source.name, source.runnerId);
     let check: SourceCheck;
+    let catalog: SourceCatalog | null = null;
     if (!tested.ok) {
       check = this.unreachable(source, tested.error);
     } else {
@@ -303,7 +314,8 @@ export class SourcesService {
       if (!introspected.ok) {
         check = this.unreachable(source, introspected.error);
       } else {
-        source.catalog = introspected.result;
+        catalog = introspected.result;
+        source.catalog = catalog;
         check = statusFrom(tested.result, {
           enforcement: source.enforcement,
           roles,
@@ -315,11 +327,85 @@ export class SourcesService {
     source.status = check.status;
     source.lastCheck = check;
     source.checkedAt = new Date();
-    await this.sources.update(
-      { id: source.id },
-      { status: source.status, lastCheck: check, checkedAt: source.checkedAt, catalog: source.catalog },
-    );
+    const checkedAt = source.checkedAt;
+    await this.dataSource.transaction(async (manager) => {
+      const row = await this.lockedSource(manager, source.id);
+      if (!row) return;
+      const change: Partial<Source> = { status: check.status, lastCheck: check, checkedAt };
+      if (catalog) {
+        change.catalog = catalog;
+        const rules = this.withNewColumns(row, catalog);
+        if (rules) {
+          change.rules = rules.rules;
+          source.rules = rules.rules;
+          await this.notices.record(manager, row, row.newColumns, rules.columns);
+        }
+      }
+      await manager.update(Source, { id: source.id }, change);
+    });
     return check;
+  }
+
+  /**
+   * New columns (contracts/data-sources.md, "New columns"): those this introspection found that
+   * the last one didn't have and that have no rule, with the name rules under `recommended` and
+   * no rule under `hidden`. Null when there are none (a source's first introspection has none).
+   */
+  private withNewColumns(row: Source, catalog: SourceCatalog) {
+    const found = newColumns(row.catalog, catalog, row.rules);
+    if (!found.length) return null;
+    const rules: SourceRules = structuredClone(row.rules);
+    const columns = found.map((at) => {
+      if (row.newColumns !== 'recommended') return at;
+      const rule = recommendedRule(nameRule(at.column.name, at.table), row.audiences);
+      withRule(rules, { schema: at.schema, table: at.table, column: at.column.name }, rule);
+      return { ...at, rule };
+    });
+    return { rules, columns };
+  }
+
+  /** The source's row, locked for this transaction: rule changes don't overwrite each other. */
+  private lockedSource(manager: EntityManager, sourceId: string): Promise<Source | null> {
+    return manager.findOne(Source, { where: { id: sourceId }, lock: { mode: 'pessimistic_write' } });
+  }
+
+  /**
+   * Changes a source's rules under its row's lock, from what they are now: `change` gets the
+   * locked row and returns the new rules (or throws). Returns the row with them.
+   */
+  async changeRules(sourceId: string, change: (row: Source) => SourceRules): Promise<Source> {
+    return this.dataSource.transaction(async (manager) => {
+      const row = await this.lockedSource(manager, sourceId);
+      if (!row) throw notFound('Source not found.');
+      row.rules = change(row);
+      await manager.update(Source, { id: sourceId }, { rules: row.rules });
+      return row;
+    });
+  }
+
+  /**
+   * A problem with an admin's column entry (PATCH …/rules, the recommended rules' overrides, bulk
+   * rules), or null: a column the introspection doesn't know, `masked` for the default audience,
+   * an audience or level that isn't one.
+   */
+  entryProblem(source: Source, entry: Pick<ColumnRuleInputDto, 'schema' | 'table' | 'column' | 'default' | 'audiences'>): string | null {
+    const where = `${entry.schema}.${entry.table}.${entry.column}`;
+    const table = source.catalog?.tables.find((t) => t.schema === entry.schema && t.name === entry.table);
+    if (!table?.columns.some((column) => column.name === entry.column)) {
+      return `The last introspection found no column ${where}. Test the connection to read the schema again.`;
+    }
+    return this.levelsProblem(source, entry);
+  }
+
+  /** A problem with levels: `masked` for the default audience, an audience or level that isn't one. */
+  levelsProblem(source: Source, entry: { default?: string; audiences?: Record<string, string> }): string | null {
+    if (entry.default === 'masked') return 'The default audience sees visible columns only: set it to visible or hidden.';
+    const audienceIds = new Set(source.audiences.map((audience) => audience.id));
+    for (const [audienceId, level] of Object.entries(entry.audiences ?? {})) {
+      if (!audienceIds.has(audienceId)) return `No audience ${audienceId} on this source.`;
+      if (!LEVELS.includes(level as Level)) return `${level} is not a level: use visible, masked or hidden.`;
+    }
+    return null;
   }
 
   private unreachable(source: Source, error: RunnerError): SourceCheck {
@@ -372,10 +458,17 @@ export class SourcesService {
     return this.rulesView(source);
   }
 
-  private rulesView(source: Source) {
+  /** The rules as `GET …/rules` returns them. */
+  rulesView(source: Source) {
+    let unset = 0;
+    for (const table of source.catalog?.tables ?? []) {
+      for (const column of table.columns) if (!source.rules[table.schema]?.[table.name]?.[column.name]) unset += 1;
+    }
     return {
       audiences: source.audiences.map(toAudienceDto),
       defaultAudience: { dbRole: source.defaultDbRole },
+      newColumns: source.newColumns,
+      unset,
       tables: (source.catalog?.tables ?? []).map((table) => ({
         schema: table.schema,
         name: table.name,
@@ -389,7 +482,8 @@ export class SourcesService {
             default: rule?.default === 'visible' ? 'visible' : 'hidden',
             audiences: Object.fromEntries(source.audiences.map((audience) => [audience.id, rule?.audiences?.[audience.id] ?? 'hidden'])),
             mask: rule?.mask ?? 'full',
-            suggestion: suggest(column.name),
+            set: rule !== undefined,
+            suggestion: suggest(column.name, table.name),
           };
         }),
       })),
@@ -419,7 +513,7 @@ export class SourcesService {
       }
       roles.add(dbRole);
       const id = item.id ?? randomUUID();
-      if (!item.id) rules = withNewAudience(rules, id);
+      if (!item.id) rules = withNewAudience(rules, id, source.newColumns === 'recommended');
       next.push({ id, name: item.name, teamIds: [...new Set(item.teamIds)], dbRole });
     }
     for (const old of source.audiences) {
@@ -432,32 +526,20 @@ export class SourcesService {
   }
 
   async patchRules(actor: Actor, sourceId: string, input: PatchRulesDto) {
-    const { source } = await this.managed(actor, sourceId);
-    const rules = structuredClone(source.rules);
-    const audienceIds = new Set(source.audiences.map((audience) => audience.id));
-    for (const entry of input.columns) {
-      const where = `${entry.schema}.${entry.table}.${entry.column}`;
-      const table = source.catalog?.tables.find((t) => t.schema === entry.schema && t.name === entry.table);
-      if (!table?.columns.some((column) => column.name === entry.column)) {
-        throw invalid(`The last introspection found no column ${where}. Test the connection to read the schema again.`);
+    await this.managed(actor, sourceId);
+    // From the rules as they are now, under the source's lock: a new-column policy or another
+    // admin's change in between isn't lost.
+    const saved = await this.changeRules(sourceId, (row) => {
+      const rules = structuredClone(row.rules);
+      for (const entry of input.columns) {
+        const problem = this.entryProblem(row, entry);
+        if (problem) throw invalid(problem);
+        const at = { schema: entry.schema, table: entry.table, column: entry.column };
+        withRule(rules, at, merged(rules[at.schema]?.[at.table]?.[at.column], { default: entry.default as 'visible' | 'hidden' | undefined, audiences: entry.audiences, mask: entry.mask }));
       }
-      if (entry.default === 'masked') {
-        throw invalid('The default audience sees visible columns only: set it to visible or hidden.');
-      }
-      for (const [audienceId, level] of Object.entries(entry.audiences ?? {})) {
-        if (!audienceIds.has(audienceId)) throw invalid(`No audience ${audienceId} on this source.`);
-        if (!LEVELS.includes(level as Level)) throw invalid(`${level} is not a level: use visible, masked or hidden.`);
-      }
-      rules[entry.schema] ??= {};
-      rules[entry.schema]![entry.table] ??= {};
-      const rule = (rules[entry.schema]![entry.table]![entry.column] ??= {});
-      if (entry.default !== undefined) rule.default = entry.default as 'visible' | 'hidden';
-      if (entry.audiences) rule.audiences = { ...rule.audiences, ...entry.audiences };
-      if (entry.mask !== undefined) rule.mask = entry.mask;
-    }
-    source.rules = rules;
-    await this.sources.save(source);
-    return this.rulesView(source);
+      return rules;
+    });
+    return this.rulesView(saved);
   }
 
   async setupScriptFor(actor: Actor, sourceId: string): Promise<string> {
@@ -609,6 +691,7 @@ export class SourcesService {
       statusMessage: source.lastCheck?.message ?? null,
       checkedAt: source.checkedAt,
       tables: source.catalog?.tables.length ?? 0,
+      newColumns: source.newColumns,
       audience: audience ? { id: audience.id, name: audience.name } : DEFAULT_AUDIENCE,
       createdBy: source.createdBy ? { userId: source.createdBy, name: source.creator ? displayName(source.creator) : 'Former member' } : null,
       createdAt: source.createdAt,

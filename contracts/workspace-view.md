@@ -105,7 +105,7 @@ A repo folder is a hole in the view at its real path: the view shows nothing fro
 
 ## Virtual files
 
-`/AGENTS.md` and `/CLAUDE.md` are the workspace map (`contracts/workspace-map.md`, "Coding agents": at the view's root, `AGENTS.md` is the map and `CLAUDE.md` says to read it). Each comes from a file outside the view (`--virtual AGENTS.md=<file>`), read again whenever that file changes; without the file, the virtual file isn't there. They are read-only (`0444`): writing, truncating, deleting or renaming one is refused (`EACCES`), and a team folder with the same name is hidden.
+`/AGENTS.md` and `/CLAUDE.md` are the workspace map (`contracts/workspace-map.md`, "Coding agents": at the view's root, `AGENTS.md` is the map and `CLAUDE.md` says to read it). Each comes from a file outside the view (`--virtual AGENTS.md=<file>`), read again whenever that file changes; without the file, the virtual file isn't there. They are read-only (`0444`): writing, truncating, deleting or renaming one is refused (`EACCES`), and a team folder with the same name is hidden. Proposed 2026-11-28: their text comes from the run context's `agentFiles` (`contracts/agents-anywhere.md`, "In a run").
 
 ## Access and revocation
 
@@ -183,7 +183,7 @@ A request that can't be parsed answers `{ "error": "not a request: …" }`.
 
 ## Runs
 
-**Built 2026-11-27; the default on E2B since 2026-11-28** (`WORKSPACE_VIEW=fuse`, decided by the founder: FUSE in E2B only). `copy` copies a task run's folder in as before (`contracts/agent-runs.md`, "A coding agent's run"); it is Docker's only way, and E2B's with `WORKSPACE_VIEW=copy`. `fuse` mounts this view instead, for coding agents' runs in E2B sandboxes. Docker sandboxes always copy: they get no devices and no capabilities, and `fuse` with Docker is ignored with a warning. The built-in agent never gets a view: it works through the MCP server's tools only.
+**Built 2026-11-27; the default on E2B since 2026-11-28** (`WORKSPACE_VIEW=fuse`, decided by the founder: FUSE in E2B only). `copy` copies a task run's folder in as before (`contracts/agent-runs.md`, "A coding agent's run"); it is Docker's only way, and E2B's with `WORKSPACE_VIEW=copy`. `fuse` mounts this view instead, for coding agents' runs in E2B sandboxes. Docker sandboxes always copy: they get no devices and no capabilities, and `fuse` with Docker is ignored with a warning. The built-in agent never gets a view: it works through the MCP server's tools only. Proposed 2026-11-28 (`contracts/run-locations.md`, "The workspace's files there"): on a person's or team's server, the daemon runs on the host and the sandbox bind-mounts its folder, still with no device or capability.
 
 | What wiring the view in needs | |
 |---|---|

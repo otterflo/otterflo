@@ -2,7 +2,9 @@
 
 /** What a runner said it can do in its last heartbeat. */
 export interface RunnerServes {
-  /** A person's Mac: its Claude Code, as Claude Code reports it. */
+  /** A person's Mac: each agent's account, as its own CLI reports it, by harness. */
+  accounts?: MacAccounts | null;
+  /** A person's Mac, from an app before 2026-11-28: its Claude Code, as Claude Code reports it. */
   claudeCode?: MacClaudeCode | null;
   /** Harness ids whose image is on the machine (`otterflo` for the built-in agent). */
   agents: string[];
@@ -24,6 +26,49 @@ export interface MacClaudeCode {
   email: string | null;
 }
 
+/** What a Mac said about one agent's account (its own CLI's report): never a credential. */
+export interface MacAccount extends MacClaudeCode {
+  /** How its CLI says it is signed in: Codex's `chatgpt` or `apiKey`, Claude Code's `authMethod`. */
+  method: string | null;
+}
+
+/** A Mac's agents' accounts, by harness (`claude-code`, `codex`). */
+export type MacAccounts = Record<string, MacAccount>;
+
+/**
+ * An agent a person's Mac runs (contracts/remote-runners.md, "A person's Mac"): the person's own
+ * CLI, signed in on their own plan. One more agent is one more entry.
+ */
+export interface MacAgent {
+  harness: string;
+  name: string;
+  /** What a run records as its model: the person's own CLI picks the real one. */
+  model: { provider: string; id: string };
+  /** What clients show instead of a cost. */
+  plan: string;
+  /** The kinds of runs it takes on a Mac. */
+  kinds: readonly ('task' | 'chat')[];
+}
+
+export const MAC_AGENTS: readonly MacAgent[] = [
+  { harness: 'claude-code', name: 'Claude Code', model: { provider: 'anthropic', id: 'default' }, plan: 'Your Claude plan', kinds: ['task', 'chat'] },
+  { harness: 'codex', name: 'Codex', model: { provider: 'openai', id: 'default' }, plan: 'Your ChatGPT plan', kinds: ['task', 'chat'] },
+];
+
+/** The harnesses a Mac runs. */
+export const MAC_HARNESSES: readonly string[] = MAC_AGENTS.map((agent) => agent.harness);
+
+/** The Mac agent of a harness, or undefined for one a Mac doesn't run. */
+export function macAgentOf(harness: string | null | undefined): MacAgent | undefined {
+  return MAC_AGENTS.find((agent) => agent.harness === harness);
+}
+
+/** "Claude Code or Codex": the agents a Mac runs, for a refusal. */
+export function macAgentNames(): string {
+  const names = MAC_AGENTS.map((agent) => agent.name);
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} or ${names[names.length - 1]}` : (names[0] ?? '');
+}
+
 /** A Mac's "If this Mac sleeps" (D19): offer "Finish in Otterflo cloud", or only wait. */
 export const RUNNER_WHEN_AWAY = ['ask', 'wait'] as const;
 export type RunnerWhenAway = (typeof RUNNER_WHEN_AWAY)[number];
@@ -41,7 +86,7 @@ export const MAX_RUNNERS = 50;
 export const MAX_MACS = 10;
 /** A Mac's runs wait for it this long, asleep or offline: the life of a run's MCP token. */
 export const MAC_GRACE_HOURS = 24;
-/** The harness a Mac runs: the person's own Claude Code. */
+/** @deprecated A Mac runs every harness of `MAC_AGENTS`; this is Claude Code's. */
 export const MAC_HARNESS = 'claude-code';
 /** The work poll waits at most this long. */
 export const MAX_WAIT_SECONDS = 30;
@@ -100,16 +145,57 @@ export const MACS_NEED_THE_APP = 'Turn on Run my tasks on this Mac in the Otterf
 const CLAUDE_VERSION = /^[\w.+-]{1,40}$/;
 const CLAUDE_PLAN = /^[A-Za-z0-9 ._-]{1,40}$/;
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,189}$/;
+const SIGN_IN_METHOD = /^[A-Za-z0-9._-]{1,40}$/;
 
-/** A Mac heartbeat's `claudeCode`, cleaned: each field a short string of its shape, or null. */
-export function cleanClaudeCode(value: unknown): MacClaudeCode | null {
+function picker(value: unknown): ((field: string, pattern: RegExp, max: number) => string | null) | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const sent = value as Record<string, unknown>;
-  const pick = (field: string, pattern: RegExp, max: number) => {
+  return (field, pattern, max) => {
     const text = typeof sent[field] === 'string' ? (sent[field] as string).trim() : '';
     return text && text.length <= max && pattern.test(text) ? text : null;
   };
+}
+
+/** A Mac heartbeat's `claudeCode`, cleaned: each field a short string of its shape, or null. */
+export function cleanClaudeCode(value: unknown): MacClaudeCode | null {
+  const pick = picker(value);
+  if (!pick) return null;
   return { version: pick('version', CLAUDE_VERSION, 40), plan: pick('plan', CLAUDE_PLAN, 40), email: pick('email', EMAIL, 254) };
+}
+
+/** One agent's account from a Mac heartbeat, cleaned as `claudeCode` is, with its sign-in method. */
+export function cleanMacAccount(value: unknown): MacAccount | null {
+  const pick = picker(value);
+  const base = cleanClaudeCode(value);
+  if (!pick || !base) return null;
+  return { ...base, method: pick('method', SIGN_IN_METHOD, 40) };
+}
+
+/**
+ * A Mac heartbeat's `accounts`, cleaned: only the harnesses a Mac runs that its `agents` lists,
+ * each cleaned. An app from before 2026-11-28 sends `claudeCode` instead: it stands for Claude Code's.
+ */
+export function cleanMacAccounts(accounts: unknown, claudeCode: unknown, agents: readonly string[]): MacAccounts {
+  const sent = accounts && typeof accounts === 'object' && !Array.isArray(accounts) ? (accounts as Record<string, unknown>) : {};
+  const cleaned: MacAccounts = {};
+  for (const harness of MAC_HARNESSES) {
+    if (!agents.includes(harness)) continue;
+    const account = Object.prototype.hasOwnProperty.call(sent, harness) ? cleanMacAccount(sent[harness]) : null;
+    const legacy = harness === 'claude-code' && !account ? cleanClaudeCode(claudeCode) : null;
+    if (account) cleaned[harness] = account;
+    else if (legacy) cleaned[harness] = { ...legacy, method: null };
+  }
+  return cleaned;
+}
+
+/** A stored `serves`' accounts (a Mac's), read defensively; an older row's `claudeCode` included. */
+export function macAccountsOf(value: unknown): MacAccounts | null {
+  if (!value || typeof value !== 'object') return null;
+  const serves = value as Partial<RunnerServes>;
+  const agents = Array.isArray(serves.agents) ? serves.agents.filter((agent): agent is string => typeof agent === 'string') : [];
+  // A row stored before 2026-11-28 has `claudeCode` and no `accounts`: whatever its agents said.
+  const listed = serves.accounts ? agents : [...new Set([...agents, 'claude-code'])];
+  return cleanMacAccounts(serves.accounts, serves.claudeCode, listed);
 }
 
 /** A heartbeat's lists, cleaned: short strings, at most `max` of them, no duplicates. */
@@ -130,9 +216,11 @@ export function servesOf(value: unknown): RunnerServes {
   };
 }
 
-/** A stored `serves`' Claude Code (a Mac's), read defensively. */
+/** A stored `serves`' Claude Code (a Mac's), read defensively: `accounts["claude-code"]` without its method. */
 export function claudeCodeOf(value: unknown): MacClaudeCode | null {
   const serves = (value && typeof value === 'object' ? value : {}) as Partial<RunnerServes>;
+  const account = serves.accounts ? cleanMacAccount((serves.accounts as Record<string, unknown>)['claude-code']) : null;
+  if (account) return { version: account.version, plan: account.plan, email: account.email };
   return cleanClaudeCode(serves.claudeCode);
 }
 

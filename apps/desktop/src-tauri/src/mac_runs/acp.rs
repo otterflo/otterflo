@@ -27,11 +27,19 @@ pub const AUTH_REQUIRED: i64 = -32000;
 pub struct AcpError {
     pub code: i64,
     pub message: String,
+    /// The error's `data`, as the agent sent it: Claude Code's adapter puts `errorKind` there
+    /// (`rate_limit`, with the plan limit's `rateLimit`; contracts/desktop.md, "Plan limits"), or
+    /// `details`.
+    pub data: Option<Value>,
 }
 
 impl AcpError {
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self { code, message: message.into(), data: None }
+    }
+
     pub fn internal(message: impl Into<String>) -> Self {
-        Self { code: INTERNAL_ERROR, message: message.into() }
+        Self::new(INTERNAL_ERROR, message)
     }
 }
 
@@ -194,6 +202,7 @@ impl Connection {
                     Some(error) if !error.is_null() => Err(AcpError {
                         code: error.get("code").and_then(Value::as_i64).unwrap_or(INTERNAL_ERROR),
                         message: error.get("message").and_then(Value::as_str).unwrap_or("Claude Code answered with an error.").to_string(),
+                        data: error.get("data").filter(|data| !data.is_null()).cloned(),
                     }),
                     _ => Ok(message.get("result").cloned().unwrap_or(Value::Null)),
                 };
@@ -221,7 +230,7 @@ mod tests {
             if method == "session/request_permission" {
                 return Ok(json!({ "outcome": { "outcome": "selected", "optionId": params["options"][0]["optionId"] } }));
             }
-            Err(AcpError { code: METHOD_NOT_FOUND, message: format!("No {method}.") })
+            Err(AcpError::new(METHOD_NOT_FOUND, format!("No {method}.")))
         }
         fn notification(&self, method: &str, params: Value) {
             self.0.lock().unwrap().push((method.to_string(), params));

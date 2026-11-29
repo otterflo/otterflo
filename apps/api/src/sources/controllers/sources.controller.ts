@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Header, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -10,6 +10,7 @@ import {
   ApiOperation,
   ApiProduces,
   ApiServiceUnavailableResponse,
+  ApiBadRequestResponse,
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
@@ -17,7 +18,10 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import {
   AudienceDto,
+  BulkRulesDto,
   PatchRulesDto,
+  RecommendedRulesDto,
+  SearchColumnsQueryDto,
   PutAudiencesDto,
   QueryResultDto,
   QuerySourceDto,
@@ -25,6 +29,7 @@ import {
   SourceTestDto,
   UpdateSourceDto,
 } from '../dto/sources.dto.js';
+import { SourceRulesService } from '../services/source-rules.service.js';
 import { SourcesService } from '../services/sources.service.js';
 
 /** One database plugin (contracts/data-sources.md, "REST"). */
@@ -33,7 +38,10 @@ import { SourcesService } from '../services/sources.service.js';
 @ApiBearerAuth()
 @Controller('v1/plugins/databases/:databaseId')
 export class SourcesController {
-  constructor(private readonly sources: SourcesService) {}
+  constructor(
+    private readonly sources: SourcesService,
+    private readonly bulkRules: SourceRulesService,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'A data source', description: 'For those who can read its folder. Its connection, for owners and admins.' })
@@ -97,6 +105,42 @@ export class SourcesController {
   @ApiOperation({ summary: 'Change column rules', description: 'Owners and admins. Merges: what an entry leaves out stays.' })
   patchRules(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: PatchRulesDto) {
     return this.sources.patchRules(actor, databaseId, body);
+  }
+
+  @Post('rules/recommended')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Apply the recommended rules',
+    description:
+      'Owners and admins. Rules by column name: secrets hidden, personal data masked for team audiences and hidden for the default audience, ' +
+      'the rest visible. Only columns with no rule unless `replace`. `dryRun` saves nothing and answers the same counts and list.',
+  })
+  @ApiBadRequestResponse({ type: ErrorResponse })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'No introspection yet: test the connection first.' })
+  recommended(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: RecommendedRulesDto) {
+    return this.bulkRules.recommended(actor, databaseId, body);
+  }
+
+  @Post('rules/bulk')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Set rules for a whole table or schema',
+    description:
+      'Owners and admins. One level per audience, and a mask, for every column in scope. Columns whose names look like secrets are left out ' +
+      'of a change that would show them, unless `includeSecrets`.',
+  })
+  @ApiBadRequestResponse({ type: ErrorResponse })
+  bulk(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Body() body: BulkRulesDto) {
+    return this.bulkRules.bulk(actor, databaseId, body);
+  }
+
+  @Get('rules/columns')
+  @ApiOperation({
+    summary: 'Find columns across every table',
+    description: 'Owners and admins. Name contains `q`, ignoring case; or the columns of a new-columns Inbox item (`notice`). With type and levels.',
+  })
+  columns(@CurrentActor() actor: Actor, @Param('databaseId') databaseId: string, @Query() query: SearchColumnsQueryDto) {
+    return this.bulkRules.columns(actor, databaseId, query);
   }
 
   @Get('setup-script')

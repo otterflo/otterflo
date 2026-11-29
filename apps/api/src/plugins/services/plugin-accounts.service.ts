@@ -468,13 +468,17 @@ export class PluginAccountsService {
     ]);
   }
 
-  /** The routines whose runs used an account in the last 30 days, still active. */
+  /**
+   * The routines whose runs used an account in the last 30 days, or whose plugin trigger names it
+   * (contracts/routines.md, "Plugin"), still active.
+   */
   async routinesUsing(accountId: string): Promise<AccountView['routinesUsing']> {
     const rows: Array<{ id: string; name: string; owner_id: string; owner_name: string | null }> = await this.db.query(
       `SELECT r."id", r."name", r."owner_id", u."name" AS "owner_name" FROM "routines" r LEFT JOIN "users" u ON u."id" = r."owner_id"
-       WHERE r."state" = 'active' AND r."id" IN (
+       WHERE r."state" = 'active' AND (r."id" IN (
          SELECT DISTINCT c."routine_id" FROM "plugin_calls" c
          WHERE c."account_id" = $1 AND c."routine_id" IS NOT NULL AND c."created_at" > now() - make_interval(days => $2))
+         OR r."triggers" @> jsonb_build_array(jsonb_build_object('kind', 'plugin', 'accountId', $1::text)))
        ORDER BY lower(r."name")`,
       [accountId, ROUTINE_NEEDS_DAYS],
     );

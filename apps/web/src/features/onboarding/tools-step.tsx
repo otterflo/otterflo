@@ -14,7 +14,7 @@ import { api } from "@/lib/api";
 import { rulesQuery, sourceQuery, type Source, type SourceRules } from "@/features/sources/api";
 import { isApiError } from "@/lib/http/errors";
 import { onboardingApi, onboardingStorage } from "./api";
-import { chooseLevel, defaultSourceName, levelOf, maskLabel, maskSample, personalLabel, personalNote, rulesInput, type ColumnLevel, type LevelChoices } from "./database";
+import { chooseLevel, defaultSourceName, levelOf, maskLabel, maskSample, personalLabel, personalNote, recommendedLevel, rulesInput, type ColumnLevel, type LevelChoices } from "./database";
 import { BackButton, HeadingChip, StepFooter, StepHeading } from "./frame";
 import { toolNames } from "./lookup";
 import { DrawnToolTile } from "./tool-tiles";
@@ -146,7 +146,7 @@ function resultFromSaved(source: Source, rules: SourceRules): DatabaseResult {
   const personal = rules.tables.flatMap((table) =>
     table.columns
       .filter((column) => column.suggestion)
-      .map((column) => ({ schema: table.schema, table: table.name, column: column.name, type: column.type, mask: column.suggestion!.mask, reason: column.suggestion!.reason })),
+      .map((column) => ({ schema: table.schema, table: table.name, column: column.name, type: column.type, mask: column.suggestion!.mask, reason: column.suggestion!.reason, kind: column.suggestion!.kind, level: column.suggestion!.access })),
   );
   return {
     source,
@@ -289,7 +289,7 @@ function DatabaseCard({
         <>
           <div className="flex h-8 shrink-0 items-center gap-2 border-t border-border bg-tint px-3.5 text-xs text-tint-foreground">
             <HugeiconsIcon icon={ScanIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
-            <span className="font-medium">{personalLabel(result.personal.length)}</span>
+            <span className="font-medium">{personalLabel(result.personal)}</span>
             <span className="truncate">{personalNote(result.personal, choices)}</span>
           </div>
           {result.personal.map((column) => (
@@ -300,7 +300,7 @@ function DatabaseCard({
               </span>
               <span className="w-29 shrink-0 max-sm:hidden">
                 <span className="inline-flex h-5 items-center rounded-sm bg-tint px-1.5 text-2xs font-medium text-tint-foreground" title={column.reason}>
-                  {maskLabel(column.mask)}
+                  {recommendedLevel(column) === "hidden" ? "Secret" : maskLabel(column.mask)}
                 </span>
               </span>
               <span className="min-w-0 flex-1 truncate text-xs whitespace-pre text-muted-foreground max-sm:hidden">

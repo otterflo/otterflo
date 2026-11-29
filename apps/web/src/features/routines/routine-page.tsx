@@ -83,8 +83,10 @@ import {
 } from "./display";
 import { nextTimes } from "./cron";
 import { describeTrigger } from "./triggers";
+import { ProviderTile } from "@/features/plugins/provider-tile";
+import { eventLine, firedByLine, listeningLine, problemWords, shortHandle, triggerFact } from "./plugin-triggers";
 import { shownSecrets } from "./secret-store";
-import type { Firing, Routine } from "./types";
+import type { Firing, FiringPluginEvent, Routine } from "./types";
 import { useActiveRoutineRuns, useRuns } from "./use-routines";
 import { WebhookSection } from "./webhook-section";
 
@@ -655,7 +657,10 @@ function RunsTable({
 function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firing; run: Run | null; now: Date }) {
   const status = run?.status ?? firing.run?.status ?? "queued";
   const active = isRunActive(status);
-  const result = run ? runResult(run) : { tone: (active ? "agent" : status === "failed" ? "destructive" : "success") as Tone, label: active ? "Working" : status === "failed" ? "Failed" : "Done" };
+  const plain = run ? runResult(run) : { tone: (active ? "agent" : status === "failed" ? "destructive" : "success") as Tone, label: active ? "Working" : status === "failed" ? "Failed" : "Done" };
+  // A plugin's run that failed on its account: what to do, in W154's words ("Reconnect sales@").
+  const account = firing.plugin?.events[0]?.account.handle;
+  const result = account && run?.status === "failed" && /connected again|reconnect/i.test(run.error ?? "") ? { tone: "destructive" as Tone, label: `Reconnect ${shortHandle(account)}` } : plain;
   const took = run ? runDuration(run, now) : null;
   const cost = run?.usage.costCents;
   const icon: Tone = active ? "agent" : status === "failed" ? "destructive" : status === "stopped" ? "muted" : "success";
@@ -666,8 +671,10 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
       </span>
       <span className={cn("w-24 shrink-0 truncate text-sm", active ? "font-medium text-agent-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
-        <HugeiconsIcon icon={TRIGGER_ICONS[firing.trigger.kind]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-        <span className="truncate">{firing.trigger.kind === "manual" ? `Run now${firing.by ? ` · ${firstName(firing.by.name)}` : ""}` : firingLine(firing, routine)}</span>
+        <FiringMark firing={firing} />
+        <span className="truncate">
+          {firing.trigger.kind === "manual" ? `Run now${firing.by ? ` · ${firstName(firing.by.name)}` : ""}` : firing.plugin ? firedByLine(firing) : firingLine(firing, routine)}
+        </span>
         {active && run ? (
           <span className="flex h-4.5 shrink-0 items-center gap-1 rounded-sm border border-agent/25 bg-background pr-1.5 pl-1 text-2xs font-medium text-agent-foreground">
             <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="wand" />
@@ -731,6 +738,8 @@ function pausedLine(routine: Routine): string {
       return `Paused itself · ${firstName(routine.owner.name)} can no longer open ${routine.folder.path}`;
     case "taken_over":
       return `${by ?? "Someone"} took it over · paused until resumed`;
+    case "plugin_disconnected":
+      return `Paused itself · a plugin it uses was disconnected · inbox item sent to ${firstName(routine.owner.name)}`;
     default:
       return by ? `Paused by ${by}` : "Paused";
   }
@@ -761,7 +770,11 @@ function FiringsList({ routine, firings, tab, loading }: { routine: Routine; fir
     <section className="flex flex-col gap-2" aria-label="Firings">
       <div className="flex items-center gap-2">
         <h2 className="text-sm font-semibold text-foreground">Firings</h2>
-        <span className="truncate text-xs text-muted-foreground">Every time a trigger fired, and what happened</span>
+        <span className="truncate text-xs text-muted-foreground">
+          {routine.triggers.some((trigger) => trigger.kind === "plugin")
+            ? `Every event that matched, and what happened. ${routine.canEdit ? "Only you see subjects." : `Senders and subjects are ${firstName(routine.owner.name)}’s only.`}`
+            : "Every time a trigger fired, and what happened"}
+        </span>
         <span className="flex-1" />
         <Tabs value={tab} onValueChange={(value) => void navigate({ to: ".", search: value === "all" ? {} : { tab: value }, replace: true } as never)}>
           <TabsList aria-label="Show">
@@ -805,17 +818,45 @@ function FiringChip({ tone, label }: { tone: Tone; label: string }) {
 }
 
 function FiringRow({ routine, firing, now }: { routine: Routine; firing: Firing; now: Date }) {
-  const outcome = firingOutcome(firing);
+  const problem = firing.status === "failed_to_start" ? problemWords(firing) : null;
+  const outcome = problem ? { tone: "destructive" as Tone, label: `Failed to start · ${problem}` } : firingOutcome(firing);
+  const event = firing.plugin?.events[0];
+  const hidden = firing.plugin?.events.some((entry) => entry.hidden) ?? false;
   return (
     <div className="flex h-8 items-center gap-3 border-b border-border px-3 last:border-b-0">
       <span className="w-24 shrink-0 text-xs text-muted-foreground">{rowTime(firing.receivedAt, now)}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-foreground">
-        <HugeiconsIcon icon={TRIGGER_ICONS[firing.trigger.kind]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="truncate">{firingLine(firing, routine)}</span>
+        <FiringMark firing={firing} />
+        {event ? <PluginEventText event={event} more={(firing.plugin?.total ?? 1) - 1} /> : <span className="truncate">{firingLine(firing, routine)}</span>}
         {firing.total && firing.total > 1 ? <span className="shrink-0 text-xs text-muted-foreground">{firing.total} changes</span> : null}
       </span>
+      {hidden ? (
+        <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm bg-muted px-1.5 text-2xs font-medium text-muted-foreground">
+          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-2.75" />
+          sender and subject for {firstName(routine.owner.name)} only
+        </span>
+      ) : null}
       <FiringChip tone={outcome.tone} label={outcome.label} />
     </div>
+  );
+}
+
+/** What fired a firing, as a mark: the plugin account's provider for a plugin event, else the trigger's icon. */
+function FiringMark({ firing }: { firing: Firing }) {
+  const account = firing.plugin?.events[0]?.account;
+  if (account) return <ProviderTile provider={account.provider} size={14} className="rounded-[3px]" />;
+  return <HugeiconsIcon icon={TRIGGER_ICONS[firing.trigger.kind]} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />;
+}
+
+/** W154's line for a plugin event: "Email from riley@northwind.example · “Pricing for 40 seats”", or which account for those who don't see more. */
+function PluginEventText({ event, more }: { event: FiringPluginEvent; more: number }) {
+  const line = eventLine(event);
+  return (
+    <span className="min-w-0 truncate text-xs text-foreground">
+      {line.text}
+      {line.subject ? <span className="text-muted-foreground"> · “{line.subject}”</span> : null}
+      {more > 0 ? <span className="text-muted-foreground"> and {more} more</span> : null}
+    </span>
   );
 }
 
@@ -832,6 +873,8 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
   const now = useNow(60_000);
   // Paused, its schedules have no next slot; say when the next one would be once resumed.
   const whenResumed = routine.state === "paused" ? nextScheduled(routine, now) : null;
+  // Plugin triggers wait for their events (W154's "Listening").
+  const listening = listeningLine(routine.triggers);
   return (
     <aside className="hidden w-75 shrink-0 overflow-y-auto border-l border-border px-4 pt-5 pb-8 lg:block" aria-label="About this routine">
       <dl className="flex flex-col gap-3">
@@ -863,14 +906,27 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
         </Fact>
         <Fact label={routine.triggers.length === 1 ? "Trigger" : "Triggers"}>
           <span className="flex flex-col gap-1.5">
-            {routine.triggers.map((trigger) => (
-              <span key={trigger.id} className="flex items-start gap-2">
-                <HugeiconsIcon icon={TRIGGER_ICONS[trigger.kind]} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 break-words">{describeTrigger(trigger)}</span>
-              </span>
-            ))}
+            {routine.triggers.map((trigger) =>
+              trigger.kind === "plugin" ? (
+                <span key={trigger.id} className="flex items-center gap-2" title={describeTrigger(trigger)}>
+                  {trigger.account ? (
+                    <ProviderTile provider={trigger.account.provider} name={trigger.account.providerName} size={14} className="rounded-[3px]" />
+                  ) : (
+                    <HugeiconsIcon icon={TRIGGER_ICONS.plugin} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+                  )}
+                  <span className="min-w-0 truncate">{triggerFact(trigger)}</span>
+                </span>
+              ) : (
+                <span key={trigger.id} className="flex items-start gap-2">
+                  <HugeiconsIcon icon={TRIGGER_ICONS[trigger.kind]} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 break-words">{describeTrigger(trigger)}</span>
+                </span>
+              ),
+            )}
           </span>
         </Fact>
+        {listening ? <Fact label="Listening">{routine.state === "paused" ? <span className="text-muted-foreground">Paused · events are dropped</span> : listening}</Fact> : null}
+        {listening && !routine.triggers.some((trigger) => trigger.kind === "schedule") ? null : (
         <Fact label="Next run">
           {routine.state === "paused" ? (
             <span className="text-muted-foreground">Paused{whenResumed ? ` · ${whenLabel(whenResumed.toISOString(), now)} when resumed` : ""}</span>
@@ -880,6 +936,7 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
             <span className="text-muted-foreground">{routine.triggers.some((trigger) => trigger.kind === "event") ? "On change" : "On delivery"}</span>
           )}
         </Fact>
+        )}
         <Fact label="Each run">
           {routine.action.kind === "chat" ? (
             routine.action.chatId ? (

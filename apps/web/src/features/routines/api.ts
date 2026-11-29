@@ -5,6 +5,10 @@ import type { Run } from "@/features/tasks/types";
 import type {
   CreateRoutineInput,
   Firing,
+  PluginCondition,
+  PluginEvent,
+  PluginPreview,
+  PluginTriggerAccounts,
   Routine,
   RoutineNotice,
   UpdateRoutineInput,
@@ -48,6 +52,16 @@ export function createRoutinesApi(request: Requester) {
       const query = params.toString();
       return request<Firing[]>("GET", one(routineId, `/firings${query ? `?${query}` : ""}`));
     },
+    firing: (routineId: string, firingId: string) => request<Firing>("GET", one(routineId, `/firings/${encodeURIComponent(firingId)}`)),
+    /** W152's picker: the accounts a routine of the caller's in this folder could start on. */
+    pluginAccounts: (workspaceId: string, folder: { teamId: string; projectId?: string | null }, action: "chat" | "task" = "chat") => {
+      const params = new URLSearchParams({ teamId: folder.teamId, action });
+      if (folder.projectId) params.set("projectId", folder.projectId);
+      return request<PluginTriggerAccounts>("GET", `${ws(workspaceId)}/routines/plugin-accounts?${params}`);
+    },
+    /** W153's "9 emails from the last 7 days match". */
+    pluginPreview: (workspaceId: string, input: { accountId: string; event: PluginEvent; conditions: PluginCondition[] }) =>
+      request<PluginPreview>("POST", `${ws(workspaceId)}/routines/plugin-preview`, input),
     notices: (workspaceId: string, options: { status?: "open" | "handled" | "all"; since?: string; limit?: number } = {}) => {
       const params = new URLSearchParams();
       if (options.status) params.set("status", options.status);
@@ -149,7 +163,36 @@ export const routineKeys = {
   notices: (workspaceId: string) => ["routines", workspaceId, "notices"] as const,
   run: (runId: string) => ["routines", "run", runId] as const,
   activeRuns: (workspaceId: string) => ["routines", workspaceId, "active-runs"] as const,
+  pluginAccounts: (workspaceId: string, teamId: string, projectId: string | null, action: string) => ["routines", workspaceId, "plugin-accounts", teamId, projectId, action] as const,
+  pluginPreview: (workspaceId: string, input: unknown) => ["routines", workspaceId, "plugin-preview", JSON.stringify(input)] as const,
+  firing: (routineId: string, firingId: string) => ["routines", "firing", routineId, firingId] as const,
 };
+
+/** W152's picker, for a folder and an action. */
+export const pluginAccountsQuery = (workspaceId: string, folder: { teamId: string; projectId?: string | null }, action: "chat" | "task") =>
+  queryOptions({
+    queryKey: routineKeys.pluginAccounts(workspaceId, folder.teamId, folder.projectId ?? null, action),
+    queryFn: () => routinesApi.pluginAccounts(workspaceId, folder, action),
+    staleTime: 30_000,
+  });
+
+/** W153's preview of a plugin trigger (the API keeps the count 5 minutes too). */
+export const pluginPreviewQuery = (workspaceId: string, input: { accountId: string; event: PluginEvent; conditions: PluginCondition[] }) =>
+  queryOptions({
+    queryKey: routineKeys.pluginPreview(workspaceId, input),
+    queryFn: () => routinesApi.pluginPreview(workspaceId, input),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+
+/** One firing: a run's "Started by" (W155). */
+export const firingQuery = (routineId: string, firingId: string) =>
+  queryOptions({
+    queryKey: routineKeys.firing(routineId, firingId),
+    queryFn: () => routinesApi.firing(routineId, firingId),
+    staleTime: 60_000,
+    retry: false,
+  });
 
 /** Every routine the person can see, by name. Pages filter it: one request feeds the side panel and each list. */
 export const routinesQuery = (workspaceId: string) =>

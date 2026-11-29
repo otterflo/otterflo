@@ -29,8 +29,9 @@ use crate::token::now_secs;
 pub const LABELS_FILE: &str = "agent-edits.json";
 /// How long an edit labels the next commit of its file.
 pub const LABEL_SECS: i64 = 120;
-/// The agents the API labels tokens for (`contracts/desktop.md`): others are ignored.
-const AGENTS: &[&str] = &["claude-code"];
+/// The agents the API labels tokens for (`contracts/desktop.md`, "Agent and device labels"):
+/// others are ignored.
+const AGENTS: &[&str] = &["claude-code", "codex"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

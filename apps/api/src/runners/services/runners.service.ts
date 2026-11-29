@@ -13,8 +13,8 @@ import { Runner } from '../entities/runner.entity.js';
 import { hashToken, mintToken, RUN_LEASE_PREFIX, RUNNER_TOKEN_PREFIX } from '../lib/runner-tokens.js';
 import {
   claudeCodeOf,
-  cleanClaudeCode,
   cleanList,
+  cleanMacAccounts,
   DEFAULT_WHEN_AWAY,
   HEARTBEAT_SECONDS,
   inboxKey,
@@ -24,7 +24,8 @@ import {
   isOnline,
   LOST_RUN_SECONDS,
   lostRunMessage,
-  MAC_HARNESS,
+  MAC_HARNESSES,
+  macAccountsOf,
   macLostRunMessage,
   MACS_NEED_THE_APP,
   macTurnedOffMessage,
@@ -288,6 +289,7 @@ export class RunnersService {
         createdAt: row.createdAt,
         person: row.personalUserId ? { userId: row.personalUserId, name: row.person ? displayName(row.person) : 'Former member' } : null,
         whenAway: row.personalUserId ? (row.whenAway ?? DEFAULT_WHEN_AWAY) : null,
+        accounts: row.personalUserId ? macAccountsOf(row.serves) : null,
         claudeCode: row.personalUserId ? claudeCodeOf(row.serves) : null,
       };
     });
@@ -335,12 +337,14 @@ export class RunnersService {
   /**
    * Records what the runner can do, and ends the runs it claimed more than 30 seconds ago that it
    * no longer holds: it restarted without its record, or never got a claim's answer. A Mac runs
-   * its person's own Claude Code and nothing else: no keys, no sandbox, no sources.
+   * its person's own agents (MAC_AGENTS) and nothing else: no keys, no sandbox, no sources. Its
+   * agents' accounts are kept as their CLIs report them, never a credential.
    */
   async heartbeat(runner: Runner, body: HeartbeatDto): Promise<HeartbeatAnswer> {
     const agents = cleanList(body.agents, 50, ID_ITEM);
+    const macAgents = agents.filter((agent) => MAC_HARNESSES.includes(agent));
     const serves = runner.personalUserId
-      ? { agents: agents.filter((agent) => agent === MAC_HARNESS), models: [], sandbox: false, sources: [], claudeCode: cleanClaudeCode(body.claudeCode) }
+      ? { agents: macAgents, models: [], sandbox: false, sources: [], accounts: cleanMacAccounts(body.accounts, body.claudeCode, macAgents) }
       : {
           agents,
           models: cleanList(body.models, 20, ID_ITEM),

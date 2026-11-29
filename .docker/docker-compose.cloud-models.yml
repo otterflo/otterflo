@@ -1,0 +1,17 @@
+# The API on Otterflo Cloud's models, for the smoke test's cloud-model run (scripts/smoke.sh,
+# SMOKE_CLOUD_MODELS=1). On top of docker-compose.dev.yml:
+#
+#   docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.cloud-models.yml up -d --wait app
+#
+# The fake cloud with no included models (they would win over the cloud's), its run tokens
+# pointing at the fake model gateway the smoke starts in the app container
+# (sandbox/fixtures/fake-model-gateway.mjs). The server must be linked with `models` on (a server
+# admin pastes a fake key, such as ofck_test_dev_0001, in Settings › Otterflo Cloud). Nothing here
+# reaches Otterflo Cloud or a model provider. `make up` puts the API back.
+services:
+  app:
+    environment:
+      OTTERFLO_CLOUD: fake
+      OTTERFLO_CLOUD_FAKE_SEED: /repo/sandbox/fixtures/fake-cloud-models.json
+      INCLUDED_MODELS_PROVIDER: ""
+      INCLUDED_MODELS_BASE_URL: ""

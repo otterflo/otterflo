@@ -105,6 +105,14 @@ export class GithubStatusDto {
 
   @ApiProperty({ type: GithubInstallationDto, nullable: true })
   installation: GithubInstallationDto | null;
+
+  @ApiProperty({
+    enum: ['github_not_set_up', 'service_off', 'plan_limit', 'cloud_unreachable'],
+    nullable: true,
+    description:
+      'Why GitHub is off or limited here, or null: no App of this server\'s and no Otterflo Cloud link with `github` (`github_not_set_up`), linked with `github` off (`service_off`), the plan\'s GitHub calls used up (`plan_limit`: git still works), Otterflo Cloud out of reach (`cloud_unreachable`). Words of contracts/plugins.md, "The catalog".',
+  })
+  reason: 'github_not_set_up' | 'service_off' | 'plan_limit' | 'cloud_unreachable' | null;
 }
 
 export class InstallLinkDto {

@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -14,7 +14,16 @@ import {
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { RoutineDto, CreateRoutineDto, ListRoutinesQueryDto } from '../dto/routines.dto.js';
+import {
+  RoutineDto,
+  CreateRoutineDto,
+  ListRoutinesQueryDto,
+  PluginPreviewDto,
+  PluginPreviewInputDto,
+  PluginTriggerAccountsDto,
+  PluginTriggerAccountsQueryDto,
+} from '../dto/routines.dto.js';
+import { RoutinePluginsService } from '../services/routine-plugins.service.js';
 import { RoutinesService } from '../services/routines.service.js';
 
 /** A workspace's routines (contracts/routines.md, "Endpoints"). */
@@ -23,7 +32,10 @@ import { RoutinesService } from '../services/routines.service.js';
 @ApiBearerAuth()
 @Controller('v1/workspaces/:id/routines')
 export class WorkspaceRoutinesController {
-  constructor(private readonly routines: RoutinesService) {}
+  constructor(
+    private readonly routines: RoutinesService,
+    private readonly plugins: RoutinePluginsService,
+  ) {}
 
   @Get()
   @ApiOperation({
@@ -49,5 +61,32 @@ export class WorkspaceRoutinesController {
   @ApiConflictResponse({ type: ErrorResponse, description: 'The workspace has 100 routines.' })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateRoutineDto): Promise<RoutineDto> {
     return this.routines.create(actor, id, body);
+  }
+
+  @Get('plugin-accounts')
+  @ApiOperation({
+    summary: 'Accounts a plugin trigger can start on (W152)',
+    description:
+      'The app accounts you see whose provider sends events, each with whether a routine of yours in this folder could start on it (`usable`, and `why` not), its events and W152’s line.',
+  })
+  @ApiOkResponse({ type: PluginTriggerAccountsDto })
+  @ApiBadRequestResponse({ type: ErrorResponse })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: "A folder you can't read." })
+  pluginAccounts(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: PluginTriggerAccountsQueryDto): Promise<PluginTriggerAccountsDto> {
+    return this.plugins.pickerAccounts(actor, id, query);
+  }
+
+  @Post('plugin-preview')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'How much a plugin trigger would have matched (W153)',
+    description: 'Reads the account’s last 7 days through Otterflo Cloud, as you, and counts what the event and conditions match. Kept 5 minutes. Email only; other kinds answer `supported: false`.',
+  })
+  @ApiOkResponse({ type: PluginPreviewDto })
+  @ApiBadRequestResponse({ type: ErrorResponse })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: "An account you can't use, or whose reading is Off." })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'This server isn’t linked to Otterflo Cloud, or its plugins are off.' })
+  pluginPreview(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: PluginPreviewInputDto): Promise<PluginPreviewDto> {
+    return this.plugins.preview(actor, id, body);
   }
 }

@@ -27,6 +27,8 @@ export interface CloudRequest {
   idempotencyKey?: string;
   /** `Prefer: wait=N` (a call, the events' long poll is a query instead). */
   waitSeconds?: number;
+  /** More headers (`if-none-match` for the API list's ETag); never `authorization`. */
+  headers?: Record<string, string>;
   timeoutMs?: number;
   signal?: AbortSignal;
   /** `none`: a public route (the link code exchange). `credentials`: these, not the link's (a key being checked). */
@@ -75,13 +77,81 @@ export class CloudClient {
     }
   }
 
+  /**
+   * A request whose answer comes back as it is, any status, when it carries `upstreamHeader`: the
+   * GitHub service's REST pass-through answers GitHub's own answers so (`Otterflo-Upstream:
+   * github`). An answer without it is the cloud's own, and a refusal throws CloudError as
+   * `request` does. `headers` go with the request (never `authorization`); `maxBytes` reads only
+   * the answer's first bytes (`bytes`).
+   */
+  async passThrough(request: CloudRequest & { headers?: Record<string, string>; upstreamHeader: string; maxBytes?: number }): Promise<TransportResponse> {
+    const attempt = async (): Promise<TransportResponse> => {
+      const { response, credentials, auth } = await this.send(request, { headers: request.headers, maxBytes: request.maxBytes });
+      if (response.headers[request.upstreamHeader.toLowerCase()] === undefined) {
+        // The cloud's own answer: a refusal throws.
+        this.answer(response, credentials, auth);
+        return response;
+      }
+      if (credentials && auth === 'link') this.options.observe?.({ status: 200, code: null, requestId: response.headers[CLOUD_HEADERS.requestId] ?? null });
+      return response;
+    };
+    try {
+      return await attempt();
+    } catch (error) {
+      if (error instanceof CloudError && error.status === 404 && error.details?.workspace === 'not_registered' && request.workspaceId && this.options.ensureWorkspace) {
+        await this.options.ensureWorkspace(request.workspaceId, true);
+        return attempt();
+      }
+      throw error;
+    }
+  }
+
   private async once<T>(request: CloudRequest): Promise<CloudResponse<T>> {
+    const { response, credentials, auth } = await this.send(request, { headers: request.headers });
+    const parsed = this.answer(response, credentials, auth);
+    return { status: response.status, body: parsed as T, headers: response.headers, requestId: response.headers[CLOUD_HEADERS.requestId] ?? null };
+  }
+
+  /** The answer's JSON, after noting it for the link; a refusal throws CloudError. */
+  private answer(response: TransportResponse, credentials: CloudCredentials | null, auth: NonNullable<CloudRequest['auth']>): Json {
+    const requestId = response.headers[CLOUD_HEADERS.requestId] ?? null;
+    let parsed: Json = {};
+    try {
+      parsed = response.text ? (JSON.parse(response.text) as Json) : {};
+    } catch {
+      parsed = {};
+    }
+    if (response.status >= 300) {
+      const error = (parsed.error ?? {}) as Json;
+      const code = str(error.code) ?? (response.status === 401 ? 'unauthorized' : response.status >= 500 ? 'unavailable' : response.status >= 300 && response.status < 400 ? 'redirect' : 'failed');
+      const details = (error.details as Json | undefined) ?? null;
+      const retry = Number(response.headers['retry-after'] ?? (details?.retryAfterSeconds as number | undefined));
+      if (credentials && auth === 'link') this.options.observe?.({ status: response.status, code, requestId });
+      throw new CloudError(
+        response.status,
+        code,
+        (str(error.message) ?? `Otterflo Cloud answered ${response.status}.`).slice(0, 500),
+        details,
+        Number.isFinite(retry) && retry > 0 ? retry : null,
+        requestId,
+      );
+    }
+    if (credentials && auth === 'link') this.options.observe?.({ status: response.status, code: null, requestId });
+    return parsed;
+  }
+
+  /** Sends one request with the link's headers; throws CloudError `unreachable` when nothing answered. */
+  private async send(
+    request: CloudRequest,
+    extra: { headers?: Record<string, string>; maxBytes?: number } = {},
+  ): Promise<{ response: TransportResponse; credentials: CloudCredentials | null; auth: NonNullable<CloudRequest['auth']> }> {
     const auth = request.auth ?? 'link';
     const credentials = auth === 'none' ? null : auth === 'link' ? await this.options.credentials() : auth.credentials;
     if (auth !== 'none' && !credentials) throw notLinked();
     if (request.workspaceId && this.options.ensureWorkspace) await this.options.ensureWorkspace(request.workspaceId, false);
 
     const headers: Record<string, string> = { accept: 'application/json', 'user-agent': `Otterflo/${this.options.version}`, [CLOUD_HEADERS.version]: this.options.version };
+    for (const [name, value] of Object.entries(extra.headers ?? {})) if (name.toLowerCase() !== 'authorization') headers[name.toLowerCase()] = value;
     if (credentials) {
       headers.authorization = credentials.authorization;
       headers[CLOUD_HEADERS.server] = credentials.serverId;
@@ -112,35 +182,20 @@ export class CloudClient {
     const timeoutMs = request.timeoutMs ?? (request.waitSeconds ? DEFAULT_TIMEOUT_MS + request.waitSeconds * 1000 : DEFAULT_TIMEOUT_MS);
     let response: TransportResponse;
     try {
-      response = await this.options.transport({ method: request.method, url: url.toString(), headers, body, timeoutMs, signal: request.signal });
+      response = await this.options.transport({
+        method: request.method,
+        url: url.toString(),
+        headers,
+        body,
+        timeoutMs,
+        signal: request.signal,
+        ...(extra.maxBytes !== undefined ? { maxBytes: extra.maxBytes } : {}),
+      });
     } catch (error) {
       if (request.signal?.aborted) throw error;
       if (credentials && auth === 'link') this.options.observe?.({ status: 0, code: 'unreachable', requestId: null });
       throw new CloudError(0, 'unreachable', "Otterflo Cloud can't be reached right now.");
     }
-    const requestId = response.headers[CLOUD_HEADERS.requestId] ?? null;
-    let parsed: Json = {};
-    try {
-      parsed = response.text ? (JSON.parse(response.text) as Json) : {};
-    } catch {
-      parsed = {};
-    }
-    if (response.status >= 300) {
-      const error = (parsed.error ?? {}) as Json;
-      const code = str(error.code) ?? (response.status === 401 ? 'unauthorized' : response.status >= 500 ? 'unavailable' : response.status >= 300 && response.status < 400 ? 'redirect' : 'failed');
-      const details = (error.details as Json | undefined) ?? null;
-      const retry = Number(response.headers['retry-after'] ?? (details?.retryAfterSeconds as number | undefined));
-      if (credentials && auth === 'link') this.options.observe?.({ status: response.status, code, requestId });
-      throw new CloudError(
-        response.status,
-        code,
-        (str(error.message) ?? `Otterflo Cloud answered ${response.status}.`).slice(0, 500),
-        details,
-        Number.isFinite(retry) && retry > 0 ? retry : null,
-        requestId,
-      );
-    }
-    if (credentials && auth === 'link') this.options.observe?.({ status: response.status, code: null, requestId });
-    return { status: response.status, body: parsed as T, headers: response.headers, requestId };
+    return { response, credentials, auth };
   }
 }

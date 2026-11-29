@@ -8,6 +8,7 @@ import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 import { SERVICE_TOKEN, WEB_ORIGIN } from './setup/test-env.js';
 
 const ADMIN_EMAIL = serverAdminEmail();
+const API_ORIGIN = 'http://api.otterflo.test';
 type Json = Record<string, any>;
 
 const path = (url: string) => {
@@ -131,7 +132,7 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
           storage: { on: true, approved: true, state: 'ok', inUse: false },
         },
         usage: { plugins: { calls: 0 }, storage: { bytes: 0 } },
-        links: { manage: `https://app.otterflo.com/servers/${row.instance_id}`, billing: 'https://app.otterflo.com/billing' },
+        links: { manage: `https://app.otterflo.com/account/servers/${row.instance_id}`, billing: 'https://app.otterflo.com/account/billing' },
       });
       expect(JSON.stringify(view)).not.toContain(key);
       expect(row.key_sealed).not.toContain(key);
@@ -160,7 +161,22 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
       expect((await admin.agent.get('/v1/server/cloud').expect(200)).body.services.storage).toMatchObject({ approved: false, state: 'not_approved' });
       const approve = await admin.agent.patch('/v1/server/cloud').send({ services: { storage: true } }).expect(202);
       expect(approve.body.url).toContain('/v1/server/cloud/fake/approve');
-      await t.browser().get(path(approve.body.url)).expect(302);
+      // The account's page gets the way back to this server: its approval return.
+      const asked = new URL(approve.body.url).searchParams;
+      expect(Object.fromEntries(asked)).toMatchObject({ instance: instanceId, services: 'storage', approve: '1', return: `${API_ORIGIN}/v1/server/cloud/approve/return` });
+      // Saying no comes back as not approved, and nothing changes.
+      const declined = await t.browser().get(path(`${approve.body.url}&deny=1`)).expect(302);
+      expect(declined.headers.location).toBe(`${API_ORIGIN}/v1/server/cloud/approve/return?error=access_denied`);
+      const notApproved = await t.browser().get(path(declined.headers.location)).expect(302);
+      expect(notApproved.headers.location).toBe(`${WEB_ORIGIN}/link-done?status=not_approved&reason=access_denied`);
+      // Another return address is refused.
+      await t.browser().get(path(approve.body.url.replace(encodeURIComponent('/approve/return'), encodeURIComponent('/elsewhere')))).expect(400);
+      const approved = await t.browser().get(path(approve.body.url)).expect(302);
+      expect(approved.headers.location).toBe(`${API_ORIGIN}/v1/server/cloud/approve/return?status=approved`);
+      // The return reads the instance again, so the switch is on before the event is read.
+      const done = await t.browser().get(path(approved.headers.location)).expect(302);
+      expect(done.headers.location).toBe(`${WEB_ORIGIN}/link-done?status=approved`);
+      expect((await admin.agent.get('/v1/server/cloud').expect(200)).body.services.storage).toMatchObject({ on: true, approved: true, state: 'ok' });
       await cloud.events.pollOnce();
       expect((await admin.agent.get('/v1/server/cloud').expect(200)).body.services.storage).toMatchObject({ on: true, approved: true, state: 'ok' });
       await admin.agent.patch('/v1/server/cloud').send({ services: { models: true } }).expect(200);
@@ -230,6 +246,58 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
     });
   });
 
+  describe('the Inbox at a plan limit', () => {
+    it('tells owners, admins and server admins once a limit is reached, while it holds, and lets each mark it done', async () => {
+      const instance = cloud.fake.instanceOfKey(CLOUD_KEY)!;
+      const riley = await t.signUp('Riley Hayes');
+      await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, riley.userId]);
+      const items = async (person: { agent: typeof sam.agent }, status = 'all') => (await person.agent.get(`/v1/workspaces/${ws}/inbox/cloud-limits?status=${status}`).expect(200)).body as Json[];
+      const resetsAt = new Date(Date.UTC(2031, 0, 1)).toISOString();
+      // A warning is a banner only.
+      cloud.fake.emit(instance.id, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'warning', resetsAt });
+      await cloud.events.pollOnce();
+      expect(await items(admin)).toEqual([]);
+      cloud.fake.emit(instance.id, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'reached', resetsAt });
+      cloud.fake.emit(instance.id, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'reached', resetsAt });
+      await cloud.events.pollOnce();
+      const [item] = await items(admin, 'open');
+      expect(await items(admin)).toHaveLength(1);
+      const row = (await t.db.query(`SELECT instance_id FROM cloud_links`)).rows[0];
+      expect(item).toEqual({
+        id: expect.any(String),
+        kind: 'cloud_limit',
+        service: 'models',
+        meter: 'cost_micros',
+        resetsAt,
+        createdAt: expect.any(String),
+        canManage: true,
+        manageUrl: 'https://app.otterflo.com/account/billing',
+        linkedBy: expect.objectContaining({ name: expect.any(String) }),
+        doneAt: null,
+      });
+      expect(row.instance_id).toBe(instance.id);
+      // A workspace admin who isn't a server admin sees it, without the way to change the plan; members don't.
+      expect(await items(riley, 'open')).toEqual([expect.objectContaining({ id: item!.id, canManage: false, manageUrl: null })]);
+      expect(await items(sam)).toEqual([]);
+      await sam.agent.post(`/v1/workspaces/${ws}/inbox/cloud-limits/done`).send({ all: true }).expect(200, { noticeIds: [] });
+      await admin.agent.post(`/v1/workspaces/${ws}/inbox/cloud-limits/done`).send({}).expect(400);
+
+      // Done is each person's own.
+      expect((await admin.agent.post(`/v1/workspaces/${ws}/inbox/cloud-limits/done`).send({ noticeIds: [item!.id] }).expect(200)).body).toEqual({ noticeIds: [item!.id] });
+      expect(await items(admin, 'open')).toEqual([]);
+      expect(await items(admin, 'handled')).toEqual([expect.objectContaining({ id: item!.id, doneAt: expect.any(String) })]);
+      expect(await items(riley, 'open')).toHaveLength(1);
+      // Once the link no longer says it holds, it isn't open any more.
+      cloud.fake.emit(instance.id, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'warning', resetsAt });
+      await cloud.events.pollOnce();
+      expect(await items(riley, 'open')).toEqual([]);
+      await t.db.query(`DELETE FROM cloud_limit_notices`);
+      await t.db.query(`UPDATE cloud_links SET limits = '[]'`);
+      cloud.cloud.invalidate();
+      await t.db.query(`DELETE FROM workspace_members WHERE user_id = $1`, [riley.userId]);
+    });
+  });
+
   describe('the storage key (W135a, W135b)', () => {
     it('shows server admins its versions, never key material, and asks for a backup', async () => {
       await sam.agent.get('/v1/server/storage-key').expect(403);
@@ -286,6 +354,44 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
       expect(body).toMatchObject({ endpoint: expect.stringMatching(/^https:\/\//), bucket: instance.id, region: 'auto', accessKeyId: expect.any(String), secretAccessKey: expect.any(String) });
       expect(new Date(body.expiresAt).getTime()).toBeGreaterThan(Date.now());
       expect((await admin.agent.get('/v1/server/cloud').expect(200)).body.services.storage.inUse).toBe(true);
+    });
+
+    it("counts what unlinking stops, for server admins only (W129b's What stops)", async () => {
+      const team = (await t.db.query(`SELECT id FROM teams WHERE workspace_id = $1 ORDER BY created_at LIMIT 1`, [ws])).rows[0].id as string;
+      const accounts = (
+        await t.db.query(
+          `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, status) VALUES
+             (gen_random_uuid(), $1, 'gmail', 'cloud', 'workspace', 'hello@acme.example', 'connected'),
+             (gen_random_uuid(), $1, 'gmail', 'cloud', 'workspace', 'sales@acme.example', 'needs_reconnect'),
+             (gen_random_uuid(), $1, 'slack', 'cloud', 'workspace', 'acme', 'connected'),
+             (gen_random_uuid(), $1, 'linkedin', 'cloud', 'workspace', 'Acme', 'disconnected'),
+             (gen_random_uuid(), $1, 'imap', 'direct', 'workspace', 'support@acme.example', 'connected')
+           RETURNING id`,
+          [ws],
+        )
+      ).rows.map((row: Json) => row.id as string);
+      const routine = (
+        await t.db.query(`INSERT INTO routines (workspace_id, name, team_id, owner_id, agent, instruction, triggers) VALUES ($1, 'Morning inbox', $2, $3, '{"id": "otterflo", "name": "Otterflo"}', 'Sort the inbox.', '[]') RETURNING id`, [ws, team, admin.userId])
+      ).rows[0].id as string;
+      await t.db.query(
+        `INSERT INTO plugin_calls (workspace_id, account_id, account_handle, provider, user_id, agent, api, ability, writes, summary, outcome, routine_id)
+         VALUES ($1, $2, 'hello@acme.example', 'gmail', $3, '{"id": "otterflo", "name": "Otterflo"}', 'gmail.messages.list', 'read', false, 'Read the inbox', 'ran', $4)`,
+        [ws, accounts[0], admin.userId, routine],
+      );
+      await t.db.query(`INSERT INTO github_installations (workspace_id, provider, installation_id, account_login, account_type, repository_selection) VALUES ($1, 'cloud', '9201', 'acme', 'Organization', 'selected')`, [ws]);
+      try {
+        const uses = (await admin.agent.get('/v1/server/cloud/uses').expect(200)).body;
+        // The disconnected account and the server's own IMAP mailbox don't count.
+        expect(uses).toMatchObject({ accounts: 3, providers: ['Gmail', 'Slack'], routines: 1, github: { workspaces: 1, logins: ['acme'] }, storage: { inUse: true } });
+        expect(uses.workspacesOnCloudModels).toBeGreaterThanOrEqual(1);
+        expect(JSON.stringify(uses)).not.toContain('hello@acme.example');
+        await sam.agent.get('/v1/server/cloud/uses').expect(403);
+      } finally {
+        await t.db.query(`DELETE FROM plugin_calls WHERE routine_id = $1`, [routine]);
+        await t.db.query(`DELETE FROM routines WHERE id = $1`, [routine]);
+        await t.db.query(`DELETE FROM plugin_accounts WHERE id = ANY($1)`, [accounts]);
+        await t.db.query(`DELETE FROM github_installations WHERE installation_id = '9201'`);
+      }
     });
 
     it('refuses to unlink while storage is in use, then unlinks: the key is revoked at once', async () => {

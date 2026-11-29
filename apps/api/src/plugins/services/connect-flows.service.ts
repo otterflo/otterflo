@@ -12,6 +12,7 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { ConnectAccount } from '../lib/connect-client.js';
+import { CLIENT_CREDENTIAL_REFUSALS, shopDomain } from '../lib/merchant-apps.js';
 import { hashState, newState, STATE_PATTERN } from '../lib/plugin-keys.js';
 import type { FlowStatus } from '../entities/plugin-connect-flow.entity.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
@@ -32,7 +33,27 @@ export interface ConnectFlowView {
   expiresAt: string;
   account: { id: string } | null;
   refreshed: boolean;
-  error: { code: string; message: string } | null;
+  error: FlowError | null;
+}
+
+/**
+ * Why a flow failed, for its dialog's ending (W151): `signedInAs` is the provider account the
+ * person signed in as (`bound_in_workspace`, `wrong_account`), `expected` the one a reconnect is
+ * for (`wrong_account`), and `account` the account of this workspace that already holds it
+ * (`bound_in_workspace`), when its person may open it.
+ */
+export interface FlowError {
+  code: string;
+  message: string;
+  signedInAs?: string | null;
+  expected?: string | null;
+  account?: { id: string; handle: string; owner: { kind: 'workspace' } | { kind: 'person'; userId: string; name: string } } | null;
+}
+
+/** What a failed session said about the accounts involved, kept with the flow. */
+interface ErrorDetails {
+  accountId?: string;
+  handle?: string;
 }
 
 interface FlowRow {
@@ -49,6 +70,7 @@ interface FlowRow {
   status: FlowStatus;
   error_code: string | null;
   error_message: string | null;
+  error_details: ErrorDetails | null;
   result_account_id: string | null;
   refreshed: boolean;
   expires_at: Date;
@@ -59,6 +81,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   access_denied: 'You said no at the provider, so nothing was connected. Try again when you are ready.',
   exchange_failed: "The provider didn't finish the sign-in. Try again.",
   rate_limited: 'Too many sign-ins at once. Try again in a minute.',
+  invalid_scope: 'The provider refused the sign-in. Try again.',
+  provider_error: 'The provider refused the sign-in. Try again.',
+  account_id_in_use: "Otterflo Cloud didn't confirm the account, so nothing was saved. Try again.",
+  admin_consent_required: "Your organization's admin must approve Otterflo first.",
   not_available: "This kind of account can't be connected right now.",
   state_expired: 'The sign-in took too long. Try again.',
   provider_single_grant: 'This account is connected in another Otterflo workspace. Remove it there first.',
@@ -67,6 +93,16 @@ const ERROR_MESSAGES: Record<string, string> = {
   internal_error: 'Something went wrong at Otterflo Cloud. Try again.',
   not_confirmed: "Otterflo Cloud didn't confirm the account, so nothing was saved. Try again.",
 };
+
+/** The accounts a failed session names, checked: an account id and a provider handle, nothing else. */
+function errorDetails(error: { accountId?: string | null; handle?: string | null } | null): ErrorDetails | null {
+  if (!error) return null;
+  const details: ErrorDetails = {};
+  if (error.accountId && isUuid(error.accountId)) details.accountId = error.accountId;
+  const handle = error.handle?.trim();
+  if (handle && handle.length <= 320 && !/[\u0000-\u001f]/.test(handle)) details.handle = handle;
+  return Object.keys(details).length ? details : null;
+}
 
 /**
  * Connecting app accounts (contracts/plugins.md, "Connecting an account"): through the connect
@@ -102,7 +138,7 @@ export class ConnectFlowsService {
   }
 
   /** The connect service's providers this server can connect a given way (the catalog's rule). */
-  private async provider(workspaceId: string, provider: unknown, method: 'oauth2' | 'api_key'): Promise<string> {
+  private async provider(workspaceId: string, provider: unknown, method: 'oauth2' | 'api_key' | 'client_credentials'): Promise<string> {
     if (typeof provider !== 'string' || !/^[a-z0-9-]{1,40}$/.test(provider) || provider === 'github' || provider === 'imap') {
       throw invalid('Pick a provider the catalog offers.', { field: 'provider' });
     }
@@ -112,7 +148,8 @@ export class ConnectFlowsService {
     });
     const found = providers.find((candidate) => candidate.id === provider);
     if (!found || !found.available || !found.authMethods.includes(method)) {
-      throw invalid(method === 'api_key' ? `${providerName(provider)} doesn't connect with a key.` : `${providerName(provider)} can't be connected here.`, { field: 'provider' });
+      const words = method === 'api_key' ? `${providerName(provider)} doesn't connect with a key.` : method === 'client_credentials' ? `${providerName(provider)} doesn't connect with an app's client credentials here.` : `${providerName(provider)} can't be connected here.`;
+      throw invalid(words, { field: 'provider' });
     }
     return provider;
   }
@@ -225,7 +262,37 @@ export class ConnectFlowsService {
       await this.finish(flow, 'expired', {});
       flow = (await this.flowRow(flowId))!;
     }
-    return this.viewOf(flow);
+    const view = this.viewOf(flow);
+    if (view.error) view.error = await this.errorAbout(actor, flow, view.error);
+    return view;
+  }
+
+  /**
+   * The accounts a failure names (W151): who the person signed in as, the account a reconnect is
+   * for, and the account here that already holds it, when the person may open it.
+   */
+  private async errorAbout(actor: Actor, flow: FlowRow, error: FlowError): Promise<FlowError> {
+    const details = flow.error_details ?? {};
+    if (error.code === 'wrong_account') {
+      const expected = flow.reconnect ? ((await this.accounts.row(flow.account_id))?.handle ?? null) : null;
+      return { ...error, signedInAs: details.handle ?? null, expected };
+    }
+    if (error.code === 'bound_in_workspace') {
+      let account: FlowError['account'] = null;
+      if (details.accountId) {
+        const found = await this.accounts.readable(actor, details.accountId).catch(() => null);
+        if (found && found.account.workspace_id === flow.workspace_id) {
+          const row = found.account;
+          account = {
+            id: row.id,
+            handle: row.handle,
+            owner: row.owner_kind === 'workspace' ? { kind: 'workspace' } : { kind: 'person', userId: row.owner_user_id!, name: row.owner_name ?? '' },
+          };
+        }
+      }
+      return { ...error, signedInAs: details.handle ?? account?.handle ?? null, account };
+    }
+    return error;
   }
 
   async cancel(actor: Actor, flowId: string): Promise<void> {
@@ -238,13 +305,13 @@ export class ConnectFlowsService {
   private async finish(
     flow: FlowRow,
     status: Exclude<FlowStatus, 'pending'>,
-    result: { accountId?: string; refreshed?: boolean; code?: string; message?: string },
+    result: { accountId?: string; refreshed?: boolean; code?: string; message?: string; details?: ErrorDetails | null },
     manager: EntityManager = this.db.manager,
   ): Promise<void> {
     await manager.query(
-      `UPDATE "plugin_connect_flows" SET "status" = $2, "result_account_id" = $3, "refreshed" = $4, "error_code" = $5, "error_message" = $6, "finished_at" = now()
+      `UPDATE "plugin_connect_flows" SET "status" = $2, "result_account_id" = $3, "refreshed" = $4, "error_code" = $5, "error_message" = $6, "error_details" = $7, "finished_at" = now()
        WHERE "id" = $1 AND "status" = 'pending'`,
-      [flow.id, status, result.accountId ?? null, result.refreshed ?? false, result.code ?? null, result.message ?? null],
+      [flow.id, status, result.accountId ?? null, result.refreshed ?? false, result.code ?? null, result.message ?? null, result.details ? JSON.stringify(result.details) : null],
     );
     if (status !== 'connected' && flow.session_id && !(await this.connect.block())) {
       await this.connect.client.endSession(flow.workspace_id, flow.session_id).catch(() => undefined);
@@ -266,9 +333,15 @@ export class ConnectFlowsService {
       else await this.settle(flow.id);
       flow = (await this.flowRow(flow.id))!;
     }
+    // What the tab shows if it stays open (W150): the provider, how it ended, and the way back to
+    // the workspace's Settings › Plugins. No handle and nothing secret.
+    const workspace: Array<{ slug: string }> = await this.db.query(`SELECT "slug" FROM "workspaces" WHERE "id" = $1`, [flow.workspace_id]);
     const url = new URL(`${this.env.WEB_URL}/plugins/connected`);
     url.searchParams.set('flow', flow.id);
     url.searchParams.set('status', flow.status);
+    url.searchParams.set('provider', flow.provider);
+    url.searchParams.set('name', providerName(flow.provider));
+    if (workspace[0]) url.searchParams.set('workspace', workspace[0].slug);
     return url.toString();
   }
 
@@ -291,9 +364,14 @@ export class ConnectFlowsService {
       await this.finish(flow, 'expired', {});
       return;
     }
+    // Ended at the connect service while pending (`DELETE /v1/sessions/:id`): nothing was connected.
+    if (session.status === 'canceled') {
+      await this.finish(flow, 'canceled', {});
+      return;
+    }
     if (session.status === 'failed' || !session.accountId) {
       const code = session.error?.code && /^[a-z_]{1,40}$/.test(session.error.code) ? session.error.code : 'internal_error';
-      await this.finish(flow, 'failed', { code, message: session.error?.message ?? ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal_error });
+      await this.finish(flow, 'failed', { code, message: session.error?.message ?? ERROR_MESSAGES[code] ?? ERROR_MESSAGES.internal_error, details: errorDetails(session.error) });
       return;
     }
     await this.complete(flow, session.accountId, session.refreshed);
@@ -465,6 +543,44 @@ export class ConnectFlowsService {
     return this.accounts.get(actor, id);
   }
 
+  /**
+   * "A merchant's own app" (contracts/plugins.md): Shopify's client-credentials connect, with the
+   * store's address and its app's client id and secret. They go to the connect service at once
+   * and are never kept here; its refusals come back in the screen's words, with the field to fix.
+   */
+  async connectWithClientCredentials(
+    actor: Actor,
+    workspaceId: string,
+    input: { provider?: unknown; owner?: unknown; usedBy?: unknown; shop?: unknown; clientId?: unknown; clientSecret?: unknown },
+  ): Promise<AccountView> {
+    const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
+    const provider = await this.provider(workspaceId, input.provider, 'client_credentials');
+    let shop: string | undefined;
+    if (provider === 'shopify') {
+      shop = shopDomain(input.shop) ?? undefined;
+      if (!shop) throw invalid(CLIENT_CREDENTIAL_REFUSALS.shop_invalid!.message, { field: 'shop', reason: 'shop_invalid' });
+    }
+    const clientId = typeof input.clientId === 'string' ? input.clientId.trim() : '';
+    if (!/^[\x21-\x7E]{1,512}$/.test(clientId)) throw invalid('Paste the app’s client ID: it has no spaces.', { field: 'clientId', reason: 'credentials_missing' });
+    const clientSecret = typeof input.clientSecret === 'string' ? input.clientSecret.trim() : '';
+    if (!/^[\x21-\x7E]{8,4096}$/.test(clientSecret)) throw invalid('Paste the whole client secret: it has no spaces.', { field: 'clientSecret', reason: 'credentials_missing' });
+    const client = await this.connect.require();
+    const accountId = randomUUID();
+    let account: ConnectAccount;
+    try {
+      account = await client.connectWithClientCredentials(workspaceId, { accountId, provider, owner: this.connect.ownerTag(workspaceId, ownerKind, actor.userId), clientId, clientSecret, ...(shop ? { shop } : {}) });
+    } catch (error) {
+      if (error instanceof CloudError && error.status === 400) {
+        const reason = typeof error.details?.reason === 'string' ? error.details.reason : null;
+        const known = reason ? CLIENT_CREDENTIAL_REFUSALS[reason] : undefined;
+        if (known) throw invalid(known.message, { reason, field: known.field });
+      }
+      throw this.refusal(error);
+    }
+    const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, account);
+    return this.accounts.get(actor, id);
+  }
+
   // --- IMAP (W123) ----------------------------------------------------------------------------
 
   private async mailLimit(userId: string): Promise<void> {
@@ -505,7 +621,9 @@ export class ConnectFlowsService {
       }
       if (result.dryRun) {
         if (dryRun) return { dryRun: true, ok: result.ok, checks: result.checks };
-        throw invalid(result.checks.find((check) => check.problem)?.problem ?? (result.reason === 'use_oauth' ? 'Connect Gmail instead.' : 'The mailbox check failed.'), { reason: result.reason, checks: result.checks });
+        // `use_oauth`: the connect service names the provider to connect instead (`useProvider`).
+        const message = result.reason === 'use_oauth' ? `Connect ${result.useProvider === 'microsoft' ? 'Microsoft' : 'Gmail'} instead.` : (result.checks.find((check) => check.problem)?.problem ?? 'The mailbox check failed.');
+        throw invalid(message, { reason: result.reason, checks: result.checks, ...(result.useProvider ? { useProvider: result.useProvider } : {}) });
       }
       const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, result.account);
       return this.accounts.get(actor, id);
@@ -600,7 +718,8 @@ export class ConnectFlowsService {
     if (error.code === 'service_off') return conflict(BLOCK_MESSAGES.service_off, { reason: 'service_off' });
     if (error.code === 'plan_limit') return conflict(BLOCK_MESSAGES.plan_limit, { reason: 'plan_limit' });
     if (error.status === 0 || error.status >= 500) return unavailable(BLOCK_MESSAGES.cloud_unreachable);
-    if (error.status === 429) return rateLimited('Otterflo Cloud asks to slow down. Try again in a minute.');
+    // A mailbox tried too often (`too_many_attempts`, 5 in 15 minutes) says so in the connect service's words.
+    if (error.status === 429) return rateLimited(error.details?.reason === 'too_many_attempts' ? error.message : 'Otterflo Cloud asks to slow down. Try again in a minute.');
     if (error.status === 409) return conflict(error.message, { reason: (error.details?.reason as string | undefined) ?? error.code });
     return invalid(error.message, { reason: (error.details?.reason as string | undefined) ?? error.code });
   }

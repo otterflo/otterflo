@@ -92,4 +92,28 @@ describe('column rules', () => {
     const removed = withoutAudience(added, 'a-support');
     expect(removed.public!.contacts!.email!.audiences).toEqual({ 'a-finance': 'masked', 'a-new': 'hidden' });
   });
+
+  it('starts a new audience on the recommended team levels for a database on the recommended rules', () => {
+    const recommended: SourceRules = {
+      public: {
+        contacts: {
+          ...rules.public!.contacts!,
+          api_token: { default: 'hidden', audiences: { 'a-support': 'hidden' } },
+          revenue: { default: 'hidden', audiences: { 'a-support': 'visible' } },
+        },
+      },
+    };
+    const added = withNewAudience(recommended, 'a-new', true);
+    const level = (column: string) => columnAccess(added, 'a-new', 'public', 'contacts', column);
+    // Personal: masked, with the column's mask. Secrets stay hidden.
+    expect(level('email')).toEqual({ access: 'masked', mask: 'email' });
+    expect(level('phone')).toEqual({ access: 'masked', mask: 'phone' });
+    expect(level('api_token').access).toBe('hidden');
+    // What the default audience sees stays visible; what an admin hid from it stays hidden.
+    expect(level('id').access).toBe('visible');
+    expect(level('notes').access).toBe('visible');
+    expect(level('revenue').access).toBe('hidden');
+    // Columns with no rule get none.
+    expect(added.public!.contacts!.ssn).toBeUndefined();
+  });
 });

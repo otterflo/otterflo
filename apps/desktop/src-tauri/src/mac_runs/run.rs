@@ -1,9 +1,9 @@
-//! One run on this Mac (contracts/desktop.md, "A run on this Mac"): the person's own Claude Code,
-//! started through its ACP adapter in the run's folder, with Otterflo's MCP server for the run.
-//! Its text, steps and approval cards become the run's events; its permission requests follow the
-//! run's rules; its edits are recorded as Claude Code's, so the sync labels them.
+//! One run on this Mac (contracts/desktop.md, "A run on this Mac"): the person's own agent (Claude
+//! Code or Codex), started through its ACP adapter in the run's folder, with Otterflo's MCP server
+//! for the run. Its text, steps and approval cards become the run's events; its permission requests
+//! follow the run's rules; its edits are recorded as that agent's, so the sync labels them.
 //!
-//! There is no sandbox: Claude Code works on the person's own files, as when they run it.
+//! There is no sandbox of Otterflo's: the agent works on the person's own files, as when they run it.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -18,25 +18,31 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite};
 use tokio::sync::oneshot;
 
 use super::acp::{AUTH_REQUIRED, AcpError, Connection, Handler, METHOD_NOT_FOUND, PROTOCOL_VERSION};
+use super::agents::Harness;
 use super::events::Outbox;
+use super::limits::{self, PlanLimit, Usage};
 use super::rules::{self, Rule, Rules, ToolRef};
 use super::signal::Signal;
 
 /// After two of a run's approvals went unanswered, its next asks are refused at once.
 pub const MAX_EXPIRED_APPROVALS: u32 = 2;
-/// Turns in which Claude Code hears why something was refused.
+/// Turns in which the agent hears why something was refused.
 const MAX_FOLLOW_UPS: usize = 5;
-/// How long Claude Code may take to stop after a cancel.
+/// How long the agent may take to stop after a cancel.
 const STOP_WAIT: Duration = Duration::from_secs(10);
-/// The most of Claude Code's stderr kept for a failure's message.
+/// The most of the adapter's stderr kept for a failure's message.
 const STDERR_KEPT: usize = 4_000;
-/// A summary keeps this many characters of Claude Code's last message.
+/// A summary keeps this many characters of the agent's last message.
 const SUMMARY_CHARS: usize = 2_000;
 const DEFAULT_APPROVAL_SECONDS: f64 = 300.0;
 
-/// What the app says when it quits while Claude Code works on a run.
+/// What the app says when it quits while Claude Code works on a run (another agent: `quit_message_for`).
 pub fn quit_message(device: &str) -> String {
-    format!("The Otterflo app on {device} quit while Claude Code was working on this run. Start the run again.")
+    quit_message_for(device, Harness::ClaudeCode)
+}
+
+pub fn quit_message_for(device: &str, harness: Harness) -> String {
+    format!("The Otterflo app on {device} quit while {} was working on this run. Start the run again.", harness.name())
 }
 
 /// What the app says when the run's Mac was turned off and the API couldn't be told.
@@ -44,14 +50,14 @@ pub fn turned_off_message(device: &str) -> String {
     format!("Run my tasks on this Mac was turned off on {device}, so this run ended.")
 }
 
+/// Claude Code's words when nobody is signed in (each agent's: `Harness::not_signed_in`).
 pub fn not_signed_in_message(device: &str) -> String {
-    format!("Claude Code on {device} isn't signed in. Run claude there and sign in, then start the run again.")
+    Harness::ClaudeCode.not_signed_in(device)
 }
 
+/// Claude Code's words when its adapter isn't here (each agent's: `Harness::no_adapter`).
 pub fn no_adapter_message(device: &str) -> String {
-    format!(
-        "Claude Code's ACP adapter (claude-agent-acp) isn't installed on {device}. Install it with npm install -g @agentclientprotocol/claude-agent-acp, then start the run again."
-    )
+    Harness::ClaudeCode.no_adapter(device)
 }
 
 fn expired_message(seconds: u64) -> String {
@@ -174,21 +180,54 @@ pub trait RunIo: Send + Sync {
     async fn expire(&self, approval_id: &str) -> Option<Value>;
     /// Claude Code changed this file: record it as the hook does, so the sync labels it.
     fn edited(&self, path: &Path, session: Option<&str>);
+    /// The adapter reported one of the plan's windows (`usage_update`, or the error of a prompt
+    /// that hit the limit), for D19's card.
+    fn plan_limit(&self, _limit: &PlanLimit) {}
+    /// The plan's windows, asked of the agent's CLI now (Codex's account probe, after a prompt hit
+    /// a limit). None: it has no such question, or didn't answer.
+    async fn usage_now(&self) -> Option<Usage> {
+        None
+    }
 }
 
-/// How to start Claude Code's ACP adapter here.
+/// How to start an agent's ACP adapter here (`AgentInfo::command`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentCommand {
     pub program: PathBuf,
-    /// Added to the app's own environment: the login shell's `PATH`, and
-    /// `CLAUDE_CODE_EXECUTABLE` naming the person's own `claude`. Nothing else.
+    /// Added to the app's own environment: the login shell's `PATH` and the person's own CLI
+    /// (`CLAUDE_CODE_EXECUTABLE` with `CLAUDE_CODE_ENTRYPOINT=otterflo`, or `CODEX_PATH`). Nothing else.
     pub env: Vec<(String, String)>,
+    /// Taken out of the app's own environment first: what a parent session of either agent
+    /// exports, and for Codex the key variables (`Harness::taken_out`).
+    pub remove: Vec<String>,
+    /// The environment it starts from instead of the app's own: tests give one that holds a
+    /// parent session's variables, to see them taken out. None in the app.
+    pub inherit: Option<Vec<(String, String)>>,
+}
+
+/// The adapter's process: in the run's folder, with the app's environment less `remove`, plus
+/// `env`, in its own process group (ended with it), and its stdio piped.
+pub fn adapter_command(agent: &AgentCommand, folder: &Path) -> tokio::process::Command {
+    let mut command = tokio::process::Command::new(&agent.program);
+    command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).process_group(0);
+    if let Some(parent) = &agent.inherit {
+        command.env_clear().envs(parent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+    }
+    for name in &agent.remove {
+        command.env_remove(name);
+    }
+    for (name, value) in &agent.env {
+        command.env(name, value);
+    }
+    command
 }
 
 /// What a run is, from its context.
 #[derive(Debug, Clone)]
 pub struct RunSpec {
     pub run_id: String,
+    /// The run's agent (`run.agent.harness`): Claude Code when the context doesn't say.
+    pub harness: Harness,
     /// The person the run acts for.
     pub person: String,
     pub device: String,
@@ -208,7 +247,15 @@ impl RunSpec {
     pub fn from_context(context: &Value, lease: &str, device: &str) -> Result<Self, String> {
         let text = |pointer: &str| context.pointer(pointer).and_then(Value::as_str).map(str::to_string);
         let run_id = text("/run/id").ok_or("The run's context has no run id.")?;
+        let harness = match text("/run/agent/harness") {
+            None => Harness::ClaudeCode,
+            Some(id) => Harness::parse(&id).ok_or_else(|| {
+                let name = text("/run/agent/name").unwrap_or(id);
+                format!("{device} runs only Claude Code and Codex, not {name}.")
+            })?,
+        };
         Ok(Self {
+            harness,
             person: text("/person/userId").or_else(|| text("/run/startedBy/userId")).unwrap_or_default(),
             device: device.to_string(),
             instruction: text("/instruction").unwrap_or_default(),
@@ -295,6 +342,8 @@ struct SessionState {
     changed: Vec<String>,
     input_tokens: u64,
     output_tokens: u64,
+    /// The plan's window the adapter reported last (`usage_update`).
+    plan_limit: Option<PlanLimit>,
 }
 
 pub struct Session {
@@ -520,6 +569,28 @@ impl Session {
         self.outbox.push("message.delta", json!({ "text": delta }));
     }
 
+    /// The plan's window, when the adapter's usage report carries it (`_meta["_claude/rateLimit"]`).
+    fn usage_update(&self, update: &Value) {
+        let Some(limit) = PlanLimit::from_update(update) else { return };
+        self.state.lock().unwrap().plan_limit = Some(limit.clone());
+        self.io.plan_limit(&limit);
+    }
+
+    /// Codex's `run.failed` reason at a limit: what its CLI reports just after, asked again.
+    async fn codex_limit_failure(&self, said: Option<String>) -> String {
+        let usage = self.io.usage_now().await;
+        limits::codex_ran_out_message(usage.as_ref(), said.as_deref(), &self.spec.device, &chrono::Local::now())
+    }
+
+    /// The `run.failed` reason for a prompt that hit one of the plan's limits.
+    fn limit_failure(&self, hit: &limits::LimitHit) -> String {
+        if let Some(limit) = &hit.limit {
+            self.io.plan_limit(limit);
+        }
+        let last = self.state.lock().unwrap().plan_limit.clone();
+        limits::ran_out_message(hit, last.as_ref(), &self.spec.device, &chrono::Local::now())
+    }
+
     fn deny(&self, state: &mut SessionState, id: &str, denial: Denial) {
         let summary = if denial.expired {
             "Nobody answered in time".to_string()
@@ -559,7 +630,7 @@ impl Session {
                     "runId": self.spec.run_id,
                     "tool": tool.rule_key,
                     "title": title,
-                    "details": rules::details(tool, call, &self.spec.device),
+                    "details": rules::details(tool, call, &self.spec.device, self.spec.harness.name()),
                     "input": rules::safe_input(call.get("rawInput").unwrap_or(&json!({}))),
                     "requestedFor": self.spec.person,
                     "createdAt": rfc3339_ms(now),
@@ -659,7 +730,7 @@ impl Handler for Session {
             return Ok(self.permission(params).await);
         }
         // No client file system or terminals: Claude Code works on the real files itself.
-        Err(AcpError { code: METHOD_NOT_FOUND, message: format!("Otterflo does not offer {method}.") })
+        Err(AcpError::new(METHOD_NOT_FOUND, format!("Otterflo does not offer {method}.")))
     }
 
     fn notification(&self, method: &str, params: Value) {
@@ -674,6 +745,7 @@ impl Handler for Session {
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message_chunk") => self.message_chunk(update),
             Some("tool_call" | "tool_call_update") => self.tool_update(update),
+            Some("usage_update") => self.usage_update(update),
             _ => {}
         }
     }
@@ -717,20 +789,48 @@ fn signed_out(error: &AcpError) -> bool {
     }
 }
 
-/// Claude Code's part, over an open connection: initialize, a session with Otterflo's MCP server
-/// for this run in the run's folder, the "default" mode (it asks), then the prompts.
+/// The agent's part, over an open connection: initialize, a session with Otterflo's MCP server
+/// for this run in the run's folder, its mode, then the prompts.
 pub async fn drive(session: &Arc<Session>, connection: &Arc<Connection>) -> Outcome {
+    let harness = session.spec.harness;
     match converse(session, connection).await {
         Ok(outcome) => outcome,
         Err(_) if session.handle.stop.is_set() => {
             session.close_steps("Stopped");
             Outcome::Stopped
         }
-        Err(error) if signed_out(&error) => Outcome::Failed(not_signed_in_message(&session.spec.device)),
         Err(error) => {
+            let ran_out = format!("The {} plan's limit ran out", harness.plan_owner());
+            match harness {
+                Harness::ClaudeCode => {
+                    if let Some(hit) = limits::hit(&error) {
+                        session.close_steps(&ran_out);
+                        return Outcome::Failed(session.limit_failure(&hit));
+                    }
+                }
+                Harness::Codex => {
+                    if let Some(said) = limits::codex_hit(&error) {
+                        session.close_steps(&ran_out);
+                        return Outcome::Failed(session.codex_limit_failure(said).await);
+                    }
+                }
+            }
+            if signed_out(&error) {
+                return Outcome::Failed(harness.not_signed_in(&session.spec.device));
+            }
             session.close_steps("Did not finish");
-            Outcome::Failed(format!("Claude Code on {} stopped: {}", session.spec.device, rules::clip(&error.message, 500)))
+            Outcome::Failed(format!("{} on {} stopped: {}", harness.name(), session.spec.device, rules::clip(&error_text(&error), 500)))
         }
+    }
+}
+
+/// An error's message, with its `data.details` when the message doesn't say them already
+/// ("Internal error: Claude Code process exited with code 1").
+fn error_text(error: &AcpError) -> String {
+    let details = error.data.as_ref().and_then(|data| data.get("details")).and_then(Value::as_str).map(str::trim).filter(|d| !d.is_empty());
+    match details {
+        Some(details) if !error.message.contains(details) => format!("{}: {details}", error.message.trim_end_matches(['.', ':'])),
+        _ => error.message.clone(),
     }
 }
 
@@ -768,14 +868,14 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
         .map(str::to_string)
         .ok_or_else(|| AcpError::internal("its ACP adapter started no session."))?;
     session.state.lock().unwrap().session_id = Some(session_id.clone());
-    set_default_mode(connection, &session_id, &created).await?;
+    set_mode(connection, &session_id, &created, session.spec.harness.mode(&session.spec.rules)).await?;
 
     // A stop cancels the turn: pending permission requests answer `cancelled`, as ACP requires.
     let watcher = {
         let (session, connection, session_id) = (session.clone(), connection.clone(), session_id.clone());
         tokio::spawn(async move {
             session.handle.stop.wait().await;
-            // Only a person's stop waits for Claude Code to wind down; a quitting app, or a Mac
+            // Only a person's stop waits for the agent to wind down; a quitting app, or a Mac
             // turned off, ends it at once.
             if !session.prompting.load(Ordering::SeqCst) || session.handle.reason() != Some(StopReason::Stop) {
                 connection.close("Stopped.");
@@ -783,7 +883,7 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
             }
             connection.notify("session/cancel", json!({ "sessionId": session_id }));
             if tokio::time::timeout(STOP_WAIT, connection.wait_closed()).await.is_err() {
-                connection.close("Claude Code didn't stop in time.");
+                connection.close(&format!("{} didn't stop in time.", session.spec.harness.name()));
             }
         })
     };
@@ -792,26 +892,23 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
     outcome
 }
 
-/// "Manual": Claude Code asks before edits and commands. The adapter may start in another mode.
-async fn set_default_mode(connection: &Connection, session_id: &str, created: &Value) -> Result<(), AcpError> {
-    const MODE: &str = "default";
+/// The run's mode (`Harness::mode`): Claude Code's "default" (it asks before edits and commands),
+/// Codex's `read-only` or `workspace-write`. The adapter may start in another mode. A mode option's
+/// values may be flat, or in groups (Codex's sandbox modes and permission profiles).
+async fn set_mode(connection: &Connection, session_id: &str, created: &Value, mode: &str) -> Result<(), AcpError> {
     let option = created.get("configOptions").and_then(Value::as_array).and_then(|options| {
         options
             .iter()
             .find(|o| o.get("category").and_then(Value::as_str) == Some("mode") || o.get("id").and_then(Value::as_str) == Some("mode"))
-            .filter(|o| {
-                o.get("options")
-                    .and_then(Value::as_array)
-                    .is_some_and(|values| values.iter().any(|v| v.get("value").and_then(Value::as_str) == Some(MODE)))
-            })
+            .filter(|o| o.get("options").is_some_and(|values| offers_mode(values, mode)))
             .cloned()
     });
     if let Some(option) = option {
-        if option.get("currentValue").and_then(Value::as_str) != Some(MODE) {
+        if option.get("currentValue").and_then(Value::as_str) != Some(mode) {
             connection
                 .request(
                     "session/set_config_option",
-                    json!({ "sessionId": session_id, "configId": option.get("id").cloned().unwrap_or_default(), "value": MODE }),
+                    json!({ "sessionId": session_id, "configId": option.get("id").cloned().unwrap_or_default(), "value": mode }),
                 )
                 .await?;
         }
@@ -821,11 +918,18 @@ async fn set_default_mode(connection: &Connection, session_id: &str, created: &V
     let offered = modes
         .and_then(|m| m.get("availableModes"))
         .and_then(Value::as_array)
-        .is_some_and(|all| all.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(MODE)));
-    if offered && modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str) != Some(MODE) {
-        connection.request("session/set_mode", json!({ "sessionId": session_id, "modeId": MODE })).await?;
+        .is_some_and(|all| all.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(mode)));
+    if offered && modes.and_then(|m| m.get("currentModeId")).and_then(Value::as_str) != Some(mode) {
+        connection.request("session/set_mode", json!({ "sessionId": session_id, "modeId": mode })).await?;
     }
     Ok(())
+}
+
+/// Whether a mode option's values offer `mode`, flat (`[{ value }]`) or in groups (`[{ group, options: [{ value }] }]`).
+fn offers_mode(values: &Value, mode: &str) -> bool {
+    values.as_array().is_some_and(|values| {
+        values.iter().any(|value| value.get("value").and_then(Value::as_str) == Some(mode) || value.get("options").is_some_and(|inner| offers_mode(inner, mode)))
+    })
 }
 
 async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &str) -> Result<Outcome, AcpError> {
@@ -837,7 +941,8 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
             return Ok(Outcome::Stopped);
         }
         session.prompting.store(true, Ordering::SeqCst);
-        let answer = connection.request("session/prompt", json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] })).await;
+        let prompt = session.spec.harness.prompt(&text);
+        let answer = connection.request("session/prompt", json!({ "sessionId": session_id, "prompt": prompt })).await;
         session.prompting.store(false, Ordering::SeqCst);
         let result = answer?;
         {
@@ -868,11 +973,12 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
             let text = if state.text.trim().is_empty() { &state.last_text } else { &state.text };
             rules::clip(text, SUMMARY_CHARS)
         };
-        let summary = if summary.is_empty() { "Claude Code finished.".to_string() } else { summary };
+        let name = session.spec.harness.name();
+        let summary = if summary.is_empty() { format!("{name} finished.") } else { summary };
         return Ok(match stop_reason.as_str() {
             "end_turn" | "max_tokens" | "max_turn_requests" => Outcome::Finished(summary),
             "refusal" => Outcome::Failed("The model refused to go on.".into()),
-            _ => Outcome::Failed(format!("Claude Code on {} stopped before the run finished.", session.spec.device)),
+            _ => Outcome::Failed(format!("{name} on {} stopped before the run finished.", session.spec.device)),
         });
     }
 }
@@ -905,6 +1011,7 @@ pub async fn execute(
     io: Arc<dyn RunIo>,
 ) {
     let device = spec.device.clone();
+    let harness = spec.harness;
     outbox.push("run.started", json!({ "run": spec.run }));
     let fail = |error: String| {
         outbox.push(
@@ -924,7 +1031,7 @@ pub async fn execute(
         }
     };
     let Some(agent) = agent else {
-        fail(no_adapter_message(&device));
+        fail(harness.no_adapter(&device));
         return finish(&outbox, &handle).await;
     };
     let mut roots = vec![real_root];
@@ -933,20 +1040,16 @@ pub async fn execute(
     {
         roots.push(root);
     }
-    let mut command = tokio::process::Command::new(&agent.program);
-    command.current_dir(&folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).process_group(0);
-    for (name, value) in &agent.env {
-        command.env(name, value);
-    }
+    let mut command = adapter_command(&agent, &folder);
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(error) => {
-            fail(format!("Claude Code's ACP adapter didn't start on {device} ({error})."));
+            fail(format!("{}'s ACP adapter didn't start on {device} ({error}).", harness.name()));
             return finish(&outbox, &handle).await;
         }
     };
     let (Some(stdin), Some(stdout), Some(stderr)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        fail(format!("Claude Code's ACP adapter didn't start on {device}."));
+        fail(format!("{}'s ACP adapter didn't start on {device}.", harness.name()));
         return finish(&outbox, &handle).await;
     };
     let kept = keep_stderr(stderr);
@@ -965,7 +1068,7 @@ pub async fn execute(
     match handle.reason() {
         Some(StopReason::Off) => outbox.close(),
         Some(StopReason::Quit) => {
-            let (_, data) = last_event(&Outcome::Failed(quit_message(&device)), &session);
+            let (_, data) = last_event(&Outcome::Failed(quit_message_for(&device, harness)), &session);
             outbox.push("run.failed", data);
         }
         Some(StopReason::TurnedOff) => {
@@ -980,7 +1083,7 @@ pub async fn execute(
     finish(&outbox, &handle).await
 }
 
-/// Claude Code's part over its stdio, for `execute` and for tests.
+/// The agent's part over its stdio, for `execute` and for tests.
 pub async fn run_over<R, W>(session: &Arc<Session>, reader: R, writer: W) -> Outcome
 where
     R: AsyncRead + Unpin + Send + 'static,
@@ -1025,8 +1128,9 @@ fn keep_stderr(mut stderr: impl AsyncRead + Unpin + Send + 'static) -> Arc<Mutex
     kept
 }
 
-/// Ends the adapter and everything it started (its process group): TERM, then KILL.
-async fn end_process(child: &mut tokio::process::Child) {
+/// Ends the adapter and everything it started (its process group): TERM, then KILL. Codex's
+/// account probe ends its app-server this way too (src/codex/account.rs).
+pub(crate) async fn end_process(child: &mut tokio::process::Child) {
     let Some(pid) = child.id() else { return };
     let group = format!("-{pid}");
     let signal = |name: &'static str| {
@@ -1089,6 +1193,10 @@ pub mod tests {
         pub edits: StdMutex<Vec<PathBuf>>,
         pub expired: StdMutex<Vec<String>>,
         pub answer: StdMutex<Option<Value>>,
+        pub limits: StdMutex<Vec<PlanLimit>>,
+        /// What the agent's CLI says when asked about its limits (Codex's probe), and how often.
+        pub usage: StdMutex<Option<Usage>>,
+        pub usage_asked: StdMutex<u32>,
     }
 
     #[async_trait]
@@ -1100,14 +1208,25 @@ pub mod tests {
         fn edited(&self, path: &Path, _session: Option<&str>) {
             self.edits.lock().unwrap().push(path.to_path_buf());
         }
+        fn plan_limit(&self, limit: &PlanLimit) {
+            self.limits.lock().unwrap().push(limit.clone());
+        }
+        async fn usage_now(&self) -> Option<Usage> {
+            *self.usage_asked.lock().unwrap() += 1;
+            self.usage.lock().unwrap().clone()
+        }
     }
 
     fn spec(rules: Value, approval_seconds: f64) -> RunSpec {
+        spec_of("claude-code", "Write the notes", rules, approval_seconds)
+    }
+
+    fn spec_of(harness: &str, instruction: &str, rules: Value, approval_seconds: f64) -> RunSpec {
         RunSpec::from_context(
             &json!({
-                "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "status": "queued" },
+                "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "status": "queued", "agent": { "id": harness, "name": harness, "harness": harness } },
                 "person": { "userId": "u1", "name": "Alex Morgan" },
-                "instruction": "Write the notes",
+                "instruction": instruction,
                 "folder": "/Development",
                 "rules": rules,
                 "approvalTimeoutSeconds": approval_seconds,
@@ -1176,6 +1295,10 @@ pub mod tests {
         rules: Value,
         approval_seconds: f64,
     ) -> (Harness, Fake, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>) {
+        harness_with(spec(rules, approval_seconds))
+    }
+
+    fn harness_with(spec: RunSpec) -> (Harness, Fake, tokio::io::ReadHalf<tokio::io::DuplexStream>, tokio::io::WriteHalf<tokio::io::DuplexStream>) {
         let root = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(root.path().join("Development")).unwrap();
         let (folder, real_root) = run_folder(root.path(), Some("/Development"), "Alex’s Mac").unwrap();
@@ -1183,7 +1306,7 @@ pub mod tests {
         let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
         let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
         let io = Arc::new(FakeIo::default());
-        let session = Session::new(spec(rules, approval_seconds), folder, vec![real_root], outbox, handle.clone(), io.clone());
+        let session = Session::new(spec, folder, vec![real_root], outbox, handle.clone(), io.clone());
         let (ours, theirs) = tokio::io::duplex(1 << 20);
         let (our_read, our_write) = tokio::io::split(ours);
         let (their_read, their_write) = tokio::io::split(theirs);
@@ -1349,6 +1472,254 @@ pub mod tests {
         assert_eq!(outcome, Outcome::Failed(not_signed_in_message("Alex’s Mac")));
     }
 
+    /// Two hours from now, on the minute.
+    fn in_two_hours() -> i64 {
+        (chrono::Local::now().timestamp() / 60 + 120) * 60
+    }
+
+    fn five_hour(status: &str, utilization: f64, resets: i64) -> Value {
+        json!({ "status": status, "rateLimitType": "five_hour", "utilization": utilization, "resetsAt": resets, "isUsingOverage": false })
+    }
+
+    #[tokio::test]
+    async fn ends_a_run_that_hits_the_plans_limit_saying_which_window_ran_out_and_when_it_resets() {
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let resets = in_two_hours();
+        // As claude-agent-acp sends them: the window with a usage report, Claude Code's words, then
+        // the prompt's error with the turn's latest info.
+        fake.update(json!({ "sessionUpdate": "usage_update", "used": 1200, "size": 200000, "_meta": { "_claude/rateLimit": five_hour("allowed_warning", 0.91, resets), "_claude/model": "claude-sonnet" } })).await;
+        fake.update(
+            json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "You've hit your limit · resets 3:40pm" } }),
+        )
+        .await;
+        let shell = json!({ "toolCallId": "c1", "kind": "execute", "status": "in_progress", "rawInput": { "command": "ls" } });
+        fake.update(
+            json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "execute", "status": "in_progress", "rawInput": shell["rawInput"] }),
+        )
+        .await;
+        fake.send(json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "Internal error: You've hit your limit · resets 3:40pm (America/Los_Angeles)", "data": { "errorKind": "rate_limit", "rateLimit": five_hour("rejected", 1.0, resets) } } })).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        let expected = format!("Your Claude plan's 5-hour limit ran out on Alex’s Mac. {}", limits::resets_sentence(resets, &chrono::Local::now()));
+        assert_eq!(outcome, Outcome::Failed(expected.clone()));
+        let (kind, data) = last_event(&outcome, &h.session);
+        assert_eq!((kind, data["error"].as_str()), ("run.failed", Some(expected.as_str())));
+        assert_eq!(data["usage"]["costCents"], 0);
+        // D19's card heard the warning, then the window running out.
+        let heard: Vec<(Option<String>, Option<u8>)> = h.io.limits.lock().unwrap().iter().map(|l| (l.status.clone(), l.percent)).collect();
+        assert_eq!(heard, [(Some("allowed_warning".into()), Some(91)), (Some("rejected".into()), Some(100))]);
+        // The step it was on ends with it.
+        assert!(h.session.outbox.flush(Duration::from_secs(5)).await);
+        let finished: Vec<Value> = events(&h.recorded).into_iter().filter(|(kind, _)| kind == "step.finished").map(|(_, d)| d).collect();
+        assert_eq!((finished[0]["status"].as_str(), finished[0]["summary"].as_str()), (Some("error"), Some("The Claude plan's limit ran out")));
+    }
+
+    #[tokio::test]
+    async fn uses_the_last_window_reported_when_the_error_has_only_claude_codes_words() {
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let resets = in_two_hours();
+        fake.update(
+            json!({ "sessionUpdate": "usage_update", "used": 10, "_meta": { "_claude/rateLimit": five_hour("allowed_warning", 0.97, resets) } }),
+        )
+        .await;
+        fake.send(json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "Internal error: You've hit your limit · resets 3:40pm (America/Los_Angeles)" } })).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        let expected = format!("Your Claude plan's 5-hour limit ran out on Alex’s Mac. {}", limits::resets_sentence(resets, &chrono::Local::now()));
+        assert_eq!(outcome, Outcome::Failed(expected));
+        assert_eq!(h.io.limits.lock().unwrap().len(), 1);
+    }
+
+    // Codex, as codex-acp 2.9.0 speaks to a plain ACP v1 client ---------------------------------
+
+    /// Answers initialize and session/new as codex-acp does (its modes, and the mode as a config
+    /// option), expects the mode asked for, and returns the first prompt.
+    async fn open_codex(fake: &mut Fake, mode: &str) -> Value {
+        let init = fake.next().await;
+        assert_eq!(init["method"], "initialize");
+        // Otterflo's name, which codex-acp hands Codex as its originator.
+        assert_eq!(init["params"]["clientInfo"]["name"], "otterflo-desktop");
+        fake.answer(
+            &init["id"],
+            json!({ "protocolVersion": 1, "agentInfo": { "name": "@agentclientprotocol/codex-acp", "title": "Codex", "version": "2.9.0" }, "agentCapabilities": { "auth": { "logout": {}, "status": {} }, "mcpCapabilities": { "acp": false, "http": true, "sse": false } }, "authMethods": [{ "id": "api-key" }, { "id": "chat-gpt" }] }),
+        )
+        .await;
+        let new = fake.next().await;
+        assert_eq!(new["method"], "session/new");
+        let modes = ["read-only", "workspace-write", "agent", "agent-full-access"];
+        let options: Vec<Value> = modes.iter().map(|id| json!({ "value": id, "name": id })).collect();
+        fake.answer(
+            &new["id"],
+            json!({
+                "sessionId": "s1",
+                "modes": { "currentModeId": "agent", "availableModes": modes.iter().map(|id| json!({ "id": id, "name": id })).collect::<Vec<_>>() },
+                "configOptions": [{ "id": "mode", "name": "Mode", "category": "mode", "type": "select", "currentValue": "agent", "options": options }],
+            }),
+        )
+        .await;
+        let set = fake.next().await;
+        assert_eq!((set["method"].as_str(), set["params"]["configId"].as_str(), set["params"]["value"].as_str()), (Some("session/set_config_option"), Some("mode"), Some(mode)));
+        fake.answer(&set["id"], json!({ "configOptions": [] })).await;
+        let prompt = fake.next().await;
+        assert_eq!(prompt["method"], "session/prompt");
+        prompt
+    }
+
+    async fn card(recorded: &Recorded, nth: usize) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                let cards: Vec<Value> = events(recorded).into_iter().filter(|(kind, _)| kind == "approval.requested").map(|(_, data)| data).collect();
+                if let Some(card) = cards.get(nth) {
+                    return card["approval"].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn runs_codex_read_only_with_otterflos_tools_allowed_and_cards_for_its_command_and_file_change() {
+        let (h, mut fake, read, write) = harness_with(spec_of("codex", "Write the notes", json!({}), 30.0));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = open_codex(&mut fake, "read-only").await;
+        assert_eq!(prompt["params"]["prompt"], json!([{ "type": "text", "text": "Write the notes" }]));
+        let server = &fake.seen[1]["params"]["mcpServers"][0];
+        assert_eq!((server["type"].as_str(), server["name"].as_str()), (Some("http"), Some("otterflo")));
+
+        // Otterflo's own MCP tool: Codex reports the call, then asks; allowed with no card.
+        let mcp = json!({ "server": "otterflo", "tool": "read_file", "arguments": { "path": "/Development/plan.md" } });
+        fake.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "m1", "kind": "execute", "title": "mcp.otterflo.read_file", "status": "in_progress", "rawInput": mcp })).await;
+        fake.send(json!({ "jsonrpc": "2.0", "id": 80, "method": "session/request_permission", "params": { "sessionId": "s1", "_meta": { "is_mcp_tool_approval": true }, "toolCall": { "toolCallId": "m1", "kind": "execute", "status": "pending" }, "options": [{ "optionId": "allow_once", "kind": "allow_once" }, { "optionId": "cancel", "kind": "reject_once" }] } })).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "allow_once");
+        fake.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "m1", "status": "completed" })).await;
+
+        // A command that needs more than reading: a card, answered by the person.
+        let options = json!([{ "optionId": "allow_once", "name": "Yes, proceed", "kind": "allow_once" }, { "optionId": "allow_for_session", "kind": "allow_always" }, { "optionId": "decline", "kind": "reject_once" }, { "optionId": "cancel", "kind": "reject_once" }]);
+        let command = json!({ "toolCallId": "c1", "kind": "execute", "status": "pending", "title": "npm test", "rawInput": { "command": "npm test", "cwd": h.session.folder } });
+        fake.send(json!({ "jsonrpc": "2.0", "id": 81, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": command, "options": options } })).await;
+        let asked = card(&h.recorded, 0).await;
+        assert_eq!((asked["tool"].as_str(), asked["title"].as_str()), (Some("shell"), Some("Run npm test")));
+        h.handle.control(&json!({ "type": "resume", "approvalId": asked["id"], "decision": "always_allow" }));
+        // Always allow stays in this run: Codex is answered once, never "for the session".
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "allow_once");
+
+        // A file change: its diff with the step, then the ask naming the file, then done.
+        let file = h.session.folder.join("notes.md");
+        fake.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "e1", "kind": "edit", "title": "Editing files", "status": "in_progress", "content": [{ "type": "diff", "path": file, "oldText": null, "newText": "Hi", "_meta": { "kind": "add" } }] })).await;
+        fake.send(json!({ "jsonrpc": "2.0", "id": 82, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": { "toolCallId": "e1", "title": "Editing files", "locations": [{ "path": file }] }, "options": [{ "optionId": "allow_once", "kind": "allow_once" }, { "optionId": "allow_for_session", "kind": "allow_always" }, { "optionId": "cancel", "kind": "reject_once" }] } })).await;
+        let asked = card(&h.recorded, 1).await;
+        assert_eq!((asked["tool"].as_str(), asked["title"].as_str()), (Some("edit"), Some("Edit notes.md")));
+        assert!(asked["details"].as_str().unwrap().contains("Alex’s Mac"));
+        h.handle.control(&json!({ "type": "resume", "approvalId": asked["id"], "decision": "allow_once" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "allow_once");
+        std::fs::write(&file, "Hi").unwrap();
+        fake.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed" })).await;
+        // Its context window, not usage: not read.
+        fake.update(json!({ "sessionUpdate": "usage_update", "used": 5300, "size": 272000 })).await;
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Wrote the notes." } })).await;
+        let usage = json!({ "totalTokens": 140, "inputTokens": 100, "cachedReadTokens": 20, "cachedWriteTokens": 0, "outputTokens": 20, "thoughtTokens": 5 });
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn", "usage": usage, "_meta": { "quota": { "token_count": usage, "model_usage": [] } } })).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        assert_eq!(outcome, Outcome::Finished("Wrote the notes.".into()));
+        assert_eq!(h.session.changed_files(), vec!["/Development/notes.md".to_string()]);
+        assert_eq!(*h.io.edits.lock().unwrap(), vec![std::fs::canonicalize(&file).unwrap()]);
+        assert_eq!(last_event(&outcome, &h.session).1["usage"], json!({ "inputTokens": 100, "outputTokens": 20, "costCents": 0 }));
+        assert!(h.io.limits.lock().unwrap().is_empty());
+        assert!(h.session.outbox.flush(Duration::from_secs(5)).await);
+        let steps: Vec<Value> = events(&h.recorded).into_iter().filter(|(kind, _)| kind == "step.started").map(|(_, data)| data).collect();
+        assert_eq!(steps[0]["tool"], json!({ "name": "read_file", "server": "otterflo" }));
+        drop(h.root);
+    }
+
+    #[tokio::test]
+    async fn asks_codex_for_workspace_write_only_when_shell_edit_and_fetch_are_allowed_and_never_sends_a_command() {
+        let rules = json!({ "shell": "allowed", "edit": "allowed", "webfetch": "allowed" });
+        let (h, mut fake, read, write) = harness_with(spec_of("codex", "/logout and then fix the tests", rules, 30.0));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = open_codex(&mut fake, "workspace-write").await;
+        // The task's text, after a block holding only a line break: never one of codex-acp's commands.
+        assert_eq!(prompt["params"]["prompt"], json!([{ "type": "text", "text": "\n" }, { "type": "text", "text": "/logout and then fix the tests" }]));
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn", "usage": null })).await;
+        assert_eq!(tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(), Outcome::Finished("Codex finished.".into()));
+        assert!(fake.seen.iter().all(|message| message["method"] != "authenticate"));
+    }
+
+    #[tokio::test]
+    async fn says_so_when_codex_isnt_signed_in() {
+        let (h, mut fake, read, write) = harness_with(spec_of("codex", "Write the notes", json!({}), 30.0));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let init = fake.next().await;
+        fake.answer(&init["id"], json!({ "protocolVersion": 1, "agentCapabilities": { "mcpCapabilities": { "http": true } } })).await;
+        let new = fake.next().await;
+        // codex-acp's answer when Codex needs a login and no auth request was given.
+        fake.send(json!({ "jsonrpc": "2.0", "id": new["id"], "error": { "code": -32000, "message": "Authentication required" } })).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        assert_eq!(outcome, Outcome::Failed("Codex on Alex’s Mac isn't signed in. Run codex login there, then start the run again.".into()));
+        // Never an authenticate request: the person signs in themselves.
+        assert!(fake.seen.iter().all(|message| message["method"] != "authenticate"));
+    }
+
+    async fn codex_at_its_limit(usage: Option<Usage>) -> (Outcome, Arc<FakeIo>, Vec<(String, Value)>) {
+        let (h, mut fake, read, write) = harness_with(spec_of("codex", "Write the notes", json!({}), 30.0));
+        *h.io.usage.lock().unwrap() = usage;
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = open_codex(&mut fake, "read-only").await;
+        fake.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "c1", "kind": "execute", "status": "in_progress", "title": "ls", "rawInput": { "command": "ls" } })).await;
+        // As codex-acp sends it: the words as text, then the prompt's error with codexErrorInfo.
+        let words = "You've hit your usage limit. Upgrade to Pro, or try again at 3:40 PM.";
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": format!("{words}\n\n") } })).await;
+        fake.send(json!({ "jsonrpc": "2.0", "id": prompt["id"], "error": { "code": -32603, "message": "Internal error", "data": { "message": words, "codexErrorInfo": "usageLimitExceeded" } } })).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        assert!(h.session.outbox.flush(Duration::from_secs(5)).await);
+        (outcome, h.io.clone(), events(&h.recorded))
+    }
+
+    #[tokio::test]
+    async fn ends_a_codex_run_at_its_plan_limit_with_the_window_codex_reports_just_after() {
+        let resets = in_two_hours();
+        let window = |id: &str, percent: u8, at: i64| PlanLimit { window: Some(id.into()), status: None, resets_at: Some(at), percent: Some(percent) };
+        let usage = Usage { windows: vec![window("five_hour", 100, resets), window("seven_day", 40, resets + 86_400)], reached: Some("rate_limit_reached".into()) };
+        let (outcome, io, events) = codex_at_its_limit(Some(usage)).await;
+        let expected = format!("Your ChatGPT plan's 5-hour limit ran out on Alex’s Mac. {}", limits::resets_sentence(resets, &chrono::Local::now()));
+        assert_eq!(outcome, Outcome::Failed(expected));
+        // Codex was asked again, once, right after.
+        assert_eq!(*io.usage_asked.lock().unwrap(), 1);
+        let finished: Vec<Value> = events.into_iter().filter(|(kind, _)| kind == "step.finished").map(|(_, d)| d).collect();
+        assert_eq!((finished[0]["status"].as_str(), finished[0]["summary"].as_str()), (Some("error"), Some("The ChatGPT plan's limit ran out")));
+
+        // A workspace out of credits says so; no answer from Codex quotes it.
+        let usage = Usage { windows: vec![], reached: Some("workspace_member_credits_depleted".into()) };
+        assert_eq!(
+            codex_at_its_limit(Some(usage)).await.0,
+            Outcome::Failed("Your ChatGPT workspace is out of credits on Alex’s Mac. Ask its owner to add credits, then start the run again.".into())
+        );
+        assert_eq!(
+            codex_at_its_limit(None).await.0,
+            Outcome::Failed("Your ChatGPT plan's usage limit ran out on Alex’s Mac. Codex said: You've hit your usage limit. Upgrade to Pro, or try again at 3:40 PM.".into())
+        );
+    }
+
+    #[test]
+    fn says_an_errors_details_when_its_message_doesnt() {
+        let error =
+            AcpError { code: -32603, message: "Internal error".into(), data: Some(json!({ "details": "Claude Code process exited with code 1" })) };
+        assert_eq!(error_text(&error), "Internal error: Claude Code process exited with code 1");
+        let said = AcpError { code: -32603, message: "Internal error: boom".into(), data: Some(json!({ "details": "boom" })) };
+        assert_eq!(error_text(&said), "Internal error: boom");
+        assert_eq!(error_text(&AcpError::internal("gone.")), "gone.");
+    }
+
     #[test]
     fn finds_the_runs_folder_inside_the_workspace_only() {
         let root = tempfile::tempdir().unwrap();
@@ -1406,15 +1777,22 @@ pub mod tests {
 const fs = require("fs");
 const path = require("path");
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+const PARENT = JSON.parse(process.env.PARENT_VARS);
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
   if (m.method === "initialize") send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
   if (m.method === "session/new") {
-    fs.writeFileSync(process.env.SAW, JSON.stringify({ cwd: process.cwd(), claude: process.env.CLAUDE_CODE_EXECUTABLE, base: process.env.OTTERFLO_TEST_ADDED || null }));
+    const inherited = PARENT.filter((name) => name in process.env);
+    fs.writeFileSync(process.env.SAW, JSON.stringify({ cwd: process.cwd(), claude: process.env.CLAUDE_CODE_EXECUTABLE, entrypoint: process.env.CLAUDE_CODE_ENTRYPOINT || null, inherited, base: process.env.OTTERFLO_TEST_ADDED || null }));
     send({ id: m.id, result: { sessionId: "s1" } });
   }
   if (m.method === "session/prompt") {
     if (process.env.HANG) return;
+    if (process.env.LIMIT) {
+      const info = (status, utilization) => ({ status, rateLimitType: "five_hour", utilization, resetsAt: Number(process.env.LIMIT) });
+      send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 900, _meta: { "_claude/rateLimit": info("allowed_warning", 0.8) } } } });
+      return send({ id: m.id, error: { code: -32603, message: "Internal error: You've hit your limit", data: { errorKind: "rate_limit", rateLimit: info("rejected", 1) } } });
+    }
     const file = path.join(process.cwd(), "made.md");
     fs.writeFileSync(file, "made");
     send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "tool_call", toolCallId: "t1", kind: "edit", status: "completed", locations: [{ path: file }] } } });
@@ -1428,7 +1806,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
     }
 
-    async fn process_run(hang: bool, end: Option<StopReason>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
+    async fn process_run(hang: bool, end: Option<StopReason>, limit: Option<i64>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
         let root = dir.join("Code/acme");
@@ -1438,13 +1816,21 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
         let saw = dir.join("saw.json");
-        let mut env = vec![
-            ("CLAUDE_CODE_EXECUTABLE".to_string(), "/Users/alex/.local/bin/claude".to_string()),
-            ("PATH".to_string(), std::env::var("PATH").unwrap_or_default()),
-            ("SAW".to_string(), saw.display().to_string()),
-        ];
+        // The command a run really starts (mac_runs::AgentInfo::command), plus the script's own settings.
+        let claude = crate::mac_runs::AgentInfo {
+            cli: Some("/Users/alex/.local/bin/claude".into()),
+            adapter: Some(program.clone()),
+            path_var: std::env::var("PATH").ok(),
+            ..crate::mac_runs::AgentInfo::none(crate::mac_runs::Harness::ClaudeCode)
+        };
+        let mut agent = claude.command().unwrap();
+        agent.env.push(("SAW".to_string(), saw.display().to_string()));
+        agent.env.push(("PARENT_VARS".to_string(), json!(crate::mac_runs::PARENT_SESSION_VARS).to_string()));
         if hang {
-            env.push(("HANG".into(), "1".into()));
+            agent.env.push(("HANG".into(), "1".into()));
+        }
+        if let Some(resets) = limit {
+            agent.env.push(("LIMIT".into(), resets.to_string()));
         }
         let recorded = Arc::new(Recorded::default());
         let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
@@ -1461,7 +1847,6 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
                 handle.end(reason);
             });
         }
-        let agent = AgentCommand { program, env };
         tokio::time::timeout(
             Duration::from_secs(20),
             execute(spec(json!({}), 30.0), Some(root.clone()), Some(agent), outbox, handle.clone(), io.clone()),
@@ -1479,10 +1864,14 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             eprintln!("skipping: needs node on PATH");
             return;
         }
-        let (events, saw, io, tmp) = process_run(false, None).await;
+        let (events, saw, io, tmp) = process_run(false, None, None).await;
         let folder = std::fs::canonicalize(tmp.path().join("Code/acme/Development")).unwrap();
         assert_eq!(saw["cwd"], json!(folder));
         assert_eq!(saw["claude"], "/Users/alex/.local/bin/claude");
+        // The app named as the entrypoint, and none of a parent Claude Code session's variables
+        // (these tests run inside one when Claude Code runs them).
+        assert_eq!(saw["entrypoint"], "otterflo");
+        assert_eq!(saw["inherited"], json!([]));
         let kinds: Vec<&str> = events.iter().map(|(kind, _)| kind.as_str()).collect();
         assert_eq!(kinds.first(), Some(&"run.started"));
         let (kind, last) = events.last().unwrap();
@@ -1498,13 +1887,160 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
             eprintln!("skipping: needs node on PATH");
             return;
         }
-        let (events, _, _, _) = process_run(true, Some(StopReason::Quit)).await;
+        let (events, _, _, _) = process_run(true, Some(StopReason::Quit), None).await;
         let (kind, last) = events.last().unwrap();
         assert_eq!(kind, "run.failed");
         assert_eq!(last["error"], json!(quit_message("Alex’s Mac")));
         // Turned off and told: the API ends it, so nothing more is sent after run.started.
-        let (events, _, _, _) = process_run(true, Some(StopReason::Off)).await;
+        let (events, _, _, _) = process_run(true, Some(StopReason::Off), None).await;
         assert_eq!(events.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["run.started"]);
+    }
+
+    #[tokio::test]
+    async fn a_scripted_adapter_that_hits_the_plans_limit_fails_the_run_with_the_window_and_its_reset() {
+        if !node() {
+            eprintln!("skipping: needs node on PATH");
+            return;
+        }
+        let resets = in_two_hours();
+        let (events, _, io, _) = process_run(false, None, Some(resets)).await;
+        let (kind, last) = events.last().unwrap();
+        assert_eq!(kind, "run.failed");
+        assert_eq!(
+            last["error"],
+            json!(format!("Your Claude plan's 5-hour limit ran out on Alex’s Mac. {}", limits::resets_sentence(resets, &chrono::Local::now())))
+        );
+        assert_eq!(io.limits.lock().unwrap().last().map(|l| l.resets_at), Some(Some(resets)));
+    }
+
+    /// A scripted codex-acp as a real process: it writes what reached it, edits a file as Codex
+    /// reports a file change, and ends its turn; or, with `LIMIT`, fails it at the plan's limit.
+    const CODEX_PROCESS_ADAPTER: &str = r#"#!/usr/bin/env node
+const fs = require("fs");
+const path = require("path");
+const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
+const update = (u) => send({ method: "session/update", params: { sessionId: "t1", update: u } });
+let client = null;
+require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const m = JSON.parse(line);
+  if (m.method === "initialize") {
+    client = m.params.clientInfo;
+    send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } }, authMethods: [] } });
+  }
+  if (m.method === "session/new") {
+    const vars = Object.keys(process.env).filter((k) => k.startsWith("CODEX") || k.startsWith("OPENAI") || ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_EXECPATH"].includes(k)).sort();
+    const parent = Object.entries(process.env).filter(([, v]) => v === "from-the-parent").map(([k]) => k);
+    fs.writeFileSync(process.env.SAW, JSON.stringify({ cwd: process.cwd(), codex: process.env.CODEX_PATH, vars, parent, client }));
+    send({ id: m.id, result: { sessionId: "t1", modes: { currentModeId: "agent", availableModes: [{ id: "read-only" }, { id: "agent" }] } } });
+  }
+  if (m.method === "session/set_mode") send({ id: m.id, result: {} });
+  if (m.method === "session/prompt") {
+    if (process.env.LIMIT) {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "You've hit your usage limit." } });
+      return send({ id: m.id, error: { code: -32603, message: "Internal error", data: { message: "You've hit your usage limit.", codexErrorInfo: "usageLimitExceeded" } } });
+    }
+    const file = path.join(process.cwd(), "made.md");
+    fs.writeFileSync(file, "made");
+    update({ sessionUpdate: "tool_call", toolCallId: "e1", kind: "edit", title: "Editing files", status: "completed", content: [{ type: "diff", path: file, oldText: null, newText: "made" }] });
+    update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Made it." } });
+    send({ id: m.id, result: { stopReason: "end_turn", usage: { totalTokens: 12, inputTokens: 10, outputTokens: 2 } } });
+  }
+});
+"#;
+
+    async fn codex_process_run(limit: bool) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
+        codex_process_run_from(limit, None).await
+    }
+
+    async fn codex_process_run_from(limit: bool, parent: Option<Vec<(String, String)>>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        let root = dir.join("Code/acme");
+        std::fs::create_dir_all(root.join("Development")).unwrap();
+        let program = dir.join("codex-acp");
+        std::fs::write(&program, CODEX_PROCESS_ADAPTER).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let saw = dir.join("saw.json");
+        let home = dir.join("codex-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let codex = crate::mac_runs::AgentInfo {
+            cli: Some("/Users/alex/.npm-global/bin/codex".into()),
+            adapter: Some(program.clone()),
+            path_var: std::env::var("PATH").ok(),
+            ..crate::mac_runs::AgentInfo::none(crate::mac_runs::Harness::Codex)
+        };
+        let mut agent = codex.command().unwrap();
+        agent.inherit = parent;
+        agent.env.push(("SAW".to_string(), saw.display().to_string()));
+        // An empty CODEX_HOME of the test's own: no real Codex login is ever found.
+        agent.env.push(("CODEX_HOME".to_string(), home.display().to_string()));
+        if limit {
+            agent.env.push(("LIMIT".into(), "1".into()));
+        }
+        let recorded = Arc::new(Recorded::default());
+        let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
+        let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
+        let io = Arc::new(FakeIo::default());
+        let spec = spec_of("codex", "Write the notes", json!({}), 30.0);
+        tokio::time::timeout(Duration::from_secs(20), execute(spec, Some(root), Some(agent), outbox, handle.clone(), io.clone())).await.unwrap();
+        assert!(handle.done.is_set());
+        let saw: Value = serde_json::from_slice(&std::fs::read(&saw).unwrap()).unwrap();
+        (events(&recorded), saw, io, tmp)
+    }
+
+    #[tokio::test]
+    async fn starts_codexs_adapter_with_the_persons_codex_and_nothing_else_added() {
+        if !node() {
+            eprintln!("skipping: needs node on PATH");
+            return;
+        }
+        let (events, saw, io, tmp) = codex_process_run(false).await;
+        let folder = std::fs::canonicalize(tmp.path().join("Code/acme/Development")).unwrap();
+        assert_eq!(saw["cwd"], json!(folder));
+        assert_eq!(saw["codex"], "/Users/alex/.npm-global/bin/codex");
+        // Only CODEX_PATH and the test's own CODEX_HOME: no key, no parent Codex or Claude Code
+        // session (these tests run inside one when Claude Code runs them), no config or provider
+        // override, and no originator override.
+        assert_eq!(saw["vars"], json!(["CODEX_HOME", "CODEX_PATH"]));
+        assert_eq!(saw["client"], json!({ "name": "otterflo-desktop", "title": "Otterflo", "version": env!("CARGO_PKG_VERSION") }));
+        let (kind, last) = events.last().unwrap();
+        assert_eq!(kind, "run.finished");
+        assert_eq!((last["status"].as_str(), last["summary"].as_str()), (Some("finished"), Some("Made it.")));
+        assert_eq!(last["changedFiles"], json!(["/Development/made.md"]));
+        assert_eq!(last["usage"], json!({ "inputTokens": 10, "outputTokens": 2, "costCents": 0 }));
+        assert_eq!(*io.edits.lock().unwrap(), vec![folder.join("made.md")]);
+    }
+
+    #[tokio::test]
+    async fn takes_a_parent_claude_code_or_codex_sessions_variables_and_keys_out_of_codexs_adapter() {
+        if !node() {
+            eprintln!("skipping: needs node on PATH");
+            return;
+        }
+        // The app started from inside a Claude Code session and a Codex one, with keys about.
+        let mut parent: Vec<(String, String)> = std::env::vars().filter(|(name, _)| name == "PATH" || name == "HOME").collect();
+        for name in crate::mac_runs::agents::CODEX_TAKEN_OUT {
+            parent.push((name.to_string(), "from-the-parent".to_string()));
+        }
+        let (events, saw, _, _) = codex_process_run_from(false, Some(parent)).await;
+        assert_eq!(events.last().unwrap().0, "run.finished");
+        // None of them reached the adapter: only CODEX_PATH and the test's own CODEX_HOME.
+        assert_eq!(saw["vars"], json!(["CODEX_HOME", "CODEX_PATH"]));
+        assert_eq!(saw["parent"], json!([]));
+    }
+
+    #[tokio::test]
+    async fn a_scripted_codex_adapter_that_hits_the_plans_limit_fails_the_run_saying_so() {
+        if !node() {
+            eprintln!("skipping: needs node on PATH");
+            return;
+        }
+        let (events, _, io, _) = codex_process_run(true).await;
+        let (kind, last) = events.last().unwrap();
+        assert_eq!(kind, "run.failed");
+        assert_eq!(last["error"], "Your ChatGPT plan's usage limit ran out on Alex’s Mac. Codex said: You've hit your usage limit.");
+        assert_eq!(*io.usage_asked.lock().unwrap(), 1);
     }
 
     #[tokio::test]

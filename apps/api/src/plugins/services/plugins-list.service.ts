@@ -5,6 +5,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { CloudService } from '../../cloud/services/cloud.service.js';
+import { type GithubProviderId, resolveGithubProvider } from '../../github/lib/github-provider.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -28,7 +29,8 @@ interface OtherPlugin {
   statusMessage: string | null;
   rules: { reads: 'allowed'; changes: { ability: string; label: string; rule: ToolRuleValue } | null; readOnly: boolean };
   detail: Record<string, unknown>;
-  via: 'direct';
+  /** `cloud` for GitHub through Otterflo Cloud's App. */
+  via: 'direct' | 'cloud';
   createdBy: { userId: string; name: string } | null;
   createdAt: string;
   lastUsedAt: string | null;
@@ -100,9 +102,19 @@ export class PluginsListService {
     @InjectEnv() private readonly env: Env,
   ) {}
 
-  private get githubConfigured(): boolean {
-    if (this.env.GITHUB_PROVIDER === 'fake') return true;
-    return this.env.GITHUB_PROVIDER === 'direct' && !!this.env.GITHUB_APP_ID;
+  /**
+   * GitHub on this server (contracts/github.md, "Providers"): the provider GITHUB_PROVIDER names,
+   * whether a workspace can connect it now, and why not. Through Otterflo Cloud it needs the link
+   * with `github` on; a plan limit stops only GitHub's REST calls, never linking or git.
+   */
+  private async github(): Promise<{ provider: GithubProviderId; available: boolean; reason: CatalogReason | null }> {
+    const provider = resolveGithubProvider(this.env);
+    if (provider === 'fake') return { provider, available: true, reason: null };
+    if (provider === 'direct') return { provider, available: !!this.env.GITHUB_APP_ID, reason: this.env.GITHUB_APP_ID ? null : 'github_not_set_up' };
+    const block = await this.cloud.block('github');
+    if (block === null || block === 'plan_limit') return { provider, available: true, reason: null };
+    if (block === 'service_off' || block === 'cloud_unreachable') return { provider, available: false, reason: block };
+    return { provider, available: false, reason: 'github_not_set_up' };
   }
 
   async list(actor: Actor, workspaceId: string): Promise<{ plugins: Array<PluginView | OtherPlugin> }> {
@@ -113,13 +125,14 @@ export class PluginsListService {
       return plugin;
     });
 
-    if (this.githubConfigured) {
+    const github = await this.github();
+    if (github.available || github.provider === 'cloud') {
       const rows: Array<{ id: string; account_login: string; suspended_at: Date | null; installed_by: string | null; installer: string | null; created_at: Date; mounted: number }> =
         await this.db.query(
           `SELECT g."id", g."account_login", g."suspended_at", g."installed_by", u."name" AS "installer", g."created_at",
                   (SELECT count(*)::int FROM "repo_mounts" m WHERE m."workspace_id" = g."workspace_id") AS "mounted"
            FROM "github_installations" g LEFT JOIN "users" u ON u."id" = g."installed_by" WHERE g."workspace_id" = $1 AND g."provider" = $2`,
-          [workspaceId, this.env.GITHUB_PROVIDER],
+          [workspaceId, github.provider],
         );
       const row = rows[0];
       if (row) {
@@ -137,7 +150,7 @@ export class PluginsListService {
           rules: { reads: 'allowed', changes: { ability: 'push', label: 'pushing', rule: await this.gitPushRule(workspaceId) }, readOnly: false },
           // How many repos the App sees needs GitHub: the GitHub section reads them (…/plugins/github/repositories).
           detail: { repos: null, mounted: row.mounted },
-          via: 'direct',
+          via: github.provider === 'cloud' ? 'cloud' : 'direct',
           createdBy: row.installed_by ? { userId: row.installed_by, name: row.installer ?? '' } : null,
           createdAt: new Date(row.created_at).toISOString(),
           lastUsedAt: null,
@@ -258,24 +271,28 @@ export class PluginsListService {
         for (const known of KNOWN_PROVIDERS) entries.push(account(known.id, groupOf(known.id), known.authMethods, false, block));
       } else {
         for (const provider of providers) {
-          if (!provider.authMethods.length || provider.id === 'github') continue;
+          // The cloud lists a provider in its review with no auth methods yet: shown gray, as the ones Otterflo knows say.
+          const inReview = !provider.available && provider.reason === 'in_review';
+          const methods = provider.authMethods.length ? provider.authMethods : inReview ? (KNOWN_PROVIDERS.find((known) => known.id === provider.id)?.authMethods ?? ['oauth2']) : [];
+          if (!methods.length || provider.id === 'github') continue;
           if (provider.id === 'imap' && imapHere) continue;
           if (!provider.available && provider.reason !== 'in_review' && provider.reason !== 'plan_limit') continue;
-          entries.push(account(provider.id, groupFor(provider.id, provider.group), provider.authMethods, provider.available, provider.available ? null : (provider.reason as CatalogReason)));
+          entries.push(account(provider.id, groupFor(provider.id, provider.group), methods, provider.available, provider.available ? null : (provider.reason as CatalogReason)));
         }
       }
     }
     if (this.mail.direct) {
       entries.push({ kind: 'account', provider: 'imap', name: providerName('imap'), group: 'email', via: 'direct', available: true, reason: null, authMethods: ['credentials'], connected: count('imap') });
     }
+    const github = await this.github();
     entries.push({
       kind: 'github',
       provider: 'github',
       name: 'GitHub',
       group: 'dev_and_chat',
-      via: 'direct',
-      available: this.githubConfigured,
-      reason: this.githubConfigured ? null : 'github_not_set_up',
+      via: github.provider === 'cloud' ? 'cloud' : 'direct',
+      available: github.available,
+      reason: github.reason,
       authMethods: ['install'],
       connected: count('github'),
     });

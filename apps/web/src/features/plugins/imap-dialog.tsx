@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
@@ -10,7 +10,9 @@ import {
   Cancel01Icon,
   HugeiconsIcon,
   InformationCircleIcon,
+  Loading03Icon,
   LockIcon,
+  MagicWand01Icon,
   PlayIcon,
   SentIcon,
   Tick02Icon,
@@ -26,6 +28,7 @@ import { timeAgo } from "@/features/chats/format";
 import { pluginsApi, useRefreshAfterConnect } from "./api";
 import { ConnectedView } from "./connect-dialog";
 import {
+  applyLookup,
   checksFromError,
   checkTitle,
   DEFAULT_PORTS,
@@ -33,6 +36,9 @@ import {
   guessSmtpHost,
   imapBody,
   imapProblems,
+  lookupDomain,
+  lookupLine,
+  PROVIDER_NAMES,
   SECURITY_LABELS,
   sendingLine,
   UNTESTED,
@@ -41,23 +47,40 @@ import {
 } from "./imap";
 import { ProviderTile } from "./provider-tile";
 import { TeamChip, toggleEntry, UsedByMenu, useUsedByChoices } from "./used-by";
-import type { Account, MailCheck, MailCheckResult, MailSecurity, OwnerChoice } from "./types";
+import type { Account, MailCheck, MailCheckResult, MailLookup, MailSecurity, OwnerChoice } from "./types";
 
 /*
- * Connect IMAP email (W123): whose mailbox, its servers and app password, the three-step test
- * (signed in, found the inbox, can send), then Connect. On a self-hosted server it runs on
- * Otterflo's own mail client; on hosted Otterflo through Otterflo Cloud. The form is the same either way.
+ * Connect IMAP email (W123): whose mailbox, its address and app password, its servers (looked up
+ * from the address: Otterflo Cloud's list on a linked server, this server's own otherwise), the
+ * three-step test (signed in, found the inbox, can send), then Connect. On a self-hosted server it
+ * runs on Otterflo's own mail client; on hosted Otterflo through Otterflo Cloud. The form is the
+ * same either way.
  */
 
-export function ImapDialog({ open, onClose, onConnected }: { open: boolean; onClose: () => void; onConnected?: (accountId: string) => void }) {
+/** "Connect Gmail instead": the way to that provider's own sign-in here, or null when there is none. */
+export type ConnectInstead = (provider: "gmail" | "microsoft") => (() => void) | null;
+
+export function ImapDialog({
+  open,
+  onClose,
+  onConnected,
+  connectInstead,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onConnected?: (accountId: string) => void;
+  connectInstead?: ConnectInstead;
+}) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      {open ? <ImapContent onClose={onClose} onConnected={onConnected} /> : null}
+      {open ? <ImapContent onClose={onClose} onConnected={onConnected} connectInstead={connectInstead} /> : null}
     </Dialog>
   );
 }
 
-function ImapContent({ onClose, onConnected }: { onClose: () => void; onConnected?: (accountId: string) => void }) {
+type Lookup = { state: "idle" } | { state: "looking"; domain: string } | { state: "done"; lookup: MailLookup } | { state: "failed"; message: string };
+
+function ImapContent({ onClose, onConnected, connectInstead }: { onClose: () => void; onConnected?: (accountId: string) => void; connectInstead?: ConnectInstead }) {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const admin = workspace.role !== "member";
@@ -72,6 +95,10 @@ function ImapContent({ onClose, onConnected }: { onClose: () => void; onConnecte
   const [account, setAccount] = useState<Account | null>(null);
   const refresh = useRefreshAfterConnect(workspace.id);
   const ids = { host: useId(), port: useId(), username: useId(), password: useId(), smtpHost: useId(), smtpPort: useId() };
+  const [lookup, setLookup] = useState<Lookup>({ state: "idle" });
+  // The address looked up last, and the incoming server the lookup filled in: one the person typed stays.
+  const lookedUp = useRef<string | null>(null);
+  const filledHost = useRef<string | null>(null);
   const fingerprint = JSON.stringify(imapBody(draft, true));
   const stale = tested !== null && tested.of !== fingerprint;
 
@@ -86,6 +113,30 @@ function ImapContent({ onClose, onConnected }: { onClose: () => void; onConnecte
     setShown(problems);
     return Object.keys(problems).length === 0;
   };
+
+  /** Looks the address's settings up when it's whole, unless the person typed their own server. */
+  async function lookUp() {
+    const email = draft.username.trim();
+    const domain = lookupDomain(email);
+    if (!domain || email === lookedUp.current) return;
+    if (draft.host.trim() && draft.host.trim() !== filledHost.current) return;
+    lookedUp.current = email;
+    setLookup({ state: "looking", domain });
+    try {
+      const found = await pluginsApi.mailSettings(workspace.id, email);
+      if (lookedUp.current !== email) return;
+      setLookup({ state: "done", lookup: found });
+      if (found.imap) {
+        const ours = filledHost.current;
+        filledHost.current = found.imap.host;
+        // A server the person typed while it looked stays theirs.
+        setDraft((previous) => (!previous.host.trim() || previous.host.trim() === ours ? applyLookup(previous, found) : previous));
+        setShown({});
+      }
+    } catch (error) {
+      if (lookedUp.current === email) setLookup({ state: "failed", message: error instanceof Error ? error.message : "The lookup didn’t run. Type the settings instead." });
+    }
+  }
 
   async function test() {
     if (!check()) return;
@@ -166,49 +217,19 @@ function ImapContent({ onClose, onConnected }: { onClose: () => void; onConnecte
         </div>
         <div className="flex flex-col gap-3.5 px-5 pt-4.5">
           <div className="flex gap-3">
-            <Labeled label="Incoming server" htmlFor={ids.host} error={shown.host} className="min-w-0 flex-1">
-              <Input
-                id={ids.host}
-                size="lg"
-                autoFocus
-                autoComplete="off"
-                spellCheck={false}
-                placeholder="imap.acme.example"
-                value={draft.host}
-                aria-invalid={shown.host ? true : undefined}
-                onChange={(event) => change({ host: event.target.value })}
-              />
-            </Labeled>
-            <Labeled label="Port" htmlFor={ids.port} error={shown.port} className="w-22 shrink-0">
-              <Input
-                id={ids.port}
-                size="lg"
-                inputMode="numeric"
-                value={draft.port}
-                aria-invalid={shown.port ? true : undefined}
-                onChange={(event) => change({ port: event.target.value.replace(/\D/g, "").slice(0, 5) })}
-              />
-            </Labeled>
-            <Labeled label="Security" className="w-33 shrink-0">
-              <SecuritySelect
-                label="Security"
-                value={draft.security}
-                onChange={(security) => change({ security, port: String(DEFAULT_PORTS[security].imap) })}
-              />
-            </Labeled>
-          </div>
-          <div className="flex gap-3">
             <Labeled label="Username" htmlFor={ids.username} error={shown.username} className="min-w-0 flex-1 basis-0">
               <Input
                 id={ids.username}
                 size="lg"
                 type="email"
+                autoFocus
                 autoComplete="off"
                 spellCheck={false}
                 placeholder="sales@acme.example"
                 value={draft.username}
                 aria-invalid={shown.username ? true : undefined}
                 onChange={(event) => change({ username: event.target.value })}
+                onBlur={() => void lookUp()}
               />
             </Labeled>
             <Labeled
@@ -240,6 +261,38 @@ function ImapContent({ onClose, onConnected }: { onClose: () => void; onConnecte
                   </button>
                 </InputGroupAddon>
               </InputGroup>
+            </Labeled>
+          </div>
+          {lookup.state !== "idle" ? <LookupLine lookup={lookup} connectInstead={connectInstead} onClose={onClose} /> : null}
+          <div className="flex gap-3">
+            <Labeled label="Incoming server" htmlFor={ids.host} error={shown.host} className="min-w-0 flex-1">
+              <Input
+                id={ids.host}
+                size="lg"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder="imap.acme.example"
+                value={draft.host}
+                aria-invalid={shown.host ? true : undefined}
+                onChange={(event) => change({ host: event.target.value })}
+              />
+            </Labeled>
+            <Labeled label="Port" htmlFor={ids.port} error={shown.port} className="w-22 shrink-0">
+              <Input
+                id={ids.port}
+                size="lg"
+                inputMode="numeric"
+                value={draft.port}
+                aria-invalid={shown.port ? true : undefined}
+                onChange={(event) => change({ port: event.target.value.replace(/\D/g, "").slice(0, 5) })}
+              />
+            </Labeled>
+            <Labeled label="Security" className="w-33 shrink-0">
+              <SecuritySelect
+                label="Security"
+                value={draft.security}
+                onChange={(security) => change({ security, port: String(DEFAULT_PORTS[security].imap) })}
+              />
             </Labeled>
           </div>
           {editingSmtp ? (
@@ -284,6 +337,66 @@ function ImapContent({ onClose, onConnected }: { onClose: () => void; onConnecte
         </Button>
       </div>
     </DialogContent>
+  );
+}
+
+/** Under the address: the lookup at work, what it filled in and from where, or what to do instead. */
+function LookupLine({ lookup, connectInstead, onClose }: { lookup: Exclude<Lookup, { state: "idle" }>; connectInstead?: ConnectInstead; onClose: () => void }) {
+  if (lookup.state === "looking") {
+    return (
+      <p className="-mt-1 flex h-5 items-center gap-2 text-xs text-muted-foreground" role="status">
+        <HugeiconsIcon icon={Loading03Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 animate-spin" />
+        Looking up {lookup.domain}’s mail settings
+      </p>
+    );
+  }
+  if (lookup.state === "failed") {
+    return (
+      <p className="-mt-1 flex min-h-5 items-center gap-2 text-xs text-muted-foreground" role="status">
+        <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+        {lookup.message}
+      </p>
+    );
+  }
+  const line = lookupLine(lookup.lookup);
+  const instead = lookup.lookup.useProvider ? (connectInstead?.(lookup.lookup.useProvider) ?? null) : null;
+  return (
+    <div
+      role="status"
+      className={cn(
+        "-mt-1 flex min-h-8 items-center gap-2 rounded-md px-2.5 py-1.5 text-xs",
+        line.tone === "found" ? "bg-success/6 text-foreground" : line.tone === "instead" ? "bg-tint text-tint-foreground" : "bg-muted text-muted-foreground",
+      )}
+    >
+      <HugeiconsIcon
+        icon={line.tone === "found" ? MagicWand01Icon : InformationCircleIcon}
+        strokeWidth={1.75}
+        aria-hidden
+        className={cn("size-3.5 shrink-0", line.tone === "found" && "text-success")}
+      />
+      <span className="min-w-0 flex-1">
+        {line.text}
+        {line.appPassword ? <span className="text-muted-foreground"> · Needs an app password</span> : null}
+      </span>
+      {line.help ? (
+        <a href={line.help} target="_blank" rel="noreferrer" className="shrink-0 font-medium text-link outline-none hover:underline focus-visible:underline">
+          How to make one
+        </a>
+      ) : null}
+      {instead && lookup.lookup.useProvider ? (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-6.5 shrink-0 bg-background px-2"
+          onClick={() => {
+            onClose();
+            instead();
+          }}
+        >
+          Connect {PROVIDER_NAMES[lookup.lookup.useProvider]}
+        </Button>
+      ) : null}
+    </div>
   );
 }
 

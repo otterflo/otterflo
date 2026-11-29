@@ -76,6 +76,8 @@ export interface ModelOption {
   model: ModelRef;
   label: string;
   provider: ModelProviderKind;
+  /** Served by Otterflo Cloud's models (W133): the select says so after the name. */
+  source?: "cloud";
 }
 
 export function modelKey(model: ModelRef): string {
@@ -97,7 +99,17 @@ export function modelOptions(providers: readonly ModelProvider[], current: reado
       options.set(key, { key, model, label, provider: provider as ModelProviderKind });
     }
   };
-  for (const provider of providers) for (const id of provider.models) add(provider.provider, id);
+  for (const provider of providers) {
+    // Otterflo Cloud's row serves models of several providers, each with its own name.
+    if (provider.cloud) {
+      for (const model of provider.cloud.models) {
+        const key = modelKey({ provider: model.provider, id: model.id });
+        if (!options.has(key)) options.set(key, { key, model: { provider: model.provider, id: model.id }, label: model.name, provider: model.provider, source: "cloud" });
+      }
+      continue;
+    }
+    for (const id of provider.models) add(provider.provider, id);
+  }
   for (const model of current) if (model) add(model.provider, model.id);
   return [...options.values()];
 }

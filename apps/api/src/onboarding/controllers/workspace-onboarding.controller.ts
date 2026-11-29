@@ -100,7 +100,7 @@ export class WorkspaceOnboardingController {
   }
 
   @Post('onboarding/database')
-  @ApiOperation({ summary: 'Connect a database', description: 'Creates and tests a source, and lists the columns that look personal.' })
+  @ApiOperation({ summary: 'Connect a database', description: 'Creates and tests a source, and lists the columns that look personal or secret, with what Everyone gets.' })
   @ApiCreatedResponse({ description: '`{ source, check, personal, columns }`' })
   database(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: OnboardingDatabaseDto) {
     return this.steps.database(actor, id, body);
@@ -108,7 +108,7 @@ export class WorkspaceOnboardingController {
 
   @Post('onboarding/database/:sourceId/rules')
   @HttpCode(200)
-  @ApiOperation({ summary: 'Apply the database’s rules as confirmed', description: 'Everyone (General): personal columns masked, the rest visible; `columns` overrides.' })
+  @ApiOperation({ summary: 'Apply the database’s rules as confirmed', description: 'Everyone (General) on the recommended rules: secrets hidden, personal columns masked, the rest visible; `columns` overrides.' })
   @ApiOkResponse({ description: 'The rules, as GET /v1/plugins/databases/:databaseId/rules.' })
   databaseRules(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('sourceId') sourceId: string, @Body() body: DatabaseRulesDto) {
     return this.steps.databaseRules(actor, id, sourceId, body);

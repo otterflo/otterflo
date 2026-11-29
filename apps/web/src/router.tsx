@@ -151,6 +151,14 @@ const pluginConnectedRoute = createRoute({
   component: lazyRouteComponent(() => import("@/features/plugins/connected-page"), "PluginConnectedPage"),
 });
 
+// The tab app.otterflo.com sends back after linking the server or approving a service (W127,
+// contracts/cloud-services.md): it tells the tab that started it and closes itself.
+const linkDoneRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/link-done",
+  component: lazyRouteComponent(() => import("@/features/cloud/link-done-page"), "LinkDonePage"),
+});
+
 // `/` and the picker (W90) ------------------------------------------------------------------
 
 /**
@@ -262,6 +270,7 @@ const routeTree = rootRoute.addChildren([
   inviteRoute,
   desktopSignInRoute,
   pluginConnectedRoute,
+  linkDoneRoute,
   // The Otterflo app's own pages: first run (D10) and the menu bar extra (D12).
   ...desktopRoutes(rootRoute),
   workspaceRoute.addChildren([shellRoute.addChildren(activityTree.shell), ...activityTree.page]),

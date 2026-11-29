@@ -1,0 +1,12 @@
+# The API as hosted Otterflo (app.otterflo.com), to preview hosted mode locally: `make up HOSTED=1`
+# (or `make hosted`, which recreates only the app container; `make self-hosted` puts it back).
+# On top of docker-compose.dev.yml. The fake cloud makes its hosted instance for the dev service
+# token, so Settings shows no Server group and no self-hosted badge, and every workspace gets the
+# services its plan has (docs/development.md, "Otterflo Cloud and plugins in development"). Only
+# with the fake cloud: nothing here reaches Otterflo Cloud. Without HOSTED, this file isn't used,
+# so a token in apps/api/.env still applies.
+services:
+  app:
+    environment:
+      OTTERFLO_CLOUD: fake
+      OTTERFLO_CLOUD_SERVICE_TOKEN: local-only-hosted-service-token

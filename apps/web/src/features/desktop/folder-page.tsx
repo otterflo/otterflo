@@ -400,6 +400,14 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
     leaving.current.delete(row.path);
     return act(row.path, () => bridge.setLeftOut(drive.workspace.id, row.path, false, options));
   };
+  // A team folder still leaving (its changes not uploaded yet, maybe stuck offline): it stays, as Add would bring it back.
+  const cancelLeaving = (row: FolderRow) => {
+    leaving.current.delete(row.path);
+    return act(row.path, async () => {
+      await bridge.setLeftOut(drive.workspace.id, row.path, false, options);
+      toast(`${row.name} stays on this Mac`, { description: "It keeps syncing here, as before." });
+    });
+  };
 
   // D28: once a team folder left out here is out (its changes uploaded), say so, with Undo.
   const rows = data?.rows;
@@ -487,7 +495,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
           <span role="columnheader" className="w-[170px] shrink-0">
             Kept by
           </span>
-          <span role="columnheader" className="w-[220px] shrink-0">
+          <span role="columnheader" className="w-[236px] shrink-0">
             On this Mac
           </span>
         </div>
@@ -542,7 +550,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                     </>
                   ) : null}
                 </span>
-                <span role="cell" className={cn("flex w-[220px] shrink-0 items-center", state.kind === "cloning" ? "gap-2" : "gap-1.5")}>
+                <span role="cell" className={cn("flex w-[236px] shrink-0 items-center", state.kind === "cloning" ? "gap-2" : "gap-1.5")}>
                   <RowStatus
                     row={row}
                     busy={busy}
@@ -550,6 +558,7 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                     onRetry={() => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
                     onReveal={path ? () => void act(row.path, () => bridge.revealInFinder(path)) : null}
                     onAdd={() => void addBack(row)}
+                    onCancelLeaving={() => void cancelLeaving(row)}
                   />
                   {menu ? (
                     <>
@@ -577,11 +586,23 @@ function FolderTree({ drive }: { drive: DesktopDrive }) {
                             Open in Terminal
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
-                          <DropdownMenuItem disabled={state.kind === "leaving"} onClick={() => setLeavingOut(row)}>
-                            <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
-                            Leave out on this Mac…
-                          </DropdownMenuItem>
-                          <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It stays in Otterflo. Add it back anytime.</p>
+                          {state.kind === "leaving" ? (
+                            <>
+                              <DropdownMenuItem onClick={() => void cancelLeaving(row)}>
+                                <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.5} />
+                                Keep it on this Mac
+                              </DropdownMenuItem>
+                              <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It keeps syncing here, as before.</p>
+                            </>
+                          ) : (
+                            <>
+                              <DropdownMenuItem onClick={() => setLeavingOut(row)}>
+                                <HugeiconsIcon icon={CloudOffIcon} strokeWidth={1.5} />
+                                Leave out on this Mac…
+                              </DropdownMenuItem>
+                              <p className="pt-0.5 pr-2 pb-1.5 pl-[31px] text-[11px] leading-[14px] text-muted-foreground">It stays in Otterflo. Add it back anytime.</p>
+                            </>
+                          )}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </>
@@ -632,13 +653,14 @@ function SmallButton({ onClick, busy, children }: { onClick: () => void; busy: b
   );
 }
 
-function RowStatus({
+export function RowStatus({
   row,
   busy,
   onPull,
   onRetry,
   onReveal,
   onAdd,
+  onCancelLeaving,
 }: {
   row: FolderRow;
   busy: boolean;
@@ -646,6 +668,8 @@ function RowStatus({
   onRetry: () => void;
   onReveal: (() => void) | null;
   onAdd: () => void;
+  /** A team folder being left out stays: its Cancel. */
+  onCancelLeaving: () => void;
 }) {
   const state = rowState(row);
   switch (state.kind) {
@@ -656,8 +680,27 @@ function RowStatus({
           <span className="text-xs">{state.text}</span>
         </>
       );
-    case "syncing":
     case "leaving":
+      // Its changes upload first; until they have, Cancel keeps it here (as Add would bring it back).
+      return (
+        <>
+          <HugeiconsIcon icon={RepeatIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-primary" />
+          <span className="min-w-0 truncate text-xs font-medium text-primary" title={row.message ?? undefined}>
+            {state.text}
+          </span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onCancelLeaving}
+            aria-label={`Keep ${row.name} on this Mac`}
+            title="Stop leaving it out: it keeps syncing here"
+            className="shrink-0 text-xs font-medium text-muted-foreground hover:text-foreground hover:underline disabled:opacity-50"
+          >
+            Cancel
+          </button>
+        </>
+      );
+    case "syncing":
       return (
         <>
           <HugeiconsIcon icon={RepeatIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-primary" />

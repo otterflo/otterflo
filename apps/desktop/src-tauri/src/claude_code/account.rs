@@ -4,10 +4,10 @@
 //! - **Its sign-in, as Claude Code reports it:** `claude auth status` prints JSON. The app keeps
 //!   only `authMethod`, the account's email and its plan (`subscriptionType`). Never a token, a
 //!   key or a credential file: the app doesn't look for them.
-//! - **Its ACP adapter:** `claude-agent-acp`, found on the login shell's `PATH` as `claude` is.
-//!   It drives the person's own `claude` (`CLAUDE_CODE_EXECUTABLE`) for a run sent to this Mac.
-//!   Debug builds only: `OTTERFLO_CLAUDE_ACP=<program>` stands in for it (the live check's
-//!   scripted agent).
+//! - **Its ACP adapter:** `claude-agent-acp`, found on the login shell's `PATH` as `claude` is,
+//!   else the one the app installed (./adapter_install.rs). It drives the person's own `claude`
+//!   (`CLAUDE_CODE_EXECUTABLE`) for a run sent to this Mac. Debug builds only:
+//!   `OTTERFLO_CLAUDE_ACP=<program>` stands in for it (the live check's scripted agent).
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -82,9 +82,10 @@ pub fn adapter_override() -> Option<PathBuf> {
 }
 
 /// `claude-agent-acp`: the stand-in (debug builds), then each `PATH` folder in order, then
-/// beside `claude` (an npm prefix holds both).
-pub fn find_adapter(path_var: Option<&str>, claude: Option<&Path>) -> Option<PathBuf> {
-    adapter_override().or_else(|| find_adapter_in(path_var, claude, executable))
+/// beside `claude` (an npm prefix holds both), then the app's own install (`installed`, from
+/// `adapter_install::installed`): the person's own adapter overrides the app's.
+pub fn find_adapter(path_var: Option<&str>, claude: Option<&Path>, installed: Option<PathBuf>) -> Option<PathBuf> {
+    adapter_override().or_else(|| find_adapter_in(path_var, claude, executable)).or(installed)
 }
 
 pub fn find_adapter_in(path_var: Option<&str>, claude: Option<&Path>, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
@@ -146,5 +147,12 @@ mod tests {
         );
         assert_eq!(find_adapter_in(Some("bin:"), None, has(&["bin/claude-agent-acp"])), None);
         assert_eq!(find_adapter_in(None, None, has(&[])), None);
+        // The app's own install comes last.
+        if adapter_override().is_none() {
+            let own =
+                PathBuf::from("/Users/alex/Library/Application Support/com.otterflo.desktop/claude-agent-acp/node_modules/.bin/claude-agent-acp");
+            assert_eq!(find_adapter(Some("/nonexistent"), None, Some(own.clone())), Some(own));
+            assert_eq!(find_adapter(Some("/nonexistent"), None, None), None);
+        }
     }
 }

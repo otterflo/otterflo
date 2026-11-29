@@ -1,3 +1,4 @@
+import { describePlugin } from "./plugin-triggers";
 import { describeSchedule } from "./cron";
 import { emptyDraft, LIMITS, type RoutineDraft } from "./form";
 import { describeEvent, triggerDraft } from "./triggers";
@@ -102,6 +103,8 @@ export function proposalTriggerWords(trigger: Trigger): string {
       return describeEvent(trigger);
     case "webhook":
       return "On a signed webhook";
+    case "plugin":
+      return describePlugin(trigger, trigger.account?.handle ?? null);
   }
 }
 

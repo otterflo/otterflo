@@ -575,4 +575,94 @@ else
   stop_model
 fi
 
+# --- Otterflo Cloud's models: the built-in agent through a fake model gateway ---------------------
+# Opt in with SMOKE_CLOUD_MODELS=1. It needs the built-in agent's image, the server linked to the
+# fake cloud with `models` on (a server admin pastes a fake key, such as ofck_test_dev_0001, in
+# Settings › Otterflo Cloud), and the API without included models, its run tokens pointing at a
+# fake gateway in the app container (contracts/cloud-services.md, "Models"):
+#   docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.cloud-models.yml up -d --wait app
+# The fake gateway (sandbox/fixtures/fake-model-gateway.mjs) takes only a run's ofcm_ token and
+# passes calls to the scripted model. No paid calls. `make up` puts the API back.
+if [ "${SMOKE_CLOUD_MODELS:-0}" != 1 ]; then
+  echo "  skip  a run on Otterflo Cloud's models (opt in with SMOKE_CLOUD_MODELS=1)"
+elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
+  echo "  skip  a run on Otterflo Cloud's models: build the built-in agent's image first (make sandbox-image-otterflo-agent)"
+elif api GET /v1/server/cloud && [ "$(get 'd["status"] == "linked" and d["services"]["models"]["state"] == "ok"')" != True ]; then
+  echo "  skip  a run on Otterflo Cloud's models: link the server with models on first (a server admin pastes ofck_test_dev_0001 in Settings › Otterflo Cloud)"
+elif api GET "/v1/workspaces/$WS/model-providers" && [ "$(get '[p["id"] for p in d] == ["cloud"]')" != True ]; then
+  echo "  skip  a run on Otterflo Cloud's models: start the API with .docker/docker-compose.cloud-models.yml (see scripts/smoke.sh)"
+else
+  # Otterflo Cloud's models are for verified addresses: Alex signs in again with the code
+  # Otterflo mails (Mailpit), which proves the inbox.
+  api POST /api/auth/email-otp/send-verification-otp "{\"email\":\"$email\",\"type\":\"sign-in\"}"
+  [ "$STATUS" = 200 ] || fail "ask for a sign-in code"
+  MAILPIT="http://127.0.0.1:${MAILPIT_UI_PORT:-4326}"
+  code=""
+  for _ in $(seq 1 40); do
+    curl -sS -o "$work/body" "$MAILPIT/api/v1/search?query=$(urlpath "to:$email")" || true
+    code=$(get 'next((m["Subject"].split(" ")[0] for m in d.get("messages", []) if m["Subject"].endswith("is your Otterflo code")), "")' 2>/dev/null || true)
+    [ -n "$code" ] && break
+    sleep 0.5
+  done
+  [ -n "$code" ] || fail "the sign-in code reached Mailpit"
+  api POST /api/auth/sign-in/email-otp "{\"email\":\"$email\",\"otp\":\"$code\"}"
+  [ "$STATUS" = 200 ] || fail "sign in with the code"
+  ok "Alex's address is verified: signed in with the code Otterflo mailed"
+
+  CLOUD_NOTES="/Marketing/notes-from-cloud-models.md"
+  GATEWAY_LOG=/tmp/otterflo-fake-gateway.log
+  GATEWAY_REFUSE=/tmp/otterflo-fake-gateway.refuse
+  stop_cloud() {
+    $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true
+    $compose exec -T app pkill -f fake-model-gateway.mjs >/dev/null 2>&1 || true
+    $compose exec -T app rm -f "$GATEWAY_LOG" "$GATEWAY_REFUSE" >/dev/null 2>&1 || true
+  }
+  trap 'stop_cloud; rm -rf "$work"' EXIT
+  stop_cloud
+  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_WRITE=$CLOUD_NOTES" app node /repo/sandbox/fixtures/scripted-model.mjs
+  $compose exec -d -T -e GATEWAY_HOST=0.0.0.0 -e GATEWAY_PORT=9996 -e "GATEWAY_LOG=$GATEWAY_LOG" -e "GATEWAY_REFUSE=$GATEWAY_REFUSE" app node /repo/sandbox/fixtures/fake-model-gateway.mjs
+  ok "start the scripted model and the fake model gateway in the app container"
+
+  api GET "/v1/workspaces/$WS/model-providers"
+  [ "$(get 'd[0]["label"] + " " + d[0]["cloud"]["state"]')" = "Otterflo Cloud ok" ] || fail "the workspace runs on Otterflo Cloud's models"
+  ok "the workspace has no provider of its own: Otterflo Cloud's row, $(get 'len(d[0]["cloud"]["models"])') models"
+  api POST "/v1/workspaces/$WS/chats" '{"title":"Otterflo Cloud models"}'
+  [ "$STATUS" = 201 ] || fail "create a chat for the cloud-model run"; CLOUD_CHAT=$(get 'd["id"]')
+
+  # Sends a message on the cloud's OpenAI-style model, allows its card, and waits for the run to end.
+  cloud_run() {
+    api POST "/v1/chats/$CLOUD_CHAT/messages" '{"content":"Save a note about the launch.","agent":{"id":"otterflo","model":{"provider":"openai","id":"gpt-6.2-sol"}}}'
+    [ "$STATUS" = 201 ] || fail "a message on Otterflo Cloud's models"; CLOUD_RUN=$(get 'd["runId"]')
+    for _ in $(seq 1 180); do
+      api GET "/v1/workspaces/$WS/approvals?status=pending"
+      for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$CLOUD_RUN"'")'); do
+        api POST "/v1/approvals/$id" '{"decision":"allow_once"}'
+        [ "$STATUS" = 200 ] || fail "allow the cloud-model run's card"
+      done
+      api GET "/v1/runs/$CLOUD_RUN"
+      case "$(get 'd["status"]')" in finished|failed|stopped) break ;; esac
+      sleep 1
+    done
+  }
+
+  cloud_run
+  [ "$(get 'd["status"]')" = finished ] || fail "the run on Otterflo Cloud's models finishes (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
+  [ "$(get 'd["usage"]["costCents"] is not None and d["usage"]["costCents"] > 0')" = True ] || fail "the run is priced at the cloud's rates"
+  ok "the built-in agent ran on gpt-6.2-sol through Otterflo Cloud: $(get 'd["usage"]["inputTokens"]') tokens in, $(get 'd["usage"]["costCents"]') cents at the cloud's rates"
+  $compose exec -T app cat "$GATEWAY_LOG" > "$work/gateway.log" || fail "read the fake gateway's log"
+  calls=$(grep -c '"provider":"openai","path":"/openai/v1/chat/completions","runToken":true' "$work/gateway.log" || true)
+  others=$(grep -c '"runToken":false' "$work/gateway.log" || true)
+  [ "$calls" -gt 0 ] && [ "$others" = 0 ] || fail "every call reached the gateway with the run's token ($calls with it, $others without)"
+  ok "the runner's model proxy sent $calls calls to the gateway's /openai/v1, each with the run's ofcm_ token, none with another key"
+
+  # The plan's allowance is used up: the gateway refuses, and the run stops as for a spent budget.
+  $compose exec -T app touch "$GATEWAY_REFUSE"
+  cloud_run
+  [ "$(get 'd["status"]')" = stopped ] || fail "a refused cloud-model run stops (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
+  case "$(get 'd["summary"] or ""')" in *"Otterflo Cloud model allowance is used up"*) ;; *) fail "the stopped run says the allowance is used up: $(get 'd["summary"]')" ;; esac
+  ok "with the allowance used up the gateway refused, and the run stopped: $(get 'd["summary"]')"
+
+  stop_cloud
+fi
+
 echo "All $passed checks passed."

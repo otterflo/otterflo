@@ -9,6 +9,7 @@ import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { nextRunOf } from '../lib/triggers.js';
 import { RoutineFiringService } from './routine-firing.service.js';
+import { RoutinePluginEventsService } from './routine-plugin-events.service.js';
 import { lockRoutine } from './routines.service.js';
 
 /** How often each API instance's scheduler looks for work. */
@@ -33,7 +34,8 @@ export interface TickResult {
  *   lib/jitter.ts), with `FOR UPDATE SKIP LOCKED`, so instances never claim the same one, and
  *   records their slots: the latest one fires if it is less than an hour old, older ones are
  *   recorded as missed;
- * - closes debounce windows that are due, in one firing each;
+ * - closes debounce windows that are due, in one firing each, and plugin events' windows
+ *   (RoutinePluginEventsService), in one firing of the events that match;
  * - finishes firings an instance left `starting`, and pauses routines whose owner left.
  * `tick(now)` is public, so tests drive the clock.
  */
@@ -50,6 +52,7 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly firing: RoutineFiringService,
     @InjectEnv() env: Env,
+    private readonly pluginEvents: RoutinePluginEventsService,
   ) {
     this.jitterWindow = env.ROUTINE_JITTER_SECONDS;
   }
@@ -81,7 +84,7 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
   async tick(now: Date = new Date()): Promise<TickResult> {
     await this.ownersLeft();
     await this.staleStarting();
-    const firings = [...(await this.claimSchedules(now)), ...(await this.closeWindows(now))];
+    const firings = [...(await this.claimSchedules(now)), ...(await this.closeWindows(now)), ...(await this.pluginEvents.closeWindows(now))];
     for (const id of firings) {
       await this.firing.start(id).catch((error: unknown) => this.logger.warn(`Firing ${id} could not start: ${error instanceof Error ? error.message : String(error)}`));
     }

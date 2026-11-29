@@ -184,7 +184,7 @@ describe("a person's Mac (e2e)", () => {
     await casey.agent.post(`/v1/runs/${sent.runId}/stop`).expect(202);
   });
 
-  it("refuses routines, other people's Macs, API keys, agents other than Claude Code, and Macs not ready", async () => {
+  it("refuses routines, other people's Macs, API keys, agents a Mac doesn't run, and Macs not ready", async () => {
     const mac = await newMac(casey, "Casey's Air");
     const task = await newTask(casey, 'Refusals');
     const refused = async (person: Person, body: Json, status: number) => (await startOnMac(person, task, mac.id, body).expect(status)).body.error.message as string;
@@ -207,9 +207,13 @@ describe("a person's Mac (e2e)", () => {
     const keyed = await call(key, 'POST', `/v1/tasks/${task}/runs?workspaceId=${ws}`, { agent: 'claude-code', where: `mac:${mac.id}` });
     expect(keyed).toMatchObject({ status: 403, body: { error: { message: NOT_BY_KEYS } } });
 
-    // Only Claude Code.
-    expect(await refused(casey, { agent: 'opencode' }, 400)).toBe('Only Claude Code runs on your Mac, with your own Claude plan. Pick Claude Code, or run OpenCode in Otterflo cloud.');
-    expect(await refused(casey, { agent: 'otterflo' }, 400)).toBe('Only Claude Code runs on your Mac, with your own Claude plan. Pick Claude Code, or run Otterflo in Otterflo cloud.');
+    // Only the agents a Mac runs: Claude Code and Codex.
+    const others = (agent: string) =>
+      `Only agents you've set up on your Mac run there, on your own plan: Claude Code or Codex. Pick one of them, or run ${agent} in Otterflo cloud.`;
+    expect(await refused(casey, { agent: 'opencode' }, 400)).toBe(others('OpenCode'));
+    expect(await refused(casey, { agent: 'otterflo' }, 400)).toBe(others('Otterflo'));
+    // Codex, while the app there found only Claude Code.
+    expect(await refused(casey, { agent: 'codex' }, 400)).toBe("The Otterflo app on Casey's Air didn't find Codex and its ACP adapter. Set them up there, then try again.");
 
     // A Mac that never connected, or didn't find Claude Code.
     const silent = (await casey.agent.post(`/v1/workspaces/${ws}/runners/mine`).send({ name: 'New Mac' }).expect(201)).body as Json;
@@ -245,6 +249,54 @@ describe("a person's Mac (e2e)", () => {
     const fired = (await casey.agent.post(`/v1/routines/${plain.id}/run`).expect(202)).body as Json;
     expect(fired).toMatchObject({ status: 'failed_to_start', error: ROUTINES_NEVER, run: null });
     await t.redis.del(AVAILABLE);
+  });
+
+  it("runs the person's own Codex on a Mac whose app found it, on their ChatGPT plan, and keeps it out of the cloud", async () => {
+    const mac = await newMac(casey, "Casey's MacBook Pro");
+    // The app found both agents: each one's account, as its CLI reports it, and nothing else.
+    const accounts = {
+      'claude-code': { version: '2.1.323', plan: 'Max', email: 'casey@acme.example', method: 'claude.ai' },
+      codex: { version: '0.171.0', plan: 'Plus', email: 'casey@acme.example', method: 'chatgpt', accessToken: 'eyJ-never-kept' },
+      opencode: { version: '2.3.2' },
+    };
+    expect((await heartbeat(mac.token, { agents: ['claude-code', 'codex', 'opencode'], accounts })).status).toBe(200);
+    const listed = ((await casey.agent.get(`/v1/workspaces/${ws}/runners/mine`).expect(200)).body as Json[]).find((runner) => runner.id === mac.id)!;
+    expect(listed.serves.agents).toEqual(['claude-code', 'codex']);
+    expect(listed.accounts).toEqual({
+      'claude-code': { version: '2.1.323', plan: 'Max', email: 'casey@acme.example', method: 'claude.ai' },
+      codex: { version: '0.171.0', plan: 'Plus', email: 'casey@acme.example', method: 'chatgpt' },
+    });
+    expect(listed.claudeCode).toEqual({ version: '2.1.323', plan: 'Max', email: 'casey@acme.example' });
+    expect(JSON.stringify(listed)).not.toContain('eyJ');
+
+    // A Codex task run: the person's own Codex picks the model, and it charges nothing.
+    const task = await newTask(casey, 'Fix the flaky checkout test');
+    const started = (await startOnMac(casey, task, mac.id, { agent: 'codex', model: { provider: 'anthropic', id: 'claude-opus-5-5' } }).expect(201)).body as Json;
+    expect(started).toMatchObject({ sandbox: { kind: 'mac', runnerId: mac.id }, model: { provider: 'openai', id: 'default' }, agent: { id: 'codex', harness: 'codex' } });
+    const lease = (await call(mac.token, 'POST', `/v1/runner/runs/${started.id}/claim`)).body.lease as string;
+    const context = (await call(lease, 'GET', `/v1/runner/runs/${started.id}/context`)).body;
+    expect(context.run.agent).toMatchObject({ id: 'codex', harness: 'codex' });
+    expect(context.model).toMatchObject({ provider: 'openai', id: 'default', apiKey: null, baseUrl: null });
+
+    // Codex isn't verified in Otterflo cloud, so the run can't finish there: it keeps waiting.
+    expect((await casey.agent.post(`/v1/runs/${started.id}/finish-in-cloud`).expect(400)).body.error.message).toBe(
+      "Codex can't start in Otterflo cloud right now, so the run keeps waiting for Casey's MacBook Pro.",
+    );
+
+    // A chat message's run with Codex goes there too.
+    const chat = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Codex on my Mac' }).expect(201)).body.id as string;
+    const sent = (await casey.agent.post(`/v1/chats/${chat}/messages`).send({ content: 'Summarize the open issues', agent: { id: 'codex', where: `mac:${mac.id}` } }).expect(201))
+      .body as Json;
+    expect(await run(sent.runId)).toMatchObject({ agent: { id: 'codex' }, model: { provider: 'openai', id: 'default' } });
+
+    // Its Codex gone (no adapter any more): the next start is refused, saying so.
+    expect((await heartbeat(mac.token, { agents: ['claude-code'], accounts })).status).toBe(200);
+    const listedAgain = ((await casey.agent.get(`/v1/workspaces/${ws}/runners/mine`).expect(200)).body as Json[]).find((runner) => runner.id === mac.id)!;
+    expect(Object.keys(listedAgain.accounts)).toEqual(['claude-code']);
+    expect((await startOnMac(casey, await newTask(casey, 'Later'), mac.id, { agent: 'codex' }).expect(400)).body.error.message).toBe(
+      "The Otterflo app on Casey's MacBook Pro didn't find Codex and its ACP adapter. Set them up there, then try again.",
+    );
+    for (const runId of [started.id, sent.runId]) await casey.agent.post(`/v1/runs/${runId}/stop`).expect(202);
   });
 
   it('keeps runs waiting for an asleep Mac up to a day, then ends them in its own words', async () => {

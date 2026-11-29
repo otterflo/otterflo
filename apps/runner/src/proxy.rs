@@ -75,6 +75,9 @@ pub struct ProxyRoute {
     pub fast_model: Option<String>,
     /// The workspace's prices for the provider's models the runner's table doesn't have.
     pub prices: Vec<CustomPrice>,
+    /// Otterflo Cloud's model gateway (`base_url`, with the run's token as the key): its refusal
+    /// of a used-up plan allowance stops the run as a spent budget does.
+    pub cloud: bool,
 }
 
 impl fmt::Debug for ProxyRoute {
@@ -87,6 +90,7 @@ impl fmt::Debug for ProxyRoute {
             .field("model", &self.model)
             .field("fast_model", &self.fast_model)
             .field("prices", &self.prices)
+            .field("cloud", &self.cloud)
             .finish()
     }
 }
@@ -882,6 +886,23 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
     }
     let status = StatusCode::from_u16(status.as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);
     let run_id = entry.run.run_id.clone();
+    // Otterflo Cloud's gateway refuses in the provider's own error shape. A used-up plan
+    // allowance (`plan_limit`) stops the run as a spent budget does, with the gateway's words
+    // (contracts/cloud-services.md, "The gateway"); the agent gets the refusal as it came.
+    if route_info.cloud && status == StatusCode::FORBIDDEN {
+        let body = answer.bytes().await.unwrap_or_default();
+        settle(ticket, status, Reading::default(), &run_id);
+        if let Some(message) = plan_limit_message(&body) {
+            entry.run.meter.stop_for_spend(&message);
+        }
+        return response.body(Body::from(body)).map_err(|_| {
+            ProxyError::new(
+                StatusCode::BAD_GATEWAY,
+                "api_error",
+                "Otterflo's model proxy could not pass the answer on.",
+            )
+        });
+    }
     // The call is counted once: at its end, when it breaks off, or when the agent hangs up.
     let counted = stream::Metered::new(
         answer.bytes_stream(),
@@ -904,6 +925,23 @@ fn authority(url: &reqwest::Url) -> String {
         (Some(host), None) => host.to_string(),
         _ => url.to_string(),
     }
+}
+
+/// The gateway's words when a cloud run's plan allowance is used up: `error.code` is `plan_limit`
+/// in both the Anthropic and the OpenAI error shape.
+fn plan_limit_message(body: &[u8]) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let error = value.get("error")?;
+    (error.get("code")?.as_str()? == "plan_limit").then(|| {
+        error
+            .get("message")
+            .and_then(|m| m.as_str())
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or("This month's Otterflo Cloud model allowance is used up.")
+            .chars()
+            .take(500)
+            .collect()
+    })
 }
 
 /// Counts a finished call. Only model calls count: reading a stored response or the model list
@@ -1207,6 +1245,7 @@ mod tests {
             model: model.into(),
             fast_model: None,
             prices: vec![],
+            cloud: false,
         }
     }
 
@@ -1592,6 +1631,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sends_a_cloud_runs_calls_to_the_gateway_with_its_token_and_stops_at_a_used_up_allowance()
+    {
+        let setup = setup().await;
+        // Anthropic: the gateway's base for the provider, then /v1/messages; the run's token as x-api-key.
+        let meter = TestMeter::new("anthropic", 500.0);
+        let mut route = route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5");
+        route.base_url = format!("{}/models/anthropic", setup.upstream_url);
+        route.api_key = Some("ofcm_run_token".into());
+        route.cloud = true;
+        let opened = open(&setup, route, meter.clone());
+        let ok = reqwest::Client::new()
+            .post(format!("{}/v1/messages", setup.proxy.local_url()))
+            .header("x-api-key", &opened.token)
+            .header("content-type", "application/json")
+            .body(r#"{"model":"x","max_tokens":10,"messages":[]}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(ok.status(), 200);
+        let _ = ok.bytes().await.unwrap();
+        let call = setup.upstream.seen().last().unwrap().clone();
+        assert_eq!(call.path, "/models/anthropic/v1/messages");
+        assert_eq!(call.headers.get("x-api-key").unwrap(), "ofcm_run_token");
+        assert_eq!(call.body["model"], "claude-sonnet-5-5");
+
+        // OpenAI: the gateway's /models/openai/v1 base; the token as a bearer.
+        let mut openai = route_to(&setup, Api::OpenAi, "openai", "gpt-6.2-sol");
+        openai.base_url = format!("{}/models/openai/v1", setup.upstream_url);
+        openai.api_key = Some("ofcm_run_token".into());
+        openai.cloud = true;
+        let second = open(&setup, openai, TestMeter::new("openai", 500.0));
+        let ok = post(
+            format!("{}/v1/chat/completions", setup.proxy.local_url()),
+            &second.token,
+            false,
+            serde_json::json!({ "messages": [] }),
+        )
+        .await;
+        assert_eq!(ok.status(), 200);
+        let _ = ok.bytes().await.unwrap();
+        let call = setup.upstream.seen().last().unwrap().clone();
+        assert_eq!(call.path, "/models/openai/v1/chat/completions");
+        assert_eq!(call.headers.get("authorization").unwrap(), "Bearer ofcm_run_token");
+
+        // The gateway refuses: the plan's allowance is used up. The agent gets the refusal as it
+        // came, and the run stops as for a spent budget, with the gateway's words.
+        let words = "This month's Otterflo Cloud model allowance is used up. A server admin can change the plan on app.otterflo.com, or add a model provider of the workspace's own.";
+        setup.upstream.answer(move |_| {
+            json_answer(
+                403,
+                serde_json::json!({ "type": "error", "error": { "type": "permission_error", "code": "plan_limit", "message": words } }),
+            )
+        });
+        let refused = reqwest::Client::new()
+            .post(format!("{}/v1/messages", setup.proxy.local_url()))
+            .header("x-api-key", &opened.token)
+            .header("content-type", "application/json")
+            .body(r#"{"model":"x","max_tokens":10,"messages":[]}"#)
+            .send()
+            .await
+            .unwrap();
+        let (status, body) = error_of(refused).await;
+        assert_eq!(status, 403);
+        assert_eq!(body["error"]["code"], "plan_limit");
+        assert_eq!(
+            meter.state.lock().unwrap().log.last().unwrap(),
+            &format!("stop: {words}")
+        );
+        assert!(meter.refusal().is_some());
+
+        // Another refusal of the gateway's (a model the token doesn't name) stops nothing.
+        let other = TestMeter::new("anthropic", 500.0);
+        let mut route = route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5");
+        route.base_url = format!("{}/models/anthropic", setup.upstream_url);
+        route.cloud = true;
+        let third = open(&setup, route, other.clone());
+        setup.upstream.answer(|_| {
+            json_answer(
+                403,
+                serde_json::json!({ "type": "error", "error": { "type": "permission_error", "code": "model_not_allowed", "message": "No." } }),
+            )
+        });
+        let refused = reqwest::Client::new()
+            .post(format!("{}/v1/messages", setup.proxy.local_url()))
+            .header("x-api-key", &third.token)
+            .header("content-type", "application/json")
+            .body(r#"{"model":"x","max_tokens":10,"messages":[]}"#)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(refused.status(), 403);
+        assert!(other.refusal().is_none());
+    }
+
+    #[tokio::test]
     async fn refuses_calls_once_the_budget_is_spent_without_calling_the_provider() {
         let setup = setup().await;
         let meter = TestMeter::new("openai", 50.0);
@@ -1753,6 +1887,7 @@ mod tests {
             model: "gemini-4-carbon".into(),
             fast_model: None,
             prices: vec![],
+            cloud: false,
         };
         let opened = open(&setup, route, meter.clone());
         assert!(opened.base_url.ends_with("/v1"));
@@ -1844,6 +1979,7 @@ mod tests {
                 model: "m".into(),
                 fast_model: None,
                 prices: vec![],
+                cloud: false,
             };
             let opened = strict.open(ProxyRun {
                 run_id: "r".into(),

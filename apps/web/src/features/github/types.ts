@@ -18,7 +18,8 @@ export interface GithubInstallation {
 /** `GET /v1/workspaces/:id/plugins/github`. */
 export interface GithubStatus {
   configured: boolean;
-  provider: "direct" | "fake" | "primaryapi";
+  /** `cloud`: Otterflo’s GitHub App through Otterflo Cloud (W134; contracts/cloud-services.md, "GitHub"). */
+  provider: "direct" | "fake" | "cloud" | "primaryapi";
   actsAs: "app" | "person";
   installation: GithubInstallation | null;
 }

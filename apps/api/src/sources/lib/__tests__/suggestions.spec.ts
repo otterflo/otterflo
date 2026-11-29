@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { suggest, words } from '../suggestions.js';
 
-describe('suggested masks for personal-looking columns', () => {
+describe('suggested levels for personal and secret-looking columns', () => {
   it('reads column names in any style', () => {
     expect(words('firstName')).toEqual(['first', 'name']);
     expect(words('billing_email')).toEqual(['billing', 'email']);
@@ -33,17 +33,24 @@ describe('suggested masks for personal-looking columns', () => {
       ['passport_number', 'full'],
       ['date_of_birth', 'full'],
       ['dob', 'full'],
-      ['api_key', 'full'],
-      ['password_hash', 'full'],
-      ['reset_token', 'full'],
-      ['client_secret', 'full'],
       ['ip', 'full'],
       ['ip_address', 'full'],
       ['iban', 'full'],
     ];
     for (const [column, mask] of cases) {
-      expect(suggest(column), column).toMatchObject({ access: 'masked', mask, defaultAccess: 'hidden' });
+      expect(suggest(column), column).toMatchObject({ access: 'masked', mask, defaultAccess: 'hidden', kind: 'personal' });
     }
+  });
+
+  it('suggests secrets hidden for every audience', () => {
+    for (const column of ['api_key', 'password_hash', 'reset_token', 'client_secret', 'session_token']) {
+      expect(suggest(column), column).toEqual({ access: 'hidden', mask: 'full', defaultAccess: 'hidden', kind: 'secret', reason: 'Looks like a secret' });
+    }
+  });
+
+  it("reads a bare name by its table", () => {
+    expect(suggest('name', 'customers')).toMatchObject({ access: 'masked', mask: 'name', kind: 'personal' });
+    expect(suggest('name', 'products')).toBeNull();
   });
 
   it('suggests nothing for columns that look like plain data', () => {

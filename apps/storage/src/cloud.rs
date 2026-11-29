@@ -149,6 +149,22 @@ pub fn credentials_ran_out(err: &(dyn std::error::Error + 'static)) -> bool {
     false
 }
 
+/// What the storage gateway says, in its S3 error, when the plan's storage is full: puts are
+/// refused (`403`, `<Code>plan_limit</Code>`); reads and deletes still work.
+const PLAN_LIMIT_CODE: &str = "<Code>plan_limit</Code>";
+
+/// Whether `err` (or anything it wraps) is the storage gateway refusing a put at the plan's limit.
+pub fn plan_limit_reached(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut current = Some(err);
+    while let Some(error) = current {
+        if error.to_string().contains(PLAN_LIMIT_CODE) {
+            return true;
+        }
+        current = error.source();
+    }
+    false
+}
+
 struct State {
     grant: Grant,
     /// Why the last refresh failed, if it did.
@@ -501,6 +517,25 @@ mod tests {
         assert_eq!(span(Duration::from_secs(300)), "5 minutes");
         assert_eq!(span(Duration::from_secs(20)), "20 seconds");
         assert_eq!(span(Duration::from_secs(1)), "1 second");
+    }
+
+    #[test]
+    fn reads_the_gateways_plan_limit() {
+        let full = object_store::Error::PermissionDenied {
+            path: "ws/x/chunks/ab/abc".into(),
+            source: "Server returned non-2xx status code: 403 Forbidden: <?xml version=\"1.0\" \
+                     encoding=\"UTF-8\"?><Error><Code>plan_limit</Code><Message>Full</Message>\
+                     </Error>"
+                .into(),
+        };
+        assert!(plan_limit_reached(&full));
+        let answer = crate::error::ApiError::from(full);
+        assert_eq!((answer.status.as_u16(), answer.code), (403, "plan_limit"));
+        let denied = object_store::Error::PermissionDenied {
+            path: "ws/x/chunks/ab/abc".into(),
+            source: "403 Forbidden: <Error><Code>AccessDenied</Code></Error>".into(),
+        };
+        assert!(!plan_limit_reached(&denied));
     }
 
     #[test]

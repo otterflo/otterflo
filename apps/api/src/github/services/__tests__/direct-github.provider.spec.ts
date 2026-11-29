@@ -71,10 +71,11 @@ describe('the direct provider (our GitHub App)', () => {
   });
   afterAll(() => new Promise<void>((resolve) => server.close(() => resolve())));
 
-  it('is on, and acts as the App', () => {
+  it('is on, and acts as the App', async () => {
     expect(provider.configured).toBe(true);
+    expect(await provider.isConfigured()).toBe(true);
     expect(provider.actsAs).toBe('app');
-    expect(provider.installUrl('s.t')).toBe(`${base}/apps/otterflo-acme/installations/new?state=s.t`);
+    expect(await provider.installUrl({ state: 's.t' })).toBe(`${base}/apps/otterflo-acme/installations/new?state=s.t`);
   });
 
   it('gives the git proxy GitHub with a token for that one repo, contents only, signed by the App', async () => {

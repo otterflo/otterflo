@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { remoteEventData } from '../remote-events.js';
-import { MAC_MODEL, macIdOf, NAMED_WHERE, REMOTE_RUNNER_WHERE, RUN_WHERE_PATTERN, runnerIdOf, whereOf } from '../run-types.js';
+import { MAC_MODEL, macIdOf, macModelFor, NAMED_WHERE, REMOTE_RUNNER_WHERE, RUN_WHERE_PATTERN, runnerIdOf, whereOf } from '../run-types.js';
 
 const MAC = '3f8e1c2a-0000-4000-8000-0000000000aa';
 
@@ -24,6 +24,12 @@ describe("a person's Mac as where a run goes", () => {
     expect(whereOf({ kind: 'mac', runnerId: MAC, name: "Alex's Mac" })).toBe(`mac:${MAC}`);
     expect(whereOf({ kind: 'mac' })).toBeNull();
     expect(MAC_MODEL).toEqual({ provider: 'anthropic', id: 'default' });
+  });
+
+  it("records each Mac agent's model as its own CLI's default", () => {
+    expect(macModelFor('claude-code')).toEqual({ provider: 'anthropic', id: 'default' });
+    expect(macModelFor('codex')).toEqual({ provider: 'openai', id: 'default' });
+    expect(macModelFor(undefined)).toEqual(MAC_MODEL);
   });
 });
 

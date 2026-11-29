@@ -3,7 +3,7 @@
  * sending server it guesses, and its three checks in words.
  */
 import { isApiError } from "@/lib/http/errors";
-import type { ImapForm, MailCheck, MailCheckId, MailCheckResult, MailSecurity, OwnerChoice, UsedByEntry } from "./types";
+import type { ImapForm, MailCheck, MailCheckId, MailCheckResult, MailLookup, MailSecurity, OwnerChoice, UsedByEntry } from "./types";
 
 export interface ImapDraft {
   owner: OwnerChoice;
@@ -104,4 +104,53 @@ export function verdict(result: MailCheckResult | null): { tone: "success" | "de
   if (result.ok) return { tone: "success", text: "All good" };
   const failed = result.checks.find((check) => check.ok === false);
   return { tone: "destructive", text: failed?.problem ?? "A check failed" };
+}
+
+// The settings lookup ----------------------------------------------------------------------------
+
+/** The mailbox's domain, for a lookup; null until the address is whole. */
+export function lookupDomain(email: string): string | null {
+  const match = /^[^\s@]+@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/i.exec(email.trim());
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+/** The form with what the lookup found: the incoming server, and the sending one when it isn't the guess. */
+export function applyLookup(draft: ImapDraft, lookup: MailLookup): ImapDraft {
+  if (!lookup.imap) return draft;
+  const next: ImapDraft = { ...draft, host: lookup.imap.host, port: String(lookup.imap.port), security: lookup.imap.security };
+  const smtp = lookup.smtp;
+  const guess = { host: guessSmtpHost(lookup.imap.host), port: DEFAULT_PORTS.tls.smtp, security: "tls" as MailSecurity };
+  next.smtp = smtp && (smtp.host !== guess.host || smtp.port !== guess.port || smtp.security !== guess.security) ? { host: smtp.host, port: String(smtp.port), security: smtp.security } : null;
+  return next;
+}
+
+const SOURCE_WORDS: Record<NonNullable<MailLookup["source"]>, string> = {
+  preset: "Otterflo’s list",
+  ispdb: "Thunderbird’s list",
+  srv: "the domain’s DNS",
+  mx: "the domain’s mail servers",
+  autoconfig: "the provider’s own settings",
+  guess: "a guess, so test it",
+};
+
+export const PROVIDER_NAMES: Record<"gmail" | "microsoft", string> = { gmail: "Gmail", microsoft: "Microsoft mail" };
+
+/**
+ * The line under the address after a lookup: what it filled in and from where, or the provider
+ * to connect instead, or that it found nothing. `help` is where to make an app password.
+ */
+export function lookupLine(lookup: MailLookup): { tone: "found" | "instead" | "none"; text: string; help: string | null; appPassword: boolean } {
+  const appPassword = lookup.auth.kind === "app_password";
+  const help = appPassword ? lookup.auth.helpUrl : null;
+  if (lookup.route === "use_oauth" && lookup.useProvider) {
+    const name = PROVIDER_NAMES[lookup.useProvider];
+    return { tone: "instead", text: `${lookup.provider ?? name} mailboxes connect with their own sign-in. Connect ${name} instead.`, help: null, appPassword: false };
+  }
+  if (lookup.route === "imap" && lookup.imap) {
+    const from = lookup.source ? (lookup.source === "preset" && lookup.from === "cloud" ? "Otterflo Cloud’s list" : SOURCE_WORDS[lookup.source]) : "a lookup";
+    return { tone: "found", text: lookup.provider ? `Filled in ${lookup.provider}’s settings, from ${from}` : `Filled in from ${from}`, help, appPassword };
+  }
+  const domain = lookupDomain(lookup.email) ?? "this address";
+  const why = lookup.provider && lookup.auth.steps[0] ? lookup.auth.steps[0] : `No settings found for ${domain}. Your mail provider’s help pages list its IMAP server.`;
+  return { tone: "none", text: why, help: null, appPassword: false };
 }

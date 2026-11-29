@@ -31,6 +31,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
   let dana: Person;
   let sam: Person;
   let ws: string;
+  let slug: string;
   let general: Json;
   let sales: Json;
   let fake: import('../src/plugins/lib/fake-connect-client.js').FakeConnect;
@@ -63,6 +64,9 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     clients.push(client);
     return client;
   };
+  /** Where the return sends the browser (W150): the flow, how it ended, the provider and the way back. */
+  const backTo = (flowId: string, status: string, provider: string, name: string) =>
+    `${WEB}/plugins/connected?${new URLSearchParams({ flow: flowId, status, provider, name, workspace: slug })}`;
   /** Connect in a new tab: the fake consent screen (`account`, or `deny`), then the return. */
   const connect = async (person: Person, body: Json, consent: { account?: string; deny?: boolean; also?: string } = {}) => {
     const flow = (await person.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send(body).expect(201)).body as Json;
@@ -85,6 +89,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     admin = await signUpWith(t, 'Jordan Bailey', ADMIN_EMAIL);
     const alexSignUp = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alexSignUp.agent, 'Acme')).id;
+    slug = (await alexSignUp.agent.get(`/v1/workspaces/${ws}`).expect(200)).body.slug;
     const alexKey = (await alexSignUp.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key as string;
     alex = { ...alexSignUp, key: alexKey };
     dana = await join(await t.signUp('Dana Brooks'), 'admin');
@@ -100,6 +105,35 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
   });
 
   describe('the Otterflo Cloud link (W132)', () => {
+    it("looks up a mailbox's settings on this server while it isn't linked, reading only DNS", async () => {
+      const { MailSettingsService } = await import('../src/plugins/services/mail-settings.service.js');
+      const settings = t.app.get(MailSettingsService);
+      const real = settings.resolver;
+      const asked: string[] = [];
+      settings.resolver = {
+        srv: async (name) => {
+          asked.push(name);
+          if (name === '_imaps._tcp.acme.example') return [{ name: 'mail.acme.example', port: 993, priority: 0, weight: 0 }];
+          throw new Error('ENOTFOUND');
+        },
+        mx: async () => [],
+        exists: async () => false,
+      };
+      try {
+        const lookup = (email: string) => sam.agent.get(`/v1/workspaces/${ws}/plugins/accounts/imap/settings?email=${encodeURIComponent(email)}`);
+        const fastmail = (await lookup('riley@fastmail.com').expect(200)).body;
+        expect(fastmail).toMatchObject({ from: 'server', route: 'imap', provider: 'Fastmail', source: 'preset', imap: { host: 'imap.fastmail.com', port: 993, security: 'tls' }, auth: { kind: 'app_password' } });
+        expect((await lookup('sales@acme.example').expect(200)).body).toMatchObject({ from: 'server', source: 'srv', imap: { host: 'mail.acme.example', port: 993 } });
+        expect(asked).toContain('_imaps._tcp.acme.example');
+        // Gmail over this server's own client, with an app password: no Gmail sign-in to offer here yet.
+        expect((await lookup('riley@gmail.com').expect(200)).body).toMatchObject({ route: 'imap', useProvider: null, imap: { host: 'imap.gmail.com' } });
+        expect((await lookup('not an address').expect(400)).body.error).toMatchObject({ field: 'email' });
+        expect(cloud.fake.requests.some((request) => request.path === '/v1/mail-discovery')).toBe(false);
+      } finally {
+        settings.resolver = real;
+      }
+    });
+
     it('lists what can connect before the server is linked: app accounts gray, IMAP, GitHub and Postgres not', async () => {
       const catalog = (await sam.agent.get(`/v1/workspaces/${ws}/plugins/catalog`).expect(200)).body;
       expect(catalog.cloud).toEqual({ mode: 'self_hosted', ready: false, canLink: false });
@@ -117,14 +151,16 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     });
 
     it('offers what the connect service can connect now, once a server admin links the server', async () => {
-      await linkWithKey(admin, CLOUD_KEY);
+      await linkWithKey(admin, CLOUD_KEY, { models: false });
       const catalog = (await sam.agent.get(`/v1/workspaces/${ws}/plugins/catalog`).expect(200)).body;
       expect(catalog.cloud).toEqual({ mode: 'self_hosted', ready: true, canLink: false });
       const entry = (provider: string) => catalog.entries.find((candidate: Json) => candidate.provider === provider);
       expect(entry('gmail')).toMatchObject({ available: true, reason: null });
       expect(entry('stripe')).toMatchObject({ authMethods: ['api_key'] });
-      // In review: gray, with why. Not priced (X) and nothing to connect with (Reddit): left out.
-      expect(entry('shopify')).toMatchObject({ available: false, reason: 'in_review' });
+      // A merchant's own app: Shopify connects with its client credentials.
+      expect(entry('shopify')).toMatchObject({ available: true, reason: null, authMethods: ['client_credentials'] });
+      // In review (the cloud lists no way to connect yet): gray, with why. Not priced (X) and nothing to connect with (Reddit): left out.
+      expect(entry('tiktok')).toMatchObject({ available: false, reason: 'in_review', authMethods: ['oauth'] });
       expect(entry('x')).toBeUndefined();
       expect(entry('reddit')).toBeUndefined();
       expect(catalog.entries.filter((candidate: Json) => candidate.provider === 'github')).toHaveLength(1);
@@ -140,7 +176,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     it('connects your own account in a new tab and back', async () => {
       const { flow, back, done } = await connect(sam, { provider: 'gmail', owner: 'me' }, { account: 'sam@acme.example' });
       expect(flow).toMatchObject({ provider: 'gmail', owner: 'me', status: 'pending', account: null });
-      expect(back).toBe(`${WEB}/plugins/connected?flow=${flow.id}&status=connected`);
+      expect(back).toBe(backTo(flow.id, 'connected', 'gmail', 'Gmail'));
       expect(done).toMatchObject({ status: 'connected', url: null, refreshed: false, error: null });
       samGmail = done.account.id;
       // Only its person reads a flow.
@@ -199,7 +235,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       await t.browser().get('/v1/plugins/connect/return/not-a-state').expect(404);
 
       const denied = await connect(sam, { provider: 'google-analytics', owner: 'me' }, { deny: true });
-      expect(denied.back).toBe(`${WEB}/plugins/connected?flow=${denied.flow.id}&status=failed`);
+      expect(denied.back).toBe(backTo(denied.flow.id, 'failed', 'google-analytics', 'Google Analytics'));
       expect(denied.done).toMatchObject({ status: 'failed', account: null, error: { code: 'access_denied' } });
 
       // A return whose query says connected is never trusted: the session is read from the cloud.
@@ -208,7 +244,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const session = new URL(flow.url).pathname.split('/').pop()!;
       const state = new URL(fake.sessions.get(session)!.redirectUrl).pathname.split('/').pop();
       const forged = await t.browser().get(`/v1/plugins/connect/return/${state}?status=connected&session=${session}`).expect(302);
-      expect(forged.headers.location).toBe(`${WEB}/plugins/connected?flow=${flow.id}&status=pending`);
+      expect(forged.headers.location).toBe(backTo(flow.id, 'pending', 'gmail', 'Gmail'));
       expect((await sam.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body.status).toBe('pending');
 
       // Cancel: the flow ends, and its session is ended at the connect service.
@@ -217,7 +253,8 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       await sam.agent.delete(`/v1/plugins/connect-flows/${canceled.id}`).expect(204);
       expect((await sam.agent.get(`/v1/plugins/connect-flows/${canceled.id}`).expect(200)).body.status).toBe('canceled');
       const ended = (await t.db.query(`SELECT session_id FROM plugin_connect_flows WHERE id = $1`, [canceled.id])).rows[0].session_id;
-      expect(fake.sessions.get(ended)?.status).toBe('expired');
+      // As the connect service does: a pending session ended by the server is `canceled`.
+      expect(fake.sessions.get(ended)?.status).toBe('canceled');
       await sam.agent.delete(`/v1/plugins/connect-flows/${flow.id}`).expect(204);
     });
 
@@ -226,7 +263,14 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(again.done).toMatchObject({ status: 'connected', refreshed: true, account: { id: samGmail } });
 
       const theirs = await connect(alex, { provider: 'gmail', owner: 'workspace', usedBy: [{ teamId: general.id }] }, { account: 'sam@acme.example' });
-      expect(theirs.done).toMatchObject({ status: 'failed', error: { code: 'bound_in_workspace' } });
+      // W151: who Alex signed in as. Sam's own account isn't Alex's to open, so it isn't named.
+      expect(theirs.done).toMatchObject({ status: 'failed', error: { code: 'bound_in_workspace', signedInAs: 'sam@acme.example', account: null } });
+      // The workspace's LinkedIn page, which Sam can see: his ending names it, to open.
+      const page = await connect(sam, { provider: 'linkedin', owner: 'me' }, { account: 'Acme' });
+      expect(page.done).toMatchObject({
+        status: 'failed',
+        error: { code: 'bound_in_workspace', signedInAs: 'Acme', account: { id: linkedin, handle: 'Acme', owner: { kind: 'workspace' } } },
+      });
 
       // Another workspace on this server connects the same provider account on its own.
       const other = (await t.createWorkspace(alex.agent, 'Harbor')).id;
@@ -245,7 +289,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const tab = await t.browser().get(`${path(flow.url)}?account=someone-else%40acme.example`).expect(302);
       await t.browser().get(path(tab.headers.location!)).expect(302);
       const wrong = (await sam.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body;
-      expect(wrong).toMatchObject({ status: 'failed', error: { code: 'wrong_account' } });
+      expect(wrong).toMatchObject({ status: 'failed', error: { code: 'wrong_account', signedInAs: 'someone-else@acme.example', expected: 'sam@acme.example' } });
       expect(wrong.error.message).toContain('someone-else@acme.example');
 
       const plugins = (await sam.agent.get(`/v1/workspaces/${ws}/plugins`).expect(200)).body.plugins as Json[];
@@ -253,6 +297,34 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
         ['account', 'gmail', 'sam@acme.example'],
         ['account', 'linkedin', 'Acme'],
       ]);
+    });
+
+    it("connects a merchant's own Shopify app by its client credentials, in the form's words when refused", async () => {
+      const send = (body: Json) => alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/client-credentials`).send({ provider: 'shopify', owner: 'me', clientId: 'acme-client-id', clientSecret: 'shpss_local-only-secret', ...body });
+      // The store's address as typed; the form says which field to fix.
+      const noShop = (await send({ shop: 'shop.acme.example' }).expect(400)).body.error;
+      expect(noShop).toMatchObject({ field: 'shop', reason: 'shop_invalid' });
+      expect(noShop.message).toBe('Use the store’s myshopify.com address, like acme.myshopify.com.');
+      expect((await send({ shop: 'acme', clientSecret: 'short' }).expect(400)).body.error).toMatchObject({ field: 'clientSecret' });
+      // Shopify's refusals, through the connect service.
+      const rejected = (await send({ shop: 'acme', clientSecret: 'shpss_rejected-secret' }).expect(400)).body.error;
+      expect(rejected).toMatchObject({ reason: 'credentials_rejected', field: 'clientSecret' });
+      expect(rejected.message).toMatch(/^Shopify didn’t accept this client ID and secret/);
+      expect((await send({ shop: 'acme', clientSecret: 'shpss_not-permitted' }).expect(400)).body.error).toMatchObject({ reason: 'shop_not_permitted', field: 'shop' });
+      expect((await send({ shop: 'acme', clientSecret: 'shpss_unreachable' }).expect(503)).body.error.code).toBe('unavailable');
+      // Only providers that connect this way; never with an API key.
+      expect((await send({ provider: 'gmail', shop: 'acme' }).expect(400)).body.error).toMatchObject({ field: 'provider' });
+      await t.browser().post(`/v1/workspaces/${ws}/plugins/accounts/client-credentials`).send({ provider: 'shopify', owner: 'me' }).expect(401);
+
+      // Connected: the store is the account; the secret is kept nowhere here.
+      const account = (await send({ shop: 'https://Acme.myshopify.com/admin' }).expect(201)).body as Json;
+      expect(account).toMatchObject({ provider: 'shopify', handle: 'acme.myshopify.com', owner: { kind: 'person' }, status: 'connected', via: 'cloud' });
+      expect(cloud.fake.requests.filter((request) => request.path === '/v1/accounts/client-credentials').at(-1)).toMatchObject({ workspaceId: ws });
+      const stored = JSON.stringify((await t.db.query(`SELECT * FROM plugin_accounts WHERE id = $1`, [account.id])).rows);
+      expect(stored).not.toContain('shpss_local-only-secret');
+      // The same store again refreshes it.
+      expect((await send({ shop: 'acme.myshopify.com' }).expect(201)).body.id).toBe(account.id);
+      await alex.agent.delete(`/v1/plugins/accounts/${account.id}`).expect(200);
     });
   });
 
@@ -427,6 +499,16 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       smtp: { host: 'smtp.acme.example', port: 465, security: 'tls' },
     };
 
+    it("looks up a mailbox's settings through Otterflo Cloud on a linked server", async () => {
+      const lookup = (email: string) => dana.agent.get(`/v1/workspaces/${ws}/plugins/accounts/imap/settings?email=${encodeURIComponent(email)}`);
+      const found = (await lookup('sales@acme.example').expect(200)).body;
+      expect(found).toMatchObject({ email: 'sales@acme.example', from: 'cloud', route: 'imap', source: 'ispdb', imap: { host: 'imap.acme.example', port: 993, security: 'tls' }, smtp: { host: 'smtp.acme.example', port: 465 } });
+      expect(cloud.fake.requests.filter((request) => request.path === '/v1/mail-discovery').at(-1)).toMatchObject({ method: 'POST', workspaceId: ws });
+      // Gmail connects with its own sign-in through the cloud.
+      expect((await lookup('riley@gmail.com').expect(200)).body).toMatchObject({ from: 'cloud', route: 'use_oauth', useProvider: 'gmail', imap: null });
+      expect((await lookup('ops@nomail.acme.example').expect(200)).body).toMatchObject({ route: 'unsupported', imap: null });
+    });
+
     it('tests a mailbox in three steps and says what failed, in plain words', async () => {
       const wrong = (await dana.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send({ ...form, usedBy: [{ teamId: sales.id }], password: 'wrong', dryRun: true }).expect(200)).body;
       expect(wrong).toMatchObject({ dryRun: true, ok: false });
@@ -478,7 +560,8 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       await t.db.query(`UPDATE cloud_links SET events_cursor = 0`);
       cloud.cloud.invalidate();
       expect(await cloud.events.pollOnce()).toMatchObject({ status: 'read', handled: read.next });
-      // Thin provider events are received and ignored in v1.
+      // A thin provider event goes to the routines' plugin triggers (contracts/routines.md, "Plugin"):
+      // with no routine listening for it, it is handled and starts nothing.
       cloud.fake.emit(cloud.fake.instanceOfKey(CLOUD_KEY)!.id, 'provider.event', ws, { accountId, provider: 'linkedin', type: 'social.comment.created', providerType: 'comment', resource: { kind: 'comment', id: 'c1' }, occurredAt: new Date().toISOString() });
       expect(await cloud.events.pollOnce()).toMatchObject({ status: 'read', handled: 1 });
       fake.setStatus(accountId, 'active');

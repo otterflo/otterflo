@@ -9,6 +9,7 @@ What the runner (`apps/runner`) starts agents in. One container per run, on a ne
 | `python-requirements.txt` | The Python document libraries in the coding agents' images (`python-docx`, `openpyxl`, `python-pptx`, `pypdf` and their dependencies), pinned with their hashes, each at least 7 days old (`contracts/documents.md`, "Sandbox images") |
 | `python-tools.txt` | uv, beside pip in the same environment, pinned with its hashes ("Package managers", below) |
 | `claude-code/package.json`, `claude-code/package-lock.json` | Claude Code as E2B sandboxes install it at start, pinned: Otterflo's own lockfile, names, URLs and hashes only ("Claude Code on E2B", below) |
+| `codex/package.json`, `codex/package-lock.json` | Codex's ACP adapter as the desktop app installs it on a person's Mac, pinned the same way, without Codex itself ("Codex's adapter on a Mac", below) |
 | `otterflo-agent.Dockerfile` | The built-in agent's image (`apps/otterflo-agent`, `contracts/builtin-agent.md`). It builds our own code, so its context is the repository root; `otterflo-agent.Dockerfile.dockerignore` keeps that small |
 | `fixtures/scripted-model.mjs`, `fixtures/scripted-anthropic.mjs` | Scripted models (OpenAI-style Chat Completions and Anthropic Messages) for the smoke test, so no real model is called |
 
@@ -52,7 +53,7 @@ On E2B (`SANDBOX_PROVIDER=e2b`) each image is an E2B template instead, built fro
 
 ## Claude Code on E2B
 
-The `otterflo-claude-code` E2B template holds no Claude Code (decided 2026-11-28: its license doesn't yet clear putting it in a template). Each run's sandbox installs it as it starts, from npm, as root into `/opt/otterflo/claude-code` (`contracts/agent-runs.md`, "Claude Code at sandbox start"; `apps/runner/src/agent_install.rs`), with `npm ci` from the two files in `claude-code/`: the adapter at `CLAUDE_CODE_VERSION`, and every package it pulls in pinned by version and `sha512` integrity, for Linux on x86_64 and arm64. The runner builds them in, and its tests check the adapter's version matches `versions.ts`. The Docker image (`make sandbox-image-claude-code`) still installs it at build time, on your own machine.
+The `otterflo-claude-code` E2B template holds no Claude Code (decided 2026-11-28: its license doesn't yet clear putting it in a template). Each run's sandbox installs it as it starts, from npm, as root into `/opt/otterflo/claude-code` (`contracts/agent-runs.md`, "Claude Code at sandbox start"; `apps/runner/src/agent_install.rs`), with `npm ci` from the two files in `claude-code/`: the adapter at `CLAUDE_CODE_VERSION`, and every package it pulls in pinned by version and `sha512` integrity, for Linux on x86_64 and arm64. The runner builds them in, and its tests check the adapter's version matches `versions.ts`. The Docker image (`make sandbox-image-claude-code`) still installs it at build time, on your own machine. The desktop app installs the same pin on a person's Mac when they press Install (`contracts/desktop.md`, "Installing the adapter"), from these same two files and without the SDK's native binary (`--omit=optional`): raising the version here raises it there too.
 
 To raise the version, set `CLAUDE_CODE_VERSION`, put the same version in `claude-code/package.json`, and make the lockfile again in a throwaway container, with nothing newer than the version's own release (here 0.109.1, released 2026-11-21T15:37Z), so every package is at least as old as it:
 
@@ -61,3 +62,15 @@ cd sandbox/claude-code && rm package-lock.json && docker run --rm -v "$PWD":/w -
 ```
 
 The lockfile in the repository was made that way on 2026-11-28 (npm 11.20.0): 116 entries, every one from registry.npmjs.org with its integrity, none with an install script, `@anthropic-ai/claude-agent-sdk` 0.3.330 with its native binaries as optional packages (one per platform; npm installs only the sandbox's).
+
+## Codex's adapter on a Mac
+
+The desktop app's Install for Codex (`contracts/desktop.md`, "Installing the adapter") runs `npm ci --omit=dev --omit=optional --ignore-scripts` from the two files in `codex/`, built into the app: `@agentclientprotocol/codex-acp` at `CODEX_VERSION`, and every package it pulls in pinned by version and `sha512` integrity. `--omit=optional` leaves out `@openai/codex`'s platform packages, the Codex binaries, so the only Codex on the Mac is the person's own, which the adapter always runs (`CODEX_PATH`). The `codex` image above still installs the adapter globally at build time, without this lockfile.
+
+To raise the version, set `CODEX_VERSION` (at least 7 days old), put the same version in `codex/package.json`, and make the lockfile again in a throwaway container, with nothing newer than the version's own release (here 2.9.0, released 2026-11-21T15:34Z):
+
+```
+cd sandbox/codex && rm package-lock.json && docker run --rm -v "$PWD":/w -w /w node:26.13.1-trixie-slim npm install --package-lock-only --ignore-scripts --no-audit --no-fund --no-update-notifier --before=2026-11-21T15:40:00Z
+```
+
+The lockfile in the repository was made that way on 2026-11-28: 30 entries, every one from registry.npmjs.org with its integrity, none with an install script, `@openai/codex` 0.171.0 with its six platform packages as optional ones. Installed without them it is 24 packages, 17 MB.

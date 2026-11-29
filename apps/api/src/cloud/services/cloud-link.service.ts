@@ -35,6 +35,8 @@ import { type CloudInstance, CloudService, type LinkRow, STORAGE_IN_USE_MS } fro
 const REQUEST_MINUTES = 30;
 /** Usage is read from the cloud at most this often. */
 const USAGE_CACHE_MS = 60_000;
+/** The approval's return reads the instance at most this often (anyone can open the address). */
+const APPROVE_READ_MS = 60_000;
 
 export type ServiceState = 'ok' | 'off' | 'not_approved' | 'plan_limit' | 'unavailable';
 
@@ -100,6 +102,7 @@ export class CloudLinkService {
   private readonly logger = new Logger(CloudLinkService.name);
   private readonly kek: Buffer;
   private usageCache: { at: number; instanceId: string; value: CloudLinkView['usage'] } | null = null;
+  private approveReadAt = 0;
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -152,7 +155,7 @@ export class CloudLinkService {
       services,
       limits: row?.limits ?? [],
       usage: canManage && linked ? await this.usage(row!) : null,
-      links: row ? { manage: `${this.env.OTTERFLO_CLOUD_WEB_URL}/servers/${encodeURIComponent(row.instance_id)}`, billing: `${this.env.OTTERFLO_CLOUD_WEB_URL}/billing` } : null,
+      links: row ? { manage: `${this.env.OTTERFLO_CLOUD_WEB_URL}/account/servers/${encodeURIComponent(row.instance_id)}`, billing: `${this.env.OTTERFLO_CLOUD_WEB_URL}/account/billing` } : null,
     };
   }
 
@@ -461,6 +464,8 @@ export class CloudLinkService {
       url.searchParams.set('instance', row.instance_id);
       url.searchParams.set('services', toApprove.join(','));
       url.searchParams.set('approve', '1');
+      // Where the account's page sends the browser once it has answered.
+      url.searchParams.set('return', this.approveReturnUrl);
       return { status: 202, url: url.toString() };
     }
     return { status: 200, view: await this.view(actor) };
@@ -553,6 +558,36 @@ export class CloudLinkService {
     }
   }
 
+  /** Where app.otterflo.com sends the browser after approving more services (`PATCH`'s `202`). */
+  get approveReturnUrl(): string {
+    return `${this.env.API_PUBLIC_URL}/v1/server/cloud/approve/return`;
+  }
+
+  /**
+   * `GET /v1/server/cloud/approve/return`: the browser back from approving more services on
+   * app.otterflo.com, with `status=approved` or `error=<code>`. It carries no authority (the
+   * approval itself comes as `instance.updated`), so it only reads the instance again, at most
+   * once a minute, so the switch is on by the time the first tab looks, and sends the browser to
+   * `/link-done`.
+   */
+  async approveReturn(query: Record<string, unknown>): Promise<string> {
+    const url = new URL(`${this.env.WEB_URL}/link-done`);
+    if (query.status === 'approved' && query.error === undefined) {
+      url.searchParams.set('status', 'approved');
+      if (this.cloud.mode === 'self_hosted' && Date.now() - this.approveReadAt > APPROVE_READ_MS) {
+        this.approveReadAt = Date.now();
+        await this.cloud
+          .readInstance()
+          .then((instance) => this.cloud.updateFromInstance(instance))
+          .catch((error: unknown) => this.logger.warn(`GET /v1/instance after an approval: ${String(error)}`));
+      }
+    } else {
+      url.searchParams.set('status', 'not_approved');
+      url.searchParams.set('reason', typeof query.error === 'string' && /^[a-z_]{1,40}$/.test(query.error) ? query.error : 'access_denied');
+    }
+    return url.toString();
+  }
+
   // --- the fake's pages (OTTERFLO_CLOUD=fake) ---------------------------------------------------
 
   /** The fake link page: links at once, or says no with `deny=1` (or another `error`). */
@@ -564,14 +599,23 @@ export class CloudLinkService {
     return fake.approveLink(params, { deny: params.get('deny') === '1', error: params.get('error') ?? undefined, account: params.get('account') ?? undefined });
   }
 
-  /** The fake approval page: the account approves more services for the instance at once. */
+  /**
+   * The fake approval page: the account approves more services for the instance at once (or says
+   * no with `deny=1`), then sends the browser to the server's `return`, as app.otterflo.com does.
+   */
   async fakeApprove(query: Record<string, unknown>): Promise<string> {
     const fake = this.cloud.fake;
     if (!fake) throw notFound('Not found.');
+    const back = typeof query.return === 'string' ? query.return : '';
+    if (back !== this.approveReturnUrl) throw invalid('This return address isn’t allowed.');
+    const url = new URL(back);
+    if (query.deny === '1') {
+      url.searchParams.set('error', 'access_denied');
+      return url.toString();
+    }
     const instance = typeof query.instance === 'string' ? query.instance : '';
     const services = (typeof query.services === 'string' ? query.services : '').split(',').filter(isService);
     fake.approveServices(instance, services);
-    const url = new URL(`${this.env.WEB_URL}/link-done`);
     url.searchParams.set('status', 'approved');
     return url.toString();
   }
