@@ -18,7 +18,7 @@
     "db:generate": "pnpm typeorm migration:generate -d src/database/data-source.ts"
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.26",
+    "@better-auth/api-key": "1.7.27",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/common": "12.5.1",
     "@nestjs/config": "12.1.1",
@@ -30,7 +30,7 @@
     "@otterflo/agent-registry": "workspace:*",
     "@otterflo/design": "workspace:*",
     "@thallesp/nestjs-better-auth": "2.8.0",
-    "better-auth": "1.7.26",
+    "better-auth": "1.7.27",
     "class-transformer": "0.5.1",
     "class-validator": "0.15.1",
     "cron-parser": "5.10.6",
