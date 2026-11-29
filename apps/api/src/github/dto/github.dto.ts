@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsString, IsUUID, Length, Matches, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsObject, IsString, IsUUID, Length, Matches, MaxLength, Min } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { type ActsAs, GITHUB_PROVIDERS, type GithubProviderId } from '../lib/github-provider.js';
 import { MOUNT_STATUSES, type MountStatus, PR_STATES, type PullRequestState } from '../lib/github-types.js';
@@ -262,4 +262,57 @@ export class RunGitUpstreamDto {
 export class WebhookResultDto {
   @ApiProperty({ enum: ['handled', 'ignored', 'duplicate'] })
   status: 'handled' | 'ignored' | 'duplicate';
+}
+
+/**
+ * `GET /internal/runs/:runId/github/remote` (contracts/run-locations.md, "Repos on a server"): a
+ * server's run as the deployment's git proxy takes it. The repos are the run's context's, each
+ * with the `gitToken` the server's runner sends.
+ */
+export class RemoteGitRunDto {
+  @ApiProperty({ format: 'uuid' })
+  runId: string;
+
+  @ApiProperty({ format: 'uuid', description: 'The remote runner a lease of which holds the run.' })
+  runnerId: string;
+
+  @ApiProperty({ example: { id: 'claude-code', name: 'Claude Code' } })
+  agent: { id: string; name: string };
+
+  @ApiProperty({ example: { userId: '…', name: 'Alex Morgan' } })
+  person: { userId: string; name: string };
+
+  @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it asks." })
+  gitPush: string | null;
+
+  @ApiProperty({ type: Object, isArray: true, description: "The context's `repos`." })
+  repos: unknown[];
+}
+
+/** `POST /internal/runs/:runId/github/push-approval`: a push of a server's run, held for its person's answer. */
+export class PushApprovalRequestDto {
+  @ApiProperty({ example: 'Push 2 commits to otterflo/ENG-1-fix-login' })
+  @IsString()
+  @MaxLength(200)
+  title: string;
+
+  @ApiProperty({ example: 'Claude Code wants to push 2 commits to acme/app on GitHub, on the branch otterflo/ENG-1-fix-login.' })
+  @IsString()
+  @MaxLength(500)
+  details: string;
+
+  @ApiProperty({ type: Object, description: 'As the proxy sends it for its own runs: repo, branch, baseBranch, commits, files, forced…' })
+  @IsObject()
+  input: Record<string, unknown>;
+}
+
+export class PushApprovalDto {
+  @ApiProperty({ enum: ['allow_once', 'always_allow', 'deny'] })
+  decision: 'allow_once' | 'always_allow' | 'deny';
+
+  @ApiProperty({ type: String, nullable: true })
+  message: string | null;
+
+  @ApiProperty({ description: 'Nobody answered in time (`decision` is deny).' })
+  expired: boolean;
 }

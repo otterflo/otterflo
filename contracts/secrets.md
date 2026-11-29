@@ -61,7 +61,7 @@ Each run is one kind of use:
 | `chats` | Chats | A chat run a person started. Asks each time ("Chats") |
 
 - **The built-in agent's runs get no secrets.** It works only through Otterflo's MCP tools, with no shell to use them in.
-- **Remote runners' runs get no secrets** (not in v1).
+- **A person's Mac gets no secrets.** Servers' runs (a person's own server, a team's server) get them as `secretsOnServers` allows (`contracts/run-locations.md`, "Secrets on a server"; built 2026-11-28).
 - A secret's `uses` must hold at least one value. W117b's defaults: Tasks and Fixing a failed check on, Routines and Chats off.
 
 ### Chats
@@ -96,14 +96,14 @@ The value never sits in the run's context. The context names the secrets the run
    - `valueRef` is opaque to the runner (today the secret's id).
    - `ask` is true for a chat run: the runner asks first ("Chats").
    - `scope` is the path the secret is set for, or null for the whole workspace, for the card's words.
-   - `[]` for the built-in agent, remote runners, a chat whose `use_secret` rule is Off, and a run no secret applies to.
+   - `[]` for the built-in agent, a person's Mac, a chat whose `use_secret` rule is Off, and a run no secret applies to. A server's run lists the ones `secretsOnServers` keeps from it too, with `ask: false`, so its instruction names them.
 2. **Cards.** For each entry with `ask`, the runner sends `approval.requested` with `tool: "use_secret"`, `title` "Use STRIPE_SECRET_KEY in this chat?", `details` "<agent> would get STRIPE_SECRET_KEY as an environment variable in its sandbox for this run. Nobody sees its value." and `input: { name, scope }`, then waits for the answer.
 3. **Values.** `POST /internal/runs/:runId/secrets` (agents service token) `{ refs: [valueRef] }` answers `200` `{ secrets: [{ name, valueRef, value }], refused: [{ name, valueRef, reason }] }`. The API checks each ref again as it answers:
    - it still applies to the run (scope, `uses`, routines), as the context would now say;
    - for a chat run, the run has an allowed `use_secret` card for that name;
    - it can be decrypted.
 
-   `reason` is `not_allowed`, `not_approved` or `unreadable`. Each value given is a **use**: recorded for the audit trail ("Audit trail"), with `lastUsedAt`. `404`: the run is gone (or a remote runner's); `409`: the run's last event is stored; `403`: its person left the workspace. The runner tries again while the API is down, for about a minute, as for the context; then the run fails ("The run's secrets could not be read: …").
+   `reason` is `not_allowed`, `not_approved`, `unreadable` or `not_on_servers` (a server's run: the entry adds `message`, what the agent is told, such as "Acme doesn't send secrets to personal servers").  A server's run fetches its values at `POST /v1/runner/runs/:runId/secrets` with its lease instead. Each value given is a **use**: recorded for the audit trail ("Audit trail"), with `lastUsedAt`. `404`: the run is gone (or a remote runner's); `409`: the run's last event is stored; `403`: its person left the workspace. The runner tries again while the API is down, for about a minute, as for the context; then the run fails ("The run's secrets could not be read: …").
 4. **The sandbox.** The runner sets the values it got as environment variables of the agent's process (Docker exec's or E2B process's env), never in the sandbox's own configuration, so they aren't in `docker inspect` of the container and don't outlive the run. The agent's own variables win over a secret's.
 5. **Sessions.** A session's sandbox is kept between runs (`contracts/agent-runs.md`, "Sessions"), but every run starts a new agent process, with the secrets that run got: a secret no longer allowed is gone from the next run, and a replaced value is new. Processes the agent left running in the sandbox keep the variables they started with until the session ends.
 6. **The agent is told** in its instruction which variables it has, that people never see them, and not to print them or write them into files; and which ones it wasn't given, and why ("Not given: STRIPE_SECRET_KEY (Alex Morgan said no)").
@@ -132,7 +132,7 @@ The runner never writes values to its records (`otterflo:runner:*`) or its logs;
 
 ## Not in v1
 
-- Remote runners and the desktop app ("Run on my Mac") getting secrets.
+- The desktop app ("Run on my Mac") getting secrets.
 - AWS KMS envelope encryption (with hosting).
 - Secrets for plugins or databases: these are environment variables for sandboxes only. Plugins and databases keep their own credentials (`contracts/plugins.md`, `contracts/data-sources.md`).
 - Masking values the agent changed (encoded, split or reversed): only the value as saved, and its JSON-escaped form, are masked.

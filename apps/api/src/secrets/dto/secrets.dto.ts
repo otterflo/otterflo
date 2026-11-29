@@ -3,6 +3,7 @@ import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsInt, IsOptional, IsString, IsUUID, Length, Max, Min, ValidateNested } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { NAME_MAX, SCOPE_KINDS, SECRET_USES, type ScopeKind, type SecretUse, VALUE_MAX } from '../lib/secret-rules.js';
+import { SECRETS_ON_SERVERS, type SecretsOnServers } from '../lib/server-secrets.js';
 
 /** Where a secret works, as a body sets it (contracts/secrets.md, "Scope"). */
 export class SecretScopeInputDto {
@@ -220,4 +221,20 @@ export class SecretValuesRequestDto {
   @IsString({ each: true })
   @Length(1, 200, { each: true })
   refs: string[];
+}
+
+/** `GET` and `PATCH /v1/workspaces/:id/secret-settings` (contracts/run-locations.md, "Secrets on a server"). */
+export class SecretSettingsDto {
+  @ApiProperty({
+    enum: SECRETS_ON_SERVERS,
+    description: "`team`: team servers, which owners and admins install (the default); `all`: people's own servers too; `none`.",
+  })
+  secretsOnServers: SecretsOnServers;
+}
+
+export class UpdateSecretSettingsDto {
+  @ApiPropertyOptional({ enum: SECRETS_ON_SERVERS })
+  @IsOptional()
+  @IsIn(SECRETS_ON_SERVERS)
+  secretsOnServers?: SecretsOnServers;
 }

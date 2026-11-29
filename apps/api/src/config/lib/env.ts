@@ -154,6 +154,11 @@ export const envSchema = z
     GITHUB_URL: httpUrl.default('https://github.com'),
     /** The runner's git proxy as sandboxes reach it. A runner's own GIT_PROXY_URL wins. */
     GIT_PROXY_URL: httpUrl.default('http://models.otterflo.internal:4311'),
+    /**
+     * The deployment's git proxy at its public address (contracts/run-locations.md, "Repos on a
+     * server"): how servers' runs check repos out. Unset, servers' runs get no repos.
+     */
+    GIT_PROXY_PUBLIC_URL: httpUrl.optional(),
     /** The email address on agents' commits. */
     GIT_COMMIT_EMAIL: z.email().default('agents@otterflo.invalid'),
     /**

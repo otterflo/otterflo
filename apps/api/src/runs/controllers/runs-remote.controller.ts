@@ -13,6 +13,7 @@ import { parseRemoteEvents, remoteEventData } from '../lib/remote-events.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
 import { type AppendedEvents, RemoteRunEventsService } from '../services/remote-run-events.service.js';
 import { RunStorageService } from '../services/run-storage.service.js';
+import { RemoteEventMasks } from '../services/remote-event-masks.js';
 
 /**
  * The runner protocol for a remote runner (contracts/remote-runners.md, "A run on a remote
@@ -30,6 +31,7 @@ export class RunsRemoteController {
     private readonly ledger: LedgerService,
     private readonly tasks: TasksService,
     private readonly runStorage: RunStorageService,
+    private readonly masks: RemoteEventMasks,
   ) {}
 
   /** The run's context, without any model key. */
@@ -51,7 +53,12 @@ export class RunsRemoteController {
     const final = events.some((event) => event.type === 'run.finished' || event.type === 'run.failed');
     // A task run's changed files must be inside its folder, as the task is now.
     const folder = final && lease.kind === 'task' && lease.taskId ? ((await this.tasks.folderOf(lease.workspaceId, lease.taskId))?.path ?? null) : null;
-    return this.remoteEvents.append(lease.runId, events, (event) => remoteEventData(event.type, event.data, { kind: lease.kind, folder, mac: lease.mac }));
+    // The values sent to a server's run are masked again: a remote runner isn't trusted to (contracts/run-locations.md, "Secrets on a server").
+    const mask = await this.masks.for(lease.runId);
+    return this.remoteEvents.append(lease.runId, events, (event) => {
+      const data = remoteEventData(event.type, event.data, { kind: lease.kind, folder, mac: lease.mac });
+      return mask ? mask(data) : data;
+    });
   }
 
   @Post(':runId/storage-token')

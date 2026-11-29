@@ -1,0 +1,176 @@
+// Repos and secrets on a server (contracts/run-locations.md, "Repos on a server", "Secrets on a
+// server"): a team server's task run gets its repos through the deployment's own git proxy at its
+// public address, the proxy takes its tokens while a lease holds the run and holds its pushes for the
+// same card; the run gets the workspace's secrets as `secretsOnServers` allows, and its events are
+// masked again with the values it got. The runner is played over HTTP; GitHub is the fake provider.
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
+
+const AGENTS_TOKEN = 'e2e-agents-service-token';
+process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
+process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '20';
+
+type Json = Record<string, any>;
+type Person = Awaited<ReturnType<TestApp['signUp']>>;
+
+// Its own installation: an installation links to one workspace, in the whole e2e database.
+const INSTALLATION = String(700_000 + Math.floor(Math.random() * 100_000));
+const PUBLIC_PROXY = 'https://git.acme.example';
+const LOCAL_MODEL = { provider: 'openai-compatible', id: 'local-model' };
+const STRIPE = 'rk_live_51AcmeExample0123456789';
+
+describe('repos and secrets on a server (e2e)', () => {
+  let t: TestApp;
+  let alex: Person;
+  let ws: string;
+  let engineering: { id: string; rootId: string };
+  let runner: { id: string; token: string };
+
+  const call = async (bearer: string, method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${t.url}${path}`, {
+      method,
+      headers: { authorization: `Bearer ${bearer}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const text = await res.text();
+    return { status: res.status, body: (text ? JSON.parse(text) : null) as Json };
+  };
+  const heartbeat = (token: string) =>
+    call(token, 'POST', '/v1/runner/heartbeat', { version: '0.4.0', agents: ['opencode'], models: ['openai-compatible'], sandbox: true, sources: [], runs: [] });
+
+  /** A task run in Engineering, sent to the team server, claimed: its id and lease. */
+  async function claimedRun(title: string): Promise<{ runId: string; lease: string; taskId: string }> {
+    const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title }).expect(201)).body.id as string;
+    const runId = (
+      await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'opencode', model: LOCAL_MODEL, where: `runner:${runner.id}` }).expect(201)
+    ).body.id as string;
+    const claimed = await call(runner.token, 'POST', `/v1/runner/runs/${runId}/claim`);
+    expect(claimed.status).toBe(200);
+    return { runId, lease: claimed.body.lease as string, taskId };
+  }
+
+  beforeAll(async () => {
+    t = await startTestApp({ env: { GITHUB_PROVIDER: 'fake', GIT_PROXY_PUBLIC_URL: PUBLIC_PROXY } });
+    alex = await t.signUp('Alex Morgan');
+    ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
+    engineering = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Engineering', color: 'violet' }).expect(201)).body;
+    const { FakeGithubProvider } = await import('../src/github/services/fake-github.provider.js');
+    const fake = t.app.get(FakeGithubProvider);
+    fake.addInstallation(INSTALLATION, 'acme');
+    fake.addRepo(INSTALLATION, 'acme/app', { defaultBranch: 'main' });
+    const { url } = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(200)).body;
+    const state = new URL(url).searchParams.get('state')!;
+    await alex.agent.get(`/v1/github/setup?installation_id=${INSTALLATION}&setup_action=install&state=${encodeURIComponent(state)}`).expect(302);
+    await alex.agent.post(`/v1/workspaces/${ws}/plugins/repos`).send({ repo: 'acme/app', path: '/Engineering/app' }).expect(201);
+    await alex.agent.post(`/v1/workspaces/${ws}/secrets`).send({ name: 'STRIPE_SECRET_KEY', value: STRIPE, uses: ['tasks_that_change_it'], scope: { kind: 'workspace' } }).expect(201);
+    runner = (await alex.agent.post(`/v1/workspaces/${ws}/runners`).send({ name: 'build-box' }).expect(201)).body;
+    expect((await heartbeat(runner.token)).status).toBe(200);
+  });
+  afterAll(async () => {
+    await t?.close();
+  });
+
+  it("gives a team server's task run its repos through the deployment's public git proxy, never a GitHub credential", async () => {
+    const { runId, lease, taskId } = await claimedRun('Fix the login page');
+    const context = await call(lease, 'GET', `/v1/runner/runs/${runId}/context`);
+    expect(context.status).toBe(200);
+    expect(context.body.repos).toEqual([
+      expect.objectContaining({
+        repo: 'acme/app',
+        path: '/Engineering/app',
+        branch: expect.stringMatching(new RegExp(`^otterflo/${taskId}-`)),
+        gitProxyUrl: `${PUBLIC_PROXY}/acme/app.git`,
+        gitToken: expect.stringMatching(/^ofg_/),
+      }),
+    ]);
+    expect(JSON.stringify(context.body)).not.toMatch(/ghs_|x-access-token|authorization/i);
+
+    // The deployment's git proxy takes the run's tokens while a lease of its runner holds it.
+    const remote = await fetch(`${t.url}/internal/runs/${runId}/github/remote`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
+    expect(remote.status).toBe(200);
+    const taken = (await remote.json()) as Json;
+    expect(taken).toMatchObject({ runId, runnerId: runner.id, agent: { name: 'OpenCode' }, person: { userId: alex.userId, name: 'Alex Morgan' }, gitPush: null });
+    expect(taken.repos[0].gitToken).toBe(context.body.repos[0].gitToken);
+    expect((await fetch(`${t.url}/internal/runs/${runId}/github/remote`, { headers: { authorization: `Bearer ${lease}` } })).status).toBe(401);
+    expect((await fetch(`${t.url}/internal/runs/${randomUUID()}/github/remote`, { headers: { authorization: `Bearer ${AGENTS_TOKEN}` } })).status).toBe(404);
+  });
+
+  it("holds a server run's push for the same git_push card, answered by its person", async () => {
+    const { runId } = await claimedRun('Ship the fix');
+    const asked = fetch(`${t.url}/internal/runs/${runId}/github/push-approval`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${AGENTS_TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        title: 'Push 1 commit to otterflo/ENG-2-ship-the-fix',
+        details: 'OpenCode wants to push 1 commit to acme/app on GitHub, on the branch otterflo/ENG-2-ship-the-fix.',
+        input: { repo: 'acme/app', branch: 'otterflo/ENG-2-ship-the-fix', commitCount: 1 },
+      }),
+    });
+    const card = await eventually(async () =>
+      ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId && one.tool === 'git_push'),
+    );
+    expect(card).toMatchObject({ title: 'Push 1 commit to otterflo/ENG-2-ship-the-fix', input: { repo: 'acme/app', commitCount: 1 } });
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'always_allow' }).expect(200);
+    const answer = await asked;
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ decision: 'always_allow', message: null, expired: false });
+  });
+
+  it('sends secrets to team servers by default, never to any server with none, and masks the run events again', async () => {
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/secret-settings`).expect(200)).body).toEqual({ secretsOnServers: 'team' });
+    const { runId, lease } = await claimedRun('Charge the card');
+    const context = await call(lease, 'GET', `/v1/runner/runs/${runId}/context`);
+    const ref = (context.body.secrets as Json[]).find((secret) => secret.name === 'STRIPE_SECRET_KEY')!;
+    expect(ref).toMatchObject({ ask: false, scope: null });
+    const given = await call(lease, 'POST', `/v1/runner/runs/${runId}/secrets`, { refs: [ref.valueRef] });
+    expect(given).toEqual({ status: 200, body: { secrets: [{ name: 'STRIPE_SECRET_KEY', valueRef: ref.valueRef, value: STRIPE }], refused: [] } });
+    // The internal route takes no lease, and the lease opens its own run only.
+    expect((await call(lease, 'POST', `/internal/runs/${runId}/secrets`, { refs: [ref.valueRef] })).status).toBe(401);
+
+    // A remote runner that leaks the value: the API masks it again.
+    const sent = await call(lease, 'POST', `/v1/runner/runs/${runId}/events`, {
+      events: [
+        { seq: 1, type: 'run.started', data: {} },
+        { seq: 2, type: 'message.completed', data: { text: `The key is ${STRIPE}.` } },
+      ],
+    });
+    expect(sent.status).toBe(202);
+    const stored = await eventually(async () => {
+      const rows = (await t.db.query(`SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'message.completed'`, [runId])).rows;
+      return rows.length ? rows : undefined;
+    });
+    expect(JSON.stringify(stored)).not.toContain(STRIPE);
+    expect(stored[0].data.text).toBe('The key is [secret: STRIPE_SECRET_KEY].');
+
+    // Owners only choose; with none, a server's run gets the name and why, never the value.
+    const sam = await t.signUp('Sam Taylor');
+    await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'admin')`, [ws, sam.userId]);
+    await sam.agent.patch(`/v1/workspaces/${ws}/secret-settings`).send({ secretsOnServers: 'all' }).expect(403);
+    expect((await alex.agent.patch(`/v1/workspaces/${ws}/secret-settings`).send({ secretsOnServers: 'none' }).expect(200)).body).toEqual({ secretsOnServers: 'none' });
+    const next = await claimedRun('Charge again');
+    const nextRef = ((await call(next.lease, 'GET', `/v1/runner/runs/${next.runId}/context`)).body.secrets as Json[]).find((secret) => secret.name === 'STRIPE_SECRET_KEY')!;
+    const refused = await call(next.lease, 'POST', `/v1/runner/runs/${next.runId}/secrets`, { refs: [nextRef.valueRef] });
+    expect(refused.body).toEqual({
+      secrets: [],
+      refused: [{ name: 'STRIPE_SECRET_KEY', valueRef: nextRef.valueRef, reason: 'not_on_servers', message: "Acme doesn't send secrets to servers" }],
+    });
+    expect((await t.db.query(`SELECT count(*)::int AS n FROM "secret_uses" WHERE "run_id" = $1`, [next.runId])).rows[0].n).toBe(0);
+    await alex.agent.patch(`/v1/workspaces/${ws}/secret-settings`).send({ secretsOnServers: 'team' }).expect(200);
+  });
+
+  it("refuses a server's task with repos when the git proxy has no public address", async () => {
+    const { GithubRunsService } = await import('../src/github/services/github-runs.service.js');
+    const service = t.app.get(GithubRunsService) as unknown as { env: Record<string, unknown> };
+    const before = service.env.GIT_PROXY_PUBLIC_URL;
+    service.env.GIT_PROXY_PUBLIC_URL = undefined;
+    try {
+      const { runId, lease } = await claimedRun('No proxy');
+      const context = await call(lease, 'GET', `/v1/runner/runs/${runId}/context`);
+      expect(context.status).toBe(400);
+      expect(context.body.error.message).toBe("build-box can't check repos out: this Otterflo server's git proxy has no public address.");
+    } finally {
+      service.env.GIT_PROXY_PUBLIC_URL = before;
+    }
+  });
+});

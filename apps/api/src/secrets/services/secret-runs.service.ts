@@ -11,6 +11,7 @@ import { RunsService } from '../../runs/services/runs.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import { applies, covers, narrowest, type RunPlaces, runUse, type SecretUse } from '../lib/secret-rules.js';
+import { DEFAULT_SECRETS_ON_SERVERS, type RunServer, type SecretsOnServers, serverRefusal } from '../lib/server-secrets.js';
 import { type SecretRow, SecretsService } from './secrets.service.js';
 
 /** The built-in agent works through Otterflo's MCP tools only, with no shell to use a secret in. */
@@ -29,13 +30,21 @@ export interface RunSecretRef {
   scope: string | null;
 }
 
-export type RefusedReason = 'not_allowed' | 'not_approved' | 'unreadable';
+/** `not_on_servers`: the workspace's `secretsOnServers`, or a plan credential on a plan run (`message` says which). */
+export type RefusedReason = 'not_allowed' | 'not_approved' | 'unreadable' | 'not_on_servers';
 
-/** `POST /internal/runs/:runId/secrets`. Holds values: never log it. */
+/** `POST /internal/runs/:runId/secrets` and, for a server, `POST /v1/runner/runs/:runId/secrets`. Holds values: never log it. */
 export interface RunSecretValues {
   secrets: Array<{ name: string; valueRef: string; value: string }>;
-  refused: Array<{ name: string; valueRef: string; reason: RefusedReason }>;
+  /** `message`, when there is one, is what the agent's instruction says of it (contracts/run-locations.md, "Secrets on a server"). */
+  refused: Array<{ name: string; valueRef: string; reason: RefusedReason; message?: string }>;
 }
+
+/** Where a remote run works, for secrets: a person's Mac gets none; a server, as `secretsOnServers` allows. */
+type RemotePlace = { kind: 'mac' } | ({ kind: 'server' } & RunServer);
+
+/** How long the values a server's run got are kept in memory, for masking its events again. */
+const SENT_TTL_MS = 60_000;
 
 /**
  * Secrets in runs (contracts/secrets.md, "API to runner"): the context's `secrets`, by reference,
@@ -45,6 +54,7 @@ export interface RunSecretValues {
 @Injectable()
 export class SecretRunsService implements OnModuleInit {
   private readonly logger = new Logger(SecretRunsService.name);
+  private readonly sent = new Map<string, { values: Array<{ name: string; value: string }>; until: number }>();
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -59,18 +69,90 @@ export class SecretRunsService implements OnModuleInit {
     this.contextParts.set('secrets', (run, options) => this.refsFor(run, options));
   }
 
-  /** The context's `secrets`: what the run may get, and whether its person is asked first. */
+  /**
+   * The context's `secrets`: what the run may get, and whether its person is asked first. A
+   * server's run lists those `secretsOnServers` keeps from it too, unasked, so its instruction
+   * names them ("Not given: …"); a Mac's run gets none.
+   */
   async refsFor(run: Run, options: { remote: boolean }): Promise<RunSecretRef[]> {
-    if (options.remote) return [];
+    const place = options.remote || run.runnerId ? await this.remotePlace(run) : null;
+    if (place?.kind === 'mac') return [];
     const { use, rows } = await this.resolve(run);
-    return rows.map((row) => ({ name: row.name, valueRef: row.id, ask: use === 'chats', scope: row.path }));
+    if (!place) return rows.map((row) => ({ name: row.name, valueRef: row.id, ask: use === 'chats', scope: row.path }));
+    const { setting, workspaceName } = await this.serverSetting(run.workspaceId);
+    return rows.map((row) => ({
+      name: row.name,
+      valueRef: row.id,
+      ask: use === 'chats' && serverRefusal(row.name, place, setting, workspaceName) === null,
+      scope: row.path,
+    }));
+  }
+
+  /**
+   * The values a server's run gets (`POST /v1/runner/runs/:runId/secrets`, with the run's lease),
+   * as for any run, but only those `secretsOnServers` lets go to that server; the rest are refused
+   * with the reason the agent is told.
+   */
+  async remoteValues(lease: { runId: string; runnerId: string }, refs: readonly string[]): Promise<RunSecretValues> {
+    const run = isUuid(lease.runId) ? await this.runs.findOneBy({ id: lease.runId }) : null;
+    if (!run || !run.runnerId || run.runnerId.toLowerCase() !== lease.runnerId.toLowerCase()) throw notFound('Run not found.');
+    const place = await this.remotePlace(run);
+    if (place.kind === 'mac') throw notFound('Run not found.');
+    const { setting, workspaceName } = await this.serverSetting(run.workspaceId);
+    return this.give(run, refs, (row) => serverRefusal(row.name, place, setting, workspaceName));
+  }
+
+  /**
+   * The values a server's run got, for masking its events again (contracts/run-locations.md,
+   * "Masked twice"): the secrets recorded as its uses, opened again; kept a minute in memory.
+   */
+  async sentTo(runId: string): Promise<Array<{ name: string; value: string }>> {
+    const cached = this.sent.get(runId);
+    if (cached && cached.until > Date.now()) return cached.values;
+    const ids: Array<{ secret_id: string }> = await this.db.query(`SELECT DISTINCT "secret_id" FROM "secret_uses" WHERE "run_id" = $1 AND "secret_id" IS NOT NULL`, [runId]);
+    const run = ids.length ? await this.runs.findOneBy({ id: runId }) : null;
+    const rows = run ? await this.secrets.rows(run.workspaceId, ids.map((id) => id.secret_id)) : [];
+    const values = rows.flatMap((row) => {
+      const value = this.secrets.open(row);
+      return value === null ? [] : [{ name: row.name, value }];
+    });
+    this.sent.set(runId, { values, until: Date.now() + SENT_TTL_MS });
+    if (this.sent.size > 2_000) this.sent.delete(this.sent.keys().next().value!);
+    return values;
+  }
+
+  /** The workspace's `secretsOnServers` (contracts/run-locations.md, "Secrets on a server"), and its name for the refusals. */
+  async serverSetting(workspaceId: string): Promise<{ setting: SecretsOnServers; workspaceName: string }> {
+    const rows: Array<{ name: string; secrets_on_servers: SecretsOnServers | null }> = await this.db.query(
+      `SELECT w."name", s."secrets_on_servers" FROM "workspaces" w LEFT JOIN "workspace_secret_settings" s ON s."workspace_id" = w."id" WHERE w."id" = $1`,
+      [workspaceId],
+    );
+    return { setting: rows[0]?.secrets_on_servers ?? DEFAULT_SECRETS_ON_SERVERS, workspaceName: rows[0]?.name ?? 'This workspace' };
+  }
+
+  /** The remote runner a run went to: a person's Mac, their own server, or a team's server. */
+  private async remotePlace(run: Run): Promise<RemotePlace> {
+    const rows: Array<{ kind: string | null; personal_user_id: string | null }> = run.runnerId
+      ? await this.db.query(`SELECT "kind", "personal_user_id" FROM "runners" WHERE "id" = $1`, [run.runnerId])
+      : [];
+    const row = rows[0];
+    const kind = row?.kind ?? (row?.personal_user_id ? 'mac' : 'workspace');
+    if (!row || kind === 'mac') return { kind: 'mac' };
+    const personal = kind === 'server';
+    // A person's own server runs their own plan; a team server, its own keys unless the run says otherwise.
+    return { kind: 'server', personal, plan: personal || !!run.sandbox?.plan };
   }
 
   /** The values of the refs that still apply to the run, recorded as uses. */
   async values(runId: string, refs: readonly string[]): Promise<RunSecretValues> {
     const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
-    // A remote runner's run never gets secrets: it is unknown here, as for the context.
+    // A remote runner's run gets its values over its own route, with its lease (remoteValues).
     if (!run || run.runnerId) throw notFound('Run not found.');
+    return this.give(run, refs, () => null);
+  }
+
+  /** The values a run gets: the refs that still apply, but not those `keptOut` names a reason for. */
+  private async give(run: Run, refs: readonly string[], keptOut: (row: SecretRow) => string | null): Promise<RunSecretValues> {
     if (run.finishedAt) throw conflict('This run has ended, so it gets no secrets.');
     const member: unknown[] = await this.db.query(`SELECT 1 FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [run.workspaceId, run.startedBy]);
     if (!member.length) throw forbidden("The person this run works for is no longer a member of this workspace, so it gets no secrets.");
@@ -86,6 +168,11 @@ export class SecretRunsService implements OnModuleInit {
       const row = allowed.get(ref);
       if (!row) {
         answer.refused.push({ name: known.get(ref) ?? '', valueRef: ref, reason: 'not_allowed' });
+        continue;
+      }
+      const refusal = keptOut(row);
+      if (refusal) {
+        answer.refused.push({ name: row.name, valueRef: ref, reason: 'not_on_servers', message: refusal });
         continue;
       }
       let approvalId: string | null = null;
@@ -115,7 +202,8 @@ export class SecretRunsService implements OnModuleInit {
   private async resolve(run: Run): Promise<{ use: SecretUse; rows: SecretRow[] }> {
     // A run "Fix the failing check" started counts as fixing a check, as a routine's `check.failed` run does.
     const use = runUse({ kind: run.kind, routineId: run.routineId, firingEvent: await this.firingEvent(run.firingId), fixesCheck: !!run.fixesCheck });
-    if (run.agent.harness === BUILT_IN_HARNESS || run.runnerId) return { use, rows: [] };
+    // A Mac's run gets none (refsFor and remoteValues keep Macs out before this).
+    if (run.agent.harness === BUILT_IN_HARNESS) return { use, rows: [] };
     if (use === 'chats' && ruleForTool(USE_SECRET, await this.runsService.rulesFor(run), false) === 'off') return { use, rows: [] };
     const candidates = (await this.secrets.rows(run.workspaceId)).filter((row) => covers(row, use, run.routineId));
     if (!candidates.length) return { use, rows: [] };

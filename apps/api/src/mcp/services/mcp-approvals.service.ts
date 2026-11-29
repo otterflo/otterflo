@@ -178,6 +178,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     signal: AbortSignal;
     /** Called every 15 seconds while the call waits (a client that sent a `progressToken`). */
     progress?: (elapsedSeconds: number) => Promise<void>;
+    /** The card's words when the caller has its own (a server run's push: the git proxy's). */
+    card?: { title: string; details: string };
   }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
@@ -207,8 +209,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           id: approvalId,
           runId: run.id,
           tool,
-          title: approvalTitle(tool, args),
-          details: approvalDetails(run.agentName, tool, args),
+          title: input.card?.title ?? approvalTitle(tool, args),
+          details: input.card?.details ?? approvalDetails(run.agentName, tool, args),
           input: redactInput(args),
           requestedFor: run.startedBy,
           createdAt: new Date().toISOString(),

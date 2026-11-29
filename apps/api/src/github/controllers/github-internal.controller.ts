@@ -1,12 +1,12 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Header, HttpCode, Param, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { Public } from '../../auth/decorators/public.decorator.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, unauthorized } from '../../common/lib/errors.js';
-import { RunGitUpstreamDto, RunGitUpstreamRequestDto, RunGithubPushDto } from '../dto/github.dto.js';
+import { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGitUpstreamDto, RunGitUpstreamRequestDto, RunGithubPushDto } from '../dto/github.dto.js';
 import { GithubRunsService } from '../services/github-runs.service.js';
 
 function sameSecret(a: string, b: string): boolean {
@@ -43,6 +43,33 @@ export class GithubInternalController {
   async pushes(@Req() req: Request, @Param('runId') runId: string, @Body() body: RunGithubPushDto): Promise<void> {
     this.checkServiceToken(req);
     await this.runs.pushed(runId, body);
+  }
+
+  /**
+   * A server's run, for the deployment's git proxy to take its tokens (contracts/run-locations.md,
+   * "Repos on a server"): while it goes and its runner's lease holds it. The proxy keeps it a minute.
+   */
+  @Get('remote')
+  @Header('Cache-Control', 'no-store')
+  remote(@Req() req: Request, @Param('runId') runId: string): Promise<RemoteGitRunDto> {
+    this.checkServiceToken(req);
+    return this.runs.remoteRun(runId);
+  }
+
+  /**
+   * A push of a server's run that asks: the same `git_push` card, held until its person answers
+   * (at most MCP_APPROVAL_TIMEOUT_SECONDS) or the proxy hangs up.
+   */
+  @Post('push-approval')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  async pushApproval(@Req() req: Request, @Res({ passthrough: true }) res: Response, @Param('runId') runId: string, @Body() body: PushApprovalRequestDto): Promise<PushApprovalDto> {
+    this.checkServiceToken(req);
+    const hangUp = new AbortController();
+    res.on('close', () => {
+      if (!res.writableFinished) hangUp.abort();
+    });
+    return this.runs.pushApproval(runId, body, hangUp.signal);
   }
 
   private checkServiceToken(req: Request): void {

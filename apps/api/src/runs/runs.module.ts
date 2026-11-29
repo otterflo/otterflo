@@ -26,6 +26,7 @@ import { RunStreamsService } from './services/run-streams.service.js';
 import { RunContextParts } from './services/run-context-parts.js';
 import { CheckFixes } from './services/check-fixes.js';
 import { RunsInternalController } from './controllers/runs-internal.controller.js';
+import { RemoteEventMasks } from './services/remote-event-masks.js';
 import { RunsRemoteController } from './controllers/runs-remote.controller.js';
 import { RunnersModule } from '../runners/runners.module.js';
 import { SessionsModule } from '../sessions/sessions.module.js';
@@ -75,6 +76,8 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
   ],
   controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceRunsController],
   providers: [
+    // A remote runner's events masked again with the secrets sent to its run (the secrets module sets it).
+    RemoteEventMasks,
     RunsService,
     RunStreamsService,
     RunHooks,
@@ -94,6 +97,6 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).
   // RunStorageService: the plugins module keeps a task run to its team's accounts (contracts/plugins.md, "Task runs").
-  exports: [RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes, RunStorageService],
+  exports: [RemoteEventMasks, RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes, RunStorageService],
 })
 export class RunsModule {}

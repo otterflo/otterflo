@@ -1,4 +1,4 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { CloudModule } from '../cloud/cloud.module.js';
 import { ENV } from '../config/config.module.js';
@@ -30,6 +30,7 @@ import { GithubRunsService } from './services/github-runs.service.js';
 import { GithubWebhooksService } from './services/github-webhooks.service.js';
 import { RepoMirrorClient } from './services/repo-mirror.client.js';
 import { RepoMountsService } from './services/repo-mounts.service.js';
+import { McpModule } from '../mcp/mcp.module.js';
 import { GithubToolsService } from './services/github-tools.service.js';
 import { RepoReadsService } from './services/repo-reads.service.js';
 
@@ -43,7 +44,7 @@ import { RepoReadsService } from './services/repo-reads.service.js';
  * tools refuse writes in repo folders with RepoMountsService.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule],
+  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule, forwardRef(() => McpModule)],
   controllers: [
     GithubController,
     GithubSetupController,

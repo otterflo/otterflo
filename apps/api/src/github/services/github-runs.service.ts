@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
+import { forwardRef, Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, Repository } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
@@ -10,7 +10,8 @@ import { RunContextParts } from '../../runs/services/run-context-parts.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
-import type { RunGithubPushDto, RunGitUpstreamDto } from '../dto/github.dto.js';
+import type { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGithubPushDto, RunGitUpstreamDto } from '../dto/github.dto.js';
+import { McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { taskBranch } from '../lib/branch-names.js';
 import { GITHUB_PROVIDER, type GithubProvider, ProviderError } from '../lib/github-provider.js';
@@ -46,6 +47,7 @@ export class GithubRunsService implements OnModuleInit {
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     @InjectEnv() private readonly env: Env,
     private readonly mirror: RepoMirrorClient,
+    @Inject(forwardRef(() => McpApprovalsService)) private readonly approvals: McpApprovalsService,
   ) {}
 
   onModuleInit(): void {
@@ -57,11 +59,14 @@ export class GithubRunsService implements OnModuleInit {
 
   /**
    * A task run's repos: the mounts at or inside its folder, each with the task's branch (made the
-   * first time) and the run's token for the git proxy. None for chat runs, the built-in agent,
-   * remote runners, or a workspace without a connected link.
+   * first time) and the run's token for the git proxy. None for chat runs, the built-in agent, a
+   * person's Mac (its folder's repos are their own clones), or a workspace without a connected
+   * link. A server's run reaches the deployment's own git proxy at its public address
+   * (contracts/run-locations.md, "Repos on a server"); without one, a task with repos is refused there.
    */
   async reposFor(run: Run, options: { remote: boolean }): Promise<RunRepo[]> {
-    if (options.remote || run.kind !== 'task' || !run.taskId || run.agent.harness === BUILT_IN_HARNESS) return [];
+    if (run.kind !== 'task' || !run.taskId || run.agent.harness === BUILT_IN_HARNESS) return [];
+    if (options.remote && (await this.onMac(run))) return [];
     if (!this.env.AGENTS_SERVICE_TOKEN || !(await this.provider.isConfigured())) return [];
     const installation = await this.installations.forWorkspace(run.workspaceId);
     if (!installation || installation.suspendedAt) return [];
@@ -69,6 +74,10 @@ export class GithubRunsService implements OnModuleInit {
     if (!folder) return [];
     const mounts = (await this.mounts.inFolder(run.workspaceId, folder.rootId, folder.path)).filter((mount) => mount.installationId === installation.installationId);
     if (!mounts.length) return [];
+    const proxy = options.remote ? this.env.GIT_PROXY_PUBLIC_URL : this.env.GIT_PROXY_URL;
+    if (!proxy) {
+      throw invalid(`${(await this.runnerName(run)) ?? 'This server'} can't check repos out: this Otterflo server's git proxy has no public address.`);
+    }
     const [title, person] = await Promise.all([this.taskTitle(run.workspaceId, run.taskId), this.personName(run.startedBy)]);
     const repos: RunRepo[] = [];
     for (const mount of mounts) {
@@ -79,13 +88,87 @@ export class GithubRunsService implements OnModuleInit {
         repo: mount.repo,
         baseBranch: branch.baseBranch,
         branch: branch.branch,
-        gitProxyUrl: `${this.env.GIT_PROXY_URL}/${mount.repo}.git`,
+        gitProxyUrl: `${proxy}/${mount.repo}.git`,
         gitToken: gitProxyToken(this.env.AGENTS_SERVICE_TOKEN, run.id, mount.id),
         author: { name: `${run.agent.name} for ${person}`, email: this.env.GIT_COMMIT_EMAIL },
         commitMessage: `${run.taskId} ${title}`.trim(),
       });
     }
     return repos;
+  }
+
+  /** Whether a remote run went to its person's own Mac. */
+  private async onMac(run: Run): Promise<boolean> {
+    const rows: Array<{ kind: string | null; personal_user_id: string | null }> = run.runnerId
+      ? await this.dataSource.query(`SELECT "kind", "personal_user_id" FROM "runners" WHERE "id" = $1`, [run.runnerId])
+      : [];
+    const row = rows[0];
+    return !row || (row.kind ?? (row.personal_user_id ? 'mac' : 'workspace')) === 'mac';
+  }
+
+  private async runnerName(run: Run): Promise<string | null> {
+    if (!run.runnerId) return null;
+    const rows: Array<{ name: string }> = await this.dataSource.query(`SELECT "name" FROM "runners" WHERE "id" = $1`, [run.runnerId]);
+    return rows[0]?.name ?? null;
+  }
+
+  /**
+   * For the deployment's git proxy (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md,
+   * "Repos on a server"): a server's run, while it goes and a lease of the runner it went to holds it,
+   * with what the proxy needs to take its tokens: the repos (each `gitToken`), its rules for
+   * `git_push`, and who it works for. `404` for any other run; `409` once it ended.
+   */
+  async remoteRun(runId: string): Promise<RemoteGitRunDto> {
+    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
+    if (!run || !run.runnerId) throw notFound('Run not found.');
+    if (run.finishedAt) throw conflict('This run has ended, so it gets no more GitHub access.');
+    const leased: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM "runner_leases" l JOIN "runners" n ON n."id" = l."runner_id" WHERE l."run_id" = $1 AND l."runner_id" = $2 AND n."revoked_at" IS NULL`,
+      [run.id, run.runnerId],
+    );
+    if (!leased.length || (await this.onMac(run))) throw notFound('Run not found.');
+    const [repos, rules, person] = await Promise.all([this.reposFor(run, { remote: true }), this.runsService.rulesFor(run), this.personName(run.startedBy)]);
+    return {
+      runId: run.id,
+      runnerId: run.runnerId,
+      agent: { id: run.agent.id, name: run.agent.name },
+      person: { userId: run.startedBy, name: person },
+      gitPush: rules.git_push ?? rules['*'] ?? null,
+      repos,
+    };
+  }
+
+  /**
+   * A push of a server's run (`POST /internal/runs/:runId/github/push-approval`): the deployment's
+   * git proxy holds it, and the API makes the same `git_push` card a run's push gets, held as the
+   * MCP server holds a call (McpApprovalsService), so the run's starter answers it in their Inbox.
+   */
+  async pushApproval(runId: string, input: PushApprovalRequestDto, signal: AbortSignal): Promise<PushApprovalDto> {
+    const remote = await this.remoteRun(runId);
+    const run = (await this.runs.findOneBy({ id: remote.runId }))!;
+    const held = await this.approvals.hold({
+      run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
+      tool: 'git_push',
+      args: input.input,
+      signal,
+      card: { title: input.title, details: input.details },
+    });
+    if (!held) {
+      const rows: Array<{ decision: string | null }> = await this.dataSource.query(
+        `SELECT "decision" FROM "approvals" WHERE "run_id" = $1 AND "tool" = 'git_push' AND "status" = 'allowed' ORDER BY "decided_at" DESC NULLS LAST LIMIT 1`,
+        [run.id],
+      );
+      return { decision: rows[0]?.decision === 'always_allow' ? 'always_allow' : 'allow_once', message: null, expired: false };
+    }
+    const refusal = (held._meta as { otterflo?: { approval?: string } } | undefined)?.otterflo?.approval;
+    const rows: Array<{ message: string | null }> =
+      refusal === 'denied'
+        ? await this.dataSource.query(
+            `SELECT "message" FROM "approvals" WHERE "run_id" = $1 AND "tool" = 'git_push' AND "status" = 'denied' ORDER BY "decided_at" DESC NULLS LAST LIMIT 1`,
+            [run.id],
+          )
+        : [];
+    return { decision: 'deny', message: rows[0]?.message ?? null, expired: refusal === 'expired' };
   }
 
   /** The task's branch in the repo, made the first time a run works on it; this run is its newest. */
