@@ -6,7 +6,12 @@
 // person's generated AGENTS.md follows; revoking ends it within seconds; a key follows its
 // person's rules; and a run's token works as it always has. Scripted clients play the agents and
 // the desktop app; GitHub is the fake one, Otterflo Cloud the fake cloud. No real agent, no model.
-process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '3';
+//
+// Nothing waits out a clock: rule changes apply to the next call at once, the MCP server's copy of
+// a connection is forgotten after a change instead of left to lapse, and the one call answered
+// while it is held (a run's) gets a hold long enough to wait for the person, not a race with it.
+// A call nobody answers is held a second, then answers `waiting`.
+process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '1';
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
 
@@ -14,7 +19,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 import { WEB_ORIGIN } from './setup/test-env.js';
 
@@ -26,7 +31,6 @@ const ISSUER = `${API}/api/auth`;
 const REDIRECT = 'http://127.0.0.1:52977/callback';
 const ACCEPT = 'application/json, text/event-stream';
 const INSTALLATION = '7731';
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const pkce = () => {
   const verifier = randomBytes(32).toString('base64url');
@@ -87,6 +91,9 @@ describe('agents anywhere, end to end (e2e)', () => {
   let cursor: { token: string; refresh: string; connectionId: string; clientId: string };
   const clients: Client[] = [];
   let addresses = 0;
+  /** The MCP server's own services, for the copies it keeps (read after the app starts). */
+  let connections: { forget(connectionId: string): void };
+  let approvals: { timeoutSeconds: number };
 
   const newAddress = () => `10.77.${Math.floor(++addresses / 250)}.${addresses % 250}`;
   const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
@@ -152,14 +159,24 @@ describe('agents anywhere, end to end (e2e)', () => {
     const req = request(t.url).get(`/v1/workspaces/${ws}/agent-files?target=folder&device=${encodeURIComponent("Sam's Mac")}`).set(bearer(who.desktop));
     return etag ? req.set('if-none-match', etag) : req;
   };
+  /**
+   * The MCP server keeps a connection (its mode, whether it's revoked) for up to 5 seconds
+   * (McpConnectionsService); the test makes it read the connection again instead of waiting.
+   */
+  const forgetConnection = () => {
+    if (cursor) connections.forget(cursor.connectionId);
+  };
   const setMode = async (mode: string) => {
     await sam.agent.patch(`/v1/workspaces/${ws}/agent-connections/${cursor.connectionId}`).send({ mode }).expect(200);
-    // A connection's rules are read again within 5 seconds.
-    await sleep(5_500);
+    forgetConnection();
   };
 
   beforeAll(async () => {
     t = await startTestApp({ env: { GITHUB_PROVIDER: 'fake', IMAP_PLUGIN: 'fake', OTTERFLO_CLOUD: 'fake' } });
+    const { McpConnectionsService } = await import('../src/mcp/services/mcp-connections.service.js');
+    const { McpApprovalsService } = await import('../src/mcp/services/mcp-approvals.service.js');
+    connections = t.app.get(McpConnectionsService);
+    approvals = t.app.get(McpApprovalsService);
     const owner = await t.signUp('Alex Morgan');
     const created = await t.createWorkspace(owner.agent, 'Acme');
     ws = created.id;
@@ -173,6 +190,18 @@ describe('agents anywhere, end to end (e2e)', () => {
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: 'full_access' }).expect(200);
+  });
+  // Each test starts from the same place, even after one failed or timed out: no tool rules, Sam's
+  // Cursor on Ask before changes, the usual hold, and no card waiting. Through the API, so the MCP
+  // server's copies of the rules follow at once; a rule or a connection already gone is a 404.
+  afterEach(async () => {
+    if (!ws || !sam) return;
+    approvals.timeoutSeconds = 1;
+    for (const tool of ['list_versions', 'write_file']) await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/${tool}?personal=false`);
+    await sam.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file?personal=true`);
+    if (cursor) await sam.agent.patch(`/v1/workspaces/${ws}/agent-connections/${cursor.connectionId}`).send({ mode: 'ask_before_changes' });
+    forgetConnection();
+    await t.db.query(`UPDATE approvals SET status = 'denied', decided_at = now() WHERE requested_for = $1 AND status = 'pending'`, [sam.userId]);
   });
   afterAll(async () => {
     for (const client of clients) await client.close().catch(() => undefined);
@@ -215,8 +244,8 @@ describe('agents anywhere, end to end (e2e)', () => {
   });
 
   it("lists the same tools in every mode, never one the workspace turned off, and each mode lets more run", async () => {
+    // A rule change applies to the next call (RuleChangesService).
     await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'list_versions', rule: 'off' }).expect(200);
-    await sleep(5_500);
     const lists: Record<string, string[]> = {};
     for (const mode of ['ask_before_changes', 'accept_edits', 'full_access']) {
       if (mode !== 'ask_before_changes') await setMode(mode);
@@ -235,10 +264,6 @@ describe('agents anywhere, end to end (e2e)', () => {
     }
     expect(lists.accept_edits).toEqual(lists.ask_before_changes);
     expect(lists.full_access).toEqual(lists.ask_before_changes);
-    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/list_versions?personal=false`).expect(204);
-    await setMode('ask_before_changes');
-    // Leave no card pending for the next tests.
-    await t.db.query(`UPDATE approvals SET status = 'denied', decided_at = now() WHERE requested_for = $1 AND status = 'pending'`, [sam.userId]);
   });
 
   it('asks in the terminal for a 2026-07-28 client, and on the card, with check_approval, for a 2025-11-25 one', async () => {
@@ -341,17 +366,12 @@ describe('agents anywhere, end to end (e2e)', () => {
     expect(jsonOf(resultOf(await legacy('write_file', { path: '/Marketing/key.md', content: 'x' })))).toMatchObject({ status: 'waiting' });
     // Sam allows write_file for themselves: the key writes at once.
     await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'allowed', personal: true }).expect(200);
-    await sleep(5_500);
     expect(jsonOf(resultOf(await legacy('write_file', { path: '/Marketing/key.md', content: 'y' }).expect(200)))).toMatchObject({ path: '/Marketing/key.md' });
     // The workspace's Off holds over theirs, for the key and the connection alike.
     await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'write_file', rule: 'off' }).expect(200);
-    await sleep(5_500);
     const listed = await request(t.url).post(`/mcp/w/${ws}`).set({ accept: ACCEPT, ...bearer(sam.key) }).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' }).expect(200);
     expect(toolNames(listed)).not.toContain('write_file');
     expect(toolNames(await mcp(cursor.token, modern('tools/list', {})).expect(200))).not.toContain('write_file');
-    await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file?personal=false`).expect(204);
-    await sam.agent.delete(`/v1/workspaces/${ws}/tool-rules/write_file?personal=true`).expect(204);
-    await t.db.query(`UPDATE approvals SET status = 'denied', decided_at = now() WHERE requested_for = $1 AND status = 'pending'`, [sam.userId]);
   });
 
   it("works through a run's token as before: its own MCP address, the same rules, and the person's instructions", async () => {
@@ -370,7 +390,9 @@ describe('agents anywhere, end to end (e2e)', () => {
     const layers = JSON.parse(((await client.callTool({ name: 'get_instructions', arguments: { scope: 'personal' } })) as Json).content[0].text).layers as Json[];
     expect(layers[0]).toMatchObject({ scope: 'personal', content: 'Explain SQL before running it.' });
 
-    // A write asks on the run's card, which Sam answers as ever.
+    // A write asks on the run's card, which Sam answers as ever. The call is held until Sam does
+    // (a minute at most here; afterEach puts the usual second back).
+    approvals.timeoutSeconds = 60;
     const held = client.callTool({ name: 'write_file', arguments: { path: '/Marketing/run.md', content: 'From the run' } });
     const card = await eventually(async () =>
       ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId),
@@ -386,7 +408,8 @@ describe('agents anywhere, end to end (e2e)', () => {
   it('ends access within seconds of revoking, and the refresh token with it', async () => {
     await mcp(cursor.token, modern('tools/list', {})).expect(200);
     await sam.agent.delete(`/v1/workspaces/${ws}/agent-connections/${cursor.connectionId}`).expect(204);
-    await sleep(5_500);
+    // Within 5 seconds, when the MCP server reads the connection again; here at once.
+    forgetConnection();
     const refused = await mcp(cursor.token, modern('tools/list', {})).expect(401);
     expect(refused.headers['www-authenticate']).toContain('error="invalid_token"');
     const refreshed = await request(t.url).post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: cursor.refresh, client_id: cursor.clientId, resource: address });
