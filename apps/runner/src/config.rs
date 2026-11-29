@@ -72,6 +72,10 @@ pub struct Config {
     /// `WORKSPACE_VIEW`: `fuse` (the default on E2B) or `copy` (Docker's only way), the workspace view, which only E2B
     /// sandboxes get (contracts/workspace-view.md, "Runs").
     pub workspace_view: crate::workspace_view::Mode,
+    /// `MACHINES=on`: people's cloud machines, on E2B only (contracts/agent-runs.md, "A person's
+    /// cloud machine"), with `MACHINE_IDLE_SECONDS`, `MACHINE_RETENTION_DAYS`, `MACHINE_RUNS` and
+    /// `MACHINE_MEMORY_MB`. None: off, the default.
+    pub machines: Option<crate::machines::MachineSettings>,
 }
 
 impl std::fmt::Debug for DevKeys {
@@ -337,6 +341,38 @@ impl Config {
             max_paused: whole("SESSION_MAX_PAUSED", 20, 0..=10_000, &mut problems) as usize,
             paused_memory_mb: whole("SESSION_PAUSED_MEMORY_MB", 0, 0..=16_777_216, &mut problems),
         };
+        let machines = match var("MACHINES")
+            .as_deref()
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            None | Some("off") | Some("false") | Some("0") => None,
+            Some("on") | Some("true") | Some("1") => {
+                let defaults = crate::machines::DEFAULT_SETTINGS;
+                let memory = whole("MACHINE_MEMORY_MB", 0, 0..=65_536, &mut problems);
+                Some(crate::machines::MachineSettings {
+                    idle_seconds: whole(
+                        "MACHINE_IDLE_SECONDS",
+                        defaults.idle_seconds,
+                        10..=86_400,
+                        &mut problems,
+                    ),
+                    retention_days: whole(
+                        "MACHINE_RETENTION_DAYS",
+                        defaults.retention_days,
+                        1..=3650,
+                        &mut problems,
+                    ),
+                    runs: whole("MACHINE_RUNS", defaults.runs as u64, 1..=8, &mut problems)
+                        as usize,
+                    memory_mb: (memory > 0).then_some(memory),
+                })
+            }
+            Some(_) => {
+                problems.push("MACHINES: must be on or off".into());
+                None
+            }
+        };
         // The workspace view is E2B's default: its templates have FUSE (contracts/workspace-view.md).
         let workspace_view = match var("WORKSPACE_VIEW") {
             None => crate::workspace_view::Mode::default_for(wants_e2b),
@@ -390,6 +426,7 @@ impl Config {
             e2b,
             sessions,
             workspace_view,
+            machines,
         };
         // E2B sandboxes reach the model proxy and the MCP gateway at their public addresses.
         if let Some(public) = config.e2b.as_ref().and_then(|e2b| e2b.public.clone()) {

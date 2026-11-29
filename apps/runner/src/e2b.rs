@@ -12,7 +12,7 @@
 use crate::docker::{DEFAULT_MAX_OUTPUT_BYTES, SANDBOX_LABEL};
 use crate::sandbox::{
     CreateOptions, ErrorCode, ExecOptions, ExecResult, ProviderCapabilities, Sandbox, SandboxError,
-    SandboxFile, SandboxNetwork, SandboxProcess, SandboxProvider,
+    SandboxFile, SandboxNetwork, SandboxProcess, SandboxProvider, SandboxTerminal, TerminalControl,
 };
 use crate::text::from_sandbox;
 use async_trait::async_trait;
@@ -65,6 +65,15 @@ const HARDEN: &str = "passwd -l user >/dev/null 2>&1; rm -f /etc/sudoers.d/user;
 const GUEST_UNRESPONSIVE: &str = "sandbox_snapshot_guest_agent_unresponsive";
 
 // --- Settings ----------------------------------------------------------------------------------
+
+/// What sets a person's cloud machine apart when it is made (`E2bProvider::create_machine`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct MachineCreate {
+    /// Hosts it reaches on `internal` beside the runner's public ones: Anthropic's.
+    pub hosts: Vec<String>,
+    /// How long E2B keeps it paused and unused before removing it.
+    pub paused_retention_seconds: u64,
+}
 
 /// The runner's public addresses, as E2B sandboxes reach them (TLS on port 443).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -928,6 +937,54 @@ impl Envd {
         .await
     }
 
+    /// Starts a process in a pseudo-terminal of `cols` by `rows` (a cloud machine's sign-in).
+    async fn start_terminal(
+        &self,
+        user: &str,
+        command: &[String],
+        cwd: &str,
+        env: &BTreeMap<String, String>,
+        size: (u32, u32),
+    ) -> Result<Events, SandboxError> {
+        let body = json!({
+            "process": { "cmd": command[0], "args": &command[1..], "envs": env, "cwd": cwd },
+            "pty": { "size": { "cols": size.0, "rows": size.1 } },
+            "stdin": true,
+        });
+        let response = self
+            .request(Method::POST, "/process.Process/Start", Some(user))
+            .header(reqwest::header::CONTENT_TYPE, "application/connect+json")
+            .header("Connect-Protocol-Version", "1")
+            .header("Keepalive-Ping-Interval", KEEPALIVE_SECONDS)
+            .body(envelope(&body))
+            .send()
+            .await
+            .map_err(|error| unreachable_error("starting a terminal", error))?;
+        if !response.status().is_success() {
+            return Err(Self::refused(response, "starting a terminal").await);
+        }
+        Ok(Events::new(Box::pin(response.bytes_stream())))
+    }
+
+    async fn send_keys(&self, pid: u32, data: &[u8]) -> Result<(), SandboxError> {
+        let pty = base64::engine::general_purpose::STANDARD.encode(data);
+        self.unary(
+            "process.Process/SendInput",
+            json!({ "process": { "pid": pid }, "input": { "pty": pty } }),
+            "a terminal's input",
+        )
+        .await
+    }
+
+    async fn resize(&self, pid: u32, cols: u32, rows: u32) -> Result<(), SandboxError> {
+        self.unary(
+            "process.Process/Update",
+            json!({ "process": { "pid": pid }, "pty": { "size": { "cols": cols, "rows": rows } } }),
+            "a terminal's size",
+        )
+        .await
+    }
+
     async fn close_stdin(&self, pid: u32) -> Result<(), SandboxError> {
         self.unary(
             "process.Process/CloseStdin",
@@ -1415,7 +1472,9 @@ impl E2bProvider {
 
     /// The addresses to pin an `internal` sandbox's hosts to. E2B routes by name, so any public
     /// address works; the runner uses the one DNS gives it.
-    async fn pins(&self) -> Result<Vec<(String, String)>, SandboxError> {
+    /// The runner's public hosts, then `extra` (a cloud machine's Anthropic hosts), each with a
+    /// public IPv4 address to pin it to.
+    pub async fn pins_with(&self, extra: &[String]) -> Result<Vec<(String, String)>, SandboxError> {
         let Some(public) = &self.settings.public else {
             return Err(SandboxError::new(
                 ErrorCode::NoNetwork,
@@ -1423,7 +1482,14 @@ impl E2bProvider {
             ));
         };
         let mut pins = Vec::new();
-        for host in public.hosts() {
+        let mut hosts = public.hosts();
+        for host in extra {
+            let host = host.to_lowercase();
+            if !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+        for host in hosts {
             if let Some(address) = self.settings.addresses.get(&host) {
                 pins.push((host, address.clone()));
                 continue;
@@ -1517,6 +1583,24 @@ impl E2bProvider {
         &self,
         options: CreateOptions,
     ) -> Result<Arc<E2bSandbox>, SandboxError> {
+        self.create_with(options, None).await
+    }
+
+    /// A person's cloud machine (contracts/agent-runs.md, "A person's cloud machine"): as
+    /// `create_sandbox`, with the machine's own settings.
+    pub async fn create_machine(
+        &self,
+        options: CreateOptions,
+        machine: &MachineCreate,
+    ) -> Result<Arc<E2bSandbox>, SandboxError> {
+        self.create_with(options, Some(machine)).await
+    }
+
+    async fn create_with(
+        &self,
+        options: CreateOptions,
+        machine: Option<&MachineCreate>,
+    ) -> Result<Arc<E2bSandbox>, SandboxError> {
         let template = options.image.trim().to_string();
         if template.is_empty() {
             return Err(SandboxError::new(
@@ -1530,8 +1614,9 @@ impl E2bProvider {
             .clone()
             .filter(|w| !w.is_empty())
             .unwrap_or_else(|| "/".into());
+        let extra: &[String] = machine.map(|m| m.hosts.as_slice()).unwrap_or(&[]);
         let pins = match network {
-            SandboxNetwork::Internal => self.pins().await?,
+            SandboxNetwork::Internal => self.pins_with(extra).await?,
             _ => Vec::new(),
         };
         let mut metadata = options.labels.clone();
@@ -1575,11 +1660,33 @@ impl E2bProvider {
             body["cpuCount"] = json!((limits.cpus.ceil() as u64).max(1));
             body["memoryMB"] = json!(limits.memory_mb.max(128));
         }
+        // A machine: kept while paused for its retention, woken only by the runner, and its
+        // loopback services off its URLs when its template's envd can (0.12.0 on).
+        if let Some(machine) = machine {
+            body["pausedRetentionSeconds"] = json!(machine.paused_retention_seconds);
+            body["autoResume"] = json!({ "enabled": false });
+            body["network"]["exposeLocalhostPorts"] = json!(false);
+        }
         let what = "making a sandbox";
-        let mut call = Call::new(Method::POST, "/v2/sandboxes", what).body(body);
-        call.idempotency_key = Some(uuid::Uuid::new_v4().to_string());
-        call.retry = true;
-        let answer = self.api.send(call).await?;
+        let send = |body: Value| {
+            let mut call = Call::new(Method::POST, "/v2/sandboxes", what).body(body);
+            call.idempotency_key = Some(uuid::Uuid::new_v4().to_string());
+            call.retry = true;
+            self.api.send(call)
+        };
+        let mut answer = send(body.clone()).await?;
+        if machine.is_some()
+            && answer.status == StatusCode::BAD_REQUEST
+            && answer.error_body().message.contains("exposeLocalhostPorts")
+        {
+            tracing::info!(
+                "E2B: {template}'s envd can't keep loopback ports off its URLs yet; the machine is made without that"
+            );
+            body["network"]
+                .as_object_mut()
+                .map(|n| n.remove("exposeLocalhostPorts"));
+            answer = send(body).await?;
+        }
         let created: SandboxCreated = match answer.status.as_u16() {
             200 | 201 => answer.json(what)?,
             404 => return Err(template_missing(&template)),
@@ -1797,8 +1904,9 @@ impl E2bSandbox {
         Ok(())
     }
 
-    /// Pins the hosts an internal sandbox reaches, and leaves it no DNS server to ask.
-    async fn pin_hosts(&self, pins: &[(String, String)]) -> Result<(), SandboxError> {
+    /// Pins the hosts an internal sandbox reaches, and leaves it no DNS server to ask. Each host's
+    /// line replaces its old one, so pinning again (a cloud machine's, every 10 minutes) adds none.
+    pub async fn pin_hosts(&self, pins: &[(String, String)]) -> Result<(), SandboxError> {
         let mut command = crate::sandbox::command(&[
             "sh",
             "-c",
@@ -1840,6 +1948,181 @@ impl E2bSandbox {
         options: ExecOptions,
     ) -> Result<ExecResult, SandboxError> {
         self.run(Some(user), command, options).await
+    }
+
+    /// `Sandbox::spawn`, as another user of the sandbox (None: the template's user): root, for
+    /// a cloud machine's box, which drops to the agent's user itself (`machine_box.rs`).
+    pub async fn spawn_as(
+        &self,
+        user: Option<&str>,
+        command: &[String],
+        cwd: Option<&str>,
+        env: &BTreeMap<String, String>,
+    ) -> Result<SandboxProcess, SandboxError> {
+        if command.is_empty() {
+            return Err(SandboxError::new(
+                ErrorCode::Invalid,
+                "The command is empty.",
+            ));
+        }
+        self.assert_running()?;
+        let cwd = cwd
+            .map(str::to_string)
+            .unwrap_or_else(|| self.workdir.clone());
+        let mut events = self
+            .envd
+            .start(user, command, &cwd, env, true, None)
+            .await?;
+        let pid = match events.next().await {
+            Some(Ok(Event::Start(pid))) => pid,
+            Some(Err(error)) => return Err(error),
+            _ => {
+                return Err(SandboxError::new(
+                    ErrorCode::DockerError,
+                    format!("{} did not start in the sandbox.", command[0]),
+                ));
+            }
+        };
+        let (stdout_tx, stdout) = mpsc::channel::<Bytes>(PROCESS_BUFFER);
+        let (stderr_tx, stderr) = mpsc::channel::<Bytes>(PROCESS_BUFFER);
+        let (exited, exit) = oneshot::channel::<i64>();
+        tokio::spawn(async move {
+            let mut code = -1;
+            while let Some(event) = events.next().await {
+                match event {
+                    // Reading waits while the stdout chunks before it are unread.
+                    Ok(Event::Stdout(bytes)) => {
+                        if stdout_tx.send(bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    // Stderr is for messages only: when nobody keeps up with it, it is dropped.
+                    Ok(Event::Stderr(bytes)) => {
+                        let _ = stderr_tx.try_send(bytes);
+                    }
+                    Ok(Event::End { exit_code, .. }) => {
+                        code = exit_code;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            drop(stdout_tx);
+            drop(stderr_tx);
+            let _ = exited.send(code);
+        });
+        // What the runner writes goes to the process in order, one `SendInput` at a time; the
+        // end of it closes the process's stdin.
+        let (writer, mut reader) = tokio::io::duplex(STDIN_CHUNK);
+        let envd = self.envd.clone();
+        tokio::spawn(async move {
+            let mut buffer = vec![0u8; STDIN_CHUNK];
+            loop {
+                match reader.read(&mut buffer).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        if envd.send_input(pid, &buffer[..n]).await.is_err() {
+                            return;
+                        }
+                    }
+                }
+            }
+            let _ = envd.close_stdin(pid).await;
+        });
+        Ok(SandboxProcess {
+            stdin: Box::pin(writer),
+            stdout,
+            stderr,
+            exit: Box::pin(async move { exit.await.unwrap_or(-1) }),
+        })
+    }
+
+    /// A process in a pseudo-terminal of `cols` by `rows`, as `user`: a cloud machine's sign-in
+    /// (contracts/agent-runs.md, "Signing in"). No shell unless `command` is one.
+    pub async fn terminal(
+        &self,
+        user: &str,
+        command: &[String],
+        cwd: &str,
+        env: &BTreeMap<String, String>,
+        cols: u32,
+        rows: u32,
+    ) -> Result<SandboxTerminal, SandboxError> {
+        if command.is_empty() {
+            return Err(SandboxError::new(
+                ErrorCode::Invalid,
+                "The command is empty.",
+            ));
+        }
+        self.assert_running()?;
+        let mut events = self
+            .envd
+            .start_terminal(user, command, cwd, env, (cols, rows))
+            .await?;
+        let pid = match events.next().await {
+            Some(Ok(Event::Start(pid))) => pid,
+            Some(Err(error)) => return Err(error),
+            _ => {
+                return Err(SandboxError::new(
+                    ErrorCode::DockerError,
+                    format!("{} did not start in the sandbox.", command[0]),
+                ));
+            }
+        };
+        let (output_tx, output) = mpsc::channel::<Bytes>(PROCESS_BUFFER);
+        let (exited, exit) = oneshot::channel::<i64>();
+        tokio::spawn(async move {
+            let mut code = -1;
+            while let Some(event) = events.next().await {
+                match event {
+                    Ok(Event::Stdout(bytes)) | Ok(Event::Stderr(bytes)) => {
+                        if output_tx.send(bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Event::End { exit_code, .. }) => {
+                        code = exit_code;
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            }
+            drop(output_tx);
+            let _ = exited.send(code);
+        });
+        Ok(SandboxTerminal {
+            pid,
+            output,
+            exit: Box::pin(async move { exit.await.unwrap_or(-1) }),
+            control: Arc::new(E2bTerminal {
+                envd: self.envd.clone(),
+                pid,
+            }),
+        })
+    }
+
+    /// Replaces the running sandbox's egress rules (`PUT /sandboxes/:id/network`, which applies at
+    /// once): these hosts by name only, with no DNS server (`internal`, as when it was made), or
+    /// the internet (None). The runner pins the hosts itself (`pin_hosts`).
+    pub async fn set_network(&self, allow_out: Option<&[String]>) -> Result<(), SandboxError> {
+        let body = match allow_out {
+            Some(hosts) => json!({ "allowOut": hosts, "denyOut": ["0.0.0.0/0"], "dnsServers": [] }),
+            None => json!({}),
+        };
+        let what = "changing a sandbox's network";
+        let answer = self
+            .api
+            .send(
+                Call::new(Method::PUT, format!("/sandboxes/{}/network", self.id), what).body(body),
+            )
+            .await?;
+        if answer.ok() {
+            Ok(())
+        } else {
+            Err(answer.error(what))
+        }
     }
 
     /// Runs a command as `user` (None: the template's user) and collects its output.
@@ -1999,83 +2282,7 @@ impl Sandbox for E2bSandbox {
         cwd: Option<&str>,
         env: &BTreeMap<String, String>,
     ) -> Result<SandboxProcess, SandboxError> {
-        if command.is_empty() {
-            return Err(SandboxError::new(
-                ErrorCode::Invalid,
-                "The command is empty.",
-            ));
-        }
-        self.assert_running()?;
-        let cwd = cwd
-            .map(str::to_string)
-            .unwrap_or_else(|| self.workdir.clone());
-        let mut events = self
-            .envd
-            .start(None, command, &cwd, env, true, None)
-            .await?;
-        let pid = match events.next().await {
-            Some(Ok(Event::Start(pid))) => pid,
-            Some(Err(error)) => return Err(error),
-            _ => {
-                return Err(SandboxError::new(
-                    ErrorCode::DockerError,
-                    format!("{} did not start in the sandbox.", command[0]),
-                ));
-            }
-        };
-        let (stdout_tx, stdout) = mpsc::channel::<Bytes>(PROCESS_BUFFER);
-        let (stderr_tx, stderr) = mpsc::channel::<Bytes>(PROCESS_BUFFER);
-        let (exited, exit) = oneshot::channel::<i64>();
-        tokio::spawn(async move {
-            let mut code = -1;
-            while let Some(event) = events.next().await {
-                match event {
-                    // Reading waits while the stdout chunks before it are unread.
-                    Ok(Event::Stdout(bytes)) => {
-                        if stdout_tx.send(bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                    // Stderr is for messages only: when nobody keeps up with it, it is dropped.
-                    Ok(Event::Stderr(bytes)) => {
-                        let _ = stderr_tx.try_send(bytes);
-                    }
-                    Ok(Event::End { exit_code, .. }) => {
-                        code = exit_code;
-                        break;
-                    }
-                    Ok(_) => {}
-                    Err(_) => break,
-                }
-            }
-            drop(stdout_tx);
-            drop(stderr_tx);
-            let _ = exited.send(code);
-        });
-        // What the runner writes goes to the process in order, one `SendInput` at a time; the
-        // end of it closes the process's stdin.
-        let (writer, mut reader) = tokio::io::duplex(STDIN_CHUNK);
-        let envd = self.envd.clone();
-        tokio::spawn(async move {
-            let mut buffer = vec![0u8; STDIN_CHUNK];
-            loop {
-                match reader.read(&mut buffer).await {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        if envd.send_input(pid, &buffer[..n]).await.is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-            let _ = envd.close_stdin(pid).await;
-        });
-        Ok(SandboxProcess {
-            stdin: Box::pin(writer),
-            stdout,
-            stderr,
-            exit: Box::pin(async move { exit.await.unwrap_or(-1) }),
-        })
+        self.spawn_as(None, command, cwd, env).await
     }
 
     async fn write_files(&self, files: Vec<SandboxFile>) -> Result<(), SandboxError> {
@@ -2293,6 +2500,27 @@ impl Sandbox for E2bSandbox {
         }
         self.paused.store(true, Ordering::SeqCst);
         Ok(())
+    }
+}
+
+/// A terminal's keystrokes, size and end, through envd.
+struct E2bTerminal {
+    envd: Envd,
+    pid: u32,
+}
+
+#[async_trait]
+impl TerminalControl for E2bTerminal {
+    async fn input(&self, bytes: &[u8]) -> Result<(), SandboxError> {
+        self.envd.send_keys(self.pid, bytes).await
+    }
+
+    async fn resize(&self, cols: u32, rows: u32) -> Result<(), SandboxError> {
+        self.envd.resize(self.pid, cols, rows).await
+    }
+
+    async fn kill(&self) -> Result<(), SandboxError> {
+        self.envd.kill(self.pid).await
     }
 }
 

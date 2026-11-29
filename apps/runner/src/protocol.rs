@@ -205,6 +205,10 @@ pub struct RunContext {
     /// runner"): fetched right before its agent starts.
     #[serde(default)]
     pub secrets: Vec<crate::secrets::SecretRef>,
+    /// The person's cloud machine the run works on (contracts/agent-runs.md, "A person's cloud
+    /// machine"), or null: a run on the person's own Claude plan, in a box of their machine.
+    #[serde(default)]
+    pub machine: Option<crate::machines::MachineRef>,
     /// The context's own values the built-in agent's run file passes on, as the API sent them
     /// (`SHARED_KEYS`). Never the model's key or the MCP token.
     #[serde(skip)]

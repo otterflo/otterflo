@@ -32,8 +32,9 @@ const FUSE_CRATES: [&str; 3] = [
 /// The Claude Code template's tag. It holds no Claude Code (installed at sandbox start,
 /// `agent_install.rs`), so its tag doesn't follow `CLAUDE_CODE_VERSION`: a new Claude Code needs
 /// no new template. `start-` sets it apart from the tags that did follow it, whose builds held
-/// Claude Code; raise the number only for a new tag beside an old one.
-pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-1";
+/// Claude Code; raise the number only for a new tag beside an old one. `start-2` added
+/// `bubblewrap`, for people's cloud machines' command namespaces (`machine_box.rs`).
+pub const CLAUDE_CODE_TEMPLATE_TAG: &str = "start-2";
 /// Where the built-in agent's sources are built, inside its template, then removed.
 const BUILD_DIR: &str = "/opt/otterflo-agent-build";
 /// How long a build may take: E2B stops builds after an hour.
@@ -210,6 +211,11 @@ pub fn definitions() -> Vec<Definition> {
     let mut claude_code = coding_base();
     claude_code.extend(workspace_view());
     claude_code.extend([
+        // On E2B only, as FUSE: a person's cloud machine keeps the commands Claude Code runs in a
+        // namespace of their own, away from its sign-in (contracts/agent-runs.md, "Hardening").
+        run(
+            "apt-get update && apt-get install -y --no-install-recommends bubblewrap && rm -rf /var/lib/apt/lists/* && bwrap --version",
+        ),
         run("mkdir -p /etc/claude-code"),
         Step::Env(vec![
             ("DISABLE_AUTOUPDATER", "1".into()),

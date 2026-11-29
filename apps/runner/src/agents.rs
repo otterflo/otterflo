@@ -325,6 +325,11 @@ fn opencode_files(run: &HarnessRun) -> Result<Vec<SandboxFile>, String> {
 }
 
 fn claude_env(run: &HarnessRun) -> BTreeMap<String, String> {
+    // On a person's cloud machine: their own sign-in, nothing about a model or a key
+    // (contracts/agent-runs.md, "A run on the machine").
+    if let Some(env) = crate::machines::agent_env(&run.run_id) {
+        return env;
+    }
     let mut env = BTreeMap::new();
     if let Some(key) = &run.model.api_key {
         env.insert("ANTHROPIC_API_KEY".into(), key.clone());
@@ -356,7 +361,19 @@ fn claude_env(run: &HarnessRun) -> BTreeMap<String, String> {
 }
 
 fn claude_files(run: &HarnessRun) -> Result<Vec<SandboxFile>, String> {
-    let settings = claude_managed_settings(&run.rules, &servers(run));
+    let mut settings = claude_managed_settings(&run.rules, &servers(run));
+    // On a person's cloud machine the instructions are managed too, so nothing is written in the
+    // person's Claude Code folder, and the settings keep the folder and other boxes out.
+    if crate::machines::is_machine_run(&run.run_id) {
+        crate::machines::harden_settings(&mut settings);
+        return Ok(vec![
+            SandboxFile::read_only(
+                CLAUDE_MANAGED_SETTINGS_PATH,
+                serde_json::to_vec_pretty(&settings).unwrap_or_default(),
+            ),
+            SandboxFile::read_only("/etc/claude-code/CLAUDE.md", instructions(run)),
+        ]);
+    }
     Ok(vec![
         SandboxFile::read_only(
             CLAUDE_MANAGED_SETTINGS_PATH,

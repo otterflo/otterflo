@@ -5,10 +5,11 @@
 # and E2B_API_KEY in apps/runner/.env:
 #
 #   apps/runner/scripts/e2b-machine.sh             M0: boxes, the view, the network, the terminal
+#   apps/runner/scripts/e2b-machine.sh m1          the runner's own machine code, end to end
 #   apps/runner/scripts/e2b-machine.sh hardening   commands kept from Claude Code's sign-in
 #   apps/runner/scripts/e2b-machine.sh sign-in     the founder's one real sign-in, by hand
 #
-# M0 and hardening open temporary cloudflared quick tunnels (development only; no account; each
+# M0, m1 and hardening open temporary cloudflared quick tunnels (development only; no account; each
 # ends when its container stops) to proxies the test starts in the runner's container: the
 # storage proxy (port 4315), which takes a run's view token and nothing else, and, for hardening,
 # the registry proxy (TCP, port 4316), which takes a run's token and reaches package registries
@@ -42,8 +43,8 @@ run_test() {
 }
 
 case "$mode" in
-  m0|hardening|sign-in) ;;
-  *) echo "Usage: apps/runner/scripts/e2b-machine.sh [hardening|sign-in]" >&2; exit 2 ;;
+  m0|m1|hardening|sign-in) ;;
+  *) echo "Usage: apps/runner/scripts/e2b-machine.sh [m1|hardening|sign-in]" >&2; exit 2 ;;
 esac
 
 opened=""
@@ -133,6 +134,9 @@ if [ "$mode" = "hardening" ]; then
   fi
   extra=(-e E2B_MACHINE_HARDENING=1 -e E2B_MACHINE_REGISTRY_TUNNEL="$registry" -e E2B_MACHINE_REGISTRY_PORT="$REGISTRY_PORT" -e E2B_MACHINE_CLOUDFLARED="$client")
   test=commands_claude_code_runs_cannot_reach_its_sign_in
+elif [ "$mode" = "m1" ]; then
+  extra=(-e E2B_MACHINE_M1=1)
+  test=the_runners_own_machine_code_makes_boxes_signs_in_pauses_and_forgets
 else
   test=a_persons_machine_holds_boxes_a_sign_in_terminal_and_its_own_network
 fi

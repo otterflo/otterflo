@@ -334,6 +334,24 @@ impl Runner {
                 .await?;
         // Dependency caches for task runs' repos (contracts/agent-runs.md, "Dependency caches").
         crate::dep_cache::install_from_config(&config, redis.clone(), registry.clone());
+        // People's cloud machines, on E2B only (contracts/agent-runs.md, "A person's cloud machine").
+        match (&config.machines, &config.e2b) {
+            (Some(settings), Some(e2b)) => {
+                crate::machines::install(Arc::new(crate::machines::Machines::new(
+                    Arc::new(crate::machines::RedisMachineStore::new(redis.clone())),
+                    Arc::new(crate::e2b::E2bProvider::new(e2b.clone())?),
+                    api.clone(),
+                    registry.clone(),
+                    &config.consumer,
+                    &config.service_token,
+                    *settings,
+                )));
+            }
+            (Some(_), None) => tracing::warn!(
+                "MACHINES=on needs SANDBOX_PROVIDER=e2b: this runner runs no cloud machines"
+            ),
+            _ => {}
+        }
         let coding = Arc::new(Coding {
             api: api.clone(),
             writer: writer.clone(),
@@ -453,6 +471,24 @@ impl Runner {
             me.every(SESSION_SWEEP, |me| async move { me.sweep_sessions().await })
                 .await
         });
+        // Cloud machines: their sweep, and the API's control stream for them.
+        if let Some(machines) = crate::machines::service() {
+            let me = self.clone();
+            self.loops.spawn(async move {
+                me.every(SESSION_SWEEP, |me| async move {
+                    let heartbeats = me.store.heartbeats().await.unwrap_or_default();
+                    if let Some(machines) = crate::machines::service() {
+                        machines.sweep(&heartbeats).await;
+                    }
+                })
+                .await
+            });
+            self.loops.spawn(machines.control_loop(
+                self.redis.clone(),
+                self.config.consumer.clone(),
+                self.shutdown.clone(),
+            ));
+        }
         let me = self.clone();
         self.loops.spawn(async move { me.runs_loop().await });
         let me = self.clone();

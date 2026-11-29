@@ -645,6 +645,7 @@ impl Coding {
         let ended = self.finish(&ctx, &segment, &events, result).await;
         segment.dispose();
         crate::secrets::forget(&ctx.run.id);
+        crate::machines::forget(&ctx.run.id);
         ended
     }
 
@@ -673,7 +674,10 @@ impl Coding {
                 label(&ctx.model.provider)
             ));
         }
-        let route = match &self.local_keys {
+        // A run on a person's cloud machine calls Anthropic itself, on their own plan: no model
+        // route and no model proxy (contracts/agent-runs.md, "A run on the machine").
+        let machine = ctx.machine.is_some();
+        let route = (!machine).then(|| match &self.local_keys {
             Some(local) => remote_route(
                 &ctx.model,
                 local,
@@ -686,10 +690,11 @@ impl Coding {
                 &self.anthropic_url,
                 ctx.fast_model.as_ref(),
             ),
-        };
+        });
         let route = match route {
-            Ok(route) => route,
-            Err(message) => return Ended::Failed(message),
+            Some(Ok(route)) => Some(route),
+            Some(Err(message)) => return Ended::Failed(message),
+            None => None,
         };
         // The built-in agent works only through the workspace's MCP tools: no files, no web.
         let built_in = !ctx.is_coding();
@@ -744,8 +749,8 @@ impl Coding {
         }
         // Their dependencies: a cache to start from, or an install in the sandbox
         // (contracts/agent-runs.md, "Dependency caches"). With the view, a checkout is at its
-        // repo's own path under the mount, below the run's folder there.
-        if !built_in {
+        // repo's own path under the mount, below the run's folder there. Never on a machine.
+        if !built_in && !machine {
             let checkouts_in = if view_on {
                 crate::workspace_view::workdir_for(ctx.folder.as_deref())
             } else {
@@ -765,28 +770,31 @@ impl Coding {
             )
             .await;
         }
-        let fast_id = route.fast_model.clone();
-        let api = route.api;
-        let opened = self.proxy.open(ProxyRun {
-            run_id: ctx.run.id.clone(),
-            route,
-            meter: segment.clone(),
-            web: !built_in && web_allowed(&ctx.rules, egress),
-            // A run that spends the workspace's money borrows it in slices (contracts/spend.md).
-            lending: ctx.spend.filter(|terms| terms.borrow).map(|terms| Lending {
-                lender: Arc::new(ApiLender::new(self.api.clone(), &ctx.run.id)),
-                slice_cents: terms.slice_cents,
-            }),
+        let fast_id = route.as_ref().and_then(|route| route.fast_model.clone());
+        let api = route.as_ref().map(|route| route.api);
+        let opened = route.map(|route| {
+            self.proxy.open(ProxyRun {
+                run_id: ctx.run.id.clone(),
+                route,
+                meter: segment.clone(),
+                web: !built_in && web_allowed(&ctx.rules, egress),
+                // A run that spends the workspace's money borrows it in slices (contracts/spend.md).
+                lending: ctx.spend.filter(|terms| terms.borrow).map(|terms| Lending {
+                    lender: Arc::new(ApiLender::new(self.api.clone(), &ctx.run.id)),
+                    slice_cents: terms.slice_cents,
+                }),
+            })
         });
-        let run_file = built_in.then(|| {
-            built_in_run_file(
+        let run_file = match (&opened, api) {
+            (Some(opened), Some(api)) if built_in => Some(built_in_run_file(
                 &ctx,
                 api,
                 &opened.token,
                 &opened.base_url,
                 fast_id.as_deref(),
-            )
-        });
+            )),
+            _ => None,
+        };
         // The workspace view, for task and chat runs alike: the person's tree, read on demand.
         let view = match (&self.view, &storage_url) {
             (Some(proxy), Some(storage_url)) if view_on => {
@@ -824,8 +832,8 @@ impl Coding {
             model: HarnessModel {
                 provider: ctx.model.provider.clone(),
                 id: ctx.model.id.clone(),
-                api_key: Some(opened.token.clone()),
-                base_url: Some(opened.base_url.clone()),
+                api_key: opened.as_ref().map(|opened| opened.token.clone()),
+                base_url: opened.as_ref().map(|opened| opened.base_url.clone()),
                 fast_id,
             },
             mcp_servers: vec![McpServer {
@@ -864,7 +872,9 @@ impl Coding {
             } else {
                 ctx.workspace_map.clone()
             },
+            // A machine's run works in its conversation's box there, not a session's sandbox.
             session: match (&self.sessions, &ctx.session) {
+                _ if machine => None,
                 (Some(sessions), Some(reference)) => Some(crate::sessions::RunSession::new(
                     reference.clone(),
                     sessions.clone(),
@@ -872,9 +882,27 @@ impl Coding {
                 _ => None,
             },
         };
-        let result = harness
-            .run(run, segment.clone(), segment.stop.clone())
-            .await;
+        // A person's cloud machine: a place on it, woken, signed in, the conversation's box.
+        let network = run.network;
+        let on_machine = match (machine, crate::machines::service()) {
+            (false, _) => Ok(()),
+            (true, Some(machines)) => machines.open_run(&ctx, network, &segment.stop).await,
+            (true, None) => Err(
+                "This runner doesn't run cloud machines (MACHINES is off, or it doesn't use E2B)."
+                    .into(),
+            ),
+        };
+        let result = match on_machine {
+            Ok(()) => {
+                harness
+                    .run(run, segment.clone(), segment.stop.clone())
+                    .await
+            }
+            Err(message) => crate::harness::HarnessResult::new(Status::Failed, message),
+        };
+        if let (true, Some(machines)) = (machine, crate::machines::service()) {
+            machines.close_run(&ctx.run.id).await;
+        }
         crate::workspace_view::forget(&ctx.run.id);
         if let Some(view) = &self.view {
             view.close(&ctx.run.id);
@@ -891,7 +919,9 @@ impl Coding {
             registry.close(&ctx.run.id);
         }
         crate::registry_proxy::forget(&ctx.run.id);
-        self.proxy.close(&opened.token);
+        if let Some(opened) = &opened {
+            self.proxy.close(&opened.token);
+        }
         if let Some(git) = &self.git {
             git.close(&ctx.run.id);
         }
@@ -975,6 +1005,12 @@ impl Coding {
                 )
             }
         };
+        // A machine run that ended at the plan's limit says which and when it resets.
+        if kind == "run.failed"
+            && let Some(limit) = crate::machines::take_plan_limit(&ctx.run.id)
+        {
+            data["planLimit"] = limit;
+        }
         // Masked before it is kept to be sent again (contracts/secrets.md, "Masking").
         crate::secrets::mask_value(&ctx.run.id, &mut data);
         // The last event must reach the API, or the run would never end. One that still can't

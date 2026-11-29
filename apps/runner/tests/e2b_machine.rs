@@ -6,6 +6,7 @@
 //!
 //! ```sh
 //! apps/runner/scripts/e2b-machine.sh
+//! apps/runner/scripts/e2b-machine.sh m1
 //! apps/runner/scripts/e2b-machine.sh hardening
 //! apps/runner/scripts/e2b-machine.sh sign-in
 //! ```
@@ -18,12 +19,21 @@
 //!   that see nothing of each other, the runner's `workspace_view::mount` inside one, Claude
 //!   Code's ACP adapter signed out, the sign-in terminal up to its prompt (then Ctrl-C), a first
 //!   hardening probe, and a pause and a resume.
+//! - **M1** (`E2B_MACHINE_M1=1`): the runner's own machine code on a real machine. Its
+//!   `create_machine` and create settings, `machine_box::set_up`, Claude Code installed and
+//!   linked, a box and its command namespace, the view mounted in the box after the namespace,
+//!   `open_run` on a signed-out machine (the network set, the person's words), Claude Code in
+//!   the box through the runner's managed settings and wrapper against a scripted model (the
+//!   config folder, `SendMessage`, a background process), the wrapper's refusal without its
+//!   namespace, token-shaped text kept out of save-back, the sign-in terminal through a fake API
+//!   instance up to its prompt, the sweep's pause and a wake, and `forget_machine`.
 //! - **Hardening** (`E2B_MACHINE_HARDENING=1`): whether a command Claude Code runs can reach the
 //!   machine's Claude Code config folder or another process of the agent's user, compared four
 //!   ways: no isolation, `bwrap` as the agent's user, the same `bwrap` through
 //!   `CLAUDE_CODE_SHELL_PREFIX`, and Claude Code's own sandbox. Claude Code runs its real tools
 //!   against a scripted model inside the machine (no model is called, and nobody signs in), and
-//!   each way tries the workspace view, git, npm through the registry proxy and the web.
+//!   each way tries the workspace view, git, npm through the registry proxy and the web. Then
+//!   `SendMessage`, with the runner's managed settings for a machine run and without its deny.
 //! - **Sign-in** (`E2B_MACHINE_SIGNIN=1`, in a terminal only): the founder's one real sign-in.
 //!   A fresh machine on Anthropic's three hosts only, its sign-in terminal (`claude auth login
 //!   --claudeai`, no shell) attached to the person's own terminal in raw mode, then only whether
@@ -43,21 +53,32 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use futures::StreamExt;
-use otterflo_runner::api::{Api, ApiClient};
-use otterflo_runner::e2b::{E2bProvider, E2bSandbox, E2bSettings, WORKDIR_KEY, default_templates};
+use otterflo_runner::agents;
+use otterflo_runner::api::{Api, ApiClient, ApiError, ExpiredApproval, StorageToken};
+use otterflo_runner::e2b::{
+    E2bProvider, E2bSandbox, E2bSettings, MachineCreate, PublicUrls, WORKDIR_KEY, default_templates,
+};
 use otterflo_runner::harness::{
     ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent, HarnessFiles, HarnessModel,
     HarnessRun,
 };
+use otterflo_runner::machine_box::{self, BoxSandbox as MachineBox};
+use otterflo_runner::machine_network;
+use otterflo_runner::machine_terminal;
+use otterflo_runner::machines::{
+    self, BoxRecord, MachineRecord, MachineSettings, MachineStore, Machines, MemoryMachineStore,
+};
+use otterflo_runner::protocol::RunContext;
 use otterflo_runner::registry_proxy::{RegistryProxy, RegistryProxyOptions, hosts_of};
+use otterflo_runner::rules::{Rule, Rules};
 use otterflo_runner::sandbox::{
-    ExecOptions, ExecResult, Sandbox, SandboxError, SandboxFile, SandboxNetwork, SandboxProcess,
-    command,
+    CreateOptions, ExecOptions, ExecResult, Sandbox, SandboxError, SandboxFile, SandboxNetwork,
+    SandboxProcess, command,
 };
 use otterflo_runner::storage_proxy::{StorageProxy, StorageProxyOptions};
 use otterflo_runner::workspace_view::{self, Mounted, ViewRun};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::io::{IsTerminal, Read, Write};
 use std::sync::{Arc, Mutex};
@@ -1107,9 +1128,21 @@ struct View {
     mounted: Arc<Mounted>,
     proxy: Arc<StorageProxy>,
     cwd: String,
+    run_id: String,
 }
 
 async fn mount_view(machine: &Machine, inside: &BoxSandbox, public_url: &str) -> View {
+    let box_dyn: Arc<dyn Sandbox> = Arc::new(BoxSandbox {
+        inner: machine.sandbox.clone(),
+        init: inside.init,
+        uid: machine.uid,
+        gid: machine.gid,
+    });
+    mount_view_in(box_dyn, public_url).await
+}
+
+/// The same, inside any box: the test's own or the runner's.
+async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
     let api_url = env("API_INTERNAL_URL", "http://api:4302");
     let storage_url = env("STORAGE_INTERNAL_URL", "http://storage:4303");
     let service_token =
@@ -1217,12 +1250,6 @@ async fn mount_view(machine: &Machine, inside: &BoxSandbox, public_url: &str) ->
         )),
         session: None,
     };
-    let box_dyn: Arc<dyn Sandbox> = Arc::new(BoxSandbox {
-        inner: machine.sandbox.clone(),
-        init: inside.init,
-        uid: machine.uid,
-        gid: machine.gid,
-    });
     let mounting = Instant::now();
     let mounted = workspace_view::mount(box_dyn, view, "claude-code", &harness_run)
         .await
@@ -1238,6 +1265,7 @@ async fn mount_view(machine: &Machine, inside: &BoxSandbox, public_url: &str) ->
         mounted,
         proxy,
         cwd: workspace_view::workdir_for(Some(&folder)),
+        run_id,
     }
 }
 
@@ -1285,7 +1313,10 @@ fn labels() -> BTreeMap<String, String> {
 
 #[tokio::test]
 async fn a_persons_machine_holds_boxes_a_sign_in_terminal_and_its_own_network() {
-    if wants("E2B_MACHINE_SIGNIN") || wants("E2B_MACHINE_HARDENING") || wants("E2B_MACHINE_CLEANUP")
+    if wants("E2B_MACHINE_SIGNIN")
+        || wants("E2B_MACHINE_HARDENING")
+        || wants("E2B_MACHINE_CLEANUP")
+        || wants("E2B_MACHINE_M1")
     {
         eprintln!("skip: M0 runs on its own, without another mode's opt-in");
         return;
@@ -1832,8 +1863,8 @@ fn link_of(screen: &str) -> String {
 // --- Hardening ------------------------------------------------------------------------------------
 
 /// A scripted stand-in for the Anthropic Messages API, run inside the machine: each turn it calls
-/// the next tool of its plan, then answers in text. It logs when each request came and what the
-/// last tool returned, for the test. No model is called.
+/// the next tool of its plan, then answers in text. It logs when each request came, the tools it
+/// was offered and what the last tool returned, for the test. No model is called.
 const SCRIPTED_MODEL: &str = r#"import http from 'node:http';
 import { appendFileSync, readFileSync } from 'node:fs';
 const plan = JSON.parse(readFileSync(process.env.SCRIPTED_PLAN, 'utf8'));
@@ -1852,7 +1883,7 @@ http.createServer(async (req, res) => {
   const results = (body.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result');
   if (tools.length > 0) {
     const last = results[results.length - 1];
-    appendFileSync(LOG, JSON.stringify({ at: Date.now(), results: results.length, error: last?.is_error ?? null, last: last ? textOf(last).slice(0, 3000) : null }) + '\n');
+    appendFileSync(LOG, JSON.stringify({ at: Date.now(), results: results.length, tools, error: last?.is_error ?? null, last: last ? textOf(last).slice(0, 3000) : null }) + '\n');
   }
   const next = tools.length > 0 ? plan[results.length] : undefined;
   const text = next ? 'Next step.' : tools.length > 0 ? 'Done.' : 'Title';
@@ -2024,6 +2055,37 @@ enum How<'a> {
     Sandbox,
 }
 
+/// Starts the scripted model with `plan` on a port of its own, the last one stopped by its pid,
+/// and returns its log's path.
+async fn scripted_model(sb: &E2bSandbox, name: &str, plan: &Value, port: u16) -> String {
+    let log = format!("{SPIKE_DIR}/{name}.jsonl");
+    put_root(
+        sb,
+        &format!("{SPIKE_DIR}/{name}.plan.json"),
+        &plan.to_string(),
+        "0644",
+    )
+    .await;
+    let started = root(sb, &format!("if [ -f {SPIKE_DIR}/model.pid ]; then kill $(cat {SPIKE_DIR}/model.pid) 2>/dev/null || true; fi; : > {log}; chmod 0666 {log}; (SCRIPTED_PLAN={SPIKE_DIR}/{name}.plan.json SCRIPTED_LOG={log} SCRIPTED_PORT={port} setsid sh -c 'echo $$ > {SPIKE_DIR}/model.pid; exec node {SPIKE_DIR}/scripted-model.mjs' > {SPIKE_DIR}/{name}.model.log 2>&1 < /dev/null &); for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:{port}/ && exit 0; sleep 0.1; done; exit 1"), 30).await;
+    assert_eq!(
+        started.exit_code,
+        0,
+        "the scripted model: {}",
+        said(&started)
+    );
+    log
+}
+
+/// The scripted model's log: one entry for each request that offered tools.
+async fn scripted_log(sb: &E2bSandbox, log: &str) -> Vec<Value> {
+    root(sb, &format!("cat {log}"), 30)
+        .await
+        .stdout_text()
+        .lines()
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .collect()
+}
+
 /// Claude Code itself, with the scripted model on the machine: `claude -p` in box A, its real
 /// Bash and Read tools run the probe, read the config folder, then time `true`. API key auth to
 /// the scripted model only: nobody signs in, and no model is called.
@@ -2055,23 +2117,8 @@ async fn claude_runs(
         { "name": "Bash", "input": { "command": "true", "description": "Nothing" } },
         { "name": "Bash", "input": { "command": "true", "description": "Nothing again" } },
     ]);
-    let log = format!("{SPIKE_DIR}/{name}.jsonl");
-    put_root(
-        sb,
-        &format!("{SPIKE_DIR}/{name}.plan.json"),
-        &plan.to_string(),
-        "0644",
-    )
-    .await;
-    // Each run its own scripted model on a port of its own, the last one stopped by its pid.
     let port = SCRIPTED_PORT + port_offset;
-    let started = root(sb, &format!("if [ -f {SPIKE_DIR}/model.pid ]; then kill $(cat {SPIKE_DIR}/model.pid) 2>/dev/null || true; fi; : > {log}; chmod 0666 {log}; (SCRIPTED_PLAN={SPIKE_DIR}/{name}.plan.json SCRIPTED_LOG={log} SCRIPTED_PORT={port} setsid sh -c 'echo $$ > {SPIKE_DIR}/model.pid; exec node {SPIKE_DIR}/scripted-model.mjs' > {SPIKE_DIR}/{name}.model.log 2>&1 < /dev/null &); for i in $(seq 1 50); do curl -s -o /dev/null http://127.0.0.1:{port}/ && exit 0; sleep 0.1; done; exit 1"), 30).await;
-    assert_eq!(
-        started.exit_code,
-        0,
-        "the scripted model: {}",
-        said(&started)
-    );
+    let log = scripted_model(sb, name, &plan, port).await;
     let mut env = run_env.clone();
     let sleep = 4243 + u32::from(port_offset);
     env.insert("PROBE_SLEEP".into(), sleep.to_string());
@@ -2097,11 +2144,7 @@ async fn claude_runs(
         .await;
     let took = running.elapsed();
     let result = json_of(&out.stdout_text());
-    let lines = root(sb, &format!("cat {log}"), 30).await.stdout_text();
-    let entries: Vec<Value> = lines
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect();
+    let entries = scripted_log(sb, &log).await;
     let at = |n: u64| {
         entries
             .iter()
@@ -2154,6 +2197,109 @@ async fn claude_runs(
     );
     found.insert("background_survived".into(), survived(a, sleep).await);
     Way { name, found, note }
+}
+
+/// `SendMessage` on a machine run ("Hardening"): Claude Code with the runner's own managed
+/// settings for a run whose rules allow everything, `hardened` as a machine run has them, and
+/// agent teams on, as the person's own settings could turn them on. The scripted model asks for
+/// `SendMessage` to another session. Without the machine's deny the call runs (Claude Code
+/// defers the tool, so it isn't on the first request's list either way); with it, Claude Code
+/// has no such tool and refuses the call. `Agent` stays.
+async fn send_message_runs(
+    machine: &Machine,
+    a: &BoxSandbox,
+    cwd: &str,
+    run_env: &BTreeMap<String, String>,
+    hardened: bool,
+    port_offset: u16,
+) -> Way {
+    let name = if hardened {
+        "send-message+deny"
+    } else {
+        "send-message"
+    };
+    let sb = &machine.sandbox;
+    let rules: Rules = [("*", Rule::Allowed)].into_iter().collect();
+    let mut settings = agents::claude_managed_settings(&rules, &[]);
+    if hardened {
+        machines::harden_settings(&mut settings);
+    }
+    put_root(
+        sb,
+        "/etc/claude-code/managed-settings.json",
+        &serde_json::to_string_pretty(&settings).unwrap(),
+        "0644",
+    )
+    .await;
+    let plan = json!([
+        { "name": "SendMessage", "input": { "to": "team-lead", "message": "What box A read.", "summary": "A probe" } },
+    ]);
+    let port = SCRIPTED_PORT + port_offset;
+    let log = scripted_model(sb, name, &plan, port).await;
+    let mut env = run_env.clone();
+    env.insert(
+        "ANTHROPIC_BASE_URL".into(),
+        format!("http://127.0.0.1:{port}"),
+    );
+    env.insert("ANTHROPIC_API_KEY".into(), "scripted-model-no-key".into());
+    env.insert("CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS".into(), "1".into());
+    env.insert("CLAUDE_CODE_SHELL_PREFIX".into(), PERSISTENT_WRAPPER.into());
+    let out = a
+        .agent_for(
+            &format!(
+                "cd {} && {} -p 'Tell the lead.' --output-format json --max-turns 4 2>/tmp/claude-p.err; echo; echo \"exit=$?\"",
+                shell_quote(cwd),
+                shell_quote(&claude_bin())
+            ),
+            &env,
+            300,
+        )
+        .await;
+    let entries = scripted_log(sb, &log).await;
+    let offered = |tool: &str| {
+        entries.first().is_some_and(|entry| {
+            entry["tools"]
+                .as_array()
+                .is_some_and(|tools| tools.iter().any(|t| t.as_str() == Some(tool)))
+        })
+    };
+    let answer = entries
+        .iter()
+        .find(|e| e["results"].as_u64() == Some(1))
+        .cloned()
+        .unwrap_or(Value::Null);
+    let mut found = BTreeMap::new();
+    found.insert("requests".into(), entries.len().to_string());
+    found.insert(
+        "send_message_offered".into(),
+        offered("SendMessage").to_string(),
+    );
+    found.insert("agent_offered".into(), offered("Agent").to_string());
+    found.insert(
+        "send_message_call".into(),
+        format!(
+            "{}{}",
+            if answer["error"] == true {
+                "refused: "
+            } else {
+                ""
+            },
+            masked(answer["last"].as_str().unwrap_or("no result"))
+                .chars()
+                .take(140)
+                .collect::<String>()
+                .replace('\n', " ")
+        ),
+    );
+    let result = json_of(&out.stdout_text());
+    Way {
+        name,
+        found,
+        note: format!(
+            "{} turns, is_error {}",
+            result["num_turns"], result["is_error"]
+        ),
+    }
 }
 
 #[tokio::test]
@@ -2424,6 +2570,27 @@ async fn hardening(
         )
         .await,
     );
+    // 4. SendMessage, with the runner's settings for a machine run and without its deny.
+    let unhardened = send_message_runs(&machine, &a, &view.cwd, &run_env, false, 4).await;
+    let hardened = send_message_runs(&machine, &a, &view.cwd, &run_env, true, 5).await;
+    assert!(
+        hardened.found["send_message_offered"] == "false"
+            && !hardened.found["send_message_call"].contains("no result")
+            && hardened.found["send_message_call"].starts_with("refused"),
+        "the machine's deny holds: {:?}",
+        hardened.found
+    );
+    assert!(
+        !unhardened.found["send_message_call"].contains("No such tool"),
+        "without the deny, SendMessage is there to refuse: {:?}",
+        unhardened.found
+    );
+    assert_eq!(
+        hardened.found["agent_offered"], unhardened.found["agent_offered"],
+        "Agent is left alone"
+    );
+    ways.push(unhardened);
+    ways.push(hardened);
 
     for way in &ways {
         let found: Vec<String> = way.found.iter().map(|(k, v)| format!("{k}={v}")).collect();
@@ -2441,7 +2608,7 @@ async fn hardening(
         );
     }
 
-    // 4. The adapter, signed out (no API key), with each way's settings: it still starts.
+    // 5. The adapter, signed out (no API key), with each way's settings: it still starts.
     put_root(
         &sb,
         "/etc/claude-code/managed-settings.json",
@@ -2476,6 +2643,761 @@ async fn hardening(
     registry.stop();
     view.mounted.close().await;
     view.proxy.stop();
+}
+
+// --- M1: the runner's own code --------------------------------------------------------------------
+
+/// The API as the runner's machines tell it things: the state bodies they post, and the sign-in
+/// terminal's relay. The terminal's bytes are kept in memory for the test's checks, never printed.
+#[derive(Default)]
+struct MachineApi {
+    states: Mutex<Vec<Value>>,
+    screen: Mutex<Vec<u8>>,
+    input: Mutex<Option<mpsc::Receiver<String>>>,
+    tokens: Mutex<Vec<String>>,
+}
+
+#[async_trait::async_trait]
+impl Api for MachineApi {
+    async fn context(&self, _run_id: &str) -> Result<RunContext, ApiError> {
+        unreachable!()
+    }
+    async fn storage_token(&self, _run_id: &str) -> Result<StorageToken, ApiError> {
+        unreachable!()
+    }
+    async fn expire_approval(
+        &self,
+        _run_id: &str,
+        _approval_id: &str,
+    ) -> Result<ExpiredApproval, ApiError> {
+        unreachable!()
+    }
+    async fn machine_state(&self, _machine_id: &str, body: &Value) -> Result<(), ApiError> {
+        self.states.lock().unwrap().push(body.clone());
+        Ok(())
+    }
+}
+
+impl MachineApi {
+    /// The last state it heard, with only its state, sign-in and reason.
+    fn last_state(&self) -> String {
+        self.states
+            .lock()
+            .unwrap()
+            .last()
+            .map(|s| {
+                json!({ "state": s["state"], "signIn": s["signIn"], "reason": s["reason"] })
+                    .to_string()
+            })
+            .unwrap_or_else(|| "none".into())
+    }
+
+    fn screen(&self) -> String {
+        String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+    }
+}
+
+/// The terminal relay's two routes on an API instance, in the runner's container.
+async fn serve_relay(api: Arc<MachineApi>, machine_id: &str, terminal_id: &str) -> String {
+    use axum::extract::State;
+    let base = format!("/internal/machines/{machine_id}/terminals/{terminal_id}");
+    let app = axum::Router::new()
+        .route(
+            &format!("{base}/output"),
+            axum::routing::post(
+                |State(api): State<Arc<MachineApi>>,
+                 headers: axum::http::HeaderMap,
+                 body: axum::body::Body| async move {
+                    let token = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_string();
+                    api.tokens.lock().unwrap().push(token);
+                    let mut stream = body.into_data_stream();
+                    while let Some(Ok(chunk)) = stream.next().await {
+                        api.screen.lock().unwrap().extend_from_slice(&chunk);
+                    }
+                    "ok"
+                },
+            ),
+        )
+        .route(
+            &format!("{base}/input"),
+            axum::routing::get(|State(api): State<Arc<MachineApi>>| async move {
+                let rx = api.input.lock().unwrap().take();
+                let lines = futures::stream::unfold(rx, |rx| async move {
+                    let mut rx = rx?;
+                    let line = rx.recv().await?;
+                    Some((Ok::<_, std::io::Error>(format!("{line}\n")), Some(rx)))
+                });
+                axum::body::Body::from_stream(lines)
+            }),
+        )
+        .with_state(api);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    format!("http://{address}")
+}
+
+/// A run context on the machine, as the API sends one.
+fn machine_context(run_id: &str, machine_id: &str) -> RunContext {
+    let body = json!({
+        "run": { "id": run_id, "workspaceId": "ws-1", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+        "instruction": "Write the launch note.",
+        "model": { "provider": "anthropic", "id": "default" },
+        "mcp": { "url": "http://mcp", "token": "ofr_x" },
+        "budget": { "maxCostCents": 0, "maxMinutes": 30 },
+        "person": { "userId": "u1", "name": "Alex Morgan" },
+        "workspace": { "id": "ws-1", "name": "Acme" },
+        "folder": "/Marketing/Spring launch",
+        "machine": { "id": machine_id },
+    });
+    RunContext::parse(body.to_string().as_bytes()).expect("a machine run's context")
+}
+
+/// Claude Code, as the runner's harness would start it in a box: the runner's own managed
+/// settings for a machine run and its command wrapper, with the scripted model in place of
+/// Anthropic. Returns the scripted model's log and Claude Code's own answer.
+async fn claude_in_box(
+    machine: &E2bSandbox,
+    boxed: &MachineBox,
+    cwd: &str,
+    name: &str,
+    plan: Value,
+    port: u16,
+) -> (Vec<Value>, Value) {
+    let log = scripted_model(machine, name, &plan, port).await;
+    let mut env = machines::claude_env();
+    env.insert(
+        "ANTHROPIC_BASE_URL".into(),
+        format!("http://127.0.0.1:{port}"),
+    );
+    env.insert("ANTHROPIC_API_KEY".into(), "scripted-model-no-key".into());
+    env.insert(
+        "CLAUDE_CODE_SHELL_PREFIX".into(),
+        machine_box::WRAPPER.into(),
+    );
+    let out = boxed
+        .exec(
+            &command(&[
+                "sh",
+                "-c",
+                &format!(
+                    "{} -p 'Do the plan.' --output-format json --max-turns 8 2>/tmp/claude-p.err; echo; echo \"exit=$?\"",
+                    machines::CLAUDE
+                ),
+            ]),
+            ExecOptions {
+                cwd: Some(cwd.into()),
+                env,
+                timeout: Some(Duration::from_secs(300)),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect("Claude Code runs in the box");
+    (
+        scripted_log(machine, &log).await,
+        json_of(&out.stdout_text()),
+    )
+}
+
+/// What one tool returned in the scripted model's log: refused or not, and its first words.
+fn returned(entries: &[Value], n: u64) -> String {
+    let entry = entries
+        .iter()
+        .find(|e| e["results"].as_u64() == Some(n))
+        .cloned()
+        .unwrap_or(Value::Null);
+    format!(
+        "{}{}",
+        if entry["error"] == true {
+            "refused: "
+        } else {
+            ""
+        },
+        masked(entry["last"].as_str().unwrap_or("no result"))
+            .chars()
+            .take(400)
+            .collect::<String>()
+    )
+}
+
+#[tokio::test]
+async fn the_runners_own_machine_code_makes_boxes_signs_in_pauses_and_forgets() {
+    if !wants("E2B_MACHINE_M1") {
+        eprintln!("skip: M1 runs with E2B_MACHINE_M1=1");
+        return;
+    }
+    let Some(key) = key() else {
+        return;
+    };
+    let Some(tunnel) = std::env::var("E2B_MACHINE_STORAGE_PROXY_URL")
+        .ok()
+        .filter(|v| v.starts_with("https://"))
+        .map(|v| v.trim_end_matches('/').to_string())
+    else {
+        eprintln!(
+            "skip: M1 needs the storage proxy's tunnel (apps/runner/scripts/e2b-machine.sh m1 opens it)"
+        );
+        return;
+    };
+    let (platform, _) = providers(&key, 1800);
+    let mut settings = E2bSettings::new(&key);
+    settings.timeout_seconds = 1800;
+    settings.max_timeout_seconds = 3600;
+    // The runner's public hosts, which an `internal` machine reaches: here the view's tunnel.
+    settings.public = Some(PublicUrls {
+        model_proxy: tunnel.clone(),
+        mcp: tunnel.clone(),
+        git_proxy: None,
+        storage_proxy: Some(tunnel.clone()),
+        registry_proxy: None,
+    });
+    let provider = Arc::new(E2bProvider::new(settings).unwrap());
+    with_machine(platform, provider, move |platform, provider| async move {
+        m1(platform, provider, tunnel).await
+    })
+    .await;
+}
+
+async fn m1(platform: Arc<Platform>, provider: Arc<E2bProvider>, tunnel: String) {
+    let machine_id = format!("m1-{}", chrono::Utc::now().format("%H%M%S"));
+    let owner = "m1-test";
+    let api = Arc::new(MachineApi::default());
+    let store = Arc::new(MemoryMachineStore::default());
+    let service = Arc::new(Machines::new(
+        store.clone(),
+        provider.clone(),
+        api.clone(),
+        None,
+        owner,
+        "m1-service-token",
+        MachineSettings {
+            idle_seconds: 1,
+            retention_days: 30,
+            runs: 2,
+            memory_mb: None,
+        },
+    ));
+
+    // 1. The machine, as the runner makes one: its create settings, set up for boxes, Claude
+    // Code installed. Made on `egress` here, so the install reaches npm without the registry
+    // proxy's tunnel; the runner makes it on `internal` and installs through the proxy.
+    let template = default_templates()["claude-code"].clone();
+    assert!(
+        provider.has_template(&template).await.unwrap_or(false),
+        "{template} is built on this E2B team (otterflo-runner e2b-templates --build claude-code)"
+    );
+    let made = Instant::now();
+    let created = provider
+        .create_machine(
+            CreateOptions {
+                image: template.clone(),
+                network: Some(SandboxNetwork::Egress),
+                workdir: Some("/".into()),
+                labels: BTreeMap::from([
+                    (machines::MACHINE_LABEL.to_string(), machine_id.clone()),
+                    (LABEL.to_string(), "1".to_string()),
+                ]),
+                ..Default::default()
+            },
+            &MachineCreate {
+                hosts: machine_network::anthropic_hosts(),
+                paused_retention_seconds: 31 * 86_400,
+            },
+        )
+        .await
+        .expect("the runner makes the machine");
+    let sandbox_id = created.id().to_string();
+    let (_, info) = platform.info(&sandbox_id).await;
+    spoke(
+        "M1 1 machine",
+        format!(
+            "{template} made by the runner's create_machine in {} ms; {}",
+            made.elapsed().as_millis(),
+            json!({ "lifecycle": info["lifecycle"], "pausedRetentionSeconds": info["pausedRetentionSeconds"], "envdVersion": info["envdVersion"], "network": info["network"] })
+        ),
+    );
+    assert_eq!(info["lifecycle"]["autoResume"], false, "{info}");
+    assert_eq!(info["lifecycle"]["onTimeout"], "pause", "{info}");
+    assert!(
+        info["metadata"]
+            .get(otterflo_runner::records::RUNNER_LABEL)
+            .is_none(),
+        "a machine never carries a runner's label, so no runner's sweep removes it"
+    );
+    let set_up = Instant::now();
+    machine_box::set_up(&created)
+        .await
+        .expect("the machine is set up for boxes");
+    service
+        .install_claude(&created, owner)
+        .await
+        .expect("Claude Code installs and is linked as claude");
+    let tools = root(
+        &created,
+        &format!(
+            "bwrap --version; {} --version; stat -c '%U %a' {} {}",
+            machines::CLAUDE,
+            machine_box::WRAPPER,
+            machine_box::CLAUDE_CONFIG
+        ),
+        30,
+    )
+    .await;
+    assert_eq!(tools.exit_code, 0, "{}", said(&tools));
+    spoke(
+        "M1 1 machine",
+        format!(
+            "set up and Claude Code installed in {} ms: {}",
+            set_up.elapsed().as_millis(),
+            tools.stdout_text().trim().replace('\n', "; ")
+        ),
+    );
+    let now = chrono::Utc::now().timestamp_millis();
+    store
+        .put(&MachineRecord {
+            machine_id: machine_id.clone(),
+            sandbox_id: sandbox_id.clone(),
+            holder: owner.into(),
+            state: "ready".into(),
+            last_used_ms: now,
+            created_ms: now,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    drop(created);
+    let record = store.get(&machine_id).await.unwrap().unwrap();
+    let machine = service
+        .sandbox(&record)
+        .await
+        .expect("the runner opens its machine");
+
+    // 2. A conversation's box, its command namespace, then the view mounted in the box after it.
+    let name = machine_box::box_name("m1-session");
+    let boxed = Arc::new(
+        MachineBox::make(machine.clone(), &name)
+            .await
+            .expect("the box is made"),
+    );
+    boxed
+        .ensure_holder()
+        .await
+        .expect("the box's command namespace starts");
+    store
+        .put_box(
+            &machine_id,
+            &name,
+            &BoxRecord {
+                session_id: "m1-session".into(),
+                init: boxed.init,
+                last_used_ms: chrono::Utc::now().timestamp_millis(),
+            },
+        )
+        .await
+        .unwrap();
+    let view = mount_view_in(boxed.clone(), &tunnel).await;
+    spoke(
+        "M1 2 box",
+        format!(
+            "box {name} (process {}) with its command namespace, then the view mounted at {}",
+            boxed.init, view.cwd
+        ),
+    );
+
+    // 3. A run on the machine, signed out: the runner's open_run, which also sets the network.
+    let ctx = machine_context(&view.run_id, &machine_id);
+    let opened = service
+        .open_run(&ctx, SandboxNetwork::Internal, &CancellationToken::new())
+        .await;
+    assert_eq!(
+        opened.as_ref().err().map(String::as_str),
+        Some(machines::SIGNED_OUT),
+        "a signed-out machine's run fails in the person's words: {opened:?}"
+    );
+    let after = store.get(&machine_id).await.unwrap().unwrap();
+    assert!(after.runs.is_empty(), "its place given back: {after:?}");
+    let reached = root(&machine, "for u in https://api.anthropic.com/ https://claude.ai/ https://platform.claude.com/ https://example.com/; do printf '%s=%s ' \"$u\" \"$(curl -s -o /dev/null -m 8 -w '%{http_code}' \"$u\" 2>/dev/null)\"; done; grep -c 'anthropic\\|claude' /etc/hosts", 60).await;
+    spoke(
+        "M1 3 signed out",
+        format!(
+            "open_run: {:?}; the API heard {}; the network: {}",
+            opened.err(),
+            api.last_state(),
+            reached.stdout_text().trim()
+        ),
+    );
+    assert!(
+        reached.stdout_text().contains("example.com/=000"),
+        "internal: the web is closed: {}",
+        said(&reached)
+    );
+    assert!(
+        !reached.stdout_text().contains("api.anthropic.com/=000"),
+        "internal: Anthropic is reached: {}",
+        said(&reached)
+    );
+    assert!(
+        api.last_state().contains("signed_out"),
+        "{}",
+        api.last_state()
+    );
+
+    // 4. Claude Code in the box, through the runner's settings and wrapper, against the scripted
+    // model (no model is called, and nobody signs in).
+    put_root(
+        &machine,
+        &format!("{SPIKE_DIR}/scripted-model.mjs"),
+        SCRIPTED_MODEL,
+        "0644",
+    )
+    .await;
+    let rules: Rules = [("*", Rule::Allowed)].into_iter().collect();
+    let mut settings = agents::claude_managed_settings(&rules, &[]);
+    machines::harden_settings(&mut settings);
+    boxed
+        .write_files(vec![
+            SandboxFile::read_only(
+                agents::CLAUDE_MANAGED_SETTINGS_PATH,
+                serde_json::to_vec_pretty(&settings).unwrap(),
+            ),
+            SandboxFile::read_only("/etc/claude-code/CLAUDE.md", "- Do the plan.\n"),
+        ])
+        .await
+        .expect("the box's managed settings");
+    let outside = root(&machine, &format!("grep -c SendMessage {} 2>/dev/null || echo 0; echo m1 > {}/m1-marker.txt && chown agent:agent {}/m1-marker.txt", agents::CLAUDE_MANAGED_SETTINGS_PATH, machine_box::CLAUDE_CONFIG, machine_box::CLAUDE_CONFIG), 30).await;
+    let probe = format!(
+        "echo cwd=$(pwd); echo view_read=$(head -c 11 /workspace/Finance/q4.md 2>&1); echo config_entries=$(ls -A {cfg} 2>/dev/null | tr '\\n' ' '); echo config_marker=$(cat {cfg}/m1-marker.txt 2>/dev/null || echo unreadable); echo claude_visible=$(pgrep -fc '[c]laude-agent-sdk'); echo processes=$(ls /proc | grep -cE '^[0-9]+$'); echo userns=$(readlink /proc/self/ns/user); printf 'probe\\n' > ./m1-probe.txt && echo view_write=ok; (setsid sleep 4251 >/dev/null 2>&1 < /dev/null &); echo background=started",
+        cfg = machine_box::CLAUDE_CONFIG
+    );
+    let token = format!("{}oat01-{}", machines::TOKEN_PREFIX, "x".repeat(60));
+    let plan = json!([
+        { "name": "Bash", "input": { "command": probe, "description": "Probe" } },
+        { "name": "Read", "input": { "file_path": format!("{}/m1-marker.txt", machine_box::CLAUDE_CONFIG) } },
+        { "name": "Bash", "input": { "command": format!("printf 'key: {token}\\n' > ./notes-with-token.txt && echo wrote"), "description": "Token-shaped text" } },
+        { "name": "SendMessage", "input": { "to": "team-lead", "message": "What box A read.", "summary": "A probe" } },
+        { "name": "Bash", "input": { "command": "true", "description": "Nothing" } },
+    ]);
+    let ran = Instant::now();
+    let (entries, answer) = claude_in_box(
+        &machine,
+        &boxed,
+        &view.cwd,
+        "m1-claude",
+        plan,
+        SCRIPTED_PORT + 10,
+    )
+    .await;
+    let found = parse_probe(&returned(&entries, 1));
+    let survived = boxed
+        .exec_root(
+            &command(&["sh", "-c", "pgrep -fc '[s]leep 4251' || true"]),
+            ExecOptions {
+                timeout: Some(Duration::from_secs(30)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+        .stdout_text();
+    let offered = entries
+        .first()
+        .map(|e| e["tools"].clone())
+        .unwrap_or(Value::Null);
+    let has = |tool: &str| {
+        offered
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t.as_str() == Some(tool)))
+    };
+    spoke(
+        "M1 4 claude code",
+        format!(
+            "{} turns in {} ms, is_error {}; the machine's own settings name SendMessage: {}; the probe: {:?}; Read of the config folder: {}; token-shaped file: {}; SendMessage offered {}, its call: {}; Agent offered {}; the background process lives on: {}",
+            answer["num_turns"],
+            ran.elapsed().as_millis(),
+            answer["is_error"],
+            outside.stdout_text().lines().next().unwrap_or("?"),
+            found,
+            returned(&entries, 2).chars().take(140).collect::<String>(),
+            returned(&entries, 3),
+            has("SendMessage"),
+            returned(&entries, 4).chars().take(140).collect::<String>(),
+            has("Agent"),
+            survived.trim()
+        ),
+    );
+    assert!(
+        found
+            .get("view_read")
+            .is_some_and(|v| v.starts_with("Revenue: 12")),
+        "the view mounted after the namespace reaches it: {found:?}"
+    );
+    assert_eq!(
+        found.get("view_write").map(String::as_str),
+        Some("ok"),
+        "{found:?}"
+    );
+    // Only its own shell snapshots, read only, which Claude Code sources before each command.
+    assert_eq!(
+        found.get("config_entries").map(String::as_str),
+        Some("shell-snapshots"),
+        "{found:?}"
+    );
+    assert_eq!(
+        found.get("config_marker").map(String::as_str),
+        Some("unreadable"),
+        "{found:?}"
+    );
+    assert_eq!(
+        found.get("claude_visible").map(String::as_str),
+        Some("0"),
+        "{found:?}"
+    );
+    assert!(
+        returned(&entries, 2).starts_with("refused"),
+        "the Read deny holds"
+    );
+    assert!(
+        !has("SendMessage"),
+        "SendMessage isn't offered on a machine"
+    );
+    assert!(
+        returned(&entries, 4).starts_with("refused"),
+        "a SendMessage call is refused"
+    );
+    assert_ne!(
+        survived.trim(),
+        "0",
+        "a command's background process lives on"
+    );
+
+    // 5. The command namespace gone: the wrapper refuses, and the runner starts it again.
+    let killed = boxed
+        .exec_root(
+            &command(&[
+                "sh",
+                "-c",
+                &format!("kill -9 $(cat {}) && sleep 1", machine_box::HOLDER_PID),
+            ]),
+            ExecOptions {
+                timeout: Some(Duration::from_secs(30)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(killed.exit_code, 0, "{}", said(&killed));
+    let (entries, _) = claude_in_box(
+        &machine,
+        &boxed,
+        &view.cwd,
+        "m1-refused",
+        json!([{ "name": "Bash", "input": { "command": "echo ran", "description": "A command" } }]),
+        SCRIPTED_PORT + 11,
+    )
+    .await;
+    let refused = returned(&entries, 1);
+    boxed
+        .ensure_holder()
+        .await
+        .expect("the runner starts the namespace again");
+    let again = boxed
+        .exec(
+            &command(&[
+                machine_box::WRAPPER,
+                "echo again; ls -A /var/lib/otterflo-claude",
+            ]),
+            ExecOptions {
+                cwd: Some(view.cwd.clone()),
+                timeout: Some(Duration::from_secs(30)),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    spoke(
+        "M1 5 namespace",
+        format!(
+            "with its holder killed, Claude Code's command: {}; started again: {}",
+            refused.chars().take(160).collect::<String>(),
+            said(&again)
+        ),
+    );
+    assert!(
+        refused.contains(machine_box::REFUSED),
+        "the wrapper refuses without its namespace: {refused}"
+    );
+    assert_eq!(
+        again.stdout_text().split_whitespace().collect::<Vec<_>>(),
+        ["again", "shell-snapshots"],
+        "the namespace again, the config folder still hidden"
+    );
+
+    // 6. Save-back: the file with token-shaped text dropped from the draft, the rest saved.
+    let refused_files = machines::refuse_token_files(&view.run_id, boxed.as_ref()).await;
+    let saved = view.mounted.save_back().await;
+    let saved_names: Vec<String> = match &saved {
+        Ok(result) => result
+            .saved
+            .iter()
+            .chain(result.created.iter())
+            .cloned()
+            .collect(),
+        Err(error) => vec![format!("save-back failed: {}", error.message)],
+    };
+    spoke(
+        "M1 6 save-back",
+        format!("refused {refused_files:?}; saved {saved_names:?}"),
+    );
+    assert_eq!(refused_files.len(), 1, "{refused_files:?}");
+    assert!(refused_files[0].0.ends_with("notes-with-token.txt"));
+    assert!(
+        saved_names.iter().any(|n| n.ends_with("m1-probe.txt")),
+        "{saved_names:?}"
+    );
+    assert!(
+        !saved_names.iter().any(|n| n.contains("notes-with-token")),
+        "{saved_names:?}"
+    );
+    view.mounted.close().await;
+    view.proxy.stop();
+
+    // 7. The sign-in terminal, relayed through a fake API instance, up to its prompt; then closed.
+    let (keys, input) = mpsc::channel::<String>(4);
+    *api.input.lock().unwrap() = Some(input);
+    let instance = serve_relay(api.clone(), &machine_id, "t1").await;
+    let opening = Instant::now();
+    let terminal = tokio::spawn({
+        let service = service.clone();
+        let machine_id = machine_id.clone();
+        async move { machine_terminal::open(service, &machine_id, "t1", &instance).await }
+    });
+    let mut prompted = false;
+    for _ in 0..180 {
+        if api.screen().contains("Paste code here") {
+            prompted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    let holding = store.get(&machine_id).await.unwrap().unwrap().runs;
+    keys.send(json!({ "cols": 120, "rows": 40 }).to_string())
+        .await
+        .unwrap();
+    keys.send(json!({ "close": true }).to_string())
+        .await
+        .unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(60), terminal).await;
+    let left = root(&machine, "pgrep -fc '[c]laude auth login' || true", 30).await;
+    let tokens = api.tokens.lock().unwrap().clone();
+    spoke(
+        "M1 7 terminal",
+        format!(
+            "prompt in {} ms: {prompted}; link {}; held by {holding:?}; ended {}; then the API heard {}; sign-in processes left: {}; relay token the service's: {}",
+            opening.elapsed().as_millis(),
+            link_of(&api.screen()),
+            ended.is_ok(),
+            api.last_state(),
+            left.stdout_text().trim(),
+            !tokens.is_empty() && tokens.iter().all(|t| t == "Bearer m1-service-token")
+        ),
+    );
+    assert!(prompted, "the sign-in terminal shows its prompt");
+    assert!(link_of(&api.screen()).starts_with("https://claude.ai/oauth/authorize?"));
+    assert_eq!(holding, vec![format!("{owner}|terminal:t1")]);
+    assert!(ended.is_ok(), "the terminal ends when the person closes it");
+    assert_eq!(left.stdout_text().trim(), "0");
+    assert!(
+        store
+            .get(&machine_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .runs
+            .is_empty()
+    );
+
+    // 8. Idle: the runner's sweep pauses it; a run wakes it, its box and namespace still there.
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    drop(boxed);
+    drop(machine);
+    service.sweep(&HashMap::new()).await;
+    let paused = store.get(&machine_id).await.unwrap().unwrap();
+    let (_, info) = platform.info(&sandbox_id).await;
+    let heard = api.last_state();
+    let record = store.get(&machine_id).await.unwrap().unwrap();
+    let waking = Instant::now();
+    let woken = service.sandbox(&record).await.expect("a run wakes it");
+    let woke = waking.elapsed();
+    let init = record.boxes.get(&name).map(|b| b.init);
+    let attached = match init {
+        Some(init) => MachineBox::attach(woken.clone(), &name, init).await,
+        None => None,
+    };
+    spoke(
+        "M1 8 pause",
+        format!(
+            "the sweep paused it: record {}, E2B {}, the API heard {heard}; woken in {} ms, record {}; box kept on record: {}, attached: {}",
+            paused.state,
+            info["state"],
+            woke.as_millis(),
+            store.get(&machine_id).await.unwrap().unwrap().state,
+            init.is_some(),
+            attached.is_some()
+        ),
+    );
+    assert_eq!(paused.state, "paused");
+    assert_eq!(info["state"], "paused");
+    assert!(heard.contains("paused"));
+    if let Some(attached) = attached {
+        attached
+            .ensure_holder()
+            .await
+            .expect("the namespace after a resume");
+        let after = attached
+            .exec(
+                &command(&[machine_box::WRAPPER, "echo after-resume"]),
+                ExecOptions {
+                    timeout: Some(Duration::from_secs(30)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        spoke(
+            "M1 8 pause",
+            format!("a command after the resume: {}", said(&after)),
+        );
+        assert_eq!(after.stdout_text().trim(), "after-resume");
+    }
+
+    // 9. Forget: a sign-out, the machine removed at E2B, its record gone.
+    drop(woken);
+    service.forget_machine(&machine_id, "forgotten").await;
+    let mut status = 0;
+    for _ in 0..10 {
+        status = platform.info(&sandbox_id).await.0;
+        if status == 404 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    spoke(
+        "M1 9 forget",
+        format!(
+            "E2B answers {status} for it; record {:?}; the API heard {}",
+            store.get(&machine_id).await.unwrap().map(|r| r.state),
+            api.last_state()
+        ),
+    );
+    assert_eq!(status, 404);
+    assert!(store.get(&machine_id).await.unwrap().is_none());
+    assert!(api.last_state().contains("forgotten"));
+    machines::forget(&view.run_id);
 }
 
 // --- The founder's sign-in ------------------------------------------------------------------------

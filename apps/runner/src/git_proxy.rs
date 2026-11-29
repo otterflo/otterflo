@@ -1126,6 +1126,12 @@ async fn receive_and_push(
         None => false,
     };
 
+    // On a person's cloud machine, a push that adds token-shaped text never leaves it
+    // (contracts/agent-runs.md, "Hardening").
+    if let Some(refused) = crate::machines::push_refusal(&access.run_id, &push_repo, &range).await {
+        return Pushed::Refused(refused);
+    }
+
     // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
     // push repo's branch where it was, for the next try.
     let refused = match gate(access, answer, count, &commits, &stats, forced).await {

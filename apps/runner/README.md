@@ -92,7 +92,7 @@ In the hosted cloud a server runner makes its sandboxes on E2B (Firecracker micr
 - **The key.** `E2B_API_KEY`, in development in this folder's `.env` (debug builds read it). It is never logged and never sent to a sandbox.
 - **Public addresses.** An E2B sandbox runs in E2B's cloud, so it can't reach the model proxy or the MCP gateway on the runner's network. Both need a public HTTPS address on port 443 that takes a run's token and nothing else: `MODEL_PROXY_PUBLIC_URL` (TLS in front of `MODEL_PROXY_PORT`) and `SANDBOX_MCP_PUBLIC_URL` (TLS in front of the MCP gateway's `/mcp`), and `GIT_PROXY_PUBLIC_URL` for the git proxy when sandboxes check repos out. They stand in for `MODEL_PROXY_URL` and `SANDBOX_MCP_URL`.
 - **Networks.** An `internal` sandbox reaches only those hosts: E2B's `allowOut` names them, `denyOut` is everything else, and there is no DNS server (the runner pins the hosts in `/etc/hosts`). An `egress` sandbox reaches the internet. E2B never lets a sandbox reach a private address. Every sandbox is made with `allowPublicTraffic: false`.
-- **Templates.** Each agent's image is an E2B template, `otterflo-opencode:<version>`, `otterflo-claude-code:start-1` and `otterflo-agent:<version>`, its steps mirroring the Dockerfile (`src/e2b_templates.rs`; change both together). `cargo run -p otterflo-runner -- e2b-templates` prints them; `-- e2b-templates --build opencode claude-code otterflo` builds those on E2B. Nothing is published.
+- **Templates.** Each agent's image is an E2B template, `otterflo-opencode:<version>`, `otterflo-claude-code:start-2` (with `bubblewrap`, for people's cloud machines) and `otterflo-agent:<version>`, its steps mirroring the Dockerfile (`src/e2b_templates.rs`; change both together). `cargo run -p otterflo-runner -- e2b-templates` prints them; `-- e2b-templates --build opencode claude-code otterflo` builds those on E2B. Nothing is published.
 - **Claude Code at sandbox start.** The Claude Code template holds no Claude Code: each run's sandbox installs it from npm as it starts (`src/agent_install.rs`), as root into `/opt/otterflo/claude-code`, with `npm ci` from `sandbox/claude-code`'s lockfile, through the registry proxy on `internal` ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Claude Code at sandbox start"). About 10 s on a sandbox's first run (measured 2026-11-28), nothing on a session's later ones. Without `REGISTRY_PROXY_PUBLIC_URL` the runner doesn't offer Claude Code on E2B. `tests/e2b_spike.rs`'s `claude_code_installs_at_sandbox_start` measures it live; `tests/docker.rs` runs the same install through the registry proxy on Docker.
 - **Limits.** E2B's plan caps how long a sandbox runs without a pause (1 hour on Hobby, 24 on Pro), how many run at once (10 on Hobby, 100 on Pro) and how fast they are made (1 a second on Hobby, 5 on Pro; the runner waits out a `429`).
 
@@ -137,6 +137,23 @@ With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterf
 | `REGISTRY_PROXY_HOST` | no (`MODEL_PROXY_HOST`) | |
 | `REGISTRY_PROXY_URL` | no (`MODEL_PROXY_URL`'s host on `REGISTRY_PROXY_PORT`) | The proxy as Docker sandboxes reach it, such as `http://models.otterflo.internal:4313` |
 | `REGISTRY_PROXY_PUBLIC_URL` | no | On E2B: TLS in front of the proxy's port that passes the connection on as it is (a TCP proxy after TLS, such as nginx's `stream` module), `https`, port 443. It joins an internal sandbox's hosts. Without it internal E2B sandboxes reach no registry, and Claude Code isn't offered |
+
+### People's cloud machines (`MACHINES=on`)
+
+**Building (M1, 2026-11-28).** On E2B, a person who runs Claude Code on their own Claude plan gets a machine of their own per workspace, an E2B sandbox kept paused between runs, where they sign in to Claude themselves ([contracts/agent-runs.md](../../contracts/agent-runs.md), "A person's cloud machine"). The runner never reads or writes its Claude Code config folder (`/var/lib/otterflo-claude`).
+
+- `src/machines.rs`: the machine records in Redis (`otterflo:runner:machines`), making, waking, pausing (the sweep) and forgetting machines, the API's control stream (`otterflo:machine-control`), the account probe (`claude auth status`), and a run's machine (`coding.rs` opens it before the harness and closes it after). Token-shaped text (`sk-ant-…`) is masked in a machine run's events, kept out of its save-back and refused in its pushes.
+- `src/machine_box.rs`: a box per conversation (its own mount and process namespaces, home, `/tmp` and managed settings), and in each box one command namespace (`bwrap`, as the agent's user) that every command Claude Code runs joins through `/usr/local/libexec/otterflo-command` (`CLAUDE_CODE_SHELL_PREFIX`). The wrapper refuses to run a command when that namespace is gone.
+- `src/machine_terminal.rs`: the sign-in terminal, `claude auth login --claudeai` in a pseudo-terminal, relayed to the API instance holding the person's stream, kept nowhere.
+- `src/machine_network.rs`: on `internal`, the runner's public hosts and Anthropic's three (`api.anthropic.com`, `claude.ai`, `platform.claude.com`), pinned, again every 10 minutes.
+
+| Variable | Required | Meaning |
+|---|---|---|
+| `MACHINES` | no (`off`) | `on` offers machines; needs `SANDBOX_PROVIDER=e2b` |
+| `MACHINE_IDLE_SECONDS` | no (120) | Paused after this long with no run and no terminal, 10 to 86400 |
+| `MACHINE_RETENTION_DAYS` | no (30) | Forgotten, with a sign-out first, after this many days unused, 1 to 3650. Set it the same as the API's |
+| `MACHINE_RUNS` | no (2) | Runs at once on one machine, 1 to 8 |
+| `MACHINE_MEMORY_MB` | no (the template's) | A machine's memory; 0 keeps the template's |
 
 ## Environment
 

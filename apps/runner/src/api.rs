@@ -113,6 +113,17 @@ pub trait Api: Send + Sync {
         let _ = (session_id, state, sandbox_id, reason);
         Ok(())
     }
+    /// Says what became of a person's cloud machine (`POST /internal/machines/:machineId/state`,
+    /// contracts/agent-runs.md, "The account"): its state, its sign-in and the account's method,
+    /// email, plan and when the sign-in ends. Tried once: the next report says it again.
+    async fn machine_state(
+        &self,
+        machine_id: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let _ = (machine_id, body);
+        Ok(())
+    }
     /// A storage token for a session's folder (`POST /internal/sessions/:sessionId/storage-token`),
     /// to save an evicted sandbox's unsaved edits (contracts/agent-runs.md, "Paused cap").
     async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
@@ -450,6 +461,38 @@ impl Api for ApiClient {
             .bearer_auth(&self.token)
             .header("accept", "application/json")
             .json(&body)
+            .send()
+            .await
+            .map_err(|error| ApiError {
+                status: 0,
+                message: format!("The API at {} is not reachable ({error}).", self.base_url),
+            })?;
+        let status = sent.status().as_u16();
+        if status >= 400 {
+            return Err(ApiError {
+                status,
+                message: format!("The API answered {status}."),
+            });
+        }
+        Ok(())
+    }
+
+    async fn machine_state(
+        &self,
+        machine_id: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let url = format!(
+            "{}/internal/machines/{}/state",
+            self.base_url,
+            urlencode(machine_id)
+        );
+        let sent = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .json(body)
             .send()
             .await
             .map_err(|error| ApiError {

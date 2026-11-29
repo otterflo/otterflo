@@ -1152,6 +1152,8 @@ impl Handler for Session {
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message_chunk") => self.message_chunk(update),
             Some("tool_call" | "tool_call_update") => self.tool_update(update),
+            // A machine run's plan limits, as Claude Code's adapter reports them (machines.rs).
+            Some("usage_update") => crate::machines::note_usage(&self.run.run_id, update),
             _ => {}
         }
     }
@@ -1555,6 +1557,9 @@ impl Harness for AcpHarness {
                 crate::registry_proxy::add_env(&session_run.run_id, &mut env);
                 // So do the run's own secrets (contracts/secrets.md); the agent's variables win.
                 crate::secrets::add_env(&session_run.run_id, &mut env);
+                // On a person's cloud machine, nothing that would take Claude Code off their own
+                // sign-in, and Anthropic's hosts never through the registry proxy (machines.rs).
+                crate::machines::finish_env(&session_run.run_id, &mut env);
                 let process = sandbox
                     .spawn(&agent.command, Some(&session_run.workdir), &env)
                     .await
@@ -1588,10 +1593,20 @@ impl Harness for AcpHarness {
                     Err(_) if stop_for_agent.is_cancelled() => Ok(stopped(&session)),
                     Err(error) => {
                         let said = stderr.lock().unwrap().trim().to_string();
-                        let reason = if error.code == AUTH_REQUIRED {
-                            format!("{} needs to sign in: {}", session.agent_name, error.message)
-                        } else {
-                            error.message
+                        let reason = match crate::machines::failure_reason(
+                            &session.run.run_id,
+                            error.code,
+                            &error.message,
+                        ) {
+                            // A machine run: its sign-in or its plan's limit, in the person's words.
+                            Some(reason) => reason,
+                            None if error.code == AUTH_REQUIRED => {
+                                format!(
+                                    "{} needs to sign in: {}",
+                                    session.agent_name, error.message
+                                )
+                            }
+                            None => error.message,
                         };
                         // What it wrote to stderr explains an error only when its process ended:
                         // an agent that is still running said what it meant in its error.

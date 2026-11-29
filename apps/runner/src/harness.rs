@@ -280,9 +280,12 @@ pub async fn run_in_sandbox(
             }
         }
     }
-    let created = match &lease {
-        Some(lease) => Ok(lease.sandbox.clone()),
-        None => {
+    // A run on a person's cloud machine works in its conversation's box there (machines.rs).
+    let machine_box = crate::machines::sandbox_of(&run.run_id);
+    let created = match (&lease, machine_box) {
+        (_, Some(boxed)) => Ok(boxed),
+        (Some(lease), None) => Ok(lease.sandbox.clone()),
+        (None, None) => {
             labels.insert("dev.otterflo.run".into(), run.run_id.clone());
             // From the run's dependency cache when it has one (contracts/agent-runs.md,
             // "Dependency caches").
@@ -435,7 +438,12 @@ pub async fn run_in_sandbox(
     let saved = match (&mounted, &storage, &mut snapshot) {
         // The view's daemon saves its draft back (contracts/workspace-view.md, "Runs").
         (Some(view), _, _) => {
-            let saved = view.save_back().await;
+            // On a person's cloud machine, files holding token-shaped text are never saved.
+            let refused = crate::machines::refuse_token_files(&run.run_id, sandbox.as_ref()).await;
+            let saved = view.save_back().await.map(|mut saved| {
+                saved.skipped.extend(refused);
+                saved
+            });
             view.close().await;
             Some(saved)
         }

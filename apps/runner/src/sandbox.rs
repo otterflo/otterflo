@@ -169,6 +169,26 @@ pub struct SandboxProcess {
     pub exit: Pin<Box<dyn Future<Output = i64> + Send>>,
 }
 
+/// A process in a pseudo-terminal, for a person to type into: a cloud machine's sign-in
+/// (contracts/agent-runs.md, "Signing in"). Its output is the terminal's bytes as they come.
+pub struct SandboxTerminal {
+    pub pid: u32,
+    pub output: mpsc::Receiver<Bytes>,
+    /// Resolves with the exit code when the process ends (-1 when it is not known).
+    pub exit: Pin<Box<dyn Future<Output = i64> + Send>>,
+    pub control: Arc<dyn TerminalControl>,
+}
+
+/// What a person does to a terminal.
+#[async_trait]
+pub trait TerminalControl: Send + Sync {
+    /// Keystrokes, as typed.
+    async fn input(&self, bytes: &[u8]) -> Result<(), SandboxError>;
+    async fn resize(&self, cols: u32, rows: u32) -> Result<(), SandboxError>;
+    /// Ends its process.
+    async fn kill(&self) -> Result<(), SandboxError>;
+}
+
 #[async_trait]
 pub trait Sandbox: Send + Sync {
     fn id(&self) -> &str;

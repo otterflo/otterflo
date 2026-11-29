@@ -252,29 +252,46 @@ pub fn add_env(run_id: &str, env: &mut BTreeMap<String, String>) {
     }
 }
 
-/// `text` with the run's values masked.
+/// `text` with the run's values masked, and on a person's cloud machine token-shaped text too
+/// (contracts/agent-runs.md, "Hardening").
 pub fn mask_text<'a>(run_id: &str, text: &'a str) -> Cow<'a, str> {
-    match of_run(run_id) {
+    let masked = match of_run(run_id) {
         Some(run) => match run.mask.text(text) {
             Cow::Borrowed(_) => Cow::Borrowed(text),
             Cow::Owned(masked) => Cow::Owned(masked),
         },
         None => Cow::Borrowed(text),
+    };
+    if !crate::machines::is_machine_run(run_id) {
+        return masked;
+    }
+    match masked {
+        Cow::Borrowed(text) => crate::machines::mask_tokens(text),
+        Cow::Owned(text) => Cow::Owned(crate::machines::mask_tokens(&text).into_owned()),
     }
 }
 
-/// Every string in `value` with the run's values masked.
+/// Every string in `value` with the run's values masked, and on a machine token-shaped text too.
 pub fn mask_value(run_id: &str, value: &mut Value) {
     if let Some(run) = of_run(run_id) {
         run.mask.value(value);
     }
+    if crate::machines::is_machine_run(run_id) {
+        crate::machines::mask_tokens_value(value);
+    }
 }
 
-/// Where the run's streamed text must wait for its next piece (`Mask::hold_back`).
+/// Where the run's streamed text must wait for its next piece (`Mask::hold_back`), and on a
+/// machine where a token could have begun.
 pub fn hold_back(run_id: &str, text: &str) -> usize {
-    match of_run(run_id) {
+    let held = match of_run(run_id) {
         Some(run) => run.mask.hold_back(text),
         None => text.len(),
+    };
+    if crate::machines::is_machine_run(run_id) {
+        held.min(crate::machines::token_hold_back(text))
+    } else {
+        held
     }
 }
 
