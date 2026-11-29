@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
 import { AppError, conflict, forbidden, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
@@ -156,6 +157,7 @@ export class ConnectFlowsService {
     private readonly mail: MailClientService,
     private readonly redis: RedisService,
     @InjectEnv() private readonly env: Env,
+    private readonly agentFiles: AgentFilesNotifier,
   ) {
     this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
   }
@@ -538,6 +540,7 @@ export class ConnectFlowsService {
       `UPDATE "plugin_accounts" SET "status" = $2, "status_message" = NULL, "handle" = $3, "account_kind" = COALESCE($4, "account_kind"), "connected_at" = now(), "updated_at" = now() WHERE "id" = $1`,
       [accountId, account.status === 'needs_reconnect' ? 'needs_reconnect' : 'connected', account.handle || 'account', account.accountKind],
     );
+    await this.agentFiles.touchAccount(accountId, 'plugin_connected');
   }
 
   private async insert(
@@ -578,6 +581,7 @@ export class ConnectFlowsService {
       ],
     );
     if (input.ownerKind === 'workspace') await this.accounts.replaceUsedBy(manager, input.id, input.usedBy);
+    await this.agentFiles.touch(input.workspaceId, input.ownerUserId ? [input.ownerUserId] : 'everyone', 'plugin_connected');
   }
 
   /**
@@ -722,6 +726,7 @@ export class ConnectFlowsService {
         `UPDATE "plugin_accounts" SET "mail" = $2, "password_sealed" = $3, "smtp_password_sealed" = $4, "status" = 'connected', "status_message" = NULL, "connected_at" = now(), "updated_by" = $5, "updated_at" = now() WHERE "id" = $1`,
         [id, JSON.stringify(mailOf(form)), sealed, smtpSealed, actor.userId],
       );
+      await this.agentFiles.touchAccount(id, 'plugin_connected');
     } else {
       await this.db.transaction((manager) =>
         this.insert(manager, {

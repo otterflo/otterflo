@@ -79,6 +79,8 @@ export const RULE_PHRASES: readonly RulePhrase[] = [
   { label: 'queries', tools: ['query_source'], plural: true },
   { label: 'plugin calls', tools: ['run_plugin_api'], plural: true, allowed: "follow each account's rules" },
   { label: 'making routines', tools: ['create_routine', 'update_routine'] },
+  // A person's own instructions change at once, unless the tool is off (contracts/agents-anywhere.md, "Instructions").
+  { label: 'changing team and workspace instructions', tools: ['update_instructions'] },
   { label: 'editing designs', tools: groupTools('design') },
   { label: 'shell commands', tools: ['shell'], plural: true, sandbox: true },
   { label: 'editing code', tools: ['edit'], sandbox: true },

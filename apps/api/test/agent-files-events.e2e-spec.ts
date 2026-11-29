@@ -187,9 +187,12 @@ describe('agent files: keeping them current (e2e)', () => {
     expect(await touches(() => alex.agent.delete(`/v1/plugins/databases/${sourceId}`).expect(204))).toEqual(names(alex, sam, dana));
   });
 
-  it('touches the account\'s person when their own mailbox changes or goes', async () => {
+  it('touches the account\'s person when their own mailbox connects, connects again, changes or goes', async () => {
     const form = { owner: 'me', email: 'sam@acme.example', password: 'correct-app-password', imap: { host: 'imap.acme.example', port: 993, security: 'tls' } };
-    const account = (await sam.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send(form).expect(201)).body;
+    let account: Json = {};
+    expect(await touches(async () => (account = (await sam.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send(form).expect(201)).body))).toEqual(names(sam));
+    // The same mailbox again: connected again, not added twice.
+    expect(await touches(() => sam.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send(form).expect(201))).toEqual(names(sam));
     expect(await touches(() => sam.agent.patch(`/v1/plugins/accounts/${account.id}`).send({ rules: { send: 'off' } }).expect(200))).toEqual(names(sam));
     expect(await touches(() => sam.agent.delete(`/v1/plugins/accounts/${account.id}`).expect(200))).toEqual(names(sam));
   });

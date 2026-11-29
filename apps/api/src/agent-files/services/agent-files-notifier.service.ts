@@ -81,6 +81,16 @@ export class AgentFilesNotifier implements OnModuleDestroy {
     return result;
   }
 
+  /** An app account connected, reconnected or changed: its person's files, or everyone's for a workspace account. */
+  async touchAccount(accountId: string, reason: AgentFilesReason): Promise<void> {
+    if (!isUuid(accountId)) return;
+    const rows: Array<{ workspace_id: string; owner_user_id: string | null }> = await this.db
+      .query(`SELECT "workspace_id", "owner_user_id" FROM "plugin_accounts" WHERE "id" = $1`, [accountId])
+      .catch(() => []);
+    const account = rows[0];
+    if (account) await this.touch(account.workspace_id, account.owner_user_id ? [account.owner_user_id] : 'everyone', reason);
+  }
+
   /** Storage change events: a team folder's top AGENTS.md changed for its team's people. */
   async teamNotesChanged(entries: readonly StreamEntry[]): Promise<void> {
     const events = entries.map((entry) => (Array.isArray(entry?.[1]) ? parseChangeEntry(entry[1]) : null)).filter((event): event is NonNullable<typeof event> => !!event);

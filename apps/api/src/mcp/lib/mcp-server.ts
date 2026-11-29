@@ -19,6 +19,7 @@ import { readDesignPath } from '../../tasks/lib/design-path.js';
 import { isIsoDate } from '../../tasks/lib/fields.js';
 import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
 import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
+import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -82,6 +83,7 @@ export function createMcpServer(
   workspaceMap?: () => WorkspaceMapToolset,
   documents?: () => DocumentToolset,
   plugins?: () => PluginToolset,
+  instructions?: () => InstructionToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -200,6 +202,8 @@ export function createMcpServer(
   if (documents) registerDocumentTools(server, documents, tools);
   // list_plugins, find_plugin_apis, describe_plugin_api, get_plugin_result and run_plugin_api (contracts/plugins.md, "Agent tools").
   if (plugins) registerPluginTools(server, plugins, tools, gate);
+  // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
+  if (instructions) registerInstructionTools(server, instructions, tools, gate);
   if (gate) applyGate(tools, gate);
   return server;
 }

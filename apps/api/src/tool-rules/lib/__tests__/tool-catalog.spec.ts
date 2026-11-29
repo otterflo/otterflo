@@ -7,7 +7,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -20,6 +20,7 @@ describe('tool groups for the agent rules page', () => {
       ['list_tasks', 'Read files and tasks'],
       ['get_task', 'Read files and tasks'],
       ['next_task', 'Read files and tasks'],
+      ['get_instructions', 'Read files and tasks'],
       ['read', 'Read files and tasks'],
       ['glob', 'Read files and tasks'],
       ['grep', 'Read files and tasks'],
@@ -62,6 +63,7 @@ describe('tool groups for the agent rules page', () => {
       ['list_routines', 'Routines'],
       ['create_routine', 'Routines'],
       ['update_routine', 'Routines'],
+      ['update_instructions', 'Change agent instructions'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
       ['git_push', 'Push to GitHub'],
@@ -82,6 +84,7 @@ describe('tool groups for the agent rules page', () => {
       'Query data sources',
       'Use plugins',
       'Routines',
+      'Change agent instructions',
       'Run shell commands',
       'Edit code',
       'Push to GitHub',
@@ -91,7 +94,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 

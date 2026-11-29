@@ -19,6 +19,7 @@ export const TOOL_GROUPS = [
   { id: 'data', title: 'Query data sources' },
   { id: 'plugins', title: 'Use plugins' },
   { id: 'routines', title: 'Routines' },
+  { id: 'instructions', title: 'Change agent instructions' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
   { id: 'git', title: 'Push to GitHub' },
@@ -108,6 +109,16 @@ export const ROUTINE_TOOLS: readonly ToolInfo[] = [
 ];
 
 /**
+ * The instruction tools (src/instructions/lib/instruction-tools.ts, contracts/agents-anywhere.md,
+ * "Instructions"), served by the same MCP server. Reading runs; changing asks by default, and a
+ * person's own instructions change at once whatever the rule (unless it is Off).
+ */
+export const INSTRUCTION_TOOLS: readonly ToolInfo[] = [
+  { tool: 'get_instructions', title: 'Get instructions', source: 'otterflo', readOnly: true, group: 'read' },
+  { tool: 'update_instructions', title: 'Change instructions', source: 'otterflo', readOnly: false, group: 'instructions' },
+];
+
+/**
  * post_message (src/chats/lib/post-tools.ts, contracts/agent-runs.md, "Posts and the session"), for
  * runs with posts. It writes, but only where the run already works, so it runs by default
  * (ALLOW_BY_DEFAULT).
@@ -186,6 +197,7 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...SOURCE_TOOLS,
   ...PLUGIN_TOOLS,
   ...ROUTINE_TOOLS,
+  ...INSTRUCTION_TOOLS,
   ...SANDBOX_TOOLS,
   ...POST_TOOLS,
   ...COMMENT_TOOLS,

@@ -2,6 +2,7 @@ import { forwardRef, Module } from '@nestjs/common';
 import { PluginsModule } from '../plugins/plugins.module.js';
 import { RunnersModule } from '../runners/runners.module.js';
 import { GithubModule } from '../github/github.module.js';
+import { InstructionsModule } from '../instructions/instructions.module.js';
 import { RoutinesModule } from '../routines/routines.module.js';
 import { ChatsModule } from '../chats/chats.module.js';
 import { CommentsModule } from '../comments/comments.module.js';
@@ -29,7 +30,7 @@ import { RunScopeService } from './services/run-scope.service.js';
  * for a few seconds between its calls (RunCallCache); rule changes (ToolRulesModule) apply at once.
  */
 @Module({
-  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, GithubModule, DocumentsModule, forwardRef(() => PluginsModule)],
+  imports: [WorkspacesModule, TokensModule, TasksModule, RunsModule, ToolRulesModule, SearchModule, SourcesModule, RoutinesModule, ChatsModule, RunnersModule, CommentsModule, DesignModule, DesignDataModule, DesignExportModule, WorkspaceMapModule, GithubModule, DocumentsModule, forwardRef(() => PluginsModule), forwardRef(() => InstructionsModule)],
   controllers: [McpController],
   providers: [McpSessionsService, McpApprovalsService, RunScopeService, RunCallCache],
   // The plugins module holds write cards' calls with McpApprovalsService (contracts/plugins.md, "Waiting actions").

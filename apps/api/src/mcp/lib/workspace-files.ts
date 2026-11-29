@@ -4,6 +4,7 @@ import type { Author, StorageNode, StorageVersion } from '../../storage/lib/stor
 import { checkTaskText } from '../../tasks/lib/task-check.js';
 import { NOT_TEXT } from '../../tasks/lib/task-file.js';
 import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/lib/task-paths.js';
+import { teamFileRefusal } from '../../instructions/lib/team-file.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 
 /** Files larger than this are described, not returned. */
@@ -145,6 +146,9 @@ export class WorkspaceFiles {
     if (depthOf(path) < 2) {
       throw new ToolError('Write to a file inside a team folder, for example /General/notes.md.');
     }
+    // A team folder's own AGENTS.md is its team's instructions: agents change it through update_instructions.
+    const teamFile = teamFileRefusal(path);
+    if (teamFile) throw new ToolError(teamFile);
     const text = typeof input.content === 'string' ? input.content : null;
     const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
     const { parent, name } = splitPath(path);
@@ -237,6 +241,8 @@ export class WorkspaceFiles {
   /** Rewinds a file to an earlier version; the result is a new version. */
   async restoreVersion(input: { path: string; version: number }) {
     const path = normalizePath(input.path);
+    const teamFile = teamFileRefusal(path);
+    if (teamFile) throw new ToolError(teamFile);
     const node = await this.file(path);
     const restored = await this.storage.restore(node.id, input.version).catch((error) => explain(error, path));
     return {
