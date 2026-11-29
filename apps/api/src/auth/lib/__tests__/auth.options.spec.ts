@@ -24,7 +24,9 @@ const optionsFor = (NODE_ENV: 'development' | 'test' | 'production') =>
   });
 
 const options = optionsFor('development');
-const organizationOptions = (built: ReturnType<typeof optionsFor>) => built.plugins.find((plugin) => plugin.id === 'organization')!.options;
+type OrganizationPlugin = Extract<ReturnType<typeof optionsFor>['plugins'][number], { id: 'organization' }>;
+const organizationOptions = (built: ReturnType<typeof optionsFor>) =>
+  (built.plugins.find((plugin) => plugin.id === 'organization') as OrganizationPlugin).options;
 
 describe('Better Auth schema', () => {
   // Columns are snake_case (SnakeNamingStrategy). An unmapped camelCase field would make

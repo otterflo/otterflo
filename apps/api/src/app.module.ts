@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { ActivityModule } from './activity/activity.module.js';
+import { AgentConnectionsModule } from './agent-connections/agent-connections.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
@@ -116,6 +117,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     GithubModule,
     // Secrets: environment variables runs get in their sandboxes, values write-only (contracts/secrets.md).
     SecretsModule,
+    // Agents signing in to the MCP server with OAuth: discovery, consent, Connected agents (contracts/agents-anywhere.md).
+    AgentConnectionsModule,
     // Otterflo Cloud: the server's link, its events reader and the storage service's credentials (contracts/cloud-services.md).
     CloudModule,
     // Plugins: app accounts through Otterflo Cloud's connect service or Otterflo's own IMAP client, the agent tools (contracts/plugins.md).

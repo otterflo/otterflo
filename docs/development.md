@@ -401,6 +401,8 @@ One Postgres database, two owners:
 
 The runner keeps its records in Redis, not Postgres. Migration `1795370000203` drops the `agents` schema the TypeScript worker used to keep.
 
+**Migrate before a new API starts, in development and in hosting.** Better Auth 1.7 checks its whole schema on every request: while any table of its plugins is missing (the OAuth server's, `contracts/agents-anywhere.md`, "Built (stream 1)", among them), it refuses every `/api/auth` call ("Database schema mismatch"), so sign-in, sign-up and sessions all fail. It remembers a failed check, so an API started before the migration ran needs a restart after it.
+
 Neither service queries the other's schema. They talk through the contracts in `contracts/`.
 
 ## Code layout

@@ -19,6 +19,8 @@
   },
   "dependencies": {
     "@better-auth/api-key": "1.7.27",
+    "@better-auth/cimd": "1.7.27",
+    "@better-auth/oauth-provider": "1.7.27",
     "@modelcontextprotocol/sdk": "1.32.2",
     "@nestjs/common": "12.5.1",
     "@nestjs/config": "12.1.1",

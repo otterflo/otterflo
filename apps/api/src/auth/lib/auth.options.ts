@@ -6,6 +6,10 @@ import type { DBTransactionAdapter } from 'better-auth/types';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { emailOTP, organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
+import { addWorkspaceResource, endConnectionsOfPerson } from '../../agent-connections/lib/connection-sql.js';
+import { OAUTH_BROWSER_ROUTES } from '../../agent-connections/lib/connection-types.js';
+import { oauthHooks } from '../../agent-connections/lib/oauth-hooks.js';
+import { OAUTH_TABLES, oauthServerPlugins } from '../../agent-connections/lib/oauth-options.js';
 import { inviteUrl } from '../../common/lib/app-links.js';
 import { type Env, trustedOrigins } from '../../config/lib/env.js';
 import { desktopBearer } from '../../desktop/lib/desktop-bearer.js';
@@ -50,6 +54,8 @@ export const AUTH_TABLES = {
   team: 'teams',
   teamMember: 'team_members',
   apikey: 'api_keys',
+  // The OAuth server for agents (contracts/agents-anywhere.md); their columns are in oauth-options.ts.
+  ...OAUTH_TABLES,
 } as const;
 
 /**
@@ -155,6 +161,9 @@ export const BROWSER_ROUTES: ReadonlySet<string> = new Set([
   '/organization/get-invitation',
   '/organization/accept-invitation',
   '/organization/reject-invitation',
+  // Agents signing in to the MCP server, and the consent page (contracts/agents-anywhere.md,
+  // "Better Auth: what fits"; the founder's yes, 2026-11-28).
+  ...OAUTH_BROWSER_ROUTES,
 ]);
 
 /** Where to go instead, for closed routes the product API replaces. */
@@ -295,6 +304,10 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
       // Off in development, so sign-up works without an inbox.
       requireEmailVerification: production,
       revokeSessionsOnPasswordReset: true,
+      // A reset password ends the person's agent connections too (contracts/agents-anywhere.md).
+      onPasswordReset: async ({ user }) => {
+        await endConnectionsOfPerson(pool, user.id);
+      },
       sendResetPassword: async ({ user, url }) => {
         void mailer.sendResetPassword(user.email, { name: user.name, url });
       },
@@ -343,10 +356,16 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     },
 
     hooks: { before: guardrails },
+    // The JWT plugin's /token would hand a JWT to a browser session's scripts.
+    disabledPaths: ['/token'],
 
     plugins: [
       // Desktop sign-in's sessions as bearer tokens, and only those (contracts/desktop.md).
       desktopBearer(),
+
+      // The OAuth server for agents signing in to the MCP server (contracts/agents-anywhere.md).
+      ...oauthServerPlugins({ apiPublicUrl: env.API_PUBLIC_URL, webUrl: env.WEB_URL, pool }),
+      oauthHooks(pool),
 
       // Email codes (contracts/onboarding.md, "Sign up"). Signing in with a code proves the inbox,
       // so a new account starts verified and a known one becomes verified. Codes are stored hashed.
@@ -402,6 +421,11 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
               throw new APIError('FORBIDDEN', { message: 'Create workspaces with POST /v1/workspaces.' });
             }
             return { data: { ...workspace, id: job.workspaceId } };
+          },
+          // Its MCP address, so agents can sign in to it (contracts/agents-anywhere.md, "A resource per workspace").
+          // Never fails the workspace: a row that didn't land is added at the next start.
+          afterCreateOrganization: async ({ organization: workspace }) => {
+            await addWorkspaceResource(pool, env.API_PUBLIC_URL, workspace.id).catch((error) => onBackgroundError?.(error));
           },
           // Only one plain role gets through. Better Auth takes a list of roles such as
           // "admin, member" (and before 1.7.19 missed the owner in "member, owner", untrimmed).

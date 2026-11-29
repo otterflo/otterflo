@@ -1,4 +1,5 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
+import { DISCOVERY_PATHS, discoveryCors } from './agent-connections/lib/public-cors.js';
 import { LIMITS } from './routines/lib/routine-types.js';
 import { hookBodyParser } from './routines/lib/hook-body.js';
 import { GITHUB_LIMITS } from './github/lib/github-types.js';
@@ -22,6 +23,8 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
   app.use('/v1/hooks', hookBodyParser(LIMITS.hookBodyBytes));
   // GitHub's webhooks are signed over their exact bytes too (contracts/github.md, "Webhooks"); GitHub sends at most 25 MB.
   app.use('/v1/github/webhooks', hookBodyParser(GITHUB_LIMITS.webhookBytes));
+  // The OAuth discovery documents, readable from any origin (contracts/agents-anywhere.md, "Discovery").
+  app.use(DISCOVERY_PATHS, discoveryCors);
   app.enableCors({
     origin: trustedOrigins(env),
     credentials: true,
