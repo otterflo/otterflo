@@ -30,6 +30,12 @@ export interface MessageAttachment {
    * get the attachment hidden (contracts/chat-sharing.md). Missing on messages from before sharing.
    */
   rootId?: string;
+  /**
+   * A chat file (pasted or dropped into this chat): its name, size and type when it was sent, so
+   * readers' clients show it without a tree. It is in the chat's own root, which every reader of
+   * the chat can open (contracts/chat-sharing.md).
+   */
+  chatFile?: { name: string; size: number | null; mediaType: string | null };
 }
 
 /** The agent that wrote a message, as in change events: `{ id: "claude-code", name: "Claude Code" }`. */

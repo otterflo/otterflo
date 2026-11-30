@@ -84,7 +84,15 @@ impl Actions {
     }
 }
 
-/// The `roots` claim: share root id → allowed actions, with `"*"` for every root.
+/// Whether a share root is private (contracts/access-token.md, "Private roots"): a version-8 UUID,
+/// which the product API makes only for private roots (a chat's files, a person's My files). A
+/// token reaches one only by naming it; `"*"` never does. Kept in step with the SQL function
+/// `storage.is_private_root` (migrations/0008_private_roots.sql).
+pub fn is_private_root(root: &Uuid) -> bool {
+    root.get_version_num() == 8
+}
+
+/// The `roots` claim: share root id → allowed actions, with `"*"` for every root but private ones.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grants {
     pub every_root: Actions,
@@ -94,6 +102,7 @@ pub struct Grants {
 /// Which roots a query may see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootFilter {
+    /// Every root but private ones.
     All,
     Only(Vec<Uuid>),
 }
@@ -135,7 +144,8 @@ impl Grants {
     }
 
     pub fn can(&self, root: Uuid, action: Action) -> bool {
-        self.every_root.allows(action) || self.roots.get(&root).is_some_and(|a| a.allows(action))
+        (self.every_root.allows(action) && !is_private_root(&root))
+            || self.roots.get(&root).is_some_and(|a| a.allows(action))
     }
 
     /// Whether the token may do `action` in at least one root.
@@ -143,6 +153,9 @@ impl Grants {
         self.every_root.allows(action) || self.roots.values().any(|a| a.allows(action))
     }
 
+    /// The roots a query may see. [`RootFilter::All`] is every root but private ones: queries leave
+    /// those out (`storage.is_private_root`), and a private root named beside `"*"` is left out too
+    /// (the product API never mints such a token; leaving it out fails closed).
     pub fn roots_with(&self, action: Action) -> RootFilter {
         if self.every_root.allows(action) {
             RootFilter::All

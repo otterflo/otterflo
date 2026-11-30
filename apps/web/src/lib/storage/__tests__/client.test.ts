@@ -181,3 +181,88 @@ describe("storage client", () => {
     await expect(storage.getNode("x")).rejects.toMatchObject({ status: 0, code: "network_error", service: "storage" });
   });
 });
+
+describe("uploadFile (with progress)", () => {
+  /** A fake XMLHttpRequest that answers each request with the next status and body. */
+  function fakeXhr(answers: Array<{ status: number; body: unknown; progress?: number[] }>) {
+    const sent: Array<{ url: string; headers: Record<string, string>; body: Blob }> = [];
+    const make = () => {
+      const request = {
+        url: "",
+        headers: {} as Record<string, string>,
+        status: 0,
+        responseText: "",
+        upload: { onprogress: null as ((e: { loaded: number; total: number; lengthComputable: boolean }) => void) | null },
+        onload: null as (() => void) | null,
+        onerror: null as (() => void) | null,
+        onabort: null as (() => void) | null,
+        open(_method: string, url: string) {
+          request.url = url;
+        },
+        setRequestHeader(name: string, value: string) {
+          request.headers[name] = value;
+        },
+        getResponseHeader: (name: string) => (name === "Content-Type" ? "application/json" : null),
+        abort() {
+          request.onabort?.();
+        },
+        send(body: Blob) {
+          sent.push({ url: request.url, headers: request.headers, body });
+          const answer = answers.shift()!;
+          queueMicrotask(() => {
+            for (const loaded of answer.progress ?? []) request.upload.onprogress?.({ loaded, total: 100, lengthComputable: true });
+            request.status = answer.status;
+            request.responseText = JSON.stringify(answer.body);
+            request.onload?.();
+          });
+        },
+      };
+      return request;
+    };
+    return { make, sent };
+  }
+
+  const committed = { node: node({ id: "n1", name: "shot.png" }), version: { version: 1 } };
+
+  it("posts the file with the token, reports progress, and answers the commit", async () => {
+    const tokens = fakeTokens();
+    const xhr = fakeXhr([{ status: 201, body: committed, progress: [30, 100] }]);
+    const storage = createStorageClient({ tokens, fetch: vi.fn(), xhr: xhr.make });
+    const progress: number[] = [];
+    const result = await storage.uploadFile({
+      parentId: "p1",
+      name: "shot.png",
+      body: new Blob(["x"]),
+      mediaType: "image/png",
+      onProgress: (share) => progress.push(share),
+    });
+    expect(result.node.id).toBe("n1");
+    expect(progress).toEqual([0.3, 1, 1]);
+    expect(xhr.sent[0]).toMatchObject({
+      url: "http://localhost:4303/v1/files?parentId=p1&name=shot.png",
+      headers: { Authorization: "Bearer token-1", "Content-Type": "image/png" },
+    });
+  });
+
+  it("tries once more with a new token after a 401, and turns a refusal into the storage service's error", async () => {
+    const tokens = fakeTokens();
+    const xhr = fakeXhr([
+      { status: 401, body: { error: { code: "unauthorized", message: "expired" } } },
+      { status: 403, body: { error: { code: "plan_limit", message: "This plan's Otterflo Cloud storage is full" } } },
+    ]);
+    const storage = createStorageClient({ tokens, fetch: vi.fn(), xhr: xhr.make });
+    const error = await storage.uploadFile({ parentId: "p1", name: "a.png", body: new Blob(["x"]) }).catch((e: unknown) => e);
+    expect(isApiError(error, "plan_limit")).toBe(true);
+    expect(xhr.sent.map((s) => s.headers.Authorization)).toEqual(["Bearer token-1", "Bearer token-2"]);
+  });
+
+  it("stops when its signal is aborted", async () => {
+    const tokens = fakeTokens();
+    const controller = new AbortController();
+    controller.abort();
+    const storage = createStorageClient({ tokens, fetch: vi.fn(), xhr: fakeXhr([]).make });
+    await expect(storage.uploadFile({ parentId: "p1", name: "a.png", body: new Blob(["x"]), signal: controller.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+  });
+});

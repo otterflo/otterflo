@@ -127,6 +127,23 @@ export interface MessageAuthor {
 
 export interface MessageAttachment {
   nodeId: string;
+  /** A chat file (pasted or dropped into the chat): read it with the chat's files token. */
+  chatFile?: ChatFile;
+}
+
+/** A file pasted or dropped into a chat, kept in the chat's own private root (contracts/product-api.md). */
+export interface ChatFile {
+  name: string;
+  size: number | null;
+  mediaType: string | null;
+}
+
+/** `POST /v1/chats/:chatId/files-token`. */
+export interface ChatFilesToken extends StorageToken {
+  /** The chat's files root: the parent to upload into. */
+  rootId: string;
+  /** Whether it can add files (the creator and reply members). */
+  write: boolean;
 }
 
 /** An attachment in a folder the reader can't open (contracts/chat-sharing.md, "Hidden parts"). */

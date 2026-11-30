@@ -4,12 +4,13 @@ import { Button } from "@otterflo/ui/components/button";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { ArrowUp01Icon, Clock01Icon, HugeiconsIcon, LockKeyIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import type { Message } from "@/lib/api/types";
+import type { ChatFile, Message } from "@/lib/api/types";
 import { initials } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
+import { ChatFileChip } from "./chat-file-chip";
 import { clockTime, firstName, isToday } from "./format";
 import { PlaceChip } from "./hidden-line";
 
@@ -70,16 +71,26 @@ export function ForChip({ name, isViewer }: { name: string; isViewer: boolean })
   );
 }
 
-type AttachmentLike = { nodeId?: string; hidden?: boolean; name?: string | null };
+type AttachmentLike = { nodeId?: string; hidden?: boolean; name?: string | null; chatFile?: ChatFile };
 
 /** A person's files on their message: each opens; one the reader can't open says where it is. */
-export function LineAttachments({ attachments, onOpen }: { attachments: readonly AttachmentLike[]; onOpen: (nodeId: string) => void }) {
+export function LineAttachments({
+  chatId,
+  attachments,
+  onOpen,
+}: {
+  chatId: string;
+  attachments: readonly AttachmentLike[];
+  onOpen: (nodeId: string) => void;
+}) {
   const tree = useTreeState();
   if (attachments.length === 0) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
       {attachments.map((attachment, index) => {
         if (attachment.hidden || !attachment.nodeId) return <HiddenFileChip key={index} folder={attachment.name ?? null} />;
+        // Pasted or dropped: the chat's own file, which every reader opens.
+        if (attachment.chatFile) return <ChatFileChip key={attachment.nodeId} chatId={chatId} nodeId={attachment.nodeId} file={attachment.chatFile} />;
         const node = getNode(tree, attachment.nodeId);
         // Files by the names Files shows (W74).
         const name = node ? displayName(node, tree) : "File";
@@ -124,7 +135,7 @@ export function PersonMessage({ message, onOpen }: { message: Message; onOpen: (
     <ChatLine mark={<PersonMark name={message.author.name} />}>
       <LineHeader name={message.author.name} at={message.createdAt} />
       <p className="text-sm break-words whitespace-pre-wrap text-foreground">{message.content}</p>
-      <LineAttachments attachments={message.attachments as AttachmentLike[]} onOpen={onOpen} />
+      <LineAttachments chatId={message.chatId} attachments={message.attachments as AttachmentLike[]} onOpen={onOpen} />
     </ChatLine>
   );
 }

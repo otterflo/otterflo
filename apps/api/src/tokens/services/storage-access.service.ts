@@ -1,4 +1,6 @@
 import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
 import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
 import { invalid } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
@@ -86,6 +88,7 @@ export class StorageAccessService {
     private readonly teams: TeamsService,
     private readonly tokens: AccessTokensService,
     @InjectEnv() env: Env,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {
     this.storageUrl = env.STORAGE_PUBLIC_URL;
   }
@@ -107,7 +110,12 @@ export class StorageAccessService {
     const { role } = await this.access.membership(actor, workspaceId);
     const rootIds = role === 'member' ? await this.teams.memberRootIds(workspaceId, actor.userId) : [];
     const granted = options.onlyRoots ? narrowGrants(rootGrants(role, rootIds), options.onlyRoots) : rootGrants(role, rootIds);
-    const roots = options.writeRoots ? limitWrites(granted, options.writeRoots) : granted;
+    const limited = options.writeRoots ? limitWrites(granted, options.writeRoots) : granted;
+    // A chat run reads its chat's own files (a private root `"*"` never reaches; contracts/access-token.md,
+    // "Run tokens"): every reader of the chat can open them, so they never narrow.
+    const runId = options.runId ?? actor.run?.id ?? null;
+    const chatRoot = runId ? await this.chatFilesRootOfRun(runId) : null;
+    const roots = chatRoot ? { ...limited, [chatRoot]: ['list', 'read'] as RootGrants[string] } : limited;
     const { token, expiresAt } = await this.tokens.mint({
       userId: actor.userId,
       name: displayName(actor),
@@ -118,5 +126,33 @@ export class StorageAccessService {
       device: options.device ?? null,
     });
     return { token, expiresAt, storageUrl: this.storageUrl, roots };
+  }
+
+  /**
+   * A token naming only `roots`, for a person the caller has already checked (a chat's files token:
+   * contracts/product-api.md, "Pasting and dropping files into a message"). Their workspace role
+   * plays no part: owners and admins get nothing more.
+   */
+  async issueRoots(actor: Actor, workspaceId: string, roots: RootGrants): Promise<StorageAccess> {
+    await this.access.membership(actor, workspaceId);
+    const { token, expiresAt } = await this.tokens.mint({
+      userId: actor.userId,
+      name: displayName(actor),
+      workspaceId,
+      roots,
+      agent: actorAgent(actor),
+      runId: actor.run?.id ?? null,
+      device: null,
+    });
+    return { token, expiresAt, storageUrl: this.storageUrl, roots };
+  }
+
+  /** The private root of a chat run's chat's files, when it has one. */
+  private async chatFilesRootOfRun(runId: string): Promise<string | null> {
+    const rows: Array<{ files_root_id: string | null }> = await this.dataSource.query(
+      `SELECT c."files_root_id" FROM "runs" r JOIN "chats" c ON c."id" = r."chat_id" WHERE r."id" = $1`,
+      [runId],
+    );
+    return rows[0]?.files_root_id ?? null;
   }
 }

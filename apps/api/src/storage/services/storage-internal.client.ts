@@ -31,8 +31,11 @@ export class StorageInternalClient {
     );
   }
 
-  /** Creates a share root (a team folder). Idempotent for the same `rootId`. */
-  createRoot(workspaceId: string, root: { rootId: string; name: string; by: Author }): Promise<StorageNode> {
+  /**
+   * Creates a share root (a team folder, or with `private` a private root: contracts/access-token.md,
+   * "Private roots"). Idempotent for the same `rootId`.
+   */
+  createRoot(workspaceId: string, root: { rootId: string; name: string; by: Author; private?: boolean }): Promise<StorageNode> {
     return this.run(
       'create the team folder',
       () =>

@@ -106,6 +106,22 @@ describe('chat sharing (e2e)', () => {
     await t?.close();
   });
 
+  // contracts/agent-runs.md, "Images in a run": the run's context names its message's attachments, so the runner can send the images among them.
+  it('gives the run the files attached to its message, as the instruction names them', async () => {
+    const chat = await newChat('Attachments');
+    const sent = await alex.agent
+      .post(`/v1/chats/${chat.id}/messages`)
+      .send({ content: 'What do these say?', agent: { id: 'otterflo' }, attachments: [{ nodeId: planNode }, { nodeId: q4Node }] })
+      .expect(201);
+    const ctx = await contextOf(sent.body.runId as string);
+    expect(ctx.attachments).toEqual([
+      { nodeId: planNode, path: '/General/plan.md', mediaType: expect.any(String), size: 6 },
+      { nodeId: q4Node, path: '/Finance/q4.md', mediaType: expect.any(String), size: 11 },
+    ]);
+    expect(ctx.instruction).toBe('What do these say?\n\nAttached: /General/plan.md, /Finance/q4.md');
+    await finish(sent.body.runId as string);
+  });
+
   it("keeps a chat to its creator until shared, and names the creator to whoever isn't let in", async () => {
     const chat = await newChat('Q4 review');
     expect(chat).toMatchObject({ access: 'owner', memberCount: 0 });

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -16,7 +16,7 @@ import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { TaskWorkspaceQueryDto } from '../../tasks/dto/tasks.dto.js';
-import { CreateRepoMountDto, RepoMountDto, TaskBranchDto } from '../dto/github.dto.js';
+import { CreateRepoMountDto, RepoMountDto, TaskBranchDto, UpdateRepoMountDto } from '../dto/github.dto.js';
 import { RepoMountsService } from '../services/repo-mounts.service.js';
 import { RepoReadsService } from '../services/repo-reads.service.js';
 
@@ -68,6 +68,22 @@ export class ReposController {
   @ApiNotFoundResponse({ type: ErrorResponse })
   async get(@CurrentActor() actor: Actor, @Param('mountId') mountId: string): Promise<RepoMountDto> {
     return (await this.reads.withOpenPullRequests([await this.mounts.get(actor, mountId)]))[0]!;
+  }
+
+  @Patch(':mountId')
+  @ApiOperation({ summary: "Set a repo's summary by hand", description: 'Owners and admins. `summary: null` goes back to the automatic summary (contracts/github.md, "Repo info").' })
+  @ApiOkResponse({ type: RepoMountDto })
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  async update(@CurrentActor() actor: Actor, @Param('mountId') mountId: string, @Body() body: UpdateRepoMountDto): Promise<RepoMountDto> {
+    return (await this.reads.withOpenPullRequests([await this.mounts.update(actor, mountId, body)]))[0]!;
+  }
+
+  @Post(':mountId/refresh')
+  @HttpCode(200)
+  @ApiOperation({ summary: "Read a repo's info from GitHub again", description: 'Its description, languages, README and automatic summary.' })
+  @ApiOkResponse({ type: RepoMountDto })
+  async refresh(@CurrentActor() actor: Actor, @Param('mountId') mountId: string): Promise<RepoMountDto> {
+    return (await this.reads.withOpenPullRequests([await this.mounts.refresh(actor, mountId)]))[0]!;
   }
 
   @Delete(':mountId')

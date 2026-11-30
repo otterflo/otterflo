@@ -60,6 +60,7 @@ function headerLine(view: MapView, folder: Exclude<ViewFolder, typeof TOP>, inde
   const repo = view.repo(folder);
   if (repo) {
     parts.push(`repo ${repo.repo}${repo.defaultBranch ? ` (${repo.defaultBranch})` : ''}`);
+    if (repo.languages?.length) parts.push(repo.languages.slice(0, 3).join(', '));
     if (repo.build) parts.push(`build: ${repo.build}`);
     if (repo.test) parts.push(`test: ${repo.test}`);
   }
@@ -75,8 +76,12 @@ function blockLines(view: MapView, folder: Exclude<ViewFolder, typeof TOP>, inde
   const lines = [headerLine(view, folder, indent)];
   if (!full) return lines;
   const inner = `${indent}  `;
-  const note = folder.note?.lines.slice(0, INLINE_NOTE_LINES) ?? [];
-  note.forEach((line, index) => lines.push(`${inner}> ${line}${index === note.length - 1 ? ` (${folder.note!.file})` : ''}`));
+  // A repo folder: its summary, and its README's first lines as its note (contracts/workspace-map.md, "Repository folders").
+  const summary = view.repo(folder)?.summary;
+  if (summary) lines.push(`${inner}summary: ${summary}`);
+  const own = folder.note ?? view.readme(folder);
+  const note = own?.lines.slice(0, INLINE_NOTE_LINES) ?? [];
+  note.forEach((line, index) => lines.push(`${inner}> ${line}${index === note.length - 1 ? ` (${own!.file})` : ''}`));
   const keyFiles = folder.keyFiles.slice(0, INLINE_KEY_FILES).map((file) => file.name);
   if (keyFiles.length) lines.push(`${inner}key files: ${keyFiles.join(', ')}`);
   const databases = view.databases(folder).map((db) => {

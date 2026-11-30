@@ -235,6 +235,8 @@ export interface GithubProvider {
   // --- (b) REST --------------------------------------------------------------------------------
   repositories(link: GithubLink, max: number): Promise<RepoInfo[]>;
   repository(link: GithubLink, repo: string): Promise<RepoInfo>;
+  /** Bytes of code per language (`GET /repos/{repo}/languages`), where the provider serves it ("Repo info"). */
+  languages?(link: GithubLink, repo: string): Promise<Record<string, number>>;
   branchExists(link: GithubLink, repo: string, branch: string): Promise<boolean>;
   openPullFrom(link: GithubLink, repo: string, branch: string): Promise<PullInfo | null>;
   openPull(link: GithubLink, repo: string, input: { title: string; head: string; base: string; body: string; draft: boolean }, actingFor: ActingFor): Promise<PullInfo>;

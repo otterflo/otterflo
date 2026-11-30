@@ -23,6 +23,12 @@ const mount: RepoMountDto = {
   status: 'connected',
   createdBy: null,
   createdAt: new Date(),
+  summary: null,
+  summarySource: null,
+  description: null,
+  languages: [],
+  readme: null,
+  infoAt: null,
 };
 const TASK_BRANCH = 'otterflo/DEV-1-add-csv-export';
 

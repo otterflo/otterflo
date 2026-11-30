@@ -341,6 +341,28 @@ export class RepoReadsService {
     );
   }
 
+  /** How many pull requests are open on a mount's repo (the cached list), or null when GitHub can't say now. */
+  async openPullRequestCount(workspaceId: string, mountId: string): Promise<number | null> {
+    const mount = (await this.mounts.forWorkspace(workspaceId)).find((candidate) => candidate.id === mountId);
+    if (!mount || !(await this.provider.isConfigured())) return null;
+    const reads = readsOf(this.provider);
+    const installation = await this.installations.forWorkspace(workspaceId);
+    if (!reads || !this.installations.connected(installation, mount.installationId)) return null;
+    return withTimeout(
+      reads.listPulls(linkOf(installation!), mount.repo, 'open', 100).then((pulls) => pulls.length),
+      COUNT_WAIT_MS,
+      null,
+    );
+  }
+
+  /** Whether the person can read the mount's folder (the reads' own check), without reading anything. */
+  async canRead(actor: Actor, mountId: string): Promise<boolean> {
+    return this.mounts.get(actor, mountId).then(
+      () => true,
+      () => false,
+    );
+  }
+
   // --- where reads come from ---------------------------------------------------------------------
 
   /** The mount, when the caller can read its folder and its link serves it. */

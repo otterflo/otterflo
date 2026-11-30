@@ -86,7 +86,7 @@ describe('prompt caching', () => {
   });
 
   it('leaves Chat Completions models as the provider made them', () => {
-    const run = { id: 'test-model', baseUrl: 'http://models.test/v1', apiKey: 'test' };
+    const run = { id: 'test-model', baseUrl: 'http://models.test/v1', apiKey: 'test', images: false };
     for (const provider of ['openai-compatible', 'openai', 'google', 'mistral']) {
       expect(modelFor({ ...run, provider, api: 'openai' })).toBeInstanceOf(OpenAICompatibleChatLanguageModel);
     }

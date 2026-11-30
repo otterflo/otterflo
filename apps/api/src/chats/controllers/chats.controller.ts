@@ -19,6 +19,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import {
   ChatDto,
+  ChatFilesTokenDto,
   ChatMembersDto,
   CreateChatDto,
   CreateMessageDto,
@@ -30,6 +31,7 @@ import {
   ShareCheckResultDto,
   UpdateChatDto,
 } from '../dto/chats.dto.js';
+import { ChatFilesService } from '../services/chat-files.service.js';
 import { ChatsService } from '../services/chats.service.js';
 import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
@@ -46,7 +48,10 @@ const NOT_SHARED =
 @ApiBearerAuth()
 @Controller('v1')
 export class ChatsController {
-  constructor(private readonly chats: ChatsService) {}
+  constructor(
+    private readonly chats: ChatsService,
+    private readonly chatFiles: ChatFilesService,
+  ) {}
 
   @Get('workspaces/:id/chats')
   @ApiOperation({ summary: "The caller's chats in a workspace, theirs and those shared with them, most recently active first" })
@@ -161,6 +166,22 @@ export class ChatsController {
   @ApiNotFoundResponse({ type: ErrorResponse })
   putMembers(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: PutChatMembersDto): Promise<ChatMembersDto> {
     return this.chats.putMembers(actor, chatId, body.people);
+  }
+
+  @Post('chats/:chatId/files-token')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: "A storage token for the chat's own files",
+    description:
+      "Pasted and dropped files live in the chat's private share root (contracts/product-api.md, \"Pasting and dropping files into a message\"). " +
+      "Its creator and reply members can list, read and add (the first call makes the root); view members can list and read. Nobody else, " +
+      'owners and admins included. 404 for a view member before the chat has files.',
+  })
+  @ApiOkResponse({ type: ChatFilesTokenDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: "The chat isn't shared with the caller." })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  filesToken(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatFilesTokenDto> {
+    return this.chatFiles.token(actor, chatId);
   }
 
   @Delete('chats/:chatId/members/:userId')

@@ -942,6 +942,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
             api_key: Some("ofp_not-a-real-token".into()),
             base_url: Some("http://127.0.0.1:9".into()),
             fast_id: None,
+            images: false,
         },
         mcp_servers: vec![],
         rules: otterflo_runner::rules::Rules::new(),
@@ -959,6 +960,7 @@ async fn acp_session(sandbox: &dyn Sandbox, agent: &otterflo_runner::agents::Acp
         workspace_map: None,
         agent_files: None,
         session: None,
+        images: Vec::new(),
     };
     sandbox
         .write_files((agent.files)(&run).unwrap())

@@ -185,7 +185,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
 
     // The workspace map marks its folder as the repo (contracts/workspace-map.md, "Repository folders").
     const map = (await casey.agent.get(`/v1/workspaces/${ws}/map?path=/Engineering/projects&depth=1`).expect(200)).body;
-    expect(map.folder.children).toEqual([expect.objectContaining({ kind: 'repo', path: '/Engineering/projects/app', repo: { repo: 'acme/app', defaultBranch: 'main', build: null, test: null } })]);
+    expect(map.folder.children).toEqual([expect.objectContaining({ kind: 'repo', path: '/Engineering/projects/app', repo: expect.objectContaining({ repo: 'acme/app', defaultBranch: 'main', build: null, test: null }) })]);
 
     // Who sees it: whoever can read its folder.
     expect((await casey.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body.map((m: Json) => m.repo)).toEqual(['acme/app']);

@@ -685,7 +685,12 @@ async fn an_upload_takes_the_same_work_whether_the_chunk_was_there() {
     let marketing = app.root("Marketing").await;
     let stored = random_bytes(14, 100 * 1024);
     assert_eq!(put_chunk(&app, &token, &stored).await, StatusCode::CREATED);
-    let member = app.token_for(marketing, &["list", "read", "write"]);
+    // Another person: an upload is claimed for its person, whatever the token (no token reads
+    // every root now that `"*"` leaves out private roots), so the admin's upload is the admin's.
+    let mut spec = app.spec();
+    spec.user_id = "u_member".into();
+    spec.roots = [(marketing.to_string(), vec!["list".into(), "read".into(), "write".into()])].into();
+    let member = app.signer.mint(&spec).unwrap();
     app.watched.take_writes();
 
     // A token that can't read every root writes the object whether it was stored or not, so

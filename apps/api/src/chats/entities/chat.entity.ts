@@ -43,6 +43,13 @@ export class Chat {
   @JoinColumn({ name: 'workspace_id' })
   workspace?: Relation<Workspace>;
 
+  /**
+   * The private share root of the chat's own files (pasted and dropped ones), made with the first
+   * one; null until then (contracts/product-api.md, "Pasting and dropping files into a message").
+   */
+  @Column({ type: 'uuid', nullable: true })
+  filesRootId: string | null;
+
   @Column({ type: 'uuid' })
   createdBy: string;
   @ManyToOne(() => User, { onDelete: 'CASCADE' })

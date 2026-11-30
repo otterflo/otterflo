@@ -1307,7 +1307,13 @@ async fn execute(
             }
         })
     };
-    let outcome = prompts(session, connection, agent, &session_id, stop).await;
+    // Image blocks in the prompt only for an agent that says it takes them (ACP's
+    // `promptCapabilities.image`), whatever its name (contracts/agent-runs.md, "Images in a run").
+    let takes_images = init
+        .pointer("/agentCapabilities/promptCapabilities/image")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let outcome = prompts(session, connection, agent, &session_id, stop, takes_images).await;
     watcher.abort();
     outcome
 }
@@ -1410,8 +1416,24 @@ async fn prompts(
     agent: &AcpAgent,
     session_id: &str,
     stop: &CancellationToken,
+    takes_images: bool,
 ) -> Result<Outcome, AcpError> {
-    let mut text = session.run.instruction.clone();
+    // The first prompt: the instruction, a line for each attached image the agent isn't shown,
+    // then the images it is.
+    let run = &session.run;
+    let blocked = if !run.model.images {
+        Some(crate::images::Blocked::Model)
+    } else if !takes_images {
+        Some(crate::images::Blocked::Agent)
+    } else {
+        None
+    };
+    let (mut images, notes) =
+        crate::images::prompt_parts(&run.images, blocked, &run.model.id, &run.model.provider);
+    let mut text = std::iter::once(run.instruction.clone())
+        .chain(notes)
+        .collect::<Vec<_>>()
+        .join("\n\n");
     let mut turn = 0;
     loop {
         if stop.is_cancelled() {
@@ -1421,7 +1443,12 @@ async fn prompts(
         let answer = connection
             .request(
                 "session/prompt",
-                json!({ "sessionId": session_id, "prompt": [{ "type": "text", "text": text }] }),
+                json!({
+                    "sessionId": session_id,
+                    "prompt": std::iter::once(json!({ "type": "text", "text": text }))
+                        .chain(std::mem::take(&mut images))
+                        .collect::<Vec<_>>(),
+                }),
             )
             .await;
         session.prompting.store(false, Ordering::SeqCst);
@@ -2512,6 +2539,86 @@ mod tests {
             methods(&fake),
             ["session/load", "session/new", "session/prompt"]
         );
+    }
+
+    /// contracts/agent-runs.md, "Images in a run": the attached images go to an agent that says
+    /// it takes them, for a model that sees them; otherwise the prompt says plainly why not.
+    #[tokio::test]
+    async fn sends_attached_images_when_the_agent_and_model_take_them_and_says_why_otherwise() {
+        use crate::images::AttachedImage;
+        let png = crate::images::tests::png(800, 600);
+        let shot = crate::images::check("shot.png", &png).unwrap().unwrap();
+        let images = vec![
+            AttachedImage::Ready(shot.clone()),
+            AttachedImage::NotShown {
+                name: "huge.png".into(),
+                reason: "it is 7.2 MB, and images go to the model up to 5 MiB".into(),
+            },
+        ];
+        for (agent_takes, model_sees, sent, note) in [
+            (true, true, true, None),
+            (
+                true,
+                false,
+                false,
+                Some("shot.png isn't shown to you: claude-opus-5-5 can't see images"),
+            ),
+            (
+                false,
+                true,
+                false,
+                Some("shot.png isn't shown to you: this agent can't take images in its prompt"),
+            ),
+        ] {
+            let mut fake = FakeAgent::new(Arc::new(|_c: AgentContext| {
+                Box::pin(async move { json!({ "stopReason": "end_turn" }) })
+            }));
+            if agent_takes {
+                fake.init["agentCapabilities"]["promptCapabilities"] = json!({ "image": true });
+            }
+            let fake = Arc::new(fake);
+            let (harness, _) = make(opencode(), fake.clone());
+            let mut model = model("anthropic", "claude-opus-5-5", Some("ofp_x"), None);
+            model.images = model_sees;
+            let result = harness
+                .run(
+                    crate::harness::HarnessRun {
+                        images: images.clone(),
+                        ..run(model, base_rules())
+                    },
+                    Recorder::new(|_| allow()),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(result.status, Status::Finished, "{}", result.summary);
+            let prompt = fake
+                .received
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|(m, _)| m == "session/prompt")
+                .map(|(_, params)| params["prompt"].clone())
+                .unwrap();
+            let blocks = prompt.as_array().unwrap();
+            assert_eq!(blocks[0]["type"], "text");
+            let text = blocks[0]["text"].as_str().unwrap();
+            assert!(text.starts_with("Fix the failing test."), "{text}");
+            // A file past a limit is always said, whatever the agent takes.
+            assert!(
+                text.contains("huge.png isn't shown to you: it is 7.2 MB"),
+                "{text}"
+            );
+            if sent {
+                assert_eq!(blocks.len(), 2);
+                assert_eq!(blocks[1]["type"], "image");
+                assert_eq!(blocks[1]["mimeType"], "image/png");
+                assert_eq!(blocks[1]["data"], shot.data);
+                assert!(!text.contains("shot.png"), "{text}");
+            } else {
+                assert_eq!(blocks.len(), 1, "no image block");
+                assert!(text.contains(note.unwrap()), "{text}");
+            }
+        }
     }
 
     #[tokio::test]

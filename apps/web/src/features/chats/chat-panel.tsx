@@ -18,7 +18,7 @@ import { Cancel01Icon, Clock01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { queryKeys } from "@/lib/api/queries";
-import type { Message } from "@/lib/api/types";
+import type { ChatFile, Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useStoredState } from "@/lib/local-storage";
@@ -39,7 +39,8 @@ import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
-import { chatHistory, chatQuery, messagePagesQuery } from "./api";
+import { chatHistory, chatQuery, chatsApi, messagePagesQuery } from "./api";
+import { ChatFileChip } from "./chat-file-chip";
 import { canAllow } from "./approval-text";
 import { ChatHeader } from "./chat-header";
 import { RoutineMessage } from "@/features/routines/chat-message";
@@ -220,16 +221,41 @@ export function ChatPanel({
     await sendInput(input);
   };
 
+  // A file pasted or dropped into a new chat's composer needs the chat to hold it (its own files,
+  // contracts/product-api.md, "Pasting and dropping files into a message"): the chat is made then,
+  // once, and the message goes to it. Another chat (or the message sent) starts over.
+  const early = useRef<Promise<string> | null>(null);
+  useEffect(() => {
+    early.current = null;
+  }, [chatId]);
+  const chatFor = useCallback(() => {
+    if (chatId) return Promise.resolve(chatId);
+    early.current ??= chatsApi.createChat(workspaceId).then(
+      (made) => made.id,
+      (error: unknown) => {
+        early.current = null;
+        throw error;
+      },
+    );
+    return early.current;
+  }, [chatId, workspaceId]);
+
   /** Sends a message's input now, or queues it behind the run going in the chat. */
   const sendInput = async (input: SendInput) => {
     if (chatId && running) {
       queue.add({ chatId, input });
       return;
     }
+    let target = chatId;
     try {
-      const result = await postChatMessage(sendContext, chatId, input);
+      if (!target && early.current) {
+        // Made for its pasted files: the message names it, as a new chat's first message does.
+        target = await early.current;
+        await chatsApi.renameChat(target, titleFromMessage(input.content)).catch(() => undefined);
+      }
+      const result = await postChatMessage(sendContext, target, input);
       // A run started: a budget that refused one before lets runs start again.
-      if (chatId) budgetNotes(workspaceId).clear(chatId);
+      if (target) budgetNotes(workspaceId).clear(target);
       if (!chatId) {
         setLastAgent(input.agent.id);
         setChatId(result.chatId);
@@ -442,6 +468,7 @@ export function ChatPanel({
               ) : (
                 <Composer
                   draftKey={chatId ?? "new"}
+                  chatFor={chatFor}
                   activeFile={activeFile}
                   agents={agents}
                   agent={agent}
@@ -583,7 +610,7 @@ function MessageScroller({ chatId, version, children }: { chatId: string | null;
 /** A person's message (W04): a gray bubble at the right, with the files it carried. */
 function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: string) => void }) {
   const tree = useTreeState();
-  const attachments = message.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string }>;
+  const attachments = message.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string; chatFile?: ChatFile }>;
   return (
     <div className="flex flex-col items-end gap-1.5">
       <div className="max-w-[440px] rounded-xl border border-border bg-muted px-3 py-2 text-sm leading-[18px] break-words whitespace-pre-wrap text-foreground">
@@ -599,6 +626,10 @@ function UserMessage({ message, onOpen }: { message: Message; onOpen: (nodeId: s
                   Hidden{attachment.name ? `: in ${attachment.name}` : ""}
                 </span>
               );
+            }
+            // Pasted or dropped: the chat's own file, which every reader opens.
+            if (attachment.chatFile) {
+              return <ChatFileChip key={attachment.nodeId} chatId={message.chatId} nodeId={attachment.nodeId} file={attachment.chatFile} align="end" />;
             }
             const node = getNode(tree, attachment.nodeId);
             // Files by the names Files shows (W74).

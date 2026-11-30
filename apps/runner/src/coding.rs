@@ -12,7 +12,7 @@ use crate::records::RUNNER_LABEL;
 use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
 use crate::sandbox::SandboxNetwork;
 use crate::segment::{Approvals, SaveReport, Segment, StopReason};
-use crate::storage::Tokens;
+use crate::storage::{StorageClient, Tokens};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap};
@@ -287,6 +287,8 @@ pub fn built_in_run_file(
             "baseUrl": base_url,
             "apiKey": token,
             "fastId": fast_id,
+            // Whether it sees images: the agent says so at `initialize` (contracts/builtin-agent.md).
+            "images": crate::prices::sees_images(&ctx.model.provider, &ctx.model.id),
         }),
     );
     file.insert(
@@ -330,6 +332,50 @@ pub fn sandbox_network(rules: &Rules, networks: Networks) -> SandboxNetwork {
 /// the same rule and ceiling as the sandbox's own internet.
 pub fn web_allowed(rules: &Rules, egress: bool) -> bool {
     egress && webfetch_allowed(rules)
+}
+
+/// The images among a run's attachments (contracts/agent-runs.md, "Images in a run"): each file
+/// storage calls an image, or names like one, read with the run's storage token and checked by its
+/// first bytes. One that isn't an image after all stays a path in the instruction; one that
+/// can't be sent says why.
+pub async fn attached_images(
+    attachments: &[crate::images::Attachment],
+    storage: Option<StorageClient>,
+) -> Vec<crate::images::AttachedImage> {
+    use crate::images::{AttachedImage, MAX_IMAGE_BYTES, check, size_text};
+    let mut images = Vec::new();
+    for attachment in attachments.iter().filter(|a| a.maybe_image()) {
+        let name = attachment.name().to_string();
+        let not_shown = |reason: String| AttachedImage::NotShown {
+            name: name.clone(),
+            reason,
+        };
+        if let Some(size) = attachment.size.filter(|size| *size > MAX_IMAGE_BYTES) {
+            images.push(not_shown(format!(
+                "it is {}, and images go to the model up to 5 MiB",
+                size_text(size)
+            )));
+            continue;
+        }
+        let Some(storage) = &storage else {
+            images.push(not_shown(
+                "it couldn't be read (the runner doesn't know where storage is)".into(),
+            ));
+            continue;
+        };
+        match storage.read(&attachment.node_id).await {
+            Ok(content) => match check(&name, &content.bytes) {
+                Ok(Some(image)) => images.push(AttachedImage::Ready(image)),
+                Ok(None) => {}
+                Err(reason) => images.push(not_shown(reason)),
+            },
+            Err(error) => images.push(not_shown(format!(
+                "it couldn't be read ({})",
+                error.message
+            ))),
+        }
+    }
+    images
 }
 
 /// The run's storage tokens, one at a time: reused until two minutes before they expire.
@@ -830,6 +876,18 @@ impl Coding {
             }
             _ => false,
         };
+        // The attached images, read now, before the sandbox: for the first prompt
+        // (contracts/agent-runs.md, "Images in a run").
+        let images = attached_images(
+            &ctx.attachments,
+            storage_url.as_deref().map(|url| {
+                StorageClient::new(
+                    url,
+                    Arc::new(StorageTokens::new(self.api.clone(), &ctx.run.id)),
+                )
+            }),
+        )
+        .await;
         let run = HarnessRun {
             run_id: ctx.run.id.clone(),
             instruction: crate::secrets::instruction_notes(
@@ -856,6 +914,7 @@ impl Coding {
                 api_key: opened.as_ref().map(|opened| opened.token.clone()),
                 base_url: opened.as_ref().map(|opened| opened.base_url.clone()),
                 fast_id,
+                images: crate::prices::sees_images(&ctx.model.provider, &ctx.model.id),
             },
             mcp_servers: vec![McpServer {
                 name: OTTERFLO_SERVER.into(),
@@ -911,6 +970,7 @@ impl Coding {
                 )),
                 _ => None,
             },
+            images,
         };
         // A person's cloud machine: a place on it, woken, signed in, the conversation's box.
         let network = run.network;
@@ -1076,6 +1136,76 @@ mod tests {
     use std::time::Duration;
     use tokio_util::sync::CancellationToken;
 
+    /// contracts/agent-runs.md, "Images in a run": the images among the attachments are read
+    /// from storage and checked; others stay paths; what can't be sent says why.
+    #[tokio::test]
+    async fn reads_the_attached_images_and_says_why_one_cant_be_sent() {
+        use crate::images::{AttachedImage, Attachment};
+        use crate::storage::testing::{FakeStorage, tokens};
+        let storage = FakeStorage::default();
+        let png = crate::images::tests::png(1280, 720);
+        let (shot, notes, fake, huge) = storage.with(|s| {
+            (
+                // A pasted image, in its chat's own root: read like any file, by its node.
+                s.add_bytes(
+                    "/Chat files c-1/Pasted image 2026-11-30 at 09.15.02.png",
+                    &png,
+                    "image/png",
+                ),
+                s.add_file("/General/notes.md", "# Notes"),
+                s.add_bytes("/General/fake.png", b"not an image", "image/png"),
+                s.add_bytes("/General/huge.png", &png, "image/png"),
+            )
+        });
+        let url = storage.serve().await;
+        let attachment = |id: &str, path: &str, media: &str, size: u64| Attachment {
+            node_id: id.into(),
+            path: path.into(),
+            media_type: Some(media.into()),
+            size: Some(size),
+        };
+        let attachments = vec![
+            attachment(
+                &shot,
+                "/Chat files c-1/Pasted image 2026-11-30 at 09.15.02.png",
+                "image/png",
+                png.len() as u64,
+            ),
+            attachment(&notes, "/General/notes.md", "text/markdown", 7),
+            attachment(&fake, "/General/fake.png", "image/png", 12),
+            attachment(&huge, "/General/huge.png", "image/png", 7_200_000),
+            attachment("gone", "/General/gone.png", "image/png", 10),
+        ];
+        let images =
+            attached_images(&attachments, Some(StorageClient::new(&url, tokens(&["t"])))).await;
+        assert_eq!(images.len(), 3, "{images:?}");
+        let AttachedImage::Ready(ready) = &images[0] else {
+            panic!("{images:?}")
+        };
+        assert_eq!(
+            (ready.name.as_str(), ready.width, ready.height),
+            ("Pasted image 2026-11-30 at 09.15.02.png", 1280, 720)
+        );
+        // Too large by what storage says: not even read.
+        assert_eq!(
+            images[1],
+            AttachedImage::NotShown {
+                name: "huge.png".into(),
+                reason: "it is 7.2 MB, and images go to the model up to 5 MiB".into()
+            }
+        );
+        let AttachedImage::NotShown { name, reason } = &images[2] else {
+            panic!("{images:?}")
+        };
+        assert_eq!(name, "gone.png");
+        assert!(reason.starts_with("it couldn't be read ("), "{reason}");
+        // No storage: each image says so.
+        let none = attached_images(&attachments[..1], None).await;
+        assert!(
+            matches!(&none[0], AttachedImage::NotShown { reason, .. } if reason.contains("doesn't know where storage is"))
+        );
+    }
+
     fn context_model(
         provider: &str,
         id: &str,
@@ -1124,8 +1254,16 @@ mod tests {
         );
         let openai = route(json!({ "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "ofcm_run", "baseUrl": "https://api.otterflo.example/models/openai/v1", "providerId": "cloud" })).unwrap();
         assert_eq!(
-            (openai.api, openai.base_url.as_str(), openai.api_key.as_deref()),
-            (ProxyApi::OpenAi, "https://api.otterflo.example/models/openai/v1", Some("ofcm_run"))
+            (
+                openai.api,
+                openai.base_url.as_str(),
+                openai.api_key.as_deref()
+            ),
+            (
+                ProxyApi::OpenAi,
+                "https://api.otterflo.example/models/openai/v1",
+                Some("ofcm_run")
+            )
         );
         // Never the development key, and nothing without the cloud's token and address.
         assert_eq!(

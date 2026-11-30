@@ -191,7 +191,7 @@ export class MockStorage {
         return new RawResponse(200, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' }, Buffer.from(this.storageKey.text));
       }
       if ((match = path.match(/^\/internal\/v1\/workspaces\/([^/]+)\/roots$/))) {
-        if (method === 'GET') return [200, { roots: this.roots(match[1]!).map((n) => this.view(n)) }];
+        if (method === 'GET') return [200, { roots: this.roots(match[1]!).filter((n) => !isPrivateRoot(n.id)).map((n) => this.view(n)) }];
         if (method === 'POST') return this.createRoot(match[1]!, json(body));
       }
       if ((match = path.match(/^\/internal\/v1\/workspaces\/([^/]+)\/roots\/([^/]+)$/))) {
@@ -285,8 +285,9 @@ export class MockStorage {
     }
   }
 
+  /** `"*"` reaches every root but private ones, which only a token naming them reaches (contracts/access-token.md, "Private roots"). */
   private can(access: Access, rootId: string, action: Action): boolean {
-    return !!(access.roots['*']?.includes(action) || access.roots[rootId]?.includes(action));
+    return !!((access.roots['*']?.includes(action) && !isPrivateRoot(rootId)) || access.roots[rootId]?.includes(action));
   }
 
   private require(access: Access, node: MockNode, action: Action): void {
@@ -310,6 +311,9 @@ export class MockStorage {
   private async createRoot(workspaceId: string, body: Record<string, unknown>): Promise<RouteResult> {
     if (!this.workspaces.has(workspaceId)) throw new HttpError(404, 'not_found', 'Unknown workspace');
     const rootId = typeof body.rootId === 'string' ? body.rootId : randomUUID();
+    if ((body.private === true) !== isPrivateRoot(rootId)) {
+      throw new HttpError(400, 'invalid', "A private root's rootId is a version-8 UUID, and only a private root's is");
+    }
     const existing = this.nodes.get(rootId);
     if (existing) return [200, this.view(existing)];
     const name = checkName(body.name);
@@ -728,4 +732,9 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of req) chunks.push(chunk as Buffer);
   return Buffer.concat(chunks);
+}
+
+/** A private root's id is a version-8 UUID, as the storage service tells them apart. */
+function isPrivateRoot(rootId: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-8/i.test(rootId);
 }

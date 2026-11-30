@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
-import type { Chat, Member, Message, PostMessageInput } from "@/lib/api/types";
+import type { Chat, ChatFilesToken, Member, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { parseApproval, parseApprovals, type Approval, type ApprovalDecision, type ApprovalStatus, type Run } from "./run-types";
 
@@ -77,6 +77,11 @@ export const chatsApi = {
   getChat: (chatId: string) => api.request<Chat>("GET", chat(chatId)),
   /** The creator's alone (`403` for members). Null clears the title; the chat keeps its place. */
   renameChat: (chatId: string, title: string | null) => api.request<Chat>("PATCH", chat(chatId), { title }),
+  /**
+   * A storage token naming only the chat's own files root (contracts/product-api.md, "Pasting and
+   * dropping files into a message"): its creator and reply members can add files, view members read.
+   */
+  chatFilesToken: (chatId: string) => api.request<ChatFilesToken>("POST", `${chat(chatId)}/files-token`),
   /** A page of messages, oldest first: the newest `limit`, or with `before` the ones before that message. */
   listMessages: (chatId: string, page: { before?: string | null; limit?: number } = {}) => {
     const params = new URLSearchParams({ limit: String(page.limit ?? MESSAGE_PAGE) });

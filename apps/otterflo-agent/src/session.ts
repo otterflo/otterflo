@@ -4,7 +4,7 @@ import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import { noopLogger } from '@mastra/core/logger';
 import { describeModelError } from './model.js';
-import { instructionsFor, messagesFor, POST_TOOL } from './prompt.js';
+import { instructionsFor, messagesFor, POST_TOOL, type PromptImage } from './prompt.js';
 import { redactInput } from './redact.js';
 import type { RunFile } from './run-file.js';
 import { safeText } from './text.js';
@@ -22,6 +22,8 @@ export interface PromptOptions {
   tools: RunTools;
   /** The person's message: the prompt's text. */
   text: string;
+  /** The prompt's images, for a model that sees them. */
+  images?: readonly PromptImage[];
   signal: AbortSignal;
   /** Sends one `session/update`'s `update`. */
   update(update: Record<string, unknown>): void;
@@ -87,7 +89,7 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
   };
 
   try {
-    const stream = await agent.stream(messagesFor(file, options.text), {
+    const stream = await agent.stream(messagesFor(file, options.text, options.images), {
       toolsets: tools.toolsets,
       maxSteps: file.maxSteps,
       abortSignal: signal,

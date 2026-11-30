@@ -1,11 +1,22 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { CommandHighlight } from "@otterflo/ui/components/command";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon, Upload01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { AgentEntry } from "@/lib/agents";
@@ -22,15 +33,30 @@ import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
 import type { ModelChoice } from "./picker";
 import type { StopBlock } from "./run-state";
+import {
+  admit,
+  carriesFiles,
+  type ChatUpload,
+  filesFromDrop,
+  imagesFromPaste,
+  MAX_ATTACHMENTS,
+  refusalNote,
+  sizeLabel,
+  uploadedIds,
+  uploadsPending,
+} from "./uploads";
+import { useChatUploads } from "./use-chat-uploads";
 
 /*
  * The composer (W04, W05; board 05): files ride along as chips (the file in view, and any added
  * with @ or +), the text, then the agent menu and Send. ↵ sends and ⇧↵ adds a line. While an
  * agent runs, Send and Stop sit side by side: a message sent then waits for the run to end.
+ * Files from outside ride along too: an image pasted from the clipboard, any files dropped on the
+ * box. Each uploads into the chat's own files first (./chat-uploader.ts), never the Files tree, with
+ * its own chip, and Send waits for them (contracts/product-api.md, "Pasting and dropping files
+ * into a message").
  */
 
-/** At most this many files per message (contracts/product-api.md). */
-const MAX_ATTACHMENTS = 20;
 const MAX_MENTIONS = 8;
 
 export interface ComposerSubmit {
@@ -60,6 +86,7 @@ export function Composer({
   disabled,
   disabledReason,
   draftKey,
+  chatFor = null,
   restore,
   release,
 }: {
@@ -96,6 +123,11 @@ export function Composer({
   disabledReason?: string;
   /** A new key (another chat) starts an empty composer. */
   draftKey: string;
+  /**
+   * The chat that pasted and dropped files go to: its id, the chat made first when there's none
+   * yet. Without it, files can't be pasted or dropped here.
+   */
+  chatFor?: (() => Promise<string>) | null;
   /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
   restore?: { key: number; text: string } | null;
   /**
@@ -115,6 +147,9 @@ export function Composer({
   const listId = `mentions-${useId().replace(/:/g, "")}`;
   const stopReasonId = `${listId}-stop`;
   const tree = useTreeState();
+  const { uploads, add: addUploads, remove: removeUpload, clear: clearUploads } = useChatUploads(draftKey, chatFor);
+  const [dragging, setDragging] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
 
   // Another chat: a fresh composer.
   const [loadedKey, setLoadedKey] = useState(draftKey);
@@ -123,6 +158,7 @@ export function Composer({
     setText("");
     setPicked([]);
     setDismissed(null);
+    setNote(null);
   }
 
   // A queued message taken back to edit fills the field once, and the field takes focus.
@@ -202,16 +238,65 @@ export function Composer({
     });
   };
 
+  const uploading = uploadsPending(uploads);
+  /** Files can be pasted and dropped: there's a chat (or one can be made) to hold them. */
+  const takesFiles = !disabled && chatFor !== null;
+
+  /** Pasted or dropped files: as many as the message has room for, each uploading at once. */
+  const addFiles = (files: readonly File[], folders = 0) => {
+    if (!takesFiles) return;
+    const { taken, refused } = admit(MAX_ATTACHMENTS - attachments.length - uploads.length, files);
+    setNote(refusalNote(refused, folders));
+    addUploads(taken);
+  };
+
+  const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    if (!takesFiles) return;
+    const images = imagesFromPaste(event.clipboardData, new Date());
+    if (images.length === 0) return;
+    // A screenshot is only an image; a copy that also has text (from a document) pastes its text too.
+    if (!Array.from(event.clipboardData.types).includes("text/plain")) event.preventDefault();
+    addFiles(images);
+  };
+
+  const dragProps = {
+    onDragEnter: (event: DragEvent<HTMLDivElement>) => {
+      if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
+      event.preventDefault();
+      setDragging(true);
+    },
+    onDragOver: (event: DragEvent<HTMLDivElement>) => {
+      if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      if (!dragging) setDragging(true);
+    },
+    onDragLeave: (event: DragEvent<HTMLDivElement>) => {
+      // Only when the pointer leaves the box, not when it moves between the box's own parts.
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);
+    },
+    onDrop: (event: DragEvent<HTMLDivElement>) => {
+      setDragging(false);
+      if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
+      event.preventDefault();
+      const { files, folders } = filesFromDrop(event.dataTransfer);
+      addFiles(files, folders);
+      textarea.current?.focus();
+    },
+  };
+
   const send = async () => {
     const content = text.trim();
-    if (!content || sending || disabled) return;
+    if (!content || sending || disabled || uploading) return;
     const kept = { text, picked, dismissed };
     setSending(true);
     setText("");
     setPicked([]);
     try {
       // The file in view keeps riding along (W04, W05) until the person removes its chip.
-      await onSend({ content, attachments });
+      await onSend({ content, attachments: [...new Set([...attachments, ...uploadedIds(uploads)])].slice(0, MAX_ATTACHMENTS) });
+      clearUploads();
+      setNote(null);
     } catch {
       setText(kept.text);
       setPicked(kept.picked);
@@ -263,7 +348,7 @@ export function Composer({
     });
   };
 
-  const canSend = text.trim() !== "" && !sending && !disabled;
+  const canSend = text.trim() !== "" && !sending && !disabled && !uploading;
   const chips: ReactNode[] = attachments.map((nodeId) => {
     const node = getNode(tree, nodeId);
     const name = node ? displayName(node, tree) : riding?.nodeId === nodeId ? pageStem(riding.name) : "File";
@@ -296,8 +381,28 @@ export function Composer({
     );
   });
 
+  for (const upload of uploads) chips.push(<UploadChip key={upload.key} upload={upload} onRemove={() => {
+    removeUpload(upload.key);
+    textarea.current?.focus();
+  }} />);
+
   return (
-    <div className="relative flex flex-col rounded-xl border border-border bg-background focus-within:border-border-focus">
+    <div
+      {...dragProps}
+      className={cn(
+        "relative flex flex-col rounded-xl border border-border bg-background focus-within:border-border-focus",
+        dragging && "border-primary bg-primary/5",
+      )}
+    >
+      {dragging ? (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center gap-1.5 rounded-xl text-sm font-medium text-primary"
+        >
+          <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.75} className="size-4" />
+          Drop files to attach
+        </div>
+      ) : null}
       {mention ? (
         <MentionList
           listId={listId}
@@ -314,6 +419,11 @@ export function Composer({
         />
       ) : null}
       {chips.length > 0 ? <div className="flex flex-wrap gap-1.5 px-2.5 pt-2">{chips}</div> : null}
+      {note ? (
+        <p role="status" className="px-3 pt-1.5 text-xs text-muted-foreground">
+          {note}
+        </p>
+      ) : null}
       <textarea
         ref={textarea}
         aria-label="Message"
@@ -327,6 +437,7 @@ export function Composer({
           if (mentionClosedAt !== null && !mentionAt(event.target.value, event.target.selectionStart ?? 0)) setMentionClosedAt(null);
         }}
         onKeyDown={onKeyDown}
+        onPaste={onPaste}
         onKeyUp={syncCaret}
         onClick={syncCaret}
         onSelect={syncCaret}
@@ -381,10 +492,55 @@ export function Composer({
               ↵
             </Kbd>
           </TooltipTrigger>
-          <TooltipContent>{running ? "Sends when the agent finishes" : "Send"}</TooltipContent>
+          <TooltipContent>{uploading ? "Sends once the files are uploaded" : running ? "Sends when the agent finishes" : "Send"}</TooltipContent>
         </Tooltip>
       </div>
     </div>
+  );
+}
+
+/**
+ * A pasted or dropped file in the composer: a thumbnail for an image, its upload's progress, and
+ * ×. A failed one says why (its title, and to screen readers) and is left out of the message.
+ */
+export function UploadChip({ upload, onRemove }: { upload: ChatUpload; onRemove: () => void }) {
+  const failed = upload.status === "failed";
+  const percent = Math.round(upload.progress * 100);
+  const state = failed ? (upload.error ?? "Not uploaded") : upload.status === "uploading" ? `Uploading, ${percent}%` : "Uploaded";
+  return (
+    <span
+      data-upload={upload.status}
+      title={`${upload.name} · ${sizeLabel(upload.size)}${failed ? ` · ${state}` : ""}`}
+      className={cn(
+        "relative flex h-[22px] max-w-60 items-center gap-1.5 overflow-hidden rounded-sm border bg-muted pr-1 pl-1 text-sm",
+        failed ? "border-destructive/50 text-destructive" : "border-border text-foreground",
+      )}
+    >
+      {upload.preview ? (
+        <img src={upload.preview} alt="" className="size-4 shrink-0 rounded-[3px] object-cover" />
+      ) : (
+        <NodeIcon name={upload.name} mediaType={upload.type || null} role="file" strokeWidth={1.75} className="size-3.5 shrink-0" />
+      )}
+      <span className="truncate">{upload.name}</span>
+      {upload.status === "uploading" ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{percent}%</span> : null}
+      {failed ? <span className="shrink-0 text-xs">Failed</span> : null}
+      <span className="sr-only">{state}</span>
+      <button
+        type="button"
+        aria-label={`Remove ${upload.name}`}
+        className="flex size-4 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent focus-visible:text-foreground"
+        onClick={onRemove}
+      >
+        <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+      </button>
+      {upload.status === "uploading" ? (
+        <span
+          aria-hidden
+          className="absolute bottom-0 left-0 h-0.5 bg-primary transition-[width]"
+          style={{ width: `${Math.max(4, percent)}%` }}
+        />
+      ) : null}
+    </span>
   );
 }
 

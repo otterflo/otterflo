@@ -394,6 +394,8 @@ fn token_of(headers: &HeaderMap) -> Option<String> {
 /// A model call as it goes out.
 struct Rewritten {
     body: Vec<u8>,
+    /// Its inline images, reserved as images, not as their base64 text.
+    images: pricing::InlineImages,
     model: String,
     max_output_tokens: u64,
     web_input_tokens: u64,
@@ -413,6 +415,7 @@ fn rewrite(
     if raw.is_empty() {
         return Ok(Rewritten {
             body: Vec::new(),
+            images: Default::default(),
             model: route.model.clone(),
             max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
             web_input_tokens: 0,
@@ -429,6 +432,7 @@ fn rewrite(
     call.ask_for_stream_usage(route.api, path);
     Ok(Rewritten {
         body: call.to_bytes(),
+        images: call.inline_images(),
         model,
         max_output_tokens: call.max_output_tokens,
         web_input_tokens: call.web_input_tokens,
@@ -445,8 +449,9 @@ fn worst_case(
     body_bytes: usize,
     call: &Rewritten,
 ) -> (StepUsage, Option<f64>) {
-    let usage = pricing::worst_case_usage(
+    let usage = pricing::worst_case_usage_with_images(
         body_bytes,
+        call.images,
         call.max_output_tokens,
         call.web_input_tokens,
         call.web_searches,
@@ -758,6 +763,7 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
 
     let mut call = Rewritten {
         body: Vec::new(),
+        images: Default::default(),
         model: route_info.model.clone(),
         max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
         web_input_tokens: 0,
@@ -2532,6 +2538,47 @@ mod tests {
         assert_eq!(setup.upstream.seen().len(), 1);
         crate::run_hosts::forget("run-hosts-proxy-1");
         crate::run_hosts::forget("run-hosts-proxy-2");
+    }
+
+    /// contracts/agent-runs.md, "Images in a run", "Spend": an inline image reaches the model as
+    /// it was sent, and is reserved as 10,000 input tokens, not as its base64 text.
+    #[tokio::test]
+    async fn passes_an_inline_image_on_and_reserves_it_as_an_image() {
+        let setup = setup().await;
+        // 50 cents: an Opus call with a 4 MB screenshot counted by its size would reserve about
+        // a million input tokens written to the cache for an hour, $8; as an image, about 11 cents.
+        let meter = TestMeter::new("anthropic", 50.0);
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-opus-5-5"),
+            meter.clone(),
+        );
+        setup.upstream.answer(|_| {
+            json_answer(
+                200,
+                serde_json::json!({ "usage": { "input_tokens": 1_600, "output_tokens": 20 } }),
+            )
+        });
+        let data = "iVBORw0K".repeat(500_000);
+        let response = post(
+            format!("{}/v1/messages", setup.proxy.local_url()),
+            &opened.token,
+            true,
+            serde_json::json!({ "max_tokens": 1_000, "messages": [{ "role": "user", "content": [
+                { "type": "text", "text": "What does this screenshot show?" },
+                { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } },
+            ] }] }),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let seen = setup.upstream.seen();
+        let block = &seen[0].body["messages"][0]["content"][1];
+        assert_eq!(block["type"], "image");
+        assert_eq!(block["source"]["media_type"], "image/png");
+        assert_eq!(block["source"]["data"].as_str().unwrap().len(), data.len());
+        // Counted as the provider reported it, image tokens included.
+        assert_eq!(meter.counted()[0].0.input_tokens, 1_600);
     }
 
     #[tokio::test]

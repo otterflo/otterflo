@@ -245,9 +245,10 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
   it("costs a run token's warm call one query: the run, its person and their membership, read together", async () => {
     const { runId, token } = await startedRun();
     const agent = await connect(token);
-    // The first call reads the rules, the team and a storage token, and keeps them a few seconds.
+    // The first call reads the rules, the team, a storage token and the workspace's repo mounts (is the path in a
+    // repo? contracts/github.md, "Agents' file tools in a repo folder"), and keeps them a few seconds.
     const cold = await queriesDuring(() => call(agent, 'list_files', { path: '/General' }));
-    expect(cold.length).toBeLessThanOrEqual(6);
+    expect(cold.length).toBeLessThanOrEqual(7);
     const warm = await fewestQueries(() => call(agent, 'list_files', { path: '/General' }));
     expect(warm, warm.join('\n')).toHaveLength(1);
     expect(warm[0]).toMatch(/FROM "runs" r/);

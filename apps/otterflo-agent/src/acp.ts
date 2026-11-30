@@ -5,6 +5,7 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import { modelFor } from './model.js';
+import { IMAGE_TYPES, type PromptImage } from './prompt.js';
 import { type RunFile, readRunFile } from './run-file.js';
 import { ModelCallError, runPrompt, type StopReason } from './session.js';
 import { errorSummary } from './titles.js';
@@ -64,11 +65,16 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
 
   const handlers: Record<string, (params: Record<string, unknown>) => Promise<unknown>> = {
     async initialize() {
+      // Image blocks only for a model that sees them, as the run file says; none while it can't be read.
+      const images = await readRunFile(options.runFilePath).then(
+        (file) => file.model.images,
+        () => false,
+      );
       return {
         protocolVersion: PROTOCOL_VERSION,
         agentCapabilities: {
           loadSession: false,
-          promptCapabilities: { image: false, audio: false, embeddedContext: false },
+          promptCapabilities: { image: images, audio: false, embeddedContext: false },
           mcpCapabilities: { http: true, sse: false },
         },
         authMethods: [],
@@ -104,19 +110,33 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
     async 'session/prompt'(params) {
       const current = sessionFor(params);
       if (current.prompt) throw new AcpError(ERRORS.invalidRequest, 'A prompt is already running in this session.');
-      const blocks = Array.isArray(params.prompt) ? params.prompt : [];
-      const text = blocks
-        .map((block) => object(block))
-        .filter((block) => block?.type === 'text' && typeof block.text === 'string')
-        .map((block) => block!.text as string)
-        .join('\n\n');
-      if (!text.trim()) throw new AcpError(ERRORS.invalidParams, 'The prompt has no text.');
+      const blocks = (Array.isArray(params.prompt) ? params.prompt : []).map((block) => object(block));
+      const texts = blocks.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block!.text as string);
+      if (!texts.join('').trim()) throw new AcpError(ERRORS.invalidParams, 'The prompt has no text.');
+      // Images go to a model that sees them; any other is said, never dropped (contracts/builtin-agent.md, "session/prompt").
+      const images: PromptImage[] = [];
+      let notShown = 0;
+      for (const block of blocks) {
+        if (block?.type !== 'image') continue;
+        const usable = current.file.model.images && typeof block.data === 'string' && block.data && typeof block.mimeType === 'string' && IMAGE_TYPES.has(block.mimeType);
+        if (usable) images.push({ data: block.data as string, mimeType: block.mimeType as string });
+        else notShown += 1;
+      }
+      if (notShown) {
+        texts.push(
+          current.file.model.images
+            ? `${notShown === 1 ? 'An attached image' : `${notShown} attached images`} of a type this agent doesn't pass on ${notShown === 1 ? "isn't" : "aren't"} shown to you.`
+            : `${notShown === 1 ? "An attached image isn't" : `${notShown} attached images aren't`} shown to you: this model can't see images.`,
+        );
+      }
+      const text = texts.join('\n\n');
       const controller = new AbortController();
       const run = runPrompt({
         file: current.file,
         model: makeModel(current.file),
         tools: current.tools,
         text,
+        images,
         signal: controller.signal,
         update: (update) => notify('session/update', { sessionId: current.id, update }),
         nextMessageId: () => `msg_${++current.messages}`,

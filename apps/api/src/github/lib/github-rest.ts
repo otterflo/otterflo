@@ -131,6 +131,11 @@ export abstract class GithubRest implements GithubReads {
     return repoInfo(await this.rest<GithubRepo>(link, { method: 'GET', path: `/repos/${repo}`, permissions: { metadata: 'read' }, repo }));
   }
 
+  /** `GET /repos/{repo}/languages`: bytes of code per language (contracts/github.md, "Repo info"). */
+  async languages(link: GithubLink, repo: string): Promise<Record<string, number>> {
+    return this.rest<Record<string, number>>(link, { method: 'GET', path: `/repos/${repo}/languages`, permissions: { metadata: 'read' }, repo });
+  }
+
   async branchExists(link: GithubLink, repo: string, branch: string): Promise<boolean> {
     try {
       await this.rest(link, { method: 'GET', path: `/repos/${repo}/branches/${branch.split('/').map(encodeURIComponent).join('/')}`, permissions: { contents: 'read' }, repo });

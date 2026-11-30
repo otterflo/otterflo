@@ -15,6 +15,12 @@ export interface MountEntry {
   repo: string;
   defaultBranch: string;
   installationId: string;
+  /** What the mount keeps from GitHub (contracts/github.md, "Repo info"). */
+  summary?: string | null;
+  description?: string | null;
+  languages?: string[];
+  readme?: { file: string; lines: string[] } | null;
+  infoAt?: Date | null;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -22,9 +28,24 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Every mount of a workspace, by path. */
 export async function readMountEntries(db: DataSource | EntityManager, workspaceId: string): Promise<MountEntry[]> {
   if (!UUID.test(workspaceId)) return [];
-  const rows: Array<{ id: string; team_id: string; root_id: string; team_name: string; subpath: string; repo: string; default_branch: string; installation_id: string }> =
+  const rows: Array<{
+    id: string;
+    team_id: string;
+    root_id: string;
+    team_name: string;
+    subpath: string;
+    repo: string;
+    default_branch: string;
+    installation_id: string;
+    summary: string | null;
+    description: string | null;
+    languages: string[] | null;
+    readme: { file: string; lines: string[] } | null;
+    info_at: Date | null;
+  }> =
     await db.query(
-      `SELECT m."id", m."team_id", t."root_id", t."name" AS "team_name", m."subpath", m."repo", m."default_branch", m."installation_id"
+      `SELECT m."id", m."team_id", t."root_id", t."name" AS "team_name", m."subpath", m."repo", m."default_branch", m."installation_id",
+         m."summary", m."description", m."languages", m."readme", m."info_at"
        FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id"
        WHERE m."workspace_id" = $1`,
       [workspaceId],
@@ -39,6 +60,11 @@ export async function readMountEntries(db: DataSource | EntityManager, workspace
       repo: row.repo,
       defaultBranch: row.default_branch,
       installationId: row.installation_id,
+      summary: row.summary,
+      description: row.description,
+      languages: row.languages ?? [],
+      readme: row.readme,
+      infoAt: row.info_at,
     }))
     .sort((a, b) => a.path.localeCompare(b.path));
 }

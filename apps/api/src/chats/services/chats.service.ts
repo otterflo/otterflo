@@ -7,7 +7,7 @@ import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../.
 import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { RunsService } from '../../runs/services/runs.service.js';
-import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, readerFor, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, readerFor, type TeamRoot, withChatFiles } from '../../sharing/lib/hidden-parts.js';
 import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
 import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
@@ -61,7 +61,7 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   chatId: message.chatId,
   role: message.role,
   content: message.content,
-  attachments: (message.attachments ?? []).map(({ nodeId }) => ({ nodeId })),
+  attachments: (message.attachments ?? []).map(({ nodeId, chatFile }) => (chatFile ? { nodeId, chatFile } : { nodeId })),
   author: { userId: message.authorUserId, agent: message.authorAgent, name: message.authorName },
   runId: message.runId ?? null,
   // Posts and the session (contracts/agent-runs.md): an agent's message saved the old way is `legacy`.
@@ -199,7 +199,7 @@ export class ChatsService {
     const { chat, access } = await this.find(actor, chatId);
     // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
-    const attachments = await this.attachmentsOf(actor, chat.workspaceId, input.attachments ?? []);
+    const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
     const agentId =
       input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
     const { message, run } = await this.dataSource.transaction(async (tx) => {
@@ -309,10 +309,12 @@ export class ChatsService {
     const looks = sources.length ? await this.usedSources(chat, sources) : [];
     const accounts = await this.pluginUses.accounts(chat.workspaceId);
     const calls = await this.usedAccounts(chat);
+    const files = await this.shareRoots.chatFiles(chat.id);
     return {
       people: await Promise.all(
         people.map(async (userId) => {
-          const reader = readerFor(teams, await this.shareRoots.accessOf(chat.workspaceId, userId));
+          // The chat's own files are every reader's: never counted (contracts/chat-sharing.md).
+          const reader = withChatFiles(readerFor(teams, await this.shareRoots.accessOf(chat.workspaceId, userId)), files);
           const hidden = [...used]
             .filter(([rootId]) => !reader.canOpen(rootId))
             .map(([rootId, items]) => ({ rootId, name: reader.nameOf(rootId), items }))
@@ -413,14 +415,23 @@ export class ChatsService {
    * The attachments with the share root each is in, so readers who can't open that folder get
    * them hidden. The caller must be able to open each one (400 otherwise).
    */
-  private async attachmentsOf(actor: Actor, workspaceId: string, attached: Array<{ nodeId: string }>): Promise<MessageAttachment[]> {
+  private async attachmentsOf(actor: Actor, chat: Chat, attached: Array<{ nodeId: string }>): Promise<MessageAttachment[]> {
     if (!attached.length) return [];
+    const workspaceId = chat.workspaceId;
     try {
-      const { token } = await this.storageAccess.issue(actor, workspaceId);
-      const session = this.storage.withToken(token);
+      // The chat's own files first (pasted and dropped: its private root), then the person's folders.
+      const chatFiles = chat.filesRootId
+        ? this.storage.withToken((await this.storageAccess.issueRoots(actor, workspaceId, { [chat.filesRootId]: ['list', 'read'] })).token)
+        : null;
+      let person: ReturnType<StoragePublicClient['withToken']> | null = null;
       return await Promise.all(
-        attached.map(async ({ nodeId }) => {
-          const node = await session.node(nodeId);
+        attached.map(async ({ nodeId }): Promise<MessageAttachment> => {
+          const own = chatFiles ? await chatFiles.node(nodeId) : null;
+          if (own) {
+            return { nodeId, rootId: own.rootId, chatFile: { name: own.name, size: own.size ?? null, mediaType: own.mediaType ?? null } };
+          }
+          person ??= this.storage.withToken((await this.storageAccess.issue(actor, workspaceId)).token);
+          const node = await person.node(nodeId);
           if (!node) throw invalid(`You can attach only files and folders you can open; ${nodeId} isn't one.`);
           return { nodeId, rootId: node.rootId };
         }),
@@ -438,7 +449,7 @@ export class ChatsService {
   private async shownTo(userId: string, workspaceId: string, messages: ChatMessage[]): Promise<MessageDto[]> {
     if (!messages.length) return [];
     const teams = await this.shareRoots.teams(workspaceId);
-    const reader = await this.shareRoots.reader(workspaceId, userId, teams);
+    const reader = await this.shareRoots.reader(workspaceId, userId, teams, messages[0]?.chatId);
     const legacy = await this.legacyRoots(workspaceId, messages, teams);
     const sources = await this.sourceUses.sources(workspaceId);
     const sourceReader = await this.sourceUses.reader(workspaceId, userId, sources);

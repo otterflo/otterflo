@@ -6,6 +6,7 @@ import { StoragePublicClient, type StorageSession } from '../../storage/services
 import { accessTokenClaims, type RootGrants } from '../../tokens/lib/access-token.js';
 import { signJwt } from '../../tokens/lib/jwt.js';
 import { SigningKeysService } from '../../tokens/services/signing-keys.service.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 
 /** The index reads files with its own token: every root, list and read only. It never changes anything. */
 export const SEARCH_INDEX_READER = { userId: 'otterflo-search-index', name: 'Otterflo search index' } as const;
@@ -30,7 +31,9 @@ export class SearchStorageService {
     return this.env.STORAGE_INTERNAL_URL;
   }
 
-  async forIndex(workspaceId: string, rootId?: string): Promise<StorageSession> {
+  async forIndex(workspaceId: string, given?: string): Promise<StorageSession> {
+    // Never a private root (a chat's files): the search index holds the workspace's folders only.
+    const rootId = given && !isPrivateRootId(given) ? given : undefined;
     const key = `${workspaceId}:${rootId ?? '*'}`;
     const cached = this.tokens.get(key);
     let token = cached && cached.renewAt > Date.now() ? cached.token : null;

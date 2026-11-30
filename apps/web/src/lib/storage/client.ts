@@ -20,6 +20,33 @@ export interface StorageTokenSource {
 export interface StorageClientOptions {
   tokens: StorageTokenSource;
   fetch?: typeof fetch;
+  /** Makes the request an upload with progress uses (the browser's XMLHttpRequest; tests pass a fake). */
+  xhr?: () => UploadRequest;
+}
+
+/** The part of XMLHttpRequest an upload with progress uses. */
+export interface UploadRequest {
+  open(method: string, url: string): void;
+  setRequestHeader(name: string, value: string): void;
+  send(body: Blob): void;
+  abort(): void;
+  status: number;
+  responseText: string;
+  getResponseHeader(name: string): string | null;
+  upload: { onprogress: ((event: { loaded: number; total: number; lengthComputable: boolean }) => void) | null };
+  onload: (() => void) | null;
+  onerror: (() => void) | null;
+  onabort: (() => void) | null;
+}
+
+/** An upload with progress: `onProgress` gets the share sent, 0 to 1. */
+export interface UploadFileInput {
+  parentId: string;
+  name: string;
+  body: Blob;
+  mediaType?: string;
+  onProgress?: (share: number) => void;
+  signal?: AbortSignal;
 }
 
 /** Someone saved after `baseVersion`: `current` is the version now on the server. */
@@ -60,8 +87,50 @@ export type FileBody = Blob | ArrayBuffer | Uint8Array<ArrayBuffer> | string;
  * carries the workspace's access token; a `401` drops the token and retries once with a
  * fresh one. Failures throw `ApiError` (`ConflictError` for a stale save).
  */
-export function createStorageClient({ tokens, fetch: fetchImpl }: StorageClientOptions) {
+export function createStorageClient({ tokens, fetch: fetchImpl, xhr }: StorageClientOptions) {
   const doFetch = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  const newRequest = xhr ?? (() => new XMLHttpRequest() as unknown as UploadRequest);
+
+  /** POST /v1/files over XMLHttpRequest, for its upload progress (fetch has none); a 401 retries once. */
+  async function uploadFile(input: UploadFileInput, retryOnUnauthorized = true): Promise<CommitResult> {
+    const credentials = await tokens.getToken();
+    const path = `/v1/files?parentId=${encodeURIComponent(input.parentId)}&name=${encodeURIComponent(input.name)}`;
+    const response = await new Promise<Response>((resolve, reject) => {
+      const request = newRequest();
+      const onAbort = () => request.abort();
+      if (input.signal?.aborted) return reject(new DOMException("The upload was stopped.", "AbortError"));
+      input.signal?.addEventListener("abort", onAbort, { once: true });
+      const done = () => input.signal?.removeEventListener("abort", onAbort);
+      request.open("POST", credentials.storageUrl + path);
+      request.setRequestHeader("Authorization", `Bearer ${credentials.token}`);
+      request.setRequestHeader("Content-Type", input.mediaType || "application/octet-stream");
+      request.setRequestHeader("Accept", "application/json");
+      request.upload.onprogress = (event) => {
+        if (event.lengthComputable && event.total > 0) input.onProgress?.(Math.min(1, event.loaded / event.total));
+      };
+      request.onload = () => {
+        done();
+        const type = request.getResponseHeader("Content-Type");
+        resolve(new Response(request.responseText, { status: request.status, headers: type ? { "Content-Type": type } : {} }));
+      };
+      request.onerror = () => {
+        done();
+        reject(networkError("storage", new Error("The upload didn't reach the storage service.")));
+      };
+      request.onabort = () => {
+        done();
+        reject(new DOMException("The upload was stopped.", "AbortError"));
+      };
+      request.send(input.body);
+    });
+    if (response.status === 401 && retryOnUnauthorized) {
+      tokens.invalidate(credentials.token);
+      return uploadFile(input, false);
+    }
+    if (!response.ok) throw await errorFromResponse("storage", response);
+    input.onProgress?.(1);
+    return (await response.json()) as CommitResult;
+  }
 
   async function send(path: string, init: RequestInit = {}, retryOnUnauthorized = true): Promise<Response> {
     const credentials = await tokens.getToken();
@@ -162,6 +231,9 @@ export function createStorageClient({ tokens, fetch: fetchImpl }: StorageClientO
         headers: { "Content-Type": input.mediaType || "application/octet-stream" },
         body: input.body as BodyInit,
       }),
+
+    /** Creates a file with content, saying how much is sent as it goes. A taken name fails with `409 name_taken`. */
+    uploadFile: (input: UploadFileInput) => uploadFile(input),
 
     /** A file's versions, newest first. */
     listVersions: async (nodeId: string): Promise<Version[]> =>

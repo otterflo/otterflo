@@ -223,9 +223,42 @@ class MessageModelDto {
 }
 
 /** An attachment as the reader sees it: `{ nodeId }`, or `{ hidden: true, name }` when they can't open its folder. */
+/** A chat file: one pasted or dropped into the chat, in its own private root (contracts/product-api.md). */
+export class ChatFileDto {
+  @ApiProperty({ example: 'Pasted image 2026-11-30 at 18.42.07.png' })
+  name: string;
+
+  @ApiProperty({ type: Number, nullable: true, example: 48213 })
+  size: number | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'image/png' })
+  mediaType: string | null;
+}
+
+/** `POST /v1/chats/:chatId/files-token`: a storage token naming only the chat's files root. */
+export class ChatFilesTokenDto {
+  @ApiProperty()
+  token: string;
+
+  @ApiProperty({ format: 'date-time' })
+  expiresAt: string;
+
+  @ApiProperty({ example: 'https://files.otterflo.com' })
+  storageUrl: string;
+
+  @ApiProperty({ format: 'uuid', description: "The chat's files root: upload into it as the parent." })
+  rootId: string;
+
+  @ApiProperty({ description: "Whether the token can add files (the chat's creator and reply members)." })
+  write: boolean;
+}
+
 export class MessageAttachmentDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'Left out when the attachment is hidden from the caller.' })
   nodeId?: string;
+
+  @ApiPropertyOptional({ type: ChatFileDto, description: "Set when it is a chat file: read it with the chat's files token." })
+  chatFile?: ChatFileDto;
 
   @ApiPropertyOptional({ enum: [true], description: "Set when the caller can't open the attachment's folder." })
   hidden?: true;

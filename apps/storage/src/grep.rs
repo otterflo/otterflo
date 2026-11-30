@@ -277,7 +277,7 @@ pub async fn files_under(
         Start::Roots(_) => {
             "SELECT id, 1, '/' || name FROM storage.nodes \
              WHERE workspace_id = $1 AND parent_id IS NULL AND deleted_at IS NULL \
-                 AND ($2 OR id = ANY($3))"
+                 AND (($2 AND NOT storage.is_private_root(id)) OR id = ANY($3))"
         }
     };
     let sql = format!(
@@ -341,7 +341,7 @@ pub async fn files_by_id(
                  ELSE $5 || '/' || array_to_string(t.names[2:], '/') END AS path \
          FROM up t JOIN storage.nodes n ON n.id = t.file_id \
          WHERE NOT t.looped AND t.live AND CASE WHEN $4::uuid IS NULL \
-             THEN t.parent_id IS NULL AND ($6 OR t.id = ANY($7)) ELSE t.id = $4::uuid END \
+             THEN t.parent_id IS NULL AND (($6 AND NOT storage.is_private_root(t.id)) OR t.id = ANY($7)) ELSE t.id = $4::uuid END \
          ORDER BY t.steps, n.name_key, n.id",
     )
     .bind(ids)
@@ -366,7 +366,7 @@ pub async fn changed_files(
     sqlx::query_scalar(
         "SELECT id FROM storage.nodes \
          WHERE workspace_id = $1 AND change_seq > $2 AND kind = 'file' AND deleted_at IS NULL \
-             AND ($3 OR root_id = ANY($4)) \
+             AND (($3 AND NOT storage.is_private_root(root_id)) OR root_id = ANY($4)) \
          LIMIT $5",
     )
     .bind(workspace_id)
@@ -390,7 +390,7 @@ pub async fn folders_moved(
         "SELECT EXISTS (SELECT 1 FROM storage.changes \
              WHERE workspace_id = $1 AND seq > $2 AND node_kind = 'folder' \
                  AND kind IN ('rename', 'move', 'restore') \
-                 AND ($3 OR root_id = ANY($4) OR from_root_id = ANY($4)))",
+                 AND (($3 AND NOT storage.is_private_root(root_id)) OR root_id = ANY($4) OR from_root_id = ANY($4)))",
     )
     .bind(workspace_id)
     .bind(since)
