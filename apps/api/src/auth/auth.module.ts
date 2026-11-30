@@ -74,6 +74,7 @@ import { Verification } from './entities/verification.entity.js';
           // Sign-in codes per address and per client address (contracts/product-api.md, "Email caps").
           codeCaps: mailCaps.counter,
           onBackgroundError: (error) => logger.error(`Background task failed: ${String(error)}`),
+          log: (message) => logger.log(message),
         });
       },
     },

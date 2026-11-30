@@ -1,6 +1,7 @@
 import { Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
 import nodemailer, { type Transporter } from 'nodemailer';
 import type { AuthMailer } from '../../auth/lib/auth.options.js';
+import { LOG_METRICS } from '../../common/lib/log-metrics.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { MailCapsService } from './mail-caps.service.js';
@@ -56,6 +57,8 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
       return;
     }
     await this.transporter.sendMail({ from: this.from, ...message });
+    // Counted by the operator's emails-an-hour alarm; never the address or the subject.
+    this.logger.log(`Email sent ${LOG_METRICS.emailSent}`);
   }
 
   /** Sends without throwing, for emails sent in the background. */

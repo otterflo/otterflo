@@ -455,7 +455,11 @@ pub async fn run_in_sandbox(
     if result.status == Status::Failed
         && let Some(reason) = sandbox.ended_by_provider()
     {
-        tracing::warn!("Run {}: {reason}", run.run_id);
+        tracing::warn!(
+            "Run {}: {reason} {}",
+            run.run_id,
+            crate::e2b::METRIC_TIME_LIMIT
+        );
         result.summary = reason;
     }
 

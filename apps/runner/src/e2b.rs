@@ -517,6 +517,14 @@ impl Api {
                 tokio::time::sleep(wait_before(&answer.headers, attempt)).await;
                 continue;
             }
+            if let Some(metric) = limit_metric(answer.status.as_u16(), &answer.error_body().message)
+            {
+                tracing::warn!(
+                    "E2B: {} still answered 429 after the retries: {} {metric}",
+                    call.what,
+                    answer.error_body().message
+                );
+            }
             return Ok(answer);
         }
     }
@@ -1813,6 +1821,30 @@ pub struct E2bSandbox {
     /// Since when it runs (made, or resumed): E2B ends it `max_timeout_seconds` later, whatever
     /// the runner renews.
     running_since: std::sync::Mutex<std::time::Instant>,
+}
+
+/// Fixed tokens in the runner's log lines that hosted Otterflo's alarms count (otterflo-cloud
+/// deploy/infra/lib/monitoring.ts, LOG_SIGNALS, whose test pins the same strings). Reword a line
+/// freely, but keep its token.
+pub const METRIC_RATE_LIMITED: &str = "metric=e2b_rate_limited";
+pub const METRIC_CONCURRENCY_LIMIT: &str = "metric=e2b_concurrency_limit";
+/// On the line a run writes when E2B ended its sandbox at the plan's longest time (harness.rs).
+pub const METRIC_TIME_LIMIT: &str = "metric=e2b_time_limit";
+
+/// The token for an answer that is still `429` after the retries: E2B's refusal at the plan's
+/// concurrent sandboxes, or any other rate limit. None for every other answer. **Unverified:**
+/// E2B's exact words for the concurrent limit; any message that speaks of concurrent sandboxes
+/// counts.
+pub(crate) fn limit_metric(status: u16, message: &str) -> Option<&'static str> {
+    if status != 429 {
+        return None;
+    }
+    let message = message.to_ascii_lowercase();
+    Some(if message.contains("concurrent") {
+        METRIC_CONCURRENCY_LIMIT
+    } else {
+        METRIC_RATE_LIMITED
+    })
 }
 
 /// A run's failure when E2B ended its sandbox at the plan's limit, such as "the cloud sandbox's
@@ -3546,6 +3578,24 @@ mod tests {
 
     /// E2B's plan limit (`E2B_MAX_TIMEOUT_SECONDS`): a sandbox that ran that long ended because
     /// of it, and the run says so in plain words.
+    /// The tokens hosted Otterflo's alarms count: exact, since a filter matches them as written.
+    #[test]
+    fn limit_lines_carry_the_alarms_tokens() {
+        assert_eq!(METRIC_RATE_LIMITED, "metric=e2b_rate_limited");
+        assert_eq!(METRIC_CONCURRENCY_LIMIT, "metric=e2b_concurrency_limit");
+        assert_eq!(METRIC_TIME_LIMIT, "metric=e2b_time_limit");
+        assert_eq!(limit_metric(429, "rate limit"), Some(METRIC_RATE_LIMITED));
+        assert_eq!(
+            limit_metric(
+                429,
+                "You have reached the maximum number of Concurrent E2B sandboxes (10)"
+            ),
+            Some(METRIC_CONCURRENCY_LIMIT)
+        );
+        assert_eq!(limit_metric(503, "unavailable"), None);
+        assert_eq!(limit_metric(200, ""), None);
+    }
+
     #[tokio::test]
     async fn a_sandbox_past_e2bs_time_limit_says_e2b_ended_it() {
         assert_eq!(

@@ -149,3 +149,12 @@ describe('Google tokens at rest', () => {
     expect(await hooks.update.before({ scope: 'openid' } as never, null)).toBeUndefined();
   });
 });
+
+describe('sign-ups in the log', () => {
+  it("writes one line per person who signs up, with the token the operator's alarm counts and nothing about who", async () => {
+    const lines: string[] = [];
+    const built = buildAuthOptions({ ...depsFor('production'), log: (line) => lines.push(line) });
+    await built.databaseHooks.user.create.after();
+    expect(lines).toEqual(['A person signed up metric=signup']);
+  });
+});

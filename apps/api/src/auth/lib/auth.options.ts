@@ -11,6 +11,7 @@ import { OAUTH_BROWSER_ROUTES } from '../../agent-connections/lib/connection-typ
 import { oauthHooks } from '../../agent-connections/lib/oauth-hooks.js';
 import { OAUTH_TABLES, oauthServerPlugins } from '../../agent-connections/lib/oauth-options.js';
 import { inviteUrl } from '../../common/lib/app-links.js';
+import { LOG_METRICS } from '../../common/lib/log-metrics.js';
 import { type Env, trustedOrigins } from '../../config/lib/env.js';
 import { desktopBearer } from '../../desktop/lib/desktop-bearer.js';
 import { GENERAL_TEAM_COLOR, GENERAL_TEAM_NAME, TEAM_COLORS } from '../../teams/lib/team-colors.js';
@@ -41,6 +42,8 @@ export interface AuthDeps {
   mailer: AuthMailer;
   /** Errors from work Better Auth runs after responding (invitation emails, key bookkeeping). */
   onBackgroundError?: (error: unknown) => void;
+  /** A line for the log, such as the one each sign-up writes (common/lib/log-metrics.ts). */
+  log?: (message: string) => void;
   /** Who may sign up (signup-gate.ts). Unset: anyone. */
   gate?: SignupGate | null;
   /** Where Better Auth counts its rate limits (auth-rate-limit.ts: Redis). Unset: its own memory, per process. */
@@ -315,7 +318,7 @@ export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as
 /** The roles an invitation may give: exactly one of these, so it can never make an owner. */
 const INVITABLE_ROLES: ReadonlySet<string> = new Set(['admin', 'member']);
 
-export function buildAuthOptions({ env, pool, mailer, onBackgroundError, gate = null, rateLimitStorage, codeCaps = null }: AuthDeps) {
+export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, gate = null, rateLimitStorage, codeCaps = null }: AuthDeps) {
   const production = env.NODE_ENV === 'production';
   const google =
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -397,6 +400,8 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, gate = 
             if (gate && gate.mode === 'invite' && !(await gate.allows(user.email, await adapterLookups(pool, ctx)))) throw inviteOnly(gate);
             return { data: { ...user, ...fitProfile(user) } };
           },
+          // Counted by the operator's sign-ups-an-hour alarm; never who.
+          after: async () => log?.(`A person signed up ${LOG_METRICS.signup}`),
         },
         update: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
       },
