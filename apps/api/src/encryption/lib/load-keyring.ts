@@ -27,7 +27,7 @@ export function keyringSettings(env: Readonly<Record<string, string | undefined>
 }
 
 /** The real KMS Decrypt, with the default AWS credential chain (on the host, its instance role). */
-export async function awsKmsDecrypt(settings: KeyringSettings): Promise<KmsDecrypt> {
+export async function awsKmsDecrypt(settings: Omit<KeyringSettings, 'keys'>): Promise<KmsDecrypt> {
   const { KMSClient, DecryptCommand } = await import('@aws-sdk/client-kms');
   const client = new KMSClient(settings.region ? { region: settings.region } : {});
   return async (ciphertext, context) => {
@@ -67,7 +67,16 @@ export async function resolveKeys(specs: readonly KeySpec[], decrypt: () => Prom
 
 /** The keyring from its settings and BETTER_AUTH_SECRET (for what was sealed and signed before it). */
 export async function loadKeyring(settings: KeyringSettings, legacySecret: string, decrypt?: KmsDecrypt): Promise<Keyring> {
-  const specs = parseEncryptionKeys(settings.keys);
+  return keyringFromSpecs(parseEncryptionKeys(settings.keys), settings, legacySecret, decrypt);
+}
+
+/** The keyring from ENCRYPTION_KEYS already parsed (the API's settings, config/lib/env.ts). */
+export async function keyringFromSpecs(
+  specs: readonly KeySpec[],
+  settings: Omit<KeyringSettings, 'keys'>,
+  legacySecret: string,
+  decrypt?: KmsDecrypt,
+): Promise<Keyring> {
   const keys = await resolveKeys(specs, async () => decrypt ?? (await awsKmsDecrypt(settings)));
   return new Keyring(keys, legacySecret);
 }

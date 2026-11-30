@@ -85,6 +85,28 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...valid, DATABASE_IAM_AUTH: 'true', DATABASE_IAM_REGION: 'Ohio' })).toThrow(/an AWS region/);
   });
 
+  it('reads the encryption keys, newest first, and stops on a bad entry naming only the entry', () => {
+    expect(parseEnv(valid).ENCRYPTION_KEYS).toEqual([]);
+    const a = Buffer.alloc(32, 1).toString('base64');
+    const wrapped = Buffer.from('ciphertext').toString('base64');
+    const env = parseEnv({ ...valid, ENCRYPTION_KEYS: `k2:kms:${wrapped},k1:${a}`, ENCRYPTION_KMS_KEY_ID: 'alias/otterflo/encryption-keys', AWS_REGION: 'us-east-2' });
+    expect(env.ENCRYPTION_KEYS.map((spec) => [spec.kid, 'kms' in spec ? 'kms' : 'key'])).toEqual([
+      ['k2', 'kms'],
+      ['k1', 'key'],
+    ]);
+    expect(env.ENCRYPTION_KMS_KEY_ID).toBe('alias/otterflo/encryption-keys');
+    let message = '';
+    try {
+      parseEnv({ ...valid, ENCRYPTION_KEYS: `k1:${a},k2:c2hvcnQ=` });
+    } catch (error) {
+      message = (error as Error).message;
+    }
+    expect(message).toMatch(/ENCRYPTION_KEYS: entry #2 \(k2\): the key must be 32 random bytes in base64/);
+    expect(message).not.toContain(a);
+    expect(message).not.toContain('c2hvcnQ=');
+    expect(() => parseEnv({ ...valid, ENCRYPTION_KEYS: `k1:kms:${wrapped}` })).toThrow(/kms: entries need AWS_REGION/);
+  });
+
   it("reads the operator's workspace lists and the sandbox limit", () => {
     expect(parseEnv(valid)).toMatchObject({ MACHINES_WORKSPACES: [], SANDBOX_EGRESS_WORKSPACES: [] });
     expect(parseEnv(valid).WORKSPACE_SANDBOX_LIMIT).toBeUndefined();

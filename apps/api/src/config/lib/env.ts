@@ -1,6 +1,7 @@
 // Environment variables of the product API (docs/development.md lists them all).
 // Framework-free, so the TypeORM CLI and the tests can use it too.
 import { z } from 'zod';
+import { ENCRYPTION_KEYS_ENV, EncryptionKeysError, type KeySpec, parseEncryptionKeys } from '../../encryption/lib/key-specs.js';
 
 /** Comma-separated values ("a, b") as a list. */
 const list = z
@@ -43,6 +44,25 @@ export const envSchema = z
     DATABASE_IAM_REGION: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'an AWS region, such as us-east-2').optional(),
     AWS_REGION: z.string().optional(),
     AWS_DEFAULT_REGION: z.string().optional(),
+    /**
+     * The keyring (docs/self-hosting/encryption-keys.md): `kid:key` entries, newest first, or `kid:kms:<ciphertext>`
+     * on AWS. The first seals and signs, all of them open. Unset: keys derived from BETTER_AUTH_SECRET, as before.
+     * A bad entry stops the API, naming the entry, never its value.
+     */
+    ENCRYPTION_KEYS: z
+      .string()
+      .optional()
+      .transform((raw, ctx): KeySpec[] => {
+        try {
+          return parseEncryptionKeys(raw);
+        } catch (error) {
+          const message = error instanceof EncryptionKeysError ? error.message.replace(`${ENCRYPTION_KEYS_ENV} `, '') : 'not a list of kid:key entries';
+          ctx.addIssue({ code: 'custom', message });
+          return z.NEVER;
+        }
+      }),
+    /** Optional: the KMS key ENCRYPTION_KEYS' `kms:` entries must have been wrapped by (its ARN, id or alias). */
+    ENCRYPTION_KMS_KEY_ID: z.string().min(1).optional(),
     REDIS_URL: z.string().min(1),
     /** Parent domain for cookies shared across subdomains (otterflo.localhost). Unset: host-only cookies. */
     AUTH_COOKIE_DOMAIN: z.string().optional(),
@@ -50,7 +70,10 @@ export const envSchema = z
       .string()
       .regex(/^[A-Za-z0-9_-]+$/, 'letters, digits, "_" and "-" only')
       .default('otterflo'),
-    /** Signs sessions and derives the key that encrypts signing keys at rest. */
+    /**
+     * Better Auth's secret: signs sessions and seals what Better Auth stores. Without ENCRYPTION_KEYS,
+     * also the root of the keys of everything else the API seals and signs.
+     */
     BETTER_AUTH_SECRET: z
       .string()
       .min(32, 'must be at least 32 characters. Generate one with: openssl rand -base64 32'),
@@ -265,6 +288,10 @@ export const envSchema = z
   .refine((env) => !env.DATABASE_IAM_AUTH || !!(env.DATABASE_IAM_REGION ?? env.AWS_REGION ?? env.AWS_DEFAULT_REGION), {
     message: 'IAM database auth needs a region: DATABASE_IAM_REGION, or AWS_REGION',
     path: ['DATABASE_IAM_REGION'],
+  })
+  .refine((env) => !env.ENCRYPTION_KEYS.some((spec) => 'kms' in spec) || !!(env.AWS_REGION ?? env.AWS_DEFAULT_REGION), {
+    message: "ENCRYPTION_KEYS' kms: entries need AWS_REGION (or AWS_DEFAULT_REGION) to reach KMS",
+    path: ['ENCRYPTION_KEYS'],
   })
   .refine((env) => !env.OTTERFLO_CLOUD_SERVICE_TOKEN || env.SERVER_ADMIN_EMAILS.length > 0, {
     message: 'hosted Otterflo (OTTERFLO_CLOUD_SERVICE_TOKEN) needs SERVER_ADMIN_EMAILS: its server admins are never the oldest workspace\'s owners',

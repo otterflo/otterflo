@@ -3,7 +3,7 @@
 // rotated alone. Framework-free.
 //
 // ENCRYPTION_KEYS is `kid:key` entries, comma-separated, newest first: each key 32 random bytes in
-// base64, or on hosted `kid:kms:<KMS ciphertext>`, unwrapped once at start (lib/kms.ts). The first
+// base64, or on hosted `kid:kms:<KMS ciphertext>`, unwrapped once at start (lib/load-keyring.ts); lib/key-specs.ts parses it. The first
 // key seals and signs; every key opens and verifies. Each use gets its own key from a root key with
 // HKDF and a purpose label (lib/purposes.ts), and every value sealed with the keyring names its key:
 // `v2.<kid>.<iv>.<tag>.<ciphertext>`.
@@ -13,70 +13,19 @@
 // key. With ENCRYPTION_KEYS unset, the API seals and signs exactly as it did before (v1, from
 // BETTER_AUTH_SECRET), so development, self-hosters and tests don't change.
 import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from 'node:crypto';
+import { ENCRYPTION_KEYS_ENV, EncryptionKeysError, KEY_BYTES } from './key-specs.js';
 import { type Purpose, PURPOSES } from './purposes.js';
 
-export const ENCRYPTION_KEYS_ENV = 'ENCRYPTION_KEYS';
+export { ENCRYPTION_KEYS_ENV, EncryptionKeysError, type KeySpec, newKeyEntry, parseEncryptionKeys } from './key-specs.js';
 
-/** A key id: letters, digits, `_` and `-`, at most 40 characters. */
-const KID = /^[A-Za-z0-9_-]{1,40}$/;
-const KEY_BYTES = 32;
 const LEGACY = 'v1';
 const VERSION = 'v2';
 const SALT = Buffer.from('otterflo-api/encryption-keys');
-
-/** A bad ENCRYPTION_KEYS: the message names the entry, never its value. */
-export class EncryptionKeysError extends Error {}
-
-/** One ENCRYPTION_KEYS entry as written: a key in the clear, or a KMS ciphertext to unwrap. */
-export type KeySpec = { kid: string; key: Buffer } | { kid: string; kms: Buffer };
 
 /** A root key of the keyring. */
 export interface RootKey {
   kid: string;
   key: Buffer;
-}
-
-function base64Bytes(value: string): Buffer | null {
-  const text = value.trim();
-  if (!/^[A-Za-z0-9+/_-]+={0,2}$/.test(text)) return null;
-  return Buffer.from(text.replace(/-/g, '+').replace(/_/g, '/'), 'base64');
-}
-
-/**
- * ENCRYPTION_KEYS' entries, newest first. Unset or blank: none. Throws EncryptionKeysError on any bad
- * entry (never skips one): a missing or repeated kid, a key that isn't 32 bytes of base64, an empty
- * KMS ciphertext.
- */
-export function parseEncryptionKeys(raw: string | undefined): KeySpec[] {
-  if (raw === undefined || raw.trim() === '') return [];
-  const specs: KeySpec[] = [];
-  const seen = new Set<string>();
-  raw.split(',').forEach((entry, index) => {
-    const n = index + 1;
-    const colon = entry.indexOf(':');
-    if (colon < 0) throw new EncryptionKeysError(`${ENCRYPTION_KEYS_ENV} entry #${n}: expected kid:key`);
-    const kid = entry.slice(0, colon).trim();
-    const material = entry.slice(colon + 1).trim();
-    if (!KID.test(kid)) throw new EncryptionKeysError(`${ENCRYPTION_KEYS_ENV} entry #${n}: the kid must be 1 to 40 letters, digits, _ or -`);
-    if (seen.has(kid)) throw new EncryptionKeysError(`${ENCRYPTION_KEYS_ENV} entry #${n} (${kid}): the kid is used twice`);
-    seen.add(kid);
-    if (material.startsWith('kms:')) {
-      const blob = base64Bytes(material.slice(4));
-      if (!blob || blob.length === 0) throw new EncryptionKeysError(`${ENCRYPTION_KEYS_ENV} entry #${n} (${kid}): kms: must be followed by base64 KMS ciphertext`);
-      specs.push({ kid, kms: blob });
-      return;
-    }
-    const key = base64Bytes(material);
-    if (!key || key.length !== KEY_BYTES) throw new EncryptionKeysError(`${ENCRYPTION_KEYS_ENV} entry #${n} (${kid}): the key must be ${KEY_BYTES} random bytes in base64`);
-    specs.push({ kid, key });
-  });
-  return specs;
-}
-
-/** A new entry for ENCRYPTION_KEYS: `<kid>:<32 random bytes, base64>`. */
-export function newKeyEntry(kid: string, random: (n: number) => Buffer = randomBytes): string {
-  if (!KID.test(kid)) throw new EncryptionKeysError('The kid must be 1 to 40 letters, digits, _ or -');
-  return `${kid}:${random(KEY_BYTES).toString('base64')}`;
 }
 
 /** Seals and opens one purpose's values; `aad` binds a value to its row. */
