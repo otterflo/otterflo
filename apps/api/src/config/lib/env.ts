@@ -158,6 +158,17 @@ export const envSchema = z
     /** smtp://host:port. Unset: emails are written to the log instead. */
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),
+    /**
+     * Email caps (contracts/product-api.md, "Email caps"), counted in Redis. 0: no cap. Unset, the
+     * first three are 5, 30 and 100 where the sign-in limits are on (AUTH_RATE_LIMIT, else production)
+     * and off elsewhere. Sign-in codes to one address an hour; codes asked for from one client
+     * address an hour; invitations one workspace sends a day.
+     */
+    MAIL_CODES_PER_ADDRESS_HOUR: z.coerce.number().int().min(0).max(1000).optional(),
+    MAIL_CODES_PER_CLIENT_HOUR: z.coerce.number().int().min(0).max(100_000).optional(),
+    MAIL_INVITATIONS_PER_WORKSPACE_DAY: z.coerce.number().int().min(0).max(100_000).optional(),
+    /** Emails the whole deployment sends a day (UTC), below the mail provider's plan. Unset or 0: no ceiling. */
+    MAIL_DAILY_LIMIT: z.coerce.number().int().min(0).max(10_000_000).optional(),
     GOOGLE_CLIENT_ID: z.string().optional(),
     GOOGLE_CLIENT_SECRET: z.string().optional(),
     /**

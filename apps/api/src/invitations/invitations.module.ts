@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { MailModule } from '../mail/mail.module.js';
 import { Team } from '../teams/entities/team.entity.js';
 import { Invitation } from '../workspaces/entities/invitation.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -12,7 +13,7 @@ import { PreviewRateLimitService } from './services/preview-rate-limit.service.j
 
 /** Invitations to a workspace: managing them (owners and admins), and the public preview of an invite link. */
 @Module({
-  imports: [TypeOrmModule.forFeature([Invitation, Team]), WorkspacesModule, AgentSettingsModule],
+  imports: [TypeOrmModule.forFeature([Invitation, Team]), WorkspacesModule, AgentSettingsModule, MailModule],
   controllers: [InvitationsController, InvitationPreviewController],
   providers: [InvitationsService, InvitationPreviewService, PreviewRateLimitService],
 })

@@ -6,6 +6,7 @@ import pg from 'pg';
 import { ENV } from '../config/config.module.js';
 import type { Env } from '../config/lib/env.js';
 import { MailModule } from '../mail/mail.module.js';
+import { MailCapsService } from '../mail/services/mail-caps.service.js';
 import { MailService } from '../mail/services/mail.service.js';
 import { iamAuthOf, pgConnection } from '../database/lib/database-connection.js';
 import { AuthProvidersController } from './controllers/auth-providers.controller.js';
@@ -60,8 +61,8 @@ import { Verification } from './entities/verification.entity.js';
     },
     {
       provide: AUTH,
-      inject: [ENV, AUTH_PG_POOL, MailService, SIGNUP_GATE, RedisService],
-      useFactory: (env: Env, pool: pg.Pool, mailer: MailService, gate: SignupGate, redis: RedisService): Auth => {
+      inject: [ENV, AUTH_PG_POOL, MailService, SIGNUP_GATE, RedisService, MailCapsService],
+      useFactory: (env: Env, pool: pg.Pool, mailer: MailService, gate: SignupGate, redis: RedisService, mailCaps: MailCapsService): Auth => {
         const logger = new Logger('BetterAuth');
         return createAuth({
           env,
@@ -70,6 +71,8 @@ import { Verification } from './entities/verification.entity.js';
           gate,
           // Shared by every API instance (contracts/product-api.md, "Rate limits").
           rateLimitStorage: redisRateLimitStorage(redis.client, (message) => logger.warn(message)),
+          // Sign-in codes per address and per client address (contracts/product-api.md, "Email caps").
+          codeCaps: mailCaps.counter,
           onBackgroundError: (error) => logger.error(`Background task failed: ${String(error)}`),
         });
       },

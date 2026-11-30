@@ -22,7 +22,8 @@ describe("Better Auth's rate limits in Redis (e2e)", () => {
   };
 
   beforeAll(async () => {
-    t = await startTestApp({ env: { AUTH_RATE_LIMIT: 'on' } });
+    // Better Auth's limits alone: the email caps, on with them, are mail-caps.e2e-spec.ts's.
+    t = await startTestApp({ env: { AUTH_RATE_LIMIT: 'on', MAIL_CODES_PER_ADDRESS_HOUR: '0', MAIL_CODES_PER_CLIENT_HOUR: '0' } });
   });
   afterAll(async () => {
     await t?.close();

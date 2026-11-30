@@ -45,6 +45,13 @@ export interface AuthDeps {
   gate?: SignupGate | null;
   /** Where Better Auth counts its rate limits (auth-rate-limit.ts: Redis). Unset: its own memory, per process. */
   rateLimitStorage?: BetterAuthRateLimitStorage;
+  /** Caps on sign-in codes per address and per client address (mail/lib/mail-caps.ts). Unset: none. */
+  codeCaps?: CodeCaps | null;
+}
+
+/** What the sign-in code route asks of the email caps (MailCapCounter). */
+export interface CodeCaps {
+  code(email: string, ip: string | null): Promise<{ allowed: true } | { allowed: false; retryAfterSeconds: number; message: string }>;
 }
 
 /** Table names. Better Auth keeps its own model names in its API. */
@@ -206,7 +213,7 @@ function inviteOnly(gate: SignupGate): APIError {
   return new APIError('FORBIDDEN', { code: INVITE_ONLY_CODE, message: gate.message });
 }
 
-const guardrails = (gate: SignupGate | null, pool: Pool) =>
+const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | null) =>
   createAuthMiddleware(async (ctx) => {
     if (!ctx.request) return;
     if (!BROWSER_ROUTES.has(ctx.path)) {
@@ -223,6 +230,14 @@ const guardrails = (gate: SignupGate | null, pool: Pool) =>
     const email = (ctx.body as { email?: unknown } | undefined)?.email;
     if (gate && gate.mode === 'invite' && SIGN_UP_STARTS.has(ctx.path) && typeof email === 'string' && !(await gate.mayStart(email, poolLookups(pool)))) {
       throw inviteOnly(gate);
+    }
+    // Email caps (contracts/product-api.md, "Email caps"): codes to one address, and asked for from
+    // one client address, an hour; none at all past the deployment's daily ceiling.
+    if (codeCaps && ctx.path === '/email-otp/send-verification-otp' && typeof email === 'string') {
+      const decision = await codeCaps.code(email, ctx.request.headers.get(CLIENT_IP_HEADER));
+      if (!decision.allowed) {
+        throw new APIError('TOO_MANY_REQUESTS', { code: 'RATE_LIMITED', message: decision.message }, { 'Retry-After': String(decision.retryAfterSeconds) });
+      }
     }
     // The fields people set themselves (user-fields.ts): only the route's own, a trimmed name of
     // 1 to 100 characters, an email and a picture that fit.
@@ -300,7 +315,7 @@ export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as
 /** The roles an invitation may give: exactly one of these, so it can never make an owner. */
 const INVITABLE_ROLES: ReadonlySet<string> = new Set(['admin', 'member']);
 
-export function buildAuthOptions({ env, pool, mailer, onBackgroundError, gate = null, rateLimitStorage }: AuthDeps) {
+export function buildAuthOptions({ env, pool, mailer, onBackgroundError, gate = null, rateLimitStorage, codeCaps = null }: AuthDeps) {
   const production = env.NODE_ENV === 'production';
   const google =
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -412,7 +427,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, gate = 
       },
     },
 
-    hooks: { before: guardrails(gate, pool) },
+    hooks: { before: guardrails(gate, pool, codeCaps) },
     // The JWT plugin's /token would hand a JWT to a browser session's scripts.
     disabledPaths: ['/token'],
 

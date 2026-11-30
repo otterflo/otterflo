@@ -11,6 +11,7 @@ import { conflict, forbidden, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { Team } from '../../teams/entities/team.entity.js';
 import { Invitation } from '../../workspaces/entities/invitation.entity.js';
+import { MailCapsService } from '../../mail/services/mail-caps.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { CreateInvitationDto, InvitationDto } from '../dto/invitations.dto.js';
 
@@ -46,6 +47,7 @@ export class InvitationsService {
     @InjectRepository(Invitation) private readonly invitations: Repository<Invitation>,
     @InjectRepository(Team) private readonly teams: Repository<Team>,
     private readonly access: WorkspaceAccessService,
+    private readonly mailCaps: MailCapsService,
   ) {}
 
   /** Pending, unexpired invitations, newest first. */
@@ -75,6 +77,8 @@ export class InvitationsService {
     if (missing.length) throw notFound(`No team ${missing[0]} in this workspace.`);
     // In the order the inviter gave them (the database answers `IN` in no particular order).
     const teamIds = requested.filter((id) => teams.some((team) => team.id === id && !team.isGeneral));
+    // Email caps (contracts/product-api.md, "Email caps"): invitations one workspace sends a day.
+    await this.mailCaps.takeInvitation(workspaceId);
 
     const created = await callAuthAsCaller(req, res, (headers) =>
       this.auth.api.createInvitation({

@@ -3,6 +3,7 @@ import nodemailer, { type Transporter } from 'nodemailer';
 import type { AuthMailer } from '../../auth/lib/auth.options.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { MailCapsService } from './mail-caps.service.js';
 
 export interface MailMessage {
   to: string;
@@ -28,7 +29,8 @@ function render(lines: string[], action: { label: string; url: string }): Pick<M
 
 /**
  * Sends email over SMTP_URL (Mailpit in development). Without SMTP_URL, emails are written
- * to the log and kept in `outbox`, which is how the tests read them.
+ * to the log and kept in `outbox`, which is how the tests read them. Every email counts against
+ * the deployment's daily ceiling (MAIL_DAILY_LIMIT; mail-caps.ts), written to the outbox or not.
  */
 @Injectable()
 export class MailService implements AuthMailer, OnApplicationShutdown {
@@ -37,12 +39,17 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
   private readonly transporter: Transporter | null;
   readonly outbox: MailMessage[] = [];
 
-  constructor(@InjectEnv() env: Env) {
+  constructor(
+    @InjectEnv() env: Env,
+    private readonly caps: MailCapsService,
+  ) {
     this.from = env.MAIL_FROM;
     this.transporter = env.SMTP_URL ? nodemailer.createTransport(env.SMTP_URL) : null;
   }
 
+  /** Throws MailCapError past the daily ceiling: nothing is sent. */
   async send(message: MailMessage): Promise<void> {
+    await this.caps.takeSend();
     if (!this.transporter) {
       this.outbox.push(message);
       this.logger.log(`Email to ${message.to}: ${message.subject}\n${message.text}`);
