@@ -7,13 +7,17 @@ import { ENV } from '../config/config.module.js';
 import type { Env } from '../config/lib/env.js';
 import { MailModule } from '../mail/mail.module.js';
 import { MailService } from '../mail/services/mail.service.js';
+import { iamAuthOf, pgConnection } from '../database/lib/database-connection.js';
 import { AuthProvidersController } from './controllers/auth-providers.controller.js';
 import { ApiKeyAuthService } from './services/api-key-auth.service.js';
 import { ApiKeyUsageService } from './services/api-key-usage.service.js';
 import { AuthGuard } from './guards/auth.guard.js';
 import { createAuthPool } from './lib/auth-pool.js';
+import { redisRateLimitStorage } from './lib/auth-rate-limit.js';
 import { type Auth, createAuth } from './lib/auth.options.js';
-import { AUTH, AUTH_PG_POOL } from './lib/auth.tokens.js';
+import { AUTH, AUTH_PG_POOL, SIGNUP_GATE } from './lib/auth.tokens.js';
+import { SignupGate } from './lib/signup-gate.js';
+import { RedisService } from '../redis/services/redis.service.js';
 import { MemberActivityService } from '../members/services/member-activity.service.js';
 import { RunTokensService } from './services/run-tokens.service.js';
 import { Account } from './entities/account.entity.js';
@@ -35,18 +39,37 @@ import { Verification } from './entities/verification.entity.js';
       inject: [ENV],
       useFactory: (env: Env) => {
         const logger = new Logger('AuthDatabase');
-        return createAuthPool(env.DATABASE_URL, (message) => logger.warn(message));
+        return createAuthPool(pgConnection(env.DATABASE_URL, iamAuthOf(env)), (message) => logger.warn(message));
+      },
+    },
+    {
+      // Who may sign up (contracts/product-api.md, "Sign-ups"): SIGNUP_MODE and its lists, with the
+      // list server admins keep read in at start.
+      provide: SIGNUP_GATE,
+      inject: [ENV, AUTH_PG_POOL],
+      useFactory: async (env: Env, pool: pg.Pool): Promise<SignupGate> => {
+        const logger = new Logger('SignUps');
+        const gate = new SignupGate(
+          { mode: env.SIGNUP_MODE, emails: env.SIGNUP_ALLOWED_EMAILS, domains: env.SIGNUP_ALLOWED_DOMAINS, serverAdmins: env.SERVER_ADMIN_EMAILS, waitlistUrl: env.SIGNUP_WAITLIST_URL },
+          pool,
+          (message) => logger.warn(message),
+        );
+        await gate.start();
+        return gate;
       },
     },
     {
       provide: AUTH,
-      inject: [ENV, AUTH_PG_POOL, MailService],
-      useFactory: (env: Env, pool: pg.Pool, mailer: MailService): Auth => {
+      inject: [ENV, AUTH_PG_POOL, MailService, SIGNUP_GATE, RedisService],
+      useFactory: (env: Env, pool: pg.Pool, mailer: MailService, gate: SignupGate, redis: RedisService): Auth => {
         const logger = new Logger('BetterAuth');
         return createAuth({
           env,
           pool,
           mailer,
+          gate,
+          // Shared by every API instance (contracts/product-api.md, "Rate limits").
+          rateLimitStorage: redisRateLimitStorage(redis.client, (message) => logger.warn(message)),
           onBackgroundError: (error) => logger.error(`Background task failed: ${String(error)}`),
         });
       },
@@ -57,12 +80,16 @@ import { Verification } from './entities/verification.entity.js';
     ApiKeyUsageService,
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
-  exports: [AUTH, AUTH_PG_POOL, ApiKeyAuthService, RunTokensService, MemberActivityService, ApiKeyUsageService, TypeOrmModule],
+  exports: [AUTH, AUTH_PG_POOL, SIGNUP_GATE, ApiKeyAuthService, RunTokensService, MemberActivityService, ApiKeyUsageService, TypeOrmModule],
 })
 export class AuthModule implements OnApplicationShutdown {
-  constructor(@Inject(AUTH_PG_POOL) private readonly pool: pg.Pool) {}
+  constructor(
+    @Inject(AUTH_PG_POOL) private readonly pool: pg.Pool,
+    @Inject(SIGNUP_GATE) private readonly gate: SignupGate,
+  ) {}
 
   async onApplicationShutdown(): Promise<void> {
+    this.gate.stop();
     await this.pool.end();
   }
 }

@@ -1,7 +1,7 @@
 // Better Auth configuration. Framework-free (relative imports only), so tests can build it
 // without Nest.
 import { apiKey } from '@better-auth/api-key';
-import { type BetterAuthOptions, betterAuth, getCurrentAdapter } from 'better-auth';
+import { type BetterAuthOptions, type BetterAuthRateLimitStorage, betterAuth, getCurrentAdapter } from 'better-auth';
 import type { DBTransactionAdapter } from 'better-auth/types';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { emailOTP, organization } from 'better-auth/plugins';
@@ -20,6 +20,7 @@ import { API_KEY_LENGTH, API_KEY_PREFIX, API_KEY_START_LENGTH } from './api-key-
 import { CLIENT_IP_HEADER } from './client-ip.js';
 import { sealIdToken } from './oauth-tokens.js';
 import { currentWorkspaceProvisioning } from './provisioning.js';
+import { INVITE_ONLY_CODE, poolLookups, type SignupGate, type SignupLookups } from './signup-gate.js';
 import { checkUserFields, fitProfile, USER_FIELD_ROUTES, UserFieldError } from './user-fields.js';
 
 /** Emails Better Auth sends. Implemented by MailService. */
@@ -40,6 +41,10 @@ export interface AuthDeps {
   mailer: AuthMailer;
   /** Errors from work Better Auth runs after responding (invitation emails, key bookkeeping). */
   onBackgroundError?: (error: unknown) => void;
+  /** Who may sign up (signup-gate.ts). Unset: anyone. */
+  gate?: SignupGate | null;
+  /** Where Better Auth counts its rate limits (auth-rate-limit.ts: Redis). Unset: its own memory, per process. */
+  rateLimitStorage?: BetterAuthRateLimitStorage;
 }
 
 /** Table names. Better Auth keeps its own model names in its API. */
@@ -194,27 +199,71 @@ const CLOSED_ROUTE_HINTS: Record<string, string> = {
   '/list-sessions': 'Your devices are listed by GET /v1/me/devices.',
 };
 
-const guardrails = createAuthMiddleware(async (ctx) => {
-  if (!ctx.request) return;
-  if (!BROWSER_ROUTES.has(ctx.path)) {
-    const message = CLOSED_ROUTE_HINTS[ctx.path] ?? 'This route is not available.';
-    throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
-  }
-  // Codes are for signing in only: verifying an address or resetting a password by code stays closed.
-  if (ctx.path === '/email-otp/send-verification-otp' && (ctx.body as { type?: unknown } | undefined)?.type !== 'sign-in') {
-    throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: 'Send codes with type "sign-in".' });
-  }
-  // The fields people set themselves (user-fields.ts): only the route's own, a trimmed name of
-  // 1 to 100 characters, an email and a picture that fit.
-  if (USER_FIELD_ROUTES[ctx.path]) {
-    try {
-      return { context: { body: checkUserFields(ctx.path, ctx.body) } };
-    } catch (error) {
-      if (error instanceof UserFieldError) throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: error.message });
-      throw error;
+/** The routes that start an account from a typed address: a code to an inbox, or a password sign-up. */
+const SIGN_UP_STARTS: ReadonlySet<string> = new Set(['/email-otp/send-verification-otp', '/sign-up/email']);
+
+function inviteOnly(gate: SignupGate): APIError {
+  return new APIError('FORBIDDEN', { code: INVITE_ONLY_CODE, message: gate.message });
+}
+
+const guardrails = (gate: SignupGate | null, pool: Pool) =>
+  createAuthMiddleware(async (ctx) => {
+    if (!ctx.request) return;
+    if (!BROWSER_ROUTES.has(ctx.path)) {
+      const message = CLOSED_ROUTE_HINTS[ctx.path] ?? 'This route is not available.';
+      throw new APIError('NOT_FOUND', { code: 'NOT_FOUND', message });
     }
-  }
-});
+    // Codes are for signing in only: verifying an address or resetting a password by code stays closed.
+    if (ctx.path === '/email-otp/send-verification-otp' && (ctx.body as { type?: unknown } | undefined)?.type !== 'sign-in') {
+      throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: 'Send codes with type "sign-in".' });
+    }
+    // Sign-ups (contracts/product-api.md, "Sign-ups"): an address that may not make an account gets
+    // no code, no email and no account. One with an account always signs in. Google's are checked as
+    // the account is made (databaseHooks.user.create).
+    const email = (ctx.body as { email?: unknown } | undefined)?.email;
+    if (gate && gate.mode === 'invite' && SIGN_UP_STARTS.has(ctx.path) && typeof email === 'string' && !(await gate.mayStart(email, poolLookups(pool)))) {
+      throw inviteOnly(gate);
+    }
+    // The fields people set themselves (user-fields.ts): only the route's own, a trimmed name of
+    // 1 to 100 characters, an email and a picture that fit.
+    if (USER_FIELD_ROUTES[ctx.path]) {
+      try {
+        return { context: { body: checkUserFields(ctx.path, ctx.body) } };
+      } catch (error) {
+        if (error instanceof UserFieldError) throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: error.message });
+        throw error;
+      }
+    }
+  });
+
+/**
+ * The sign-up gate's lookups inside Better Auth's transaction (as latestWorkspaceId does): an
+ * invitation and the user count through its current adapter, never a second pooled connection.
+ */
+async function adapterLookups(pool: Pool, ctx: { context?: { adapter?: DBTransactionAdapter } } | null | undefined): Promise<SignupLookups> {
+  const adapter = await getCurrentAdapter(ctx?.context?.adapter as DBTransactionAdapter);
+  if (!adapter) return poolLookups(pool);
+  return {
+    invited: async (email) =>
+      (
+        await adapter.findMany<{ id: string }>({
+          model: 'invitation',
+          where: [
+            { field: 'email', value: email },
+            { field: 'status', value: 'pending' },
+            { field: 'expiresAt', operator: 'gt', value: new Date() },
+          ],
+          limit: 1,
+        })
+      ).length > 0,
+    anyUser: async () => (await adapter.count({ model: 'user' })) > 0,
+  };
+}
+
+/** Better Auth's rate limits: AUTH_RATE_LIMIT, else on in production only (Better Auth's default). */
+export function authRateLimitOn(env: Pick<Env, 'AUTH_RATE_LIMIT' | 'NODE_ENV'>): boolean {
+  return env.AUTH_RATE_LIMIT ? env.AUTH_RATE_LIMIT === 'on' : env.NODE_ENV === 'production';
+}
 
 /**
  * The workspace a person joined most recently, for a new session. Sign-up and sign-in make the
@@ -251,7 +300,7 @@ export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as
 /** The roles an invitation may give: exactly one of these, so it can never make an owner. */
 const INVITABLE_ROLES: ReadonlySet<string> = new Set(['admin', 'member']);
 
-export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthDeps) {
+export function buildAuthOptions({ env, pool, mailer, onBackgroundError, gate = null, rateLimitStorage }: AuthDeps) {
   const production = env.NODE_ENV === 'production';
   const google =
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -265,6 +314,8 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     secret: env.BETTER_AUTH_SECRET,
     database: pool,
     trustedOrigins: trustedOrigins(env),
+    // Counted in Redis, so every instance shares one count (auth-rate-limit.ts).
+    rateLimit: { enabled: authRateLimitOn(env), ...(rateLimitStorage ? { customStorage: rateLimitStorage } : {}) },
 
     user: { modelName: AUTH_TABLES.user, fields: columns.user },
     session: {
@@ -324,8 +375,14 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
     databaseHooks: {
       // Names and pictures from elsewhere (a Google profile) are made to fit what people may set
       // themselves: browsers' own requests are checked before they get here (guardrails).
+      // Sign-ups (signup-gate.ts): every way an account is made, Google's and email codes' included.
       user: {
-        create: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
+        create: {
+          before: async (user, ctx) => {
+            if (gate && gate.mode === 'invite' && !(await gate.allows(user.email, await adapterLookups(pool, ctx)))) throw inviteOnly(gate);
+            return { data: { ...user, ...fitProfile(user) } };
+          },
+        },
         update: { before: async (user) => ({ data: { ...user, ...fitProfile(user) } }) },
       },
       // Better Auth stores the id token as given, even with encryptOAuthTokens: it is encrypted
@@ -355,7 +412,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError }: AuthD
       },
     },
 
-    hooks: { before: guardrails },
+    hooks: { before: guardrails(gate, pool) },
     // The JWT plugin's /token would hand a JWT to a browser session's scripts.
     disabledPaths: ['/token'],
 

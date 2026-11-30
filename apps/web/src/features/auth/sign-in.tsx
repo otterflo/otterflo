@@ -10,9 +10,18 @@ import { AlertCircleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { authProvidersQuery, useGoogleSignIn, useSignIn, useSignUp } from "@/lib/api/queries";
 import { capabilitiesQuery } from "@/features/onboarding/api";
 import { AuthCard, AuthLayout, GoogleMark, OrDivider } from "./auth-layout";
+import { InviteOnlyNotice, isInviteOnly } from "./invite-only";
 
 interface AuthSearch {
   redirect?: string;
+  /** Better Auth's code from a Google sign-in that didn't finish. */
+  error?: string;
+}
+
+/** What a Google sign-in that came back with `?error=` says, other than the invite-only refusal. */
+export function googleErrorMessage(error: string | undefined): string | undefined {
+  if (!error || isInviteOnly(error)) return undefined;
+  return error === "access_denied" ? undefined : "Google sign-in didn't finish. Try again, or use your email.";
 }
 
 type Errors = Partial<Record<"name" | "email" | "password" | "form", string>>;
@@ -75,6 +84,14 @@ export function SignInPage() {
   // Accounts made with an email code have no password: they sign in with a code (contracts/onboarding.md).
   const codes = useQuery(capabilitiesQuery());
   const navigate = useNavigate();
+  // Google with an address that has no account, on an invite-only server.
+  if (isInviteOnly(search.error)) {
+    return (
+      <AuthLayout title="Sign in to Otterflo">
+        <InviteOnlyNotice waitlistUrl={codes.data?.signup?.waitlistUrl ?? null} />
+      </AuthLayout>
+    );
+  }
 
   return (
     <AuthLayout
@@ -89,7 +106,7 @@ export function SignInPage() {
       }
     >
       <ShortcutScope page className="w-full">
-        <PasswordSignInForm redirect={search.redirect} onSignedIn={() => void navigate({ href: search.redirect ?? "/" })} />
+        <PasswordSignInForm redirect={search.redirect} formError={googleErrorMessage(search.error)} onSignedIn={() => void navigate({ href: search.redirect ?? "/" })} />
       </ShortcutScope>
     </AuthLayout>
   );
@@ -102,16 +119,19 @@ export function SignInPage() {
 export function PasswordSignInForm({
   redirect,
   header,
+  formError,
   onSignedIn,
 }: {
   redirect?: string;
   header?: ReactNode;
+  /** Shown above the form until the person tries again: a Google sign-in that didn't finish. */
+  formError?: string;
   onSignedIn: () => void;
 }) {
   const signIn = useSignIn();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [errors, setErrors] = useState<Errors>({});
+  const [errors, setErrors] = useState<Errors>(() => (formError ? { form: formError } : {}));
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -182,10 +202,16 @@ export function SignUpPage() {
   const search = useSearch({ strict: false }) as AuthSearch;
   const navigate = useNavigate();
   const signUp = useSignUp();
+  const capabilities = useQuery(capabilitiesQuery());
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [errors, setErrors] = useState<Errors>({});
+  const [errors, setErrors] = useState<Errors>(() => {
+    const form = googleErrorMessage(search.error);
+    return form ? { form } : {};
+  });
+  // Refused on an invite-only server: the address typed, or "" for a Google account.
+  const [refused, setRefused] = useState<string | null>(() => (isInviteOnly(search.error) ? "" : null));
 
   function submit(event: FormEvent) {
     event.preventDefault();
@@ -199,8 +225,16 @@ export function SignUpPage() {
       { name: name.trim(), email: email.trim(), password },
       {
         onSuccess: () => void navigate({ href: search.redirect ?? "/" }),
-        onError: (error) => setErrors(errorsFrom(error)),
+        onError: (error) => (isInviteOnly(error) ? setRefused(email.trim().toLowerCase()) : setErrors(errorsFrom(error))),
       },
+    );
+  }
+
+  if (refused !== null) {
+    return (
+      <AuthLayout title="Create your account">
+        <InviteOnlyNotice email={refused || null} waitlistUrl={capabilities.data?.signup?.waitlistUrl ?? null} onBack={() => setRefused(null)} />
+      </AuthLayout>
     );
   }
 

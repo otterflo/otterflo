@@ -1,7 +1,9 @@
 import { Inject, Injectable, Logger, type OnApplicationShutdown } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { IsNull, MoreThan, type Repository } from 'typeorm';
-import { conflict, emailUnverified, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import { type DataSource, IsNull, MoreThan, type Repository } from 'typeorm';
+import { SIGNUP_GATE } from '../../auth/lib/auth.tokens.js';
+import { type SignupGate, sqlLookups } from '../../auth/lib/signup-gate.js';
+import { AppError, conflict, emailUnverified, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { LookupDto } from '../dto/onboarding-views.dto.js';
 import { CompanyProfile } from '../entities/company-profile.entity.js';
@@ -62,6 +64,8 @@ export class CompanyLookupService implements OnApplicationShutdown {
     @Inject(LOOKUP_FETCH_POLICY) policy: FetchPolicy,
     @Inject(ENRICHMENT_PROVIDER) private readonly enrichment: EnrichmentProvider | null,
     private readonly limits: LookupRateLimitService,
+    @Inject(SIGNUP_GATE) private readonly gate: SignupGate,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {
     this.fetcher = new SafeFetcher(policy);
   }
@@ -87,6 +91,10 @@ export class CompanyLookupService implements OnApplicationShutdown {
     if (!domain) throw invalid(`${email} is not an email address.`);
     const personal = isPublicEmailDomain(domain);
     if (input.website && !personal && !viewer) throw invalid('Sign in to read another website than your email’s.');
+    // Signed out on an invite-only server, only for an address that may sign up (contracts/product-api.md, "Sign-ups").
+    if (!viewer && !(await this.gate.mayStart(email, sqlLookups((sql, params) => this.dataSource.query(sql, params))))) {
+      throw new AppError('forbidden', this.gate.message, 403, { reason: 'invite_only' });
+    }
 
     let website: Website | null = null;
     try {

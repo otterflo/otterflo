@@ -111,6 +111,12 @@ export const CLOUD_MODEL_MESSAGES = {
   /** The gateway's own words for a used-up allowance ("Refusals"). */
   planLimit:
     "This month's Otterflo Cloud model allowance is used up. A server admin can change the plan on app.otterflo.com, or add a model provider of the workspace's own.",
+  /** Hosted: the workspace's own plan's included models are used up. */
+  planLimitWorkspace:
+    "This workspace's included AI for this month is used up. It comes back on the 1st, or an owner or admin can add a model provider of the workspace's own in Settings.",
+  /** The whole deployment's daily cap on Otterflo Cloud's models (`details.scope: deployment`): back the next UTC day. */
+  dailyCap:
+    "Otterflo Cloud's models have reached today's limit for everyone. They're back at midnight UTC; an owner or admin can add a model provider of the workspace's own in Settings meanwhile.",
   /** At start: nothing is lost. */
   unreachableAtStart: "Otterflo Cloud's models can't be reached right now. Start the run again in a few minutes.",
   /** When the runner reads the run's context ("When it fails"). */

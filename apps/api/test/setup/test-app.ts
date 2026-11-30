@@ -32,6 +32,8 @@ export interface TestAppOptions {
   overrides?: Array<{ provide: unknown; useValue: unknown }>;
   /** Environment variables over the defaults below, such as Google's client for a suite that signs in with it. */
   env?: Record<string, string>;
+  /** The port to listen on (default: any free one), for an instance that must know its own address, such as its `API_INSTANCE_URL`. */
+  port?: number;
 }
 
 export async function startTestApp(options: TestAppOptions = {}): Promise<TestApp> {
@@ -80,7 +82,7 @@ export async function startTestApp(options: TestAppOptions = {}): Promise<TestAp
   const moduleRef = await builder.compile();
   const app = moduleRef.createNestApplication<NestExpressApplication>({ bodyParser: false, logger: ['error', 'warn'] });
   configureApp(app, app.get(ENV));
-  await app.listen(0, '127.0.0.1');
+  await app.listen(options.port ?? 0, '127.0.0.1');
   const url = (await app.getUrl()).replace('[::1]', '127.0.0.1');
   storage.jwksUrl = `${url}/.well-known/jwks.json`;
   const db = new pg.Pool({ connectionString: E2E_DATABASE_URL, max: 2 });

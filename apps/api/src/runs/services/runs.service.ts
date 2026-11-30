@@ -20,6 +20,7 @@ import { StorageAccessService } from '../../tokens/services/storage-access.servi
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import { OperatorListsService } from '../../workspaces/services/operator-lists.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import {
   canOpenPath,
@@ -57,6 +58,7 @@ import { type RunEndedListener, RunHooks } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
+import { RunHoldsService } from './run-holds.service.js';
 import { settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
 import {
@@ -313,6 +315,10 @@ export class RunsService {
     private readonly runLocations: RunLocationsService,
     private readonly sandboxTime: SandboxTimeService,
     private readonly machines: MachinesService,
+    // WORKSPACE_SANDBOX_LIMIT: a workspace's runs past it wait, held, for a place.
+    private readonly holds: RunHoldsService,
+    // SANDBOX_EGRESS_WORKSPACES: which workspaces' runs here may have the internet.
+    private readonly lists: OperatorListsService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -499,7 +505,8 @@ export class RunsService {
   async enqueue(run: Run): Promise<void> {
     try {
       if (run.runnerId) await this.runners.inbox(run.runnerId, { type: 'run', runId: run.id });
-      else await this.streams.enqueue(run.id);
+      // Past its workspace's sandbox limit, it waits, queued, until a place frees up (RunHoldsService).
+      else if (await this.holds.admit(run)) await this.streams.enqueue(run.id);
       await this.runLocations.announce(run.id);
     } catch (error) {
       this.logger.error(`Could not queue run ${run.id}: ${String(error)}`);
@@ -879,12 +886,20 @@ export class RunsService {
    * run's mode on top, capped at the workspace's highest mode. The runner's context and the MCP
    * server both use it, so they agree.
    */
-  async rulesFor(run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null }): Promise<Record<string, ToolRuleValue>> {
-    const [rules, cap] = await Promise.all([this.toolRules.rulesFor(run.workspaceId, run.startedBy), this.settings.maxRunMode(run.workspaceId)]);
+  async rulesFor(
+    run: Pick<Run, 'workspaceId' | 'startedBy' | 'mode'> & { writeScope?: RunWriteScope | null; runnerId?: string | null },
+  ): Promise<Record<string, ToolRuleValue>> {
+    const [rules, cap, egress] = await Promise.all([
+      this.toolRules.rulesFor(run.workspaceId, run.startedBy),
+      this.settings.maxRunMode(run.workspaceId),
+      // On this server's own runners, only the workspaces SANDBOX_EGRESS_WORKSPACES names reach the web.
+      run.runnerId ? Promise.resolve(true) : this.lists.egressFor(run.workspaceId),
+    ]);
     // webfetch is Allowed or Off, never Ask: settled after the mode, which can open it.
     const settled = settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
+    const reach = egress ? settled : { ...settled, webfetch: 'off' as ToolRuleValue };
     // A run kept to one folder can't write anything else or reach the web, whatever its rules say.
-    return run.writeScope ? { ...settled, ...SCOPED_RUN_OFF } : settled;
+    return run.writeScope ? { ...reach, ...SCOPED_RUN_OFF } : reach;
   }
 
   /** The prices a run's context carries: the workspace's, the deployment's for included models, Otterflo Cloud's for its models. */

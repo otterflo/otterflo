@@ -21,6 +21,7 @@ import { Run } from './entities/run.entity.js';
 import { RunChangesService } from './services/run-changes.service.js';
 import { RunEventsConsumer } from './services/run-events.consumer.js';
 import { RunEventsHub } from './services/run-events.hub.js';
+import { RunHoldsService } from './services/run-holds.service.js';
 import { RunHooks } from './services/run-hooks.js';
 import { RunStreamsService } from './services/run-streams.service.js';
 import { RunContextParts } from './services/run-context-parts.js';
@@ -81,6 +82,8 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
     RunsService,
     RunStreamsService,
     RunHooks,
+    // WORKSPACE_SANDBOX_LIMIT: runs past a workspace's limit wait, held, for a place.
+    RunHoldsService,
     RunEventsHub,
     RunEventsConsumer,
     TaskRunsService,

@@ -32,6 +32,17 @@ export const envSchema = z
     /** Browser origins allowed to call the API with credentials (CORS and Better Auth trusted origins). */
     CORS_ORIGINS: list,
     DATABASE_URL: z.string().min(1),
+    /**
+     * IAM database authentication for Amazon RDS and Aurora (docs/self-hosting/database.md):
+     * every Postgres connection signs a short-lived token with the instance's AWS role
+     * instead of a password. DATABASE_URL then names the user without a password, with
+     * `sslmode=verify-full`. Off: the password in DATABASE_URL, as in development.
+     */
+    DATABASE_IAM_AUTH: flag(false),
+    /** The region the tokens are signed for. Defaults to AWS_REGION, then AWS_DEFAULT_REGION. */
+    DATABASE_IAM_REGION: z.string().regex(/^[a-z]{2}(-[a-z]+)+-\d$/, 'an AWS region, such as us-east-2').optional(),
+    AWS_REGION: z.string().optional(),
+    AWS_DEFAULT_REGION: z.string().optional(),
     REDIS_URL: z.string().min(1),
     /** Parent domain for cookies shared across subdomains (otterflo.localhost). Unset: host-only cookies. */
     AUTH_COOKIE_DOMAIN: z.string().optional(),
@@ -43,6 +54,11 @@ export const envSchema = z
     BETTER_AUTH_SECRET: z
       .string()
       .min(32, 'must be at least 32 characters. Generate one with: openssl rand -base64 32'),
+    /**
+     * Better Auth's own rate limits (sign-in, sign-up, email codes, password resets), counted in Redis
+     * so every instance shares them: `on` or `off`. Unset: on in production only, as Better Auth has it.
+     */
+    AUTH_RATE_LIMIT: z.enum(['on', 'off']).optional(),
     /** Express "trust proxy": loopback, uniquelocal, a hop count, true/false, or a list of addresses. */
     TRUST_PROXY: z.string().default('loopback'),
     /** The storage service, as this API reaches it (internal and public routes). */
@@ -87,6 +103,23 @@ export const envSchema = z
      * person's own Claude plan, in an E2B sandbox of their own. Needs an E2B runner with MACHINES=on.
      */
     MACHINES: flag(false),
+    /**
+     * The workspaces that get cloud machines while MACHINES is on: ids or slugs, comma-separated.
+     * Empty: every workspace, as MACHINES alone says.
+     */
+    MACHINES_WORKSPACES: list,
+    /**
+     * The workspaces whose runs on this server's own runners may reach the internet (a `webfetch`
+     * rule of Allowed, under the runner's SANDBOX_EGRESS): ids or slugs, comma-separated. Any other
+     * workspace's runs there get `webfetch` Off. Empty: every workspace, as SANDBOX_EGRESS alone says.
+     */
+    SANDBOX_EGRESS_WORKSPACES: list,
+    /**
+     * At most this many sandboxes of one workspace run at once on this server's own runners; its
+     * other runs wait, queued, for a place. 0: no limit. Unset: 2 on hosted Otterflo
+     * (OTTERFLO_CLOUD_SERVICE_TOKEN), no limit on a self-hosted server.
+     */
+    WORKSPACE_SANDBOX_LIMIT: z.coerce.number().int().min(0).max(10_000).optional(),
     /** A machine unused this many days is forgotten, with a sign-out first. Set it the same as the runner's. */
     MACHINE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
     /**
@@ -178,6 +211,18 @@ export const envSchema = z
     OTTERFLO_CLOUD_FAKE_SEED: z.string().optional(),
     /** Who manages the server's link: verified emails, comma-separated. Unset: the owners of the oldest workspace. */
     SERVER_ADMIN_EMAILS: list,
+    /**
+     * Who may sign up (contracts/product-api.md, "Sign-ups"): `open` (the default), anyone;
+     * `invite`, only addresses on the allowlist (SIGNUP_ALLOWED_EMAILS, SIGNUP_ALLOWED_DOMAINS, the
+     * list server admins keep, server admins themselves) and people with a pending workspace
+     * invitation. People who have an account always sign in.
+     */
+    SIGNUP_MODE: z.enum(['open', 'invite']).default('open'),
+    SIGNUP_ALLOWED_EMAILS: list,
+    /** Whole domains, such as `acme.example`: every address at them may sign up. */
+    SIGNUP_ALLOWED_DOMAINS: list,
+    /** Where a refused person can join a waitlist, shown on the invite-only page. */
+    SIGNUP_WAITLIST_URL: httpUrl.optional(),
     /** IMAP mailboxes: `direct` (Otterflo's own client), `cloud` (the connect service, hosted), `fake` (tests, development) or `off`. */
     IMAP_PLUGIN: z.enum(['direct', 'cloud', 'fake', 'off']).default('direct'),
     /** Mail hosts on private networks; set it to false on a server many workspaces share. */
@@ -186,6 +231,10 @@ export const envSchema = z
   .refine((env) => env.NODE_ENV !== 'production' || (env.OTTERFLO_CLOUD !== 'fake' && env.IMAP_PLUGIN !== 'fake'), {
     message: 'the fake Otterflo Cloud and the fake mail client are for tests and development only',
     path: ['OTTERFLO_CLOUD'],
+  })
+  .refine((env) => !env.DATABASE_IAM_AUTH || !!(env.DATABASE_IAM_REGION ?? env.AWS_REGION ?? env.AWS_DEFAULT_REGION), {
+    message: 'IAM database auth needs a region: DATABASE_IAM_REGION, or AWS_REGION',
+    path: ['DATABASE_IAM_REGION'],
   })
   .refine((env) => !(env.OTTERFLO_CLOUD_KEY && env.OTTERFLO_CLOUD_SERVICE_TOKEN), {
     message: 'Set OTTERFLO_CLOUD_KEY (a self-hosted server) or OTTERFLO_CLOUD_SERVICE_TOKEN (hosted Otterflo), not both',

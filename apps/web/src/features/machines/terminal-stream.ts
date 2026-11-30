@@ -35,9 +35,33 @@ export function terminalEventOf(event: string, data: string): TerminalEvent | nu
   return null;
 }
 
+/** A stream that broke before its terminal ended connects again, at most this many times in a row. */
+export const RECONNECTS = 5;
+const RECONNECT_MS = 1_000;
+
+/** What one connection to the stream came to. */
+type Reading = "ended" | "gone" | "broken";
+
+function pause(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
 /**
  * Reads the person's stream of a terminal until it ends or `signal` aborts: each event to
- * `onEvent`. Resolves once the stream is done; a stream that broke ends as `closed`.
+ * `onEvent`. A stream that breaks before the terminal ended (an API instance restarting in a
+ * deploy, a proxy reloading) connects again, to whichever instance answers, and gets what comes
+ * after (contracts/agent-runs.md, "Several API instances"). Resolves once the stream is done; one
+ * that keeps breaking ends as `closed`.
  */
 export async function readTerminal(
   machineId: string,
@@ -45,6 +69,7 @@ export async function readTerminal(
   onEvent: (event: TerminalEvent) => void,
   signal: AbortSignal,
   fetchImpl: typeof fetch = fetch,
+  reconnectMs = RECONNECT_MS,
 ): Promise<void> {
   let ended = false;
   const emit = (event: TerminalEvent) => {
@@ -52,27 +77,55 @@ export async function readTerminal(
     if (event.type === "ended") ended = true;
     onEvent(event);
   };
-  try {
-    const response = await fetchImpl(`${env.apiUrl}${terminalPath(machineId, terminalId)}`, { credentials: "include", headers: { Accept: "text/event-stream" }, signal });
-    if (!response.ok || !response.body) {
-      emit({ type: "ended", reason: "closed", signIn: "signed_out", message: response.status === 404 ? "This sign-in isn't open any more. Start a new one." : null });
+  let broken = 0;
+  while (!signal.aborted) {
+    let delivered = false;
+    const reading = await readOnce(
+      machineId,
+      terminalId,
+      (event) => {
+        delivered = true;
+        emit(event);
+      },
+      signal,
+      fetchImpl,
+    );
+    if (reading === "ended" || ended) return;
+    if (reading === "gone") {
+      emit({ type: "ended", reason: "closed", signIn: "signed_out", message: "This sign-in isn't open any more. Start a new one." });
       return;
     }
+    broken = delivered ? 1 : broken + 1;
+    if (signal.aborted || broken > RECONNECTS) break;
+    await pause(reconnectMs, signal);
+  }
+  if (!signal.aborted) emit({ type: "ended", reason: "closed", signIn: "signed_out", message: null });
+}
+
+async function readOnce(machineId: string, terminalId: string, emit: (event: TerminalEvent) => void, signal: AbortSignal, fetchImpl: typeof fetch): Promise<Reading> {
+  try {
+    const response = await fetchImpl(`${env.apiUrl}${terminalPath(machineId, terminalId)}`, { credentials: "include", headers: { Accept: "text/event-stream" }, signal });
+    if (response.status === 404) return "gone";
+    if (!response.ok || !response.body) return "broken";
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
     const parser = new SseParser();
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) break;
+      if (done) return "broken";
       for (const message of parser.push(decoder.decode(value, { stream: true }))) {
         const event = terminalEventOf(message.event, message.data);
-        if (event) emit(event);
+        if (!event) continue;
+        emit(event);
+        if (event.type === "ended") {
+          void reader.cancel().catch(() => undefined);
+          return "ended";
+        }
       }
     }
   } catch {
-    if (signal.aborted) return;
+    return "broken";
   }
-  emit({ type: "ended", reason: "closed", signIn: "signed_out", message: null });
 }
 
 /** Keystrokes as UTF-8 text, at most 4 KiB a request: longer pastes go in pieces. */

@@ -583,7 +583,6 @@ export class FakeCloud {
     }
     if (path === '/v1/storage/credentials' && method === 'POST') {
       if (!instance.services.storage.approved) throw new FakeError(403, 'service_off', 'This key isn’t approved for storage.');
-      if (instance.kind === 'hosted') throw new FakeError(409, 'conflict', 'Hosted Otterflo keeps its files in its own bucket, not in Otterflo Cloud storage.', { reason: 'hosted' });
       const seeded = this.options.seed?.storage;
       return {
         status: 200,

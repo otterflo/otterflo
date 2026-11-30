@@ -41,6 +41,7 @@ import { RunsModule } from './runs/runs.module.js';
 import { SearchModule } from './search/search.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
+import { SignupsModule } from './signups/signups.module.js';
 import { SourcesModule } from './sources/sources.module.js';
 import { SpendRequestsModule } from './spend/spend-requests.module.js';
 import { SpendModule } from './spend/spend.module.js';
@@ -145,6 +146,9 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     OnboardingModule,
     // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).
     RetentionModule,
+    // Who may sign up: the list server admins keep for SIGNUP_MODE=invite (contracts/product-api.md, "Sign-ups").
+    SignupsModule,
+    // /health (alive) and /ready (the database, its migrations, Better Auth, Redis and storage).
     HealthModule,
   ],
 })

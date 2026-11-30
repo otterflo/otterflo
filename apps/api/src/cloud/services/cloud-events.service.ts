@@ -276,8 +276,12 @@ export class CloudEventsService implements OnApplicationBootstrap, OnApplication
     this.cloud.invalidate();
   }
 
-  /** `usage.limit`: a plan limit near (80%) or reached, for the banners. */
+  /**
+   * `usage.limit`: a plan limit near (80%) or reached, for the banners. One that names a workspace is that hosted
+   * workspace's own plan, not the server's: the cloud refuses that workspace's calls itself, and no banner changes.
+   */
   private async usageLimit(event: CloudEvent): Promise<void> {
+    if (event.workspaceId) return;
     const row = await this.cloud.link(true);
     if (!row) return;
     const data = event.data as { service?: unknown; meter?: unknown; state?: unknown; resetsAt?: unknown };

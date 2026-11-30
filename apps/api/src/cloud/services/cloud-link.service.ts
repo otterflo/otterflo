@@ -532,20 +532,28 @@ export class CloudLinkService {
   /**
    * `POST /internal/cloud/storage-credentials` (contracts/object-storage.md, "Otterflo Cloud
    * credentials"): short-lived S3 credentials for the instance's own prefix, for the storage
-   * service only (its service token). Asking marks storage in use, so unlinking waits for a move.
+   * service only (its service token). On a self-hosted server, asking marks storage in use, so
+   * unlinking waits for a move. Hosted asks as one more instance, with Otterflo Cloud's service
+   * token: its own file service stores through Otterflo Cloud too (`STORAGE_BACKEND=otterflo-cloud`).
    */
   async storageCredentials(authorization: string | undefined): Promise<Record<string, unknown>> {
     const token = /^bearer\s+/i.test(authorization ?? '') ? authorization!.replace(/^bearer\s+/i, '').trim() : '';
     if (!token || !sameSecret(token, this.env.STORAGE_SERVICE_TOKEN)) throw unauthorized('Send the storage service token: Authorization: Bearer <SERVICE_TOKEN>.');
-    if (this.cloud.mode !== 'self_hosted') {
-      throw conflict(this.cloud.mode === 'off' ? 'This server never talks to Otterflo Cloud (OTTERFLO_CLOUD=off).' : 'Hosted Otterflo keeps its files in its own bucket.');
-    }
+    if (this.cloud.mode === 'off') throw conflict('This server never talks to Otterflo Cloud (OTTERFLO_CLOUD=off).');
     const row = await this.cloud.link(true);
-    if (!row || (!row.key_sealed && row.key_source !== 'environment')) throw conflict("This server isn't linked to Otterflo Cloud. A server admin can link it in Settings › Otterflo Cloud.");
-    if (row.status === 'revoked') throw new AppError('instance_revoked', 'This server’s link to Otterflo Cloud was revoked. A server admin can link it again.', 401);
-    if (!row.services.storage?.on || !row.services.storage.approved) throw new AppError('service_off', 'Otterflo Cloud storage is off for this server. A server admin can turn it on in Settings › Otterflo Cloud.', 403);
-    await this.db.query(`UPDATE "cloud_links" SET "storage_used_at" = now() WHERE "id" = 1`);
-    this.cloud.invalidate();
+    if (this.cloud.mode === 'hosted') {
+      // Linked by the service token, with no switches of its own: Otterflo Cloud decides what it may use,
+      // including before the start-up check has written the link's row.
+      if (row?.status === 'revoked') throw new AppError('instance_revoked', 'Hosted Otterflo’s service token was refused by Otterflo Cloud.', 401);
+      if (row && !row.services.storage?.approved) throw new AppError('service_off', 'Otterflo Cloud storage isn’t approved for hosted Otterflo’s service token.', 403);
+    } else {
+      if (!row || (!row.key_sealed && row.key_source !== 'environment')) throw conflict("This server isn't linked to Otterflo Cloud. A server admin can link it in Settings › Otterflo Cloud.");
+      if (row.status === 'revoked') throw new AppError('instance_revoked', 'This server’s link to Otterflo Cloud was revoked. A server admin can link it again.', 401);
+      if (!row.services.storage?.on || !row.services.storage.approved) throw new AppError('service_off', 'Otterflo Cloud storage is off for this server. A server admin can turn it on in Settings › Otterflo Cloud.', 403);
+      // In use: unlinking waits for a move (hosted never unlinks).
+      await this.db.query(`UPDATE "cloud_links" SET "storage_used_at" = now() WHERE "id" = 1`);
+      this.cloud.invalidate();
+    }
     try {
       const { body } = await this.cloud.client.request({ method: 'POST', path: '/v1/storage/credentials', body: {}, idempotencyKey: `of-storage-${randomUUID()}` });
       return body;

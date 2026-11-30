@@ -1,6 +1,7 @@
 // Better Auth's Postgres pool. Framework-free.
 import { APIError } from 'better-auth/api';
 import pg from 'pg';
+import type { PgConnection } from '../../database/lib/database-connection.js';
 import { guardPool, IDLE_IN_TRANSACTION_TIMEOUT_MS, isPoolTimeout, POOL_ACQUIRE_TIMEOUT_MS } from '../../database/lib/pg-pool.js';
 
 /** Connections in Better Auth's pool. Each request holds at most one (auth.options.ts, `latestWorkspaceId`). */
@@ -26,10 +27,10 @@ class AuthPool extends pg.Pool {
 }
 
 /** Better Auth's pool: fails fast when full, ends stuck transactions, and survives dropped connections. */
-export function createAuthPool(databaseUrl: string, log: (message: string) => void): pg.Pool {
+export function createAuthPool(connection: PgConnection, log: (message: string) => void): pg.Pool {
   return guardPool(
     new AuthPool({
-      connectionString: databaseUrl,
+      ...connection,
       max: AUTH_POOL_SIZE,
       application_name: 'otterflo-api-auth',
       connectionTimeoutMillis: POOL_ACQUIRE_TIMEOUT_MS,

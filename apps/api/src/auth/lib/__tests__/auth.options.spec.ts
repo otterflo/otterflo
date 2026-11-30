@@ -4,24 +4,24 @@ import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { parseEnv } from '../../../config/lib/env.js';
 import { apiKeyFromHeaders } from '../api-key-header.js';
-import { AUTH_TABLES, BROWSER_ROUTES, buildAuthOptions } from '../auth.options.js';
+import { AUTH_TABLES, authRateLimitOn, BROWSER_ROUTES, buildAuthOptions } from '../auth.options.js';
 
-const optionsFor = (NODE_ENV: 'development' | 'test' | 'production') =>
-  buildAuthOptions({
-    env: parseEnv({
-      NODE_ENV,
-      API_PUBLIC_URL: 'http://localhost:4302',
-      WEB_URL: 'http://localhost:4301',
-      DATABASE_URL: 'postgres://user:pass@localhost:1/none',
-      REDIS_URL: 'redis://localhost:1',
-      BETTER_AUTH_SECRET: 'x'.repeat(32),
-      STORAGE_INTERNAL_URL: 'http://localhost:4303',
-      STORAGE_PUBLIC_URL: 'http://localhost:4303',
-      STORAGE_SERVICE_TOKEN: 't',
-    }),
-    pool: new pg.Pool({ connectionString: 'postgres://user:pass@localhost:1/none', max: 1 }),
-    mailer: { sendVerifyEmail: async () => {}, sendResetPassword: async () => {}, sendInvitation: async () => {}, sendSignInCode: async () => {} },
-  });
+const depsFor = (NODE_ENV: 'development' | 'test' | 'production') => ({
+  env: parseEnv({
+    NODE_ENV,
+    API_PUBLIC_URL: 'http://localhost:4302',
+    WEB_URL: 'http://localhost:4301',
+    DATABASE_URL: 'postgres://user:pass@localhost:1/none',
+    REDIS_URL: 'redis://localhost:1',
+    BETTER_AUTH_SECRET: 'x'.repeat(32),
+    STORAGE_INTERNAL_URL: 'http://localhost:4303',
+    STORAGE_PUBLIC_URL: 'http://localhost:4303',
+    STORAGE_SERVICE_TOKEN: 't',
+  }),
+  pool: new pg.Pool({ connectionString: 'postgres://user:pass@localhost:1/none', max: 1 }),
+  mailer: { sendVerifyEmail: async () => {}, sendResetPassword: async () => {}, sendInvitation: async () => {}, sendSignInCode: async () => {} },
+});
+const optionsFor = (NODE_ENV: 'development' | 'test' | 'production') => buildAuthOptions(depsFor(NODE_ENV));
 
 const options = optionsFor('development');
 type OrganizationPlugin = Extract<ReturnType<typeof optionsFor>['plugins'][number], { id: 'organization' }>;
@@ -61,6 +61,22 @@ describe('production flags', () => {
       expect(local.emailVerification.sendOnSignUp).toBe(false);
       expect(organizationOptions(local).requireEmailVerificationOnInvitation).toBe(false);
     }
+  });
+});
+
+describe('rate limits', () => {
+  it('count in production only, unless AUTH_RATE_LIMIT says', () => {
+    expect(authRateLimitOn({ NODE_ENV: 'production' })).toBe(true);
+    expect(authRateLimitOn({ NODE_ENV: 'development' })).toBe(false);
+    expect(authRateLimitOn({ NODE_ENV: 'test', AUTH_RATE_LIMIT: 'on' })).toBe(true);
+    expect(authRateLimitOn({ NODE_ENV: 'production', AUTH_RATE_LIMIT: 'off' })).toBe(false);
+    expect(optionsFor('production').rateLimit.enabled).toBe(true);
+  });
+
+  it('use the storage they are given: Redis, from the auth module', () => {
+    const customStorage = { consume: async () => ({ allowed: true, retryAfter: null }) };
+    const built = buildAuthOptions({ ...depsFor('production'), rateLimitStorage: customStorage });
+    expect(built.rateLimit).toMatchObject({ enabled: true, customStorage });
   });
 });
 

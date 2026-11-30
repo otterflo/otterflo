@@ -50,10 +50,13 @@ async function requireWorkspaces(queryClient: QueryClient, href: string): Promis
 interface AuthSearch {
   /** Where to go after signing in. */
   redirect?: string;
+  /** A Google sign-in that didn't finish comes back with Better Auth's code, such as `SIGNUP_INVITE_ONLY`. */
+  error?: string;
 }
 
 const validateAuthSearch = (search: Record<string, unknown>): AuthSearch => ({
   redirect: safeRedirect(search.redirect),
+  error: typeof search.error === "string" && /^[A-Za-z0-9_]{1,64}$/.test(search.error) ? search.error : undefined,
 });
 
 /** People who are already signed in skip the sign-in and sign-up pages. */

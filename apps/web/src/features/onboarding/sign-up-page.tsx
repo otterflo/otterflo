@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import { Alert, AlertDescription } from "@otterflo/ui/components/alert";
 import { Button } from "@otterflo/ui/components/button";
@@ -9,7 +9,8 @@ import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { toast } from "@otterflo/ui/components/sonner";
 import { AlertCircleIcon, ArrowRight02Icon, Globe02Icon, HugeiconsIcon, InformationCircleIcon, Tick02Icon, UserIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { GoogleButton, SignUpPage } from "@/features/auth/sign-in";
+import { InviteOnlyNotice, isInviteOnly } from "@/features/auth/invite-only";
+import { GoogleButton, googleErrorMessage, SignUpPage } from "@/features/auth/sign-in";
 import { queryKeys } from "@/lib/api/queries";
 import { capabilitiesQuery, lookupQuery, onboardingApi, onboardingKeys, sendCode, signInWithCode } from "./api";
 import { addressKind, codeDigits, emailDomain, websiteDomain, websiteProblem } from "./email";
@@ -36,11 +37,18 @@ export function SignUpRoute() {
 export function OnboardingSignUpPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const search = useSearch({ strict: false }) as { error?: string };
+  const capabilities = useQuery(capabilitiesQuery());
   const [pending, setPending] = useState<PendingSignUp | null>(() => readPendingSignUp());
   const [email, setEmail] = useState(pending?.email ?? "");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState<"send" | "verify" | null>(null);
-  const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>(() => {
+    const form = googleErrorMessage(search.error);
+    return form ? { form } : {};
+  });
+  // Refused on an invite-only server (contracts/product-api.md, "Sign-ups"): the address, or "" for a Google account.
+  const [refused, setRefused] = useState<string | null>(() => (isInviteOnly(search.error) ? "" : null));
   const lookup = useQuery(lookupQuery(pending?.lookupId ?? null));
 
   const kind = addressKind(email);
@@ -67,7 +75,8 @@ export function OnboardingSignUpPage() {
       remember({ email: address, lookupId: started?.id ?? null, plain: false, sentAt: Date.now() });
       setCode("");
     } catch (error) {
-      setErrors({ form: error instanceof Error ? error.message : "Couldn't send the code. Try again." });
+      if (isInviteOnly(error)) setRefused(address);
+      else setErrors({ form: error instanceof Error ? error.message : "Couldn't send the code. Try again." });
     } finally {
       setBusy(null);
     }
@@ -86,10 +95,34 @@ export function OnboardingSignUpPage() {
       void queryClient.invalidateQueries({ queryKey: onboardingKeys.resume });
       void navigate({ to: "/onboarding" });
     } catch (error) {
-      setErrors({ code: error instanceof Error ? error.message : "That code didn't work." });
+      if (isInviteOnly(error)) {
+        setRefused(pending!.email);
+        remember(null);
+      } else setErrors({ code: error instanceof Error ? error.message : "That code didn't work." });
     } finally {
       setBusy(null);
     }
+  }
+
+  if (refused !== null) {
+    return (
+      <main className="flex min-h-svh flex-col items-center bg-background px-4 pb-16" style={{ paddingTop: "clamp(72px, 13.3vh, 120px)" }}>
+        <div className="flex flex-col items-center gap-4.5 pb-7">
+          <OtterMark size={36} title="Otterflo" />
+          <h1 className="text-[22px] leading-7 font-semibold tracking-[-0.015em]">Create your workspace</h1>
+        </div>
+        <div className="w-full max-w-95">
+          <InviteOnlyNotice
+            email={refused || null}
+            waitlistUrl={capabilities.data?.signup?.waitlistUrl ?? null}
+            onBack={() => {
+              setRefused(null);
+              setEmail("");
+            }}
+          />
+        </div>
+      </main>
+    );
   }
 
   const personal = kind === "personal" || lookup.data?.personal === true;

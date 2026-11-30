@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min, ValidateIf } from 'class-validator';
 import {
   MACHINE_END_REASONS,
   MACHINE_OFF_REASONS,
@@ -133,6 +133,30 @@ export class TerminalInputDto {
   @Min(1)
   @Max(1000)
   rows?: number;
+}
+
+/**
+ * The runner's report, passed on by the API instance it reached to the one holding the machine's
+ * terminal (`POST /internal/machines/:machineId/terminals/:terminalId/report`); `gone` when the machine went.
+ */
+export class TerminalReportDto {
+  @IsOptional()
+  @IsBoolean()
+  gone?: boolean;
+
+  @IsOptional()
+  @IsIn(['signed_out', 'signed_in'])
+  signIn?: 'signed_out' | 'signed_in';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  terminal?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  error?: string;
 }
 
 /** What the runner says became of a machine (`POST /internal/machines/:machineId/state`). */

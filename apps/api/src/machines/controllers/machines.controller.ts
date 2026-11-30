@@ -21,7 +21,8 @@ import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { MachineDto, MachineEnvelopeDto, SignInDto, TerminalInputDto } from '../dto/machines.dto.js';
 import { streamTerminal } from '../lib/terminal-stream.js';
 import { MachinesService } from '../services/machines.service.js';
-import { MachineTerminalsService } from '../services/machine-terminals.service.js';
+import { MachineTerminalRoutesService } from '../services/machine-terminal-routes.service.js';
+import { MachineTerminalsService, type TerminalEvent } from '../services/machine-terminals.service.js';
 
 const ONLY_YOU = "An API key or an agent's run token: only the person sets up and uses their machine, from Otterflo itself.";
 
@@ -38,6 +39,7 @@ export class MachinesController {
   constructor(
     private readonly machines: MachinesService,
     private readonly terminals: MachineTerminalsService,
+    private readonly routes: MachineTerminalRoutesService,
   ) {}
 
   @Get('workspaces/:id/machines/mine')
@@ -97,7 +99,9 @@ export class MachinesController {
     @Res() res: Response,
   ): Promise<void> {
     const terminal = await this.machines.terminalOf(actor, machineId, terminalId);
-    streamTerminal(req, res, (listener) => this.terminals.subscribe(terminal.id, listener));
+    // From this instance's memory, or through the API instance holding it.
+    const subscribe = terminal.here ? (listener: (event: TerminalEvent) => void) => this.terminals.subscribe(terminal.id, listener) : await this.routes.stream(terminal);
+    streamTerminal(req, res, subscribe);
   }
 
   @Post('machines/:machineId/terminals/:terminalId/input')

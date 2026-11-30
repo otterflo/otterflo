@@ -136,11 +136,18 @@ export function useSignUp() {
   });
 }
 
-/** Starts Google sign-in. The browser leaves the app and comes back to `callbackURL`. */
+/**
+ * Starts Google sign-in. The browser leaves the app and comes back to `callbackURL`; one that didn't
+ * finish comes back to this page with `?error=`, which it shows (the invite-only refusal among them).
+ */
 export function useGoogleSignIn() {
   return useMutation({
-    mutationFn: (callbackURL: string) =>
-      unwrap(authClient.signIn.social({ provider: "google", callbackURL, errorCallbackURL: callbackURL })),
+    mutationFn: (callbackURL: string) => {
+      const here = new URL(window.location.href);
+      here.searchParams.delete("error");
+      here.searchParams.delete("error_description");
+      return unwrap(authClient.signIn.social({ provider: "google", callbackURL, errorCallbackURL: here.toString() }));
+    },
   });
 }
 

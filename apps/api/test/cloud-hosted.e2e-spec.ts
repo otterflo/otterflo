@@ -1,6 +1,7 @@
 // Hosted Otterflo's use of Otterflo Cloud (contracts/cloud-services.md, "Hosted Otterflo"): the
 // service token instead of a key, no link screen, plugins and IMAP mailboxes through the connect
-// service. With the fake cloud: no request leaves the test.
+// service, and its file service's storage in Otterflo Cloud. With the fake cloud: no request
+// leaves the test.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -43,8 +44,37 @@ describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
     await alex.agent.post('/v1/server/cloud/link').send({}).expect(409);
     await alex.agent.put('/v1/server/cloud/key').send({ key: 'ofck_test_acme_0001abcd' }).expect(409);
     await alex.agent.delete('/v1/server/cloud').expect(409);
-    const credentials = await fetch(`${t.url}/internal/cloud/storage-credentials`, { method: 'POST', headers: { authorization: `Bearer ${SERVICE_TOKEN}` } });
-    expect(credentials.status).toBe(409);
+  });
+
+  it("gives hosted's own file service storage credentials, as one more instance linked by the service token", async () => {
+    const ask = (token: string) =>
+      fetch(`${t.url}/internal/cloud/storage-credentials`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}' });
+    expect((await ask('wrong-token')).status).toBe(401);
+    const res = await ask(SERVICE_TOKEN);
+    expect(res.status).toBe(200);
+    // The hosted instance's own prefix, short-lived, as a linked server gets.
+    expect(await res.json()).toMatchObject({
+      endpoint: 'https://storage.fake.invalid',
+      bucket: 'hosted',
+      region: 'auto',
+      accessKeyId: expect.stringMatching(/^FAKE/),
+      secretAccessKey: expect.any(String),
+      sessionToken: expect.any(String),
+      expiresAt: expect.any(String),
+    });
+    // Nothing to guard: hosted never unlinks.
+    expect((await alex.agent.get('/v1/server/cloud').expect(200)).body.services.storage).toMatchObject({ approved: true, inUse: false });
+
+    // Otterflo Cloud decides what the service token may use.
+    const hosted = cloud.fake.instances.get('hosted')!;
+    hosted.services.storage.approved = false;
+    try {
+      const off = await ask(SERVICE_TOKEN);
+      expect(off.status).toBe(403);
+      expect(((await off.json()) as Json).error.code).toBe('service_off');
+    } finally {
+      hosted.services.storage.approved = true;
+    }
   });
 
   it('connects and uses accounts through the connect service, keyed under the hosted instance', async () => {

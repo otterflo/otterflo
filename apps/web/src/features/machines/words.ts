@@ -87,7 +87,8 @@ export function activityLine(machine: Pick<Machine, "state" | "runs" | "signIn">
 /** What the sign-in says once its terminal ended. */
 export function endedLine(ended: { reason: TerminalEndReason; signIn: Machine["signIn"]; message: string | null }): { title: string; detail: string | null; ok: boolean } {
   if (ended.signIn === "signed_in") return { title: "Signed in to Claude", detail: "Runs you send to your cloud machine use your own Claude plan now.", ok: true };
-  if (ended.message) return { title: "The sign-in didn't start", detail: ended.message, ok: false };
+  // A closed one with words: the API instance holding it stopped (a deploy), so the person starts again.
+  if (ended.message) return { title: ended.reason === "closed" ? "The sign-in stopped" : "The sign-in didn't start", detail: ended.message, ok: false };
   switch (ended.reason) {
     case "closed":
       return { title: "Sign-in closed", detail: "Nothing changed. Sign in again whenever you're ready.", ok: false };

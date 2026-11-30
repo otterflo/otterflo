@@ -55,6 +55,32 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...valid, IMAP_PLUGIN: 'primaryapi' })).toThrow(/IMAP_PLUGIN/);
   });
 
+  it('reads who may sign up: open by default, invite with its lists', () => {
+    expect(parseEnv(valid)).toMatchObject({ SIGNUP_MODE: 'open', SIGNUP_ALLOWED_EMAILS: [], SIGNUP_ALLOWED_DOMAINS: [] });
+    expect(parseEnv({ ...valid, SIGNUP_MODE: 'invite', SIGNUP_ALLOWED_DOMAINS: 'acme.example, salesrevv.example', SIGNUP_WAITLIST_URL: 'https://otterflo.example/waitlist/' })).toMatchObject({
+      SIGNUP_MODE: 'invite',
+      SIGNUP_ALLOWED_DOMAINS: ['acme.example', 'salesrevv.example'],
+      SIGNUP_WAITLIST_URL: 'https://otterflo.example/waitlist',
+    });
+    expect(() => parseEnv({ ...valid, SIGNUP_MODE: 'closed' })).toThrow(/SIGNUP_MODE/);
+    expect(parseEnv(valid).AUTH_RATE_LIMIT).toBeUndefined();
+    expect(() => parseEnv({ ...valid, AUTH_RATE_LIMIT: 'yes' })).toThrow(/AUTH_RATE_LIMIT/);
+  });
+
+  it('reads IAM database auth, which needs a region', () => {
+    expect(parseEnv(valid).DATABASE_IAM_AUTH).toBe(false);
+    expect(parseEnv({ ...valid, DATABASE_IAM_AUTH: 'true', AWS_REGION: 'us-east-2' })).toMatchObject({ DATABASE_IAM_AUTH: true, AWS_REGION: 'us-east-2' });
+    expect(() => parseEnv({ ...valid, DATABASE_IAM_AUTH: 'true' })).toThrow(/DATABASE_IAM_REGION: IAM database auth needs a region/);
+    expect(() => parseEnv({ ...valid, DATABASE_IAM_AUTH: 'true', DATABASE_IAM_REGION: 'Ohio' })).toThrow(/an AWS region/);
+  });
+
+  it("reads the operator's workspace lists and the sandbox limit", () => {
+    expect(parseEnv(valid)).toMatchObject({ MACHINES_WORKSPACES: [], SANDBOX_EGRESS_WORKSPACES: [] });
+    expect(parseEnv(valid).WORKSPACE_SANDBOX_LIMIT).toBeUndefined();
+    expect(parseEnv({ ...valid, MACHINES_WORKSPACES: 'acme, salesrevv', WORKSPACE_SANDBOX_LIMIT: '2' })).toMatchObject({ MACHINES_WORKSPACES: ['acme', 'salesrevv'], WORKSPACE_SANDBOX_LIMIT: 2 });
+    expect(() => parseEnv({ ...valid, WORKSPACE_SANDBOX_LIMIT: '-1' })).toThrow(/WORKSPACE_SANDBOX_LIMIT/);
+  });
+
   it('trusts the web app and CORS origins', () => {
     expect(trustedOrigins(parseEnv(valid))).toEqual(['http://localhost:4301', 'http://app.otterflo.localhost:4300']);
   });

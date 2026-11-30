@@ -8,6 +8,7 @@ import {
   TERMINAL_DIDNT_START,
   TERMINAL_MS,
   TERMINAL_PROBE_MS,
+  TERMINAL_RESTARTED,
   TERMINAL_START_MS,
 } from '../lib/machine-types.js';
 
@@ -55,14 +56,27 @@ export class MachineTerminalsService implements OnModuleDestroy {
   private readonly terminals = new Map<string, Terminal>();
   /** How a machine's sign-in reads now, for the `ended` event. */
   private signInOf: (machineId: string) => Promise<MachineSignIn> = async () => 'signed_out';
+  /** Told when a terminal ends, so the other instances stop sending its requests here. */
+  private endedListener: (terminal: { id: string; machineId: string }) => void = () => undefined;
 
   /** The machines service tells the relay how to read a machine's sign-in. */
   setSignInReader(reader: (machineId: string) => Promise<MachineSignIn>): void {
     this.signInOf = reader;
   }
 
+  /** The terminal routes hear when each terminal ends. */
+  setEndedListener(listener: (terminal: { id: string; machineId: string }) => void): void {
+    this.endedListener = listener;
+  }
+
+  /** How the machine's sign-in reads now. */
+  signInOfMachine(machineId: string): Promise<MachineSignIn> {
+    return this.signInOf(machineId).catch((): MachineSignIn => 'signed_out');
+  }
+
+  /** This instance stops (a deploy, a restart): its terminals end, saying to start again. */
   onModuleDestroy(): void {
-    for (const terminal of [...this.terminals.values()]) this.finish(terminal, 'closed', 'signed_out');
+    for (const terminal of [...this.terminals.values()]) this.finish(terminal, 'closed', 'signed_out', TERMINAL_RESTARTED);
   }
 
   /** The open terminal of a machine on this instance, if any. */
@@ -97,6 +111,14 @@ export class MachineTerminalsService implements OnModuleDestroy {
       if (!terminal.runnerConnected) void this.end(terminal, 'exited', TERMINAL_DIDNT_START);
     });
     return { id: terminal.id, expiresAt: terminal.expiresAt };
+  }
+
+  /** Drops a terminal no one has seen yet (another instance opened the machine's first), with no event. */
+  discard(terminalId: string): void {
+    const terminal = this.terminals.get(terminalId);
+    if (!terminal) return;
+    for (const timer of terminal.timers) clearTimeout(timer);
+    this.terminals.delete(terminalId);
   }
 
   /** The terminal, if it is this person's on this machine; null otherwise (a 404 for them). */
@@ -247,6 +269,7 @@ export class MachineTerminalsService implements OnModuleDestroy {
       terminal.sink.end();
       terminal.sink = null;
     }
+    this.endedListener({ id: terminal.id, machineId: terminal.machineId });
     // Kept a minute, ids only, so a late stream or keystroke hears that it ended.
     const forget = setTimeout(() => this.terminals.delete(terminal.id), 60_000);
     forget.unref?.();

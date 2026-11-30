@@ -321,11 +321,18 @@ describe('Desktop sign-in (e2e)', () => {
       [1, claudeOnMac],
     ]);
 
-    // The change feed (the Redis Stream the storage service writes) says the same.
+    // The change feed (the Redis Stream the storage service writes) says the same. Other suites share
+    // the stream, and the activity suite adds an entry that isn't JSON on purpose, so skip those.
     const entries = await t.redis.xrange('otterflo:changes', '-', '+');
     const events = entries
-      .map(([, fields]) => JSON.parse(fields[fields.indexOf('event') + 1]!) as Json)
-      .filter((event) => event.nodeId === nodeId);
+      .flatMap(([, fields]) => {
+        try {
+          return [JSON.parse(fields[fields.indexOf('event') + 1] ?? '') as Json];
+        } catch {
+          return [];
+        }
+      })
+      .filter((event) => event?.nodeId === nodeId);
     expect(events.map((event) => [event.kind, event.version, event.by])).toEqual([
       ['create', 1, claudeOnMac],
       ['update', 2, claudeOnMac],

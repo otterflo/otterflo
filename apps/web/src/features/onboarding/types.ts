@@ -12,6 +12,8 @@ export interface OnboardingCapabilities {
   enrichment: boolean;
   /** The deployment includes models: a new workspace has one from the start. */
   includedModels: boolean;
+  /** Who may sign up (contracts/product-api.md, "Sign-ups"). Older servers leave it out: anyone. */
+  signup?: { mode: "open" | "invite"; waitlistUrl: string | null };
 }
 
 // The lookup (W54, W55, W63) ---------------------------------------------------------------

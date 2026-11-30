@@ -216,7 +216,11 @@ export class CloudModelsService {
   private refusal(error: unknown): Error {
     if (!(error instanceof CloudError)) return error instanceof Error ? error : new Error(String(error));
     if (error.status === 0 || error.status >= 500) return unavailable(CLOUD_MODEL_MESSAGES.unreachable);
-    if (error.code === 'plan_limit') return new AppError('plan_limit', CLOUD_MODEL_MESSAGES.planLimit, 403, { service: 'models', ...(error.details ?? {}) });
+    if (error.code === 'plan_limit') {
+      // Whose limit: the deployment's daily cap, a hosted workspace's own plan, or this server's account's.
+      const message = error.details?.scope === 'deployment' ? CLOUD_MODEL_MESSAGES.dailyCap : this.cloud.mode === 'hosted' ? CLOUD_MODEL_MESSAGES.planLimitWorkspace : CLOUD_MODEL_MESSAGES.planLimit;
+      return new AppError('plan_limit', message, 403, { service: 'models', ...(error.details ?? {}) });
+    }
     if (error.code === 'service_off') return new AppError('service_off', CLOUD_MODEL_MESSAGES.serviceOff, 403);
     if (error.status === 401 || error.code === 'not_linked' || error.code === 'server_mismatch') return conflict(CLOUD_MODEL_MESSAGES.notLinked);
     if (error.status === 426) return new AppError('upgrade_required', error.message, 503);

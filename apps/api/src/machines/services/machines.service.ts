@@ -11,6 +11,7 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { AGENTS_AVAILABLE_KEY, RUN_CONTROL_STREAM, RUN_EVENTS_STREAM } from '../../runs/lib/run-events.js';
 import { SessionsService } from '../../sessions/services/sessions.service.js';
+import { OperatorListsService } from '../../workspaces/services/operator-lists.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { MachineDto } from '../dto/machines.dto.js';
 import { Machine } from '../entities/machine.entity.js';
@@ -44,6 +45,7 @@ import {
   TERMINAL_ENDED,
   TERMINAL_OPEN,
 } from '../lib/machine-types.js';
+import { MachineTerminalRoutesService, type TerminalPlace } from './machine-terminal-routes.service.js';
 import { MachineTerminalsService } from './machine-terminals.service.js';
 
 const CLAUDE_CODE = 'claude-code';
@@ -64,8 +66,11 @@ export class MachinesService {
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly redis: RedisService,
     private readonly access: WorkspaceAccessService,
+    // MACHINES_WORKSPACES: which workspaces get machines while MACHINES is on.
+    private readonly lists: OperatorListsService,
     private readonly agentSettings: AgentSettingsService,
     private readonly terminals: MachineTerminalsService,
+    private readonly routes: MachineTerminalRoutesService,
     private readonly sessions: SessionsService,
     @InjectEnv() private readonly env: Env,
   ) {
@@ -81,7 +86,7 @@ export class MachinesService {
     await this.access.membership(actor, workspaceId);
     // The one that went, within its retention, so the card can say why and offer a new one.
     const machine = (await this.liveOf(workspaceId, actor.userId)) ?? (await this.lastGoneOf(workspaceId, actor.userId));
-    return { machine: machine ? await this.toDto(machine, displayName(actor)) : null, offered: this.env.MACHINES };
+    return { machine: machine ? await this.toDto(machine, displayName(actor)) : null, offered: await this.lists.machinesFor(workspaceId) };
   }
 
   private lastGoneOf(workspaceId: string, userId: string): Promise<Machine | null> {
@@ -95,7 +100,7 @@ export class MachinesService {
     await this.access.membership(actor, workspaceId);
     const known = await this.liveOf(workspaceId, actor.userId);
     if (known) return { machine: await this.toDto(known, displayName(actor)), created: false };
-    if (!this.env.MACHINES) throw new AppError('machines_off', MACHINES_OFF, 400);
+    if (!(await this.lists.machinesFor(workspaceId))) throw new AppError('machines_off', MACHINES_OFF, 400);
     if ((await this.agentSettings.disabledAgents(workspaceId)).includes(CLAUDE_CODE)) {
       throw new AppError('claude_code_unavailable', CLAUDE_CODE_TURNED_OFF, 400);
     }
@@ -124,12 +129,13 @@ export class MachinesService {
     if (machine.state === 'gone') throw conflict(MACHINE_GONE);
     const off = offNotice(machine);
     if (off) throw conflict(off.message);
-    const open = this.terminals.openOf(machine.id);
+    // Open on any API instance: the one holding it is asked, so one that stopped doesn't block a new sign-in.
+    const open = await this.routes.openOf(machine.id, true);
     if (open) throw new AppError('terminal_open', TERMINAL_OPEN, 409, { terminalId: open.id });
     if (!maySignIn(machine)) throw new AppError('signed_in', SIGNED_IN, 409);
-    const terminal = this.terminals.open(machine.id, actor.userId);
+    const terminal = await this.routes.open(machine.id, actor.userId);
     try {
-      await this.control(machine.id, 'terminal.open', { terminalId: terminal.id, apiInstance: this.apiInstance() });
+      await this.control(machine.id, 'terminal.open', { terminalId: terminal.id, apiInstance: this.routes.address });
     } catch (error) {
       this.terminals.closeByPerson(terminal.id);
       throw error;
@@ -138,10 +144,13 @@ export class MachinesService {
     return { terminal };
   }
 
-  /** The person's own open terminal on their machine, for its stream, keystrokes and close: 404 otherwise. */
-  async terminalOf(actor: Actor, machineId: string, terminalId: string): Promise<{ id: string; ended: boolean }> {
+  /**
+   * The person's own terminal on their machine, for its stream, keystrokes and close: on this API
+   * instance or the one holding it ("Several API instances"). 404 otherwise.
+   */
+  async terminalOf(actor: Actor, machineId: string, terminalId: string): Promise<TerminalPlace> {
     const machine = await this.own(actor, machineId);
-    const terminal = isUuid(terminalId) ? this.terminals.find(machine.id, terminalId, actor.userId) : null;
+    const terminal = isUuid(terminalId) ? await this.routes.place(machine.id, terminalId, actor.userId) : null;
     if (!terminal) throw notFound('Sign-in not found.');
     return terminal;
   }
@@ -149,14 +158,16 @@ export class MachinesService {
   /** `POST …/terminals/:terminalId/input`: `409` once it ended. */
   async input(actor: Actor, machineId: string, terminalId: string, input: { data?: string; cols?: number; rows?: number }): Promise<void> {
     const terminal = await this.terminalOf(actor, machineId, terminalId);
+    if (!terminal.here) return this.routes.input(terminal, input);
     if (terminal.ended || !this.terminals.input(terminal.id, input)) throw conflict(TERMINAL_ENDED);
   }
 
   /** `DELETE …/terminals/:terminalId`: the sign-in stops, as Ctrl-C would. */
   async closeTerminal(actor: Actor, machineId: string, terminalId: string): Promise<void> {
     const terminal = await this.terminalOf(actor, machineId, terminalId);
-    if (terminal.ended) return;
-    this.terminals.closeByPerson(terminal.id);
+    if (terminal.here && terminal.ended) return;
+    if (terminal.here) this.terminals.closeByPerson(terminal.id);
+    else await this.routes.close(terminal);
     // The input stream carries the close; the control stream too, for a runner that lost it.
     await this.control(machineId, 'terminal.close', { terminalId: terminal.id }).catch(() => undefined);
   }
@@ -225,7 +236,7 @@ export class MachinesService {
 
   /** Why a workspace's machines are off now: the server's `MACHINES`, then the workspace's Claude Code switch. */
   private async offReasonOf(workspaceId: string): Promise<MachineOffReason | null> {
-    if (!this.env.MACHINES) return 'server';
+    if (!(await this.lists.machinesFor(workspaceId))) return 'server';
     return (await this.agentSettings.disabledAgents(workspaceId)).includes(CLAUDE_CODE) ? 'workspace' : null;
   }
 
@@ -238,8 +249,9 @@ export class MachinesService {
       // A gone machine stays gone, also against a report that crossed its end.
       await this.machines.update({ id: machine.id, state: Not('gone') }, changes);
     }
-    if (changes?.state === 'gone') this.terminals.machineGone(machine.id);
-    else await this.terminals.reported(machine.id, report);
+    // The runner reports to whichever API instance; the machine's terminal hears it wherever it is.
+    if (changes?.state === 'gone') await this.routes.machineGone(machine.id);
+    else await this.routes.reported(machine.id, report);
   }
 
   /**
@@ -257,7 +269,7 @@ export class MachinesService {
   ): Promise<{ machine: Machine; sandbox: { kind: 'machine'; machineId: string }; model: typeof MACHINE_MODEL }> {
     if (options.routine) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
     if (startedBy.apiKey || startedBy.run) throw forbidden(MACHINES_ARE_STARTED_BY_PEOPLE);
-    if (!this.env.MACHINES) throw new AppError('machines_off', MACHINES_OFF, 400);
+    if (!(await this.lists.machinesFor(workspaceId))) throw new AppError('machines_off', MACHINES_OFF, 400);
     if (agent.harness !== CLAUDE_CODE) throw invalid(onlyClaudeCode(agent.name));
     const machine = await this.liveOf(workspaceId, startedBy.userId);
     if (!machine) throw new AppError('no_machine', NO_MACHINE, 400);
@@ -288,7 +300,7 @@ export class MachinesService {
   }
 
   async toDto(machine: Machine, name: string): Promise<MachineDto> {
-    const signIn: MachineSignIn = machine.state !== 'gone' && this.terminals.openOf(machine.id) ? 'signing_in' : machine.signIn;
+    const signIn: MachineSignIn = machine.state !== 'gone' && (await this.routes.openOf(machine.id)) ? 'signing_in' : machine.signIn;
     return {
       id: machine.id,
       workspaceId: machine.workspaceId,
@@ -328,7 +340,7 @@ export class MachinesService {
     const ended = await this.machines.update({ id: machine.id, state: Not('gone') }, { state: 'gone', endedAt: now, endReason: reason });
     Object.assign(machine, { state: 'gone', endedAt: now, endReason: reason });
     if (!ended.affected) return;
-    this.terminals.machineGone(machine.id);
+    await this.routes.machineGone(machine.id);
     // Its runs end first, then its sessions (its boxes go with the machine).
     await this.endRunsOn(machine.id, ENDED_RUN[reason]);
     await this.sessions.endMachine(machine.id);
@@ -366,11 +378,6 @@ export class MachinesService {
     } catch {
       return false;
     }
-  }
-
-  /** The address the runner reaches this instance at, for the terminals it holds. */
-  private apiInstance(): string {
-    return this.env.API_INSTANCE_URL ?? this.env.API_INTERNAL_URL ?? this.env.API_PUBLIC_URL;
   }
 
   private async control(machineId: string, type: MachineControl, extra: Record<string, string> = {}): Promise<void> {

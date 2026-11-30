@@ -52,6 +52,8 @@ export const RUNS_GOING = 'Runs are going on your cloud machine. Sign out once t
 export const MACHINE_GONE = 'Your cloud machine is gone. Set it up again and sign in to Claude.';
 export const TERMINAL_ENDED = 'This sign-in ended. Start a new one.';
 export const TERMINAL_DIDNT_START = "Your cloud machine didn't start its sign-in. Try again.";
+/** The API instance holding a terminal stopped (a deploy, a restart) before the sign-in finished. */
+export const TERMINAL_RESTARTED = 'Otterflo restarted during your sign-in, so it stopped. Start again.';
 /** Why a run going on a machine that went ended, in its person's words. */
 export const ENDED_RUN: Record<MachineEndReason, string> = {
   forgotten: 'Your cloud machine was forgotten, so this run ended.',

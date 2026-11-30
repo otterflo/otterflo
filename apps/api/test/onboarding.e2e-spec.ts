@@ -339,7 +339,13 @@ describe('onboarding (e2e)', () => {
     });
 
     it('says what this server offers', async () => {
-      expect((await t.browser().get('/v1/onboarding/capabilities').expect(200)).body).toEqual({ google: false, emailCodes: true, enrichment: true, includedModels: false });
+      expect((await t.browser().get('/v1/onboarding/capabilities').expect(200)).body).toEqual({
+        google: false,
+        emailCodes: true,
+        enrichment: true,
+        includedModels: false,
+        signup: { mode: 'open', waitlistUrl: null },
+      });
     });
   });
 

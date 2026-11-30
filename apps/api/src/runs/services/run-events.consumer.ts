@@ -11,6 +11,7 @@ import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { iamAuthOf, type PgConnection, pgConnection } from '../../database/lib/database-connection.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
 import { isSourceTool, useKey } from '../../sharing/lib/source-uses.js';
@@ -198,6 +199,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   private readonly hooksRunning = new Map<string, Promise<void>>();
   /** Decisions this instance sent again, and when: approval id → ms. */
   private readonly resent = new Map<string, number>();
+  /** How its leader connection reaches Postgres: a token per connection with IAM database auth (database-connection.ts). */
+  private connection: PgConnection | null = null;
 
   constructor(
     private readonly redisService: RedisService,
@@ -238,8 +241,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
 
   private async run(): Promise<void> {
     while (this.running) {
+      this.connection ??= pgConnection(this.env.DATABASE_URL, iamAuthOf(this.env));
       const client = new pg.Client({
-        connectionString: this.env.DATABASE_URL,
+        ...this.connection,
         application_name: 'otterflo-api-run-events',
         connectionTimeoutMillis: 10_000,
         // A partition must not hold the lock for hours: statements give up, the socket is kept

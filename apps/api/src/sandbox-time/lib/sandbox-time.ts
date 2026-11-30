@@ -124,7 +124,7 @@ export function stateOf(row: LimitRow | null, now = Date.now()): Exclude<Sandbox
   return row.overage && !row.capReached ? 'overage' : 'spent';
 }
 
-export const SANDBOX_TIME_SPENT = "This month's Otterflo cloud time is used up. An owner can turn on extra time in Billing.";
+export const SANDBOX_TIME_SPENT = "This workspace's Otterflo cloud time for this month is used up. It comes back on the 1st.";
 
 /** The first day of a month, UTC, as `YYYY-MM-01`, and the next one. */
 export function monthBounds(month: string): { start: Date; end: Date } {

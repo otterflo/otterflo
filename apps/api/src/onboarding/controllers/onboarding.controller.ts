@@ -40,7 +40,7 @@ export class OnboardingController {
     private readonly onboarding: OnboardingService,
     private readonly company: CompanySetupService,
     private readonly domainJoin: DomainJoinService,
-    @InjectEnv() env: Env,
+    @InjectEnv() private readonly env: Env,
   ) {
     this.google = !!(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
     this.includedModels = includedModelsFrom(env) !== null;
@@ -48,10 +48,16 @@ export class OnboardingController {
 
   @Get('capabilities')
   @Public()
-  @ApiOperation({ summary: 'What this server offers the onboarding', description: 'Google sign-in, email codes, and whether an enrichment provider is configured.' })
+  @ApiOperation({ summary: 'What this server offers the onboarding', description: 'Google sign-in, email codes, whether an enrichment provider is configured, and who may sign up.' })
   @ApiOkResponse({ type: CapabilitiesDto })
   capabilities(): CapabilitiesDto {
-    return { google: this.google, emailCodes: true, enrichment: this.lookups.enrichmentConfigured, includedModels: this.includedModels };
+    return {
+      google: this.google,
+      emailCodes: true,
+      enrichment: this.lookups.enrichmentConfigured,
+      includedModels: this.includedModels,
+      signup: { mode: this.env.SIGNUP_MODE, waitlistUrl: this.env.SIGNUP_WAITLIST_URL ?? null },
+    };
   }
 
   @Post('lookups')

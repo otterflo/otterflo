@@ -65,5 +65,10 @@ describe("the sign-in's end", () => {
     expect(endedLine({ reason: "exited", signIn: "signed_out", message: null })).toMatchObject({ title: "You're not signed in", ok: false });
     expect(endedLine({ reason: "expired", signIn: "signed_out", message: null }).title).toBe("The sign-in closed after 10 minutes");
     expect(endedLine({ reason: "exited", signIn: "signed_out", message: "Your cloud machine was lost." })).toEqual({ title: "The sign-in didn't start", detail: "Your cloud machine was lost.", ok: false });
+    expect(endedLine({ reason: "closed", signIn: "signed_out", message: "Otterflo restarted during your sign-in, so it stopped. Start again." })).toEqual({
+      title: "The sign-in stopped",
+      detail: "Otterflo restarted during your sign-in, so it stopped. Start again.",
+      ok: false,
+    });
   });
 });

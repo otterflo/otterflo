@@ -56,9 +56,20 @@ export class LookupDto {
   finishedAt: Date | null;
 }
 
+class SignupCapabilityDto {
+  @ApiProperty({ enum: ['open', 'invite'], description: '`invite`: only invited or allowed addresses sign up; others get `SIGNUP_INVITE_ONLY` (contracts/product-api.md, "Sign-ups").' })
+  mode: 'open' | 'invite';
+
+  @ApiProperty({ type: String, nullable: true, description: 'Where a refused person can join a waitlist.' })
+  waitlistUrl: string | null;
+}
+
 export class CapabilitiesDto {
   @ApiProperty()
   google: boolean;
+
+  @ApiProperty({ type: SignupCapabilityDto })
+  signup: SignupCapabilityDto;
 
   @ApiProperty({ description: 'The deployment includes models for workspaces without their own: a new workspace has a model from the start.' })
   includedModels: boolean;
