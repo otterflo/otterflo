@@ -450,6 +450,14 @@ pub async fn run_in_sandbox(
             HarnessResult::new(Status::Failed, format!("The run failed: {error}"))
         }
     };
+    // The provider ended the sandbox itself (E2B's time limit): that is why, whatever the agent's
+    // connection said as it went.
+    if result.status == Status::Failed
+        && let Some(reason) = sandbox.ended_by_provider()
+    {
+        tracing::warn!("Run {}: {reason}", run.run_id);
+        result.summary = reason;
+    }
 
     // A finished run's leftover work in its repo checkouts is committed, and their branches pushed
     // through the git proxy, which asks the person first (contracts/github.md, "Checkouts").
@@ -1029,6 +1037,51 @@ mod tests {
         let kept = sandbox.kept_until.lock().unwrap().expect("marked as kept");
         let in_an_hour = chrono::Utc::now().timestamp_millis() + 3_600_000;
         assert!((in_an_hour - 5_000..=in_an_hour).contains(&kept), "{kept}");
+    }
+
+    /// E2B ended the sandbox at its time limit: the run fails saying so, not with what the agent's
+    /// broken connection said.
+    #[tokio::test]
+    async fn a_sandbox_the_provider_ended_fails_the_run_saying_why() {
+        let provider = FakeProvider::default();
+        let limit = "This run reached the cloud sandbox's 1-hour limit, so the sandbox ended under it. Start the run again to carry on.";
+        let result = run_in_sandbox(
+            &provider,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run(None),
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(move |sandbox| {
+                Box::pin(async move {
+                    // E2B ends it under the agent: its connection closes.
+                    let fake = sandbox.ended_by_provider();
+                    assert_eq!(fake, None);
+                    Err("The agent closed the connection.".to_string())
+                })
+            }),
+        )
+        .await;
+        assert_eq!(
+            result.summary,
+            "The run failed: The agent closed the connection."
+        );
+        let ended = FakeProvider::default();
+        *ended.configure.lock().unwrap() = Box::new(move |sandbox| {
+            *sandbox.ended_by.lock().unwrap() = Some(limit.to_string());
+        });
+        let result = run_in_sandbox(
+            &ended,
+            "otterflo-sandbox:test",
+            "opencode",
+            &run(None),
+            &CancellationToken::new(),
+            || Ok(()),
+            Box::new(|_| Box::pin(async { Err("The agent closed the connection.".to_string()) })),
+        )
+        .await;
+        assert_eq!(result.status, Status::Failed);
+        assert_eq!(result.summary, limit);
     }
 
     #[tokio::test]

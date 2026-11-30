@@ -19,6 +19,7 @@ pub mod feed;
 pub mod gates;
 pub mod grep;
 pub mod grep_literals;
+pub mod iam;
 pub mod ingest;
 pub mod migrate;
 pub mod model;

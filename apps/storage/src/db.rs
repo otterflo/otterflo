@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -31,7 +32,12 @@ pub const STATEMENT_TIMEOUT: Duration = Duration::from_secs(60);
 const SCHEMA_LOCK: i64 = 0x7363_6865_6d61;
 
 pub fn connect_options(url: &str) -> anyhow::Result<PgConnectOptions> {
-    Ok(PgConnectOptions::from_str(url)?
+    Ok(storage_settings(PgConnectOptions::from_str(url)?))
+}
+
+/// The service's own settings on a connection: its name, its schema and the statement limit.
+fn storage_settings(options: PgConnectOptions) -> PgConnectOptions {
+    options
         .application_name("otterflo-storage")
         // Puts sqlx's migration bookkeeping in `storage` too, out of the API's schema.
         .options([
@@ -40,7 +46,50 @@ pub fn connect_options(url: &str) -> anyhow::Result<PgConnectOptions> {
                 "statement_timeout",
                 format!("{}ms", STATEMENT_TIMEOUT.as_millis()),
             ),
-        ]))
+        ])
+}
+
+/// How the service reaches `DATABASE_URL`: with its password, as it is, or with IAM database
+/// auth (`iam.rs`), with a token signed for each new connection in place of one.
+pub struct Database {
+    options: PgConnectOptions,
+    tokens: Option<Arc<crate::iam::Tokens>>,
+}
+
+impl Database {
+    /// From the URL and, when it is on, IAM auth. Errors with IAM on never repeat the URL.
+    pub fn from_url(url: &str, iam: Option<&crate::iam::IamAuth>) -> anyhow::Result<Database> {
+        match iam {
+            None => Ok(Database {
+                options: connect_options(url)?,
+                tokens: None,
+            }),
+            Some(iam) => {
+                let (options, target) = crate::iam::connect_options(url)?;
+                Ok(Database {
+                    options: storage_settings(options),
+                    tokens: Some(Arc::new(crate::iam::Tokens::new(target, iam)?)),
+                })
+            }
+        }
+    }
+
+    /// From `DATABASE_URL`'s value and the environment's IAM settings.
+    pub fn from_env_url(url: &str) -> anyhow::Result<Database> {
+        Database::from_url(url, crate::iam::from_env()?.as_ref())
+    }
+
+    /// A pool. With IAM auth it opens with a fresh token, and gets a new one every 10 minutes for
+    /// the connections it opens next (`iam::keep_signing`).
+    pub async fn connect(&self, max_connections: u32) -> anyhow::Result<PgPool> {
+        let Some(tokens) = &self.tokens else {
+            return Ok(connect(self.options.clone(), max_connections).await?);
+        };
+        let token = tokens.sign().await?;
+        let pool = connect(self.options.clone().password(&token), max_connections).await?;
+        crate::iam::keep_signing(pool.clone(), self.options.clone(), tokens.clone());
+        Ok(pool)
+    }
 }
 
 pub async fn connect(options: PgConnectOptions, max_connections: u32) -> sqlx::Result<PgPool> {

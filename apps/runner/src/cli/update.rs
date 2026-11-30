@@ -113,23 +113,23 @@ pub fn runs_on_record(data_dir: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// Checks a release before anything of it is downloaded: its signature with `key`, or, without
-/// one, only when the caller allows that.
+/// Checks a release before anything of it is downloaded: its signature with any one of `keys`,
+/// or, without any, only when the caller allows that.
 pub fn check_release(
     release: &Release,
-    key: Option<&[u8]>,
+    keys: &[Vec<u8>],
     allow_unsigned: bool,
 ) -> Result<(), String> {
-    match key {
-        Some(key) => release.verify(key),
-        None if allow_unsigned => Ok(()),
-        None => Err("This build of otterflo-runner has no release key built in, so it can't check a release's signature. Install a release build, or pass --allow-unsigned to check the SHA-256 only.".into()),
+    match keys {
+        [_, ..] => release.verify_any(keys),
+        [] if allow_unsigned => Ok(()),
+        [] => Err("This build of otterflo-runner has no release key built in, so it can't check a release's signature. Install a release build, or pass --allow-unsigned to check the SHA-256 only.".into()),
     }
 }
 
 pub async fn update(
     options: &Options,
-    key: Option<&[u8]>,
+    keys: &[Vec<u8>],
     out: &mut (dyn Write + Send),
 ) -> Result<Outcome, String> {
     if options.when_idle && !options.auto_update {
@@ -145,7 +145,7 @@ pub async fn update(
         let _ = writeln!(out, "otterflo-runner {VERSION} is the latest release.");
         return Ok(Outcome::Latest);
     }
-    check_release(&release, key, options.allow_unsigned)?;
+    check_release(&release, keys, options.allow_unsigned)?;
     let arch = release::this_arch().ok_or_else(|| {
         format!(
             "Otterflo has no runner builds for {}.",
@@ -460,7 +460,7 @@ mod tests {
         let at = installed(&api, "newer");
         publish(&api, &release(&api, "99.0.0", new_runner("99.0.0"), true));
         let mut out = Vec::new();
-        let outcome = update(&at.options, Some(&public_key()), &mut out)
+        let outcome = update(&at.options, &[public_key()], &mut out)
             .await
             .unwrap();
         assert_eq!(
@@ -503,14 +503,14 @@ mod tests {
         let mut at = installed(&api, "latest");
         publish(&api, &release(&api, VERSION, new_runner(VERSION), true));
         assert_eq!(
-            update(&at.options, Some(&public_key()), &mut Vec::new()).await,
+            update(&at.options, &[public_key()], &mut Vec::new()).await,
             Ok(Outcome::Latest)
         );
         publish(&api, &release(&api, "99.0.0", new_runner("99.0.0"), true));
         at.options.check = true;
         let mut out = Vec::new();
         assert_eq!(
-            update(&at.options, Some(&public_key()), &mut out).await,
+            update(&at.options, &[public_key()], &mut out).await,
             Ok(Outcome::Available("99.0.0".into()))
         );
         assert!(
@@ -534,7 +534,7 @@ mod tests {
         let tampered = release(&api, "99.0.0", new_runner("99.0.0"), true);
         api.serve_asset("otterflo-runner", b"#!/bin/sh\necho owned\n".to_vec());
         publish(&api, &tampered);
-        let error = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let error = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap_err();
         assert!(
@@ -545,7 +545,7 @@ mod tests {
         let mut resigned = release(&api, "99.0.0", b"#!/bin/sh\necho owned\n".to_vec(), false);
         resigned.signature = tampered.signature.clone();
         publish(&api, &resigned);
-        let error = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let error = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap_err();
         assert!(
@@ -554,7 +554,7 @@ mod tests {
         );
         // Not signed at all.
         publish(&api, &release(&api, "99.0.0", new_runner("99.0.0"), false));
-        let error = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let error = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap_err();
         assert!(error.contains("isn't signed"), "{error}");
@@ -571,13 +571,11 @@ mod tests {
         let api = FakeApi::start().await;
         let mut at = installed(&api, "unsigned");
         publish(&api, &release(&api, "99.0.0", new_runner("99.0.0"), false));
-        let error = update(&at.options, None, &mut Vec::new())
-            .await
-            .unwrap_err();
+        let error = update(&at.options, &[], &mut Vec::new()).await.unwrap_err();
         assert!(error.contains("no release key built in"), "{error}");
         assert_eq!(api.downloads(), 0, "nothing downloaded before the check");
         at.options.allow_unsigned = true;
-        let outcome = update(&at.options, None, &mut Vec::new()).await.unwrap();
+        let outcome = update(&at.options, &[], &mut Vec::new()).await.unwrap();
         assert!(matches!(outcome, Outcome::Updated { .. }), "{outcome:?}");
         std::fs::remove_dir_all(&at.dir).unwrap();
     }
@@ -587,7 +585,7 @@ mod tests {
         let api = FakeApi::start().await;
         let at = installed(&api, "wrong");
         publish(&api, &release(&api, "99.0.0", new_runner("98.0.0"), true));
-        let error = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let error = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap_err();
         assert!(error.contains("doesn't say it is 99.0.0"), "{error}");
@@ -613,7 +611,7 @@ mod tests {
         assert_eq!(runs_on_record(&at.options.data_dir), 1);
         let mut out = Vec::new();
         assert_eq!(
-            update(&at.options, Some(&public_key()), &mut out).await,
+            update(&at.options, &[public_key()], &mut out).await,
             Ok(Outcome::Busy)
         );
         assert!(
@@ -631,13 +629,13 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(60)).await;
             std::fs::write(data.join("runs.json"), br#"{"runs":[]}"#).unwrap();
         });
-        let outcome = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let outcome = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap();
         assert!(matches!(outcome, Outcome::Updated { .. }), "{outcome:?}");
         at.options.auto_update = false;
         assert_eq!(
-            update(&at.options, Some(&public_key()), &mut Vec::new()).await,
+            update(&at.options, &[public_key()], &mut Vec::new()).await,
             Ok(Outcome::Off)
         );
         std::fs::remove_dir_all(&at.dir).unwrap();
@@ -694,7 +692,7 @@ mod tests {
             ],
         );
         publish(&api, &release(&api, "99.0.0", bytes, true));
-        let outcome = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let outcome = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap();
         assert!(matches!(outcome, Outcome::Updated { .. }), "{outcome:?}");
@@ -720,7 +718,7 @@ mod tests {
             ],
         );
         publish(&api, &release(&api, "99.0.0", bytes, true));
-        let error = update(&at.options, Some(&public_key()), &mut Vec::new())
+        let error = update(&at.options, &[public_key()], &mut Vec::new())
             .await
             .unwrap_err();
         assert!(

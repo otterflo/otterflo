@@ -14,14 +14,16 @@
 //! ```
 //!
 //! So a release's version and each binary's SHA-256 are signed; where it is downloaded from is
-//! not. The key is Otterflo's release key, built into the binary (`OTTERFLO_RELEASE_KEY` at build
-//! time: the raw 32-byte public key, base64) and into the install script. A build without one
+//! not. The keys are Otterflo's release keys, built into the binary (`OTTERFLO_RELEASE_KEY` at
+//! build time: raw 32-byte public keys in base64, comma-separated) and into the install script.
+//! A signature any one of them verifies is enough: while the key is rotated, a release trusts the
+//! old key and the new one (otterflo-cloud's `runbooks/release-key.md`). A build without any
 //! checks the SHA-256 only, and only when told to (`--allow-unsigned`).
 
 use serde::Deserialize;
 use std::path::Path;
 
-/// Otterflo's release key, set by the release build.
+/// Otterflo's release keys, set by the release build: comma-separated, any one enough.
 pub const RELEASE_KEY: Option<&str> = option_env!("OTTERFLO_RELEASE_KEY");
 /// The largest binary a release may carry.
 pub const MAX_BINARY_BYTES: u64 = 512 * 1024 * 1024;
@@ -140,26 +142,46 @@ impl Release {
             })
     }
 
+    /// Checks the signature with each of `keys` until one verifies it. Err: none did (or it
+    /// isn't signed).
+    pub fn verify_any(&self, keys: &[Vec<u8>]) -> Result<(), String> {
+        let mut last = Err("No release key to check the signature with.".to_string());
+        for key in keys {
+            last = self.verify(key);
+            if last.is_ok() {
+                break;
+            }
+        }
+        last
+    }
+
     pub fn asset(&self, arch: &str) -> Option<&Asset> {
         self.assets.iter().find(|asset| asset.arch == arch)
     }
 }
 
-/// The release key built into this binary, if any.
-pub fn built_in_key() -> Result<Option<Vec<u8>>, String> {
+/// Release keys from their comma-separated form (newlines and spaces taken as separators too):
+/// each the raw 32-byte Ed25519 public key in base64. Blank: none.
+pub fn parse_keys(value: &str) -> Result<Vec<Vec<u8>>, String> {
     use base64::Engine;
-    match RELEASE_KEY.map(str::trim).filter(|key| !key.is_empty()) {
-        None => Ok(None),
-        Some(key) => {
+    value
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|key| !key.is_empty())
+        .map(|key| {
             let bytes = base64::engine::general_purpose::STANDARD
                 .decode(key)
                 .map_err(|_| "This build's release key isn't base64.".to_string())?;
             if bytes.len() != 32 {
-                return Err("This build's release key isn't an Ed25519 public key.".into());
+                return Err("This build's release key isn't an Ed25519 public key.".to_string());
             }
-            Ok(Some(bytes))
-        }
-    }
+            Ok(bytes)
+        })
+        .collect()
+}
+
+/// The release keys built into this binary: none, one, or (while the key is rotated) several.
+pub fn built_in_keys() -> Result<Vec<Vec<u8>>, String> {
+    parse_keys(RELEASE_KEY.unwrap_or(""))
 }
 
 /// Whether `candidate` is a later version than `current`: dotted numbers, and a version with a
@@ -377,6 +399,57 @@ pub(crate) mod tests {
             moved.verify(&public_key()),
             Ok(()),
             "where it comes from isn't signed"
+        );
+    }
+
+    /// A key rotation (otterflo-cloud's `runbooks/release-key.md`): a runner trusts the old key
+    /// and the new one, so a release signed by either installs.
+    #[test]
+    fn a_release_signed_by_any_of_the_keys_verifies_and_by_none_is_refused() {
+        let old = Ed25519KeyPair::from_seed_unchecked(&[9u8; 32]).unwrap();
+        let unknown = Ed25519KeyPair::from_seed_unchecked(&[8u8; 32]).unwrap();
+        let encode = |key: &[u8]| base64::engine::general_purpose::STANDARD.encode(key);
+        let both = format!(
+            "{},{}",
+            encode(old.public_key().as_ref()),
+            encode(&public_key())
+        );
+        let keys = parse_keys(&both).unwrap();
+        assert_eq!(keys.len(), 2);
+        // Signed by the second of the two.
+        let mut release = release();
+        sign(&mut release);
+        assert_eq!(release.verify_any(&keys), Ok(()));
+        // Signed by neither.
+        let mut stranger = release.clone();
+        stranger.signature = Some(encode(
+            unknown.sign(stranger.signed_text().as_bytes()).as_ref(),
+        ));
+        assert!(
+            stranger
+                .verify_any(&keys)
+                .unwrap_err()
+                .contains("doesn't match Otterflo's release key")
+        );
+        assert!(release.verify_any(&[]).is_err());
+        // One per line, as release-key.pub holds them, and blank: none.
+        assert_eq!(
+            parse_keys(&format!(
+                "{}\n\n{}\n",
+                encode(&public_key()),
+                encode(old.public_key().as_ref())
+            ))
+            .unwrap()
+            .len(),
+            2
+        );
+        assert!(parse_keys("").unwrap().is_empty());
+        assert!(parse_keys(" , \n").unwrap().is_empty());
+        assert!(parse_keys(&format!("{},not-a-key", encode(&public_key()))).is_err());
+        assert!(
+            parse_keys("AAAA")
+                .unwrap_err()
+                .contains("isn't an Ed25519 public key")
         );
     }
 

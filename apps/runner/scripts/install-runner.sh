@@ -34,8 +34,9 @@ set -eu
 
 # The Otterflo API this script is for. The server that serves it writes its own address here.
 DEFAULT_API_URL="https://api.otterflo.com"
-# Otterflo's release key: Ed25519, the raw 32-byte public key in base64. The release build writes
-# it here and into the runner.
+# Otterflo's release keys: Ed25519, each the raw 32-byte public key in base64, comma-separated;
+# a signature any one of them verifies is enough (two while the key is rotated). The release
+# build writes them here and into the runner.
 RELEASE_KEY=""
 
 # gVisor, pinned: the release the spikes tested, with its published SHA-512s.
@@ -252,7 +253,8 @@ check_release() {
 	[ "${#ASSET_SHA256}" -eq 64 ] || die "release $VERSION's $ARCH build has no SHA-256."
 	case "$ASSET_URL" in https://*) ;; http://*) [ "$PLAIN_HTTP" = 1 ] || die "release $VERSION's download isn't HTTPS." ;; *) die "release $VERSION's download has no http(s) address." ;; esac
 
-	if [ -z "$RELEASE_KEY" ]; then
+	keys=$(printf '%s' "$RELEASE_KEY" | tr -s ', \t' '\n' | grep -v '^$' || true)
+	if [ -z "$keys" ]; then
 		[ "${OTTERFLO_ALLOW_UNSIGNED:-}" = 1 ] || die "this script has no release key, so it can't check the release's signature. Download the script from your Otterflo server, or set OTTERFLO_ALLOW_UNSIGNED=1 for a development build."
 		say "This script has no release key: checking the SHA-256 only (OTTERFLO_ALLOW_UNSIGNED=1)."
 		return
@@ -260,10 +262,16 @@ check_release() {
 	command -v openssl >/dev/null 2>&1 || die "openssl 3 is needed to check the release's signature. Install it (apt install openssl), then run this again."
 	signature=$(json_get signature "$flat")
 	[ -n "$signature" ] || die "release $VERSION isn't signed."
-	printf '%s\n' "-----BEGIN PUBLIC KEY-----" "MCowBQYDK2VwAyEA$RELEASE_KEY" "-----END PUBLIC KEY-----" >"$tmp/release-key.pem"
 	printf '%s' "$signature" | openssl base64 -d -A >"$tmp/release.sig" 2>/dev/null || die "release $VERSION's signature isn't base64."
-	openssl pkeyutl -verify -pubin -inkey "$tmp/release-key.pem" -rawin -in "$signed" -sigfile "$tmp/release.sig" >/dev/null 2>&1 ||
-		die "the signature of release $VERSION doesn't match Otterflo's release key."
+	verified=""
+	for key in $keys; do
+		printf '%s\n' "-----BEGIN PUBLIC KEY-----" "MCowBQYDK2VwAyEA$key" "-----END PUBLIC KEY-----" >"$tmp/release-key.pem"
+		if openssl pkeyutl -verify -pubin -inkey "$tmp/release-key.pem" -rawin -in "$signed" -sigfile "$tmp/release.sig" >/dev/null 2>&1; then
+			verified=1
+			break
+		fi
+	done
+	[ -n "$verified" ] || die "the signature of release $VERSION doesn't match Otterflo's release key."
 	say "Release $VERSION is signed with Otterflo's release key."
 }
 

@@ -211,12 +211,12 @@ pub fn dispatch(args: &[String], runtime: &tokio::runtime::Runtime) -> Option<i3
                     0
                 }
                 Ok(Some(options)) => {
-                    let key = match release::built_in_key() {
-                        Ok(key) => key,
+                    let keys = match release::built_in_keys() {
+                        Ok(keys) => keys,
                         Err(error) => return Some(fail(error)),
                     };
                     let mut out = std::io::stdout();
-                    match runtime.block_on(update::update(&options, key.as_deref(), &mut out)) {
+                    match runtime.block_on(update::update(&options, &keys, &mut out)) {
                         Ok(_) => 0,
                         Err(error) => fail(error),
                     }

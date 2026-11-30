@@ -221,7 +221,7 @@ RUN --mount=type=cache,id=otterflo-cargo-registry,target=/usr/local/cargo/regist
     if [ -n "$OTTERFLO_VERSION" ]; then \
       sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"${OTTERFLO_VERSION#v}\"/" Cargo.toml; \
     fi; \
-    key=$(tr -d ' \n\r\t' < apps/runner/release-key.pub 2>/dev/null || true); \
+    key=$(tr -d ' \r\t' < apps/runner/release-key.pub 2>/dev/null | grep -v '^$' | paste -sd, - || true); \
     if [ -n "$key" ]; then export OTTERFLO_RELEASE_KEY="$key"; fi; \
     cargo build --release --target "$triple" -p otterflo-storage -p otterflo-runner -p otterflo-fuse; \
     mkdir -p /out; \

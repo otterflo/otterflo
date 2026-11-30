@@ -54,7 +54,12 @@ $compose exec -T storage sh -c '
 	d=/repo/target/install-check
 	mkdir -p "$d"
 	[ -f "$d/test-release-key.pem" ] || openssl genpkey -algorithm ed25519 -out "$d/test-release-key.pem"
-	openssl pkey -in "$d/test-release-key.pem" -pubout -outform DER | tail -c 32 | base64 -w0 >"$d/test-release-key.pub"
+	[ -f "$d/test-old-key.pem" ] || openssl genpkey -algorithm ed25519 -out "$d/test-old-key.pem"
+	# Two keys, as during a rotation: an old one that signs nothing here, then the test key, which
+	# signs every release. The second of two verifying is enough, for the script and the runner.
+	old=$(openssl pkey -in "$d/test-old-key.pem" -pubout -outform DER | tail -c 32 | base64 -w0)
+	new=$(openssl pkey -in "$d/test-release-key.pem" -pubout -outform DER | tail -c 32 | base64 -w0)
+	printf "%s,%s" "$old" "$new" >"$d/test-release-key.pub"
 	OTTERFLO_RELEASE_KEY=$(cat "$d/test-release-key.pub") CARGO_TARGET_DIR="$d" cargo build -q -p otterflo-runner -p otterflo-fuse'
 for file in debug/otterflo-runner debug/otterflo-fuse test-release-key.pem test-release-key.pub; do
 	$compose cp "storage:/repo/target/install-check/$file" "$work/$(basename "$file")" >/dev/null 2>&1

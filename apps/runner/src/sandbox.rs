@@ -239,6 +239,12 @@ pub trait Sandbox: Send + Sync {
     async fn keep_until(&self, until_ms: i64) -> Result<(), SandboxError>;
     /// Removes the sandbox and its network.
     async fn stop(&self) -> Result<(), SandboxError>;
+    /// Why the provider itself ended the sandbox under a run, in plain words, when that is what
+    /// happened: E2B's limit on how long a sandbox runs (`E2B_MAX_TIMEOUT_SECONDS`). None: as far
+    /// as the runner can tell, it didn't.
+    fn ended_by_provider(&self) -> Option<String> {
+        None
+    }
     /// Pauses the sandbox between runs of its session (contracts/agent-runs.md, "Sessions"): its
     /// processes stop and it uses no CPU; its disk stays, and its memory too where the provider
     /// can (`ProviderCapabilities::memory_snapshot`). `SandboxProvider::connect` resumes it.
@@ -312,6 +318,8 @@ pub mod testing {
         pub execs: Mutex<Vec<Vec<String>>>,
         pub on_exec: Mutex<Option<ExecHandler>>,
         pub on_spawn: Mutex<Option<SpawnHandler>>,
+        /// What `ended_by_provider` says.
+        pub ended_by: Mutex<Option<String>>,
     }
 
     impl FakeSandbox {
@@ -336,6 +344,7 @@ pub mod testing {
                 execs: Mutex::default(),
                 on_exec: Mutex::new(None),
                 on_spawn: Mutex::new(None),
+                ended_by: Mutex::new(None),
             });
             sandbox.mkdir(workdir);
             sandbox
@@ -465,6 +474,9 @@ pub mod testing {
     impl Sandbox for FakeSandbox {
         fn id(&self) -> &str {
             &self.id
+        }
+        fn ended_by_provider(&self) -> Option<String> {
+            self.ended_by.lock().unwrap().clone()
         }
 
         /// As `exec`, recorded and handed to `on_exec` with `ROOT` in front of the command.

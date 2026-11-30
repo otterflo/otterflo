@@ -80,7 +80,7 @@ async fn database(why: &str) -> anyhow::Result<sqlx::PgPool> {
         .ok()
         .filter(|url| !url.trim().is_empty())
         .with_context(|| format!("DATABASE_URL is not set: {why}"))?;
-    Ok(db::connect(db::connect_options(&url)?, 4).await?)
+    db::Database::from_env_url(&url)?.connect(4).await
 }
 
 /// `otterflo-storage check`: the start-up storage check, on its own.

@@ -1550,6 +1550,7 @@ impl E2bProvider {
             stopped: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             renew: CancellationToken::new(),
+            running_since: std::sync::Mutex::new(std::time::Instant::now()),
         };
         sandbox.keep_alive();
         sandbox
@@ -1761,6 +1762,21 @@ impl E2bProvider {
             .unwrap_or("/")
             .to_string();
         let sandbox = self.sandbox(created, workdir);
+        // Already running (a runner that started again): E2B counts its limit from its start. A
+        // resumed one starts counting again.
+        if info.state == "running"
+            && let Some(started) = info
+                .started_at
+                .as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        {
+            let ran = (chrono::Utc::now().timestamp_millis() - started.timestamp_millis()).max(0);
+            if let Some(since) =
+                std::time::Instant::now().checked_sub(Duration::from_millis(ran as u64))
+            {
+                *sandbox.running_since.lock().unwrap() = since;
+            }
+        }
         sandbox.prepare().await?;
         Ok(Arc::new(sandbox))
     }
@@ -1794,7 +1810,27 @@ pub struct E2bSandbox {
     paused: AtomicBool,
     /// Ends the renewals of its time to live.
     renew: CancellationToken,
+    /// Since when it runs (made, or resumed): E2B ends it `max_timeout_seconds` later, whatever
+    /// the runner renews.
+    running_since: std::sync::Mutex<std::time::Instant>,
 }
+
+/// A run's failure when E2B ended its sandbox at the plan's limit, such as "the cloud sandbox's
+/// 1-hour limit".
+pub fn time_limit_message(max_timeout_seconds: u64) -> String {
+    let limit = match max_timeout_seconds {
+        s if s >= 3600 && s % 3600 == 0 => format!("{}-hour", s / 3600),
+        s if s >= 60 && s % 60 == 0 => format!("{}-minute", s / 60),
+        s => format!("{s}-second"),
+    };
+    format!(
+        "This run reached the cloud sandbox's {limit} limit, so the sandbox ended under it. Start the run again to carry on."
+    )
+}
+
+/// How close to the limit an ended sandbox counts as ended by it: E2B's clock and the runner's
+/// differ a little.
+const LIMIT_SLACK: Duration = Duration::from_secs(30);
 
 impl Drop for E2bSandbox {
     fn drop(&mut self) {
@@ -2259,6 +2295,14 @@ impl E2bSandbox {
 impl Sandbox for E2bSandbox {
     fn id(&self) -> &str {
         &self.id
+    }
+
+    /// E2B's plan limit: a sandbox runs at most `E2B_MAX_TIMEOUT_SECONDS` before E2B ends it,
+    /// however often the runner renews it (1 hour on Hobby).
+    fn ended_by_provider(&self) -> Option<String> {
+        let limit = Duration::from_secs(self.settings.max_timeout_seconds);
+        let ran = self.running_since.lock().unwrap().elapsed();
+        (ran + LIMIT_SLACK >= limit).then(|| time_limit_message(self.settings.max_timeout_seconds))
     }
 
     fn workdir(&self) -> &str {
@@ -3498,6 +3542,43 @@ mod tests {
             env: BTreeMap::from([("HELLO".to_string(), "world".to_string())]),
             ..Default::default()
         }
+    }
+
+    /// E2B's plan limit (`E2B_MAX_TIMEOUT_SECONDS`): a sandbox that ran that long ended because
+    /// of it, and the run says so in plain words.
+    #[tokio::test]
+    async fn a_sandbox_past_e2bs_time_limit_says_e2b_ended_it() {
+        assert_eq!(
+            time_limit_message(3600),
+            "This run reached the cloud sandbox's 1-hour limit, so the sandbox ended under it. Start the run again to carry on."
+        );
+        assert!(time_limit_message(86_400).contains("24-hour limit"));
+        assert!(time_limit_message(1800).contains("30-minute limit"));
+        let e2b = FakeE2b::start().await;
+        e2b.template(TEMPLATE);
+        let mut settings = e2b.settings();
+        // Just past the slack: a second after it starts, it counts as at its limit.
+        settings.max_timeout_seconds = LIMIT_SLACK.as_secs() + 1;
+        let provider = E2bProvider::new(settings).unwrap();
+        let sandbox = provider
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        assert_eq!(sandbox.ended_by_provider(), None);
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        assert!(
+            sandbox
+                .ended_by_provider()
+                .unwrap()
+                .contains("cloud sandbox's 31-second limit")
+        );
+        // An hour's limit, just made: not near it.
+        let (_, hourly) = fake().await;
+        let fresh = hourly
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        assert_eq!(fresh.ended_by_provider(), None);
     }
 
     #[tokio::test]

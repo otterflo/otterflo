@@ -12,8 +12,12 @@
 #       committed, so the runner reports the release's version.
 #   apps/runner/scripts/release-build.sh check
 #       The install script's RELEASE_KEY= line and apps/runner/release-key.pub agree (CI runs it).
-#   apps/runner/scripts/release-build.sh set-key <base64>
-#       Writes Otterflo's release key (the raw 32-byte Ed25519 public key, base64) into both.
+#   apps/runner/scripts/release-build.sh set-key <base64>[,<base64>...]
+#       Writes Otterflo's release keys (each the raw 32-byte Ed25519 public key, base64) into
+#       both: release-key.pub one per line, the script's line and the build comma-separated. A
+#       release a runner checks is good when any one of them verifies its signature, so a key
+#       rotation ships the old key and the new one together (otterflo-cloud's
+#       runbooks/release-key.md, "Rotating the key"). Old key first.
 #
 # The key's private half never comes near this repository: Otterflo's deploy signs each
 # release's feed (the latest.json the install script and `otterflo-runner update` read). Until
@@ -32,9 +36,10 @@ die() {
 	exit 1
 }
 
+# The committed keys, comma-separated: one per line in the file, blank lines skipped.
 committed_key() {
 	[ -f "$key_file" ] || die "$key_file is missing"
-	tr -d ' \n\r\t' <"$key_file"
+	tr -d ' \r\t' <"$key_file" | grep -v '^$' | paste -sd, - || true
 }
 
 script_key() {
@@ -46,23 +51,34 @@ valid_key() {
 	printf '%s' "$1" | grep -Eq '^[A-Za-z0-9+/]{43}=$'
 }
 
+# Each of a comma-separated list is a key, and there is at least one.
+valid_keys() {
+	[ -n "$1" ] || return 1
+	for one in $(printf '%s' "$1" | tr ',' ' '); do
+		valid_key "$one" || return 1
+	done
+	case "$1" in ,* | *, | *,,*) return 1 ;; esac
+}
+
 check() {
 	key=$(committed_key)
 	grep -q '^RELEASE_KEY="' "$script" || die "the install script has no RELEASE_KEY= line"
 	[ "$(script_key)" = "$key" ] || die "the install script's RELEASE_KEY and apps/runner/release-key.pub differ: run set-key"
 	if [ -n "$key" ]; then
-		valid_key "$key" || die "apps/runner/release-key.pub isn't a raw 32-byte Ed25519 public key in base64"
-		echo "release-build: the release key is set, the same in both"
+		valid_keys "$key" || die "apps/runner/release-key.pub holds something that isn't a raw 32-byte Ed25519 public key in base64 (one per line)"
+		echo "release-build: the release key is set, the same in both ($(printf '%s\n' "$key" | tr ',' '\n' | wc -l | tr -d ' ') key(s))"
 	else
 		echo "release-build: no release key yet (releases are unsigned until it exists)"
 	fi
 }
 
 set_key() {
-	valid_key "$1" || die "not a raw 32-byte Ed25519 public key in base64: $1"
-	printf '%s\n' "$1" >"$key_file"
+	keys=$(printf '%s' "$1" | tr -d ' \t\r\n')
+	valid_keys "$keys" || die "not raw 32-byte Ed25519 public keys in base64, comma-separated: $1"
+	printf '%s' "$keys" | tr ',' '\n' >"$key_file"
+	printf '\n' >>"$key_file"
 	tmp="$script.tmp.$$"
-	awk -v key="$1" 'done == 0 && /^RELEASE_KEY="/ { print "RELEASE_KEY=\"" key "\""; done = 1; next } { print }' "$script" >"$tmp"
+	awk -v key="$keys" 'done == 0 && /^RELEASE_KEY="/ { print "RELEASE_KEY=\"" key "\""; done = 1; next } { print }' "$script" >"$tmp"
 	cat "$tmp" >"$script"
 	rm -f "$tmp"
 	check
@@ -114,7 +130,7 @@ build() {
 
 case ${1:-} in
 check) check ;;
-set-key) [ $# -eq 2 ] || die "usage: $0 set-key <base64>"; set_key "$2" ;;
+set-key) [ $# -eq 2 ] || die "usage: $0 set-key <base64>[,<base64>...]"; set_key "$2" ;;
 build) [ $# -eq 3 ] || die "usage: $0 build <version> <out dir>"; build "$2" "$3" ;;
-*) die "usage: $0 build <version> <out dir> | check | set-key <base64>" ;;
+*) die "usage: $0 build <version> <out dir> | check | set-key <base64>[,<base64>...]" ;;
 esac

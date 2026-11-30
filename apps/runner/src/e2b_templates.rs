@@ -782,8 +782,8 @@ const USAGE: &str = "Usage: otterflo-runner e2b-templates [--build <agent>...] [
        otterflo-runner e2b-templates --prune [--keep <n>] [--dry-run]
 
 Prints the agents' E2B templates. --build builds the ones named (opencode, claude-code, otterflo)
-on E2B, with E2B_API_KEY and E2B_API_URL from the environment. Nothing is published: templates
-are private to the E2B team.
+on E2B, with E2B_API_KEY and E2B_API_URL from the environment, skipping each whose tag E2B has
+already (--force builds it again). Nothing is published: templates are private to the E2B team.
 
 --prune removes each agent's template tags but its newest <n> (2 by default) and the tag this
 runner starts sandboxes from, which always stays. --dry-run says what it would remove.";
@@ -935,6 +935,7 @@ pub async fn main(args: &[String]) -> anyhow::Result<()> {
     let mut max_memory_mb = None;
     let mut prune_keep: Option<usize> = None;
     let mut dry_run = false;
+    let mut force = false;
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
         match arg.as_str() {
@@ -955,6 +956,7 @@ pub async fn main(args: &[String]) -> anyhow::Result<()> {
                 );
             }
             "--dry-run" => dry_run = true,
+            "--force" => force = true,
             "--repo" => {
                 repo = PathBuf::from(rest.next().ok_or_else(|| anyhow::anyhow!(USAGE))?);
             }
@@ -1010,36 +1012,67 @@ pub async fn main(args: &[String]) -> anyhow::Result<()> {
         anyhow::bail!("Name the templates to build: opencode, claude-code or otterflo.\n\n{USAGE}");
     }
     let settings = settings_from_env()?;
-    for id in &ids {
-        let definition = definitions
-            .iter()
-            .find(|d| d.harness == id.as_str() || d.name == id.as_str())
-            .ok_or_else(|| {
-                anyhow::anyhow!("No template for {id}: opencode, claude-code or otterflo.")
-            })?;
-        if definition.third_party {
-            println!(
-                "{}: installs third-party software under its own license, on E2B's builders, into a template private to this E2B team.",
-                definition.reference()
-            );
+    let chosen = ids
+        .iter()
+        .map(|id| {
+            definitions
+                .iter()
+                .find(|d| d.harness == id.as_str() || d.name == id.as_str())
+                .ok_or_else(|| {
+                    anyhow::anyhow!("No template for {id}: opencode, claude-code or otterflo.")
+                })
+        })
+        .collect::<anyhow::Result<Vec<&Definition>>>()?;
+    let mut log = |line: &str| println!("{line}");
+    build_missing(
+        &settings,
+        &chosen,
+        &repo,
+        max_memory_mb,
+        force,
+        Duration::from_secs(3),
+        &mut log,
+    )
+    .await
+    .map_err(anyhow::Error::msg)
+}
+
+/// Builds each of `definitions` whose tag E2B doesn't have yet (all of them with `force`), one
+/// after another, saying what it does. A tag a release built already is never built twice, so
+/// a deploy can ask for every agent's template each time.
+pub async fn build_missing(
+    settings: &E2bSettings,
+    definitions: &[&Definition],
+    repo: &Path,
+    max_memory_mb: Option<u32>,
+    force: bool,
+    poll: Duration,
+    log: &mut (dyn FnMut(&str) + Send),
+) -> Result<(), String> {
+    let provider = crate::e2b::E2bProvider::new(settings.clone()).map_err(|e| e.to_string())?;
+    for definition in definitions {
+        let reference = definition.reference();
+        if !force
+            && provider
+                .has_template(&reference)
+                .await
+                .map_err(|e| e.message)?
+        {
+            log(&format!(
+                "{reference}: already built (E2B has its tag); skipped. --force builds it again."
+            ));
+            continue;
         }
-        let mut log = |line: &str| println!("{line}");
-        let built = build(
-            &settings,
-            definition,
-            &repo,
-            max_memory_mb,
-            Duration::from_secs(3),
-            &mut log,
-        )
-        .await
-        .map_err(anyhow::Error::msg)?;
-        println!(
-            "{}: ready (template {}, build {})",
-            definition.reference(),
-            built.template_id,
-            built.build_id
-        );
+        if definition.third_party {
+            log(&format!(
+                "{reference}: installs third-party software under its own license, on E2B's builders, into a template private to this E2B team."
+            ));
+        }
+        let built = build(settings, definition, repo, max_memory_mb, poll, log).await?;
+        log(&format!(
+            "{reference}: ready (template {}, build {})",
+            built.template_id, built.build_id
+        ));
     }
     Ok(())
 }
@@ -1591,6 +1624,68 @@ mod tests {
             *removed.lock().unwrap(),
             [json!({ "name": "otterflo-opencode", "tags": ["1.0.0"] })]
         );
+    }
+
+    /// A release's deploy asks for every template; one whose tag E2B has already isn't built again.
+    #[tokio::test]
+    async fn builds_only_the_templates_whose_tag_e2b_lacks() {
+        let e2b = FakeE2b::start().await;
+        let dir = scratch();
+        let definition = |name: &'static str| Definition {
+            harness: "test",
+            name,
+            version: "1.0.0",
+            mirrors: "a test",
+            from_image: NODE_IMAGE,
+            steps: vec![run("true")],
+            cpu_count: 2,
+            memory_mb: 2048,
+            ignore: vec![],
+            third_party: false,
+        };
+        let (built, missing) = (definition("otterflo-built"), definition("otterflo-missing"));
+        // E2B has the first's tag, and only an older tag of the second.
+        e2b.template("otterflo-built:1.0.0");
+        e2b.template("otterflo-missing:0.9.0");
+        let mut lines = Vec::new();
+        build_missing(
+            &e2b.settings(),
+            &[&built, &missing],
+            &dir,
+            None,
+            false,
+            Duration::from_millis(10),
+            &mut |line: &str| lines.push(line.to_string()),
+        )
+        .await
+        .unwrap();
+        let names: Vec<Value> = e2b.with(|s| {
+            s.template_requests
+                .iter()
+                .map(|r| r["name"].clone())
+                .collect()
+        });
+        assert_eq!(names, [json!("otterflo-missing:1.0.0")]);
+        assert!(
+            lines
+                .iter()
+                .any(|l| l == "otterflo-built:1.0.0: already built (E2B has its tag); skipped. --force builds it again."),
+            "{lines:?}"
+        );
+        // --force builds it all the same.
+        build_missing(
+            &e2b.settings(),
+            &[&built],
+            &dir,
+            None,
+            true,
+            Duration::from_millis(10),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(e2b.with(|s| s.template_requests.len()), 2);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

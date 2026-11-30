@@ -122,9 +122,10 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
 
 /// Connects to Postgres, waiting for it to come up.
 async fn connect(config: &Config) -> anyhow::Result<sqlx::PgPool> {
-    let options = db::connect_options(&config.database_url)?;
+    // A password, or IAM database auth's tokens (iam.rs).
+    let database = db::Database::from_env_url(&config.database_url)?;
     loop {
-        match db::connect(options.clone(), 20).await {
+        match database.connect(20).await {
             Ok(pool) => return Ok(pool),
             Err(err) => {
                 tracing::warn!(error = %err, "waiting for Postgres");
