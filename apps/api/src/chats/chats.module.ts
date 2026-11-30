@@ -8,6 +8,7 @@ import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
+import { ChatFilesService } from './services/chat-files.service.js';
 import { ChatPostsService } from './services/chat-posts.service.js';
 import { ChatsService } from './services/chats.service.js';
 import { ChatMember } from './entities/chat-member.entity.js';
@@ -29,8 +30,9 @@ import { Chat } from './entities/chat.entity.js';
   ],
   controllers: [ChatsController],
   // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").
-  providers: [ChatsService, ChatPostsService],
+  // ChatFilesService: a chat's own files (contracts/product-api.md, "Pasting and dropping files into a message").
+  providers: [ChatsService, ChatPostsService, ChatFilesService],
   // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
-  exports: [ChatPostsService, ChatsService],
+  exports: [ChatPostsService, ChatsService, ChatFilesService],
 })
 export class ChatsModule {}

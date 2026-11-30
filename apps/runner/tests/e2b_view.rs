@@ -522,6 +522,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
                 api_key: None,
                 base_url: None,
                 fast_id: None,
+                images: false,
             },
             mcp_servers: Vec::new(),
             rules: otterflo_runner::rules::Rules::new(),
@@ -537,6 +538,7 @@ async fn a_task_run_reads_outside_its_folder_writes_inside_saves_back_and_report
             workspace_map: Some(format!("# Acme\n\n- {folder}: where this task's run works\n")),
             agent_files: None,
             session: None,
+            images: Vec::new(),
         };
         let mounting = Instant::now();
         let mounted = workspace_view::mount(sandbox_dyn.clone(), view, "opencode", &harness_run)

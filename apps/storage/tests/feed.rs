@@ -448,3 +448,34 @@ async fn changes_are_announced_after_they_commit() {
     assert_eq!(announced["seq"], seq + 1);
     assert_eq!(announced["path"], "/Marketing/Docs");
 }
+
+/// Private roots (contracts/access-token.md, "Private roots"): their events reach a token naming
+/// the root, never one with `"*"` (what the desktop drive and folder sync hold for an admin).
+#[tokio::test]
+async fn a_private_roots_events_reach_only_a_token_naming_it() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let marketing = app.root("Marketing").await; // 1
+    let private = uuid::Builder::from_custom_bytes(*uuid::Uuid::new_v4().as_bytes()).into_uuid();
+    let made = app
+        .internal(
+            axum::http::Method::POST,
+            &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
+            serde_json::json!({ "rootId": private, "name": "Chat files x", "private": true }),
+        )
+        .await; // 2
+    assert_eq!(made.status, axum::http::StatusCode::CREATED, "{}", made.text());
+    let chat = app.token_for(private, &["list", "read", "write"]);
+    app.upload(&chat, private, "secret.md", None, b"# Secret").await; // 3
+    app.folder(&token, marketing, "Docs").await; // 4
+    let addr = serve(app.router.clone()).await;
+
+    let mut every = connect(addr, "since=0", &token).await;
+    assert_eq!(next_event(&mut every).await["seq"], 1);
+    assert_eq!(next_event(&mut every).await["seq"], 4);
+    let mut named = connect(addr, "since=0", &chat).await;
+    assert_eq!(next_event(&mut named).await["seq"], 2);
+    let secret = next_event(&mut named).await;
+    assert_eq!(secret["seq"], 3);
+    assert_eq!(secret["path"], "/Chat files x/secret.md");
+}

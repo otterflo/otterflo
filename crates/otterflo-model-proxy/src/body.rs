@@ -107,6 +107,17 @@ impl Call {
     pub fn to_bytes(&self) -> Vec<u8> {
         self.body.to_bytes()
     }
+
+    /// The images it sends inline, for its worst case ([`crate::pricing::InlineImages`]).
+    pub fn inline_images(&self) -> crate::pricing::InlineImages {
+        let mut all = crate::pricing::InlineImages::default();
+        for (_, value) in &self.body.0 {
+            let found = crate::pricing::InlineImages::find(value);
+            all.count += found.count;
+            all.bytes += found.bytes;
+        }
+        all
+    }
 }
 
 /// Parses and checks a call's body (`calls.rs`). Err: why it is refused, for a `400`.

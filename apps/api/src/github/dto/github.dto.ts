@@ -1,11 +1,21 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsObject, IsString, IsUUID, Length, Matches, MaxLength, Min } from 'class-validator';
+import { IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { type ActsAs, GITHUB_PROVIDERS, type GithubProviderId } from '../lib/github-provider.js';
 import { MOUNT_STATUSES, type MountStatus, PR_STATES, type PullRequestState } from '../lib/github-types.js';
 import { CheckDto } from './repo-reads.dto.js';
 
 // --- requests -----------------------------------------------------------------------------------
+
+/** `PATCH /v1/plugins/repos/:mountId`: the summary by hand, or null to go back to the automatic one. */
+export class UpdateRepoMountDto {
+  @ApiProperty({ type: String, nullable: true, maxLength: 280, description: 'Set by hand (`summarySource: "manual"`), or null for the automatic summary.' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @IsString()
+  @MaxLength(280)
+  summary: string | null;
+}
 
 export class CreateRepoMountDto {
   @ApiProperty({ example: 'acme/app', description: '`owner/name` of a repo the GitHub App can see.' })
@@ -188,6 +198,25 @@ export class RepoMountDto {
 
   @ApiProperty({ type: Number, nullable: true, description: "Open pull requests on the repo; null when GitHub can't be read now." })
   openPullRequests?: number | null;
+
+  // What GitHub says about the repo (contracts/github.md, "Repo info").
+  @ApiProperty({ type: String, nullable: true, description: 'One or two sentences about the repo, at most 280 characters.' })
+  summary: string | null;
+
+  @ApiProperty({ enum: ['auto', 'manual'], nullable: true, description: '`auto`: filled from GitHub, again at each refresh. `manual`: set by someone.' })
+  summarySource: 'auto' | 'manual' | null;
+
+  @ApiProperty({ type: String, nullable: true, description: 'Its description on GitHub.' })
+  description: string | null;
+
+  @ApiProperty({ type: [String], example: ['TypeScript', 'Go'], description: 'Its main languages, by size, at most 5.' })
+  languages: string[];
+
+  @ApiProperty({ type: Object, nullable: true, description: 'The first lines of its README: `{ file, lines }`.' })
+  readme: { file: string; lines: string[] } | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: 'When the above was last read from GitHub.' })
+  infoAt: Date | null;
 }
 
 class PullRequestDto {

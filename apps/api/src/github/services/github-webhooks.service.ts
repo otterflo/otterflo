@@ -15,6 +15,7 @@ import type { MountEntry } from '../lib/mount-entries.js';
 import { GithubInstallationsService } from './github-installations.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
+import { RepoInfoService } from './repo-info.service.js';
 
 type Json = Record<string, any>;
 
@@ -46,6 +47,7 @@ export class GithubWebhooksService {
     private readonly routines: RoutineGithubService,
     private readonly redis: RedisService,
     private readonly mirror: RepoMirrorClient,
+    private readonly info: RepoInfoService,
   ) {}
 
   async receive(headers: IncomingHttpHeaders, body: Buffer): Promise<WebhookResultDto> {
@@ -233,6 +235,8 @@ export class GithubWebhooksService {
     await this.mirror.stale(mount.workspaceId, mount.repo);
     const ref = typeof payload.ref === 'string' ? (payload.ref as string) : '';
     if (!ref.startsWith('refs/heads/') || typeof payload.after !== 'string') return false;
+    // A push to the default branch may change its README: the repo's info is read again (contracts/github.md, "Repo info").
+    if (ref.slice('refs/heads/'.length) === mount.defaultBranch) this.info.refreshSoon(mount.id);
     const result = await this.branches.update({ mountId: mount.id, branch: ref.slice('refs/heads/'.length) }, { headSha: payload.after });
     return !!result.affected;
   }

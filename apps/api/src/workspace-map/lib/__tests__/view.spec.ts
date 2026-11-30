@@ -5,6 +5,9 @@ import { renderMap } from '../render.js';
 import { MapView, type RootAccess, TOP } from '../view.js';
 import { sampleTree, TEAMS, Tree, team, WS } from './fixtures.js';
 
+/** What a repo folder keeps from GitHub, when nothing was read. */
+const REPO_INFO = { summary: null, description: null, languages: [] as string[], openPullRequests: null };
+
 const ALL: RootAccess = { all: true, roots: new Set() };
 /** Sam: General and Marketing, not Finance. */
 const SAM: RootAccess = { all: false, roots: new Set(['id:/General', 'id:/Marketing']) };
@@ -117,14 +120,43 @@ describe('a folder as answers show it', () => {
       map: buildMap({ workspaceId: WS, cursor: '1', nodes: tree.nodes }),
       teams: [team('Engineering', 'ENG')],
       access: ALL,
-      repos: [{ path: '/engineering/web', repo: 'acme/web', defaultBranch: 'main', build: 'pnpm build', test: 'pnpm test' }],
+      repos: [{ ...REPO_INFO, path: '/engineering/web', repo: 'acme/web', defaultBranch: 'main', build: 'pnpm build', test: 'pnpm test' }],
     });
     const engineering = view.toView(view.resolve('/Engineering')!, 1, { folders: 100, truncated: false });
     expect(engineering.children?.map((child) => [child.name, child.kind])).toEqual([
       ['api', 'folder'],
       ['web', 'repo'],
     ]);
-    expect(engineering.children?.[1]?.repo).toEqual({ repo: 'acme/web', defaultBranch: 'main', build: 'pnpm build', test: 'pnpm test' });
+    expect(engineering.children?.[1]?.repo).toEqual({ ...REPO_INFO, repo: 'acme/web', defaultBranch: 'main', build: 'pnpm build', test: 'pnpm test' });
     expect(renderMap(view, TOP, { intro: [] })).toContain('- /Engineering/web/ · repo acme/web (main) · build: pnpm build · test: pnpm test · 1 file (1 data)');
+  });
+
+  it("describes a repository folder with what GitHub says: its summary, languages and README as its note", () => {
+    const tree = new Tree().root('Engineering').folder('/Engineering/web');
+    const view = new MapView({
+      map: buildMap({ workspaceId: WS, cursor: '1', nodes: tree.nodes }),
+      teams: [team('Engineering', 'ENG')],
+      access: ALL,
+      repos: [
+        {
+          path: '/Engineering/web',
+          repo: 'acme/web',
+          defaultBranch: 'main',
+          build: null,
+          test: null,
+          summary: 'The web app for Acme customers.',
+          description: 'The web app for Acme customers.',
+          languages: ['TypeScript', 'CSS'],
+          openPullRequests: null,
+          readme: { file: 'README.md', lines: ['# Acme Web', '', 'Orders and invoices.', 'pnpm dev'] },
+        },
+      ],
+    });
+    const web = view.shallow(view.resolve('/Engineering/web')!);
+    expect(web).toMatchObject({ kind: 'repo', note: { file: 'README.md', lines: ['# Acme Web', '', 'Orders and invoices.', 'pnpm dev'] }, repo: { summary: 'The web app for Acme customers.', languages: ['TypeScript', 'CSS'] } });
+    const rendered = renderMap(view, TOP, { intro: [] });
+    expect(rendered).toContain('- /Engineering/web/ · repo acme/web (main) · TypeScript, CSS · empty');
+    expect(rendered).toContain('  summary: The web app for Acme customers.');
+    expect(rendered).toContain('  > # Acme Web');
   });
 });

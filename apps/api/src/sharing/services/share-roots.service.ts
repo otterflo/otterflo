@@ -4,7 +4,8 @@ import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
-import { folderKey, type Reader, readerFor, type RootAccess, type TeamRoot } from '../lib/hidden-parts.js';
+import { chatFilesRootName } from '../../chats/lib/chat-files.js';
+import { type ChatFilesRoot, folderKey, type Reader, readerFor, type RootAccess, type TeamRoot, withChatFiles } from '../lib/hidden-parts.js';
 import { isPluginCallTool } from '../lib/plugin-uses.js';
 import { isSourceTool, type SourceUse } from '../lib/source-uses.js';
 import { stepPlaces, teamFolderOf } from '../lib/step-places.js';
@@ -84,10 +85,25 @@ export class ShareRootsService {
     return (teams ?? (await this.teams(workspaceId))).map((team) => team.rootId);
   }
 
-  /** A reader's view of the workspace's folders, as their access is now. */
-  async reader(workspaceId: string, userId: string, teams?: readonly TeamRoot[]): Promise<Reader> {
-    const [all, access] = await Promise.all([teams ? Promise.resolve(teams) : this.teams(workspaceId), this.accessOf(workspaceId, userId)]);
-    return readerFor(all, access);
+  /**
+   * A reader's view of the workspace's folders, as their access is now. With `chatId`, as a reader
+   * of that chat: its own files are theirs to open (withChatFiles).
+   */
+  async reader(workspaceId: string, userId: string, teams?: readonly TeamRoot[], chatId?: string | null): Promise<Reader> {
+    const [all, access, files] = await Promise.all([
+      teams ? Promise.resolve(teams) : this.teams(workspaceId),
+      this.accessOf(workspaceId, userId),
+      this.chatFiles(chatId),
+    ]);
+    return withChatFiles(readerFor(all, access), files);
+  }
+
+  /** A chat's own files' root, when it has files (contracts/product-api.md, "Pasting and dropping files into a message"). */
+  async chatFiles(chatId: string | null | undefined): Promise<ChatFilesRoot | null> {
+    if (!chatId || !isUuid(chatId)) return null;
+    const rows: Array<{ files_root_id: string | null }> = await this.dataSource.query(`SELECT "files_root_id" FROM "chats" WHERE "id" = $1`, [chatId]);
+    const rootId = rows[0]?.files_root_id;
+    return rootId ? { rootId, name: chatFilesRootName(chatId) } : null;
   }
 
   /**
@@ -96,7 +112,7 @@ export class ShareRootsService {
    * can't be told, in every folder and every source its person can reach (fail closed). Other
    * tools: `rootsForStep`.
    */
-  async useOfStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
+  async useOfStep(run: { workspaceId: string; startedBy: string; chatId?: string | null }, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
     if (isPluginCallTool(tool)) {
       // A plugin call works in no folder; its account hides it (contracts/chat-sharing.md, "Plugins").
       const plugins = await this.pluginUses.forStep(run, tool, input);
@@ -120,9 +136,18 @@ export class ShareRootsService {
    * run's person can open now, `unplaced`. A step that works across folders (a search) is every
    * folder too, but placed.
    */
-  async rootsForStep(run: { workspaceId: string; startedBy: string }, tool: { name: string; server: string }, input: unknown): Promise<StepRoots> {
+  async rootsForStep(
+    run: { workspaceId: string; startedBy: string; chatId?: string | null },
+    tool: { name: string; server: string },
+    input: unknown,
+  ): Promise<StepRoots> {
     const places = stepPlaces(tool, input);
-    const teams = await this.teams(run.workspaceId);
+    // The run's chat's own files count as a folder of their own (a private root).
+    const files = !places.everywhere && places.paths.length ? await this.chatFiles(run.chatId) : null;
+    const teams: readonly TeamRoot[] = [
+      ...(await this.teams(run.workspaceId)),
+      ...(files ? [{ id: files.rootId, name: files.name, key: '', rootId: files.rootId }] : []),
+    ];
     const everywhere = async (unplaced: boolean): Promise<StepRoots> => ({ roots: await this.rootsOf(run.workspaceId, run.startedBy, teams), unplaced });
     if (places.everywhere) return everywhere(places.unplaced);
     const roots = new Set<string>();

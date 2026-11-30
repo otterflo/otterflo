@@ -11,6 +11,7 @@ import { type ActingAgent, accessTokenClaims, type RootGrants } from '../../toke
 import { signJwt } from '../../tokens/lib/jwt.js';
 import { SigningKeysService } from '../../tokens/services/signing-keys.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 
 /** The index reads files with its own token: every root, read only. Nothing it does is a change. */
 export const INDEX_READER = { userId: 'otterflo-tasks-index', name: 'Otterflo tasks index' } as const;
@@ -89,7 +90,9 @@ export class TaskStorageService {
   }
 
   /** Read access for building the index: to every root, or to one team folder (`rootId`). */
-  async forIndex(workspaceId: string, rootId?: string): Promise<TaskStorage> {
+  async forIndex(workspaceId: string, given?: string): Promise<TaskStorage> {
+    // Never a private root (a chat's files): its tasks aren't the workspace's (contracts/access-token.md, "Private roots").
+    const rootId = given && !isPrivateRootId(given) ? given : undefined;
     const cacheKey = `${workspaceId}:${rootId ?? '*'}`;
     const cached = this.indexTokens.get(cacheKey);
     let token = cached && cached.renewAt > Date.now() ? cached.token : null;

@@ -69,6 +69,39 @@ export const API_KEY_REQUIRED: readonly ModelProviderKind[] = ['anthropic', 'ope
  */
 export const FALLBACK_MODEL = { provider: 'anthropic', id: 'claude-sonnet-5-5' } as const;
 
+/**
+ * The models that see images, as `<provider>/<model>` (contracts/agent-runs.md, "Images in a run"):
+ * the runner's price table says the same (`images` in apps/runner/src/prices.rs; a test keeps them
+ * in step). An OpenAI-compatible model doesn't, until a workspace can say so.
+ */
+export const IMAGE_MODELS: ReadonlySet<string> = new Set([
+  'anthropic/claude-opus-5-5',
+  'anthropic/claude-sonnet-5-5',
+  'anthropic/claude-haiku-5-5',
+  'anthropic/claude-fable-5-2',
+  'openai/gpt-6.2-sol',
+  'openai/gpt-6.2-astra',
+  'openai/gpt-6.1-sol',
+  'openai/gpt-6.1-terra',
+  'openai/gpt-6-luna',
+  'openai/gpt-6-sol',
+  'google/gemini-4-hydrogen',
+  'google/gemini-4-carbon',
+  'google/gemini-4-argon',
+  'google/gemini-3.8-flash',
+  'mistral/mistral-large-4',
+  'mistral/mistral-small-2603',
+]);
+
+/**
+ * Whether a run's model sees images. A run on its person's own plan (model id `default`) uses
+ * Claude Code or Codex, whose models all do.
+ */
+export function seesImages(model: { provider: string; id: string }): boolean {
+  if (model.id === 'default') return model.provider === 'anthropic' || model.provider === 'openai';
+  return IMAGE_MODELS.has(`${model.provider}/${model.id}`);
+}
+
 export function isModelProvider(value: unknown): value is ModelProviderKind {
   return typeof value === 'string' && (MODEL_PROVIDERS as readonly string[]).includes(value);
 }

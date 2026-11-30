@@ -6,6 +6,7 @@ import type { RunReach } from '../../search/lib/scope.js';
 import type { DescribeFolderToolInput, WorkspaceMapToolInput, WorkspaceMapToolset } from '../lib/mcp-tools.js';
 import { renderMap } from '../lib/render.js';
 import type { MapView } from '../lib/view.js';
+import { RepoFoldersService } from './repo-folders.service.js';
 import { MAX_ANSWER_FOLDERS, nothingAt, personIntro, WorkspaceMapService } from './workspace-map.service.js';
 
 /** What the MCP server knows about the caller of one request. */
@@ -22,7 +23,10 @@ export interface WorkspaceMapToolContext {
  */
 @Injectable()
 export class WorkspaceMapToolsFactory {
-  constructor(private readonly maps: WorkspaceMapService) {}
+  constructor(
+    private readonly maps: WorkspaceMapService,
+    private readonly repos: RepoFoldersService,
+  ) {}
 
   for(context: WorkspaceMapToolContext): WorkspaceMapToolset {
     return {
@@ -59,6 +63,8 @@ export class WorkspaceMapToolsFactory {
     const folder = view.resolve(path);
     if (!folder) throw new ToolError(nothingAt(path, who));
     const shown = view.toView(folder, 1, { folders: MAX_ANSWER_FOLDERS, truncated: false });
+    // A repo folder: its open pull requests, as Reads keeps them (contracts/workspace-map.md, "Repository folders").
+    if (shown.repo) shown.repo = { ...shown.repo, openPullRequests: await this.repos.openPullRequests(context.workspaceId, shown.path).catch(() => null) };
     return {
       ...shown,
       children: (shown.children ?? []).map(({ note: _note, keyFiles: _keyFiles, databases: _databases, children: _children, ...child }) => child),

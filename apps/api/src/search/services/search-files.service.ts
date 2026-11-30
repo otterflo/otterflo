@@ -10,6 +10,7 @@ import { type ChangeEventRef, indexedFile, isTaskPath, MAX_CONTENT_BYTES, readsC
 import { grepColumns, type GrepRead, grepReadOf } from '../lib/grep-text.js';
 import { isGoneRow, SearchIndexService } from './search-index.service.js';
 import { SearchStorageService } from './search-storage.service.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 
 /** Files read at once. */
 const READ_CONCURRENCY = 8;
@@ -152,6 +153,8 @@ export class SearchFilesService {
    * with a token for its share root alone. Returns their ids.
    */
   async reconcile(workspaceId: string, rootId: string, folderId: string, seq: number | null = null): Promise<string[]> {
+    // A private root (a chat's files) is never searched (contracts/access-token.md, "Private roots").
+    if (isPrivateRootId(rootId)) return [];
     const session = await this.storage.forIndex(workspaceId, rootId);
     const { nodes } = await session.list({ under: folderId });
     const files = nodes.filter((node) => node.kind === 'file');
@@ -172,6 +175,7 @@ export class SearchFilesService {
    * path go.
    */
   async folderDeleted(workspaceId: string, rootId: string, folderPath: string, seq: number | null = null): Promise<void> {
+    if (isPrivateRootId(rootId)) return;
     const session = await this.storage.forIndex(workspaceId, rootId);
     const live = await session.resolve(folderPath).catch((error: unknown) => {
       if (isGone(error)) return null;

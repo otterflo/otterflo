@@ -3,7 +3,7 @@ import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, QueryFailedError, type Repository } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { conflict, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
@@ -14,7 +14,7 @@ import { StorageAccessService } from '../../tokens/services/storage-access.servi
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
-import type { CreateRepoMountDto, RepoMountDto, TaskBranchDto } from '../dto/github.dto.js';
+import type { CreateRepoMountDto, RepoMountDto, TaskBranchDto, UpdateRepoMountDto } from '../dto/github.dto.js';
 import type { PullRequestState } from '../lib/github-types.js';
 import { GithubInstallation } from '../entities/github-installation.entity.js';
 import { RepoMount } from '../entities/repo-mount.entity.js';
@@ -25,6 +25,7 @@ import { isAtOrInside, isRepoName, MountPathError, mountHolding, nests, parseMou
 export type { MountEntry };
 import { providerProblem } from '../lib/provider-errors.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
+import { RepoInfoService } from './repo-info.service.js';
 
 interface TeamRow {
   id: string;
@@ -60,6 +61,7 @@ export class RepoMountsService {
     private readonly tasks: TasksService,
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     private readonly agentFiles: AgentFilesNotifier,
+    private readonly info: RepoInfoService,
   ) {}
 
   // --- reading ---------------------------------------------------------------------------------
@@ -176,7 +178,41 @@ export class RepoMountsService {
       status: this.installations.connected(installation, mount.installationId) ? 'connected' : 'disconnected',
       createdBy: mount.creator ? { userId: mount.creator.id, name: displayName(mount.creator) } : null,
       createdAt: mount.createdAt,
+      summary: mount.summary ?? null,
+      summarySource: mount.summarySource ?? null,
+      description: mount.description ?? null,
+      languages: mount.languages ?? [],
+      readme: mount.readme ?? null,
+      infoAt: mount.infoAt ?? null,
     };
+  }
+
+  // --- what GitHub says about it (contracts/github.md, "Repo info") ------------------------------
+
+  /** `PATCH`: the summary by hand (owners and admins), or null to go back to the automatic one. */
+  async update(actor: Actor, mountId: string, input: UpdateRepoMountDto): Promise<RepoMountDto> {
+    const { mount } = await this.load(actor, mountId);
+    await this.access.requireAdmin(actor, mount.workspaceId, "change a repo's summary");
+    const summary = typeof input.summary === 'string' ? input.summary.replace(/\s+/g, ' ').trim() : null;
+    if (summary) {
+      await this.mounts.update({ id: mount.id }, { summary, summarySource: 'manual' });
+    } else {
+      await this.mounts.update({ id: mount.id }, { summarySource: null, summary: null });
+      // Back to automatic: what GitHub says now, else what was kept.
+      if ((await this.info.refresh(mount.id)) !== 'read') {
+        await this.mounts.update({ id: mount.id }, this.info.automatic(mount.description, mount.readme?.lines.join('\n') ?? null));
+      }
+    }
+    return this.get(actor, mountId);
+  }
+
+  /** `POST …/refresh`: reads the repo's info from GitHub again, for whoever can read its folder. */
+  async refresh(actor: Actor, mountId: string): Promise<RepoMountDto> {
+    await this.get(actor, mountId);
+    const outcome = await this.info.refresh(mountId);
+    if (outcome === 'not_connected') throw unavailable("GitHub isn't connected for this repo right now. An owner or admin installs the App again in Settings › Plugins.");
+    if (outcome === 'failed') throw unavailable("GitHub can't be read right now, so the repo's info wasn't refreshed. What was kept stays.");
+    return this.get(actor, mountId);
   }
 
   // --- changing --------------------------------------------------------------------------------
@@ -241,6 +277,10 @@ export class RepoMountsService {
           private: repo.private,
           nodeId: folder.id,
           createdBy: actor.userId,
+          // What GitHub said already; the README and the languages are read right after (contracts/github.md, "Repo info").
+          description: repo.description?.trim() || null,
+          languages: repo.language ? [repo.language] : [],
+          ...this.info.automatic(repo.description ?? null, null),
         }),
       );
     } catch (error) {
@@ -251,6 +291,7 @@ export class RepoMountsService {
       throw error;
     }
     await this.agentFiles.touch(workspaceId, { teams: [team.id] }, 'repo_mounted');
+    this.info.refreshSoon(saved.id);
     const loaded = await this.mounts.findOneOrFail({ where: { id: saved.id }, relations: { creator: true } });
     return this.toDto(loaded, viewer.teams, installation)!;
   }

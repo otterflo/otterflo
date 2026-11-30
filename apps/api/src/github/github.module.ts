@@ -33,6 +33,10 @@ import { RepoMountsService } from './services/repo-mounts.service.js';
 import { McpModule } from '../mcp/mcp.module.js';
 import { GithubToolsService } from './services/github-tools.service.js';
 import { RepoReadsService } from './services/repo-reads.service.js';
+import { RepoInfoService } from './services/repo-info.service.js';
+import { RepoFileToolsService } from './services/repo-file-tools.service.js';
+import { RepoMapHooksService } from './services/repo-map-hooks.service.js';
+import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 
 /**
  * GitHub (contracts/github.md): a workspace's link to GitHub, repos mounted at paths in team
@@ -44,7 +48,7 @@ import { RepoReadsService } from './services/repo-reads.service.js';
  * tools refuse writes in repo folders with RepoMountsService.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule, forwardRef(() => McpModule)],
+  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule, WorkspaceMapModule, forwardRef(() => McpModule)],
   controllers: [
     GithubController,
     GithubSetupController,
@@ -80,9 +84,15 @@ import { RepoReadsService } from './services/repo-reads.service.js';
     // The reads of a mounted repo: a runner's mirror first, else the provider's REST (contracts/github.md, "Reads").
     RepoMirrorClient,
     RepoReadsService,
+    // What agents and the map say about a repo, kept on its mount (contracts/github.md, "Repo info").
+    RepoInfoService,
+    // The MCP file tools inside a repo folder, read only (contracts/github.md, "Agents' file tools in a repo folder").
+    RepoFileToolsService,
+    // The map's repo folders: a mount's info read the first time it shows, and open pull requests for describe_folder.
+    RepoMapHooksService,
     // The GitHub tools on the MCP server (contracts/agents-anywhere.md, "GitHub tools").
     GithubToolsService,
   ],
-  exports: [RepoMountsService, GithubToolsService],
+  exports: [RepoMountsService, GithubToolsService, RepoFileToolsService],
 })
 export class GithubModule {}

@@ -69,6 +69,81 @@ pub fn cost_cents(rates: Rates, usage: StepUsage, search_dollars: Option<f64>) -
     Some((tokens / 1_000_000.0 + searches) * 100.0)
 }
 
+/// What one inline image is reserved as, in input tokens, in place of its base64 text: above
+/// every provider's largest image after its own resizing, as their docs said on 2026-11-30
+/// (Anthropic about 6,600, Mistral about 4,100, OpenAI and Google less). Its actual tokens come
+/// back in the provider's usage, as the rest of the input's do.
+pub const IMAGE_WORST_TOKENS: u64 = 10_000;
+
+/// The images a call sends inline: how many, and the bytes of their base64 text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct InlineImages {
+    pub count: u64,
+    pub bytes: u64,
+}
+
+impl InlineImages {
+    /// Finds them anywhere in a call's JSON: Anthropic's `image` blocks with a `base64` source,
+    /// Chat Completions' `image_url` and the Responses API's `input_image` with a `data:` URL
+    /// (in messages and in tool results alike).
+    pub fn find(value: &serde_json::Value) -> InlineImages {
+        use serde_json::Value;
+        let mut found = InlineImages::default();
+        let mut stack = vec![value];
+        while let Some(value) = stack.pop() {
+            match value {
+                Value::Array(items) => stack.extend(items),
+                Value::Object(object) => {
+                    let kind = object.get("type").and_then(Value::as_str);
+                    let data = match kind {
+                        Some("image") => object
+                            .get("source")
+                            .filter(|s| s.get("type").and_then(Value::as_str) == Some("base64"))
+                            .and_then(|s| s.get("data"))
+                            .and_then(Value::as_str),
+                        Some("image_url" | "input_image") => match object.get("image_url") {
+                            Some(Value::String(url)) => Some(url.as_str()),
+                            Some(Value::Object(inner)) => inner.get("url").and_then(Value::as_str),
+                            _ => None,
+                        }
+                        .filter(|url| url.starts_with("data:image/")),
+                        _ => None,
+                    };
+                    match data {
+                        Some(data) => {
+                            found.count += 1;
+                            found.bytes += data.len() as u64;
+                        }
+                        None => stack.extend(object.values()),
+                    }
+                }
+                _ => {}
+            }
+        }
+        found
+    }
+}
+
+/// [`worst_case_usage`] for a call that sends `images` inline: their base64 text isn't counted
+/// by its size, and each image counts as [`IMAGE_WORST_TOKENS`] instead.
+pub fn worst_case_usage_with_images(
+    body_bytes: usize,
+    images: InlineImages,
+    max_output_tokens: u64,
+    web_input_tokens: u64,
+    web_searches: u64,
+) -> StepUsage {
+    let text_bytes = (body_bytes as u64).saturating_sub(images.bytes) as usize;
+    let mut usage = worst_case_usage(
+        text_bytes,
+        max_output_tokens,
+        web_input_tokens,
+        web_searches,
+    );
+    usage.input_tokens += images.count * IMAGE_WORST_TOKENS;
+    usage
+}
+
 /// A call's worst case in tokens, before it goes out: its input estimated from its size (plus
 /// what web tools may add to it), all the output it may write, and every web search it may run.
 pub fn worst_case_usage(
@@ -98,6 +173,40 @@ pub fn worst_case_cents(rates: Rates, write: f64, worst: StepUsage, search_cents
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn counts_inline_images_as_images_not_as_their_base64_text() {
+        let data = "A".repeat(4_000_000);
+        let anthropic = serde_json::json!({ "messages": [{ "role": "user", "content": [
+            { "type": "text", "text": "What is this?" },
+            { "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": data } },
+            { "type": "image", "source": { "type": "url", "url": "https://example.com/a.png" } },
+        ] }] });
+        let found = InlineImages::find(&anthropic);
+        assert_eq!(
+            found,
+            InlineImages {
+                count: 1,
+                bytes: 4_000_000
+            }
+        );
+        let chat = serde_json::json!({ "messages": [{ "role": "user", "content": [
+            { "type": "image_url", "image_url": { "url": format!("data:image/png;base64,{data}") } },
+            { "type": "image_url", "image_url": "data:image/jpeg;base64,AAAA" },
+        ] }] });
+        assert_eq!(InlineImages::find(&chat).count, 2);
+        let body = anthropic.to_string().len();
+        let usage = worst_case_usage_with_images(body, found, 1_000, 0, 0);
+        // A screenshot of 4 MB reserves 10,000 tokens, not a million.
+        assert!(
+            usage.input_tokens > IMAGE_WORST_TOKENS
+                && usage.input_tokens < IMAGE_WORST_TOKENS + 200
+        );
+        assert_eq!(
+            worst_case_usage_with_images(body, InlineImages::default(), 1_000, 0, 0),
+            worst_case_usage(body, 1_000, 0, 0)
+        );
+    }
 
     const SONNET: Rates = Rates {
         input: 2.0,

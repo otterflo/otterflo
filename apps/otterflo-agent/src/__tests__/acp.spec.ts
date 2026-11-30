@@ -88,6 +88,60 @@ describe('the built-in agent over ACP', () => {
     });
   });
 
+  it('takes image blocks only when its run file says the model sees images', async () => {
+    const capability = async (path: string) =>
+      (await start(path).request<{ agentCapabilities: { promptCapabilities: { image: boolean } } }>('initialize', { protocolVersion: 1, clientCapabilities: {}, clientInfo: { name: 'test' } }))
+        .agentCapabilities.promptCapabilities.image;
+    expect(await capability(runFile({}, { images: true }))).toBe(true);
+    expect(await capability(runFile())).toBe(false);
+    expect(await capability(join(dir, 'missing.json'))).toBe(false);
+  });
+
+  // A 1 × 1 PNG, as an ACP image block carries it.
+  const PIXEL = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==';
+  const withImage = (client: AcpClient, sessionId: string, mimeType = 'image/png') =>
+    client.request<{ stopReason: string }>('session/prompt', {
+      sessionId,
+      prompt: [
+        { type: 'text', text: 'What does this screenshot show?' },
+        { type: 'image', data: PIXEL, mimeType },
+      ],
+    });
+
+  it('sends an attached image to a Chat Completions model as an image_url with a data: URL', async () => {
+    const client = start(runFile({}, { images: true }));
+    const sessionId = await session(client);
+    model.queue({ text: 'A single gray pixel.' });
+    expect(await withImage(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const last = (model.calls[0]!.body.messages as Array<{ role: string; content: unknown }>).at(-1)!;
+    expect(last.role).toBe('user');
+    expect(last.content).toEqual([
+      { type: 'text', text: 'What does this screenshot show?' },
+      { type: 'image_url', image_url: { url: `data:image/png;base64,${PIXEL}` } },
+    ]);
+  });
+
+  it('sends an attached image to an Anthropic model as a base64 image block', async () => {
+    const client = start(runFile({}, { provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic', images: true }));
+    const sessionId = await session(client);
+    model.queue({ text: 'A single gray pixel.' });
+    expect(await withImage(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    // Anthropic joins the history's last user message and this one: the image comes right after this one's text.
+    const content = model.calls[0]!.body.messages.at(-1).content as Array<Record<string, unknown>>;
+    expect(content.at(-2)).toMatchObject({ type: 'text', text: 'What does this screenshot show?' });
+    expect(content.at(-1)).toMatchObject({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: PIXEL } });
+  });
+
+  it('says so in the message, never silently, when an image block reaches a model that can\'t see images', async () => {
+    const client = start(runFile());
+    const sessionId = await session(client);
+    model.queue({ text: "I can't see it." });
+    expect(await withImage(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const last = (model.calls[0]!.body.messages as Array<{ content: unknown }>).at(-1)!;
+    expect(last.content).toBe("What does this screenshot show?\n\nAn attached image isn't shown to you: this model can't see images.");
+    expect(JSON.stringify(model.calls[0]!.body)).not.toContain(PIXEL);
+  });
+
   it('answers in text: one message per model call, the system prompt and history from the run file', async () => {
     const client = start();
     const sessionId = await session(client);

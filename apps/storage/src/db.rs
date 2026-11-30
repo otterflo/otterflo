@@ -364,10 +364,12 @@ pub async fn root_by_key(
     .await
 }
 
+/// The workspace's live team folders: its share roots but private ones.
 pub async fn live_roots(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<Vec<NodeRow>> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
-         WHERE workspace_id = $1 AND parent_id IS NULL AND deleted_at IS NULL ORDER BY name_key, id"
+         WHERE workspace_id = $1 AND parent_id IS NULL AND deleted_at IS NULL \
+             AND NOT storage.is_private_root(id) ORDER BY name_key, id"
     )))
     .bind(workspace_id)
     .fetch_all(conn)
@@ -382,7 +384,7 @@ pub async fn tree_nodes(
 ) -> sqlx::Result<Vec<NodeRow>> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
-         WHERE workspace_id = $1 AND deleted_at IS NULL AND ($2 OR root_id = ANY($3))"
+         WHERE workspace_id = $1 AND deleted_at IS NULL AND (($2 AND NOT storage.is_private_root(root_id)) OR root_id = ANY($3))"
     )))
     .bind(workspace_id)
     .bind(roots.is_all())
@@ -400,7 +402,7 @@ pub async fn changed_nodes(
 ) -> sqlx::Result<Vec<NodeRow>> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
-         WHERE workspace_id = $1 AND change_seq > $2 AND ($3 OR root_id = ANY($4))"
+         WHERE workspace_id = $1 AND change_seq > $2 AND (($3 AND NOT storage.is_private_root(root_id)) OR root_id = ANY($4))"
     )))
     .bind(workspace_id)
     .bind(since)
@@ -557,7 +559,7 @@ pub async fn listing(
         None => {
             "SELECT id, 1, '/' || name FROM storage.nodes \
              WHERE workspace_id = $1 AND parent_id IS NULL AND deleted_at IS NULL \
-                 AND ($2 OR id = ANY($3))"
+                 AND (($2 AND NOT storage.is_private_root(id)) OR id = ANY($3))"
         }
     };
     let sql = format!(
@@ -934,7 +936,8 @@ pub async fn version_content(conn: &mut PgConnection, row: &VersionRow) -> sqlx:
 
 /// The size of each of `hashes` that the workspace has and a token may know about: chunks of
 /// files in the roots it can read (`readable`), and chunks its person (`user_id`) uploaded less
-/// than `claim_age` ago. A token that reads every root knows about every chunk.
+/// than `claim_age` ago. A token that reads every root (`"*"`) knows about the chunks of files in
+/// every root but private ones: never that a private root holds a chunk.
 pub async fn visible_chunks(
     conn: &mut PgConnection,
     workspace_id: Uuid,
@@ -946,8 +949,7 @@ pub async fn visible_chunks(
     let rows: Vec<(Vec<u8>, i32)> = sqlx::query_as(
         "SELECT c.hash, c.size FROM storage.chunks c \
          WHERE c.workspace_id = $1 AND c.hash = ANY($2) AND ( \
-             $3 \
-             OR EXISTS ( \
+             EXISTS ( \
                  SELECT 1 FROM storage.chunk_claims cl \
                  WHERE cl.workspace_id = c.workspace_id AND cl.hash = c.hash AND cl.user_id = $5 \
                      AND cl.claimed_at > now() - make_interval(secs => $6)) \
@@ -955,7 +957,8 @@ pub async fn visible_chunks(
                  SELECT 1 FROM storage.version_chunks vc \
                  JOIN storage.versions v ON v.id = vc.version_id \
                  JOIN storage.nodes n ON n.id = v.node_id \
-                 WHERE vc.workspace_id = c.workspace_id AND vc.hash = c.hash AND n.root_id = ANY($4)))",
+                 WHERE vc.workspace_id = c.workspace_id AND vc.hash = c.hash \
+                     AND (($3 AND NOT storage.is_private_root(n.root_id)) OR n.root_id = ANY($4))))",
     )
     .bind(workspace_id)
     .bind(
@@ -1194,18 +1197,20 @@ pub async fn chunk_in_roots(
     conn: &mut PgConnection,
     workspace_id: Uuid,
     hash: &Hash,
-    roots: &[Uuid],
+    roots: &RootFilter,
 ) -> sqlx::Result<bool> {
     sqlx::query_scalar(
         "SELECT EXISTS ( \
              SELECT 1 FROM storage.version_chunks vc \
              JOIN storage.versions v ON v.id = vc.version_id \
              JOIN storage.nodes n ON n.id = v.node_id \
-             WHERE vc.workspace_id = $1 AND vc.hash = $2 AND n.root_id = ANY($3))",
+             WHERE vc.workspace_id = $1 AND vc.hash = $2 \
+                 AND (($3 AND NOT storage.is_private_root(n.root_id)) OR n.root_id = ANY($4)))",
     )
     .bind(workspace_id)
     .bind(hash.as_bytes().as_slice())
-    .bind(roots)
+    .bind(roots.is_all())
+    .bind(roots.ids())
     .fetch_one(conn)
     .await
 }

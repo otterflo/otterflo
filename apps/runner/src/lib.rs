@@ -21,6 +21,7 @@ pub mod git_proxy;
 pub mod git_reads;
 pub mod git_worktree;
 pub mod harness;
+pub mod images;
 pub mod host_reach;
 pub mod host_view;
 pub mod machine_box;

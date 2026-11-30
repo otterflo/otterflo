@@ -5,6 +5,7 @@ import { checkTaskText } from '../../tasks/lib/task-check.js';
 import { NOT_TEXT } from '../../tasks/lib/task-file.js';
 import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/lib/task-paths.js';
 import { teamFileRefusal } from '../../instructions/lib/team-file.js';
+import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 
 /** Files larger than this are described, not returned. */
@@ -86,6 +87,12 @@ const tooLarge = (size: number | null) =>
  * with one access token. Results are plain objects; the MCP server sends them as JSON text.
  */
 export class WorkspaceFiles {
+  /**
+   * Whether read_file answers an image with the image itself: false for a run whose model can't
+   * see images (contracts/agent-runs.md, "Images in a run"). Set by the MCP controller.
+   */
+  seesImages = true;
+
   constructor(private readonly storage: StorageSession) {}
 
   /** Up to MAX_ENTRIES nodes `depth` levels below a folder, from the storage service's listing. */
@@ -110,20 +117,44 @@ export class WorkspaceFiles {
     const node = await this.file(path);
     // Read a version by its number, so the content is the one whose size is checked here.
     const wanted = await this.versionOf(node, input.version);
+    // An image comes back as an image (contracts/agent-runs.md, "Images in a run"); a file that
+    // isn't one after all reads on as below.
+    if (maybeImage(node.path, wanted.mediaType)) {
+      const shown = await this.readImage(node, wanted, path);
+      if (shown) return shown;
+    }
     if (wanted.size !== null && wanted.size > MAX_READ_BYTES) {
-      return { meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note: tooLarge(wanted.size) };
+      return { meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note: tooLarge(wanted.size), image: null };
     }
     // Never holds more than the limit, even when the content is larger than its size said.
     const content = await this.storage
       .readContent(node.id, wanted.version ?? undefined, { maxBytes: MAX_READ_BYTES })
       .catch((error) => (error instanceof FileTooLargeError ? null : explain(error, path)));
     if (!content) {
-      return { meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note: tooLarge(wanted.size) };
+      return { meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note: tooLarge(wanted.size), image: null };
     }
     const meta = this.meta(node, content.version ?? wanted.version, content.bytes.length, content.mediaType);
     const text = decodeText(content.bytes);
-    if (text === null) return { meta, text: null, note: 'Binary file: only its details are shown.' };
-    return { meta, text, note: null };
+    if (text === null) return { meta, text: null, note: 'Binary file: only its details are shown.', image: null };
+    return { meta, text, note: null, image: null };
+  }
+
+  /** read_file on what may be an image: the image, its details with a note, or null when it isn't one. */
+  private async readImage(node: StorageNode, wanted: { version: number | null; size: number | null; mediaType: string | null }, path: string) {
+    const details = (note: string) => ({ meta: this.meta(node, wanted.version, wanted.size, wanted.mediaType), text: null, note, image: null });
+    const tooBig = (size: number | null) =>
+      details(`This image is ${size === null ? 'over 5 MiB' : sizeText(size)}, and images are shown up to 5 MiB, so only its details are shown.`);
+    if (wanted.size !== null && wanted.size > MAX_IMAGE_BYTES) return tooBig(wanted.size);
+    const content = await this.storage
+      .readContent(node.id, wanted.version ?? undefined, { maxBytes: MAX_IMAGE_BYTES })
+      .catch((error) => (error instanceof FileTooLargeError ? null : explain(error, path)));
+    if (!content) return tooBig(null);
+    const checked = checkImage(content.bytes);
+    if (checked.kind === 'not-image') return null;
+    const meta = this.meta(node, content.version ?? wanted.version, content.bytes.length, checked.kind === 'image' ? checked.mimeType : content.mediaType);
+    if (checked.kind === 'refused') return { meta, text: null, note: checked.note, image: null };
+    if (!this.seesImages) return { meta, text: null, note: "This is an image, and the run's model can't see images, so only its details are shown.", image: null };
+    return { meta: { ...meta, width: checked.width, height: checked.height }, text: null, note: null, image: { data: checked.data, mimeType: checked.mimeType } };
   }
 
   /** The version read_file reads, with its size: the latest, or `version` from the file's history. */

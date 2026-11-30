@@ -11,6 +11,7 @@ import { createMcpServer } from '../mcp-server.js';
 import { decodeText, mediaTypeFor, normalizePath, ToolError } from '../paths.js';
 import { type RunTeam, type TaskToolset, teamScopedTasks } from '../run-scope.js';
 import type { ToolGate } from '../tool-gate.js';
+import { MAX_IMAGE_BYTES } from '../images.js';
 import { describeAuthor, MAX_ENTRIES, MAX_READ_BYTES, WorkspaceFiles } from '../workspace-files.js';
 
 /** A client connected to a server made by createMcpServer, in memory. */
@@ -295,6 +296,76 @@ describe('read_file and large versions', () => {
     fake.contents.set('/General/a.md@1', Buffer.alloc(MAX_READ_BYTES + 1, 0x61));
     const read = await workspace.readFile({ path: '/General/a.md' });
     expect(read).toMatchObject({ text: null, note: expect.stringMatching(/^Too large to show/) });
+  });
+});
+
+describe('read_file on an image (contracts/agent-runs.md, "Images in a run")', () => {
+  /** A PNG's signature and header with its size: enough for read_file's checks. */
+  const png = (width: number, height: number, length = 33) => {
+    const bytes = Buffer.alloc(length);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).copy(bytes);
+    bytes.write('IHDR', 12, 'latin1');
+    bytes.writeUInt32BE(width, 16);
+    bytes.writeUInt32BE(height, 20);
+    return bytes;
+  };
+  const add = async (fake: FakeStorage, name: string, bytes: Buffer, mediaType = 'image/png') => {
+    const node = (await fake.createFile('root', name, bytes, mediaType)).node;
+    return node.path;
+  };
+
+  it('answers an image with the image itself, its details and its size in pixels', async () => {
+    const { fake, files: workspace } = files();
+    // A pasted screenshot in its chat's own root reads the same way.
+    const path = await add(fake, 'Pasted image 2026-11-30 at 09.15.02.png', png(1280, 720));
+    const read = await workspace.readFile({ path });
+    expect(read.text).toBeNull();
+    expect(read.note).toBeNull();
+    expect(read.image).toEqual({ mimeType: 'image/png', data: png(1280, 720).toString('base64') });
+    expect(read.meta).toMatchObject({ mediaType: 'image/png', width: 1280, height: 720, size: 33 });
+  });
+
+  it("gives a run whose model can't see images the details and a note", async () => {
+    const { fake, files: workspace } = files();
+    const path = await add(fake, 'shot.png', png(10, 10));
+    workspace.seesImages = false;
+    const read = await workspace.readFile({ path });
+    expect(read).toMatchObject({ text: null, image: null, note: "This is an image, and the run's model can't see images, so only its details are shown." });
+  });
+
+  it('says which limit an image passes, never reading one too large by its size', async () => {
+    const { fake, files: workspace } = files();
+    const wide = await add(fake, 'wide.png', png(9000, 100));
+    expect((await workspace.readFile({ path: wide })).note).toBe(
+      'This image is 9000 × 100 pixels, and images are shown up to 8000 pixels a side, so only its details are shown.',
+    );
+    const big = await add(fake, 'big.png', png(100, 100, MAX_IMAGE_BYTES + 1));
+    fake.reads = [];
+    const read = await workspace.readFile({ path: big });
+    expect(read).toMatchObject({ image: null, note: 'This image is 5.2 MB, and images are shown up to 5 MiB, so only its details are shown.' });
+    expect(fake.reads).toEqual([]);
+  });
+
+  it('sends the image to MCP clients as an image content block after its details', async () => {
+    const { fake, files: workspace } = files();
+    const path = await add(fake, 'shot.png', png(640, 480));
+    const server = createMcpServer(async () => workspace);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(clientSide);
+    const result = (await client.callTool({ name: 'read_file', arguments: { path } })) as { content: Array<Record<string, unknown>> };
+    expect(result.content.map((block) => block.type)).toEqual(['text', 'image']);
+    expect(JSON.parse(result.content[0]!.text as string)).toMatchObject({ path, width: 640, height: 480 });
+    expect(result.content[1]).toEqual({ type: 'image', data: png(640, 480).toString('base64'), mimeType: 'image/png' });
+  });
+
+  it('reads a file named like an image that is not one as before', async () => {
+    const { fake, files: workspace } = files();
+    const path = await add(fake, 'notes.png', Buffer.from('plain words'), 'text/plain');
+    expect(await workspace.readFile({ path })).toMatchObject({ text: 'plain words', image: null });
+    const other = await add(fake, 'data.bin', Buffer.from([0xff, 0xfe, 0xfd]), 'application/octet-stream');
+    expect(await workspace.readFile({ path: other })).toMatchObject({ image: null, note: 'Binary file: only its details are shown.' });
   });
 });
 

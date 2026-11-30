@@ -207,9 +207,10 @@ pub async fn put_chunk(
             "The body does not hash to the chunk's hash",
         ));
     }
-    let reads_all = access.grants.roots_with(Action::Read).is_all();
-    // A token that can't read every root gets the same work whether the chunk was there or
-    // not, so neither the answer nor its timing tells it what other team folders hold.
+    // No token reads every root: `"*"` leaves out private roots (contracts/access-token.md,
+    // "Private roots"). So every token gets the same work whether the chunk was there or not, and
+    // neither the answer nor its timing tells it what other folders hold.
+    let reads_all = false;
     let stored = chunks::store(&state, access.workspace_id, &hash, data, !reads_all).await?;
     if !reads_all {
         db::claim_chunk(
@@ -257,16 +258,13 @@ pub async fn get_chunk(
         let size = db::chunk_size(&mut conn, access.workspace_id, &hash)
             .await?
             .ok_or_else(missing)?;
-        // Only chunks of files the token may read.
-        match access.grants.roots_with(Action::Read) {
-            RootFilter::All => {}
-            RootFilter::Only(roots) => {
-                if roots.is_empty()
-                    || !db::chunk_in_roots(&mut conn, access.workspace_id, &hash, &roots).await?
-                {
-                    return Err(missing());
-                }
-            }
+        // Only chunks of files the token may read: for `"*"`, files in every root but private
+        // ones (contracts/access-token.md, "Private roots").
+        let readable = access.grants.roots_with(Action::Read);
+        if readable == RootFilter::Only(Vec::new())
+            || !db::chunk_in_roots(&mut conn, access.workspace_id, &hash, &readable).await?
+        {
+            return Err(missing());
         }
         size
     };

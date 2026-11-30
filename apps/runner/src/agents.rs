@@ -528,6 +528,7 @@ pub(crate) mod tests {
             workspace_map: None,
             agent_files: None,
             session: None,
+            images: Vec::new(),
         }
     }
 
@@ -538,6 +539,7 @@ pub(crate) mod tests {
             api_key: key.map(str::to_string),
             base_url: base.map(str::to_string),
             fast_id: None,
+            images: true,
         }
     }
 

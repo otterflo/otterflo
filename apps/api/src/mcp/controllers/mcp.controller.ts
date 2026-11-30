@@ -82,6 +82,8 @@ import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { suspendedChangeMessage } from '../../workspaces/lib/suspensions.js';
+import { seesImages } from '../../model-providers/lib/model-catalog.js';
+import { RepoFileToolsService, type RepoToolContext, withRepoGrep, withRepoReads } from '../../github/services/repo-file-tools.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -226,6 +228,7 @@ export class McpController {
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
     private readonly suspensions: SuspensionGate,
+    private readonly repoFiles: RepoFileToolsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -656,8 +659,22 @@ export class McpController {
     // A run kept to one folder (onboarding's company knowledge run) changes files there only.
     const scope = run ? (await run()).writeScope : null;
     const files = scope ? new ScopedWorkspaceFiles(session, scope.path) : new WorkspaceFiles(session);
-    // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts").
-    return guardRepoFolders(files, async (path) => this.repoMounts.refusalFor(actor.apiKey!.workspaceId, normalizePath(path), run ? await run() : null));
+    // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
+    if (run) files.seesImages = seesImages((await run()).model);
+    // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
+    // reads go to the repo, read only ("Agents' file tools in a repo folder").
+    const guarded = guardRepoFolders(files, async (path) => this.repoMounts.refusalFor(actor.apiKey!.workspaceId, normalizePath(path), run ? await run() : null));
+    return withRepoReads(guarded, this.repoFiles, this.repoContext(actor, team, run));
+  }
+
+  /** Who reads a repo folder for this request: the person, a task run's branch and team folder. */
+  private repoContext(actor: Actor, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): RepoToolContext {
+    return {
+      actor,
+      workspaceId: actor.apiKey!.workspaceId,
+      run: async () => (run ? await run() : null),
+      teamRootId: async () => (await team())?.rootId ?? null,
+    };
   }
 
   /** A storage token as the key's owner and this agent (a run's is kept for a few seconds); a task run's reaches its team's folder only. */
@@ -684,6 +701,11 @@ export class McpController {
 
   /** search and grep_files as the key's owner, or the run's person with what the run reaches (contracts/search.md). */
   private search(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
+    // grep_files in a repo folder scans the repo (contracts/github.md, "Agents' file tools in a repo folder").
+    return withRepoGrep(this.searchToolset(actor, agent, team, run), this.repoFiles, this.repoContext(actor, team, run));
+  }
+
+  private searchToolset(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
     return this.searchTools.for({
       actor,
       workspaceId: actor.apiKey!.workspaceId,

@@ -47,6 +47,8 @@ export interface FakeRepo extends RepoInfo {
   checks: Map<string, CheckInfo[]>;
   /** The upstream the runner fetches from, when it is a real repo (a local bare repo in development). */
   gitUrl?: string;
+  /** Bytes of code per language, as `GET /repos/{repo}/languages` answers; null: the main language alone. */
+  languages?: Record<string, number> | null;
 }
 
 export interface FakePull extends PullDetails {
@@ -131,7 +133,16 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   addRepo(
     installationId: string,
     repo: string,
-    options: { defaultBranch?: string; private?: boolean; description?: string; language?: string; pushedAt?: string; gitUrl?: string; files?: Record<string, string | Buffer> } = {},
+    options: {
+      defaultBranch?: string;
+      private?: boolean;
+      description?: string;
+      language?: string;
+      languages?: Record<string, number>;
+      pushedAt?: string;
+      gitUrl?: string;
+      files?: Record<string, string | Buffer>;
+    } = {},
   ): void {
     const defaultBranch = options.defaultBranch ?? 'main';
     const files = new Map(Object.entries(options.files ?? { 'README.md': `# ${repo.split('/')[1]}\n` }));
@@ -142,6 +153,7 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
       defaultBranch,
       description: options.description ?? null,
       language: options.language ?? null,
+      languages: options.languages ?? null,
       pushedAt: options.pushedAt ?? null,
       installationId,
       branches: new Map([[defaultBranch, this.commit(repo, defaultBranch, files, 0, {})]]),
@@ -272,6 +284,12 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   async repository(link: GithubLink, repo: string): Promise<RepoInfo> {
     this.failing();
     return this.info(this.visible(link, repo));
+  }
+
+  async languages(link: GithubLink, repo: string): Promise<Record<string, number>> {
+    this.failing();
+    const found = this.visible(link, repo);
+    return found.languages ?? (found.language ? { [found.language]: 1 } : {});
   }
 
   async branchExists(link: GithubLink, repo: string, branch: string): Promise<boolean> {

@@ -114,7 +114,8 @@ export function createMcpServer(
     {
       title: 'Read a file',
       description:
-        'The text of a file (UTF-8), the latest version or an earlier one. Binary and very large files return their details only.',
+        'The text of a file (UTF-8), the latest version or an earlier one. An image (PNG, JPEG, GIF or WebP, up to 5 MiB) ' +
+        'comes back as an image when your model can see images. Other binary and very large files return their details only.',
       inputSchema: {
         path,
         version: version.optional().describe('An earlier version to read. Defaults to the latest.'),
@@ -123,9 +124,14 @@ export function createMcpServer(
     },
     (args) =>
       run(open, async (files) => {
-        const { meta, text, note } = await files.readFile(args);
+        const { meta, text, note, image } = await files.readFile(args);
         return {
-          content: [json(note ? { ...meta, note } : meta), ...(text !== null ? [{ type: 'text' as const, text }] : [])],
+          content: [
+            json(note ? { ...meta, note } : meta),
+            ...(text !== null ? [{ type: 'text' as const, text }] : []),
+            // An image's own content block (contracts/agent-runs.md, "Images in a run").
+            ...(image ? [{ type: 'image' as const, data: image.data, mimeType: image.mimeType }] : []),
+          ],
         };
       }),
   );

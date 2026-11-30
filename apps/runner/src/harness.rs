@@ -24,6 +24,8 @@ pub struct HarnessModel {
     pub base_url: Option<String>,
     /// The model for the agent's small, quick calls.
     pub fast_id: Option<String>,
+    /// The model sees images (`prices::sees_images`).
+    pub images: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -73,6 +75,9 @@ pub struct HarnessRun {
     /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
     /// woken for the run and kept after it. None: a sandbox of its own, removed at the end.
     pub session: Option<crate::sessions::RunSession>,
+    /// The images attached to the run's chat message, for its first prompt (contracts/agent-runs.md,
+    /// "Images in a run"), read and checked; or why each can't be sent.
+    pub images: Vec<crate::images::AttachedImage>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -610,6 +615,7 @@ mod tests {
                 api_key: None,
                 base_url: None,
                 fast_id: None,
+                images: false,
             },
             mcp_servers: vec![],
             rules: Rules::new(),
@@ -620,6 +626,7 @@ mod tests {
             workspace_map: None,
             agent_files: None,
             session: None,
+            images: Vec::new(),
         }
     }
 

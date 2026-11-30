@@ -109,11 +109,18 @@ export interface RepoInfo {
   defaultBranch: string | null;
   build: string | null;
   test: string | null;
+  /** What the mount keeps from GitHub (contracts/github.md, "Repo info"). */
+  summary: string | null;
+  description: string | null;
+  languages: string[];
+  /** How many pull requests are open: `describe_folder` only; null in the map. */
+  openPullRequests: number | null;
 }
 
-/** A GitHub repository mounted at a path in the tree. */
+/** A GitHub repository mounted at a path in the tree, with its README's first lines for the folder's note. */
 export interface RepoFolder extends RepoInfo {
   path: string;
+  readme?: MapNote | null;
 }
 
 /** A folder as an answer shows it (REST, describe_folder): "A folder" in the contract. */

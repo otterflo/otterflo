@@ -1231,6 +1231,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
             api_key: None,
             base_url: None,
             fast_id: None,
+            images: false,
         },
         mcp_servers: Vec::new(),
         rules: otterflo_runner::rules::Rules::new(),
@@ -1251,6 +1252,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
         )),
         agent_files: None,
         session: None,
+        images: Vec::new(),
     };
     let mounting = Instant::now();
     let mounted = workspace_view::mount(box_dyn, view, "claude-code", &harness_run)

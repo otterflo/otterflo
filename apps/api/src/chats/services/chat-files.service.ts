@@ -1,0 +1,76 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { forbidden, notFound } from '../../common/lib/errors.js';
+import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
+import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import type { ChatFilesTokenDto } from '../dto/chats.dto.js';
+import type { Chat } from '../entities/chat.entity.js';
+import { chatFilesRootName, privateRootId } from '../lib/chat-files.js';
+
+/**
+ * A chat's own files (contracts/product-api.md, "Pasting and dropping files into a message"): the
+ * pasted and dropped ones live in a private share root of the chat's (contracts/access-token.md,
+ * "Private roots"), made with the first one. Its access is exactly the chat's: a token naming only
+ * that root, for its creator and its members, never for anyone else.
+ */
+@Injectable()
+export class ChatFilesService {
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly readers: ChatReadersService,
+    private readonly access: WorkspaceAccessService,
+    private readonly storageAccess: StorageAccessService,
+    private readonly internal: StorageInternalClient,
+  ) {}
+
+  /**
+   * `POST /v1/chats/:chatId/files-token`: `list`, `read` and `write` for the chat's creator and its
+   * `reply` members (the root is made the first time), `list` and `read` for `view` members, `403`
+   * for anyone else (owners and admins of the workspace included), `404` for a `view` member before
+   * the chat has files.
+   */
+  async token(actor: Actor, chatId: string): Promise<ChatFilesTokenDto> {
+    const found = await this.readers.find(chatId, actor.userId);
+    if (!found) throw notFound('Chat not found.');
+    await this.access.membership(actor, found.chat.workspaceId).catch(() => {
+      throw notFound('Chat not found.');
+    });
+    if (!found.access) throw forbidden("This chat isn't shared with you, so its files aren't either.");
+    const write = found.access !== 'view';
+    const rootId = found.chat.filesRootId ?? (write ? await this.makeRoot(found.chat, actor) : null);
+    if (!rootId) throw notFound('This chat has no files yet.');
+    const issued = await this.storageAccess.issueRoots(actor, found.chat.workspaceId, {
+      [rootId]: write ? ['list', 'read', 'write'] : ['list', 'read'],
+    });
+    return { token: issued.token, expiresAt: issued.expiresAt.toISOString(), storageUrl: issued.storageUrl, rootId, write };
+  }
+
+  /** The chat's files root, when it has files. */
+  async rootOf(chatId: string): Promise<string | null> {
+    const rows: Array<{ files_root_id: string | null }> = await this.dataSource.query(`SELECT "files_root_id" FROM "chats" WHERE "id" = $1`, [chatId]);
+    return rows[0]?.files_root_id ?? null;
+  }
+
+  /** Makes the chat's root once: two callers at once agree on one id, and making it again is a no-op. */
+  private async makeRoot(chat: Chat, actor: Actor): Promise<string> {
+    const result: unknown[] = await this.dataSource.query(
+      `UPDATE "chats" SET "files_root_id" = COALESCE("files_root_id", $2) WHERE "id" = $1 RETURNING "files_root_id"`,
+      [chat.id, privateRootId()],
+    );
+    // TypeORM answers an UPDATE with [rows, count] on Postgres.
+    const rows = (Array.isArray(result[0]) ? result[0] : result) as Array<{ files_root_id: string }>;
+    const rootId = rows[0]!.files_root_id;
+    await this.internal.createRoot(chat.workspaceId, {
+      rootId,
+      name: chatFilesRootName(chat.id),
+      by: { userId: actor.userId, name: displayName(actor), agent: null },
+      private: true,
+    });
+    chat.filesRootId = rootId;
+    return rootId;
+  }
+}

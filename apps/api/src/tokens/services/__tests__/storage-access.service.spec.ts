@@ -1,3 +1,4 @@
+import type { DataSource } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../../auth/lib/actor.js';
 import type { Env } from '../../../config/lib/env.js';
@@ -11,10 +12,10 @@ const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const opencode = { id: 'opencode', name: 'OpenCode' };
 
 /** The service over fakes; `minted` holds what each token was minted with. */
-function setup() {
+function setup(options: { chatRoot?: string | null; role?: string } = {}) {
   const minted: Array<Parameters<AccessTokensService['mint']>[0]> = [];
   const service = new StorageAccessService(
-    { membership: async () => ({ role: 'owner' }) } as unknown as WorkspaceAccessService,
+    { membership: async () => ({ role: options.role ?? 'owner' }) } as unknown as WorkspaceAccessService,
     { memberRootIds: async () => [] } as unknown as TeamsService,
     {
       mint: async (input: Parameters<AccessTokensService['mint']>[0]) => {
@@ -23,6 +24,7 @@ function setup() {
       },
     } as unknown as AccessTokensService,
     { STORAGE_PUBLIC_URL: 'http://storage.test' } as Env,
+    { query: async () => (options.chatRoot ? [{ files_root_id: options.chatRoot }] : []) } as unknown as DataSource,
   );
   return { service, minted };
 }
@@ -106,5 +108,30 @@ describe('agent and device labels (contracts/desktop.md)', () => {
     for (const device of ['', '   ', 'M'.repeat(65), 'Alex\nMac']) {
       expect(() => storageTokenLabels(desktop, { device })).toThrow(/device must be 1 to 64 characters/);
     }
+  });
+});
+
+describe("a chat's own files (contracts/access-token.md, \"Private roots\")", () => {
+  const chatRoot = '5c0a7e1b-2d3f-8a4b-9c5d-6e7f8091a2b3';
+
+  it("names the run's chat's files root, read-only, beside what narrowing kept", async () => {
+    const { service, minted } = setup({ chatRoot });
+    await service.issue(person, workspaceId, opencode, { onlyRoots: ['root-1'], runId });
+    expect(minted[0]?.roots).toEqual({ 'root-1': ['list', 'read', 'write'], [chatRoot]: ['list', 'read'] });
+  });
+
+  it('adds nothing for a run whose chat has no files, or a token for no run', async () => {
+    const none = setup();
+    await none.service.issue(person, workspaceId, opencode, { runId });
+    expect(Object.keys(none.minted[0]!.roots)).toEqual(['*']);
+    const people = setup({ chatRoot });
+    await people.service.issue(person, workspaceId);
+    expect(people.minted[0]?.roots).toEqual({ '*': ['list', 'read', 'write'] });
+  });
+
+  it("gives an owner's chat files token only the root it names, never \"*\"", async () => {
+    const { service, minted } = setup({ role: 'owner' });
+    await service.issueRoots(person, workspaceId, { [chatRoot]: ['list', 'read'] });
+    expect(minted[0]?.roots).toEqual({ [chatRoot]: ['list', 'read'] });
   });
 });

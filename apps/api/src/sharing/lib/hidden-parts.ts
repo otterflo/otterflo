@@ -60,6 +60,29 @@ export function readerFor(teams: readonly TeamRoot[], access: RootAccess): Reade
   };
 }
 
+/** A chat's own files' root (a private root: contracts/access-token.md, "Private roots"), by id and name. */
+export interface ChatFilesRoot {
+  rootId: string;
+  name: string;
+}
+
+/**
+ * A reader of a chat opens the chat's own files (contracts/chat-sharing.md, "Hidden parts"): an
+ * attachment there, a step that read there, and what followed are never hidden for it.
+ */
+export function withChatFiles(reader: Reader, files: ChatFilesRoot | null): Reader {
+  if (!files) return reader;
+  const key = folderKey(files.name);
+  return {
+    canOpen: (rootId) => rootId === files.rootId || reader.canOpen(rootId),
+    nameOf: (rootId) => (rootId === files.rootId ? "this chat's files" : reader.nameOf(rootId)),
+    rootsOfPath: (path) => {
+      const folder = teamFolderOf(path);
+      return folder && folderKey(folder) === key ? [files.rootId] : reader.rootsOfPath(path);
+    },
+  };
+}
+
 /** The roots of `roots` the reader can't open, each once, in order. */
 export function hiddenRoots(roots: Iterable<string>, reader: Reader): string[] {
   const hidden: string[] = [];
@@ -79,13 +102,15 @@ export function canOpenPath(path: string, reader: Reader): boolean {
 }
 
 /** An attachment as a reader sees it: `{ nodeId }`, or hidden with its folder's name. */
-export type AttachmentView = { nodeId: string } | { hidden: true; name: string | null };
+export type AttachmentView = { nodeId: string; chatFile?: MessageAttachment['chatFile'] } | { hidden: true; name: string | null };
 
 /**
  * An attachment is hidden from a reader who can't open its folder. One attached before chats
  * could be shared has no folder on record: only its author sees it.
  */
 export function attachmentFor(attachment: MessageAttachment, reader: Reader, readerIsAuthor: boolean): AttachmentView {
+  // A chat file is the chat's own: every reader of the chat opens it (contracts/chat-sharing.md).
+  if (attachment.chatFile) return { nodeId: attachment.nodeId, chatFile: attachment.chatFile };
   if (attachment.rootId) {
     return reader.canOpen(attachment.rootId) ? { nodeId: attachment.nodeId } : { hidden: true, name: reader.nameOf(attachment.rootId) };
   }

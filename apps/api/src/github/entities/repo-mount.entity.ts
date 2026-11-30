@@ -1,4 +1,4 @@
-import { Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation } from 'typeorm';
+import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation } from 'typeorm';
 import { Team } from '../../teams/entities/team.entity.js';
 import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
@@ -12,6 +12,7 @@ import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 // (both created in the migration).
 @Index('uq_repo_mounts_workspace_id_lower_repo', { synchronize: false })
 @Index('uq_repo_mounts_team_id_lower_subpath', { synchronize: false })
+@Check('chk_repo_mounts_summary_source', `"summary_source" IS NULL OR "summary_source" IN ('auto', 'manual')`)
 export class RepoMount {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -65,4 +66,30 @@ export class RepoMount {
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
+
+  // --- what GitHub says about the repo (contracts/github.md, "Repo info") -------------------------
+
+  /** One or two sentences about the repo, or null. */
+  @Column({ type: 'text', nullable: true })
+  summary: string | null;
+
+  /** `auto` (filled from GitHub, again at each refresh) or `manual` (set by someone; refreshes leave it). */
+  @Column({ type: 'text', nullable: true })
+  summarySource: 'auto' | 'manual' | null;
+
+  /** The repo's description on GitHub. */
+  @Column({ type: 'text', nullable: true })
+  description: string | null;
+
+  /** Its main languages, by size, at most 5. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  languages: string[];
+
+  /** The first lines of its README on the default branch: `{ file, lines }`. */
+  @Column({ type: 'jsonb', nullable: true })
+  readme: { file: string; lines: string[] } | null;
+
+  /** When the above was last read from GitHub. */
+  @Column({ type: 'timestamptz', nullable: true })
+  infoAt: Date | null;
 }

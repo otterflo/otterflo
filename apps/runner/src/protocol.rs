@@ -194,6 +194,10 @@ pub struct RunContext {
     #[serde(skip)]
     pub run_raw: Value,
     pub instruction: String,
+    /// The files attached to the run's chat message (contracts/agent-runs.md, "Images in a run"):
+    /// the images among them go to the model with the first prompt. Empty from an API before them.
+    #[serde(default)]
+    pub attachments: Vec<crate::images::Attachment>,
     pub model: ContextModel,
     pub mcp: McpAccess,
     #[serde(default)]

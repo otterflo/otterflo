@@ -14,6 +14,8 @@ export interface RunModel {
   baseUrl: string;
   /** The run's proxy token. */
   apiKey: string;
+  /** The model sees images (contracts/builtin-agent.md, "Run file"). False when the file doesn't say. */
+  images: boolean;
 }
 
 export interface HistoryMessage {
@@ -98,7 +100,14 @@ export function parseRunFile(parsed: unknown): RunFile {
       .map((item) => ({ role: item.role as 'user' | 'assistant', content: item.content as string, name: typeof item.name === 'string' ? item.name : '' })),
     person: { name: text(object(file.person)?.name) ?? 'the person who started this run' },
     workspace: { name: text(object(file.workspace)?.name) ?? 'Otterflo' },
-    model: { provider: String(model!.provider), id: String(model!.id), api, baseUrl: String(model!.baseUrl), apiKey: String(model!.apiKey) },
+    model: {
+      provider: String(model!.provider),
+      id: String(model!.id),
+      api,
+      baseUrl: String(model!.baseUrl),
+      apiKey: String(model!.apiKey),
+      images: model!.images === true,
+    },
     mcpToolTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 360_000,
     maxSteps: Number.isInteger(maxSteps) && maxSteps > 0 ? maxSteps : DEFAULT_MAX_STEPS,
     workspaceMap: text(file.workspaceMap),

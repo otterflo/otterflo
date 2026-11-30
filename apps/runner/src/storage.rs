@@ -505,6 +505,14 @@ pub mod testing {
             id
         }
 
+        /// A file of any bytes, with its media type.
+        pub fn add_bytes(&mut self, path: &str, content: &[u8], media_type: &str) -> String {
+            let id = self.add_file(path, "");
+            let index = self.nodes.iter().position(|n| n.id == id).unwrap();
+            self.nodes[index].versions = vec![(1, content.to_vec(), media_type.into())];
+            id
+        }
+
         /// Saves a new version as someone else, as if they edited the file during the run.
         pub fn save_as_someone_else(&mut self, path: &str, content: &str) {
             let index = self.resolve(path).unwrap();

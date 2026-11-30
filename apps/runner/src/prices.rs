@@ -20,6 +20,9 @@ pub struct ModelPrice {
     pub long_context: Option<(u64, Rates)>,
     /// Price changes the source announces, by the day they start (YYYY-MM-DD, UTC).
     pub changes: &'static [(&'static str, Rates)],
+    /// The model sees images (contracts/agent-runs.md, "Images in a run"). Keep
+    /// `IMAGE_MODELS` in apps/api/src/model-providers/lib/model-catalog.ts in step.
+    pub images: bool,
 }
 
 const fn rates(input: f64, output: f64, cached: f64) -> Rates {
@@ -39,24 +42,28 @@ pub const PRICES: &[ModelPrice] = &[
         rates: rates(4.0, 20.0, 0.2),
         long_context: None,
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "anthropic/claude-sonnet-5-5",
         rates: rates(2.0, 10.0, 0.1),
         long_context: None,
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "anthropic/claude-haiku-5-5",
         rates: rates(0.1, 0.5, 0.01),
         long_context: Some((100_000, rates(0.5, 2.5, 0.05))),
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "anthropic/claude-fable-5-2",
         rates: rates(8.0, 40.0, 0.2),
         long_context: None,
         changes: &[],
+        images: true,
     },
     // OpenAI, Standard tier: https://developers.openai.com/api/docs/pricing
     ModelPrice {
@@ -64,36 +71,42 @@ pub const PRICES: &[ModelPrice] = &[
         rates: rates(2.0, 10.0, 0.1),
         long_context: Some((272_000, rates(4.0, 15.0, 0.2))),
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "openai/gpt-6.2-astra",
         rates: rates(8.0, 40.0, 0.4),
         long_context: Some((272_000, rates(16.0, 60.0, 0.8))),
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "openai/gpt-6.1-sol",
         rates: rates(2.0, 10.0, 0.1),
         long_context: Some((272_000, rates(4.0, 15.0, 0.2))),
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "openai/gpt-6.1-terra",
         rates: rates(1.0, 5.0, 0.05),
         long_context: Some((272_000, rates(2.0, 7.5, 0.1))),
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "openai/gpt-6-luna",
         rates: rates(0.1, 0.5, 0.01),
         long_context: Some((272_000, rates(0.2, 0.75, 0.02))),
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "openai/gpt-6-sol",
         rates: rates(2.0, 10.0, 0.2),
         long_context: Some((272_000, rates(4.0, 15.0, 0.4))),
         changes: &[],
+        images: true,
     },
     // Google Gemini API, paid tier: https://aistudio.google.com/docs/pricing
     ModelPrice {
@@ -101,24 +114,28 @@ pub const PRICES: &[ModelPrice] = &[
         rates: rates(1.5, 7.5, 0.075),
         long_context: None,
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "google/gemini-4-carbon",
         rates: rates(2.0, 10.0, 0.1),
         long_context: None,
         changes: &[("2026-12-01", rates(4.0, 20.0, 0.2))],
+        images: true,
     },
     ModelPrice {
         key: "google/gemini-4-argon",
         rates: rates(2.0, 10.0, 0.1),
         long_context: None,
         changes: &[("2026-12-01", rates(4.0, 20.0, 0.2))],
+        images: true,
     },
     ModelPrice {
         key: "google/gemini-3.8-flash",
         rates: rates(0.75, 3.75, 0.075),
         long_context: None,
         changes: &[("2027-01-01", rates(1.5, 7.5, 0.15))],
+        images: true,
     },
     // Mistral: https://docs.mistral.ai/inference/pricing
     ModelPrice {
@@ -126,12 +143,14 @@ pub const PRICES: &[ModelPrice] = &[
         rates: rates(0.7, 2.1, 0.07),
         long_context: None,
         changes: &[],
+        images: true,
     },
     ModelPrice {
         key: "mistral/mistral-small-2603",
         rates: rates(0.15, 0.6, 0.015),
         long_context: None,
         changes: &[],
+        images: true,
     },
 ];
 
@@ -217,6 +236,19 @@ pub fn rates_for(
         return Some(rates);
     }
     Some(price.rates)
+}
+
+/// Whether the model sees images: the table says, for the models it has (each provider's own
+/// docs, read 2026-11-30: every model in it does). A run on its person's own plan (model id
+/// `default`: Claude Code or Codex) uses Claude's or OpenAI's models, which all do. Any other
+/// model, an OpenAI-compatible one included, doesn't.
+pub fn sees_images(provider: &str, model: &str) -> bool {
+    let key = format!("{provider}/{model}");
+    PRICES
+        .iter()
+        .find(|price| price.key == key)
+        .map(|price| price.images)
+        .unwrap_or(model == "default" && matches!(provider, "anthropic" | "openai"))
 }
 
 pub fn has_price(provider: &str, model: &str) -> bool {
@@ -340,6 +372,19 @@ pub fn add_step_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_which_models_see_images() {
+        for price in PRICES {
+            let (provider, model) = price.key.split_once('/').unwrap();
+            assert!(sees_images(provider, model), "{}", price.key);
+        }
+        assert!(!sees_images("openai-compatible", "llama3.3:70b"));
+        assert!(!sees_images("anthropic", "claude-unknown"));
+        // A run on its person's own plan: Claude Code or Codex.
+        assert!(sees_images("anthropic", "default") && sees_images("openai", "default"));
+        assert!(!sees_images("mistral", "default"));
+    }
 
     fn at(day: &str) -> DateTime<Utc> {
         format!("{day}T00:00:00Z").parse().unwrap()

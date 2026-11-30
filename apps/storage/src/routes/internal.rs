@@ -91,10 +91,14 @@ pub struct CreateRoot {
     root_id: Option<Uuid>,
     name: String,
     by: Option<By>,
+    /// A private root (contracts/access-token.md, "Private roots"): its `rootId` must be a
+    /// version-8 UUID, and only a private root's may be.
+    #[serde(default)]
+    private: bool,
 }
 
-/// Creates a share root (a team folder): `201`, or `200` with the existing root when `rootId`
-/// already exists.
+/// Creates a share root (a team folder, or a private root): `201`, or `200` with the existing root
+/// when `rootId` already exists.
 pub async fn create_root(
     _: Service,
     State(state): State<AppState>,
@@ -102,6 +106,20 @@ pub async fn create_root(
     ApiJson(body): ApiJson<CreateRoot>,
 ) -> ApiResult<(StatusCode, Json<Node>)> {
     let by = body.by.map(Author::from).unwrap_or_else(Author::system);
+    match (body.private, body.root_id) {
+        (true, Some(id)) if crate::auth::is_private_root(&id) => {}
+        (true, _) => {
+            return Err(ApiError::invalid(
+                "A private root's rootId is a version-8 UUID",
+            ));
+        }
+        (false, Some(id)) if crate::auth::is_private_root(&id) => {
+            return Err(ApiError::invalid(
+                "Only a private root's rootId is a version-8 UUID",
+            ));
+        }
+        (false, _) => {}
+    }
     let (written, created) =
         ops::create_root(&state, workspace_id, body.root_id, &body.name, &by).await?;
     let status = if created {

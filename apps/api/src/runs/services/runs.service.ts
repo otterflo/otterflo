@@ -223,6 +223,12 @@ export interface RunContext {
    * `[text, ...notes].join("\n\n")`.
    */
   instructionParts: InstructionParts;
+  /**
+   * The files attached to the run's chat message that its person can still open, the ones whose
+   * paths `instruction` names: the runner sends the images among them to the model
+   * (contracts/agent-runs.md, "Images in a run").
+   */
+  attachments: RunAttachment[];
   history: HistoryMessage[];
   /** `prices`: the workspace's prices for the provider's models the runner's table doesn't have. */
   model: ModelCredentials & { prices: CustomPrice[] };
@@ -256,6 +262,14 @@ export interface RunContext {
   secrets: RunContextExtras['secrets'];
   /** The person's cloud machine a run works on (`where: "machine"`, contracts/agent-runs.md, "Which runs"), or null. */
   machine: { id: string } | null;
+}
+
+/** A file attached to the run's chat message, as the run's context carries it. */
+export interface RunAttachment {
+  nodeId: string;
+  path: string;
+  mediaType: string | null;
+  size: number | null;
 }
 
 /** What became of a coding agent's approval that timed out: it expired, or the person answered just in time. */
@@ -541,7 +555,7 @@ export class RunsService {
     }
     if (!sharedChat) return dto;
     const view = await this.readerView(run, actor.userId, run.lastSeq);
-    return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId), view.contentHidden());
+    return runFor(dto, view.usedRoots(), await this.shareRoots.reader(run.workspaceId, actor.userId, undefined, run.chatId), view.contentHidden());
   }
 
   /**
@@ -556,7 +570,7 @@ export class RunsService {
       if (Date.now() - readAt > READER_REFRESH_MS) {
         readAt = Date.now();
         if (isTaskRun(run)) view.setReader(OPENS_EVERY_FOLDER, SEES_EVERY_SOURCE, await this.pluginUses.taskReader(run.workspaceId, userId, run.startedBy));
-        else view.setReader(await this.shareRoots.reader(run.workspaceId, userId), await this.sourceContext(run, userId), await this.pluginUses.reader(run.workspaceId, userId));
+        else view.setReader(await this.shareRoots.reader(run.workspaceId, userId, undefined, run.chatId), await this.sourceContext(run, userId), await this.pluginUses.reader(run.workspaceId, userId));
       }
       return view.view(event);
     };
@@ -593,7 +607,7 @@ export class RunsService {
     const task = isTaskRun(run);
     const teams = task ? [] : await this.shareRoots.teams(run.workspaceId);
     const [reader, personRoots, sources, plugins, rows] = await Promise.all([
-      task ? Promise.resolve(OPENS_EVERY_FOLDER) : this.shareRoots.reader(run.workspaceId, userId, teams),
+      task ? Promise.resolve(OPENS_EVERY_FOLDER) : this.shareRoots.reader(run.workspaceId, userId, teams, run.chatId),
       task ? Promise.resolve([]) : this.shareRoots.rootsOf(run.workspaceId, run.startedBy, teams),
       task ? Promise.resolve(SEES_EVERY_SOURCE) : this.sourceContext(run, userId),
       task ? this.pluginUses.taskReader(run.workspaceId, userId, run.startedBy) : this.pluginUses.reader(run.workspaceId, userId),
@@ -823,7 +837,7 @@ export class RunsService {
     // A run on the person's cloud machine: Claude Code on their own plan, with no key, model route or money of Otterflo's.
     const machineId = machineIdOf(run.sandbox);
     const [attached, history, model, rules, folder, fastModel, prices, spend, session] = await Promise.all([
-      this.attachedPaths(run, actor),
+      this.attachedFiles(run, actor),
       run.kind === 'chat' && run.chatId ? this.historyFor(run) : Promise.resolve([]),
       // A remote runner gets no key: the saved one isn't even opened for it. Nor does a cloud machine's run.
       remote || machineId ? Promise.resolve(remoteModel(run.model)) : this.providers.credentialsFor(run.workspaceId, run.model),
@@ -876,12 +890,16 @@ export class RunsService {
     });
     // The run's own words, then Otterflo's: the attached files, and for a coding agent's run with
     // posts, that it posts (contracts/agent-runs.md, "Posts and the session").
-    const parts = instructionParts(run, attached);
+    const parts = instructionParts(
+      run,
+      attached.map((file) => file.path),
+    );
     const extras = await this.contextParts.for(run, { remote });
     return {
       run: toRunDto(run, personName),
       instruction: instructionOf(parts),
       instructionParts: parts,
+      attachments: attached,
       history,
       model: { ...runModel, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
@@ -971,23 +989,25 @@ export class RunsService {
     return rows[0]?.count ?? 0;
   }
 
-  /** The paths of the files attached to the run's chat message, that the run's person can still open. */
-  private async attachedPaths(run: Run, actor: Actor): Promise<string[]> {
+  /** The files attached to the run's chat message, that the run's person can still open. */
+  private async attachedFiles(run: Run, actor: Actor): Promise<RunAttachment[]> {
     if (!run.messageId) return [];
     const message = await this.messages.findOneBy({ id: run.messageId });
     const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
     if (!nodeIds.length) return [];
     try {
-      const { token } = await this.storageAccess.issue(actor, run.workspaceId);
-      const paths = await Promise.all(
+      // With the run named, the token also reaches the chat's own files (pasted and dropped ones:
+      // contracts/access-token.md, "Run tokens"), so those are attached like any file.
+      const { token } = await this.storageAccess.issue(actor, run.workspaceId, undefined, { runId: run.id });
+      const files = await Promise.all(
         nodeIds.map((nodeId) =>
           storageJson<StorageNode>(this.storageUrl, `/v1/nodes/${nodeId}`, { token }).then(
-            (node) => node.path,
+            (node): RunAttachment | null => (node.path ? { nodeId: node.id, path: node.path, mediaType: node.mediaType ?? null, size: node.size ?? null } : null),
             () => null,
           ),
         ),
       );
-      return paths.filter((path): path is string => !!path);
+      return files.filter((file): file is RunAttachment => file !== null);
     } catch (error) {
       this.logger.warn(`Could not look up the attachments of run ${run.id}: ${String(error)}`);
       return [];
@@ -1047,7 +1067,7 @@ export class RunsService {
       take: HISTORY_MESSAGES,
     });
     const teams = await this.shareRoots.teams(run.workspaceId);
-    const reader = await this.shareRoots.reader(run.workspaceId, run.startedBy, teams);
+    const reader = await this.shareRoots.reader(run.workspaceId, run.startedBy, teams, run.chatId);
     const sources = await this.sourceUses.sources(run.workspaceId);
     const sourceReader = await this.sourceUses.reader(run.workspaceId, run.startedBy, sources);
     const plugins = await this.pluginUses.reader(run.workspaceId, run.startedBy);

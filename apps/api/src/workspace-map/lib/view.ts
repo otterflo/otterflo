@@ -1,7 +1,7 @@
 // One person's view of a workspace's map (contracts/workspace-map.md, "Per-person filtering"):
 // only the team folders they can open, and "/" adding up those alone. Permissions attach to share
 // roots, so everything inside a folder they can open is theirs to see. Framework-free.
-import { type CachedFolder, type CachedMap, emptyCounts, type MapActivity, type MapDatabase, type MapFolderView, type MapTeam, type RepoFolder, type RepoInfo } from './map-types.js';
+import { type CachedFolder, type CachedMap, emptyCounts, type MapActivity, type MapDatabase, type MapFolderView, type MapNote, type MapTeam, type RepoFolder, type RepoInfo } from './map-types.js';
 
 /** What a person can open: every share root (owners and admins), or these. */
 export interface RootAccess {
@@ -31,6 +31,8 @@ export class MapView {
   private readonly teamByRoot: Map<string, MapTeam>;
   private readonly visible: CachedFolder[];
   private readonly repoByPath: Map<string, RepoInfo>;
+  /** A repo folder's note: its README's first lines (storage holds nothing there). */
+  private readonly readmeByPath: Map<string, MapNote>;
   private readonly databasesByRoot = new Map<string, Array<Omit<MapDatabase, 'teamId'>>>();
 
   constructor(private readonly input: MapViewInput) {
@@ -39,7 +41,8 @@ export class MapView {
     this.visible = input.map.roots
       .map((id) => input.map.folders[id])
       .filter((folder): folder is CachedFolder => !!folder && this.teamByRoot.has(folder.rootId) && this.canOpen(folder.rootId));
-    this.repoByPath = new Map((input.repos ?? []).map(({ path, ...repo }) => [fold(path.replace(/\/+$/, '')), repo]));
+    this.repoByPath = new Map((input.repos ?? []).map(({ path, readme: _readme, ...repo }) => [fold(path.replace(/\/+$/, '')), repo]));
+    this.readmeByPath = new Map((input.repos ?? []).flatMap(({ path, readme }) => (readme?.lines.length ? [[fold(path.replace(/\/+$/, '')), readme] as const] : [])));
     const rootOfTeam = new Map(input.teams.map((team) => [team.id, team.rootId]));
     for (const database of input.databases ?? []) {
       const rootId = rootOfTeam.get(database.teamId);
@@ -96,6 +99,11 @@ export class MapView {
     return folder === TOP ? null : (this.repoByPath.get(fold(folder.path)) ?? null);
   }
 
+  /** A repo folder's README lines, as its note (contracts/workspace-map.md, "Repository folders"). */
+  readme(folder: ViewFolder): MapNote | null {
+    return folder === TOP ? null : (this.readmeByPath.get(fold(folder.path)) ?? null);
+  }
+
   databases(folder: ViewFolder): Array<Omit<MapDatabase, 'teamId'>> {
     return folder !== TOP && folder.depth === 1 ? (this.databasesByRoot.get(folder.id) ?? []) : [];
   }
@@ -149,7 +157,8 @@ export class MapView {
     const team = this.team(folder);
     const repo = this.repo(folder);
     const own = folder === TOP ? { ...this.top(), project: false, note: null, keyFiles: [] } : folder;
-    const note = own.note ? { file: own.note.file, lines: options.noteLines === undefined ? own.note.lines : own.note.lines.slice(0, options.noteLines) } : null;
+    const source = own.note ?? this.readme(folder);
+    const note = source ? { file: source.file, lines: options.noteLines === undefined ? source.lines : source.lines.slice(0, options.noteLines) } : null;
     return {
       kind: repo ? 'repo' : 'folder',
       name: folder === TOP ? '' : folder.name,

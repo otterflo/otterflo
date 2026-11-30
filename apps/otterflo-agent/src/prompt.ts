@@ -64,14 +64,29 @@ function postsLine(file: RunFile, canPost: boolean): string {
   ].join(' ');
 }
 
-export type ModelMessage = { role: 'user'; content: string } | { role: 'assistant'; content: string };
+export type UserPart = { type: 'text'; text: string } | { type: 'image'; image: string; mediaType: string };
+export type ModelMessage = { role: 'user'; content: string | UserPart[] } | { role: 'assistant'; content: string };
 
 /** The run's messages for the model: the chat so far, then the person's message (the prompt). */
-export function messagesFor(file: RunFile, text: string): ModelMessage[] {
+export function messagesFor(file: RunFile, text: string, images: readonly PromptImage[] = []): ModelMessage[] {
   const history = file.history.map((message): ModelMessage => {
     if (message.role === 'assistant') return { role: 'assistant', content: message.content };
     // Name other people, so the agent can tell them apart from the person it works for.
     return { role: 'user', content: message.name && message.name !== file.person.name ? `${message.name}: ${message.content}` : message.content };
   });
-  return [...history, { role: 'user', content: text }];
+  // The attached images go after the person's words, as image content (contracts/builtin-agent.md, "session/prompt").
+  if (!images.length) return [...history, { role: 'user', content: text }];
+  return [
+    ...history,
+    { role: 'user', content: [{ type: 'text', text }, ...images.map((image) => ({ type: 'image' as const, image: image.data, mediaType: image.mimeType }))] },
+  ];
 }
+
+/** An ACP image block the agent passes on: base64 data and its type. */
+export interface PromptImage {
+  data: string;
+  mimeType: string;
+}
+
+/** The image types every provider takes (contracts/agent-runs.md, "Images in a run"). */
+export const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);

@@ -22,13 +22,14 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { queryKeys } from "@/lib/api/queries";
-import type { Message } from "@/lib/api/types";
+import type { ChatFile, Message } from "@/lib/api/types";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, pathOf } from "@/lib/tree/tree-state";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { displayName, displayNameOfPath, fileRole, fileRoleAt } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { ApprovalCard, HiddenApprovalCard } from "../approval-card";
+import { ChatFileChip } from "../chat-file-chip";
 import { ChatMarkdown } from "../chat-markdown";
 import { baseName, clockTime, firstName } from "../format";
 import { HiddenLine } from "../hidden-line";
@@ -252,12 +253,14 @@ export function Post({ post, onOpen }: { post: Message; onOpen: (path: string) =
   return (
     <>
       <ChatMarkdown text={post.content} />
-      <PostAttachments attachments={post.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string | null }>} onOpen={onOpen} />
+      <PostAttachments chatId={post.chatId} attachments={post.attachments as PostAttachment[]} onOpen={onOpen} />
     </>
   );
 }
 
-function PostAttachments({ attachments, onOpen }: { attachments: Array<{ nodeId?: string; hidden?: boolean; name?: string | null }>; onOpen: (path: string) => void }) {
+type PostAttachment = { nodeId?: string; hidden?: boolean; name?: string | null; chatFile?: ChatFile };
+
+function PostAttachments({ chatId, attachments, onOpen }: { chatId: string; attachments: PostAttachment[]; onOpen: (path: string) => void }) {
   const tree = useTreeState();
   if (!attachments.length) return null;
   return (
@@ -271,6 +274,7 @@ function PostAttachments({ attachments, onOpen }: { attachments: Array<{ nodeId?
             </span>
           );
         }
+        if (attachment.chatFile) return <ChatFileChip key={attachment.nodeId} chatId={chatId} nodeId={attachment.nodeId} file={attachment.chatFile} />;
         const node = getNode(tree, attachment.nodeId);
         const path = node ? pathOf(tree, attachment.nodeId) : null;
         const gone = tree.loaded && !node;
