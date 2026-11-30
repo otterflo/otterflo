@@ -1533,6 +1533,9 @@ impl Harness for AcpHarness {
         let files_ref = &files;
         let worker: crate::harness::Agent<'_> = Box::new(move |sandbox| {
             Box::pin(async move {
+                // The run-token proxies' addresses under the sandbox's own label, when it has one
+                // (run_hosts.rs): its model's base URL, its MCP servers and its files.
+                let session_run = crate::run_hosts::relabel_run(session_run);
                 // An agent its image doesn't hold (Claude Code on E2B) is installed first, once
                 // per sandbox (contracts/agent-runs.md, "Claude Code at sandbox start").
                 if let Some(install) = &agent.install {
@@ -1545,10 +1548,18 @@ impl Harness for AcpHarness {
                     .await?;
                 }
                 if let Some(files) = files_ref.get().filter(|f| !f.is_empty()) {
-                    sandbox
-                        .write_files(files.clone())
-                        .await
-                        .map_err(|e| e.message)?;
+                    let files = files
+                        .iter()
+                        .cloned()
+                        .map(|mut file| {
+                            if let Ok(text) = std::str::from_utf8(&file.content) {
+                                file.content = crate::run_hosts::relabel(&session_run.run_id, text)
+                                    .into_bytes();
+                            }
+                            file
+                        })
+                        .collect();
+                    sandbox.write_files(files).await.map_err(|e| e.message)?;
                 }
                 // Secrets go to the agent's process only, never into the container's configuration.
                 let mut env = (agent.env)(&session_run);

@@ -102,6 +102,8 @@ In the hosted cloud a server runner makes its sandboxes on E2B (Firecracker micr
 | `E2B_API_KEY` | with `e2b` | The E2B team's API key |
 | `MODEL_PROXY_PUBLIC_URL`, `SANDBOX_MCP_PUBLIC_URL` | with `e2b` | The model proxy and the MCP gateway as E2B sandboxes reach them: `https`, port 443 |
 | `GIT_PROXY_PUBLIC_URL` | no | The git proxy, likewise |
+| `RUN_HOST_NAMES` | no (`off`) | `on`: each sandbox reaches the model, git and storage proxies only at its own `<label>.<host>` names, the MCP server through the model proxy's `/mcp`, and the proxies take a run's token only on its sandbox's name, as the edge passes it ([contracts/agent-runs.md](../../contracts/agent-runs.md), "Run host names"). Needs the edge's wildcard names first |
+| `RUN_HOST_HEADER` | no (`x-otterflo-server-name`) | The header the edge sets to the TLS server name a request came in on |
 | `E2B_API_URL` | no (`https://api.e2b.app`) | |
 | `E2B_DOMAIN` | no (`e2b.app`) | Where sandboxes' envd answers, when E2B names no domain |
 | `E2B_SANDBOX_TIMEOUT_SECONDS` | no (900) | A running sandbox's time to live, renewed while the runner holds it |

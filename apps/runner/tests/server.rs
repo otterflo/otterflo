@@ -602,7 +602,8 @@ async fn a_servers_sandbox_checks_out_and_pushes_through_the_deployments_git_pro
     for (n, runtime) in ["runc", "runsc"].into_iter().enumerate() {
         let run_id = format!("6a1b2c3d-0000-4000-8000-00000000010{n}");
         let branch = format!("otterflo/DEV-1{n}-fix-the-readme");
-        let token = format!("ofg_server-test-token-{n}");
+        // As the API makes them: `ofg_` and 43 base64url characters.
+        let token = format!("ofg_server-test-token-{n}{}", "x".repeat(24));
         let repos = json!([{
             "mountId": "7b2c3d4e-0000-4000-8000-000000000002", "path": "/Engineering/app", "repo": "acme/app",
             "baseBranch": "main", "branch": branch,

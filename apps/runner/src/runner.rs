@@ -391,6 +391,35 @@ pub async fn refresh_harnesses(
     }
 }
 
+/// Run host names' settings: on only with `RUN_HOST_NAMES=on` and E2B sandboxes, labeling the
+/// public names of the model, git and storage proxies. Without them, a live run token planted in
+/// another sandbox works there too: said once at start.
+pub fn run_host_settings(
+    config: &Config,
+    var: &dyn Fn(&str) -> Option<String>,
+) -> anyhow::Result<crate::run_hosts::Settings> {
+    let Some(e2b) = config.e2b.as_ref() else {
+        if crate::run_hosts::from_vars(var, Vec::new()).is_ok_and(|s| s.on) {
+            tracing::warn!(
+                "RUN_HOST_NAMES=on is for E2B sandboxes: Docker sandboxes keep the shared names"
+            );
+        }
+        return Ok(crate::run_hosts::Settings::default());
+    };
+    let hosts = e2b
+        .public
+        .as_ref()
+        .map(|public| public.run_token_hosts())
+        .unwrap_or_default();
+    let settings = crate::run_hosts::from_vars(var, hosts).map_err(anyhow::Error::msg)?;
+    if !settings.on {
+        tracing::warn!(
+            "RUN_HOST_NAMES is off: a live run token planted in another E2B sandbox works there too (contracts/agent-runs.md, \"Run host names\")"
+        );
+    }
+    Ok(settings)
+}
+
 pub fn default_images() -> HashMap<String, String> {
     HashMap::from([
         ("opencode".to_string(), agents::opencode().image),
@@ -412,16 +441,40 @@ impl Runner {
 
         let provider = crate::backend::sandbox_backend(&config);
 
+        // Run host names (`run_hosts.rs`; contracts/agent-runs.md, "Run host names"): E2B only.
+        let hosts = run_host_settings(&config, &|name| std::env::var(name).ok())?;
+        crate::run_hosts::configure(&hosts);
+        let host_check = hosts.check();
+        // With them on, the MCP server is reached through the model proxy's /mcp, on the
+        // sandbox's own name, and relayed to the API's internal path.
+        let relay: Option<Arc<dyn crate::proxy::McpRelay>> = match &host_check {
+            Some(check) => Some(Arc::new(crate::run_hosts::McpRelay::new(
+                &config.api_url,
+                check.clone(),
+            )?)),
+            None => None,
+        };
+        let mcp_url = match &host_check {
+            Some(_) => Some(format!(
+                "{}{}",
+                config.proxy_url.trim_end_matches('/'),
+                crate::proxy::MCP_RELAY_PATH
+            )),
+            None => config.mcp_url.clone(),
+        };
         let proxy = Arc::new(
             ModelProxy::start(ProxyOptions {
                 host: config.proxy_host.clone(),
                 port: config.proxy_port,
                 public_url: Some(config.proxy_url.clone()),
                 allow_private: config.allow_private,
-                relay: None,
+                relay,
             })
             .await?,
         );
+        if let Some(check) = &host_check {
+            proxy.check_hosts(check.clone());
+        }
         // E2B sandboxes reach the git proxy at its public address only (contracts/agent-runs.md,
         // "E2B sandboxes").
         let reach = match config.e2b.as_ref() {
@@ -440,11 +493,17 @@ impl Runner {
         // (contracts/run-locations.md, "Repos on a server").
         if let Some(git) = &git {
             git.take_servers_runs(api.clone());
+            if let Some(check) = &host_check {
+                git.check_hosts(check.clone());
+            }
         }
         // The workspace view's storage proxy: E2B only, behind WORKSPACE_VIEW=fuse
         // (contracts/workspace-view.md, "Runs").
         let view =
             crate::workspace_view::storage_proxy(&config, &|name| std::env::var(name).ok()).await?;
+        if let (Some(view), Some(check)) = (&view, &host_check) {
+            view.check_hosts(check.clone());
+        }
         // The registry proxy: sandboxes without the internet install packages through it
         // (contracts/agent-runs.md, "Registry proxy").
         let registry =
@@ -478,7 +537,7 @@ impl Runner {
             keys: config.keys.clone(),
             local_keys: None,
             anthropic_url: config.anthropic_url.clone(),
-            mcp_url: config.mcp_url.clone(),
+            mcp_url,
             storage_url: None,
             networks: if config.per_run || config.e2b.is_some() {
                 Networks::PerRun {

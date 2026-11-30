@@ -43,6 +43,13 @@ const PARALLEL_READS: usize = 4;
 /// this many bytes in all, instead of being read again.
 const REPEAT_CACHE: u64 = 64 * 1024 * 1024;
 
+/// A committed file may be at most this many times the bytes of its distinct chunks (or
+/// [`REPEAT_FREE`]): reading it back costs its whole size, so one chunk named thousands of times
+/// can't make a 16 GiB file to hash out of 4 MiB.
+const MAX_REPEAT: u64 = 16;
+/// A file this size or smaller may repeat its chunks any number of times.
+const REPEAT_FREE: u64 = 64 * 1024 * 1024;
+
 fn parse_hash(text: &str) -> ApiResult<Hash> {
     Hash::from_hex(text)
         .map_err(|_| ApiError::invalid("A chunk hash is 64 lowercase hex characters"))
@@ -484,6 +491,7 @@ async fn chunked_content(
     let Layout::Chunks(chunks) = layout.layout else {
         unreachable!("built as chunks above");
     };
+    check_repeats(size, &chunks)?;
     let missing = missing_chunks(&mut *state.db.acquire().await?, access, &chunks).await?;
     if !missing.is_empty() {
         let listed: Vec<String> = missing.iter().take(3).map(Hash::to_hex).collect();
@@ -496,13 +504,32 @@ async fn chunked_content(
     }
     // contentHash covers the whole file, so the server reads the chunks back to compute it: a
     // few dozen MiB and a core while it hashes, so only so many commits at once.
-    let _turn = state.commits.try_enter(access.workspace_id)?;
+    let _turn = state.commits.try_enter(access.workspace_id, size)?;
     let hash = hash_chunks(&state.objects, access.workspace_id, &chunks).await?;
     Ok(Content {
         size,
         hash,
         layout: Layout::Chunks(chunks),
     })
+}
+
+/// Refuses a file much larger than the distinct chunks it is made of ([`MAX_REPEAT`]).
+fn check_repeats(size: u64, chunks: &[ChunkRef]) -> ApiResult<()> {
+    if size <= REPEAT_FREE {
+        return Ok(());
+    }
+    let mut seen = HashSet::new();
+    let distinct: u64 = chunks
+        .iter()
+        .filter(|chunk| seen.insert(chunk.hash))
+        .map(|chunk| chunk.size)
+        .sum();
+    if size > distinct.saturating_mul(MAX_REPEAT) {
+        return Err(ApiError::too_large(format!(
+            "This file repeats the same content too often: its {size} bytes are made of {distinct} bytes of distinct chunks, and a file over 64 MiB may be at most {MAX_REPEAT} times that. Compress it, then upload it."
+        )));
+    }
+    Ok(())
 }
 
 /// One place in a committed file: whether its chunk is read from the bucket or taken from
@@ -572,7 +599,16 @@ async fn hash_chunks(
         })
         .buffered(PARALLEL_READS);
     let mut kept: HashMap<Hash, Bytes> = HashMap::new();
-    let mut hasher = Hasher::new();
+    // Hashing is CPU work, up to 16 GiB of it: on a blocking thread, fed as the chunks come.
+    // Dropping the sender (an error, or the request's deadline) ends it after its chunk.
+    let (feed, mut fed) = tokio::sync::mpsc::channel::<Bytes>(PARALLEL_READS);
+    let hashing = tokio::task::spawn_blocking(move || {
+        let mut hasher = Hasher::new();
+        while let Some(data) = fed.blocking_recv() {
+            hasher.update(&data);
+        }
+        hasher.finalize()
+    });
     for step in steps {
         let data = if step.read {
             let data = reads.next().await.ok_or_else(ApiError::internal)??;
@@ -589,16 +625,19 @@ async fn hash_chunks(
                 .cloned()
                 .ok_or_else(ApiError::internal)?
         };
-        hasher.update(&data);
+        if feed.send(data).await.is_err() {
+            return Err(ApiError::internal());
+        }
         if let Some(n) = left.get_mut(&step.chunk.hash) {
             *n -= 1;
             if *n == 0 {
                 kept.remove(&step.chunk.hash);
             }
         }
-        // Hashing chunks taken from memory never waits on I/O: let other tasks, and the
-        // request's deadline, in between chunks.
-        tokio::task::yield_now().await;
     }
-    Ok(hasher.finalize())
+    drop(feed);
+    hashing.await.map_err(|err| {
+        tracing::error!(error = %err, "hashing a committed file failed");
+        ApiError::internal()
+    })
 }

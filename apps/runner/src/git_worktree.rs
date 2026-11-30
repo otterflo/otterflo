@@ -81,13 +81,19 @@ pub fn register(run_id: &str, checkouts: Vec<Checkout>) {
         .insert(run_id.to_string(), checkouts);
 }
 
+/// The run's checkouts, their proxy's address under the run's sandbox's label when it has one
+/// (`run_hosts.rs`).
 pub fn of_run(run_id: &str) -> Vec<Checkout> {
-    CHECKOUTS
+    let mut checkouts = CHECKOUTS
         .lock()
         .unwrap()
         .get(run_id)
         .cloned()
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for checkout in &mut checkouts {
+        checkout.url = crate::run_hosts::relabel(run_id, &checkout.url);
+    }
+    checkouts
 }
 
 pub fn forget(run_id: &str) {

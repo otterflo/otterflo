@@ -16,7 +16,7 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 use crate::auth::TokenVerifier;
 use crate::config::{Config, KeyConfig};
 use crate::store::{self, Purpose};
-use crate::{AppState, chunks, db, feed, gates, probe, relay, router};
+use crate::{AppState, chunks, db, feed, gates, probe, quota, relay, router};
 
 /// How long open requests get to finish after a shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
@@ -67,6 +67,13 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         config.redis_url.is_some(),
     );
     state.commits = Arc::new(gates::CommitGates::new(config.commit_limits));
+    state.quotas = Arc::new(quota::Quotas::new(config.workspace_storage_limit));
+    if let Some(limit) = config.workspace_storage_limit {
+        tracing::info!(
+            "Each workspace may store {} (WORKSPACE_STORAGE_LIMIT_BYTES)",
+            quota::size(limit)
+        );
+    }
     state.encryption = config.storage.encryption.clone();
 
     let relay_wake = Arc::new(Notify::new());

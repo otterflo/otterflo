@@ -269,6 +269,23 @@ struct Inner {
     remote: std::sync::OnceLock<Remote>,
     /// Servers' runs, by id, as the API last said.
     remote_runs: Mutex<HashMap<String, Arc<AsyncMutex<Checked>>>>,
+    /// With run host names on (run_hosts.rs): a token works only on its sandbox's own name, or,
+    /// for a server's run, on its run id's.
+    host_check: std::sync::OnceLock<crate::run_hosts::HostCheck>,
+}
+
+/// The most servers' runs whose answers it keeps at once; past it, refusals are forgotten
+/// first, then new ones wait.
+const MAX_REMOTE_RUNS: usize = 4096;
+
+/// A token as the API makes them: `ofg_` and an HMAC-SHA-256 in base64url (43 characters).
+fn well_formed_token(token: &str) -> bool {
+    token.strip_prefix("ofg_").is_some_and(|mac| {
+        mac.len() == 43
+            && mac
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    })
 }
 
 pub struct GitProxy {
@@ -288,6 +305,7 @@ impl GitProxy {
             public_url: options.public_url.clone(),
             remote: std::sync::OnceLock::new(),
             remote_runs: Mutex::new(HashMap::new()),
+            host_check: std::sync::OnceLock::new(),
         });
         let shutdown = CancellationToken::new();
         let app = axum::Router::new()
@@ -329,6 +347,12 @@ impl GitProxy {
 
     pub fn mirrors(&self) -> Arc<Mirrors> {
         self.inner.mirrors.clone()
+    }
+
+    /// With run host names on: each token works only on its run's sandbox's own name, a server's
+    /// run's on its run id (run_hosts.rs). Once only.
+    pub fn check_hosts(&self, check: crate::run_hosts::HostCheck) {
+        let _ = self.inner.host_check.set(check);
     }
 
     /// The run's access to one repo, while the run is open.
@@ -487,13 +511,13 @@ impl GitProxy {
 
 // --- Servers' runs -----------------------------------------------------------------------------
 
-/// The run id a server's runner sends beside its token: a run id's characters only.
+/// The run id a server's runner sends beside its token: a UUID, nothing else.
 fn run_header(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(RUN_HEADER)?.to_str().ok()?.trim();
-    (!value.is_empty()
-        && value.len() <= 64
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-    .then(|| value.to_string())
+    uuid::Uuid::parse_str(value)
+        .ok()
+        .filter(|id| id.hyphenated().to_string() == value.to_ascii_lowercase())
+        .map(|_| value.to_ascii_lowercase())
 }
 
 /// The rule `git_push` as the API says it for a server's run: None asks.
@@ -519,6 +543,17 @@ async fn remote_access(
 ) -> Result<Option<Arc<RepoAccess>>, String> {
     let cell = {
         let mut runs = inner.remote_runs.lock().unwrap();
+        if runs.len() >= MAX_REMOTE_RUNS && !runs.contains_key(run_id) {
+            // Refusals the sweep hasn't forgotten yet go first.
+            runs.retain(|_, cell| {
+                cell.try_lock()
+                    .map(|checked| !checked.tokens.is_empty())
+                    .unwrap_or(true)
+            });
+            if runs.len() >= MAX_REMOTE_RUNS {
+                return Err("too many servers' runs are open at once".into());
+            }
+        }
         runs.entry(run_id.to_string()).or_default().clone()
     };
     let mut checked = cell.lock().await;
@@ -741,8 +776,9 @@ async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
         .and_then(|token| inner.tokens.lock().unwrap().get(token).cloned());
     let access = match (found, inner.remote.get(), &token) {
         (Some(access), _, _) if !access.from_server() => Some(access),
-        // A server's run: its token is checked with the API at most every REMOTE_FRESH.
-        (found, Some(remote), Some(token)) => {
+        // A server's run: a well-formed token and its run's id, checked with the API at most every
+        // REMOTE_FRESH. Nothing malformed reaches the API or is kept.
+        (found, Some(remote), Some(token)) if well_formed_token(token) => {
             let api = &remote.api;
             let run_id = found
                 .map(|access| access.run_id.clone())
@@ -769,6 +805,17 @@ async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
             "Otterflo: this run's token for the repo is missing or no longer works.",
         );
     };
+    // On its sandbox's own name only (run_hosts.rs): a server's run's is its run id.
+    if let Some(check) = inner.host_check.get() {
+        let reached = if access.from_server() {
+            check.check_label(&access.run_id, request.headers())
+        } else {
+            check.check(&access.run_id, request.headers())
+        };
+        if let Err(message) = reached {
+            return plain(StatusCode::FORBIDDEN, &format!("Otterflo: {message}"));
+        }
+    }
     let query = request.uri().query().map(str::to_string);
     match (request.method().clone(), route, service(query.as_deref())) {
         (Method::GET, Route::InfoRefs, Some("git-upload-pack")) => {
@@ -1616,9 +1663,28 @@ mod tests {
             run_header(&headers).as_deref(),
             Some("6a1b2c3d-0000-4000-8000-000000000001")
         );
-        for bad in ["../runs", "a b", ""] {
+        for bad in [
+            "../runs",
+            "a b",
+            "",
+            "run-1",
+            "6a1b2c3d000040008000000000000001",
+            "{6a1b2c3d-0000-4000-8000-000000000001}",
+        ] {
             headers.insert(RUN_HEADER, HeaderValue::from_str(bad).unwrap());
             assert_eq!(run_header(&headers), None, "{bad}");
+        }
+        // Only tokens as the API makes them are worth asking it about.
+        let mac = "A".repeat(42);
+        assert!(well_formed_token(&format!("ofg_{mac}-")));
+        for bad in [
+            format!("ofg_{mac}"),
+            format!("ofg_{mac}=="),
+            format!("ofg_{mac}!"),
+            format!("ofr_{mac}-"),
+            "ofg_".into(),
+        ] {
+            assert!(!well_formed_token(&bad), "{bad}");
         }
         let push = ToolRef::sandbox(GIT_PUSH, GIT_PUSH);
         assert_eq!(rule_for(&push, &push_rules(Some("allowed"))), Rule::Allowed);

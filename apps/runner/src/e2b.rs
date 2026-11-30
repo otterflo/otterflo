@@ -41,6 +41,8 @@ pub const WORKDIR_KEY: &str = "dev.otterflo.sandbox.workdir";
 /// Metadata with the sandbox's network: `none`, `internal` or `egress`.
 pub const NETWORK_KEY: &str = "dev.otterflo.sandbox.network";
 const CREATED_KEY: &str = "dev.otterflo.sandbox.created";
+/// A sandbox's own label for the run-token proxies' names (`run_hosts.rs`), when they are on.
+pub const HOST_LABEL_KEY: &str = "dev.otterflo.sandbox.host-label";
 const TIMEOUT_EXIT_CODE: i64 = 124;
 /// Output chunks of a process waiting to be read. Past that, reading pauses.
 const PROCESS_BUFFER: usize = 64;
@@ -92,6 +94,26 @@ pub struct PublicUrls {
 }
 
 impl PublicUrls {
+    /// The run-token proxies' hosts, which each sandbox reaches on a name of its own with
+    /// `RUN_HOST_NAMES=on` (`run_hosts.rs`): the model proxy's (its `/mcp` too), the git proxy's
+    /// and the storage proxy's. Not the registry proxy's: it takes no run's token for a run's data.
+    pub fn run_token_hosts(&self) -> Vec<String> {
+        let mut hosts: Vec<String> = Vec::new();
+        for url in std::iter::once(&self.model_proxy)
+            .chain(self.git_proxy.iter())
+            .chain(self.storage_proxy.iter())
+        {
+            if let Some(host) = reqwest::Url::parse(url)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_lowercase))
+                && !hosts.contains(&host)
+            {
+                hosts.push(host);
+            }
+        }
+        hosts
+    }
+
     /// The hosts an `internal` sandbox may reach, without repeats.
     pub fn hosts(&self) -> Vec<String> {
         let mut hosts: Vec<String> = Vec::new();
@@ -133,6 +155,9 @@ pub struct E2bSettings {
     pub addresses: BTreeMap<String, String>,
     /// Output kept per stream for each exec.
     pub max_output_bytes: usize,
+    /// `RUN_HOST_NAMES=on`: each sandbox reaches the run-token proxies on names of its own
+    /// (`run_hosts.rs`), and the MCP server through the model proxy's `/mcp`.
+    pub run_hosts: bool,
 }
 
 impl std::fmt::Debug for E2bSettings {
@@ -174,6 +199,7 @@ impl E2bSettings {
             public: None,
             addresses: BTreeMap::new(),
             max_output_bytes: DEFAULT_MAX_OUTPUT_BYTES,
+            run_hosts: false,
         }
     }
 
@@ -280,7 +306,15 @@ impl E2bSettings {
             }
             url
         });
+        let run_hosts = match crate::run_hosts::from_vars(var, Vec::new()) {
+            Ok(settings) => settings.on,
+            Err(problem) => {
+                problems.push(problem);
+                false
+            }
+        };
         Some(E2bSettings {
+            run_hosts,
             api_url: api_url?,
             domain,
             sandbox_url,
@@ -625,7 +659,8 @@ struct Envd {
     http: reqwest::Client,
     base: String,
     sandbox_id: String,
-    token: Option<Arc<str>>,
+    /// envd's access token: every sandbox the runner uses has one (`no_access_token`).
+    token: Arc<str>,
     traffic: Option<Arc<str>>,
 }
 
@@ -849,9 +884,7 @@ impl Envd {
             .request(method, format!("{}{path}", self.base))
             .header("E2b-Sandbox-Id", &self.sandbox_id)
             .header("E2b-Sandbox-Port", ENVD_PORT.to_string());
-        if let Some(token) = &self.token {
-            request = request.header("X-Access-Token", &**token);
-        }
+        request = request.header("X-Access-Token", &*self.token);
         if let Some(traffic) = &self.traffic {
             request = request.header("e2b-traffic-access-token", &**traffic);
         }
@@ -1527,6 +1560,30 @@ impl E2bProvider {
         Ok(pins)
     }
 
+    /// The pins with the run-token proxies' hosts under the sandbox's label (at their addresses),
+    /// and the MCP server's left out: with run host names, sandboxes reach it through the model
+    /// proxy's `/mcp`.
+    fn labeled_pins(&self, pins: Vec<(String, String)>, label: &str) -> Vec<(String, String)> {
+        let Some(public) = &self.settings.public else {
+            return pins;
+        };
+        let labeled = public.run_token_hosts();
+        let mcp = reqwest::Url::parse(&public.mcp)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_lowercase));
+        pins.into_iter()
+            .filter_map(|(host, address)| {
+                if labeled.contains(&host) {
+                    Some((crate::run_hosts::labeled_host(&host, label), address))
+                } else if Some(&host) == mcp.as_ref() {
+                    None
+                } else {
+                    Some((host, address))
+                }
+            })
+            .collect()
+    }
+
     fn envd(&self, created: &SandboxCreated) -> Envd {
         let sandbox_id = &created.sandbox_id;
         let base = self.settings.sandbox_url.clone().unwrap_or_else(|| {
@@ -1541,12 +1598,17 @@ impl E2bProvider {
             http: self.envd_http.clone(),
             base: base.trim_end_matches('/').to_string(),
             sandbox_id: sandbox_id.clone(),
-            token: created.envd_access_token.as_deref().map(Arc::from),
+            token: Arc::from(created.envd_access_token.as_deref().unwrap_or_default()),
             traffic: created.traffic_access_token.as_deref().map(Arc::from),
         }
     }
 
-    fn sandbox(&self, created: SandboxCreated, workdir: String) -> E2bSandbox {
+    fn sandbox(
+        &self,
+        created: SandboxCreated,
+        workdir: String,
+        host_label: Option<String>,
+    ) -> E2bSandbox {
         let envd = self.envd(&created);
         let sandbox = E2bSandbox {
             id: created.sandbox_id,
@@ -1559,6 +1621,7 @@ impl E2bProvider {
             paused: AtomicBool::new(false),
             renew: CancellationToken::new(),
             running_since: std::sync::Mutex::new(std::time::Instant::now()),
+            host_label,
         };
         sandbox.keep_alive();
         sandbox
@@ -1629,11 +1692,22 @@ impl E2bProvider {
             .filter(|w| !w.is_empty())
             .unwrap_or_else(|| "/".into());
         let extra: &[String] = machine.map(|m| m.hosts.as_slice()).unwrap_or(&[]);
+        // Run host names (`run_hosts.rs`): the sandbox's own label, its proxies' names labeled.
+        let host_label = self.settings.run_hosts.then(crate::run_hosts::new_label);
         let pins = match network {
-            SandboxNetwork::Internal => self.pins_with(extra).await?,
+            SandboxNetwork::Internal => {
+                let pins = self.pins_with(extra).await?;
+                match &host_label {
+                    Some(label) => self.labeled_pins(pins, label),
+                    None => pins,
+                }
+            }
             _ => Vec::new(),
         };
         let mut metadata = options.labels.clone();
+        if let Some(label) = &host_label {
+            metadata.insert(HOST_LABEL_KEY.into(), label.clone());
+        }
         metadata.insert(SANDBOX_LABEL.into(), "1".into());
         metadata.insert(WORKDIR_KEY.into(), workdir.clone());
         metadata.insert(NETWORK_KEY.into(), network_name(network).into());
@@ -1659,6 +1733,8 @@ impl E2bProvider {
         env.extend(options.env.clone());
         let mut body = json!({
             "templateID": template,
+            // Deprecated at E2B, which now always secures envd; older self-hosted builds honor it.
+            "secure": true,
             "timeout": self.settings.timeout_seconds,
             "autoPause": true,
             "pausedRetentionSeconds": self.settings.paused_retention_seconds,
@@ -1706,7 +1782,16 @@ impl E2bProvider {
             404 => return Err(template_missing(&template)),
             _ => return Err(answer.error(what)),
         };
-        let sandbox = self.sandbox(created, workdir);
+        // Without its access token, anyone with the sandbox's address could run commands in it.
+        if created
+            .envd_access_token
+            .as_deref()
+            .is_none_or(|token| token.trim().is_empty())
+        {
+            let _ = self.api.kill(&created.sandbox_id).await;
+            return Err(no_access_token());
+        }
+        let sandbox = self.sandbox(created, workdir, host_label);
         let ready = async {
             sandbox.harden().await?;
             if !pins.is_empty() {
@@ -1769,7 +1854,18 @@ impl E2bProvider {
             .filter(|w| !w.is_empty())
             .unwrap_or("/")
             .to_string();
-        let sandbox = self.sandbox(created, workdir);
+        if created
+            .envd_access_token
+            .as_deref()
+            .is_none_or(|token| token.trim().is_empty())
+        {
+            return Err(no_access_token());
+        }
+        let host_label = info
+            .label(HOST_LABEL_KEY)
+            .filter(|label| crate::run_hosts::plain_label(label))
+            .map(str::to_string);
+        let sandbox = self.sandbox(created, workdir, host_label);
         // Already running (a runner that started again): E2B counts its limit from its start. A
         // resumed one starts counting again.
         if info.state == "running"
@@ -1821,6 +1917,16 @@ pub struct E2bSandbox {
     /// Since when it runs (made, or resumed): E2B ends it `max_timeout_seconds` later, whatever
     /// the runner renews.
     running_since: std::sync::Mutex<std::time::Instant>,
+    /// Its label for the run-token proxies' names, with run host names on.
+    host_label: Option<String>,
+}
+
+/// E2B answered without the sandbox's envd access token.
+fn no_access_token() -> SandboxError {
+    SandboxError::new(
+        ErrorCode::Invalid,
+        "E2B gave the sandbox no access token, so anyone with its address could reach it: the runner won't use it. Check the template's envd version (it must support secured access).",
+    )
 }
 
 /// Fixed tokens in the runner's log lines that hosted Otterflo's alarms count (otterflo-cloud
@@ -2329,6 +2435,10 @@ impl Sandbox for E2bSandbox {
         &self.id
     }
 
+    fn host_label(&self) -> Option<String> {
+        self.host_label.clone()
+    }
+
     /// E2B's plan limit: a sandbox runs at most `E2B_MAX_TIMEOUT_SECONDS` before E2B ends it,
     /// however often the runner renews it (1 hour on Hobby).
     fn ended_by_provider(&self) -> Option<String> {
@@ -2678,6 +2788,8 @@ pub mod testing {
         pub uploads: HashMap<String, Vec<u8>>,
         /// The page size of `GET /v2/sandboxes`.
         pub page: usize,
+        /// Sandboxes made or resumed without an envd access token, as an unsecured one would be.
+        pub no_tokens: bool,
     }
 
     #[derive(Clone)]
@@ -2818,7 +2930,7 @@ pub mod testing {
             "sandboxID": id,
             "clientID": "fake",
             "envdVersion": "0.6.4",
-            "envdAccessToken": vm.token,
+            "envdAccessToken": (!vm.token.is_empty()).then_some(&vm.token),
             "trafficAccessToken": "traffic",
             "domain": null,
         })
@@ -2882,7 +2994,11 @@ pub mod testing {
             state: "running".into(),
             metadata,
             body: body.clone(),
-            token: format!("envd-token-{id}"),
+            token: if s.no_tokens {
+                String::new()
+            } else {
+                format!("envd-token-{id}")
+            },
             files,
             timeout,
             paused_retention: body["pausedRetentionSeconds"].as_u64(),
@@ -3696,6 +3812,112 @@ mod tests {
         assert!(commands[1].1[2].contains("/etc/hosts"));
         assert!(commands[2].1[2].starts_with("id -u"));
         assert_eq!(sandbox.workdir(), "/workspace");
+    }
+
+    /// The security review's H6: E2B always secures envd now, and the runner still asks for it,
+    /// and never uses a sandbox that came without its access token.
+    #[tokio::test]
+    async fn asks_for_a_secured_sandbox_and_refuses_one_without_an_access_token() {
+        let (e2b, provider) = fake().await;
+        let sandbox = provider
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        let id = sandbox.id().to_string();
+        assert_eq!(e2b.vm(&id, |vm| vm.body["secure"].clone()), json!(true));
+        // Made without one: removed at once, and the run is told why.
+        e2b.with(|s| s.no_tokens = true);
+        let error = provider
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .err()
+            .expect("refused");
+        assert!(
+            error.message.contains("no access token"),
+            "{}",
+            error.message
+        );
+        let calls = e2b.with(|s| s.calls.clone());
+        assert!(
+            calls.last().unwrap().starts_with("DELETE /sandboxes/"),
+            "{calls:?}"
+        );
+        assert_eq!(
+            e2b.with(|s| s.vms.keys().cloned().collect::<Vec<_>>()),
+            [id.clone()]
+        );
+        // Resumed without one: not used.
+        e2b.vm(&id, |vm| vm.token.clear());
+        let error = provider.connect_sandbox(&id).await.err().expect("refused");
+        assert!(
+            error.message.contains("no access token"),
+            "{}",
+            error.message
+        );
+    }
+
+    /// Run host names (`run_hosts.rs`; the security review's H1): a sandbox may reach only its
+    /// own names for the run-token proxies, and keeps its label across a resume.
+    #[tokio::test]
+    async fn with_run_host_names_a_sandbox_reaches_only_its_own_names() {
+        let e2b = FakeE2b::start().await;
+        e2b.template(TEMPLATE);
+        let mut settings = e2b.settings();
+        settings.run_hosts = true;
+        if let Some(public) = settings.public.as_mut() {
+            public.git_proxy = Some("https://git.otterflo.example".into());
+        }
+        settings
+            .addresses
+            .insert("git.otterflo.example".into(), "203.0.113.12".into());
+        let provider = E2bProvider::new(settings).unwrap();
+        let sandbox = provider
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        let id = sandbox.id().to_string();
+        let label = sandbox.host_label().expect("a label");
+        assert!(crate::run_hosts::plain_label(&label) && label.len() == 16);
+        let body = e2b.vm(&id, |vm| vm.body.clone());
+        // The MCP server is reached through the model proxy's /mcp: its shared name is gone.
+        assert_eq!(
+            body["network"]["allowOut"],
+            json!([
+                format!("{label}.models.otterflo.example"),
+                format!("{label}.git.otterflo.example")
+            ])
+        );
+        assert_eq!(body["metadata"][HOST_LABEL_KEY], json!(label));
+        let hosts = String::from_utf8(e2b.file(&id, "/etc/hosts").unwrap().content).unwrap();
+        assert!(
+            hosts.contains(&format!("203.0.113.10 {label}.models.otterflo.example")),
+            "{hosts}"
+        );
+        assert!(!hosts.contains("mcp.otterflo.example"), "{hosts}");
+        // Another sandbox gets another label.
+        let other = provider
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        assert_ne!(other.host_label().unwrap(), label);
+        // Resumed, it keeps its own.
+        let again = provider.connect_sandbox(&id).await.unwrap();
+        assert_eq!(again.host_label().as_deref(), Some(label.as_str()));
+        // Off (the default): no label, and the shared names.
+        let (plain_e2b, plain) = fake().await;
+        let unlabeled = plain
+            .create(options(SandboxNetwork::Internal))
+            .await
+            .unwrap();
+        assert_eq!(unlabeled.host_label(), None);
+        assert!(
+            plain_e2b
+                .vm(unlabeled.id(), |vm| vm
+                    .metadata
+                    .get(HOST_LABEL_KEY)
+                    .cloned())
+                .is_none()
+        );
     }
 
     #[tokio::test]

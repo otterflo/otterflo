@@ -19,8 +19,11 @@ pub struct Config {
     pub token_audience: String,
     pub service_token: String,
     pub cors_origins: Vec<String>,
-    /// `COMMIT_READBACK_LIMIT` and `COMMIT_READBACK_LIMIT_PER_WORKSPACE`.
+    /// `COMMIT_READBACK_LIMIT`, `COMMIT_READBACK_LIMIT_PER_WORKSPACE` and
+    /// `COMMIT_READBACK_BYTES_PER_MINUTE`.
     pub commit_limits: CommitLimits,
+    /// `WORKSPACE_STORAGE_LIMIT_BYTES`: what one workspace may store. Unset: no limit.
+    pub workspace_storage_limit: Option<u64>,
 }
 
 /// Where token signing keys come from.
@@ -63,6 +66,17 @@ fn count(name: &str, default: usize) -> anyhow::Result<usize> {
     }
 }
 
+/// A whole number of bytes of at least 1: unset is None.
+fn bytes(name: &str) -> anyhow::Result<Option<u64>> {
+    match var(name) {
+        Some(value) => match value.replace('_', "").parse::<u64>() {
+            Ok(n) if n >= 1 => Ok(Some(n)),
+            _ => bail!("{name} must be a whole number of bytes, at least 1 (5000000000 is 5 GB)"),
+        },
+        None => Ok(None),
+    }
+}
+
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let port = match var("STORAGE_PORT") {
@@ -100,7 +114,10 @@ impl Config {
                     "COMMIT_READBACK_LIMIT_PER_WORKSPACE",
                     CommitLimits::default().per_workspace,
                 )?,
+                bytes_per_minute: bytes("COMMIT_READBACK_BYTES_PER_MINUTE")?
+                    .unwrap_or(CommitLimits::default().bytes_per_minute),
             },
+            workspace_storage_limit: bytes("WORKSPACE_STORAGE_LIMIT_BYTES")?,
         })
     }
 }

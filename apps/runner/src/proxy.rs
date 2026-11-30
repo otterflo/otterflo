@@ -184,6 +184,8 @@ struct Inner {
     allow_private: bool,
     client: reqwest::Client,
     relay: Option<Arc<dyn McpRelay>>,
+    /// With run host names on (run_hosts.rs): a token works only on its sandbox's own name.
+    host_check: std::sync::OnceLock<crate::run_hosts::HostCheck>,
 }
 
 /// The path a remote runner's sandboxes reach the Otterflo MCP server on, through this proxy.
@@ -246,6 +248,7 @@ impl ModelProxy {
             allow_private: options.allow_private,
             client: client.build()?,
             relay: options.relay,
+            host_check: std::sync::OnceLock::new(),
         });
         let shutdown = CancellationToken::new();
         let app = axum::Router::new()
@@ -307,6 +310,12 @@ impl ModelProxy {
         if let Some(entry) = self.inner.runs.lock().unwrap().remove(token) {
             entry.closed.cancel();
         }
+    }
+
+    /// With run host names on: each token works only on its run's sandbox's own name, as the
+    /// edge passes it in `check.header` (run_hosts.rs). Once only.
+    pub fn check_hosts(&self, check: crate::run_hosts::HostCheck) {
+        let _ = self.inner.host_check.set(check);
     }
 
     pub fn stop(&self) {
@@ -546,6 +555,18 @@ async fn admit(
                     reason,
                 ));
             }
+            // A model without a price can't be kept inside a budget that charges the run: the API
+            // refuses such a start (`model_unpriced`, contracts/spend.md), and so does the proxy,
+            // whatever model a call ends up on. Without one, only the run's time limit applies.
+            if reserve_cents.is_none() && entry.run.lending.is_some() {
+                return Err(ProxyError::new(
+                    StatusCode::FORBIDDEN,
+                    "permission_error",
+                    format!(
+                        "{model} has no price, and a spending budget charges this run, so Otterflo can't keep it inside it. An owner or admin can set its price under model providers."
+                    ),
+                ));
+            }
             if flight.calls < MAX_IN_FLIGHT {
                 let ticket = |reserved_cents: f64| Ticket {
                     entry: entry.clone(),
@@ -704,6 +725,9 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
         .get(&token)
         .cloned()
         .ok_or_else(ProxyError::token)?;
+    // A token planted in another run's sandbox works only from its own (run_hosts.rs).
+    crate::run_hosts::allowed(inner.host_check.get(), &entry.run.run_id, request.headers())
+        .map_err(|message| ProxyError::new(StatusCode::FORBIDDEN, "permission_error", message))?;
     let route_info = &entry.run.route;
     let path = routes::normalize_path(request.uri().path());
     let method = request.method().clone();
@@ -2453,6 +2477,98 @@ mod tests {
                 slice_cents: 100.0,
             }),
         })
+    }
+
+    #[tokio::test]
+    async fn takes_a_token_only_on_its_own_sandboxs_name_with_run_host_names() {
+        let setup = setup().await;
+        setup.proxy.check_hosts(crate::run_hosts::tests::check());
+        let open_run = |run_id: &str| {
+            setup.proxy.open(ProxyRun {
+                run_id: run_id.into(),
+                route: route_to(&setup, Api::Anthropic, "anthropic", "run-model"),
+                meter: TestMeter::new("anthropic", 500.0),
+                web: false,
+                lending: None,
+            })
+        };
+        let (mine, theirs) = (open_run("run-hosts-proxy-1"), open_run("run-hosts-proxy-2"));
+        crate::run_hosts::bind("run-hosts-proxy-1", "labelmine");
+        crate::run_hosts::bind("run-hosts-proxy-2", "labeltheirs");
+        setup.upstream.answer(|_| {
+            json_answer(
+                200,
+                serde_json::json!({ "usage": { "input_tokens": 1, "output_tokens": 1 } }),
+            )
+        });
+        let call = |token: &str, reached: Option<&str>| {
+            let mut request = reqwest::Client::new()
+                .post(format!("{}/v1/messages", setup.proxy.local_url()))
+                .header("x-api-key", token)
+                .header("content-type", "application/json")
+                .body(r#"{"max_tokens":10,"messages":[]}"#);
+            if let Some(reached) = reached {
+                request = request.header(crate::run_hosts::DEFAULT_HEADER, reached);
+            }
+            request.send()
+        };
+        let mine_host = "labelmine.models.run.otterflo.example";
+        // The run's own token on its sandbox's name goes through.
+        let response = call(&mine.token, Some(mine_host)).await.unwrap();
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        // A token planted from another run, used on this sandbox's name: refused, never sent.
+        let (status, error) = error_of(call(&theirs.token, Some(mine_host)).await.unwrap()).await;
+        assert_eq!(status, 403);
+        assert_eq!(
+            error["error"]["message"],
+            "This run token belongs to another sandbox, so this one can't use it."
+        );
+        // The shared name, or none at all: refused too.
+        for reached in [Some("models.run.otterflo.example"), None] {
+            let (status, _) = error_of(call(&mine.token, reached).await.unwrap()).await;
+            assert_eq!(status, 403, "{reached:?}");
+        }
+        assert_eq!(setup.upstream.seen().len(), 1);
+        crate::run_hosts::forget("run-hosts-proxy-1");
+        crate::run_hosts::forget("run-hosts-proxy-2");
+    }
+
+    #[tokio::test]
+    async fn refuses_a_model_without_a_price_when_a_budget_charges_the_run() {
+        let setup = setup().await;
+        let lender = FakeLender::new(vec![Lend::Want]);
+        let opened = setup.proxy.open(ProxyRun {
+            run_id: "run-1".into(),
+            route: route_to(&setup, Api::OpenAi, "openai-compatible", "local-model"),
+            meter: TestMeter::new("openai-compatible", 500.0),
+            web: false,
+            lending: Some(Lending {
+                lender: lender.clone(),
+                slice_cents: 100.0,
+            }),
+        });
+        let url = format!("{}/v1/chat/completions", setup.proxy.local_url());
+        let (status, error) = error_of(
+            post(
+                url,
+                &opened.token,
+                false,
+                serde_json::json!({ "messages": [] }),
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(status, 403);
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("local-model has no price, and a spending budget charges this run"),
+            "{error}"
+        );
+        assert!(setup.upstream.seen().is_empty());
+        assert!(lender.asked().is_empty());
     }
 
     async fn message(setup: &Setup, token: &str, max_tokens: u64) -> reqwest::Response {

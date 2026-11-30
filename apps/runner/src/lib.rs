@@ -34,6 +34,7 @@ pub mod records;
 pub mod registry_proxy;
 pub mod remote;
 pub mod rules;
+pub mod run_hosts;
 pub mod runner;
 pub mod sandbox;
 pub mod secrets;

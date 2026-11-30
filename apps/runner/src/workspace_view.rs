@@ -873,7 +873,8 @@ async fn prepare(
     let (uid, gid) = agent_ids(sandbox).await?;
     let spec = MountSpec {
         workspace_id: view.workspace_id.clone(),
-        storage_url: view.proxy.url().to_string(),
+        // Under the sandbox's own name when it has one (run_hosts.rs).
+        storage_url: crate::run_hosts::relabel(&view.run_id, view.proxy.url()),
         uid,
         gid,
         hide: if harness == "claude-code" {

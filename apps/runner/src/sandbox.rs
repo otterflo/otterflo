@@ -245,6 +245,11 @@ pub trait Sandbox: Send + Sync {
     fn ended_by_provider(&self) -> Option<String> {
         None
     }
+    /// The sandbox's own label for the run-token proxies' names (`run_hosts.rs`), when it has
+    /// one: an E2B sandbox made with `RUN_HOST_NAMES=on`.
+    fn host_label(&self) -> Option<String> {
+        None
+    }
     /// Pauses the sandbox between runs of its session (contracts/agent-runs.md, "Sessions"): its
     /// processes stop and it uses no CPU; its disk stays, and its memory too where the provider
     /// can (`ProviderCapabilities::memory_snapshot`). `SandboxProvider::connect` resumes it.

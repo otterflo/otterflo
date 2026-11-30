@@ -76,6 +76,8 @@ pub async fn store(
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     let size = data.len() as u64;
+    // A new chunk: only while the workspace has room (`quota.rs`).
+    state.quotas.take(&state.db, workspace_id, size).await?;
     objects::put_chunk(&state.objects, workspace_id, hash, data).await?;
     Ok(db::insert_chunk(&mut *state.db.acquire().await?, workspace_id, hash, size).await?)
 }

@@ -27,6 +27,7 @@ pub mod names;
 pub mod objects;
 pub mod ops;
 pub mod probe;
+pub mod quota;
 pub mod rekey;
 pub mod relay;
 pub mod repo_folders;
@@ -79,8 +80,10 @@ pub struct AppState {
     pub feed_ping: Duration,
     /// The gates that keep one workspace's changes from taking every database connection.
     pub writers: Arc<gates::Gates>,
-    /// How many commits may read their chunks back at once.
+    /// How many commits may read their chunks back at once, and how much a minute.
     pub commits: Arc<gates::CommitGates>,
+    /// What one workspace may store (`WORKSPACE_STORAGE_LIMIT_BYTES`).
+    pub quotas: Arc<quota::Quotas>,
     pub timeouts: Timeouts,
     /// How much one `POST /v1/grep` may do.
     pub grep_limits: grep::Limits,
@@ -110,6 +113,7 @@ impl AppState {
             feed_ping: feed::PING_INTERVAL,
             writers: Arc::new(gates::Gates::new(ops::WRITERS_PER_WORKSPACE)),
             commits: Arc::default(),
+            quotas: Arc::default(),
             timeouts: Timeouts::default(),
             grep_limits: grep::Limits::default(),
             shutdown: CancellationToken::new(),

@@ -335,6 +335,11 @@ pub async fn run_in_sandbox(
             );
         }
     };
+    // Its sandbox's own names for the run-token proxies (`run_hosts.rs`): the run's tokens work
+    // there only, and the URLs it is given carry the label. Coding forgets it at the run's end.
+    if let Some(label) = sandbox.host_label() {
+        crate::run_hosts::bind(&run.run_id, &label);
+    }
 
     let mut storage: Option<StorageClient> = None;
     let mut snapshot: Option<Snapshot> = None;

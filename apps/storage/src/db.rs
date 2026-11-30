@@ -750,6 +750,20 @@ pub async fn delete_subtree(
     Ok(done.rows_affected())
 }
 
+/// What a workspace keeps, for its storage limit (`quota.rs`): every chunk it has, once each,
+/// and its versions' inline content.
+pub async fn stored_bytes(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<u64> {
+    let bytes: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COALESCE(SUM(size), 0)::bigint FROM storage.chunks WHERE workspace_id = $1) \
+              + (SELECT COALESCE(SUM(size), 0)::bigint FROM storage.versions \
+                 WHERE workspace_id = $1 AND inline_data IS NOT NULL)",
+    )
+    .bind(workspace_id)
+    .fetch_one(conn)
+    .await?;
+    Ok(bytes.max(0) as u64)
+}
+
 /// What a workspace stores: the bytes and number of the latest versions of live files, and the
 /// bytes of uploaded chunks that no version uses yet.
 pub async fn usage(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<(i64, i64, i64)> {

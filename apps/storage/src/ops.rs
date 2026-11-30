@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use axum::http::StatusCode;
 use chrono::{DateTime, Utc};
-use otterflo_chunk::Content;
+use otterflo_chunk::{Content, Layout};
 use sqlx::{PgConnection, Postgres, Transaction};
 use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
@@ -252,6 +252,20 @@ pub struct NewChild<'a> {
     pub media_type: Option<&'a str>,
 }
 
+/// A version's inline content is stored with it, so it needs room in the workspace (`quota.rs`).
+/// Chunked content had its room taken as its chunks were stored.
+async fn take_inline(state: &AppState, workspace_id: Uuid, content: &Content) -> ApiResult<()> {
+    match &content.layout {
+        Layout::Inline(data) if !data.is_empty() => {
+            state
+                .quotas
+                .take(&state.db, workspace_id, data.len() as u64)
+                .await
+        }
+        _ => Ok(()),
+    }
+}
+
 pub async fn create_child(
     state: &AppState,
     caller: &Caller<'_>,
@@ -259,6 +273,9 @@ pub async fn create_child(
 ) -> ApiResult<Written> {
     names::validate(new.name)?;
     let key = names::name_key(new.name);
+    if let Some(content) = new.content {
+        take_inline(state, caller.workspace_id, content).await?;
+    }
     let mut change = Change::begin(state, caller.workspace_id).await?;
     let parent = folder_for(&mut change.tx, caller, new.parent_id).await?;
     room_inside(&mut change.tx, parent.id).await?;
@@ -410,6 +427,7 @@ pub async fn save_version(
     caller: &Caller<'_>,
     save: SaveVersion<'_>,
 ) -> ApiResult<Written> {
+    take_inline(state, caller.workspace_id, save.content).await?;
     let mut change = Change::begin(state, caller.workspace_id).await?;
     let node = file_for(&mut change.tx, caller, save.node_id, Action::Write).await?;
     let current = node.version.unwrap_or(0);

@@ -185,7 +185,8 @@ pub fn built_in_keys() -> Result<Vec<Vec<u8>>, String> {
 }
 
 /// Whether `candidate` is a later version than `current`: dotted numbers, and a version with a
-/// pre-release part (`1.2.0-rc.1`) before the same version without one.
+/// pre-release part (`1.2.0-rc.1`) before the same version without one. Pre-release parts are
+/// ordered as semver orders them (`rc.10` after `rc.9`), not as text.
 pub fn newer(candidate: &str, current: &str) -> bool {
     fn parts(version: &str) -> (Vec<u64>, Option<&str>) {
         let version = version.split('+').next().unwrap_or(version);
@@ -209,9 +210,38 @@ pub fn newer(candidate: &str, current: &str) -> bool {
         std::cmp::Ordering::Less => false,
         std::cmp::Ordering::Equal => match (a_pre, b_pre) {
             (None, Some(_)) => true,
-            (Some(x), Some(y)) => x > y,
+            (Some(x), Some(y)) => pre_release_order(x, y) == std::cmp::Ordering::Greater,
             _ => false,
         },
+    }
+}
+
+/// Semver's order of two pre-release parts (semver.org, item 11): identifier by identifier,
+/// numbers as numbers and before words, words as ASCII text, and a shorter list first when the
+/// longer one starts with it.
+fn pre_release_order(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let numeric = |id: &str| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit());
+    let (mut a, mut b) = (a.split('.'), b.split('.'));
+    loop {
+        let order = match (a.next(), b.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(x), Some(y)) => match (numeric(x), numeric(y)) {
+                // Without leading zeros, a longer number is a larger one, whatever its size.
+                (true, true) => {
+                    let (x, y) = (x.trim_start_matches('0'), y.trim_start_matches('0'));
+                    x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+                }
+                (true, false) => Ordering::Less,
+                (false, true) => Ordering::Greater,
+                (false, false) => x.cmp(y),
+            },
+        };
+        if order != Ordering::Equal {
+            return order;
+        }
     }
 }
 
@@ -481,6 +511,18 @@ pub(crate) mod tests {
         assert!(!newer("0.4.0-rc.1", "0.4.0"));
         assert!(!newer("0.3.0", "0.4.0"));
         assert!(!newer("0.4.0+build.7", "0.4.0"));
+        // Pre-release parts in semver's order, not as text.
+        assert!(newer("0.4.0-rc.10", "0.4.0-rc.9"));
+        assert!(!newer("0.4.0-rc.9", "0.4.0-rc.10"));
+        assert!(newer("0.4.0-rc.1", "0.4.0-beta.11"));
+        assert!(newer("0.4.0-alpha.beta", "0.4.0-alpha.1"));
+        assert!(newer("0.4.0-alpha.1", "0.4.0-alpha"));
+        assert!(!newer("0.4.0-alpha", "0.4.0-alpha.1"));
+        assert!(newer(
+            "0.4.0-rc.100000000000000000000",
+            "0.4.0-rc.99999999999999999999"
+        ));
+        assert!(!newer("0.4.0-rc.1", "0.4.0-rc.1"));
     }
 
     #[test]

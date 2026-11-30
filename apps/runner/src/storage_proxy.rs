@@ -265,6 +265,8 @@ struct Inner {
     runs: Mutex<HashMap<String, Open>>,
     signer: Signer,
     http: reqwest::Client,
+    /// With run host names on (run_hosts.rs): a view token works only on its sandbox's own name.
+    host_check: std::sync::OnceLock<crate::run_hosts::HostCheck>,
 }
 
 /// What renewing a run's storage token came to.
@@ -287,6 +289,12 @@ pub struct StorageProxy {
 }
 
 impl StorageProxy {
+    /// With run host names on: each view token works only on its run's sandbox's own name
+    /// (run_hosts.rs). Once only.
+    pub fn check_hosts(&self, check: crate::run_hosts::HostCheck) {
+        let _ = self.inner.host_check.set(check);
+    }
+
     pub async fn start(options: StorageProxyOptions) -> anyhow::Result<StorageProxy> {
         let listener = tokio::net::TcpListener::bind((options.host.as_str(), options.port)).await?;
         let addr = listener.local_addr()?;
@@ -298,6 +306,7 @@ impl StorageProxy {
             runs: Mutex::new(HashMap::new()),
             signer: Signer::new(),
             http,
+            host_check: std::sync::OnceLock::new(),
         });
         let shutdown = CancellationToken::new();
         let app = axum::Router::new()
@@ -426,6 +435,12 @@ async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
     }
     let now = chrono::Utc::now().timestamp();
     let claims = bearer(request.headers()).and_then(|token| inner.signer.check(&token, now));
+    if let Some(claims) = &claims
+        && let Err(message) =
+            crate::run_hosts::allowed(inner.host_check.get(), &claims.run, request.headers())
+    {
+        return refusal(StatusCode::FORBIDDEN, "forbidden", &message);
+    }
     let target = claims.and_then(|claims| {
         let runs = inner.runs.lock().unwrap();
         let open = runs.get(&claims.run)?;
@@ -704,6 +719,38 @@ mod tests {
         assert_eq!(seen[1].1, format!("/v1/chunks/{HASH}"));
         assert_eq!(seen[1].3, vec![7u8; 1024]);
         assert!(!seen.iter().any(|(_, _, auth, _)| auth.contains(&view)));
+    }
+
+    #[tokio::test]
+    async fn with_run_host_names_takes_a_view_token_only_on_its_sandboxs_name() {
+        let (storage_url, seen) = fake_storage().await;
+        let proxy = proxy().await;
+        proxy.check_hosts(crate::run_hosts::tests::check());
+        proxy.open("run-hosts-view-1", "ws-1", &storage_url);
+        crate::run_hosts::bind("run-hosts-view-1", "viewlabelmine000");
+        let view =
+            view_of(proxy.renewed("run-hosts-view-1", &token("ws-1", json!({ "*": ["list"] }))));
+        let get = |reached: Option<&str>| {
+            let mut request = reqwest::Client::new()
+                .get(format!("{}/v1/tree", proxy.local_url()))
+                .bearer_auth(&view);
+            if let Some(reached) = reached {
+                request = request.header(crate::run_hosts::DEFAULT_HEADER, reached);
+            }
+            async move { request.send().await.unwrap().status().as_u16() }
+        };
+        assert_eq!(
+            get(Some("viewlabelmine000.view.run.otterflo.example")).await,
+            200
+        );
+        assert_eq!(
+            get(Some("viewlabeltheirs0.view.run.otterflo.example")).await,
+            403
+        );
+        assert_eq!(get(Some("view.run.otterflo.example")).await, 403);
+        assert_eq!(get(None).await, 403);
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        crate::run_hosts::forget("run-hosts-view-1");
     }
 
     #[tokio::test]

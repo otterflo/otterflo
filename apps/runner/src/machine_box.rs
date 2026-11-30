@@ -534,6 +534,11 @@ impl Sandbox for BoxSandbox {
     async fn pause(&self) -> Result<(), SandboxError> {
         Ok(())
     }
+
+    /// The machine's own names for the run-token proxies (`run_hosts.rs`).
+    fn host_label(&self) -> Option<String> {
+        self.inner.host_label()
+    }
 }
 
 #[cfg(test)]

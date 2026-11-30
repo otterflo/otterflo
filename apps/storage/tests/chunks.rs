@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER};
 use axum::http::{Method, Request, StatusCode};
+use base64::Engine as _;
 use bytes::Bytes;
 use common::*;
 use object_store::ObjectStoreExt;
@@ -441,6 +442,7 @@ async fn commits_over_the_limits_are_told_to_retry() {
         commit_limits: CommitLimits {
             total: 1,
             per_workspace: 1,
+            ..CommitLimits::default()
         },
         ..Options::default()
     })
@@ -488,6 +490,143 @@ async fn commits_over_the_limits_are_told_to_retry() {
         .request(commit_request(&token, root, "second.bin", &[&x[..]]))
         .await;
     assert_eq!(again.status, StatusCode::CREATED, "{}", again.text());
+}
+
+/// The security review's M5: a chunk named thousands of times can't make a huge file to hash.
+#[tokio::test]
+async fn a_file_may_repeat_its_chunks_only_so_much() {
+    let app = TestApp::new().await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let x = random_bytes(21, 100 * 1024);
+    assert_eq!(put_chunk(&app, &token, &x).await, StatusCode::CREATED);
+    app.watched.take_reads();
+    // 700 times 100 KiB: past 64 MiB and past 16 times its one distinct chunk.
+    let many: Vec<&[u8]> = vec![&x[..]; 700];
+    let refused = commit(&app, &token, root, "zeros.bin", &many).await;
+    assert_eq!(
+        refused.status,
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "{}",
+        refused.text()
+    );
+    assert_eq!(refused.error_code(), "too_large");
+    assert!(
+        refused.text().contains("repeats the same content"),
+        "{}",
+        refused.text()
+    );
+    assert_eq!(app.watched.take_reads(), 0, "nothing read back");
+    // Up to 64 MiB, any number of repeats.
+    let fine: Vec<&[u8]> = vec![&x[..]; 600];
+    let committed = commit(&app, &token, root, "fine.bin", &fine).await;
+    assert_eq!(
+        committed.status,
+        StatusCode::CREATED,
+        "{}",
+        committed.text()
+    );
+}
+
+/// A workspace's commits read back so many bytes a minute; the next waits, told how long.
+#[tokio::test]
+async fn a_workspaces_commits_read_back_so_much_a_minute() {
+    let app = TestApp::with(Options {
+        commit_limits: CommitLimits {
+            bytes_per_minute: 150 * 1024,
+            ..CommitLimits::default()
+        },
+        ..Options::default()
+    })
+    .await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let (other_token, other_root) = other_workspace(&app).await;
+    let x = random_bytes(22, 100 * 1024);
+    assert_eq!(put_chunk(&app, &token, &x).await, StatusCode::CREATED);
+    assert_eq!(put_chunk(&app, &other_token, &x).await, StatusCode::CREATED);
+    // 200 KiB: more than the minute's 150, but the bucket was full, so it goes.
+    let first = commit(&app, &token, root, "a.bin", &[&x[..], &x[..]]).await;
+    assert_eq!(first.status, StatusCode::CREATED, "{}", first.text());
+    let next = commit(&app, &token, root, "b.bin", &[&x[..]]).await;
+    assert_eq!(
+        next.status,
+        StatusCode::SERVICE_UNAVAILABLE,
+        "{}",
+        next.text()
+    );
+    assert_eq!(next.error_code(), "unavailable");
+    // 50 KiB in debt at 2.5 KiB a second: 20 seconds.
+    let wait: u64 = next.header(RETRY_AFTER.as_str()).parse().unwrap();
+    assert!((19..=21).contains(&wait), "{wait}");
+    // Another workspace has its own minute.
+    let elsewhere = commit(&app, &other_token, other_root, "c.bin", &[&x[..]]).await;
+    assert_eq!(
+        elsewhere.status,
+        StatusCode::CREATED,
+        "{}",
+        elsewhere.text()
+    );
+}
+
+/// The security review's M6: `WORKSPACE_STORAGE_LIMIT_BYTES`. New bytes stop at the limit; what
+/// is stored already can still be committed and read.
+#[tokio::test]
+async fn a_workspace_stores_up_to_its_limit() {
+    let app = TestApp::with(Options {
+        storage_limit: Some(250 * 1024),
+        ..Options::default()
+    })
+    .await;
+    let token = app.token();
+    let root = app.root("Marketing").await;
+    let (other_token, _) = other_workspace(&app).await;
+    let (x, y, z) = (
+        random_bytes(23, 100 * 1024),
+        random_bytes(24, 100 * 1024),
+        random_bytes(25, 100 * 1024),
+    );
+    assert_eq!(put_chunk(&app, &token, &x).await, StatusCode::CREATED);
+    assert_eq!(put_chunk(&app, &token, &y).await, StatusCode::CREATED);
+    let full = app
+        .send(
+            Method::PUT,
+            &format!("/v1/chunks/{}", Hash::of(&z)),
+            Some(&token),
+            None,
+            z.to_vec(),
+        )
+        .await;
+    assert_eq!(full.status, StatusCode::FORBIDDEN, "{}", full.text());
+    assert_eq!(full.error_code(), "plan_limit");
+    assert!(
+        full.text().contains("This workspace's storage is full"),
+        "{}",
+        full.text()
+    );
+    assert!(!in_bucket(&app, &Hash::of(&z)).await);
+    // Inline content takes room too: 60 KiB past the 50 left.
+    let inline = app
+        .json(
+            Method::POST,
+            "/v1/commit",
+            &token,
+            json!({
+                "parentId": root, "name": "notes.txt", "size": 60 * 1024,
+                "inline": base64::engine::general_purpose::STANDARD.encode(vec![b'a'; 60 * 1024]),
+            }),
+        )
+        .await;
+    assert_eq!(inline.status, StatusCode::FORBIDDEN, "{}", inline.text());
+    // The chunks it has make a file, and another workspace has its own room.
+    let committed = commit(&app, &token, root, "both.bin", &[&x[..], &y[..]]).await;
+    assert_eq!(
+        committed.status,
+        StatusCode::CREATED,
+        "{}",
+        committed.text()
+    );
+    assert_eq!(put_chunk(&app, &other_token, &z).await, StatusCode::CREATED);
 }
 
 #[tokio::test]

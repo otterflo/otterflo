@@ -21,7 +21,8 @@ use std::time::Duration;
 const RUN: &str = "6a1b2c3d-0000-4000-8000-000000000001";
 const MOUNT: &str = "7b2c3d4e-0000-4000-8000-000000000002";
 const BRANCH: &str = "otterflo/DEV-12-fix-the-login-page";
-const TOKEN: &str = "ofg_test-token-for-the-run";
+/// As the API makes them: `ofg_` and an HMAC-SHA-256 in base64url (43 characters).
+const TOKEN: &str = "ofg_test-token-for-the-run-0123456789abcdefghij";
 
 struct TempDir(PathBuf);
 
@@ -510,6 +511,50 @@ async fn takes_only_the_runs_own_token_serves_fetches_from_the_mirror_and_keeps_
     assert_ne!(code, 0);
 }
 
+/// Run host names (contracts/agent-runs.md, "Run host names"): with them on, the run's token
+/// works only on its sandbox's own name, as the edge passes it on. A token planted in another
+/// sandbox gets nothing there.
+#[tokio::test]
+async fn with_run_host_names_takes_the_runs_token_only_on_its_sandboxs_name() {
+    use otterflo_runner::run_hosts;
+    let s = setup(json!({})).await;
+    s.proxy.check_hosts(run_hosts::HostCheck {
+        header: run_hosts::DEFAULT_HEADER.into(),
+    });
+    run_hosts::bind(RUN, "gitlabelmine0000");
+    let ls_remote = |reached: &str| {
+        format!(
+            "git -c include.path=/dev/null -c http.extraHeader='Authorization: Bearer {TOKEN}' -c http.extraHeader='{}: {reached}' ls-remote {}",
+            run_hosts::DEFAULT_HEADER,
+            s.checkout.url
+        )
+    };
+    let (code, out, err) = sh(
+        &s.dir.0,
+        &ls_remote("gitlabelmine0000.git.run.otterflo.example"),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("refs/heads/main"), "{out}");
+    for reached in [
+        "gitlabeltheirs00.git.run.otterflo.example",
+        "git.run.otterflo.example",
+    ] {
+        let (code, _, err) = sh(&s.dir.0, &ls_remote(reached), &[]).await;
+        assert_ne!(code, 0, "{reached}");
+        assert!(err.contains("another sandbox"), "{reached}: {err}");
+    }
+    run_hosts::forget(RUN);
+    let (code, _, err) = sh(
+        &s.dir.0,
+        &ls_remote("gitlabelmine0000.git.run.otterflo.example"),
+        &[],
+    )
+    .await;
+    assert_ne!(code, 0, "{err}");
+}
+
 #[tokio::test]
 async fn a_push_rule_of_off_refuses_every_push_and_full_access_asks_nobody() {
     let off = setup(json!({ "git_push": "off" })).await;
@@ -606,6 +651,22 @@ async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the
     let (code, _, err) = sh(&dir.0, &script, &[]).await;
     assert_ne!(code, 0, "{err}");
     assert!(api.remote_calls.lock().unwrap().is_empty());
+    // Nor with a token that isn't one the API makes, or a run id that isn't a UUID: the proxy
+    // never asks the API, so made-up requests can't fill its memory or the API's queue.
+    for (token, run) in [
+        ("ofg_short", RUN),
+        ("ofg_test-token-for-the-run-0123456789abcdefghi!", RUN),
+        (TOKEN, "run-1"),
+        (TOKEN, "6A1B2C3D00004000800000000000000001"),
+    ] {
+        let script = format!(
+            "git -c include.path=/dev/null -c http.extraHeader='Authorization: Bearer {token}' -c http.extraHeader='Otterflo-Run: {run}' ls-remote {}",
+            checkout.url
+        );
+        let (code, _, err) = sh(&dir.0, &script, &[]).await;
+        assert_ne!(code, 0, "{err}");
+    }
+    assert!(api.remote_calls.lock().unwrap().is_empty());
 
     // The checkout, as the server's sandbox makes it: the API is asked once for all its requests.
     let (code, out, err) = sh(
@@ -679,7 +740,7 @@ async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the
     // gets nothing. (The run's own token goes by the run it was taken for, whatever id comes with it.)
     let other = "6a1b2c3d-0000-4000-8000-0000000000ff";
     let script = format!(
-        "git -c include.path=/dev/null -c http.extraHeader='Authorization: Bearer ofg_someone-else' -c http.extraHeader='Otterflo-Run: {other}' ls-remote {}",
+        "git -c include.path=/dev/null -c http.extraHeader='Authorization: Bearer ofg_someone-else-0123456789abcdefghijklmnopqrst' -c http.extraHeader='Otterflo-Run: {other}' ls-remote {}",
         checkout.url
     );
     let (code, _, _) = sh(&dir.0, &script, &[]).await;

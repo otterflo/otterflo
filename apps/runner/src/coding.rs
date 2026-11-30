@@ -859,7 +859,11 @@ impl Coding {
             },
             mcp_servers: vec![McpServer {
                 name: OTTERFLO_SERVER.into(),
-                url: self.mcp_url.clone().unwrap_or_else(|| ctx.mcp.url.clone()),
+                url: {
+                    // For the model proxy's `/mcp`, with run host names on (`run_hosts.rs`).
+                    crate::run_hosts::register_mcp(&ctx.run.id, &ctx.mcp.token);
+                    self.mcp_url.clone().unwrap_or_else(|| ctx.mcp.url.clone())
+                },
                 headers: vec![("Authorization".into(), format!("Bearer {}", ctx.mcp.token))],
             }],
             rules: harness_rules(&ctx.rules),
@@ -952,6 +956,7 @@ impl Coding {
             git.close(&ctx.run.id);
         }
         crate::git_worktree::forget(&ctx.run.id);
+        crate::run_hosts::forget(&ctx.run.id);
         crate::dep_cache::forget(&ctx.run.id);
         // Tokens and cost come from the proxy, which saw every call.
         segment.changed(&result.changed_files);

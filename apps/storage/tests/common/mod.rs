@@ -142,6 +142,8 @@ pub struct Options {
     pub ping: Duration,
     pub timeouts: Timeouts,
     pub commit_limits: CommitLimits,
+    /// `WORKSPACE_STORAGE_LIMIT_BYTES`.
+    pub storage_limit: Option<u64>,
     /// The object store, in place of a new in-memory one.
     pub objects: Option<Objects>,
 }
@@ -154,6 +156,7 @@ impl Default for Options {
             ping: Duration::from_secs(25),
             timeouts: Timeouts::default(),
             commit_limits: CommitLimits::default(),
+            storage_limit: None,
             objects: None,
         }
     }
@@ -284,6 +287,7 @@ impl TestApp {
         state.feed_ping = options.ping;
         state.timeouts = options.timeouts;
         state.commits = Arc::new(CommitGates::new(options.commit_limits));
+        state.quotas = Arc::new(otterflo_storage::quota::Quotas::new(options.storage_limit));
         tokio::spawn(feed::listen(
             db.pool.clone(),
             state.hub.clone(),

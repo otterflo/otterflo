@@ -34,6 +34,8 @@ The service starts without the product API: it fetches the API's signing keys on
 | `CORS_ORIGINS` | no | Comma-separated origins allowed to call the API from a browser |
 | `COMMIT_READBACK_LIMIT` | no (`8`) | Commits that may read their chunks back at once on this instance; more get `503` with `Retry-After` |
 | `COMMIT_READBACK_LIMIT_PER_WORKSPACE` | no (`2`) | The same, per workspace |
+| `COMMIT_READBACK_BYTES_PER_MINUTE` | no (16 GiB) | Bytes one workspace's commits may read back a minute on this instance; past it, `503` with `Retry-After` |
+| `WORKSPACE_STORAGE_LIMIT_BYTES` | no (none) | What one workspace may store, in bytes (`5000000000` is 5 GB): each chunk once and every version's inline content. At the limit, new chunks and inline versions get `403 plan_limit` |
 | `RUST_LOG` | no (`info,otterflo_storage=debug`) | Log filter |
 | `DEV_JWKS_JSON` | development only | A JWK Set that replaces the `JWKS_URL` fetch. Debug builds only; release builds refuse to start with it set |
 | `DEV_SIGNING_KEY` | development only | The private key `dev-token` signs with |
@@ -140,7 +142,8 @@ Migrations only add: new tables, columns and indexes, never a drop or a rename. 
 
 - Files and folders are at most 100 levels below their share root, and a file is at most 16 GiB (`contracts/storage-api.yaml`).
 - A workspace's changes run one at a time. On each instance at most two hold a database connection; the others wait up to 5 seconds, then get `503`. A statement in a change may run 30 seconds, any other statement 60 seconds, and a commit 10 minutes.
-- Commits that read chunks back (to check `contentHash`) hold up to about 80 MiB and a core each, so only `COMMIT_READBACK_LIMIT` run at once, and `COMMIT_READBACK_LIMIT_PER_WORKSPACE` per workspace. The rest get `503` with `Retry-After: 5`.
+- Commits that read chunks back (to check `contentHash`) hold up to about 80 MiB and a core each, so only `COMMIT_READBACK_LIMIT` run at once, and `COMMIT_READBACK_LIMIT_PER_WORKSPACE` per workspace. The rest get `503` with `Retry-After: 5`. They hash on a blocking thread, and a workspace's read back at most `COMMIT_READBACK_BYTES_PER_MINUTE`. A file over 64 MiB may be at most 16 times the bytes of its distinct chunks (`413 too_large`), so one chunk named thousands of times can't make a huge file to hash.
+- `WORKSPACE_STORAGE_LIMIT_BYTES`, when set, caps what each workspace stores. Its total is read again at most every 30 seconds, so instances side by side may each let a few seconds' uploads past it.
 - Uploaded chunks that no version uses count toward the workspace's usage, and are deleted 24 hours after their last upload (swept every 10 minutes, one instance at a time).
 - A change is announced to the other instances (`NOTIFY otterflo_changes`) after it commits, outside its transaction.
 - The Redis Stream `otterflo:changes` is trimmed every 5 minutes to what its consumer groups haven't acknowledged (`contracts/change-events.md`).
