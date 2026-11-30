@@ -130,6 +130,8 @@ export type SettingsPage =
   | "machine"
   | "usage"
   | "budgets"
+  // Settings › Billing, hosted Otterflo only (contracts/plans-and-billing.md): features/billing.
+  | "billing"
   // Settings › Otterflo Cloud and its Storage page (W126 to W135b; contracts/cloud-services.md).
   | "otterflo-cloud"
   | "otterflo-cloud/storage"

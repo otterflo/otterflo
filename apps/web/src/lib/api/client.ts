@@ -37,8 +37,9 @@ export function createApiClient({ baseUrl, fetch: fetchImpl }: ApiClientOptions)
   const doFetch = fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   const root = baseUrl.replace(/\/+$/, "");
 
-  async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
+  /** `options.headers`: more headers for one request, such as an `Idempotency-Key`. */
+  async function request<T>(method: string, path: string, body?: unknown, options?: { headers?: Record<string, string> }): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json", ...options?.headers };
     if (body !== undefined) headers["Content-Type"] = "application/json";
 
     let response: Response;

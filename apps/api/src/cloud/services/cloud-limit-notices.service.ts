@@ -48,8 +48,9 @@ export class CloudLimitNoticesService implements OnModuleInit {
   /** `usage.limit` `reached`: one item per service, meter and period (a repeat changes nothing). */
   async record(event: CloudEvent): Promise<void> {
     if (this.cloud.mode !== 'self_hosted') return;
-    const data = event.data as { service?: unknown; meter?: unknown; state?: unknown; resetsAt?: unknown };
-    if (data.state !== 'reached' || typeof data.service !== 'string' || !(SERVICES as readonly string[]).includes(data.service)) return;
+    const data = event.data as { service?: unknown; meter?: unknown; state?: unknown; resetsAt?: unknown; paidFromCredit?: unknown };
+    // Credit paying on past the allowance stops nothing: no item (contracts/plans-and-billing.md, "What the product is told").
+    if (data.state !== 'reached' || data.paidFromCredit === true || typeof data.service !== 'string' || !(SERVICES as readonly string[]).includes(data.service)) return;
     if (typeof data.meter !== 'string' || !/^[a-z_]{1,60}$/.test(data.meter) || typeof data.resetsAt !== 'string' || Number.isNaN(Date.parse(data.resetsAt))) return;
     await this.db.query(`INSERT INTO "cloud_limit_notices" ("service", "meter", "resets_at") VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [data.service, data.meter, new Date(data.resetsAt)]);
     this.logger.log(`Otterflo Cloud: this server reached its plan's ${data.service} ${data.meter} limit until ${data.resetsAt}`);

@@ -28,7 +28,7 @@ import {
 } from '../lib/cloud-wire.js';
 import type { LinkRequestStatus } from '../entities/cloud-link-request.entity.js';
 import type { LinkServices } from '../entities/cloud-link.entity.js';
-import { type CloudInstance, CloudService, type LinkRow, STORAGE_IN_USE_MS } from './cloud.service.js';
+import { type CloudInstance, CloudService, type LinkRow, planColumns, STORAGE_IN_USE_MS } from './cloud.service.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** A link request lasts this long (contracts/cloud-services.md, "Sign-in and return"). */
@@ -183,7 +183,8 @@ export class CloudLinkService {
         message = row.status === 'unreachable' ? 'Otterflo Cloud can’t be reached right now.' : null;
       } else if (limit) {
         state = 'plan_limit';
-        message = `This server’s plan has used its ${limit.meter.replace(/_/g, ' ')} until ${new Date(limit.resetsAt).toISOString().slice(0, 10)}.`;
+        // Past the allowance with no credit left (contracts/plans-and-billing.md, "At each limit").
+        message = `This server’s Otterflo account has used its ${limit.meter.replace(/_/g, ' ')} until ${new Date(limit.resetsAt).toISOString().slice(0, 10)}. A server admin can add credit or change the plan on app.otterflo.com.`;
       }
       out[service] = { on, approved, state, message, ...(service === 'storage' ? { inUse } : {}) };
     }
@@ -318,7 +319,7 @@ export class CloudLinkService {
       return done('error', 'internal');
     }
     const serverId = await this.cloud.serverId();
-    let answer: { instanceId: string; key: string; account: { name: string }; plan: { name: string }; services: string[]; eventsSecret: string };
+    let answer: { instanceId: string; key: string; account: { name: string }; plan: { id?: string; name: string; features?: string[] } | null; services: string[]; eventsSecret: string };
     try {
       answer = (await this.cloud.client.request<typeof answer>({ method: 'POST', path: '/v1/instance/link-codes/exchange', body: { code, verifier, serverId }, auth: 'none' })).body;
     } catch (error) {
@@ -332,7 +333,7 @@ export class CloudLinkService {
       key: answer.key,
       source: 'link',
       account: answer.account?.name ?? null,
-      plan: answer.plan?.name ?? null,
+      plan: answer.plan ?? null,
       services: Object.fromEntries(SERVICES.map((service) => [service, { on: services.includes(service), approved: services.includes(service) }])),
       linkedBy: row.user_id,
       eventsSecret: answer.eventsSecret,
@@ -351,7 +352,8 @@ export class CloudLinkService {
     key: string;
     source: 'link' | 'pasted';
     account: string | null;
-    plan: string | null;
+    /** The account's plan as the cloud sent it (planColumns reads it). */
+    plan: unknown;
     services: LinkServices;
     linkedBy: string;
     eventsSecret: string | null;
@@ -363,8 +365,8 @@ export class CloudLinkService {
     await this.db.transaction(async (manager) => {
       await manager.query(`DELETE FROM "cloud_links"`);
       await manager.query(
-        `INSERT INTO "cloud_links" ("id", "instance_id", "key_sealed", "key_last4", "key_source", "name", "account_name", "plan_name", "services", "linked_by", "linked_at", "status", "checked_at", "events_cursor", "events_secret_sealed")
-         VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, now(), 'linked', now(), 0, $10)`,
+        `INSERT INTO "cloud_links" ("id", "instance_id", "key_sealed", "key_last4", "key_source", "name", "account_name", "plan_name", "plan_id", "plan_features", "services", "linked_by", "linked_at", "status", "checked_at", "events_cursor", "events_secret_sealed")
+         VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now(), 'linked', now(), 0, $12)`,
         [
           input.instanceId,
           this.cloud.sealKey(input.key, serverId),
@@ -372,7 +374,7 @@ export class CloudLinkService {
           input.source,
           name,
           input.account,
-          input.plan,
+          ...planColumns(input.plan),
           JSON.stringify(input.services),
           input.linkedBy,
           input.eventsSecret ? this.cloud.sealEventsSecret(input.eventsSecret, serverId) : null,
@@ -421,7 +423,7 @@ export class CloudLinkService {
       key: trimmed,
       source: 'pasted',
       account: instance.account?.name ?? null,
-      plan: instance.plan?.name ?? null,
+      plan: instance.plan ?? null,
       services: this.cloud.servicesFrom(instance, null),
       linkedBy: actor.userId,
       eventsSecret: null,

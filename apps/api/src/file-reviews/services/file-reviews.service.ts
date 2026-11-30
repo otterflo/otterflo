@@ -10,6 +10,7 @@ import { StorageAccessService } from '../../tokens/services/storage-access.servi
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { FileReview } from '../entities/file-review.entity.js';
 import type { FileReviewDto, RecordFileReviewDto } from '../dto/file-reviews.dto.js';
+import { SeatsService } from '../../seats/services/seats.service.js';
 
 /** Most node ids one list asks for, and most reviews a list returns. */
 const MAX_NODE_IDS = 500;
@@ -36,6 +37,7 @@ export class FileReviewsService {
     private readonly access: WorkspaceAccessService,
     private readonly storageAccess: StorageAccessService,
     private readonly storage: StoragePublicClient,
+    private readonly seats: SeatsService,
   ) {}
 
   /** The caller's reviews in a workspace, newest first, or those of some files. */
@@ -78,6 +80,8 @@ export class FileReviewsService {
        WHERE "file_reviews"."version" <= EXCLUDED."version"`,
       [workspaceId, actor.userId, nodeId, input.version, input.decision, input.agent ? JSON.stringify({ id: input.agent.id, name: input.agent.name }) : null, rewoundTo],
     );
+    // Keeping an agent's changes makes the person an editor that day (contracts/plans-and-billing.md, "Counting editors").
+    if (input.decision === 'kept') await this.seats.record(workspaceId, actor.userId);
     return toDto(await this.reviews.findOneByOrFail({ workspaceId, userId: actor.userId, nodeId }));
   }
 

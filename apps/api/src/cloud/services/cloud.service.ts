@@ -12,6 +12,7 @@ import { CloudError, type CloudServiceName, HOSTED_INSTANCE_ID, keyLast4, OTTERF
 import { FakeCloud, type FakeCloudSeed } from '../lib/fake-cloud.js';
 import type { CloudLinkStatus, KeySource, LinkLimit, LinkServices } from '../entities/cloud-link.entity.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
+import { readPlanRef } from '../../billing/lib/billing-wire.js';
 
 /** `hosted` (the service token), `self_hosted` or `off` (contracts/cloud-services.md, CloudLink). */
 export type CloudMode = 'hosted' | 'self_hosted' | 'off';
@@ -28,6 +29,9 @@ export interface LinkRow {
   name: string;
   account_name: string | null;
   plan_name: string | null;
+  /** The account's plan's id and features (`GET /v1/instance`'s `plan`; contracts/plans-and-billing.md). */
+  plan_id: string | null;
+  plan_features: string[];
   services: LinkServices;
   linked_by: string | null;
   linked_by_name: string | null;
@@ -238,15 +242,28 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
    * renamed, and on first use).
    */
   async ensureWorkspace(workspaceId: string, force = false): Promise<void> {
-    const rows: Array<{ name: string; slug: string }> = await this.db.query(`SELECT "name", "slug" FROM "workspaces" WHERE "id" = $1`, [workspaceId]);
+    // Hosted also names the workspace's first owner, whose Free storage it counts against (contracts/plans-and-billing.md,
+    // "Hosted sends who"), and sends it again when that changes; a self-hosted server never sends a person.
+    const rows: Array<{ name: string; slug: string; owner_user_id: string | null }> = await this.db.query(
+      `SELECT w."name", w."slug",
+         (SELECT m."user_id" FROM "workspace_members" m WHERE m."workspace_id" = w."id" AND m."role" LIKE '%owner%' ORDER BY m."created_at", m."user_id" LIMIT 1) AS "owner_user_id"
+       FROM "workspaces" w WHERE w."id" = $1`,
+      [workspaceId],
+    );
     const workspace = rows[0];
     if (!workspace) return;
-    const signature = `${workspace.name}\u0000${workspace.slug}`;
+    const ownerUserId = this.mode === 'hosted' ? workspace.owner_user_id : null;
+    const signature = `${workspace.name}\u0000${workspace.slug}\u0000${ownerUserId ?? ''}`;
     if (!force && this.registered.get(workspaceId) === signature) return;
     const pending = this.registering.get(workspaceId);
     if (pending) return pending;
     const put = this.client
-      .request({ method: 'PUT', path: `/v1/instance/workspaces/${workspaceId}`, body: { name: workspace.name, slug: workspace.slug }, idempotencyKey: `of-ws-${workspaceId}-${randomUUID()}` })
+      .request({
+        method: 'PUT',
+        path: `/v1/instance/workspaces/${workspaceId}`,
+        body: { name: workspace.name, slug: workspace.slug, ...(ownerUserId ? { ownerUserId } : {}) },
+        idempotencyKey: `of-ws-${workspaceId}-${randomUUID()}`,
+      })
       .then(() => {
         this.registered.set(workspaceId, signature);
       })
@@ -313,9 +330,17 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
       if (!row || row.instance_id !== instance.id || row.key_source !== source) {
         await this.db.query(`DELETE FROM "cloud_links"`);
         await this.db.query(
-          `INSERT INTO "cloud_links" ("id", "instance_id", "key_source", "key_last4", "name", "account_name", "plan_name", "services", "linked_at", "status", "checked_at")
-           VALUES (1, $1, $2, $3, $4, $5, $6, $7, now(), 'linked', now())`,
-          [instance.id, source, source === 'environment' ? keyLast4(this.env.OTTERFLO_CLOUD_KEY!) : null, instance.name ?? (await this.defaultName()), instance.account?.name ?? null, instance.plan?.name ?? null, JSON.stringify(services)],
+          `INSERT INTO "cloud_links" ("id", "instance_id", "key_source", "key_last4", "name", "account_name", "plan_name", "plan_id", "plan_features", "services", "linked_at", "status", "checked_at")
+           VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9, now(), 'linked', now())`,
+          [
+            instance.id,
+            source,
+            source === 'environment' ? keyLast4(this.env.OTTERFLO_CLOUD_KEY!) : null,
+            instance.name ?? (await this.defaultName()),
+            instance.account?.name ?? null,
+            ...planColumns(instance.plan),
+            JSON.stringify(services),
+          ],
         );
       } else {
         await this.updateFromInstance(instance);
@@ -362,9 +387,11 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
   async updateFromInstance(instance: CloudInstance): Promise<void> {
     const row = await this.link(true);
     if (!row || row.instance_id !== instance.id) return;
+    const plan = readPlanRef(instance.plan);
     await this.db.query(
-      `UPDATE "cloud_links" SET "account_name" = COALESCE($1, "account_name"), "plan_name" = COALESCE($2, "plan_name"), "services" = $3, "checked_at" = now(), "updated_at" = now() WHERE "id" = 1`,
-      [instance.account?.name ?? null, instance.plan?.name ?? null, JSON.stringify(this.servicesFrom(instance, row.services))],
+      `UPDATE "cloud_links" SET "account_name" = COALESCE($1, "account_name"), "plan_name" = COALESCE($2, "plan_name"), "plan_id" = COALESCE($3, "plan_id"),
+         "plan_features" = COALESCE($4::jsonb, "plan_features"), "services" = $5, "checked_at" = now(), "updated_at" = now() WHERE "id" = 1`,
+      [instance.account?.name ?? null, plan?.name ?? null, plan?.id ?? null, plan ? JSON.stringify(plan.features) : null, JSON.stringify(this.servicesFrom(instance, row.services))],
     );
     this.invalidate();
   }
@@ -381,6 +408,12 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
   }
 }
 
+/** A plan as the link's three columns store it: name, id and features (JSON). */
+export function planColumns(value: unknown): [string | null, string | null, string] {
+  const plan = readPlanRef(value);
+  return [plan?.name ?? null, plan?.id ?? null, JSON.stringify(plan?.features ?? [])];
+}
+
 /** `GET /v1/instance` (the cloud's InstanceSchema), as the server reads it. */
 export interface CloudInstance {
   id: string;
@@ -390,7 +423,8 @@ export interface CloudInstance {
   serverId: string | null;
   status: 'active' | 'unlinked' | 'revoked';
   account: { name: string } | null;
-  plan: { name: string } | null;
+  /** `{ id, name, features }` (contracts/plans-and-billing.md, "What the product is told"); hosted's is null. Older clouds sent `{ name }`. */
+  plan: { id?: string; name: string; features?: string[] } | null;
   services: Partial<Record<CloudServiceName, { approved: boolean; state: string }>>;
   key: { last4: string; createdAt: string; expiresAt: string | null } | null;
   linkedAt: string | null;

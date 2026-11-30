@@ -7,6 +7,7 @@ import {
   CloudIcon,
   ConnectIcon,
   CpuIcon,
+  CreditCardIcon,
   FilterHorizontalIcon,
   Folder01Icon,
   HugeiconsIcon,
@@ -41,6 +42,8 @@ export interface NavItem {
   admins?: boolean;
   /** Shown while the server offers cloud machines (contracts/agent-runs.md). */
   machines?: boolean;
+  /** Shown on hosted Otterflo only (Billing: contracts/plans-and-billing.md). */
+  hosted?: boolean;
 }
 
 export interface NavGroup {
@@ -86,6 +89,8 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
     items: [
       { page: "usage", label: "Usage", icon: ChartColumnIcon },
       { page: "budgets", label: "Budgets", icon: Wallet01Icon },
+      // features/billing: the workspace's plan, credit and invoices.
+      { page: "billing", label: "Billing", icon: CreditCardIcon, hosted: true },
     ],
   },
 ];
@@ -109,6 +114,7 @@ export function SettingsLayout() {
   const desktop = useDesktopSettingsNav();
   const cloud = useQuery(cloudLinkQuery());
   const machines = useMachinesOffered(workspace.id);
+  const hosted = cloud.data?.mode === "hosted";
   const base = cloud.data?.mode === "self_hosted" ? [...SETTINGS_NAV, SERVER_NAV] : SETTINGS_NAV;
   const nav = desktop ? [base[0]!, desktop.group, ...base.slice(1)] : base;
   const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length, ...desktop?.counts };
@@ -139,7 +145,7 @@ export function SettingsLayout() {
               </div>
             ) : null}
             {group.items
-              .filter((item) => (!item.admins || admin) && (!item.machines || machines))
+              .filter((item) => (!item.admins || admin) && (!item.machines || machines) && (!item.hosted || hosted))
               .map((item) => (
                 <NavLink key={item.page} item={item} count={counts[item.page]} />
               ))}

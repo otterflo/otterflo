@@ -124,7 +124,10 @@ export function stateOf(row: LimitRow | null, now = Date.now()): Exclude<Sandbox
   return row.overage && !row.capReached ? 'overage' : 'spent';
 }
 
-export const SANDBOX_TIME_SPENT = "This workspace's Otterflo cloud time for this month is used up. It comes back on the 1st.";
+/** Past the allowance without credit (contracts/plans-and-billing.md, "At each limit"). */
+export const SANDBOX_TIME_SPENT = "This workspace's Otterflo cloud time for this period is used up. Add credit, or run on your own runner.";
+/** On Free, which can't buy credit: upgrading is the way on. */
+export const SANDBOX_TIME_SPENT_FREE = "This workspace's Otterflo cloud time for this period is used up. Upgrade to Pro for more, or run on your own runner.";
 
 /** The first day of a month, UTC, as `YYYY-MM-01`, and the next one. */
 export function monthBounds(month: string): { start: Date; end: Date } {

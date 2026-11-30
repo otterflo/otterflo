@@ -159,7 +159,7 @@ describe("Otterflo Cloud's models: the row, run tokens and refusals (e2e)", () =
     expect(refused.status).toBe(403);
     expect(refused.body.error).toMatchObject({
       code: 'plan_limit',
-      message: "This month's Otterflo Cloud model allowance is used up. A server admin can change the plan on app.otterflo.com, or add a model provider of the workspace's own.",
+      message: "This server's Otterflo account has used its included AI for this period. A server admin can add AI credit or change the plan on app.otterflo.com, or an owner or admin can add a model provider of the workspace's own.",
     });
     expect((await providers())[0].cloud.state).toBe('plan_limit');
     await t.db.query(`UPDATE cloud_links SET limits = '[]'`);
@@ -171,7 +171,7 @@ describe("Otterflo Cloud's models: the row, run tokens and refusals (e2e)", () =
     models.fake!.setAllowanceUsedUp(instanceId, true);
     const res = await contextOf(started.body.runId);
     expect(res.status).toBe(403);
-    expect(((await res.json()) as Json).error).toMatchObject({ code: 'plan_limit', message: expect.stringMatching(/^This month's Otterflo Cloud model allowance is used up/) });
+    expect(((await res.json()) as Json).error).toMatchObject({ code: 'plan_limit', message: expect.stringMatching(/^This month's Otterflo Cloud model allowance is used up|^This server's Otterflo account has used its included AI/) });
     models.fake!.setAllowanceUsedUp(instanceId, false);
   });
 

@@ -9,6 +9,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { clockTime, isToday, timeAgo } from "@/features/chats/format";
 import { defineInboxRows, type InboxNavigate, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
+import { cloudLinkQuery } from "./api";
 import { ServiceTile } from "./cloud-bits";
 import { cloudLimitCrumb, cloudLimitEffects, cloudLimitRows, cloudLimitsApi, cloudLimitsKeys, cloudLimitsQuery, cloudLimitTitle, cloudLimitWho, type CloudLimitRow } from "./limit-notices";
 
@@ -30,15 +31,18 @@ function useCloudLimitRows(options: InboxRowsOptions) {
   const since = options.handled === "today" ? startOfToday() : null;
   const open = useQuery({ ...cloudLimitsQuery(workspace.id, "open"), refetchInterval: options.live ? 15_000 : 60_000, retry: false });
   const done = useQuery({ ...cloudLimitsQuery(workspace.id, "handled", since), enabled: options.handled !== null, retry: false });
+  // On hosted Otterflo the plan is the workspace's own: its rows lead to Settings › Billing.
+  const hosted = useQuery(cloudLinkQuery()).data?.mode === "hosted";
+  const mark = (rows: CloudLimitRow[]) => (hosted ? rows.map((row) => ({ ...row, hosted })) : rows);
   return {
     loaded: open.isSuccess || open.isError,
-    needsYou: cloudLimitRows(open.data ?? []).needsYou,
-    handled: cloudLimitRows(done.data ?? []).handled,
+    needsYou: mark(cloudLimitRows(open.data ?? []).needsYou),
+    handled: mark(cloudLimitRows(done.data ?? []).handled),
   };
 }
 
-/** Settings › Otterflo Cloud, with the link's banners and usage. */
-const openSettings = (_row: CloudLimitRow, navigate: InboxNavigate) => void navigate(at.settings("otterflo-cloud"));
+/** Settings › Otterflo Cloud, with the link's banners and usage; on hosted, Settings › Billing. */
+const openSettings = (row: CloudLimitRow, navigate: InboxNavigate) => void navigate(at.settings(row.hosted ? "billing" : "otterflo-cloud"));
 
 /** The service's tile with a red badge: used up. */
 function LimitMark({ row, dim }: { row: CloudLimitRow; dim?: boolean }) {
@@ -141,12 +145,12 @@ function CloudLimitCard({ row, onOpen, onAnswered }: { row: CloudLimitRow; onOpe
         <div className="flex items-center gap-2">
           <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
             <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-            <span className="truncate">{cloudLimitWho(notice)}</span>
+            <span className="truncate">{cloudLimitWho(notice, { hosted: row.hosted })}</span>
           </span>
           <Button variant="ghost" shortcut="o" onClick={onOpen} disabled={done.isPending}>
-            Settings
+            {row.hosted ? "Billing" : "Settings"}
           </Button>
-          {notice.canManage && notice.manageUrl ? (
+          {!row.hosted && notice.canManage && notice.manageUrl ? (
             <Button variant="outline" onClick={() => window.open(notice.manageUrl!, "_blank", "noopener")} disabled={done.isPending}>
               Change the plan
             </Button>

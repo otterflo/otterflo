@@ -41,6 +41,7 @@ import { TaskRunsController } from './controllers/task-runs.controller.js';
 import { TaskRunsService } from './services/task-runs.service.js';
 import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
+import { SeatsModule } from '../seats/seats.module.js';
 
 /**
  * Agent runs (contracts/agent-runs.md): the Run and its events, the runner protocol's streams,
@@ -74,6 +75,8 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
     SandboxTimeModule,
     // A person's cloud machine: Claude Code on their own Claude plan (contracts/agent-runs.md, "Which runs").
     MachinesModule,
+    // Editors for billing's seats (contracts/plans-and-billing.md, "Counting editors").
+    SeatsModule,
   ],
   controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceRunsController],
   providers: [

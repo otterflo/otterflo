@@ -13,6 +13,7 @@ import {
   type RecordRow,
   SANDBOX_SERVICE,
   SANDBOX_TIME_SPENT,
+  SANDBOX_TIME_SPENT_FREE,
   sandboxTimeOn,
   type SandboxTimeState,
   stateOf,
@@ -77,13 +78,33 @@ export class SandboxTimeService implements OnModuleInit {
    */
   async check(workspaceId: string): Promise<SandboxTimeState> {
     const state = await this.state(workspaceId);
-    if (state === 'spent') throw new AppError('sandbox_time_spent', SANDBOX_TIME_SPENT, 403);
+    if (state === 'spent') throw new AppError('sandbox_time_spent', (await this.onFree(workspaceId)) ? SANDBOX_TIME_SPENT_FREE : SANDBOX_TIME_SPENT, 403);
     return state;
   }
 
-  /** `usage.limit` for `sandboxes` at 80% and 100%: what billing says, per payer. */
+  /** Whether a hosted workspace is on Free, as billing last said: its refusal says to upgrade, not to buy credit. */
+  private async onFree(workspaceId: string): Promise<boolean> {
+    const rows: Array<{ plan_id: string }> = await this.dataSource.query(`SELECT "plan_id" FROM "workspace_plans" WHERE "workspace_id" = $1`, [workspaceId]).catch(() => []);
+    return rows[0]?.plan_id === 'free';
+  }
+
+  /**
+   * `usage.limit` for `sandboxes` at 80% and 100%: what billing says, per payer. Past the allowance,
+   * credit paying on (`paidFromCredit`) lets runs go on as extra time does; credit run out
+   * (`creditOut`) stops them as the cap does (contracts/plans-and-billing.md, "What the product is told").
+   */
   private async usageLimit(event: CloudEvent): Promise<void> {
-    const data = event.data as { service?: unknown; meter?: unknown; state?: unknown; resetsAt?: unknown; overage?: unknown; capReached?: unknown; includedSeconds?: unknown };
+    const data = event.data as {
+      service?: unknown;
+      meter?: unknown;
+      state?: unknown;
+      resetsAt?: unknown;
+      overage?: unknown;
+      capReached?: unknown;
+      includedSeconds?: unknown;
+      paidFromCredit?: unknown;
+      creditOut?: unknown;
+    };
     if (data.service !== SANDBOX_SERVICE || data.meter !== 'sandbox_seconds') return;
     if ((data.state !== 'warning' && data.state !== 'reached') || typeof data.resetsAt !== 'string' || Number.isNaN(Date.parse(data.resetsAt))) return;
     const scope = event.workspaceId && isUuid(event.workspaceId) ? event.workspaceId.toLowerCase() : INSTANCE_SCOPE;
@@ -92,7 +113,7 @@ export class SandboxTimeService implements OnModuleInit {
       `INSERT INTO "sandbox_time_limits" ("scope", "state", "overage", "cap_reached", "included_seconds", "resets_at", "updated_at") VALUES ($1, $2, $3, $4, $5, $6, now())
        ON CONFLICT ("scope") DO UPDATE SET "state" = EXCLUDED."state", "overage" = EXCLUDED."overage", "cap_reached" = EXCLUDED."cap_reached",
          "included_seconds" = COALESCE(EXCLUDED."included_seconds", "sandbox_time_limits"."included_seconds"), "resets_at" = EXCLUDED."resets_at", "updated_at" = now()`,
-      [scope, data.state, data.overage === true, data.capReached === true, included, data.resetsAt],
+      [scope, data.state, data.overage === true || data.paidFromCredit === true, data.capReached === true || data.creditOut === true, included, data.resetsAt],
     );
     this.cache.clear();
   }

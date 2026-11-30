@@ -58,6 +58,8 @@ export function parseCloudLimitNotices(value: unknown): CloudLimitNotice[] {
 
 export interface CloudLimitRow extends InboxRow {
   notice: CloudLimitNotice;
+  /** Hosted Otterflo: the plan is the workspace's own, on Settings › Billing. */
+  hosted?: boolean;
 }
 
 /** Open items need the person; done ones are handled, at the time they were marked done. */
@@ -121,8 +123,12 @@ export function cloudLimitEffects(notice: Pick<CloudLimitNotice, "service" | "re
   }
 }
 
-/** Who can change the plan: the person, or a server admin (with who linked the server, to ask). */
-export function cloudLimitWho(notice: Pick<CloudLimitNotice, "canManage" | "linkedBy">): string {
+/**
+ * Who can change the plan: the person, or a server admin (with who linked the server, to ask). On
+ * hosted Otterflo the plan is the workspace's, and its owners change it in Settings › Billing.
+ */
+export function cloudLimitWho(notice: Pick<CloudLimitNotice, "canManage" | "linkedBy">, options: { hosted?: boolean } = {}): string {
+  if (options.hosted) return "The workspace’s owners can change its plan in Settings › Billing.";
   if (notice.canManage) return "You can change this server’s plan on app.otterflo.com.";
   return notice.linkedBy
     ? `A server admin can change the plan on app.otterflo.com. ${notice.linkedBy.name} linked this server.`

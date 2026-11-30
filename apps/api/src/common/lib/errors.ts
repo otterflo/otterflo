@@ -33,7 +33,9 @@ export type ErrorCode =
   | 'server_mismatch'
   | 'upgrade_required'
   | 'plan_limit'
-  | 'storage_in_use';
+  | 'storage_in_use'
+  // Billing (contracts/plans-and-billing.md): a top-up the card declined.
+  | 'payment_failed';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
 export class AppError extends HttpException {

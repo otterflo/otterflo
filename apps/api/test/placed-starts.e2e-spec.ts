@@ -254,7 +254,7 @@ describe('placed starts (e2e)', () => {
       data: { service: 'sandboxes', meter: 'sandbox_seconds', state: 'reached', resetsAt: new Date(Date.now() + 86_400_000).toISOString() },
     });
     const refused = await startTask(sam, await newTask(sam, 'Too late'), { where: 'cloud' }).expect(403);
-    expect(refused.body.error).toMatchObject({ code: 'sandbox_time_spent', message: "This workspace's Otterflo cloud time for this month is used up. It comes back on the 1st." });
+    expect(refused.body.error).toMatchObject({ code: 'sandbox_time_spent', message: "This workspace's Otterflo cloud time for this period is used up. Add credit, or run on your own runner." });
     delete process.env.SANDBOX_TIME;
   });
 });

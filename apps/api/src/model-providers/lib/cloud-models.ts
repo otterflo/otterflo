@@ -119,12 +119,13 @@ export function tokenExpiry(maxMinutes: number, now = Date.now()): Date {
 
 /** What people read when Otterflo Cloud's models can't serve a run (contracts/cloud-services.md, "Models"). */
 export const CLOUD_MODEL_MESSAGES = {
-  /** The gateway's own words for a used-up allowance ("Refusals"). */
+  /** A self-hosted server's account has used its included AI, and its credit (contracts/plans-and-billing.md, "At each limit"). */
   planLimit:
-    "This month's Otterflo Cloud model allowance is used up. A server admin can change the plan on app.otterflo.com, or add a model provider of the workspace's own.",
-  /** Hosted: the workspace's own plan's included models are used up. */
-  planLimitWorkspace:
-    "This workspace's included AI for this month is used up. It comes back on the 1st, or an owner or admin can add a model provider of the workspace's own in Settings.",
+    "This server's Otterflo account has used its included AI for this period. A server admin can add AI credit or change the plan on app.otterflo.com, or an owner or admin can add a model provider of the workspace's own.",
+  /** Hosted: the workspace's own plan's included AI is used up, and its credit ("At each limit"). */
+  planLimitWorkspace: "This workspace's included AI for this period is used up. Add AI credit, or use a model provider of the workspace's own.",
+  /** Hosted Free: no credit to buy; upgrading is the way on. */
+  planLimitFree: "This workspace's included AI for this period is used up. Upgrade to Pro for more, or use a model provider of the workspace's own.",
   /** The whole deployment's daily cap on Otterflo Cloud's models (`details.scope: deployment`): back the next UTC day. */
   dailyCap:
     "Otterflo Cloud's models have reached today's limit for everyone. They're back at midnight UTC; an owner or admin can add a model provider of the workspace's own in Settings meanwhile.",

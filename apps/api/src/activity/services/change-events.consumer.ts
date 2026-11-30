@@ -7,6 +7,7 @@ import type { DataSource } from 'typeorm';
 import { safeJson } from '../../common/lib/safe-text.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { CHANGES_GROUP, CHANGES_STREAM, type ChangeEvent, parseChangeEntry, type StreamEntry } from '../lib/change-events.js';
+import { SeatsService } from '../../seats/services/seats.service.js';
 
 const BATCH = 100;
 const BLOCK_MS = 5_000;
@@ -31,6 +32,7 @@ export class ChangeEventsConsumer implements OnApplicationBootstrap, BeforeAppli
   constructor(
     private readonly redisService: RedisService,
     @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly seats: SeatsService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -134,6 +136,8 @@ export class ChangeEventsConsumer implements OnApplicationBootstrap, BeforeAppli
         // jsonb refuses NUL and half an emoji: one such name would stop the log for everyone.
         events.flatMap((event) => [event.workspaceId, event.seq, JSON.stringify(safeJson(event))]),
       );
+      // A file a person changed themselves makes them an editor that day (contracts/plans-and-billing.md, "Counting editors").
+      await this.seats.recordChanges(events);
     }
     await this.redis!.xack(CHANGES_STREAM, CHANGES_GROUP, ...live.map(([id]) => id));
   }

@@ -139,7 +139,7 @@ export class CloudModelsService {
    * last token a runner got works. Refusals answer as the contract says: the runner fails the run
    * with their message.
    */
-  async forRun(run: { id: string; workspaceId: string; maxCostCents: number; maxMinutes: number }, model: RunModel, fast: RunModel, web: boolean): Promise<CloudRunToken> {
+  async forRun(run: { id: string; workspaceId: string; startedBy?: string | null; maxCostCents: number; maxMinutes: number }, model: RunModel, fast: RunModel, web: boolean): Promise<CloudRunToken> {
     const state = await this.state();
     if (!state.on) {
       const row = await this.cloud.link();
@@ -148,7 +148,16 @@ export class CloudModelsService {
         : conflict(CLOUD_MODEL_MESSAGES.notLinked);
     }
     const models = [...new Set([model.id, fast.id])];
-    const body = { workspaceId: run.workspaceId, runId: run.id, models, maxCostCents: Math.max(1, Math.ceil(run.maxCostCents)), expiresAt: tokenExpiry(run.maxMinutes).toISOString(), web };
+    const body = {
+      workspaceId: run.workspaceId,
+      runId: run.id,
+      models,
+      maxCostCents: Math.max(1, Math.ceil(run.maxCostCents)),
+      expiresAt: tokenExpiry(run.maxMinutes).toISOString(),
+      web,
+      // Hosted names the run's starter, the payer on Free (contracts/plans-and-billing.md, "Hosted sends who"); a self-hosted server never sends a person.
+      ...(this.cloud.mode === 'hosted' && run.startedBy ? { userId: run.startedBy } : {}),
+    };
     let minted: MintedModelToken;
     try {
       await this.cloud.ensureWorkspace(run.workspaceId);
@@ -160,10 +169,10 @@ export class CloudModelsService {
           await this.cloud.ensureWorkspace(run.workspaceId, true);
           minted = await this.mint(body);
         } catch (again) {
-          throw this.refusal(again);
+          throw this.refusal(again, await this.onFree(run.workspaceId));
         }
       } else {
-        throw this.refusal(error);
+        throw this.refusal(error, await this.onFree(run.workspaceId));
       }
     }
     const baseUrl = minted.baseUrls?.[model.provider as CloudModelProvider];
@@ -223,12 +232,26 @@ export class CloudModelsService {
   }
 
   /** A refused mint as the API's error, in the contract's words. */
-  private refusal(error: unknown): Error {
+  /** Whether a hosted workspace is on Free, as billing last said (`workspace_plans`): its refusals say to upgrade, not to buy credit. */
+  private async onFree(workspaceId: string): Promise<boolean> {
+    if (this.cloud.mode !== 'hosted') return false;
+    const rows: Array<{ plan_id: string }> = await this.db.query(`SELECT "plan_id" FROM "workspace_plans" WHERE "workspace_id" = $1`, [workspaceId]).catch(() => []);
+    return rows[0]?.plan_id === 'free';
+  }
+
+  private refusal(error: unknown, free = false): Error {
     if (!(error instanceof CloudError)) return error instanceof Error ? error : new Error(String(error));
     if (error.status === 0 || error.status >= 500) return unavailable(CLOUD_MODEL_MESSAGES.unreachable);
     if (error.code === 'plan_limit') {
       // Whose limit: the deployment's daily cap, a hosted workspace's own plan, or this server's account's.
-      const message = error.details?.scope === 'deployment' ? CLOUD_MODEL_MESSAGES.dailyCap : this.cloud.mode === 'hosted' ? CLOUD_MODEL_MESSAGES.planLimitWorkspace : CLOUD_MODEL_MESSAGES.planLimit;
+      const message =
+        error.details?.scope === 'deployment'
+          ? CLOUD_MODEL_MESSAGES.dailyCap
+          : this.cloud.mode === 'hosted'
+            ? free
+              ? CLOUD_MODEL_MESSAGES.planLimitFree
+              : CLOUD_MODEL_MESSAGES.planLimitWorkspace
+            : CLOUD_MODEL_MESSAGES.planLimit;
       return new AppError('plan_limit', message, 403, { service: 'models', ...(error.details ?? {}) });
     }
     if (error.code === 'service_off') return new AppError('service_off', CLOUD_MODEL_MESSAGES.serviceOff, 403);

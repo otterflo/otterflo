@@ -94,6 +94,7 @@ import { type SessionRef, SessionsService } from '../../sessions/services/sessio
 import type { RunDto } from '../dto/runs.dto.js';
 import { WorkspaceMapService } from '../../workspace-map/services/workspace-map.service.js';
 import type { RunFixesCheck } from '../lib/check-fix.js';
+import { SeatsService } from '../../seats/services/seats.service.js';
 
 /** Plain names for run modes, for messages. */
 const MODE_NAMES: Record<RunMode, string> = {
@@ -323,6 +324,8 @@ export class RunsService {
     private readonly lists: OperatorListsService,
     // A suspended workspace starts no run, from anywhere (contracts/product-api.md, "Suspended workspaces").
     private readonly suspensions: SuspensionGate,
+    // Who started it is an editor that day (contracts/plans-and-billing.md, "Counting editors").
+    private readonly seats: SeatsService,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -501,6 +504,8 @@ export class RunsService {
     // The sandbox it works in: its chat's or task's session for its person (contracts/agent-runs.md, "Sessions").
     await this.sessions.attach(run, manager);
     await this.runLocations.record(run, placement ?? null, manager);
+    // Outside the transaction: a failure here never stops a run.
+    await this.seats.record(run.workspaceId, run.startedBy);
     return run;
   }
 
@@ -838,7 +843,7 @@ export class RunsService {
             ...model,
             ...(await this.providers.cloud
               .forRun(
-                { id: run.id, workspaceId: run.workspaceId, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
+                { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
                 run.model,
                 fastModel,
                 rules.webfetch === 'allowed',

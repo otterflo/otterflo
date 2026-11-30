@@ -4,7 +4,8 @@
 // a merchant's own app), the events reader, the storage service's credentials, and GitHub through
 // Otterflo's App (an install session, the pass-through, a run's git token, git through the git proxy).
 // GitHub's owner here is `globex` (the cloud's scripts/contract/git-fixtures.sh), so the cloud's own
-// check, on `acme`, never holds it; the suite lets it go at the end.
+// check, on `acme`, never holds it; the suite lets it go at the end. Billing (stream B2): the plan as the link
+// reads it, and editors reported as seat records.
 //
 // It runs the whole API, as the e2e suites do, with OTTERFLO_CLOUD=live pointed at otterflo-cloud's
 // contract stack (`make contract-up` there): every provider is its mock, GitHub the mock over the
@@ -384,6 +385,32 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
       expect((await fetch(`${given.upstreamUrl}/info/refs?service=git-upload-pack`)).status).toBe(401);
     });
   });
+  describe('billing (stream B2)', () => {
+    it("reads the linked account's plan as { id, name, features }, gating nothing on a self-hosted server", async () => {
+      const view = (await alex.agent.get(`/v1/workspaces/${ws}/plan`).expect(200)).body as Json;
+      expect(view).toMatchObject({ plan: { id: expect.any(String), name: expect.any(String), features: expect.any(Array) }, status: null, gated: false });
+      expect(view.manageUrl).toBe(`${CLOUD_WEB}/account/billing`);
+    });
+
+    it('reports editors as seat records on the server key, by a tag only this server knows, and the cloud counts a batch sent twice once', async () => {
+      const { SeatReporter } = await import('../../src/seats/services/seat-reporter.service.js');
+      // Alex started runs here today (the GitHub task run): that day is the one waiting.
+      await t.db.query(`UPDATE editor_days SET sent_at = now() WHERE sent_at IS NULL`);
+      await t.db.query(
+        `INSERT INTO editor_days (workspace_id, user_id, day) VALUES ($1, $2, (now() AT TIME ZONE 'UTC')::date)
+         ON CONFLICT (workspace_id, user_id, day) DO UPDATE SET sent_at = NULL`,
+        [ws, alex.userId],
+      );
+      const reporter = t.app.get(SeatReporter);
+      expect(await reporter.flush()).toEqual({ sent: 1, duplicates: 0, refused: 0 });
+      // The answer lost on the way: sent again, stored once.
+      await t.db.query(`UPDATE editor_days SET sent_at = NULL WHERE workspace_id = $1 AND user_id = $2`, [ws, alex.userId]);
+      expect(await reporter.flush()).toEqual({ sent: 1, duplicates: 1, refused: 0 });
+      const tag = (await t.db.query(`SELECT tag FROM seat_tags WHERE user_id = $1`, [alex.userId])).rows[0].tag as string;
+      expect(tag).toMatch(/^server-person:[A-Za-z0-9_-]{32}$/);
+    });
+  });
+
   describe("Otterflo's sandbox time", () => {
     it("reports the runners' minutes on the server's key, and the cloud counts a batch sent twice once", async () => {
       const { SandboxTimeService } = await import('../../src/sandbox-time/services/sandbox-time.service.js');

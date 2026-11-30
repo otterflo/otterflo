@@ -7,6 +7,7 @@ import { desktopSettingsRoutes } from "@/features/desktop/routes";
 import { validateSecretsSearch } from "@/features/secrets/search";
 import { validateMachineSearch } from "@/features/machines/search";
 import { validateCloudSearch, validateStorageSearch } from "@/features/cloud/banners";
+import { validateBillingSearch } from "@/features/billing/format";
 import { SettingsLayout } from "./settings-layout";
 
 /** `/settings/teams?team=<id>`: the team open on the right. */
@@ -88,6 +89,14 @@ export const settingsActivity = defineActivity({
           component: lazyRouteComponent(() => import("@/features/spend/usage-page"), "UsagePage"),
         }),
         page("budgets", lazyRouteComponent(() => import("@/features/spend/budgets-page"), "BudgetsPage")),
+        // Billing (contracts/plans-and-billing.md), hosted Otterflo only: features/billing.
+        // `?checkout=success|canceled` comes back from Stripe's Checkout, `?portal=` from its portal.
+        createRoute({
+          getParentRoute: () => settings,
+          path: "billing",
+          validateSearch: validateBillingSearch,
+          component: lazyRouteComponent(() => import("@/features/billing/billing-page"), "BillingPage"),
+        }),
         // Otterflo Cloud (W126 to W135b): features/cloud. `?start=link|paste` comes from another page's banner.
         createRoute({
           getParentRoute: () => settings,

@@ -56,6 +56,14 @@ export class CloudLink {
   @Column({ type: 'text', nullable: true })
   planName: string | null;
 
+  /** The account's plan's id (`GET /v1/instance`'s `plan.id`: free, pro, team, business, enterprise, alpha, development). */
+  @Column({ type: 'text', nullable: true })
+  planId: string | null;
+
+  /** The account's plan's features (contracts/plans-and-billing.md, `Feature`). */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  planFeatures: string[];
+
   @Column({ type: 'jsonb', default: () => "'{}'" })
   services: LinkServices;
 

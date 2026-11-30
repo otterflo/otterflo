@@ -48,5 +48,6 @@ describe("the Inbox at an Otterflo Cloud plan limit", () => {
     expect(cloudLimitWho(notice!)).toBe("You can change this server’s plan on app.otterflo.com.");
     expect(cloudLimitWho({ canManage: false, linkedBy: { name: "Alex Morgan" } })).toBe("A server admin can change the plan on app.otterflo.com. Alex Morgan linked this server.");
     expect(cloudLimitWho({ canManage: false, linkedBy: null })).toBe("A server admin can change the plan on app.otterflo.com.");
+    expect(cloudLimitWho({ canManage: true, linkedBy: null }, { hosted: true })).toBe("The workspace’s owners can change its plan in Settings › Billing.");
   });
 });

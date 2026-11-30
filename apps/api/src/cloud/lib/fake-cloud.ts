@@ -25,9 +25,11 @@ export interface FakeInstance {
   apiUrl: string | null;
   version: string | null;
   account: { name: string };
-  plan: { name: string };
+  /** The account's plan (contracts/plans-and-billing.md, "What the product is told"); hosted's is null (each workspace has its own). */
+  plan: { id: string; name: string; features: string[] } | null;
   services: Record<CloudServiceName, { approved: boolean; state: FakeServiceState }>;
-  workspaces: Map<string, { name: string; slug: string }>;
+  /** `ownerUserId`: hosted's, whose Free storage the workspace counts against. */
+  workspaces: Map<string, { name: string; slug: string; ownerUserId?: string | null }>;
   events: FakeEvent[];
   seq: number;
   /** Events at or below this were dropped (the 7-day floor): an `after` below it answers `resync`. */
@@ -227,7 +229,7 @@ export class FakeCloud {
       apiUrl: null,
       version: null,
       account: { name: accountName },
-      plan: { name: 'Team' },
+      plan: kind === 'hosted' ? null : { id: 'team', name: 'Team', features: [] },
       services: allServices(services),
       workspaces: new Map(),
       events: [],
@@ -323,6 +325,14 @@ export class FakeCloud {
     });
     back.searchParams.set('code', code);
     return back.toString();
+  }
+
+  /** The account's plan changes on app.otterflo.com (an upgrade, a downgrade at period end): `instance.updated` with it. */
+  setPlan(instanceId: string, plan: { id: string; name: string; features: string[] }): void {
+    const instance = this.instances.get(instanceId);
+    if (!instance || instance.kind === 'hosted') return;
+    instance.plan = plan;
+    this.emit(instanceId, 'instance.updated', null, { services: SERVICES.filter((service) => instance.services[service].approved), plan: instance.plan });
   }
 
   /** The account approves more services for an instance on app.otterflo.com: `instance.updated`. */
@@ -559,7 +569,9 @@ export class FakeCloud {
         const name = typeof body.name === 'string' ? body.name.trim() : '';
         const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
         if (!name || !slug) throw new FakeError(400, 'invalid', 'name and slug are required.');
-        instance.workspaces.set(id, { name, slug });
+        // Hosted's owner; ignored from a self-hosted server.
+        const ownerUserId = instance.kind === 'hosted' && typeof body.ownerUserId === 'string' ? body.ownerUserId : (instance.workspaces.get(id)?.ownerUserId ?? null);
+        instance.workspaces.set(id, instance.kind === 'hosted' ? { name, slug, ownerUserId } : { name, slug });
         return { status: 200, body: { workspaceId: id, name, slug, createdAt: now(), updatedAt: now() } };
       }
       if (method === 'DELETE') {

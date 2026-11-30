@@ -107,6 +107,8 @@ export class FakeCloudModels {
     if (!UUID.test(workspaceId) || !UUID.test(runId) || !models.length || models.length > 8 || typeof maxCostCents !== 'number' || !Number.isInteger(maxCostCents) || maxCostCents < 1) {
       throw new FakeError(400, 'invalid', 'workspaceId, runId, models and maxCostCents are required.');
     }
+    // Hosted names the run's starter, the payer on Free (contracts/plans-and-billing.md, "Hosted sends who"); a self-hosted server's is ignored.
+    if (instance.kind === 'hosted' && (typeof body.userId !== 'string' || !body.userId)) throw new FakeError(400, 'invalid', 'userId: hosted names the run’s starter.');
     if (!instance.workspaces.has(workspaceId)) throw new FakeError(404, 'not_found', 'This workspace isn’t registered with Otterflo Cloud.', { workspace: 'not_registered' });
     const unknown = models.filter((id) => !this.models.some((m) => m.id === id));
     if (unknown.length) throw new FakeError(400, 'invalid', `Otterflo Cloud doesn't serve ${unknown.join(', ')}.`, { models: unknown });

@@ -55,7 +55,9 @@ export function CloudBanners({
     if (action.kind !== "plan" && action.kind !== "update" && onAction?.(action)) return;
     switch (action.kind) {
       case "plan":
-        window.open(data.links?.billing ?? "https://app.otterflo.com/account/billing", "_blank", "noopener");
+        // Hosted Otterflo: the plan is the workspace's own, on Settings › Billing.
+        if (data.mode === "hosted") void navigate(at.settings("billing"));
+        else window.open(data.links?.billing ?? "https://app.otterflo.com/account/billing", "_blank", "noopener");
         break;
       case "update":
         window.open(UPDATE_DOCS_URL, "_blank", "noopener");
