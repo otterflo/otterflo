@@ -24,7 +24,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../../.." && pwd)
-compose="docker compose -p otterflo -f $repo/.docker/docker-compose.dev.yml"
+compose="$repo/scripts/compose.sh"
 name=otterflo-install-check
 image=otterflo-install-check:local
 api=http://127.0.0.1:8080

@@ -7,8 +7,15 @@
 
 name: otterflo
 
+# Settings (docs/development.md, "Environment variables"): the values below are the dev stack's.
+# The repository's root .env fills in only the names a service lists with no value (`NAME:`), and
+# only through scripts/compose.sh (or `make`), which hands it to Compose; Compose alone would look
+# in .docker/. No service gets the whole file. OTTERFLO_ROOT_ENV=off keeps the apps' own loaders
+# from reading the root file through the bind mount; while apps/api/.env or apps/runner/.env still
+# exist, the API and the runner read those as before (remove that fallback once they're moved).
 x-node-env: &node-env
   NODE_ENV: development
+  OTTERFLO_ROOT_ENV: "off"
   DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
   REDIS_URL: redis://redis:6379
   API_PORT: "4302"
@@ -49,6 +56,54 @@ x-node-env: &node-env
   VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
   VITE_STORAGE_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
   VITE_HMR_CLIENT_PORT: ${NGINX_PORT:-4300}
+  # The API's own settings from the root .env (unset there: unset here; the API's defaults).
+  BETTER_AUTH_SECRET:
+  GOOGLE_CLIENT_ID:
+  GOOGLE_CLIENT_SECRET:
+  GITHUB_PROVIDER:
+  GITHUB_URL:
+  GITHUB_API_URL:
+  GITHUB_APP_ID:
+  GITHUB_APP_SLUG:
+  GITHUB_APP_PRIVATE_KEY_PATH:
+  GITHUB_CLIENT_ID:
+  GITHUB_CLIENT_SECRET:
+  GITHUB_WEBHOOK_SECRET:
+  GITHUB_FAKE_SEED:
+  GIT_PROXY_URL:
+  GIT_PROXY_PUBLIC_URL:
+  GIT_COMMIT_EMAIL:
+  OTTERFLO_CLOUD_URL:
+  OTTERFLO_CLOUD_WEB_URL:
+  OTTERFLO_CLOUD_KEY:
+  OTTERFLO_CLOUD_SERVICE_TOKEN:
+  OTTERFLO_CLOUD_FAKE_SEED:
+  SERVER_ADMIN_EMAILS:
+  API_INSTANCE_URL:
+  MACHINES:
+  MACHINES_WORKSPACES:
+  MACHINE_RETENTION_DAYS:
+  SESSION_TTL_HOURS:
+  ALLOW_PRIVATE_MODEL_ENDPOINTS:
+  ALLOW_PRIVATE_MAIL_HOSTS:
+  DEV_VERIFIED_AGENTS:
+  SIGNUP_MODE:
+  SIGNUP_ALLOWED_DOMAINS:
+  SIGNUP_ALLOWED_EMAILS:
+  SIGNUP_WAITLIST_URL:
+  AUTH_RATE_LIMIT:
+  INCLUDED_DAILY_CENTS:
+  INCLUDED_MONTHLY_CENTS:
+  WORKSPACE_SANDBOX_LIMIT:
+  SANDBOX_EGRESS_WORKSPACES:
+  MAIL_DAILY_LIMIT:
+  MAIL_CODES_PER_ADDRESS_HOUR:
+  MAIL_CODES_PER_CLIENT_HOUR:
+  MAIL_INVITATIONS_PER_WORKSPACE_DAY:
+  MCP_APPROVAL_TIMEOUT_SECONDS:
+  ROUTINE_JITTER_SECONDS:
+  RUNNER_RELEASES_URL:
+  SEARCH_BACKFILL_ON_BOOT:
 
 x-node: &node
   build:
@@ -57,10 +112,7 @@ x-node: &node
     target: dev
   image: otterflo-dev:local
   working_dir: /repo
-  # Local secrets (BETTER_AUTH_SECRET, OAuth clients) live in apps/api/.env; the values below win.
-  env_file:
-    - path: ../apps/api/.env
-      required: false
+  # No env_file: the root .env reaches it by name only (x-node-env above).
   environment: *node-env
   volumes:
     - ..:/repo
@@ -163,6 +215,12 @@ services:
     working_dir: /repo
     command: ["cargo", "watch", "-w", "crates", "-w", "apps/storage", "-x", "run -p otterflo-storage"]
     environment:
+      # Everything else it needs is set here.
+      OTTERFLO_ROOT_ENV: "off"
+      # Development only (apps/storage/README.md, "Development tokens"): a local key instead of the
+      # API's JWKS, from the root .env. Unset there: unset here.
+      DEV_SIGNING_KEY:
+      DEV_JWKS_JSON:
       RUST_LOG: info,otterflo_storage=debug
       STORAGE_PORT: "4303"
       DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
@@ -256,6 +314,7 @@ services:
     init: true
     stop_grace_period: 30s
     environment:
+      OTTERFLO_ROOT_ENV: "off"
       RUST_LOG: info,otterflo_runner=debug
       API_INTERNAL_URL: http://api:4302
       AGENTS_SERVICE_TOKEN: local-only-agents-service-token
@@ -280,10 +339,41 @@ services:
       ALLOW_PRIVATE_SOURCES: "true"
       # docker (the default) or e2b: sandboxes on E2B, which reach the model proxy and the MCP
       # gateway at public addresses (apps/runner/README.md, "E2B"; apps/runner/scripts/e2b-spike.sh
-      # sets them to temporary tunnels). E2B_API_KEY comes from apps/runner/.env.
+      # sets them to temporary tunnels). E2B_API_KEY comes from the root .env, below.
       SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
       MODEL_PROXY_PUBLIC_URL: ${MODEL_PROXY_PUBLIC_URL:-}
       SANDBOX_MCP_PUBLIC_URL: ${SANDBOX_MCP_PUBLIC_URL:-}
+      # The runner's own settings from the root .env, and nothing else of it: never the API's
+      # secrets (unset there: unset here; the runner's defaults).
+      E2B_API_KEY:
+      E2B_API_URL:
+      E2B_DOMAIN:
+      E2B_SANDBOX_URL:
+      E2B_SANDBOX_TIMEOUT_SECONDS:
+      E2B_MAX_TIMEOUT_SECONDS:
+      E2B_PAUSED_RETENTION_SECONDS:
+      # The development fallback model keys (docs/development.md, "Runner"): they cost money.
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      OPENAI_COMPATIBLE_API_KEY:
+      OPENAI_COMPATIBLE_URL:
+      MISTRAL_API_KEY:
+      GOOGLE_API_KEY:
+      MACHINES:
+      MACHINE_IDLE_SECONDS:
+      MACHINE_MEMORY_MB:
+      MACHINE_RETENTION_DAYS:
+      MACHINE_RUNS:
+      SESSION_IDLE_SECONDS:
+      SESSION_TTL_HOURS:
+      SESSION_WARM_POOL:
+      SESSION_MAX_PAUSED:
+      SESSION_PAUSED_MEMORY_MB:
+      RUNNER_CONCURRENCY:
+      ALLOW_PRIVATE_MODEL_ENDPOINTS:
+      SANDBOX_RUNTIME:
+      SANDBOX_IMAGES:
+      WORKSPACE_VIEW:
     volumes:
       - ..:/repo
       - cargo-registry:/usr/local/cargo/registry
@@ -332,6 +422,7 @@ services:
     init: true
     stop_grace_period: 30s
     environment:
+      OTTERFLO_ROOT_ENV: "off"
       RUST_LOG: info,otterflo_runner=debug
       OTTERFLO_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
       OTTERFLO_RUNNER_TOKEN: ${OTTERFLO_RUNNER_TOKEN:-}

@@ -142,7 +142,7 @@ who=$(get 'd["versions"][0]["createdBy"]["name"] + " / agent " + str((d["version
 ok "agent write recorded as: $who"
 
 # The live feed, from inside the Docker network (Node's WebSocket can't set a Host header for nginx).
-compose="docker compose -f $(cd "$(dirname "$0")/.." && pwd)/.docker/docker-compose.dev.yml"
+compose="$(cd "$(dirname "$0")/.." && pwd)/scripts/compose.sh"
 feed=$($compose exec -T app node -e '
 const ws = new WebSocket("ws://storage:4303/v1/feed?since=0", ["otterflo.feed", `bearer.${process.argv[1]}`]);
 const kinds = [];
@@ -586,7 +586,7 @@ fi
 # fake cloud with `models` on (a server admin pastes a fake key, such as ofck_test_dev_0001, in
 # Settings › Otterflo Cloud), and the API without included models, its run tokens pointing at a
 # fake gateway in the app container (contracts/cloud-services.md, "Models"):
-#   docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.cloud-models.yml up -d --wait app
+#   scripts/compose.sh -f .docker/docker-compose.cloud-models.yml up -d --wait app
 # The fake gateway (sandbox/fixtures/fake-model-gateway.mjs) takes only a run's ofcm_ token and
 # passes calls to the scripted model. No paid calls. `make up` puts the API back.
 if [ "${SMOKE_CLOUD_MODELS:-0}" != 1 ]; then

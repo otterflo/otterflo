@@ -17,9 +17,9 @@ use otterflo_runner::sources::{SourceWorker, SourcesConfig, serve_alone};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {
-    // Debug builds read the `.env` next to Cargo.toml; variables already set win.
+    // Debug builds read the root `.env`, then apps/runner/.env; variables already set win.
     if cfg!(debug_assertions) {
-        let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
+        otterflo_runner::env_files::load();
     }
     tracing_subscriber::fmt()
         .with_env_filter(

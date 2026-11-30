@@ -32,8 +32,21 @@ function contentSecurityPolicyPlugin(env: Record<string, string>): Plugin {
   };
 }
 
+/**
+ * The root .env's VITE_ settings (docs/development.md, "Environment variables"), as if set in the environment, so they win
+ * over apps/web/.env, which is read after them as a fallback until it's gone (2026-11-30: remove apps/web/.env then).
+ * Only VITE_ names: the rest of the root file never reaches this process. Docker's dev stack sets OTTERFLO_ROOT_ENV=off
+ * and passes the VITE_ settings itself.
+ */
+function loadRootEnv(mode: string): void {
+  if (process.env.OTTERFLO_ROOT_ENV?.trim().toLowerCase() === "off") return;
+  const root = loadEnv(mode, fileURLToPath(new URL("../..", import.meta.url)), "VITE_");
+  for (const [name, value] of Object.entries(root)) process.env[name] ??= value;
+}
+
 export default defineConfig(({ mode, command }) => {
-  // Values come from .env files and the environment (Docker sets them in compose).
+  loadRootEnv(mode);
+  // Values come from the environment (Docker sets them in compose; the root .env above), then apps/web's .env files.
   const env = loadEnv(mode, fileURLToPath(new URL(".", import.meta.url)), "VITE_");
   // Behind nginx the browser reaches HMR on nginx's port (4300), not Vite's (4301).
   const hmrClientPort = Number(env.VITE_HMR_CLIENT_PORT) || undefined;

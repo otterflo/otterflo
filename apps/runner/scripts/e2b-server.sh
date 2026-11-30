@@ -3,7 +3,7 @@
 # "A personal or team server"): tests/server.rs, as root on Debian 13 with systemd, Docker
 # Engine (Debian's), gVisor (the install script's pinned release), bindfs, git and socat (the git
 # proxy's TLS front, with a test CA made there). Opt in: it costs a little E2B time (E2B_API_KEY
-# in apps/runner/.env), and the stand-in reaches Debian's mirrors, gVisor's release, Docker Hub
+# in the root .env), and the stand-in reaches Debian's mirrors, gVisor's release, Docker Hub
 # (busybox, alpine) and Alpine's mirror (git). Nothing is installed on this computer: the test is
 # built for x86_64 in a throwaway container (Debian's cross toolchain, a volume of its own), and
 # the stand-in is removed when it ends.

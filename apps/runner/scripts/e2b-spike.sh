@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The E2B spike, live (contracts/agent-runs.md, "E2B sandboxes"; apps/runner/README.md, "E2B").
-# Run it from anywhere, with the stack up (make up) and E2B_API_KEY in apps/runner/.env:
+# Run it from anywhere, with the stack up (make up) and E2B_API_KEY in the root .env:
 #
 #   apps/runner/scripts/e2b-spike.sh
 #
@@ -21,7 +21,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
-compose="docker compose -p otterflo -f .docker/docker-compose.dev.yml"
+compose="scripts/compose.sh"
 # Released 2026-11-17: at least 7 days old (docs/development.md, "Package age").
 CLOUDFLARED_IMAGE=cloudflare/cloudflared:2026.11.1
 TUNNELS=(otterflo-e2b-tunnel-models otterflo-e2b-tunnel-mcp)
@@ -57,7 +57,7 @@ if [ "${E2B_SPIKE_CLAUDE_CODE:-0}" = 1 ]; then templates+=(claude-code); fi
 built="target/e2b-spike/templates.log"
 if ! cargo_in_runner runner cargo run -q -p otterflo-runner -- e2b-templates --build "${templates[@]}" 2>&1 | tee "$built" | tee -a "$report"; then
   if grep -q "E2B_API_KEY is not set" "$built"; then
-    say "Stopped: E2B_API_KEY is not set. Put it in apps/runner/.env."
+    say "Stopped: E2B_API_KEY is not set. Put it in the root .env."
   elif grep -q "The build of" "$built"; then
     say "Stopped: $(grep -m1 "The build of" "$built" | sed 's/^Error: //'). E2B's build log is above."
   else

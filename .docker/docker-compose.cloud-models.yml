@@ -1,7 +1,7 @@
 # The API on Otterflo Cloud's models, for the smoke test's cloud-model run (scripts/smoke.sh,
 # SMOKE_CLOUD_MODELS=1). On top of docker-compose.dev.yml:
 #
-#   docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.cloud-models.yml up -d --wait app
+#   scripts/compose.sh -f .docker/docker-compose.cloud-models.yml up -d --wait app
 #
 # The fake cloud with no included models (they would win over the cloud's), its run tokens
 # pointing at the fake model gateway the smoke starts in the app container

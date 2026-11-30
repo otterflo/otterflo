@@ -2,7 +2,7 @@
 # The workspace view and the registry proxy on E2B, live (contracts/workspace-view.md, "Runs";
 # contracts/agent-runs.md, "Registry proxy"; apps/runner/tests/e2b_view.rs). Run it from anywhere,
 # with the stack up (make up), the OpenCode template built
-# (otterflo-runner e2b-templates --build opencode) and E2B_API_KEY in apps/runner/.env:
+# (otterflo-runner e2b-templates --build opencode) and E2B_API_KEY in the root .env:
 #
 #   apps/runner/scripts/e2b-view.sh
 #
@@ -22,7 +22,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
-compose="docker compose -p otterflo -f .docker/docker-compose.dev.yml"
+compose="scripts/compose.sh"
 # Released 2026-11-17: at least 7 days old (docs/development.md, "Package age").
 CLOUDFLARED_IMAGE=cloudflare/cloudflared:2026.11.1
 TUNNEL=otterflo-e2b-view-tunnel

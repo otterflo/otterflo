@@ -14,6 +14,7 @@ pub mod docker;
 pub mod e2b;
 pub mod e2b_templates;
 pub mod endpoints;
+pub mod env_files;
 pub mod events;
 pub mod git_mirror;
 pub mod git_proxy;

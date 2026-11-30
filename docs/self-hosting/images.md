@@ -41,7 +41,7 @@ docker run --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privile
 ```
 
 - **`migrate`** before every new `api`: `docker run --rm -e DATABASE_URL=… otterflo-migrate:1.2.3`. It applies what is missing and exits 0. Every migration works with the release before it, so the old API keeps running meanwhile.
-- **`api`** takes its settings as `apps/api/.env.example` lists them. It answers `GET /health` (its health check) without touching the database.
+- **`api`** takes its settings as `.env.example` at the repository's root lists them under "Product API" (and the shared ones above it). It answers `GET /health` (its health check) without touching the database.
 - **`storage`** takes `docs/self-hosting/storage.md`'s settings. It migrates its own schema as it starts.
 - **`runner`** takes `apps/runner/README.md`'s settings. With Docker sandboxes it needs the Docker socket (`-v /var/run/docker.sock:/var/run/docker.sock`, and `--group-add` the socket's group); with E2B (`SANDBOX_PROVIDER=e2b`) it needs nothing of the host. Keep `/var/lib/otterflo-runner` on a volume. `GIT_MIRROR_DIR` and `RUNNER_DATA_DIR` point there.
   - **Stopping drains:** on SIGTERM the runner claims no new run and lets the runs at work finish, up to `RUNNER_DRAIN_SECONDS` (1800 in the image), then stops. Give it longer (`docker stop -t 1860`, or compose's `stop_grace_period: 31m`), or drain it first and stop it once it says it is drained: `docker exec <runner> otterflo-runner drain --wait 1800`. `otterflo-runner drain --cancel` takes a drain back.

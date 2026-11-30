@@ -4,8 +4,8 @@
 //! keys from `JWKS_URL`. For working on the storage service alone:
 //!
 //! 1. `cargo run -p otterflo-storage -- dev-keygen` prints a fresh key pair as two env lines,
-//!    `DEV_SIGNING_KEY` (private) and `DEV_JWKS_JSON` (public). Put them in the `.env` file next
-//!    to this package's `Cargo.toml`.
+//!    `DEV_SIGNING_KEY` (private) and `DEV_JWKS_JSON` (public). Put them in the repository's root
+//!    `.env` (`ENV_FILE`).
 //! 2. Restart the service. With `DEV_JWKS_JSON` set it trusts that key set instead of fetching
 //!    `JWKS_URL`.
 //! 3. `cargo run -p otterflo-storage -- dev-token --ws <workspace id>` prints a token.
@@ -189,8 +189,27 @@ impl TokenSpec {
     }
 }
 
-/// The `.env` file the service reads in debug builds: next to this package's `Cargo.toml`.
-pub const ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/.env");
+/// The development settings file debug builds read first: the repository's root `.env`
+/// (docs/development.md, "Environment variables").
+pub const ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../.env");
+
+/// The old per-app file, read after the root one as a fallback. Remove once nobody keeps
+/// apps/storage/.env (settings moved to the root .env on 2026-11-30).
+pub const OLD_ENV_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/.env");
+
+/// Debug builds: the root `.env`, then the old per-app one. A value already in the environment
+/// wins, and the root file wins over the old one. The root file is skipped with
+/// `OTTERFLO_ROOT_ENV=off`, which the dev stack's containers set: they get their settings by name,
+/// never the whole root file.
+pub fn load_env_files() {
+    if !cfg!(debug_assertions) {
+        return;
+    }
+    if !std::env::var("OTTERFLO_ROOT_ENV").is_ok_and(|v| v.trim().eq_ignore_ascii_case("off")) {
+        let _ = dotenvy::from_path(ENV_FILE);
+    }
+    let _ = dotenvy::from_path(OLD_ENV_FILE);
+}
 
 pub fn all_actions() -> Vec<String> {
     vec!["list".into(), "read".into(), "write".into()]
@@ -241,7 +260,7 @@ otterflo-storage [serve]
 DEVELOPMENT ONLY (debug builds):
 
   dev-keygen
-      Print a new DEV_SIGNING_KEY and the matching DEV_JWKS_JSON, for the .env next to Cargo.toml.
+      Print a new DEV_SIGNING_KEY and the matching DEV_JWKS_JSON, for the repository's root .env.
 
   dev-jwks
       Print DEV_JWKS_JSON for the current DEV_SIGNING_KEY.

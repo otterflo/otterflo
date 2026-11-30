@@ -1,6 +1,6 @@
 // Entry point for the TypeORM CLI (`pnpm db:migrate`, `pnpm db:generate`).
-// The CLI script loads apps/api/.env with `node --env-file-if-exists`; values already in
-// the environment (Docker) win.
+// The CLI script preloads src/config/lib/env-files.ts (the root .env, then apps/api/.env); values
+// already in the environment (Docker) win.
 import 'reflect-metadata';
 import { DataSource } from 'typeorm';
 import { iamAuthFromEnvironment } from './lib/database-connection.js';

@@ -5,7 +5,7 @@
 //! ```
 //!
 //! It makes real sandboxes on the E2B team of `E2B_API_KEY`, read from the environment or from
-//! apps/runner/.env as the runner's debug builds read it, so it costs a little E2B time. It never
+//! the root .env as the runner's debug builds read it, so it costs a little E2B time. It never
 //! prints the key. Every sandbox it makes carries `dev.otterflo.spike=1` and is removed when its
 //! test ends (and when the next one starts). It needs the agents' templates
 //! (`otterflo-runner e2b-templates --build opencode otterflo`), and builds its own small ones for
@@ -32,11 +32,11 @@ fn key() -> Option<String> {
         return None;
     }
     // As the runner's debug builds do: variables already set win.
-    let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
+    otterflo_runner::env_files::load();
     match std::env::var("E2B_API_KEY") {
         Ok(key) if !key.trim().is_empty() => Some(key.trim().to_string()),
         _ => {
-            eprintln!("SPIKE blocked: E2B_API_KEY is not set (apps/runner/.env)");
+            eprintln!("SPIKE blocked: E2B_API_KEY is not set (the root .env)");
             None
         }
     }

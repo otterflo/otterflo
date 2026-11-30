@@ -4,9 +4,9 @@ The storage service: the file tree, file contents (chunks in object storage: a l
 
 ## Running it
 
-**In Docker** (the default): `make up`, or just this service with `docker compose -f .docker/docker-compose.dev.yml up -d --wait storage`. cargo-watch rebuilds it when the Rust sources change. Through nginx it is http://storage.otterflo.localhost:4300.
+**In Docker** (the default): `make up`, or just this service with `scripts/compose.sh up -d --wait storage`. cargo-watch rebuilds it when the Rust sources change. Through nginx it is http://storage.otterflo.localhost:4300.
 
-**On the host:** run `make infra`, copy `.env.example` to `.env` in this folder, then `cargo run -p otterflo-storage`. It listens on http://localhost:4303.
+**On the host:** run `make infra`, copy the repository's `.env.example` to `.env` at the root (docs/development.md, "Environment variables"), then `cargo run -p otterflo-storage`. Debug builds read the root `.env`, then this folder's old `.env` while it's there. It listens on http://localhost:4303.
 
 The service starts without the product API: it fetches the API's signing keys on the first request that needs them. It does need its object storage: after migrating the database it opens the storage key (with encryption on), writes, reads and deletes a probe object, and checks that a chunk the database records is in the store, and stops with a plain message naming the likely cause when a step fails ("Storage" below). `GET /health` answers once that check has passed.
 
@@ -84,7 +84,7 @@ The crypto is aws-lc-rs's (AES-256-GCM, HKDF-SHA256, HMAC-SHA256), the library t
 cargo run -p otterflo-storage -- dev-keygen
 ```
 
-prints a `DEV_SIGNING_KEY` and the matching `DEV_JWKS_JSON`. Add both lines to `.env` in this folder (the Docker service reads it too) and restart. Then create a workspace and a share root with the service token, and mint a token for that workspace:
+prints a `DEV_SIGNING_KEY` and the matching `DEV_JWKS_JSON`. Add both lines to the root `.env` (the Docker service gets these two by name) and restart. Then create a workspace and a share root with the service token, and mint a token for that workspace:
 
 ```sh
 curl -X POST localhost:4303/internal/v1/workspaces -H 'authorization: Bearer local-only-service-token' \
@@ -92,7 +92,7 @@ curl -X POST localhost:4303/internal/v1/workspaces -H 'authorization: Bearer loc
 cargo run -p otterflo-storage -- dev-token --ws 0b9c6c1e-0000-4000-8000-000000000001
 ```
 
-`dev-token` takes `--sub`, `--name`, `--agent <id>=<name>`, `--run <run id>` (with `--agent`), `--device <name>` (the `dev` claim, at most 64 characters), `--ttl <seconds>` and repeatable `--root <rootId or *>=list,read,write` (default: every root, every action). `cargo run -p otterflo-storage -- help` lists them. Remove the two lines from `.env` to use the API's keys again.
+`dev-token` takes `--sub`, `--name`, `--agent <id>=<name>`, `--run <run id>` (with `--agent`), `--device <name>` (the `dev` claim, at most 64 characters), `--ttl <seconds>` and repeatable `--root <rootId or *>=list,read,write` (default: every root, every action). `cargo run -p otterflo-storage -- help` lists them. Remove the two lines from the root `.env` to use the API's keys again.
 
 The dev commands and `DEV_JWKS_JSON` exist only in debug builds.
 

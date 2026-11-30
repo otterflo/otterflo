@@ -15,11 +15,9 @@ use otterflo_storage::{db, dev, migrate, probe, rekey, server};
 use tracing_subscriber::EnvFilter;
 
 fn main() -> anyhow::Result<()> {
-    // Debug builds read the `.env` next to Cargo.toml; variables already set win.
+    // Debug builds read the root `.env`, then apps/storage/.env; variables already set win.
     // Release builds take their configuration from the environment only.
-    if cfg!(debug_assertions) {
-        let _ = dotenvy::from_path(dev::ENV_FILE);
-    }
+    dev::load_env_files();
     let args: Vec<String> = std::env::args().skip(1).collect();
     if dev::run_command(&args)? {
         return Ok(());

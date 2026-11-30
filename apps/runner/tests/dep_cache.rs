@@ -12,7 +12,7 @@
 //!   build), waits for the build, and makes a second run that starts from the cache and installs
 //!   nothing. Containers are named otterflo-runner-test-*; the caches' volumes are removed.
 //! - **E2B:** builds one cache template from the small Node repo on the E2B team of
-//!   `E2B_API_KEY` (from the environment or apps/runner/.env, never printed), starts a sandbox
+//!   `E2B_API_KEY` (from the environment or the root .env, never printed), starts a sandbox
 //!   from it, then deletes the template and every sandbox it made. It needs the OpenCode
 //!   template (`otterflo-runner e2b-templates --build opencode`) and costs a little E2B time.
 //!
@@ -688,11 +688,11 @@ fn e2b_key() -> Option<String> {
         return None;
     }
     // As the runner's debug builds do: variables already set win.
-    let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
+    otterflo_runner::env_files::load();
     match std::env::var("E2B_API_KEY") {
         Ok(key) if !key.trim().is_empty() => Some(key.trim().to_string()),
         _ => {
-            eprintln!("DEPCACHE blocked: E2B_API_KEY is not set (apps/runner/.env)");
+            eprintln!("DEPCACHE blocked: E2B_API_KEY is not set (the root .env)");
             None
         }
     }

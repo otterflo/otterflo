@@ -1,7 +1,8 @@
 # Local development. Everything runs in Docker (.docker/docker-compose.dev.yml).
 # docs/development.md lists the ports and hostnames.
 
-COMPOSE := docker compose -f .docker/docker-compose.dev.yml
+# scripts/compose.sh: docker compose with the dev stack's file and the settings in the root .env.
+COMPOSE := scripts/compose.sh
 SVC ?= app
 # HOSTED=1: the API runs as hosted Otterflo on the fake cloud (.docker/docker-compose.hosted.yml).
 ifeq ($(HOSTED),1)
@@ -25,11 +26,11 @@ up:
 
 ## Preview hosted Otterflo locally: recreates only the app container with a dev service token.
 hosted:
-	docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.hosted.yml up -d --wait app
+	scripts/compose.sh -f .docker/docker-compose.hosted.yml up -d --wait app
 
 ## Back to a self-hosted server (the default): recreates only the app container.
 self-hosted:
-	docker compose -f .docker/docker-compose.dev.yml up -d --wait app
+	scripts/compose.sh up -d --wait app
 
 ## Start only Postgres, Redis, object storage and Mailpit (for running apps on the host).
 infra:

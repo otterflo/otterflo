@@ -1,7 +1,7 @@
 //! A person's cloud machine on E2B, proven before it is built (contracts/agent-runs.md, "A
 //! person's cloud machine"). Opt in, with the dev stack up (`make up`), the Claude Code template
 //! built (`otterflo-runner e2b-templates --build claude-code`) and `E2B_API_KEY` in
-//! apps/runner/.env, through the script, which opens the temporary tunnels each mode needs and
+//! the root .env, through the script, which opens the temporary tunnels each mode needs and
 //! runs this file in the runner's container:
 //!
 //! ```sh
@@ -129,11 +129,11 @@ fn key() -> Option<String> {
         eprintln!("skip: the E2B machine tests run with OTTERFLO_RUNNER_E2B=1");
         return None;
     }
-    let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
+    otterflo_runner::env_files::load();
     match std::env::var("E2B_API_KEY") {
         Ok(key) if !key.trim().is_empty() => Some(key.trim().to_string()),
         _ => {
-            eprintln!("MACHINE blocked: E2B_API_KEY is not set (apps/runner/.env)");
+            eprintln!("MACHINE blocked: E2B_API_KEY is not set (the root .env)");
             None
         }
     }

@@ -42,7 +42,7 @@ nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/do
 | Web app | `pnpm --filter @otterflo/web dev` | http://localhost:4301 |
 | Runner | `cargo run -p otterflo-runner` (not tried yet: `apps/runner/README.md`, "On the host") | none (it reads Redis streams). Its model proxy listens on 4310 |
 
-Each app reads a `.env` file next to it. Its `.env.example` holds working host values; copy it to `.env`.
+Settings live in one file, `.env` at the repository's root ("Environment variables" below).
 
 ### Tools on the host
 
@@ -61,6 +61,13 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 
 ## Environment variables
 
+**One file: the root `.env`** (gitignored). `cp .env.example .env` at the repository's root, then set `BETTER_AUTH_SECRET` (`openssl rand -base64 32`) and anything else you want; `.env.example` lists every setting by service, with working host values.
+
+- **Apps on the host** read the whole file: the API (`src/config/lib/env-files.ts`, also preloaded by its `typeorm` and `cli` scripts), the storage service's and the runner's debug builds (and the runner's opt-in E2B tests and scripts), and the web app's dev server, which takes only its `VITE_` names. A value already in your shell wins.
+- **Docker** never hands a container the whole file. `make` runs Compose through `scripts/compose.sh`, which names the root `.env` (Compose alone would look in `.docker/`). `.docker/docker-compose.dev.yml` sets the stack's own values (the tables below) and lists, per service, the names it takes from the file with no value (`NAME:`), so the API gets its secrets and the runner gets its E2B and model keys and its own settings, never `BETTER_AUTH_SECRET` or the Google client. Unset in the file: unset in the container. Run Compose yourself with `scripts/compose.sh` rather than `docker compose -f …` for any service that takes settings (`app`, `runner`, `storage`). Containers set `OTTERFLO_ROOT_ENV=off`, so the apps' own loaders skip the root file through the bind mount. Check what a service gets, names only: `scripts/compose.sh config --format json | jq '.services.runner.environment | keys'`.
+- **The old per-app files** (`apps/api/.env`, `apps/runner/.env`, `apps/storage/.env`, `apps/web/.env`) are still read after the root one, for the names it doesn't set, on the host and in the API's and the runner's containers as before. That fallback goes once everyone has moved (2026-11-30); then delete them.
+- **One name per meaning.** Names the apps share mean the same thing and take one value: `DATABASE_URL` and `REDIS_URL` (the API, the storage service and the runner use one database and one Redis in development), `CORS_ORIGINS`, `API_INTERNAL_URL`, `AGENTS_SERVICE_TOKEN`, `MACHINES` (`true` or `false`, which both the API and the runner take), `MACHINE_RETENTION_DAYS`, `SESSION_TTL_HOURS`, `ALLOW_PRIVATE_MODEL_ENDPOINTS` and `RUST_LOG` (one filter for both Rust services). The storage service's `SERVICE_TOKEN` and the API's `STORAGE_SERVICE_TOKEN` are one token under two names: give them the same value. The ports have a name each (`API_PORT`, `STORAGE_PORT`; the Compose overrides `NGINX_PORT`, `POSTGRES_PORT` and the like only move the ports Docker publishes).
+
 ### Product API (`apps/api`)
 
 | Variable | Docker value | Host value |
@@ -76,7 +83,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `AUTH_COOKIE_DOMAIN` | `otterflo.localhost` | unset (host-only cookies) |
 | `AUTH_COOKIE_PREFIX` | `otterflo` | `otterflo` |
 | `TRUST_PROXY` | `uniquelocal` (behind nginx) | unset |
-| `BETTER_AUTH_SECRET` | from `apps/api/.env` | from `apps/api/.env` |
+| `BETTER_AUTH_SECRET` | from the root `.env` | from the root `.env` |
 | `STORAGE_INTERNAL_URL` | `http://storage:4303` | `http://localhost:4303` |
 | `STORAGE_PUBLIC_URL` | `http://storage.otterflo.localhost:4300` | `http://localhost:4303` |
 | `STORAGE_SERVICE_TOKEN` | `local-only-service-token` | `local-only-service-token` |
@@ -93,7 +100,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `OTTERFLO_CLOUD` | `fake` (`${OTTERFLO_CLOUD:-fake}`) | unset (`live`). Which Otterflo Cloud the server talks to (`contracts/cloud-services.md`, "Settings"): `live` (cloud.otterflo.com, once a server admin links the server), `fake` (in memory, for tests and development; refused when `NODE_ENV=production`) or `off` (never: only GitHub, databases and IMAP; Settings › Otterflo Cloud hidden) |
 | `OTTERFLO_CLOUD_URL`, `OTTERFLO_CLOUD_WEB_URL` | unset (`https://cloud.otterflo.com`, `https://app.otterflo.com`) | the same. The cloud's services, and its link and account pages |
 | `OTTERFLO_CLOUD_KEY` | unset | unset. A key from the environment links the server (`ofck_live_…`). Never stored, returned or logged; Settings shows no link, rotate or unlink then |
-| `OTTERFLO_CLOUD_SERVICE_TOKEN` | unset; `local-only-hosted-service-token` with `make up HOSTED=1` or `make hosted` | unset. Hosted Otterflo only: the service token instead of a link (`mode: hosted`). To preview hosted mode locally, `make up HOSTED=1` (the whole stack) or `make hosted` (only the app container) runs the API with a dev token on the fake cloud (`.docker/docker-compose.hosted.yml`), which makes its hosted instance for it: Settings has no Server group and no self-hosted badge. `make self-hosted` (or `make up`) puts it back, unlinked (the hosted link is dropped at start). Without `HOSTED`, compose passes no value, so one in `apps/api/.env` still applies |
+| `OTTERFLO_CLOUD_SERVICE_TOKEN` | unset; `local-only-hosted-service-token` with `make up HOSTED=1` or `make hosted` | unset. Hosted Otterflo only: the service token instead of a link (`mode: hosted`). To preview hosted mode locally, `make up HOSTED=1` (the whole stack) or `make hosted` (only the app container) runs the API with a dev token on the fake cloud (`.docker/docker-compose.hosted.yml`), which makes its hosted instance for it: Settings has no Server group and no self-hosted badge. `make self-hosted` (or `make up`) puts it back, unlinked (the hosted link is dropped at start). Without `HOSTED`, compose passes the root `.env`'s value, so one there still applies |
 | `OTTERFLO_CLOUD_FAKE_SEED` | unset | unset. With `OTTERFLO_CLOUD=fake`, a JSON file: `cloud.storage` (what the fake's storage credentials answer, such as the dev stack's versitygw), `cloud.models` (`gatewayUrl`: where the fake's run tokens send cloud runs; `models`), `cloud.github` (the fake GitHub behind the fake GitHub service, as `GITHUB_FAKE_SEED`) and `connect` (`providers`, `apis` the fake connect service starts with) |
 | `SERVER_ADMIN_EMAILS` | unset | unset. Who manages the server's link, comma-separated verified emails; unset, the owners of the oldest workspace |
 | `SIGNUP_MODE` | unset (`open`) | unset (`open`). Who may sign up (`contracts/product-api.md`, "Sign-ups"): `open`, anyone; `invite`, only the addresses below, the list server admins keep (`/v1/server/sign-ups`), server admins, and people with a pending invitation. People with an account always sign in |
@@ -164,18 +171,18 @@ The runner carries out every agent run (`contracts/agent-runs.md`), the built-in
 | `MODEL_PROXY_HOST`, `MODEL_PROXY_PORT` | `0.0.0.0`, `4310` |
 | `MODEL_PROXY_URL` | `http://models.otterflo.internal:4310` |
 | `MODEL_PROXY_ANTHROPIC_URL` | `${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}`. The Claude Code smoke points it at a scripted model |
-| `SANDBOX_PROVIDER` | `${SANDBOX_PROVIDER:-docker}`: `docker`, or `e2b` for sandboxes on E2B (`apps/runner/README.md`, "E2B"), with `E2B_API_KEY` in `apps/runner/.env` |
+| `SANDBOX_PROVIDER` | `${SANDBOX_PROVIDER:-docker}`: `docker`, or `e2b` for sandboxes on E2B (`apps/runner/README.md`, "E2B"), with `E2B_API_KEY` in the root `.env` |
 | `MODEL_PROXY_PUBLIC_URL`, `SANDBOX_MCP_PUBLIC_URL` | `${…:-}`, unset: the model proxy and the MCP gateway at public addresses, for E2B sandboxes. `apps/runner/scripts/e2b-spike.sh` sets them to temporary tunnels |
 | `ALLOW_PRIVATE_SOURCES` | `true`: data sources may be on private networks, as `demo-db` is. Set it to `false` on a server many workspaces share, so a source can't point at the deployment's own databases (`contracts/data-sources.md`) |
 
-- `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are a development fallback, used only when a workspace has no model provider for a run's model. They cost money; leave them unset unless you want real model calls. The runner's debug builds, the one in Docker included, read them from `apps/runner/.env`, which is never committed.
+- `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are a development fallback, used only when a workspace has no model provider for a run's model. They cost money; leave them unset unless you want real model calls. Set them in the root `.env`, which is never committed: the runner's debug builds read it on the host, and the dev stack hands the runner's container these names.
 - Without a key, a run fails at once with a message that says so. That is how the smoke test checks the pipeline.
 - Tests never call a model provider. `cargo test -p otterflo-runner` runs the unit tests (also part of `make test`), with fakes for Docker, the API, storage and the models.
 - Restarting the runner ends the runs it was working on: a stop (`make down`) ends them first, saving the files they changed; after a rebuild, the new process fails them with a message.
 
 ## Sandboxes
 
-Every run works in a Docker container, made from a sandbox image (`sandbox/`) and shared by the runs of its session: a chat or a task plus its person, paused between runs (`contracts/agent-runs.md`, "Sessions"). The image is the built-in agent's, or a coding agent's (OpenCode, Claude Code, Codex). The runner tells the API which coding agents it can run: those whose image is on the machine. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in `apps/api/.env`); production ignores it.
+Every run works in a Docker container, made from a sandbox image (`sandbox/`) and shared by the runs of its session: a chat or a task plus its person, paused between runs (`contracts/agent-runs.md`, "Sessions"). The image is the built-in agent's, or a coding agent's (OpenCode, Claude Code, Codex). The runner tells the API which coding agents it can run: those whose image is on the machine. It checks the images every minute, so building one turns its agent on without a restart. The API starts only agents the registry marks verified (`packages/agent-registry`): Codex isn't yet, so it stays off even with its image. To try it end to end in development, set `DEV_VERIFIED_AGENTS=codex` for the API (in the root `.env`); production ignores it.
 
 Build the OpenCode image with:
 
@@ -228,9 +235,9 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, installs through the registry proxy, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` | Dependency caches (`contracts/agent-runs.md`, "Dependency caches"): a Node and a Rust repo whose second run starts from the cache. It reaches npm's registry. With `OTTERFLO_RUNNER_E2B=1` too, a cache template on E2B (it costs a little E2B time) |
 | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
-| `docker compose -f .docker/docker-compose.dev.yml -f .docker/docker-compose.cloud-models.yml up -d --wait app`, then `SMOKE_BUILTIN=1 SMOKE_CLOUD_MODELS=1 make smoke` | A run on Otterflo Cloud's models (`contracts/cloud-services.md`, "Models"): the API on the fake cloud, linked by a fake key, with no included models; the built-in agent's calls go through the runner's model proxy to a fake model gateway in the `app` container (`sandbox/fixtures/fake-model-gateway.mjs`), which takes only the run's `ofcm_` token and passes them to the scripted model; then the gateway refuses a used-up allowance and the run stops. `make up` afterwards puts the API back |
+| `scripts/compose.sh -f .docker/docker-compose.cloud-models.yml up -d --wait app`, then `SMOKE_BUILTIN=1 SMOKE_CLOUD_MODELS=1 make smoke` | A run on Otterflo Cloud's models (`contracts/cloud-services.md`, "Models"): the API on the fake cloud, linked by a fake key, with no included models; the built-in agent's calls go through the runner's model proxy to a fake model gateway in the `app` container (`sandbox/fixtures/fake-model-gateway.mjs`), which takes only the run's `ofcm_` token and passes them to the scripted model; then the gateway refuses a used-up allowance and the run stops. `make up` afterwards puts the API back |
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
-| `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in `apps/runner/.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
+| `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in the root `.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
 | `apps/runner/scripts/e2b-view.sh` | Opt-in, the same way: the workspace view and the registry proxy in a live E2B sandbox, through temporary tunnels to the storage proxy and the registry proxy (`contracts/workspace-view.md`, "Runs"; `contracts/agent-runs.md`, "Registry proxy") |
 | `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
@@ -255,7 +262,7 @@ Set it to `false` on a server that many workspaces share. Then a provider's base
 - The API refuses it when the provider is saved (`400`).
 - The runner's model proxy checks each call when it connects to the provider, since a host name can point somewhere else later, so a name can't point somewhere private between the check and the call. It answers the agent `403`.
 
-Set the same value for the API (`apps/api/.env`) and the runner (`apps/runner/.env`).
+The API and the runner read the same name from the root `.env`, so one value serves both.
 
 ### Otterflo Cloud and plugins in development
 
@@ -473,6 +480,7 @@ src/users/
 - A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
 - Test files are named `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, and `*.test.ts` in `apps/web`.
 - Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), its contract suite against Otterflo Cloud (`apps/api/test/contract`, `*.contract-spec.ts`) and the built-in agent's image test (`apps/otterflo-agent/test`). Rust's integration tests, such as the runner's real-Docker tests, are in each crate's `tests/` folder.
+- Tests read no settings file: the API's loader (`src/config/lib/env-files.ts`) skips the root `.env` and `apps/api/.env` under Vitest and with `NODE_ENV=test`, so a run sees only what its suite sets (`test/setup/test-app.ts`) and what you pass in. Run the e2e suites in the `app` container with only their own settings too, since that container carries the dev stack's included model, which changes what a run start answers: `docker exec -w /repo/apps/api otterflo-app-1 sh -c 'env -i PATH="$PATH" HOME="$HOME" E2E_ADMIN_DATABASE_URL=postgres://otterflo:otterflo@postgres:5432/postgres E2E_DATABASE_NAME=otterflo_api_test_<you> E2E_REDIS_URL=redis://redis:6379/<n> npx vitest run --config ./vitest.config.e2e.ts'`.
 - Builds leave tests out.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
 

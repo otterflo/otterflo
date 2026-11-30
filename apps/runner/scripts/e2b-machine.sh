@@ -2,7 +2,7 @@
 # A person's cloud machine on E2B, proven before it is built (contracts/agent-runs.md, "A person's
 # cloud machine"; apps/runner/tests/e2b_machine.rs). Run it from the repo root, with the stack up
 # (make up), the Claude Code template built (otterflo-runner e2b-templates --build claude-code)
-# and E2B_API_KEY in apps/runner/.env:
+# and E2B_API_KEY in the root .env:
 #
 #   apps/runner/scripts/e2b-machine.sh             M0: boxes, the view, the network, the terminal
 #   apps/runner/scripts/e2b-machine.sh m1          the runner's own machine code, end to end
@@ -26,7 +26,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/../../.."
 mode="${1:-m0}"
-compose="docker compose -p otterflo -f .docker/docker-compose.dev.yml"
+compose="scripts/compose.sh"
 # Released 2026-11-17: at least 7 days old (docs/development.md, "Package age").
 CLOUDFLARED_IMAGE=cloudflare/cloudflared:2026.11.1
 TUNNEL=otterflo-e2b-machine-tunnel

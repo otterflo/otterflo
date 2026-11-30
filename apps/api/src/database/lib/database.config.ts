@@ -11,7 +11,7 @@ import { POOL_ACQUIRE_TIMEOUT_MS } from './pg-pool.js';
  */
 export function buildDataSourceOptions(url: string | undefined, iam: IamAuth | null = null): DataSourceOptions {
   if (!url) {
-    throw new Error('DATABASE_URL is not set (see apps/api/.env.example)');
+    throw new Error('DATABASE_URL is not set (see .env.example at the repository root)');
   }
   const connection = pgConnection(url, iam);
   return {

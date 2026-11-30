@@ -1,7 +1,7 @@
 //! The workspace view and the registry proxy on E2B, live (contracts/workspace-view.md, "Runs";
 //! contracts/agent-runs.md, "Registry proxy"). Opt in, with the dev stack up (`make up`), the
 //! OpenCode template built (`otterflo-runner e2b-templates --build opencode`) and `E2B_API_KEY` in
-//! apps/runner/.env:
+//! the root .env:
 //!
 //! ```sh
 //! apps/runner/scripts/e2b-view.sh
@@ -89,7 +89,7 @@ fn setup() -> Option<(String, String, String)> {
         );
         return None;
     };
-    let _ = dotenvy::from_path(concat!(env!("CARGO_MANIFEST_DIR"), "/.env"));
+    otterflo_runner::env_files::load();
     match std::env::var("E2B_API_KEY") {
         Ok(key) if !key.trim().is_empty() => Some((
             key.trim().to_string(),
@@ -97,7 +97,7 @@ fn setup() -> Option<(String, String, String)> {
             registry.trim_end_matches('/').into(),
         )),
         _ => {
-            eprintln!("VIEW blocked: E2B_API_KEY is not set (apps/runner/.env)");
+            eprintln!("VIEW blocked: E2B_API_KEY is not set (the root .env)");
             None
         }
     }

@@ -2,7 +2,8 @@
 """A stand-in Linux server on E2B, for e2b-server.sh: one sandbox from a Debian 13 template with
 systemd, driven over envd as root.
 
-It reads only E2B_API_KEY from apps/runner/.env and never prints it. The sandbox's envd token is
+It reads only E2B_API_KEY, from the environment, the repository's root .env or (a fallback until
+it's moved) apps/runner/.env, and never prints it. The sandbox's envd token is
 kept in a state file (E2B_STANDIN_STATE, default $TMPDIR/otterflo-e2b-standin.json, 0600) so
 later calls reach the same sandbox.
 
@@ -16,24 +17,29 @@ later calls reach the same sandbox.
 import base64, json, os, struct, sys, tempfile, urllib.error, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ENV_FILE = os.path.join(HERE, "..", ".env")
+# The root .env first, then the old apps/runner/.env (remove it from this list once nobody keeps one).
+ENV_FILES = [os.path.join(HERE, "..", "..", "..", ".env"), os.path.join(HERE, "..", ".env")]
 STATE = os.environ.get("E2B_STANDIN_STATE") or os.path.join(tempfile.gettempdir(), "otterflo-e2b-standin.json")
 API = "https://api.e2b.app"
 META = {"dev.otterflo.check": "server-standin"}
 
 
 def key():
-    try:
-        with open(ENV_FILE) as fh:
-            for line in fh:
-                line = line.strip()
-                if line.startswith("E2B_API_KEY="):
-                    value = line.split("=", 1)[1].strip().strip('"').strip("'")
-                    if value:
-                        return value
-    except FileNotFoundError:
-        pass
-    sys.exit("E2B_API_KEY is not set in apps/runner/.env")
+    value = os.environ.get("E2B_API_KEY", "").strip()
+    if value:
+        return value
+    for env_file in ENV_FILES:
+        try:
+            with open(env_file) as fh:
+                for line in fh:
+                    line = line.strip()
+                    if line.startswith("E2B_API_KEY="):
+                        value = line.split("=", 1)[1].strip().strip('"').strip("'")
+                        if value:
+                            return value
+        except FileNotFoundError:
+            pass
+    sys.exit("E2B_API_KEY is not set in the root .env")
 
 
 def api(method, path, body=None):

@@ -298,7 +298,7 @@ export function parseEnv(raw: Record<string, unknown>): Env {
   const result = envSchema.safeParse(cleaned);
   if (!result.success) {
     const problems = result.error.issues.map((issue) => `  ${issue.path.join('.') || 'env'}: ${issue.message}`);
-    throw new Error(`Invalid environment (see apps/api/.env.example):\n${problems.join('\n')}`);
+    throw new Error(`Invalid environment (see .env.example at the repository root):\n${problems.join('\n')}`);
   }
   return result.data;
 }
