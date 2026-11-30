@@ -10,3 +10,5 @@ services:
     environment:
       OTTERFLO_CLOUD: fake
       OTTERFLO_CLOUD_SERVICE_TOKEN: local-only-hosted-service-token
+      # Hosted mode needs its server admins named: never the oldest workspace's owners.
+      SERVER_ADMIN_EMAILS: ${SERVER_ADMIN_EMAILS:-admin@otterflo.localhost}

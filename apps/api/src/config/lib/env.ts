@@ -120,6 +120,16 @@ export const envSchema = z
      * (OTTERFLO_CLOUD_SERVICE_TOKEN), no limit on a self-hosted server.
      */
     WORKSPACE_SANDBOX_LIMIT: z.coerce.number().int().min(0).max(10_000).optional(),
+    /**
+     * At most this many of one person's runs take this server's own sandboxes at once, across their
+     * workspaces. 0: no limit. Unset: 2 on hosted Otterflo, no limit on a self-hosted server.
+     */
+    PERSON_SANDBOX_LIMIT: z.coerce.number().int().min(0).max(10_000).optional(),
+    /**
+     * At most this many workspaces one person owns: making another answers 403. 0: no limit.
+     * Unset: 3 on hosted Otterflo, no limit on a self-hosted server.
+     */
+    WORKSPACES_PER_PERSON: z.coerce.number().int().min(0).max(10_000).optional(),
     /** A machine unused this many days is forgotten, with a sign-out first. Set it the same as the runner's. */
     MACHINE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(30),
     /**
@@ -246,6 +256,10 @@ export const envSchema = z
   .refine((env) => !env.DATABASE_IAM_AUTH || !!(env.DATABASE_IAM_REGION ?? env.AWS_REGION ?? env.AWS_DEFAULT_REGION), {
     message: 'IAM database auth needs a region: DATABASE_IAM_REGION, or AWS_REGION',
     path: ['DATABASE_IAM_REGION'],
+  })
+  .refine((env) => !env.OTTERFLO_CLOUD_SERVICE_TOKEN || env.SERVER_ADMIN_EMAILS.length > 0, {
+    message: 'hosted Otterflo (OTTERFLO_CLOUD_SERVICE_TOKEN) needs SERVER_ADMIN_EMAILS: its server admins are never the oldest workspace\'s owners',
+    path: ['SERVER_ADMIN_EMAILS'],
   })
   .refine((env) => !(env.OTTERFLO_CLOUD_KEY && env.OTTERFLO_CLOUD_SERVICE_TOKEN), {
     message: 'Set OTTERFLO_CLOUD_KEY (a self-hosted server) or OTTERFLO_CLOUD_SERVICE_TOKEN (hosted Otterflo), not both',

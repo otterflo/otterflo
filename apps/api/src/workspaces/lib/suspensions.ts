@@ -21,6 +21,11 @@ export function suspendedMessage(workspaceName: string): string {
   return `${workspaceName} is suspended, so its agents can't start runs. Its files are as they were.`;
 }
 
+/** What a refused change says: an edit over the API, a plugin call, an MCP tool call. */
+export function suspendedChangeMessage(workspaceName: string): string {
+  return `${workspaceName} is suspended, so nothing in it can be changed here and its agents can't start runs or use tools. Its files are as they were, and sync still works.`;
+}
+
 /** The summary of a run that ended before any runner read it. */
 export function stoppedBeforeStartSummary(workspaceName: string): string {
   return `Stopped before it started: ${workspaceName} is suspended.`;

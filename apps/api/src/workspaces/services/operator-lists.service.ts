@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, type Repository } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
@@ -16,10 +16,14 @@ type ListName = 'MACHINES_WORKSPACES' | 'SANDBOX_EGRESS_WORKSPACES';
  * get cloud machines (MACHINES_WORKSPACES, under MACHINES) and the internet in this server's own
  * sandboxes (SANDBOX_EGRESS_WORKSPACES, under the runner's SANDBOX_EGRESS). Slugs are looked up in
  * `workspace_slugs`, so a slug a workspace had keeps naming it; an id never changes, so prefer ids.
+ * Hosted Otterflo (OTTERFLO_CLOUD_SERVICE_TOKEN set) takes ids only: anyone can sign up there and
+ * take a slug the operator meant for someone else, so its lists' slugs are ignored.
  */
 @Injectable()
 export class OperatorListsService {
+  private readonly logger = new Logger(OperatorListsService.name);
   private readonly resolved = new Map<ListName, { at: number; ids: Promise<Set<string>> }>();
+  private readonly warned = new Set<ListName>();
 
   constructor(
     @InjectRepository(WorkspaceSlug) private readonly slugs: Repository<WorkspaceSlug>,
@@ -44,7 +48,13 @@ export class OperatorListsService {
   private idsOf(name: ListName): Promise<Set<string>> {
     const kept = this.resolved.get(name);
     if (kept && Date.now() - kept.at < RESOLVE_EVERY_MS) return kept.ids;
-    const { ids, slugs } = splitEntries(this.env[name]);
+    const { ids, slugs: listed } = splitEntries(this.env[name]);
+    const hosted = !!this.env.OTTERFLO_CLOUD_SERVICE_TOKEN;
+    if (hosted && listed.length && !this.warned.has(name)) {
+      this.warned.add(name);
+      this.logger.warn(`${name} names workspaces by slug (${listed.join(', ')}): hosted Otterflo takes ids only, so those entries reach nothing.`);
+    }
+    const slugs = hosted ? [] : listed;
     const resolving = (async () => {
       const found = slugs.length ? await this.slugs.find({ where: { slug: In(slugs) }, select: { workspaceId: true } }) : [];
       return new Set([...ids, ...found.map((row) => row.workspaceId.toLowerCase())]);

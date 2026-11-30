@@ -215,4 +215,14 @@ describe('sessions (e2e)', () => {
     await alex.agent.get(`/v1/tasks/NOPE-1/session?workspaceId=${workspaceId}`).expect(404);
     await alex.agent.delete(`/v1/tasks/NOPE-1/session?workspaceId=${workspaceId}`).expect(404);
   });
+
+  it("keeps a key to its own workspace: not its owner's chat sessions in another", async () => {
+    const other = (await t.createWorkspace(alex.agent, 'Acme Labs')).id;
+    const key = (await alex.agent.post(`/v1/workspaces/${other}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    const byKey = () => t.browser().set('Authorization', `Bearer ${key}`);
+    await byKey().get(`/v1/chats/${chatId}/session`).expect(404);
+    await byKey().delete(`/v1/chats/${chatId}/session`).expect(404);
+    // The person's own session still answers for the chat.
+    await alex.agent.get(`/v1/chats/${chatId}/session`).expect(200);
+  });
 });

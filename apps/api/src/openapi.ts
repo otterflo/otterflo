@@ -10,8 +10,12 @@ and storage access tokens. The wire contract is contracts/product-api.md.
 - **Errors.** \`{ "error": { "code", "message" } }\` with the HTTP status.
 - **MCP.** The MCP server (Streamable HTTP) is at \`/mcp\` and takes a workspace API key.`;
 
-/** OpenAPI at /docs (browsable) and /docs/openapi.json. */
+/**
+ * OpenAPI at /docs (browsable) and /docs/openapi.json, outside production only: a production API
+ * doesn't publish a map of its routes.
+ */
 export function setupOpenApi(app: INestApplication, env: Env): void {
+  if (env.NODE_ENV === 'production') return;
   const config = new DocumentBuilder()
     .setTitle('Otterflo API')
     .setDescription(DESCRIPTION)

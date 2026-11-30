@@ -227,6 +227,15 @@ describe('agent instructions (e2e)', () => {
     expect((await files.listVersions({ path: '/Marketing/AGENTS.md' })).versions[0]).toMatchObject({ version: 2, by: 'Claude Code for Sam Taylor' });
     // General had no AGENTS.md: it is made.
     expect(ok(await call(client, 'update_instructions', { scope: 'team', team: 'General', content: 'Be kind.', reason: 'A start.', baseVersion: 0 }))).toEqual({ status: 'done', version: 1 });
+    // The workspace's own stays the owners' and admins': a member's change asks, even where the rule allows it.
+    const workspaceBefore = (await alex.agent.get(`/v1/workspaces/${ws}/instructions`).expect(200)).body.workspace.version as number;
+    await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'update_instructions', rule: 'allowed', personal: true }).expect(200);
+    const asked = ok(await call(client, 'update_instructions', { scope: 'workspace', content: 'Anything goes.', reason: 'Mine now.' }));
+    expect(asked).toMatchObject({ status: 'waiting', requestId: expect.any(String) });
+    expect((await alex.agent.get(`/v1/workspaces/${ws}/instructions`).expect(200)).body.workspace.version).toBe(workspaceBefore);
+    await alex.agent.post(path(`/requests/${asked.requestId}/deny`)).send({}).expect(200);
+    await sam.agent.post(`/v1/workspaces/${ws}/inbox/instructions/done`).send({ requestIds: [asked.requestId] }).expect(200);
+    await sam.agent.delete(`/v1/workspaces/${ws}/tool-rules/update_instructions?personal=true`).expect(204);
     await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/update_instructions?personal=false`).expect(204);
 
     await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'update_instructions', rule: 'off', personal: true }).expect(200);

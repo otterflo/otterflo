@@ -31,6 +31,7 @@ import {
 } from '../dto/sources.dto.js';
 import { SourceRulesService } from '../services/source-rules.service.js';
 import { SourcesService } from '../services/sources.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 /** One database plugin (contracts/data-sources.md, "REST"). */
 @ApiTags('Data sources')
@@ -157,6 +158,7 @@ export class SourcesController {
   }
 
   @Post('query')
+  @AllowedWhileSuspended()
   @HttpCode(200)
   @ApiOperation({
     summary: 'Run a read-only query',

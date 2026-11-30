@@ -71,6 +71,8 @@ export class StorageKeyService {
 
   /** The key file, for a server admin signed in within the last 10 minutes; each download is recorded. */
   async export(req: Request, actor: Actor): Promise<{ text: string; version: number | null }> {
+    // Hosted Otterflo's key is the operator's, kept in its secret store: never downloaded through the API.
+    if (this.cloud.mode === 'hosted') throw forbidden("Hosted Otterflo's storage key isn't downloaded here: its operator keeps it.");
     await this.admin(actor, 'Download the storage key');
     const session = await this.auth.api.getSession({ headers: fromNodeHeaders(req.headers) }).catch(() => null);
     const signedInAt = session ? new Date((session.session as { createdAt: Date | string }).createdAt).getTime() : 0;

@@ -1,12 +1,13 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { clientKey } from '../../common/lib/client-address.js';
 
 /** Previews one address may ask for per window. A person opening their link needs a few. */
 export const PREVIEW_RATE_LIMIT = 30;
 const WINDOW_MS = 60_000;
 
 /** Requests an address made in its current window, which starts with its first request. */
-const rateKey = (ip: string) => `otterflo:invite-preview:rate:${ip}`;
+const rateKey = (ip: string) => `otterflo:invite-preview:rate:${clientKey(ip)}`;
 
 export interface RateDecision {
   allowed: boolean;

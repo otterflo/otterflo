@@ -67,8 +67,8 @@ export class RunTokensService {
   /**
    * The person a run token acts for, with the run's agent. One query reads the run, its person
    * and their membership of the run's workspace, as they are now: the actor carries the run
-   * (`run.record`) and the role (`run.role`, null once they left), so the MCP server reads
-   * neither again in this request. Callers still refuse a person who is no longer a member.
+   * (`run.record`), the role (`run.role`, null once they left) and whether the workspace is
+   * suspended (`run.suspended`), so the MCP server reads none of them again in this request. Callers still refuse a person who is no longer a member.
    */
   async authenticate(token: string): Promise<Actor> {
     let claims;
@@ -83,7 +83,8 @@ export class RunTokensService {
     const rows = (await this.dataSource.query(
       `SELECT r.*, u."name" AS "person_name", u."email" AS "person_email", u."image" AS "person_image", m."role" AS "member_role",
          w."name" AS "workspace_name", w."slug" AS "workspace_slug", w."logo" AS "workspace_logo",
-         w."metadata" AS "workspace_metadata", w."created_at" AS "workspace_created_at"
+         w."metadata" AS "workspace_metadata", w."created_at" AS "workspace_created_at",
+         EXISTS (SELECT 1 FROM "workspace_suspensions" s WHERE s."workspace_id" = r."workspace_id" AND s."lifted_at" IS NULL) AS "workspace_suspended"
        FROM "runs" r
        JOIN "users" u ON u."id" = r."started_by"
        JOIN "workspaces" w ON w."id" = r."workspace_id"
@@ -116,6 +117,7 @@ export class RunTokensService {
         expiresAt: new Date(claims.exp * 1000),
         record,
         role: row.member_role === null ? null : primaryRole(row.member_role),
+        suspended: row.workspace_suspended === true,
       },
     };
   }

@@ -272,6 +272,9 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
    * in `SERVER_ADMIN_EMAILS`, else the owners of the server's oldest workspace.
    */
   async isServerAdmin(actor: Pick<Actor, 'userId' | 'email'>): Promise<boolean> {
+    // Hosted Otterflo has no fallback: anyone can make the oldest workspace's owner there by signing up early. Its
+    // settings require SERVER_ADMIN_EMAILS (env.ts); without them nobody is one.
+    if (this.env.OTTERFLO_CLOUD_SERVICE_TOKEN && !this.env.SERVER_ADMIN_EMAILS.length) return false;
     if (this.env.SERVER_ADMIN_EMAILS.length) {
       const listed = this.env.SERVER_ADMIN_EMAILS.map((email) => email.toLowerCase());
       if (!listed.includes(actor.email.toLowerCase())) return false;

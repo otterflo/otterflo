@@ -268,11 +268,22 @@ export class InstructionsService implements OnModuleInit {
    * (as the person it is for). `changed` is false when the text stayed the same.
    */
   async apply(input: ApplyInput, session?: StorageSession): Promise<{ version: number; changed: boolean }> {
+    // The workspace's layer changes only by an owner's or an admin's hand: their own change, or a request they approved.
+    if (input.scope === 'workspace') await this.requireLayerAdmin(input.workspaceId, input.approvedBy ?? input.author.userId);
     if (input.scope === 'team') {
       if (!input.team || !session) throw invalid('A team change names its team.');
       return this.saveTeam(session, { ...input, team: input.team });
     }
     return this.saveStored({ ...input, scope: input.scope });
+  }
+
+  private async requireLayerAdmin(workspaceId: string, userId: string | null | undefined): Promise<void> {
+    const rows: Array<{ role: string }> = userId
+      ? await this.db.query(`SELECT "role" FROM "workspace_members" WHERE "workspace_id" = $1 AND "user_id" = $2`, [workspaceId, userId])
+      : [];
+    if (!rows[0] || primaryRole(rows[0].role) === 'member') {
+      throw forbidden("Only owners and admins change the workspace's instructions. Ask for the change instead: one of them approves it.");
+    }
   }
 
   // --- REST (contracts/agents-anywhere.md, "Instructions") -------------------------------------

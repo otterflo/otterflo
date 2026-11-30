@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { RedisService } from '../../redis/services/redis.service.js';
+import { clientKey } from '../../common/lib/client-address.js';
 
 /** Lookups per client address per window, and per account (or email address, signed out). */
 export const LOOKUP_LIMITS = {
@@ -28,7 +29,7 @@ export class LookupRateLimitService {
   async take(ip: string | undefined, who: string): Promise<LookupRateDecision | null> {
     try {
       const [byIp, byWho] = await Promise.all([
-        this.count(`otterflo:onboarding:lookups:ip:${ip || 'unknown'}`, LOOKUP_LIMITS.ip.windowMs),
+        this.count(`otterflo:onboarding:lookups:ip:${clientKey(ip)}`, LOOKUP_LIMITS.ip.windowMs),
         this.count(`otterflo:onboarding:lookups:who:${who.toLowerCase()}`, LOOKUP_LIMITS.who.windowMs),
       ]);
       const over = [

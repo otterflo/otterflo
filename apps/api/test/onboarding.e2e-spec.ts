@@ -525,6 +525,11 @@ describe('onboarding (e2e)', () => {
       // One address from many places.
       for (let i = 0; i < 10; i++) await startLookup(t.browser(), { email: 'same.person@gmail.com', website: 'acme.example' }).expect(202);
       await startLookup(t.browser(), { email: 'same.person@gmail.com', website: 'acme.example' }).expect(429);
+      // A lookup still waiting for a website counts too, and nothing is written for a refused one.
+      const rows = async () => (await t.db.query(`SELECT 1 FROM onboarding_lookups WHERE email = 'same.person@gmail.com'`)).rowCount;
+      const before = await rows();
+      await startLookup(t.browser(), { email: 'same.person@gmail.com' }).expect(429);
+      expect(await rows()).toBe(before);
       await t.redis.del(...(await t.redis.keys('otterflo:onboarding:lookups:*')));
     });
   });

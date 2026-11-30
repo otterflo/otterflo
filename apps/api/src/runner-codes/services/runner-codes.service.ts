@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, conflict, forbidden, invalid, notFound, rateLimited } from '../../common/lib/errors.js';
+import { clientKey } from '../../common/lib/client-address.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
@@ -95,7 +96,7 @@ export class RunnerCodesService {
   /** A new pair of codes for a runner that asks. No sign-in; 10 a minute per address. */
   async ask(body: AskDeviceCodeDto, address: string | null): Promise<DeviceCodeAnswer> {
     this.requireOn();
-    await this.count('ask', address ?? 'unknown', ASKS_PER_MINUTE, `More than ${ASKS_PER_MINUTE} sign-in codes were asked for from this address this minute. Try again in a minute.`);
+    await this.count('ask', clientKey(address), ASKS_PER_MINUTE, `More than ${ASKS_PER_MINUTE} sign-in codes were asked for from this address this minute. Try again in a minute.`);
     const device = newDeviceCode();
     for (let attempt = 0; ; attempt++) {
       const userCode = newUserCode();

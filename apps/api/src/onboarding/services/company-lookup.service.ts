@@ -104,17 +104,18 @@ export class CompanyLookupService implements OnApplicationShutdown {
       if (error instanceof WebsiteError) throw invalid(error.message);
       throw error;
     }
-    const base = { email, userId: viewer?.userId ?? null, clientIp: clientIp ?? null, personal };
-    if (!website) {
-      const saved = await this.lookups.save(this.lookups.create({ ...base, status: 'needs_website', checks: pendingChecks(), domain: null, website: null }));
-      return this.view(saved, viewer);
-    }
-
+    // The limit is taken before any row is written: every lookup, one waiting for a website too, counts.
     const decision = await this.limits.take(clientIp, viewer?.userId ?? email);
     if (!decision) throw unavailable('Lookups are unavailable for a moment. Try again shortly.');
     if (!decision.allowed) {
       retryAfter(decision.retryAfterSeconds);
       throw rateLimited('Too many lookups. Try again later, or fill in your company yourself.');
+    }
+
+    const base = { email, userId: viewer?.userId ?? null, clientIp: clientIp ?? null, personal };
+    if (!website) {
+      const saved = await this.lookups.save(this.lookups.create({ ...base, status: 'needs_website', checks: pendingChecks(), domain: null, website: null }));
+      return this.view(saved, viewer);
     }
 
     const cached = await this.profiles.findOneBy({ domain: website.domain });

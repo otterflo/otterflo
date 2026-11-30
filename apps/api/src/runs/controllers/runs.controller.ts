@@ -20,6 +20,7 @@ import { RunEventsHub } from '../services/run-events.hub.js';
 import { streamRunEvents } from '../lib/run-events.stream.js';
 import { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from '../services/runs.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 @ApiTags('Agents')
 @ApiCookieAuth()
@@ -86,6 +87,7 @@ export class RunsController {
   }
 
   @Post(':runId/stop')
+  @AllowedWhileSuspended()
   @HttpCode(202)
   @ApiOperation({
     summary: 'Stop a run',

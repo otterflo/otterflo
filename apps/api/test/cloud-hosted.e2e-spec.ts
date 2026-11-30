@@ -15,6 +15,9 @@ const path = (url: string) => {
   return `${parsed.pathname}${parsed.search}`;
 };
 
+
+/** Hosted Otterflo's one server admin. */
+const OPERATOR = `operator.${Date.now().toString(36)}@otterflo.example`;
 describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
   let t: TestApp;
   let cloud: Awaited<ReturnType<typeof cloudOf>>;
@@ -23,7 +26,7 @@ describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
   const clients: Client[] = [];
 
   beforeAll(async () => {
-    t = await startTestApp({ env: { OTTERFLO_CLOUD: 'fake', OTTERFLO_CLOUD_SERVICE_TOKEN: 'e2e-hosted-service-token', IMAP_PLUGIN: 'cloud' } });
+    t = await startTestApp({ env: { OTTERFLO_CLOUD: 'fake', OTTERFLO_CLOUD_SERVICE_TOKEN: 'e2e-hosted-service-token', IMAP_PLUGIN: 'cloud', SERVER_ADMIN_EMAILS: OPERATOR } });
     cloud = await cloudOf(t);
     alex = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alex.agent, 'Acme')).id;
@@ -31,6 +34,17 @@ describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
   afterAll(async () => {
     await Promise.all(clients.map((client) => client.close().catch(() => undefined)));
     await t?.close();
+  });
+
+  it("has only the server admins its settings name, never the oldest workspace's owners, and never hands out its storage key", async () => {
+    await alex.agent.get('/v1/server/suspensions').expect(403);
+    await alex.agent.get('/v1/server/sign-ups').expect(403);
+    const operator = t.browser();
+    const signed = await operator.post('/api/auth/sign-up/email').send({ name: 'Dana Brooks', email: OPERATOR, password: 'correct-horse-battery-staple' }).expect(200);
+    await t.db.query(`UPDATE users SET email_verified = true WHERE id = $1`, [signed.body.user.id]);
+    await operator.get('/v1/server/suspensions').expect(200);
+    const refused = await operator.post('/v1/server/storage-key/export').expect(403);
+    expect(refused.body.error.message).toMatch(/Hosted Otterflo's storage key isn't downloaded here/);
   });
 
   it('is linked from the start, with no key, link or unlink to show', async () => {

@@ -159,6 +159,21 @@ describe('repos and secrets on a server (e2e)', () => {
     await alex.agent.patch(`/v1/workspaces/${ws}/secret-settings`).send({ secretsOnServers: 'team' }).expect(200);
   });
 
+  it("gives each server run a hostname of its own where the public address has {run}", async () => {
+    const { GithubRunsService } = await import('../src/github/services/github-runs.service.js');
+    const service = t.app.get(GithubRunsService) as unknown as { env: Record<string, unknown> };
+    const before = service.env.GIT_PROXY_PUBLIC_URL;
+    service.env.GIT_PROXY_PUBLIC_URL = 'https://{run}.git.run.otterflo.example';
+    try {
+      const { runId, lease } = await claimedRun('One host per run');
+      const context = await call(lease, 'GET', `/v1/runner/runs/${runId}/context`);
+      expect(context.status).toBe(200);
+      expect(context.body.repos[0].gitProxyUrl).toBe(`https://${runId}.git.run.otterflo.example/acme/app.git`);
+    } finally {
+      service.env.GIT_PROXY_PUBLIC_URL = before;
+    }
+  });
+
   it("refuses a server's task with repos when the git proxy has no public address", async () => {
     const { GithubRunsService } = await import('../src/github/services/github-runs.service.js');
     const service = t.app.get(GithubRunsService) as unknown as { env: Record<string, unknown> };

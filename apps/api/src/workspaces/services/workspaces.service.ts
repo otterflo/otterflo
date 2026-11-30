@@ -8,7 +8,7 @@ import { callAuthAsCaller } from '../../auth/lib/auth-call.js';
 import type { Auth } from '../../auth/lib/auth.options.js';
 import { AUTH } from '../../auth/lib/auth.tokens.js';
 import { withWorkspaceProvisioning } from '../../auth/lib/provisioning.js';
-import { conflict, forbidden, invalid } from '../../common/lib/errors.js';
+import { AppError, conflict, forbidden, invalid } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
@@ -20,6 +20,7 @@ import { SuspensionGate } from './suspension-gate.service.js';
 import { primaryRole, WorkspaceAccessService } from './workspace-access.service.js';
 import type { CreateWorkspaceDto, UpdateWorkspaceDto, WorkspaceDto, WorkspaceSummaryDto } from '../dto/workspaces.dto.js';
 import { isReservedSlug, SLUG_RULES_MESSAGE, type SlugProblem, slugProblem, slugify, withSuffix } from '../lib/slug.js';
+import { workspaceLimitMessage, workspacesPerPersonOf } from '../lib/workspace-limits.js';
 
 /**
  * Whether a database error is a unique violation (23505): a slug another workspace has or had,
@@ -95,6 +96,27 @@ export class WorkspacesService {
    */
   async create(req: Request, res: Response, actor: Actor, input: CreateWorkspaceDto): Promise<WorkspaceDto> {
     if (actor.apiKey) throw forbidden('An API key belongs to one workspace. Sign in to create a workspace.');
+    const limit = workspacesPerPersonOf(this.env);
+    if (limit === null) return this.createUnlimited(req, res, actor, input);
+    // One at a time per person, so two at once can't both pass the count (WORKSPACES_PER_PERSON).
+    const runner = this.members.manager.connection.createQueryRunner();
+    await runner.connect();
+    const lock = `otterflo:workspaces-per-person:${actor.userId}`;
+    try {
+      await runner.query(`SELECT pg_advisory_lock(hashtextextended($1, 0))`, [lock]);
+      const rows: Array<{ count: number }> = await runner.query(
+        `SELECT count(*)::int AS "count" FROM "workspace_members" WHERE "user_id" = $1 AND "role" LIKE '%owner%'`,
+        [actor.userId],
+      );
+      if ((rows[0]?.count ?? 0) >= limit) throw new AppError('forbidden', workspaceLimitMessage(limit), 403, { reason: 'workspace_limit', limit });
+      return await this.createUnlimited(req, res, actor, input);
+    } finally {
+      await runner.query(`SELECT pg_advisory_unlock(hashtextextended($1, 0))`, [lock]).catch(() => undefined);
+      await runner.release();
+    }
+  }
+
+  private async createUnlimited(req: Request, res: Response, actor: Actor, input: CreateWorkspaceDto): Promise<WorkspaceDto> {
     const name = input.name;
     let slug = input.slug;
     if (slug) {

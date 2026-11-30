@@ -15,6 +15,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { AgentClientDto, CreateAgentClientDto } from '../dto/agent-connections.dto.js';
 import { AgentClientsService } from '../services/agent-clients.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 @ApiTags('Connected agents')
 @ApiBearerAuth()
@@ -52,6 +53,7 @@ export class AgentClientsController {
   }
 
   @Delete(':clientId')
+  @AllowedWhileSuspended()
   @HttpCode(204)
   @ApiOperation({ summary: 'Turn an agent’s Connect off', description: 'The client goes, and its connections, consents and tokens with it.' })
   @ApiNoContentResponse()

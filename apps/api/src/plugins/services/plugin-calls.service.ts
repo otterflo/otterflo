@@ -25,6 +25,7 @@ import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText } 
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
+import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 
 type Json = Record<string, unknown>;
 
@@ -126,6 +127,7 @@ export class PluginCallsService implements OnModuleInit {
     private readonly tasks: TasksService,
     private readonly streams: RunStreamsService,
     private readonly runStorage: RunStorageService,
+    private readonly suspensions: SuspensionGate,
   ) {}
 
   onModuleInit(): void {
@@ -760,6 +762,14 @@ export class PluginCallsService implements OnModuleInit {
     inputs: readonly Json[],
     options: { fields?: string[]; maxItems?: number; approvalId: string | null; callId: string | null; decidedBy?: string | null },
   ): Promise<Json> {
+    // A suspended workspace's plugins call nothing (contracts/product-api.md, "Suspended workspaces"):
+    // an approved card's call ends canceled, and the caller hears why.
+    if (await this.suspensions.isSuspended(ctx.workspaceId)) {
+      if (options.callId) {
+        await this.db.query(`UPDATE "plugin_calls" SET "outcome" = 'canceled', "error_code" = 'workspace_suspended', "finished_at" = now() WHERE "id" = $1`, [options.callId]);
+      }
+      await this.suspensions.refuseChange(ctx.workspaceId);
+    }
     const callId = options.callId ?? (await this.record(ctx, account, api, ability, ability !== 'read', inputs, 'running', { approvalId: options.approvalId, ran: false }));
     const results: Json[] = [];
     const requestIds: string[] = [];

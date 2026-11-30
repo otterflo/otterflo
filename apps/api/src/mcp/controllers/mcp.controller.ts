@@ -79,6 +79,8 @@ import { InstructionToolsService } from '../../instructions/services/instruction
 import { machineTokenRefusal } from '../../machines/lib/anthropic-tokens.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
+import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
+import { suspendedChangeMessage } from '../../workspaces/lib/suspensions.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -88,6 +90,15 @@ function usesTools(body: unknown): boolean {
   if (Array.isArray(body)) return true;
   const method = body && typeof body === 'object' ? (body as { method?: unknown }).method : undefined;
   return typeof method === 'string' && method.startsWith('tools/');
+}
+
+/** The `tools/call` requests in a message or a batch, by their JSON-RPC ids. */
+function toolCalls(body: unknown): Array<{ id: unknown }> {
+  const messages: unknown[] = Array.isArray(body) ? body : [body];
+  return messages
+    .filter((message): message is { method?: unknown; id?: unknown } => !!message && typeof message === 'object')
+    .filter((message) => message.method === 'tools/call')
+    .map((message) => ({ id: message.id ?? null }));
 }
 
 /** The tool a single `tools/call` request names. */
@@ -213,6 +224,7 @@ export class McpController {
     private readonly instructionTools: InstructionToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
+    private readonly suspensions: SuspensionGate,
     @InjectEnv() private readonly env: Env,
   ) {
     this.cardStates = createRequestStateCodec<CardState>({
@@ -244,6 +256,30 @@ export class McpController {
           return;
         }
         res.setHeader(SESSION_HEADER, session.id);
+      }
+    }
+
+    // A suspended workspace's tools are off, in runs and outside them (contracts/product-api.md,
+    // "Suspended workspaces"): every call answers why; listing them still works.
+    const calls = toolCalls(body);
+    if (calls.length) {
+      // Read with the membership the call needs anyway (a run token's with its run), so it costs no query.
+      // Someone who isn't a member is refused further on, as before.
+      const membership = await this.access.membership(actor, key.workspaceId).catch(() => null);
+      const refusal = !membership
+        ? null
+        : membership.suspended === false
+          ? null
+          : membership.suspended === true
+            ? suspendedChangeMessage(membership.workspace.name)
+            : await this.suspensions.refuseChange(key.workspaceId).then(
+                () => null,
+                (error: unknown) => (error instanceof AppError && error.code === 'workspace_suspended' ? error.message : Promise.reject(error)),
+              );
+      if (refusal) {
+        const answers = calls.map((call) => ({ jsonrpc: '2.0', id: call.id, result: { isError: true, content: [{ type: 'text', text: refusal }] } }));
+        res.status(200).json(Array.isArray(body) ? answers : answers[0]);
+        return;
       }
     }
 

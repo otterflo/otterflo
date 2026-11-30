@@ -31,6 +31,7 @@ import {
   UpdateTaskDto,
 } from '../dto/tasks.dto.js';
 import { TasksService } from '../services/tasks.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 @ApiTags('Tasks')
 @ApiCookieAuth()
@@ -93,6 +94,7 @@ export class TasksController {
   }
 
   @Post('workspaces/:id/tasks/check')
+  @AllowedWhileSuspended()
   @HttpCode(200)
   @ApiOperation({
     summary: 'Check a task file before saving it',

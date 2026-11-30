@@ -2,6 +2,7 @@
 // address and per client address an hour, invitations per workspace a day, and a ceiling for the
 // whole deployment a day (UTC). Counted in Redis, so every API instance shares them. Framework-free.
 import { createHash } from 'node:crypto';
+import { clientKey } from '../../common/lib/client-address.js';
 
 /** The caps in force. `null`: no cap. */
 export interface MailCaps {
@@ -41,15 +42,26 @@ const PREFIX = 'otterflo:mail-cap:';
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
 
-/** An address as one key, whatever its case: hashed, so Redis never holds the address. */
-const addressKey = (email: string) => createHash('sha256').update(email.trim().toLowerCase()).digest('hex').slice(0, 32);
+/**
+ * An address as one key, whatever its case and its `+tag` (alex+1@ is alex@: one inbox), hashed so
+ * Redis never holds the address.
+ */
+export function capAddress(email: string): string {
+  const address = email.trim().toLowerCase();
+  const at = address.lastIndexOf('@');
+  if (at <= 0) return address;
+  const local = address.slice(0, at).split('+')[0] || address.slice(0, at);
+  return `${local}${address.slice(at)}`;
+}
+const addressKey = (email: string) => createHash('sha256').update(capAddress(email)).digest('hex').slice(0, 32);
 
 /** The UTC day a moment falls on, `2026-11-30`. */
 export const utcDay = (now: Date) => now.toISOString().slice(0, 10);
 
 export const mailCapKeys = {
   codeAddress: (email: string) => `${PREFIX}code-address:${addressKey(email)}`,
-  codeClient: (ip: string) => `${PREFIX}code-client:${ip || 'unknown'}`,
+  // An IPv6 client counts as its /64 (common/lib/client-address.ts).
+  codeClient: (ip: string) => `${PREFIX}code-client:${clientKey(ip)}`,
   invitations: (workspaceId: string) => `${PREFIX}invitations:${workspaceId}`,
   day: (now: Date) => `${PREFIX}day:${utcDay(now)}`,
 };

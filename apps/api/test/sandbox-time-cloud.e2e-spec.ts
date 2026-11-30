@@ -43,7 +43,7 @@ describe('sandbox time, reported to Otterflo Cloud (e2e)', () => {
 
   beforeAll(async () => {
     process.env.SANDBOX_TIME = 'on';
-    t = await startTestApp({ env: { OTTERFLO_CLOUD: 'fake', OTTERFLO_CLOUD_SERVICE_TOKEN: 'e2e-hosted-service-token' } });
+    t = await startTestApp({ env: { OTTERFLO_CLOUD: 'fake', OTTERFLO_CLOUD_SERVICE_TOKEN: 'e2e-hosted-service-token', SERVER_ADMIN_EMAILS: 'operator@otterflo.example' } });
     cloud = await cloudOf(t);
     const alex = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alex.agent, 'Acme')).id;

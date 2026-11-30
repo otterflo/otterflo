@@ -24,6 +24,8 @@ export interface RunContext {
   record?: Run;
   /** The person's role in the run's workspace when authenticate read it; null when they're no longer a member. */
   role?: 'owner' | 'admin' | 'member' | null;
+  /** Whether the run's workspace was suspended when authenticate read it (the same query). */
+  suspended?: boolean;
 }
 
 /**

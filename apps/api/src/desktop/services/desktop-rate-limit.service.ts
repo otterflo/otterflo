@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { AppError } from '../../common/lib/errors.js';
+import { clientKey } from '../../common/lib/client-address.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 
 /**
@@ -29,7 +30,7 @@ export class DesktopRateLimitService {
     const { windowSeconds, max } = DESKTOP_RATE_LIMIT;
     const windowMs = windowSeconds * 1000;
     const window = Math.floor(now / windowMs);
-    const key = `otterflo:desktop-sign-in:${route}:${client}:${window}`;
+    const key = `otterflo:desktop-sign-in:${route}:${clientKey(client)}:${window}`;
     let count: number;
     try {
       const results = await this.redis.client.multi().incr(key).pexpire(key, windowMs).exec();

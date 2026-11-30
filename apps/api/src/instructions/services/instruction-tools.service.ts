@@ -181,7 +181,10 @@ export class InstructionToolsService {
       }
     };
 
-    if (input.scope === 'personal' || rule === 'allowed') return applyNow();
+    // The workspace's own instructions are its owners' and admins': a member's change, whatever their
+    // rules say, is a request one of them approves (contracts/agents-anywhere.md, "Instructions").
+    const memberAsksForWorkspace = input.scope === 'workspace' && reach.role === 'member';
+    if (input.scope === 'personal' || (rule === 'allowed' && !memberAsksForWorkspace)) return applyNow();
     // Ask. The caller's person approves such changes themselves: a run waits for their own card.
     if (reach.role !== 'member' && caller.run) {
       const run = await caller.run();

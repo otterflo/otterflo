@@ -347,6 +347,8 @@ export class SessionsService {
     const missing = notFound('Chat not found.');
     const found = await this.readers.find(chatId, actor.userId);
     if (!found?.access) throw missing;
+    // A key reaches its own workspace only, as everywhere: not its owner's chats in another.
+    if (actor.apiKey && actor.apiKey.workspaceId.toLowerCase() !== found.chat.workspaceId.toLowerCase()) throw missing;
     if (!(await this.access.isMember(found.chat.workspaceId, actor.userId))) throw missing;
     const run = { kind: 'chat' as const, workspaceId: found.chat.workspaceId, chatId: found.chat.id, taskId: null, startedBy: actor.userId };
     const latest = await this.runs.findOne({

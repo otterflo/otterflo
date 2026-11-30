@@ -22,6 +22,7 @@ import { providerProblem } from '../lib/provider-errors.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { RepoMirrorClient } from './repo-mirror.client.js';
 import { RepoMountsService } from './repo-mounts.service.js';
+import { gitProxyUrl } from '../lib/git-proxy-url.js';
 
 /** The built-in agent works through MCP only: it never gets a checkout. */
 const BUILT_IN_HARNESS = 'otterflo';
@@ -88,7 +89,7 @@ export class GithubRunsService implements OnModuleInit {
         repo: mount.repo,
         baseBranch: branch.baseBranch,
         branch: branch.branch,
-        gitProxyUrl: `${proxy}/${mount.repo}.git`,
+        gitProxyUrl: gitProxyUrl(proxy, run.id, mount.repo),
         gitToken: gitProxyToken(this.env.AGENTS_SERVICE_TOKEN, run.id, mount.id),
         author: { name: `${run.agent.name} for ${person}`, email: this.env.GIT_COMMIT_EMAIL },
         commitMessage: `${run.taskId} ${title}`.trim(),

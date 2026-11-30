@@ -1,7 +1,8 @@
 // Suspended workspaces (contracts/product-api.md, "Suspended workspaces"): server admins stop a workspace's
 // agents and keep its data. Its runs stop (held ones too), its sessions end, its cloud machines turn off;
-// new runs, routines, webhooks, invitations and machines are refused; members still read their files; the
-// host's command does the same from the database, and the sweep applies it. The test plays the runner.
+// new runs, routines, webhooks, invitations and machines are refused, and so is every other change, plugin call
+// and MCP tool call; members still read their files and sync; the host's command does the same from the
+// database, and the sweep applies it. The test plays the runner.
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { eventually, PASSWORD, startTestApp, type TestApp } from './setup/test-app.js';
@@ -22,6 +23,10 @@ describe('suspended workspaces (e2e)', () => {
   let slug: string;
   let general: string;
   let hook: { id: string; hookId: string; secret: string };
+  /** Made before the suspension: a task and two API keys. */
+  let task: Json;
+  let key: string;
+  let revocable: string;
 
   const emit = (runId: string, type: string, data: Record<string, unknown> = {}) =>
     t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
@@ -76,6 +81,9 @@ describe('suspended workspaces (e2e)', () => {
         .expect(201)
     ).body as Json;
     hook = { id: routine.id, hookId: routine.triggers[0].hookId, secret: routine.webhookSecret };
+    task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general, title: 'Check the reports' }).expect(201)).body as Json;
+    key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    revocable = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Old script' }).expect(201)).body.id as string;
   });
   afterAll(async () => {
     await t?.close();
@@ -131,9 +139,9 @@ describe('suspended workspaces (e2e)', () => {
   });
 
   it('refuses new runs from every path, routines, webhooks, invitations and machines, and tells members without why', async () => {
-    const refused = (await send(await newChat()).expect(403)).body.error;
-    expect(refused).toMatchObject({ code: 'workspace_suspended', message: expect.stringMatching(/is suspended, so its agents can't start runs\. Its files are as they were\.$/) });
-    const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general, title: 'Check the reports' }).expect(201)).body as Json;
+    // In a chat made before (the held run's), a message is refused.
+    const refused = (await send((await run(held)).chatId).expect(403)).body.error;
+    expect(refused).toMatchObject({ code: 'workspace_suspended', message: expect.stringMatching(/ is suspended, so .*agents can't start runs.* Its files are as they were/) });
     expect((await alex.agent.post(`/v1/tasks/${task.id}/runs?workspaceId=${ws}`).send({ agent: 'otterflo' }).expect(403)).body.error.code).toBe('workspace_suspended');
 
     // A routine's firing is skipped, not failed; a webhook is refused to its sender.
@@ -156,6 +164,43 @@ describe('suspended workspaces (e2e)', () => {
     expect(JSON.stringify(listed)).not.toContain('Mining');
     await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200);
     await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200);
+  });
+
+  it('refuses every other change, plugin call and MCP tool call; reads, sync and taking access away still work', async () => {
+    const change = /is suspended, so nothing in it can be changed here and its agents can't start runs or use tools\. Its files are as they were, and sync still works\.$/;
+    // Changes over the API, a design export among them.
+    for (const [path, body] of [
+      [`/v1/workspaces/${ws}/chats`, {}],
+      [`/v1/workspaces/${ws}/tasks`, { teamId: general, title: 'Another' }],
+      [`/v1/workspaces/${ws}/api-keys`, { name: 'New script' }],
+      [`/v1/workspaces/${ws}/designs/${randomUUID()}/export`, { format: 'png' }],
+    ] as const) {
+      const refused = await alex.agent.post(path).send(body);
+      expect(refused.status, path).toBe(403);
+      expect(refused.body.error).toMatchObject({ code: 'workspace_suspended', message: expect.stringMatching(change) });
+    }
+    // Someone outside it learns nothing.
+    await dana.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(404);
+
+    // Over MCP, outside any run: tools are listed, and every call (a plugin's too) answers why.
+    const accept = 'application/json, text/event-stream';
+    const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '1' } } };
+    const init = await t.browser().post('/mcp').set({ accept, authorization: `Bearer ${key}` }).send(initialize).expect(200);
+    const headers = { accept, authorization: `Bearer ${key}`, 'mcp-session-id': init.headers['mcp-session-id'] as string, 'mcp-protocol-version': '2025-06-18' };
+    const listed = await t.browser().post('/mcp').set(headers).send({ jsonrpc: '2.0', id: 2, method: 'tools/list' }).expect(200);
+    expect((listed.body.result.tools as Json[]).length).toBeGreaterThan(0);
+    for (const [id, name, args] of [
+      [3, 'list_files', { path: '/' }],
+      [4, 'run_plugin_api', { api: 'gmail.send', input: {} }],
+    ] as const) {
+      const called = await t.browser().post('/mcp').set(headers).send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }).expect(200);
+      expect(called.body).toMatchObject({ id, result: { isError: true, content: [{ type: 'text', text: expect.stringMatching(change) }] } });
+    }
+
+    // Reads and sync, as before; a key revoked, a run stopped.
+    await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200);
+    await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200);
+    await alex.agent.delete(`/v1/workspaces/${ws}/api-keys/${revocable}`).expect(204);
   });
 
   it('lists suspensions for server admins, and resumes: nothing stopped starts again', async () => {
@@ -191,7 +236,7 @@ describe('suspended workspaces (e2e)', () => {
     expect(await command(['workspaces', 'suspend', slug, '--reason', 'x', '--by', 'nobody@elsewhere.example'])).toMatchObject({ code: 1 });
 
     // Refused at once; the running run stops at the sweep.
-    await send(await newChat()).expect(403);
+    await send((await run(held)).chatId).expect(403);
     expect(await sweep()).toMatchObject({ runs: 1 });
     expect((await controls(going)).at(-1)).toMatchObject({ type: 'stop' });
     await finish(going);

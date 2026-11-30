@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type CapCounter, MAIL_CAP_DEFAULTS, type MailCaps, MailCapCounter, mailCapKeys, mailCapsFrom, secondsToUtcMidnight, utcDay } from '../mail-caps.js';
+import { type CapCounter, capAddress, MAIL_CAP_DEFAULTS, type MailCaps, MailCapCounter, mailCapKeys, mailCapsFrom, secondsToUtcMidnight, utcDay } from '../mail-caps.js';
 
 /** Redis's INCR + PEXPIRE windows in memory, on a clock the test moves. */
 class FakeRedis implements CapCounter {
@@ -75,6 +75,22 @@ describe('MailCapCounter', () => {
     for (const name of ['alex', 'sam', 'dana']) expect(await counter.code(`${name}@acme.example`, '10.0.0.9')).toEqual({ allowed: true });
     expect(await counter.code('lee@acme.example', '10.0.0.9')).toMatchObject({ allowed: false, reason: 'code_client', retryAfterSeconds: 3600 });
     expect(await counter.code('lee@acme.example', '10.0.0.10')).toEqual({ allowed: true });
+  });
+
+  it('counts alex+anything@ as alex@, and one IPv6 /64 as one client address', async () => {
+    const { counter } = setup({ codesPerClientHour: null });
+    expect(await counter.code('alex+1@acme.example', '10.0.0.1')).toEqual({ allowed: true });
+    expect(await counter.code('Alex+news@acme.example', '10.0.0.2')).toEqual({ allowed: true });
+    expect(await counter.code('alex@acme.example', '10.0.0.3')).toMatchObject({ allowed: false, reason: 'code_address' });
+    expect(mailCapKeys.codeClient('2001:db8:1:2::1')).toBe(mailCapKeys.codeClient('2001:db8:1:2:aaaa:bbbb:cccc:dddd'));
+    expect(mailCapKeys.codeClient('2001:db8:1:2::1')).not.toBe(mailCapKeys.codeClient('2001:db8:1:3::1'));
+  });
+
+  it('strips only the local part\'s +tag and case from an address', () => {
+    expect(capAddress(' Alex+1@Acme.example ')).toBe('alex@acme.example');
+    expect(capAddress('alex+a+b@acme.example')).toBe('alex@acme.example');
+    expect(capAddress('alex@acme+x.example')).toBe('alex@acme+x.example');
+    expect(capAddress('+tag@acme.example')).toBe('+tag@acme.example');
   });
 
   it('never keeps an address in Redis, only its hash', async () => {

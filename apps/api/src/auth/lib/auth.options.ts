@@ -235,8 +235,9 @@ const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | nu
       throw inviteOnly(gate);
     }
     // Email caps (contracts/product-api.md, "Email caps"): codes to one address, and asked for from
-    // one client address, an hour; none at all past the deployment's daily ceiling.
-    if (codeCaps && ctx.path === '/email-otp/send-verification-otp' && typeof email === 'string') {
+    // one client address, an hour; none at all past the deployment's daily ceiling. A password
+    // sign-up mails its verification link, so it counts the same.
+    if (codeCaps && (ctx.path === '/email-otp/send-verification-otp' || ctx.path === '/sign-up/email') && typeof email === 'string') {
       const decision = await codeCaps.code(email, ctx.request.headers.get(CLIENT_IP_HEADER));
       if (!decision.allowed) {
         throw new APIError('TOO_MANY_REQUESTS', { code: 'RATE_LIMITED', message: decision.message }, { 'Retry-After': String(decision.retryAfterSeconds) });

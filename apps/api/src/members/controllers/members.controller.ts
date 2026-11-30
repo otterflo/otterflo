@@ -15,6 +15,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { MemberDto, UpdateMemberDto } from '../dto/members.dto.js';
 import { MembersService } from '../services/members.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 @ApiTags('Workspaces')
 @ApiCookieAuth()
@@ -55,6 +56,7 @@ export class MembersController {
   }
 
   @Delete(':userId')
+  @AllowedWhileSuspended()
   @HttpCode(204)
   @ApiOperation({
     summary: 'Remove someone from the workspace, or leave it',

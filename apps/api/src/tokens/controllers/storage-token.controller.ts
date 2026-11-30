@@ -14,6 +14,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { StorageAccessService, storageTokenLabels } from '../services/storage-access.service.js';
 import { StorageTokenDto, StorageTokenRequestDto } from '../dto/tokens.dto.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 @ApiTags('Storage access')
 @ApiCookieAuth()
@@ -23,6 +24,7 @@ export class StorageTokenController {
   constructor(private readonly storageAccess: StorageAccessService) {}
 
   @Post()
+  @AllowedWhileSuspended()
   @HttpCode(200)
   @ApiOperation({
     summary: 'Mint a storage access token',

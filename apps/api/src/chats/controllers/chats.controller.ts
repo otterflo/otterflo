@@ -31,6 +31,7 @@ import {
   UpdateChatDto,
 } from '../dto/chats.dto.js';
 import { ChatsService } from '../services/chats.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 /** The response header that says whether older messages remain before a page (`true` or `false`). */
 export const HAS_MORE_HEADER = 'X-Has-More';
@@ -174,6 +175,7 @@ export class ChatsController {
   }
 
   @Post('chats/:chatId/share-check')
+  @AllowedWhileSuspended()
   @HttpCode(200)
   @ApiOperation({
     summary: 'What sharing would hide from each person',

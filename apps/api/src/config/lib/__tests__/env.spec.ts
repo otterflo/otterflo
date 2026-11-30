@@ -53,6 +53,9 @@ describe('parseEnv', () => {
     expect(() => parseEnv({ ...valid, OTTERFLO_CLOUD_KEY: 'pa_live_old_key_0000' })).toThrow(/OTTERFLO_CLOUD_KEY/);
     expect(() => parseEnv({ ...valid, OTTERFLO_CLOUD_KEY: 'ofck_live_abcd1234', OTTERFLO_CLOUD_SERVICE_TOKEN: 'x'.repeat(32) })).toThrow(/not both/);
     expect(() => parseEnv({ ...valid, IMAP_PLUGIN: 'primaryapi' })).toThrow(/IMAP_PLUGIN/);
+    // Hosted Otterflo names its server admins: never the oldest workspace's owners.
+    expect(() => parseEnv({ ...valid, OTTERFLO_CLOUD_SERVICE_TOKEN: 'x'.repeat(32) })).toThrow(/SERVER_ADMIN_EMAILS: hosted Otterflo/);
+    expect(parseEnv({ ...valid, OTTERFLO_CLOUD_SERVICE_TOKEN: 'x'.repeat(32), SERVER_ADMIN_EMAILS: 'dana@otterflo.example' }).SERVER_ADMIN_EMAILS).toEqual(['dana@otterflo.example']);
   });
 
   it('reads who may sign up: open by default, invite with its lists', () => {
@@ -79,6 +82,7 @@ describe('parseEnv', () => {
     expect(parseEnv(valid).WORKSPACE_SANDBOX_LIMIT).toBeUndefined();
     expect(parseEnv({ ...valid, MACHINES_WORKSPACES: 'acme, salesrevv', WORKSPACE_SANDBOX_LIMIT: '2' })).toMatchObject({ MACHINES_WORKSPACES: ['acme', 'salesrevv'], WORKSPACE_SANDBOX_LIMIT: 2 });
     expect(() => parseEnv({ ...valid, WORKSPACE_SANDBOX_LIMIT: '-1' })).toThrow(/WORKSPACE_SANDBOX_LIMIT/);
+    expect(parseEnv({ ...valid, PERSON_SANDBOX_LIMIT: '2', WORKSPACES_PER_PERSON: '3' })).toMatchObject({ PERSON_SANDBOX_LIMIT: 2, WORKSPACES_PER_PERSON: 3 });
   });
 
   it('trusts the web app and CORS origins', () => {

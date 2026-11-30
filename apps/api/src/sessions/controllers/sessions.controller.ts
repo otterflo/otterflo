@@ -15,6 +15,7 @@ import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { TaskWorkspaceQueryDto } from '../../tasks/dto/tasks.dto.js';
 import { SessionEnvelopeDto } from '../dto/sessions.dto.js';
 import { SessionsService } from '../services/sessions.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 /**
  * A person's session in a chat or on a task, and Start fresh (contracts/agent-runs.md,
@@ -39,6 +40,7 @@ export class SessionsController {
   }
 
   @Delete('chats/:chatId/session')
+  @AllowedWhileSuspended()
   @HttpCode(204)
   @ApiOperation({
     summary: 'Start fresh in a chat',
@@ -60,6 +62,7 @@ export class SessionsController {
   }
 
   @Delete('tasks/:taskId/session')
+  @AllowedWhileSuspended()
   @HttpCode(204)
   @ApiOperation({
     summary: 'Start fresh on a task',

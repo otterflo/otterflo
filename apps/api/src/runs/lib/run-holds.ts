@@ -16,6 +16,18 @@ export function sandboxLimitOf(env: { WORKSPACE_SANDBOX_LIMIT?: number; OTTERFLO
   return env.OTTERFLO_CLOUD_SERVICE_TOKEN ? HOSTED_SANDBOX_LIMIT : null;
 }
 
+/** PERSON_SANDBOX_LIMIT on hosted Otterflo when unset. */
+export const HOSTED_PERSON_SANDBOX_LIMIT = 2;
+
+/**
+ * The limit per person, across their workspaces: PERSON_SANDBOX_LIMIT (0: none), else 2 on hosted
+ * Otterflo and none on a self-hosted server. A person who makes more workspaces gets no more places.
+ */
+export function personSandboxLimitOf(env: { PERSON_SANDBOX_LIMIT?: number; OTTERFLO_CLOUD_SERVICE_TOKEN?: string }): number | null {
+  if (env.PERSON_SANDBOX_LIMIT !== undefined) return env.PERSON_SANDBOX_LIMIT > 0 ? env.PERSON_SANDBOX_LIMIT : null;
+  return env.OTTERFLO_CLOUD_SERVICE_TOKEN ? HOSTED_PERSON_SANDBOX_LIMIT : null;
+}
+
 /**
  * Whether a run takes one of this server's own sandboxes, so the limit counts it: not a remote
  * runner's run (its own machine), nor a run on a person's cloud machine (one box of theirs).

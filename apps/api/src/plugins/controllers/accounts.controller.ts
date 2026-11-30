@@ -8,6 +8,7 @@ import { ConnectFlowsService } from '../services/connect-flows.service.js';
 import { MailSettingsService } from '../services/mail-settings.service.js';
 import { PluginAccountsService } from '../services/plugin-accounts.service.js';
 import { PluginCallsService } from '../services/plugin-calls.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 /** App accounts in a workspace: listing and connecting (contracts/plugins.md, "Account routes"). */
 @ApiTags('Plugins')
@@ -124,6 +125,7 @@ export class AccountsController {
   }
 
   @Delete()
+  @AllowedWhileSuspended()
   @ApiOperation({ summary: 'Disconnect it', description: 'Default 8: allowed; routines that need it pause and their owners get an Inbox item.' })
   @ApiOkResponse({ schema: { type: 'object' } })
   disconnect(@CurrentActor() actor: Actor, @Param('accountId') accountId: string) {

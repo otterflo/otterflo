@@ -52,6 +52,31 @@ describe('email caps (e2e)', () => {
     await sendCode(casey, clientAddress()).expect(200);
   });
 
+  it('counts password sign-ups and +tagged addresses against the same caps', async () => {
+    const signUp = (email: string, from: string) =>
+      t.browser().set('X-Forwarded-For', from).post('/api/auth/sign-up/email').send({ name: 'Alex Morgan', email, password: 'correct-horse-battery-staple' });
+    // Per address: alex@ and alex+1@ are one address, so a third code is refused.
+    const alex = unique('alex');
+    const tagged = alex.replace('@', '+1@');
+    await signUp(alex, clientAddress()).expect(200);
+    await signUp(tagged, clientAddress()).expect(200);
+    const refused = await sendCode(alex.replace('@', '+2@'), clientAddress()).expect(429);
+    expect(refused.body.message).toBe('Too many codes went to this address. Try again in 60 minutes.');
+
+    // Per client: three sign-ups from one network, then the fourth is refused, whichever way it asks.
+    const from = clientAddress();
+    for (const name of ['sam', 'dana', 'lee']) await signUp(unique(name), from).expect(200);
+    const fourth = await signUp(unique('casey'), from).expect(429);
+    expect(fourth.body.message).toBe('Too many codes were asked for from this network. Try again in 60 minutes.');
+  });
+
+  it('counts one IPv6 /64 as one client address', async () => {
+    const prefix = `2001:db8:${randomInt(1, 0xffff).toString(16)}:${randomInt(1, 0xffff).toString(16)}`;
+    for (const host of ['1', '2', '3']) await sendCode(unique('sam'), `${prefix}::${host}`).expect(200);
+    const refused = await sendCode(unique('dana'), `${prefix}:aaaa:bbbb:cccc:dddd`).expect(429);
+    expect(refused.body.message).toBe('Too many codes were asked for from this network. Try again in 60 minutes.');
+  });
+
   it('lets a workspace send two invitations a day, each workspace on its own', async () => {
     const owner = await t.signUp('Alex Morgan');
     const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Capped');
@@ -94,6 +119,9 @@ describe('the daily email ceiling (e2e)', () => {
   });
 
   it('stops codes and invitations once the day’s email is sent, until midnight UTC', async () => {
+    // A password sign-up counts as a code (it mails its link in production): this one comes first.
+    const owner = await t.signUp('Alex Morgan');
+    const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Quiet');
     const sent = [unique('alex'), unique('sam'), unique('dana')];
     for (const email of sent) await sendCode(email).expect(200);
     await eventually(async () => (sent.every((email) => outbox.some((mail) => mail.to === email)) ? true : undefined));
@@ -103,8 +131,6 @@ describe('the daily email ceiling (e2e)', () => {
     const midnight = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate() + 1);
     expect(Number(refused.headers['retry-after'])).toBeLessThanOrEqual(Math.ceil((midnight - Date.now()) / 1000) + 1);
 
-    const owner = await t.signUp('Alex Morgan');
-    const { id: workspaceId } = await t.createWorkspace(owner.agent, 'Quiet');
     const invitation = await owner.agent.post(`/v1/workspaces/${workspaceId}/invitations`).send({ email: unique('casey'), role: 'member' }).expect(429);
     expect(invitation.body.error).toMatchObject({ code: 'rate_limited', reason: 'daily' });
   });

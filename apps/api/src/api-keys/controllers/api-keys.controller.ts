@@ -17,6 +17,7 @@ import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { invalid } from '../../common/lib/errors.js';
 import { API_KEY_SCOPES, ApiKeyDto, type ApiKeyScope, CreateApiKeyDto, CreatedApiKeyDto } from '../dto/api-keys.dto.js';
 import { ApiKeysService } from '../services/api-keys.service.js';
+import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
 @ApiTags('API keys')
 @ApiCookieAuth()
@@ -51,6 +52,7 @@ export class ApiKeysController {
   }
 
   @Delete(':keyId')
+  @AllowedWhileSuspended()
   @HttpCode(204)
   @ApiOperation({
     summary: 'Delete an API key',
