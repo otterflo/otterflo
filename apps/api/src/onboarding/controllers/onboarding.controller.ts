@@ -48,7 +48,7 @@ export class OnboardingController {
 
   @Get('capabilities')
   @Public()
-  @ApiOperation({ summary: 'What this server offers the onboarding', description: 'Google sign-in, email codes, whether an enrichment provider is configured, and who may sign up.' })
+  @ApiOperation({ summary: 'What this server offers the onboarding', description: 'Google sign-in, email codes, whether an enrichment provider is configured, who may sign up, and Turnstile.' })
   @ApiOkResponse({ type: CapabilitiesDto })
   capabilities(): CapabilitiesDto {
     return {
@@ -57,6 +57,8 @@ export class OnboardingController {
       enrichment: this.lookups.enrichmentConfigured,
       includedModels: this.includedModels,
       signup: { mode: this.env.SIGNUP_MODE, waitlistUrl: this.env.SIGNUP_WAITLIST_URL ?? null },
+      // Sign-up's Turnstile (contracts/product-api.md, "Turnstile"): its public site key, or null when off.
+      turnstile: this.env.TURNSTILE_SITE_KEY && this.env.TURNSTILE_SECRET_KEY ? { siteKey: this.env.TURNSTILE_SITE_KEY } : null,
     };
   }
 

@@ -29,7 +29,8 @@ export function configureApp(app: NestExpressApplication, env: Env): void {
     origin: trustedOrigins(env),
     credentials: true,
     methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['authorization', 'content-type', 'x-api-key', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'],
+    // x-turnstile-token: sign-up's Turnstile token (contracts/product-api.md, "Turnstile").
+    allowedHeaders: ['authorization', 'content-type', 'x-api-key', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', 'x-turnstile-token'],
     exposedHeaders: ['mcp-session-id', 'x-has-more'],
     maxAge: 600,
   });

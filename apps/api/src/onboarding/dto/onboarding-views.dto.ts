@@ -64,6 +64,11 @@ class SignupCapabilityDto {
   waitlistUrl: string | null;
 }
 
+export class TurnstileCapabilityDto {
+  @ApiProperty({ description: "The widget's public site key." })
+  siteKey: string;
+}
+
 export class CapabilitiesDto {
   @ApiProperty()
   google: boolean;
@@ -79,6 +84,13 @@ export class CapabilitiesDto {
 
   @ApiProperty()
   enrichment: boolean;
+
+  @ApiProperty({
+    type: TurnstileCapabilityDto,
+    nullable: true,
+    description: 'Cloudflare Turnstile on sign-up: show the widget with this site key and send its token in `x-turnstile-token`. Null: off.',
+  })
+  turnstile: TurnstileCapabilityDto | null;
 }
 
 export class RunRefDto {

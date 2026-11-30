@@ -58,6 +58,14 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...valid, OTTERFLO_CLOUD_SERVICE_TOKEN: 'x'.repeat(32), SERVER_ADMIN_EMAILS: 'dana@otterflo.example' }).SERVER_ADMIN_EMAILS).toEqual(['dana@otterflo.example']);
   });
 
+  it('turns Turnstile on with both of its keys, never one alone', () => {
+    const off = parseEnv(valid);
+    expect([off.TURNSTILE_SITE_KEY, off.TURNSTILE_SECRET_KEY, off.TURNSTILE_VERIFY_URL]).toEqual([undefined, undefined, 'https://challenges.cloudflare.com/turnstile/v0/siteverify']);
+    expect(parseEnv({ ...valid, TURNSTILE_SITE_KEY: '0x4AAAAAAA', TURNSTILE_SECRET_KEY: '0x4AAAAAAA-secret' })).toMatchObject({ TURNSTILE_SITE_KEY: '0x4AAAAAAA', TURNSTILE_SECRET_KEY: '0x4AAAAAAA-secret' });
+    expect(() => parseEnv({ ...valid, TURNSTILE_SITE_KEY: '0x4AAAAAAA' })).toThrow(/both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY/);
+    expect(() => parseEnv({ ...valid, TURNSTILE_SECRET_KEY: '0x4AAAAAAA-secret' })).toThrow(/both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY/);
+  });
+
   it('reads who may sign up: open by default, invite with its lists', () => {
     expect(parseEnv(valid)).toMatchObject({ SIGNUP_MODE: 'open', SIGNUP_ALLOWED_EMAILS: [], SIGNUP_ALLOWED_DOMAINS: [] });
     expect(parseEnv({ ...valid, SIGNUP_MODE: 'invite', SIGNUP_ALLOWED_DOMAINS: 'acme.example, salesrevv.example', SIGNUP_WAITLIST_URL: 'https://otterflo.example/waitlist/' })).toMatchObject({

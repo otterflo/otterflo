@@ -11,6 +11,7 @@ import { authProvidersQuery, useGoogleSignIn, useSignIn, useSignUp } from "@/lib
 import { capabilitiesQuery } from "@/features/onboarding/api";
 import { AuthCard, AuthLayout, GoogleMark, OrDivider } from "./auth-layout";
 import { InviteOnlyNotice, isInviteOnly } from "./invite-only";
+import { useTurnstile } from "./turnstile";
 
 interface AuthSearch {
   redirect?: string;
@@ -203,6 +204,7 @@ export function SignUpPage() {
   const navigate = useNavigate();
   const signUp = useSignUp();
   const capabilities = useQuery(capabilitiesQuery());
+  const turnstile = useTurnstile();
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -222,7 +224,7 @@ export function SignUpPage() {
     setErrors(next);
     if (Object.keys(next).length > 0) return;
     signUp.mutate(
-      { name: name.trim(), email: email.trim(), password },
+      { name: name.trim(), email: email.trim(), password, turnstileToken: turnstile.take() },
       {
         onSuccess: () => void navigate({ href: search.redirect ?? "/" }),
         onError: (error) => (isInviteOnly(error) ? setRefused(email.trim().toLowerCase()) : setErrors(errorsFrom(error))),
@@ -295,6 +297,7 @@ export function SignUpPage() {
                 <p className="text-xs text-muted-foreground">At least {MIN_PASSWORD} characters</p>
               )}
             </Field>
+            {turnstile.widget}
             <Button type="submit" size="lg" shortcut="mod+enter" className="mt-1 w-full" loading={signUp.isPending}>
               Create account
             </Button>

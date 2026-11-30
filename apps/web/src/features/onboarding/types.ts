@@ -14,6 +14,8 @@ export interface OnboardingCapabilities {
   includedModels: boolean;
   /** Who may sign up (contracts/product-api.md, "Sign-ups"). Older servers leave it out: anyone. */
   signup?: { mode: "open" | "invite"; waitlistUrl: string | null };
+  /** Cloudflare Turnstile on sign-up (contracts/product-api.md, "Turnstile"): its site key, or null (older servers leave it out) when off. */
+  turnstile?: { siteKey: string } | null;
 }
 
 // The lookup (W54, W55, W63) ---------------------------------------------------------------

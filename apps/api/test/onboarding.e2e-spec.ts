@@ -345,6 +345,7 @@ describe('onboarding (e2e)', () => {
         enrichment: true,
         includedModels: false,
         signup: { mode: 'open', waitlistUrl: null },
+        turnstile: null,
       });
     });
   });

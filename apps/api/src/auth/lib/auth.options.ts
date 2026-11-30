@@ -23,6 +23,7 @@ import { sealIdToken } from './oauth-tokens.js';
 import { currentWorkspaceProvisioning } from './provisioning.js';
 import { INVITE_ONLY_CODE, poolLookups, type SignupGate, type SignupLookups } from './signup-gate.js';
 import { checkUserFields, fitProfile, USER_FIELD_ROUTES, UserFieldError } from './user-fields.js';
+import { TURNSTILE_FAILED, TURNSTILE_HEADER, TURNSTILE_MESSAGES, TURNSTILE_UNAVAILABLE, type TurnstileCheck } from './turnstile.js';
 
 /** Emails Better Auth sends. Implemented by MailService. */
 export interface AuthMailer {
@@ -50,6 +51,8 @@ export interface AuthDeps {
   rateLimitStorage?: BetterAuthRateLimitStorage;
   /** Caps on sign-in codes per address and per client address (mail/lib/mail-caps.ts). Unset: none. */
   codeCaps?: CodeCaps | null;
+  /** Cloudflare Turnstile on sign-up (turnstile.ts). Unset: off. */
+  turnstile?: TurnstileCheck | null;
 }
 
 /** What the sign-in code route asks of the email caps (MailCapCounter). */
@@ -216,7 +219,7 @@ function inviteOnly(gate: SignupGate): APIError {
   return new APIError('FORBIDDEN', { code: INVITE_ONLY_CODE, message: gate.message });
 }
 
-const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | null) =>
+const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | null, turnstile: TurnstileCheck | null, log?: (message: string) => void) =>
   createAuthMiddleware(async (ctx) => {
     if (!ctx.request) return;
     if (!BROWSER_ROUTES.has(ctx.path)) {
@@ -226,6 +229,20 @@ const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | nu
     // Codes are for signing in only: verifying an address or resetting a password by code stays closed.
     if (ctx.path === '/email-otp/send-verification-otp' && (ctx.body as { type?: unknown } | undefined)?.type !== 'sign-in') {
       throw new APIError('BAD_REQUEST', { code: 'INVALID_FIELD', message: 'Send codes with type "sign-in".' });
+    }
+    // Turnstile (contracts/product-api.md, "Turnstile"): a person, not a script, asks for the code or
+    // the account, checked with Cloudflare before anything else here; unreachable, nothing goes out.
+    if (turnstile && SIGN_UP_STARTS.has(ctx.path)) {
+      const ip = ctx.request.headers.get(CLIENT_IP_HEADER);
+      const outcome = await turnstile.verify(ctx.request.headers.get(TURNSTILE_HEADER), ip);
+      if (!outcome.ok) {
+        if (outcome.reason === 'unavailable') {
+          log?.(`Turnstile: siteverify unreachable, ${ctx.path} refused: ${outcome.detail ?? 'no detail'}`);
+          throw new APIError('SERVICE_UNAVAILABLE', { code: TURNSTILE_UNAVAILABLE, message: TURNSTILE_MESSAGES.unavailable });
+        }
+        if (outcome.detail?.includes('invalid-input-secret')) log?.('Turnstile: siteverify says TURNSTILE_SECRET_KEY is wrong');
+        throw new APIError('BAD_REQUEST', { code: TURNSTILE_FAILED, message: TURNSTILE_MESSAGES[outcome.reason] });
+      }
     }
     // Sign-ups (contracts/product-api.md, "Sign-ups"): an address that may not make an account gets
     // no code, no email and no account. One with an account always signs in. Google's are checked as
@@ -319,7 +336,7 @@ export const SIGN_IN_CODE = { length: 6, expiresInSeconds: 600, attempts: 5 } as
 /** The roles an invitation may give: exactly one of these, so it can never make an owner. */
 const INVITABLE_ROLES: ReadonlySet<string> = new Set(['admin', 'member']);
 
-export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, gate = null, rateLimitStorage, codeCaps = null }: AuthDeps) {
+export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, gate = null, rateLimitStorage, codeCaps = null, turnstile = null }: AuthDeps) {
   const production = env.NODE_ENV === 'production';
   const google =
     env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET
@@ -433,7 +450,7 @@ export function buildAuthOptions({ env, pool, mailer, onBackgroundError, log, ga
       },
     },
 
-    hooks: { before: guardrails(gate, pool, codeCaps) },
+    hooks: { before: guardrails(gate, pool, codeCaps, turnstile, log) },
     // The JWT plugin's /token would hand a JWT to a browser session's scripts.
     disabledPaths: ['/token'],
 

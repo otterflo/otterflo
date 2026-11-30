@@ -12,6 +12,7 @@ import { FormAlert, GoogleButton, PasswordSignInForm } from "@/features/auth/sig
 import { capabilitiesQuery, sendCode, signInWithCode } from "@/features/onboarding/api";
 import { addressKind } from "@/features/onboarding/email";
 import { CodeField } from "@/features/onboarding/sign-up-page";
+import { useTurnstile } from "@/features/auth/turnstile";
 
 /*
  * The consent page's pieces, in the family of the desktop sign-in's page (D10c): the app icon over
@@ -111,6 +112,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>({});
+  const turnstile = useTurnstile();
   const address = email.trim().toLowerCase();
   const sent = sentTo !== null && sentTo === address;
 
@@ -121,7 +123,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
       setErrors({});
       setBusy(true);
       try {
-        await sendCode(address);
+        await sendCode(address, turnstile.take());
         setSentTo(address);
         setCode("");
       } catch (error) {
@@ -176,12 +178,13 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
               if (errors.code) setErrors((previous) => ({ ...previous, code: undefined }));
             }}
             onResend={() =>
-              void sendCode(address)
+              void sendCode(address, turnstile.take())
                 .then(() => toast.success(`Sent a new code to ${address}`))
                 .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Couldn't send a new code."))
             }
           />
         ) : null}
+        {turnstile.widget}
         <Button type="submit" size="lg" shortcut="enter" className="h-8.5 w-full rounded-md" loading={busy}>
           {sent ? "Verify and continue" : "Email me a code"}
         </Button>

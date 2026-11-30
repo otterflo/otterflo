@@ -244,6 +244,15 @@ export const envSchema = z
     SIGNUP_ALLOWED_DOMAINS: list,
     /** Where a refused person can join a waitlist, shown on the invite-only page. */
     SIGNUP_WAITLIST_URL: httpUrl.optional(),
+    /**
+     * Cloudflare Turnstile on sign-up (contracts/product-api.md, "Turnstile"): with both keys, a code
+     * by email and a password sign-up need a token the widget made. Unset: off. The site key is
+     * public (the web app reads it from the capabilities); the secret stays here.
+     */
+    TURNSTILE_SITE_KEY: z.string().trim().min(1).optional(),
+    TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
+    /** Where tokens are checked: Cloudflare's siteverify. Tests point it at a fake. */
+    TURNSTILE_VERIFY_URL: httpUrl.default('https://challenges.cloudflare.com/turnstile/v0/siteverify'),
     /** IMAP mailboxes: `direct` (Otterflo's own client), `cloud` (the connect service, hosted), `fake` (tests, development) or `off`. */
     IMAP_PLUGIN: z.enum(['direct', 'cloud', 'fake', 'off']).default('direct'),
     /** Mail hosts on private networks; set it to false on a server many workspaces share. */
@@ -260,6 +269,10 @@ export const envSchema = z
   .refine((env) => !env.OTTERFLO_CLOUD_SERVICE_TOKEN || env.SERVER_ADMIN_EMAILS.length > 0, {
     message: 'hosted Otterflo (OTTERFLO_CLOUD_SERVICE_TOKEN) needs SERVER_ADMIN_EMAILS: its server admins are never the oldest workspace\'s owners',
     path: ['SERVER_ADMIN_EMAILS'],
+  })
+  .refine((env) => !env.TURNSTILE_SITE_KEY === !env.TURNSTILE_SECRET_KEY, {
+    message: 'Turnstile needs both TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY, or neither',
+    path: ['TURNSTILE_SECRET_KEY'],
   })
   .refine((env) => !(env.OTTERFLO_CLOUD_KEY && env.OTTERFLO_CLOUD_SERVICE_TOKEN), {
     message: 'Set OTTERFLO_CLOUD_KEY (a self-hosted server) or OTTERFLO_CLOUD_SERVICE_TOKEN (hosted Otterflo), not both',

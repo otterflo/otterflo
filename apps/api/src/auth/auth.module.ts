@@ -4,9 +4,10 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule as BetterAuthModule } from '@thallesp/nestjs-better-auth';
 import pg from 'pg';
 import { ENV } from '../config/config.module.js';
-import type { Env } from '../config/lib/env.js';
+import { type Env, trustedOrigins } from '../config/lib/env.js';
 import { MailModule } from '../mail/mail.module.js';
 import { MailCapsService } from '../mail/services/mail-caps.service.js';
+import { TurnstileVerifier } from './lib/turnstile.js';
 import { MailService } from '../mail/services/mail.service.js';
 import { iamAuthOf, pgConnection } from '../database/lib/database-connection.js';
 import { AuthProvidersController } from './controllers/auth-providers.controller.js';
@@ -73,6 +74,14 @@ import { Verification } from './entities/verification.entity.js';
           rateLimitStorage: redisRateLimitStorage(redis.client, (message) => logger.warn(message)),
           // Sign-in codes per address and per client address (contracts/product-api.md, "Email caps").
           codeCaps: mailCaps.counter,
+          // Cloudflare Turnstile on sign-up, with both keys (contracts/product-api.md, "Turnstile").
+          turnstile: env.TURNSTILE_SECRET_KEY
+            ? new TurnstileVerifier({
+                secret: env.TURNSTILE_SECRET_KEY,
+                verifyUrl: env.TURNSTILE_VERIFY_URL,
+                hostnames: trustedOrigins(env).map((origin) => new URL(origin).hostname),
+              })
+            : null,
           onBackgroundError: (error) => logger.error(`Background task failed: ${String(error)}`),
           log: (message) => logger.log(message),
         });

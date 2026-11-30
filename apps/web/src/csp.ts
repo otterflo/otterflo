@@ -3,11 +3,14 @@
  * a `<meta>` tag, so it holds wherever the static bundle is served. Dev builds go without it:
  * Vite's dev server injects an inline React Refresh script and talks to its own HMR socket.
  *
- * - Scripts come from the app itself only, and plugins (`object`, `embed`) never load.
+ * - Scripts come from the app itself only, and plugins (`object`, `embed`) never load. The one
+ *   exception is Cloudflare Turnstile on sign-up (contracts/product-api.md, "Turnstile"): its
+ *   script and its frame, from challenges.cloudflare.com only.
  * - Images, fetches and the change feed's WebSocket reach the app, the product API and storage
  *   only, so a picture in a document or a chat can't carry data to another server. Images may
  *   also come from Google's profile picture hosts, for people who sign in with Google.
- * - Frames show `blob:` URLs only: the PDF preview, which is always typed `application/pdf`.
+ * - Frames show `blob:` URLs only (the PDF preview, which is always typed `application/pdf`), and
+ *   Turnstile's frame.
  *
  * A `<meta>` policy can't set `frame-ancestors`; the host serving the bundle sends that header.
  */
@@ -15,6 +18,9 @@
  * Where profile pictures come from for people who sign in with Google, the only sign-in provider.
  * A new provider's picture host goes here too, or its people show initials instead.
  */
+/** Cloudflare Turnstile's script and frame (features/auth/turnstile-client.ts). */
+export const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
 const AVATAR_ORIGINS = [
   "https://lh3.googleusercontent.com",
   "https://lh4.googleusercontent.com",
@@ -27,7 +33,7 @@ export function contentSecurityPolicy({ apiUrl, storageUrl }: { apiUrl: string; 
   const storage = new URL(storageUrl).origin;
   const directives: [string, string[]][] = [
     ["default-src", ["'self'"]],
-    ["script-src", ["'self'"]],
+    ["script-src", ["'self'", TURNSTILE_ORIGIN]],
     ["object-src", ["'none'"]],
     ["base-uri", ["'self'"]],
     ["form-action", ["'self'"]],
@@ -36,7 +42,7 @@ export function contentSecurityPolicy({ apiUrl, storageUrl }: { apiUrl: string; 
     ["font-src", ["'self'", "data:"]],
     // Libraries add <style> tags at run time (toasts, for one).
     ["style-src", ["'self'", "'unsafe-inline'"]],
-    ["frame-src", ["blob:"]],
+    ["frame-src", ["blob:", TURNSTILE_ORIGIN]],
   ];
   return directives.map(([name, sources]) => `${name} ${[...new Set(sources)].join(" ")}`).join("; ");
 }

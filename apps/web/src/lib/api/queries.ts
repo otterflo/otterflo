@@ -15,6 +15,7 @@ import type {
   UpdateTeamInput,
   WorkspaceSummary,
 } from "./types";
+import { turnstileHeaders } from "@/features/auth/turnstile-client";
 
 export const queryKeys = {
   me: ["me"] as const,
@@ -130,8 +131,16 @@ export function useSignIn() {
 export function useSignUp() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; email: string; password: string }) =>
-      unwrap(authClient.signUp.email({ name: input.name, email: input.email, password: input.password })),
+    // The Turnstile token, when the server asks for one (contracts/product-api.md, "Turnstile").
+    mutationFn: (input: { name: string; email: string; password: string; turnstileToken?: string | null }) =>
+      unwrap(
+        authClient.signUp.email({
+          name: input.name,
+          email: input.email,
+          password: input.password,
+          fetchOptions: { headers: turnstileHeaders(input.turnstileToken) },
+        }),
+      ),
     onSuccess: () => queryClient.removeQueries({ queryKey: queryKeys.me }),
   });
 }

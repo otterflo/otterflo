@@ -12,8 +12,8 @@ function directive(name: string): string[] {
 }
 
 describe("contentSecurityPolicy", () => {
-  it("runs only the app's own scripts, and no plugins", () => {
-    expect(directive("script-src")).toEqual(["'self'"]);
+  it("runs only the app's own scripts and Turnstile's, and no plugins", () => {
+    expect(directive("script-src")).toEqual(["'self'", "https://challenges.cloudflare.com"]);
     expect(directive("object-src")).toEqual(["'none'"]);
     expect(directive("default-src")).toEqual(["'self'"]);
     expect(policy).not.toContain("unsafe-eval");
@@ -48,8 +48,9 @@ describe("contentSecurityPolicy", () => {
     expect(local).toContain("connect-src 'self' http://localhost:4302 http://storage.localhost:4300 ws://storage.localhost:4300;");
   });
 
-  it("frames blob: URLs only, for the PDF preview", () => {
-    expect(directive("frame-src")).toEqual(["blob:"]);
+  it("frames blob: URLs (the PDF preview) and Turnstile only", () => {
+    // The PDF preview, and Turnstile's frame on sign-up.
+    expect(directive("frame-src")).toEqual(["blob:", "https://challenges.cloudflare.com"]);
   });
 
   it("names each origin once when the API and storage share one", () => {

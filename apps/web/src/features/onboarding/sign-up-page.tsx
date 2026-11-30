@@ -18,6 +18,7 @@ import { DashedArrow, StepIndicator } from "./frame";
 import { LookupChecklist } from "./lookup-checklist";
 import { readPendingSignUp, writePendingSignUp, type PendingSignUp } from "./pending-signup";
 import type { StepProgress } from "./steps";
+import { useTurnstile } from "@/features/auth/turnstile";
 
 const SIGN_UP_PROGRESS: StepProgress = { current: "signup", completed: [], skipped: [] };
 
@@ -50,6 +51,7 @@ export function OnboardingSignUpPage() {
   // Refused on an invite-only server (contracts/product-api.md, "Sign-ups"): the address, or "" for a Google account.
   const [refused, setRefused] = useState<string | null>(() => (isInviteOnly(search.error) ? "" : null));
   const lookup = useQuery(lookupQuery(pending?.lookupId ?? null));
+  const turnstile = useTurnstile();
 
   const kind = addressKind(email);
   const domain = emailDomain(email);
@@ -70,7 +72,7 @@ export function OnboardingSignUpPage() {
     setBusy("send");
     try {
       // The code and the lookup go out together; the site is read while the person checks their inbox.
-      const [, started] = await Promise.all([sendCode(address), onboardingApi.startLookup({ email: address }).catch(() => null)]);
+      const [, started] = await Promise.all([sendCode(address, turnstile.take()), onboardingApi.startLookup({ email: address }).catch(() => null)]);
       if (started) queryClient.setQueryData(onboardingKeys.lookup(started.id), started);
       remember({ email: address, lookupId: started?.id ?? null, plain: false, sentAt: Date.now() });
       setCode("");
@@ -207,13 +209,14 @@ export function OnboardingSignUpPage() {
                     if (errors.code) setErrors((previous) => ({ ...previous, code: undefined }));
                   }}
                   onResend={() =>
-                    void sendCode(pending!.email)
+                    void sendCode(pending!.email, turnstile.take())
                       .then(() => toast.success(`Sent a new code to ${pending!.email}`))
                       .catch((error: unknown) => toast.error(error instanceof Error ? error.message : "Couldn't send a new code."))
                   }
                 />
               ) : null}
 
+              {turnstile.widget}
               <Button type="submit" size="lg" shortcut="mod+enter" className="w-full" loading={busy !== null}>
                 {sent ? "Verify and continue" : "Email me a code"}
               </Button>

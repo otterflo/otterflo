@@ -28,6 +28,7 @@ import type {
   TeamsResult,
 } from "./types";
 import type { SourceRules } from "@/features/sources/api";
+import { turnstileHeaders } from "@/features/auth/turnstile-client";
 
 const ws = (id: string) => `/v1/workspaces/${encodeURIComponent(id)}`;
 
@@ -66,8 +67,9 @@ async function unwrap<T>(call: Promise<{ data: T; error: null } | { data: null; 
   return result.data as T;
 }
 
-/** Emails a six-digit code (contracts/onboarding.md, "Sign up"). */
-export const sendCode = (email: string) => unwrap(authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in" }));
+/** Emails a six-digit code (contracts/onboarding.md, "Sign up"), with the Turnstile token when the server asks for one. */
+export const sendCode = (email: string, turnstileToken?: string | null) =>
+  unwrap(authClient.emailOtp.sendVerificationOtp({ email, type: "sign-in", fetchOptions: { headers: turnstileHeaders(turnstileToken) } }));
 
 /** Checks the code: signs in, and a new address gets a verified account. */
 export const signInWithCode = (email: string, otp: string) => unwrap(authClient.signIn.emailOtp({ email, otp }));
