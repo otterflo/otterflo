@@ -1,0 +1,624 @@
+//! The runner protocol, as contracts/agent-runs.md has it under "Runner protocol" and "Events".
+//! Runners share one consumer group, so each run goes to one of them.
+
+use crate::prices::CustomPrice;
+use crate::rules::Rules;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fmt;
+
+/// API → runners: `runId`.
+pub const RUNS_STREAM: &str = "otterflo:runs";
+/// API → runners: `runId`, `type`, and for `resume` `approvalId`, `decision`, `message`, `by`.
+pub const RUN_CONTROL_STREAM: &str = "otterflo:run-control";
+/// Runners → API: `runId`, `type`, `data` (JSON).
+pub const RUN_EVENTS_STREAM: &str = "otterflo:run-events";
+/// The runners' consumer group on the runs and control streams.
+pub const RUNNER_GROUP: &str = "runner";
+/// Redis pub/sub between runner instances: control messages for runs another one works on.
+pub const RUNNER_CONTROL_CHANNEL: &str = "otterflo:runner:control";
+/// `<harness id>|<runner>` → until when (ms since the epoch) it can run that harness.
+pub const AGENTS_AVAILABLE_KEY: &str = "otterflo:agents:available";
+/// In that hash, `sandbox:docker|<runner>` says the runner can start sandboxes now.
+pub const SANDBOX_REPORT: &str = "sandbox:docker";
+/// In the same report, while this runner runs people's cloud machines (`MACHINES=on` on E2B)
+/// and can start Claude Code (contracts/agent-runs.md, "A person's cloud machine").
+pub const MACHINES_REPORT: &str = "sandbox:machines";
+/// The built-in agent's harness: its own sandbox image, speaking ACP.
+pub const BUILT_IN_HARNESS: &str = "otterflo";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Decision {
+    AllowOnce,
+    AlwaysAllow,
+    Deny,
+}
+
+impl Decision {
+    pub fn parse(value: &str) -> Option<Decision> {
+        match value {
+            "allow_once" => Some(Decision::AllowOnce),
+            "always_allow" => Some(Decision::AlwaysAllow),
+            "deny" => Some(Decision::Deny),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersonRef {
+    pub user_id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Budget {
+    pub max_cost_cents: f64,
+    pub max_minutes: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRef {
+    pub id: String,
+    pub name: String,
+    pub harness: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelRef {
+    pub provider: String,
+    pub id: String,
+}
+
+/// The run, as the API describes it. The rest of its fields pass through in `run.started`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunInfo {
+    pub id: String,
+    #[serde(default)]
+    pub workspace_id: String,
+    pub agent: AgentRef,
+    pub status: String,
+    #[serde(default)]
+    pub finished_at: Option<String>,
+}
+
+/// The run's model with its key. The key stays in memory: never log it or send it to Redis.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextModel {
+    pub provider: String,
+    pub id: String,
+    #[serde(default)]
+    pub api_key: Option<String>,
+    #[serde(default)]
+    pub base_url: Option<String>,
+    /// The workspace's model provider that serves the run. None: no provider does, so the
+    /// server's development key may.
+    #[serde(default)]
+    pub provider_id: Option<String>,
+    /// The provider's saved key can't be decrypted on this server.
+    #[serde(default)]
+    pub key_unreadable: bool,
+    /// The workspace's prices for the provider's models the runner's table doesn't have.
+    #[serde(default)]
+    pub prices: Vec<CustomPrice>,
+}
+
+impl ContextModel {
+    /// The run is on Otterflo Cloud's models.
+    pub fn is_cloud(&self) -> bool {
+        self.provider_id.as_deref() == Some(CLOUD_PROVIDER_ID)
+    }
+}
+
+impl fmt::Debug for ContextModel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ContextModel")
+            .field("provider", &self.provider)
+            .field("id", &self.id)
+            .field("api_key", &self.api_key.as_ref().map(|_| "[hidden]"))
+            .field("base_url", &self.base_url)
+            .field("provider_id", &self.provider_id)
+            .field("key_unreadable", &self.key_unreadable)
+            .field("prices", &self.prices)
+            .finish()
+    }
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpAccess {
+    pub url: String,
+    pub token: String,
+}
+
+impl fmt::Debug for McpAccess {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("McpAccess")
+            .field("url", &self.url)
+            .field("token", &"[hidden]")
+            .finish()
+    }
+}
+
+/// How a run spends money: it borrows it from the workspace's budgets in slices
+/// (contracts/spend.md, "Slices").
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendTerms {
+    pub borrow: bool,
+    /// What the proxy borrows at least, in cents.
+    pub slice_cents: f64,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct WorkspaceRef {
+    pub id: String,
+    pub name: String,
+}
+
+/// A run's generated files (`agentFiles`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AgentFiles {
+    pub files: Vec<AgentFile>,
+    #[serde(default)]
+    pub generation: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct AgentFile {
+    /// Relative to the run's folder: `AGENTS.md`, `CLAUDE.md`, `.otterflo/MAP.md`.
+    pub path: String,
+    pub content: String,
+}
+
+/// A field that is there, null or not: `Some(None)` for null, while a missing one stays `None`.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// `GET /internal/runs/:runId/context`.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunContext {
+    pub run: RunInfo,
+    /// The run as the API sent it, for `run.started`.
+    #[serde(skip)]
+    pub run_raw: Value,
+    pub instruction: String,
+    pub model: ContextModel,
+    pub mcp: McpAccess,
+    #[serde(default)]
+    pub rules: Rules,
+    pub budget: Budget,
+    /// Null: the run spends no money from the workspace's budgets (a person's own plan, or a run
+    /// from before budgets), so the proxy borrows nothing.
+    #[serde(default)]
+    pub spend: Option<SpendTerms>,
+    pub person: PersonRef,
+    pub workspace: WorkspaceRef,
+    /// The workspace folder a task run works in, such as "/Marketing/Spring launch".
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The storage service as the API reaches it.
+    #[serde(default)]
+    pub storage_url: Option<String>,
+    /// Where an agent's small, quick calls go.
+    #[serde(default)]
+    pub fast_model: Option<ModelRef>,
+    /// How long a coding agent's approval card waits (MCP_APPROVAL_TIMEOUT_SECONDS).
+    #[serde(default)]
+    pub approval_timeout_seconds: Option<f64>,
+    /// The inline workspace map for the run's person (contracts/workspace-map.md), or null.
+    #[serde(default)]
+    pub workspace_map: Option<String>,
+    /// The run's generated files (contracts/agents-anywhere.md, "In a run"): `AGENTS.md`,
+    /// `CLAUDE.md` and, past their size, `.otterflo/MAP.md`, served read only at the run's folder.
+    /// `None`: an API from before them, so the workspace map is served as before. `Some(None)`:
+    /// null, so nothing is.
+    #[serde(default, deserialize_with = "present")]
+    pub agent_files: Option<Option<AgentFiles>>,
+    /// The run's session (contracts/agent-runs.md, "Sessions"): its sandbox is the session's,
+    /// paused between runs. None: a sandbox of its own, as a run without a session.
+    #[serde(default)]
+    pub session: Option<crate::sessions::SessionRef>,
+    /// The GitHub repos mounted in a task run's folder (contracts/github.md, "Runs"): checked out
+    /// in the sandbox, fetched and pushed through the git proxy.
+    #[serde(default)]
+    pub repos: Vec<crate::git_proxy::RepoContext>,
+    /// The secrets the run may get, without their values (contracts/secrets.md, "API to
+    /// runner"): fetched right before its agent starts.
+    #[serde(default)]
+    pub secrets: Vec<crate::secrets::SecretRef>,
+    /// The person's cloud machine the run works on (contracts/agent-runs.md, "A person's cloud
+    /// machine"), or null: a run on the person's own Claude plan, in a box of their machine.
+    #[serde(default)]
+    pub machine: Option<crate::machines::MachineRef>,
+    /// The context's own values the built-in agent's run file passes on, as the API sent them
+    /// (`SHARED_KEYS`). Never the model's key or the MCP token.
+    #[serde(skip)]
+    pub shared: serde_json::Map<String, Value>,
+}
+
+/// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
+pub const SHARED_KEYS: [&str; 8] = [
+    "instruction",
+    "history",
+    "person",
+    "workspace",
+    "folder",
+    "rules",
+    "approvalTimeoutSeconds",
+    "workspaceMap",
+];
+
+/// `model.providerId` of a run on Otterflo Cloud's models (contracts/cloud-services.md, "How a run
+/// uses it"): `apiKey` is the run's token for the cloud's model gateway (`ofcm_…`) and `baseUrl`
+/// the gateway's address for the model's provider; `prices` are the cloud's.
+pub const CLOUD_PROVIDER_ID: &str = "cloud";
+
+impl RunContext {
+    pub fn parse(body: &[u8]) -> Result<RunContext, serde_json::Error> {
+        let raw: Value = serde_json::from_slice(body)?;
+        let mut context: RunContext = serde_json::from_value(raw.clone())?;
+        // A cloud run pays the cloud's rates: they win over the runner's table.
+        if context.model.is_cloud() {
+            for price in &mut context.model.prices {
+                price.over_table = true;
+            }
+        }
+        context.run_raw = raw.get("run").cloned().unwrap_or(Value::Null);
+        context.shared = SHARED_KEYS
+            .iter()
+            .filter_map(|key| raw.get(*key).map(|value| (key.to_string(), value.clone())))
+            .collect();
+        Ok(context)
+    }
+
+    pub fn is_coding(&self) -> bool {
+        self.run.agent.harness != BUILT_IN_HARNESS
+    }
+}
+
+/// `hold` and `release`: the MCP server holds one of the run's tool calls for an approval, or no
+/// longer does. The run's clock stops while one is held.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum Control {
+    #[serde(rename = "stop")]
+    Stop {
+        #[serde(rename = "runId")]
+        run_id: String,
+    },
+    #[serde(rename = "resume")]
+    Resume {
+        #[serde(rename = "runId")]
+        run_id: String,
+        #[serde(rename = "approvalId")]
+        approval_id: String,
+        decision: Decision,
+        message: Option<String>,
+        by: Option<PersonRef>,
+    },
+    #[serde(rename = "hold")]
+    Hold {
+        #[serde(rename = "runId")]
+        run_id: String,
+        #[serde(rename = "approvalId")]
+        approval_id: String,
+    },
+    #[serde(rename = "release")]
+    Release {
+        #[serde(rename = "runId")]
+        run_id: String,
+        #[serde(rename = "approvalId")]
+        approval_id: String,
+    },
+}
+
+impl Control {
+    pub fn run_id(&self) -> &str {
+        match self {
+            Control::Stop { run_id }
+            | Control::Resume { run_id, .. }
+            | Control::Hold { run_id, .. }
+            | Control::Release { run_id, .. } => run_id,
+        }
+    }
+}
+
+pub fn is_uuid(value: &str) -> bool {
+    let groups: Vec<&str> = value.split('-').collect();
+    groups.len() == 5
+        && groups
+            .iter()
+            .zip([8, 4, 4, 4, 12])
+            .all(|(group, len)| group.len() == len && group.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+fn field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    fields
+        .iter()
+        .find(|(key, _)| key == name)
+        .map(|(_, value)| value.as_str())
+}
+
+/// The run id in an `otterflo:runs` entry.
+pub fn parse_run_entry(fields: &[(String, String)]) -> Option<String> {
+    field(fields, "runId")
+        .filter(|id| is_uuid(id))
+        .map(str::to_string)
+}
+
+/// A control message in an `otterflo:run-control` entry.
+pub fn parse_control_entry(fields: &[(String, String)]) -> Option<Control> {
+    let run_id = field(fields, "runId").filter(|id| is_uuid(id))?.to_string();
+    let approval = || {
+        field(fields, "approvalId")
+            .filter(|id| is_uuid(id))
+            .map(str::to_string)
+    };
+    match field(fields, "type")? {
+        "stop" => Some(Control::Stop { run_id }),
+        "hold" => Some(Control::Hold {
+            run_id,
+            approval_id: approval()?,
+        }),
+        "release" => Some(Control::Release {
+            run_id,
+            approval_id: approval()?,
+        }),
+        "resume" => {
+            let approval_id = approval()?;
+            let decision = Decision::parse(field(fields, "decision")?)?;
+            let message = field(fields, "message")
+                .map(str::trim)
+                .filter(|m| !m.is_empty())
+                .map(str::to_string);
+            let by = field(fields, "by").and_then(|by| serde_json::from_str::<PersonRef>(by).ok());
+            Some(Control::Resume {
+                run_id,
+                approval_id,
+                decision,
+                message,
+                by,
+            })
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RUN: &str = "3f8e1c2a-0000-4000-8000-000000000001";
+
+    fn fields(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn reads_run_and_control_entries() {
+        assert_eq!(
+            parse_run_entry(&fields(&[("runId", RUN)])).as_deref(),
+            Some(RUN)
+        );
+        assert_eq!(parse_run_entry(&fields(&[("runId", "nope")])), None);
+        assert_eq!(
+            parse_control_entry(&fields(&[("runId", RUN), ("type", "stop")])),
+            Some(Control::Stop { run_id: RUN.into() })
+        );
+        assert_eq!(
+            parse_control_entry(&fields(&[
+                ("runId", RUN),
+                ("type", "resume"),
+                ("approvalId", RUN),
+                ("decision", "deny"),
+                ("message", " Not now "),
+                ("by", r#"{"userId":"u","name":"Alex Morgan"}"#),
+            ])),
+            Some(Control::Resume {
+                run_id: RUN.into(),
+                approval_id: RUN.into(),
+                decision: Decision::Deny,
+                message: Some("Not now".into()),
+                by: Some(PersonRef {
+                    user_id: "u".into(),
+                    name: "Alex Morgan".into()
+                }),
+            })
+        );
+        assert_eq!(
+            parse_control_entry(&fields(&[
+                ("runId", RUN),
+                ("type", "resume"),
+                ("approvalId", RUN),
+                ("decision", "maybe")
+            ])),
+            None
+        );
+        let loose = parse_control_entry(&fields(&[
+            ("runId", RUN),
+            ("type", "resume"),
+            ("approvalId", RUN),
+            ("decision", "allow_once"),
+            ("by", "not json"),
+        ]));
+        assert!(matches!(
+            loose,
+            Some(Control::Resume {
+                by: None,
+                message: None,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn reads_hold_and_release() {
+        assert_eq!(
+            parse_control_entry(&fields(&[
+                ("runId", RUN),
+                ("type", "hold"),
+                ("approvalId", RUN)
+            ])),
+            Some(Control::Hold {
+                run_id: RUN.into(),
+                approval_id: RUN.into()
+            })
+        );
+        assert_eq!(
+            parse_control_entry(&fields(&[
+                ("runId", RUN),
+                ("type", "release"),
+                ("approvalId", RUN)
+            ])),
+            Some(Control::Release {
+                run_id: RUN.into(),
+                approval_id: RUN.into()
+            })
+        );
+        assert_eq!(
+            parse_control_entry(&fields(&[("runId", RUN), ("type", "hold")])),
+            None
+        );
+    }
+
+    #[test]
+    fn sends_control_messages_between_runners_as_json() {
+        let resume = Control::Resume {
+            run_id: RUN.into(),
+            approval_id: RUN.into(),
+            decision: Decision::AllowOnce,
+            message: None,
+            by: None,
+        };
+        let text = serde_json::to_string(&resume).unwrap();
+        assert!(text.contains(r#""type":"resume""#) && text.contains(r#""decision":"allow_once""#));
+        assert_eq!(serde_json::from_str::<Control>(&text).unwrap(), resume);
+    }
+
+    #[test]
+    fn reads_a_context_and_keeps_the_key_out_of_logs() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "workspaceId": "w", "kind": "task", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued", "extra": 1 },
+            "instruction": "Work on MKT-1", "history": [],
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "sk-secret", "baseUrl": null },
+            "mcp": { "url": "http://api:4302/mcp", "token": "ofr_secret", "expiresAt": "2026-11-22T00:00:00Z" },
+            "rules": { "shell": "ask", "*": "ask" }, "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "folder": "/Marketing/Spring launch", "storageUrl": "http://storage:4303",
+            "fastModel": { "provider": "anthropic", "id": "claude-haiku-5-5" }, "approvalTimeoutSeconds": 300,
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert!(context.is_coding());
+        assert_eq!(context.run_raw["extra"], 1);
+        assert_eq!(context.approval_timeout_seconds, Some(300.0));
+        let printed = format!("{context:?}");
+        assert!(!printed.contains("sk-secret") && !printed.contains("ofr_secret"));
+        // A context from before budgets: no spend terms, no prices.
+        assert_eq!(context.spend, None);
+        assert!(context.model.prices.is_empty());
+    }
+
+    #[test]
+    fn tells_agent_files_from_null_from_an_api_before_them() {
+        let mut body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .agent_files,
+            None
+        );
+        body["agentFiles"] = serde_json::Value::Null;
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .agent_files,
+            Some(None)
+        );
+        body["agentFiles"] = serde_json::json!({ "generation": 7, "files": [{ "path": "AGENTS.md", "content": "# Acme" }] });
+        assert_eq!(
+            RunContext::parse(body.to_string().as_bytes())
+                .unwrap()
+                .agent_files,
+            Some(Some(AgentFiles {
+                generation: 7,
+                files: vec![AgentFile {
+                    path: "AGENTS.md".into(),
+                    content: "# Acme".into()
+                }]
+            }))
+        );
+    }
+
+    #[test]
+    fn reads_the_spend_terms_and_the_workspace_prices() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "otterflo", "name": "Otterflo", "harness": "otterflo" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "openai-compatible", "id": "llama3.3:70b", "baseUrl": "http://llm:8000/v1",
+                       "prices": [{ "model": "llama3.3:70b", "input": 0.6, "output": 2.4, "cachedInput": null }] },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "spend": { "borrow": true, "sliceCents": 100 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert_eq!(
+            context.spend,
+            Some(SpendTerms {
+                borrow: true,
+                slice_cents: 100.0
+            })
+        );
+        assert_eq!(context.model.prices.len(), 1);
+        assert_eq!(context.model.prices[0].output, 2.4);
+        assert!(!context.model.prices[0].over_table);
+    }
+
+    #[test]
+    fn reads_a_cloud_run_whose_prices_are_otterflo_clouds() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+            "instruction": "Hi",
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5", "apiKey": "ofcm_secret", "baseUrl": "https://cloud.otterflo.com/models/anthropic",
+                       "providerId": "cloud", "keyUnreadable": false,
+                       "prices": [{ "model": "claude-sonnet-5-5", "input": 2, "output": 10, "cachedInput": 0.1 }] },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        assert!(context.model.is_cloud());
+        assert!(context.model.prices.iter().all(|price| price.over_table));
+        assert!(!format!("{context:?}").contains("ofcm_secret"));
+    }
+
+    #[test]
+    fn knows_a_uuid() {
+        assert!(is_uuid(RUN));
+        assert!(is_uuid("3F8E1C2A-0000-4000-8000-00000000000A"));
+        assert!(!is_uuid("3f8e1c2a-0000-4000-8000-00000000000"));
+        assert!(!is_uuid("3f8e1c2a00004000800000000000001"));
+    }
+}

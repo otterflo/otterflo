@@ -1,0 +1,5 @@
+// The drive extension again, for the dev host: the same sources under the dev ids and groups.
+#include "Extension.xcconfig"
+
+OTTERFLO_BUNDLE_PREFIX = com.otterflo.desktop.dev
+PRODUCT_NAME = OtterfloDevDrive

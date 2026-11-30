@@ -1,0 +1,90 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Hold TypeScript on 6.x. TypeScript 7 has no stable compiler API yet, and the tools that call it
+# don't support 7: @nestjs/cli (nest build and watch; it depends on typescript ~6.0),
+# @swc-node/register (migrations), openapi-typescript and typescript-eslint.
+overrides:
+  typescript: 6.0.3
+
+allowBuilds:
+  '@scarf/scarf': false
+  '@swc/core': true
+  esbuild: true
+  sharp: false
+  unrs-resolver: false
+
+# New versions wait 7 days (docs/development.md, "Package age"): a hijacked release is usually caught
+# and pulled within days, so pnpm installs nothing published less than 10080 minutes ago,
+# in a resolution or in the lockfile check.
+minimumReleaseAge: 10080
+# Exact versions allowed before they are 7 days old: the ones already locked when the rule
+# came in (2026-11-25), and any urgent security fix. Each entry covers that version only;
+# remove it once the version is 7 days old.
+minimumReleaseAgeExclude:
+  - '@ai-sdk/anthropic@4.0.107'
+  - '@ai-sdk/openai-compatible@3.0.94'
+  - '@ai-sdk/provider-utils@5.0.83'
+  - '@babel/generator@7.29.15'
+  - '@babel/helper-string-parser@7.29.15'
+  - '@babel/helpers@7.29.15'
+  - '@babel/parser@7.29.15'
+  - '@babel/plugin-transform-typescript@7.29.15'
+  - '@babel/traverse@7.29.15'
+  - '@babel/types@7.29.15'
+  - '@hono/node-server@2.1.11'
+  - '@posthog/core@1.69.2'
+  - '@posthog/types@1.427.0'
+  - '@tanstack/query-core@5.108.2'
+  - '@tanstack/react-query@5.108.2'
+  - '@tiptap/core@3.35.0'
+  - '@tiptap/extension-blockquote@3.35.0'
+  - '@tiptap/extension-bold@3.35.0'
+  - '@tiptap/extension-bubble-menu@3.35.0'
+  - '@tiptap/extension-bullet-list@3.35.0'
+  - '@tiptap/extension-code@3.35.0'
+  - '@tiptap/extension-code-block@3.35.0'
+  - '@tiptap/extension-document@3.35.0'
+  - '@tiptap/extension-dropcursor@3.35.0'
+  - '@tiptap/extension-floating-menu@3.35.0'
+  - '@tiptap/extension-gapcursor@3.35.0'
+  - '@tiptap/extension-hard-break@3.35.0'
+  - '@tiptap/extension-heading@3.35.0'
+  - '@tiptap/extension-horizontal-rule@3.35.0'
+  - '@tiptap/extension-image@3.35.0'
+  - '@tiptap/extension-italic@3.35.0'
+  - '@tiptap/extension-link@3.35.0'
+  - '@tiptap/extension-list@3.35.0'
+  - '@tiptap/extension-list-item@3.35.0'
+  - '@tiptap/extension-list-keymap@3.35.0'
+  - '@tiptap/extension-ordered-list@3.35.0'
+  - '@tiptap/extension-paragraph@3.35.0'
+  - '@tiptap/extension-strike@3.35.0'
+  - '@tiptap/extension-table@3.35.0'
+  - '@tiptap/extension-text@3.35.0'
+  - '@tiptap/extension-underline@3.35.0'
+  - '@tiptap/extensions@3.35.0'
+  - '@tiptap/markdown@3.35.0'
+  - '@tiptap/pm@3.35.0'
+  - '@tiptap/react@3.35.0'
+  - '@tiptap/starter-kit@3.35.0'
+  - '@tiptap/suggestion@3.35.0'
+  - 'baseline-browser-mapping@2.11.39'
+  - 'electron-to-chromium@1.5.492'
+  - 'express-rate-limit@8.7.5'
+  - 'jose@6.2.18'
+  - 'libphonenumber-js@1.13.17'
+  - 'mdast-util-find-and-replace@3.0.5'
+  - 'mdast-util-gfm-autolink-literal@2.1.2'
+  - 'mdast-util-mdx-jsx@3.2.2'
+  - 'mdast-util-to-markdown@2.2.4'
+  - 'prosemirror-history@1.5.2'
+  - 'prosemirror-inputrules@1.7.0'
+  - 'prosemirror-schema-list@1.6.1'
+  - 'prosemirror-transform@1.12.7'
+  - 'prosemirror-view@1.43.1'
+  - 'socks@2.8.11'
+  - 'source-map-js@1.2.4'
+  - 'stringify-entities@4.0.5'
+  - 'tinybench@6.2.4'

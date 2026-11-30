@@ -1,0 +1,226 @@
+import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { Checkbox } from "@otterflo/ui/components/checkbox";
+import { HugeiconsIcon, Image01Icon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { env } from "@/env";
+import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } from "./urls";
+
+/*
+ * Markdown that people and agents write, made safe to show: agent answers in chats, task
+ * descriptions and comments. Reading text at 13px on a 20px line (docs/design.md), small
+ * headings, gray bullets, Geist Mono for code, 28px table rows.
+ *
+ * - Raw HTML is ignored, and links keep react-markdown's URL check (no `javascript:`); they open
+ *   in a new tab with no referrer.
+ * - Images load only from the app, the storage service, `data:` and `blob:` (./urls.ts). Any
+ *   other image is a link showing its host, so text can't make the browser call out on its own.
+ * - Checklist items (`- [ ]`) draw the kit checkbox where the bullet would be. It ticks only
+ *   when the caller passes `onToggleTask`; otherwise the list is read-only.
+ * - Keyboard focus is one shade darker, never a browser ring.
+ *
+ * Load it through `Markdown` (./index.tsx), which keeps react-markdown out of the main bundle.
+ */
+
+export interface MarkdownProps {
+  text: string;
+  className?: string;
+  /** Origins images may load from. Default: the app's and the storage service's. */
+  imageOrigins?: readonly string[];
+  /** Resolves relative URLs. Default: the page's own address. */
+  base?: string;
+  /**
+   * Makes checklist items tickable: called with the item's 1-based line in `text`, for the caller
+   * to flip `[ ]` and `[x]` there. Without it, checklists are read-only.
+   */
+  onToggleTask?: (line: number) => void;
+}
+
+type HastElement = NonNullable<ExtraProps["node"]>;
+type HastChild = HastElement["children"][number];
+
+const isElement = (child: HastChild | undefined, tagName: string): child is HastElement =>
+  child?.type === "element" && child.tagName === tagName;
+
+/** The GFM checkbox of a checklist item: first in the item, or in its first paragraph. */
+function taskCheckbox(item: HastElement): HastElement | null {
+  const first = item.children.find((child) => child.type === "element");
+  const holder = isElement(first, "p") ? first.children : item.children;
+  const input = holder.find((child): child is HastElement => isElement(child, "input"));
+  return input && input.properties.type === "checkbox" ? input : null;
+}
+
+/** The item's own words, without its nested lists: the checkbox's name. */
+function itemText(node: HastChild): string {
+  if (node.type === "text") return node.value;
+  if (node.type !== "element" || node.tagName === "ul" || node.tagName === "ol") return "";
+  return node.children.map(itemText).join("");
+}
+
+const linkClassName =
+  "rounded-[2px] text-link underline-offset-4 outline-none hover:underline focus-visible:text-primary-hover focus-visible:underline focus-visible:decoration-2 dark:focus-visible:text-link";
+
+function pageOrigin(): string {
+  const origin = globalThis.location?.origin;
+  return origin && origin !== "null" ? origin : "http://localhost";
+}
+
+export interface ComponentOptions {
+  policy: ImagePolicy;
+  base: string;
+  onToggleTask?: (line: number) => void;
+}
+
+/** How each Markdown element draws. Exported for the tests. */
+export function markdownComponents({ policy, base, onToggleTask }: ComponentOptions): Components {
+  return {
+    h1: ({ node: _node, className, ...props }) => <h3 className={cn("pt-1 text-md leading-5 font-semibold", className)} {...props} />,
+    h2: ({ node: _node, className, ...props }) => <h4 className={cn("pt-1 text-sm font-semibold", className)} {...props} />,
+    h3: ({ node: _node, className, ...props }) => <h5 className={cn("text-sm font-semibold", className)} {...props} />,
+    h4: ({ node: _node, className, ...props }) => <h6 className={cn("text-sm font-semibold", className)} {...props} />,
+    p: ({ node: _node, className, ...props }) => <p className={cn("text-sm leading-5", className)} {...props} />,
+    strong: ({ node: _node, className, ...props }) => <strong className={cn("font-semibold", className)} {...props} />,
+    a: ({ node: _node, className, href, children, ...props }) =>
+      // A link whose URL was removed (`javascript:` and the like) stays as its text.
+      href ? (
+        <a className={cn(linkClassName, className)} href={href} target="_blank" rel="noreferrer noopener" {...props}>
+          {children}
+        </a>
+      ) : (
+        <span className={className}>{children}</span>
+      ),
+    img: ({ node: _node, src, alt, title }) => {
+      const decision = decideImage(typeof src === "string" ? src : null, policy, base);
+      if (decision.load) {
+        return (
+          <img
+            src={decision.src}
+            alt={alt ?? ""}
+            title={title}
+            loading="lazy"
+            decoding="async"
+            referrerPolicy="no-referrer"
+            className="max-h-96 max-w-full rounded-md border border-border"
+          />
+        );
+      }
+      const label = alt?.trim() || "Image";
+      if (!decision.href) return <span className="text-muted-foreground">{label}</span>;
+      // An image from elsewhere: the person can open it, but nothing loads by itself.
+      return (
+        <a
+          href={decision.href}
+          target="_blank"
+          rel="noreferrer noopener"
+          title={decision.href}
+          className={cn(linkClassName, "inline-flex max-w-full items-center gap-1 align-bottom")}
+        >
+          <HugeiconsIcon icon={Image01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">{label}</span>
+          <span className="shrink-0 text-muted-foreground">{decision.host}</span>
+        </a>
+      );
+    },
+    ul: ({ node: _node, className, ...props }) => (
+      <ul className={cn("flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground", className)} {...props} />
+    ),
+    ol: ({ node: _node, className, ...props }) => (
+      <ol className={cn("flex list-decimal flex-col gap-1 pl-5 marker:text-muted-foreground", className)} {...props} />
+    ),
+    li: ({ node, className, children, ...props }) => {
+      const checkbox = node ? taskCheckbox(node) : null;
+      if (!node || !checkbox) {
+        return (
+          <li className={cn("text-sm leading-5", className)} {...props}>
+            {children}
+          </li>
+        );
+      }
+      // A checklist item: the box takes the bullet's place (the list's 20px inset), so its text
+      // lines up with the other items'.
+      const line = node.position?.start.line;
+      const toggle = onToggleTask && line ? () => onToggleTask(line) : undefined;
+      return (
+        <li className={cn("flex list-none items-start gap-1.5 text-sm leading-5", className)} {...props}>
+          <Checkbox
+            checked={checkbox.properties.checked === true}
+            disabled={!toggle}
+            onCheckedChange={toggle}
+            aria-label={itemText(node).replace(/\s+/g, " ").trim() || "Checklist item"}
+            className="mt-[3px] -ml-5 size-3.5 rounded-[4px]"
+          />
+          <div className="min-w-0 flex-1">{children}</div>
+        </li>
+      );
+    },
+    // GFM's own checkbox: the item above draws the kit's instead.
+    input: () => null,
+    blockquote: ({ node: _node, className, ...props }) => (
+      <blockquote className={cn("border-l-2 border-border pl-3 text-muted-foreground", className)} {...props} />
+    ),
+    code: ({ node: _node, className, ...props }) => (
+      <code
+        className={cn(
+          "rounded-[4px] border border-border bg-muted px-1 py-px font-mono text-xs [pre_&]:border-0 [pre_&]:bg-transparent [pre_&]:p-0",
+          className,
+        )}
+        {...props}
+      />
+    ),
+    pre: ({ node: _node, className, ...props }) => (
+      <pre
+        className={cn("overflow-x-auto rounded-md border border-border bg-muted px-3 py-2.5 font-mono text-xs leading-[18px]", className)}
+        {...props}
+      />
+    ),
+    table: ({ node: _node, className, ...props }) => (
+      <div className="overflow-x-auto">
+        <table className={cn("w-full border-collapse text-sm", className)} {...props} />
+      </div>
+    ),
+    th: ({ node: _node, className, ...props }) => (
+      <th className={cn("h-7 border-b border-border px-2 text-left text-xs font-medium text-muted-foreground", className)} {...props} />
+    ),
+    td: ({ node: _node, className, ...props }) => <td className={cn("h-7 border-b border-border px-2", className)} {...props} />,
+    hr: ({ node: _node, className, ...props }) => <hr className={cn("border-border", className)} {...props} />,
+  };
+}
+
+const plugins = [remarkGfm];
+
+/** The Markdown tree with the app's rules. Exported for the tests. */
+export function markdownElement(text: string, parts: Components) {
+  return (
+    <ReactMarkdown remarkPlugins={plugins} components={parts} urlTransform={markdownUrlTransform} skipHtml>
+      {text}
+    </ReactMarkdown>
+  );
+}
+
+const MarkdownRenderer = memo(function MarkdownRenderer({ text, className, imageOrigins: origins, base, onToggleTask }: MarkdownProps) {
+  const page = base ?? pageOrigin();
+  // The newest handler, read when a box is ticked. The parts depend only on whether ticking is
+  // on: new parts would remount every element and drop the focus on the box just ticked.
+  const toggleTask = useRef(onToggleTask);
+  useLayoutEffect(() => {
+    toggleTask.current = onToggleTask;
+  });
+  const tickable = Boolean(onToggleTask);
+  const parts = useMemo(
+    () =>
+      markdownComponents({
+        policy: { origins: origins ?? imageOrigins([pageOrigin(), env.storageUrl]) },
+        base: page,
+        onToggleTask: tickable ? (line) => toggleTask.current?.(line) : undefined,
+      }),
+    [origins, page, tickable],
+  );
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-2.5 text-sm leading-5 break-words text-foreground", className)}>
+      {markdownElement(text, parts)}
+    </div>
+  );
+});
+
+export default MarkdownRenderer;

@@ -1,0 +1,154 @@
+import {
+  Check,
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryColumn,
+  type Relation,
+} from 'typeorm';
+import { User } from '../../users/entities/user.entity.js';
+import { Run } from '../../runs/entities/run.entity.js';
+import { AgentConnection } from '../../agent-connections/entities/agent-connection.entity.js';
+import { ApiKey } from '../../api-keys/entities/api-key.entity.js';
+import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+
+export const APPROVAL_STATUSES = ['pending', 'allowed', 'denied', 'canceled', 'expired'] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+export const APPROVAL_DECISIONS = ['allow_once', 'always_allow', 'deny'] as const;
+export type ApprovalDecision = (typeof APPROVAL_DECISIONS)[number];
+
+/**
+ * Who waits for the answer: the runner, for a coding agent's own tools, until `expiresAt`
+ * (`worker`, the name from before the runner); or the MCP server, which holds the agent's tool
+ * call until `expiresAt`.
+ */
+export const APPROVAL_SOURCES = ['worker', 'mcp'] as const;
+export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
+
+const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
+
+/**
+ * A tool call waiting for the person a run acts for (contracts/agent-runs.md, "Approvals").
+ * The runner, or the MCP server for a call it holds, picks the id and sends it in
+ * `approval.requested`; the API stores it. `canceled` means the run ended before anyone
+ * answered, and `expired` that nobody answered in time.
+ */
+@Entity({ name: 'approvals' })
+@Index(['workspaceId', 'requestedFor', 'status', 'createdAt'])
+// Partial indexes for the run-events leader's approval sweeps, created by a migration:
+@Index('idx_approvals_mcp_pending_expires_at', { synchronize: false })
+@Index('idx_approvals_worker_decided_at', { synchronize: false })
+@Check(`"status" IN (${list(APPROVAL_STATUSES)})`)
+@Check(`"decision" IS NULL OR "decision" IN (${list(APPROVAL_DECISIONS)})`)
+@Check(`"source" IN (${list(APPROVAL_SOURCES)})`)
+// A run's card, a connected agent's, or an API key's (contracts/agents-anywhere.md, "Attribution"): exactly one.
+@Check(`num_nonnulls("run_id", "connection_id", "api_key_id") = 1`)
+export class Approval {
+  @PrimaryColumn({ type: 'uuid' })
+  id: string;
+
+  /** The tool's name, as the agent sees it: `write_file`. */
+  @Column({ type: 'text' })
+  tool: string;
+
+  /** Short and plain: "Save plan.md". */
+  @Column({ type: 'text' })
+  title: string;
+
+  /** One plain sentence. */
+  @Column({ type: 'text' })
+  details: string;
+
+  /** The tool's input, with secrets removed. */
+  @Column({ type: 'jsonb', default: () => "'{}'" })
+  input: Record<string, unknown>;
+
+  @Column({ type: 'text', default: 'pending' })
+  status: ApprovalStatus;
+
+  @Column({ type: 'text', nullable: true })
+  decision: ApprovalDecision | null;
+
+  /** What the person said with the decision; a denial's reason goes back to the agent. */
+  @Column({ type: 'text', nullable: true })
+  message: string | null;
+
+  @Column({ type: 'timestamptz', nullable: true })
+  decidedAt: Date | null;
+
+  @Column({ type: 'text', default: 'worker' })
+  source: ApprovalSource;
+
+  /**
+   * When the card expires if nobody answers, and the agent is told to carry on without the tool:
+   * calls the MCP server holds, and coding agents' own asks. Null: the run waits as long as it
+   * takes (cards from before every run had a runner and an expiry).
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  expiresAt: Date | null;
+
+  /** When the call an allowed approval let through ran. An approval lets one call through. */
+  @Column({ type: 'timestamptz', nullable: true })
+  usedAt: Date | null;
+
+  /**
+   * A write to an app account (contracts/plugins.md, "Approval cards for writes"): the account,
+   * the API, the preview of what goes out. Null on every other card.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  plugin: Record<string, unknown> | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+
+  /** The run that asks; null for a local session's card (`connectionId` or `apiKeyId`). */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  runId: string | null;
+  @ManyToOne(() => Run, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'run_id' })
+  run?: Relation<Run>;
+
+  /** The connected agent that asks, from the person's own computer (contracts/agents-anywhere.md, "Asking"). */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  connectionId: string | null;
+  @ManyToOne(() => AgentConnection, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'connection_id' })
+  connection?: Relation<AgentConnection>;
+
+  /** The API key whose client asks (scripts and agents that can't sign in). */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  apiKeyId: string | null;
+  @ManyToOne(() => ApiKey, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'api_key_id' })
+  apiKey?: Relation<ApiKey>;
+
+  /** A local session's agent as the card shows it: "Claude Code on Alex's Mac". Null on a run's card. */
+  @Column({ type: 'jsonb', nullable: true })
+  agent: { id: string | null; name: string; device: string | null } | null;
+
+  @Column({ type: 'uuid' })
+  workspaceId: string;
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
+  /** The person the run acts for. Only they can decide. */
+  @Column({ type: 'uuid' })
+  requestedFor: string;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'requested_for' })
+  requester?: Relation<User>;
+
+  @Column({ type: 'uuid', nullable: true })
+  decidedBy: string | null;
+  @ManyToOne(() => User, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'decided_by' })
+  decider?: Relation<User>;
+}

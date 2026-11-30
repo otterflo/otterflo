@@ -1,0 +1,22 @@
+[package]
+name = "otterflo-chunk"
+description = "Content-defined chunking, hashing and the version manifest format for Otterflo"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+default = []
+# JSON (de)serialization of the manifest types, in the wire format of contracts/storage-api.yaml.
+serde = ["dep:serde", "dep:base64"]
+
+[dependencies]
+blake3.workspace = true
+fastcdc.workspace = true
+base64 = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true

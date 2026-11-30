@@ -1,0 +1,32 @@
+import { createRequire } from "node:module";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { defineConfig } from "vitest/config";
+
+const src = fileURLToPath(new URL("./src", import.meta.url));
+const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
+const designSrc = fileURLToPath(new URL("../../packages/design/src/index.ts", import.meta.url));
+const require = createRequire(import.meta.url);
+// Hugeicons' ESM entry re-exports each of its ~6,000 icons from a file of its own, so every test
+// file that touches an icon loaded thousands of modules (over half a second each, more under
+// load). Its CommonJS build is one file with the same named exports; tests load that instead.
+const hugeicons = path.join(path.dirname(require.resolve("@hugeicons/core-free-icons/package.json", { paths: [uiSrc] })), "dist/cjs/index.js");
+
+export default defineConfig({
+  resolve: {
+    alias: [
+      { find: /^@\//, replacement: `${src}/` },
+      // packages/ui imports its own files by package name, as in vite.config.ts.
+      { find: /^@otterflo\/ui\/(components|lib|hooks)\//, replacement: `${uiSrc}/$1/` },
+      // @otterflo/design from its source, as in vite.config.ts.
+      { find: /^@otterflo\/design$/, replacement: designSrc },
+      { find: /^@hugeicons\/core-free-icons$/, replacement: hugeicons },
+    ],
+  },
+  test: {
+    // The data layer is plain TypeScript; tests inject fakes for fetch, timers and WebSocket.
+    environment: "node",
+    include: ["src/**/*.test.ts"],
+    setupFiles: ["./vitest.setup.ts"],
+  },
+});

@@ -1,0 +1,54 @@
+import { childrenOf, shareRoots, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { isDesignNode } from "./display-name";
+import type { EditIntent } from "./files-store";
+
+/** One line of the explorer: a node, or the field for naming a new one. */
+export type ExplorerRow =
+  | { type: "node"; node: TreeNode; depth: number }
+  | { type: "create"; parentId: string; kind: "file" | "folder"; depth: number };
+
+/**
+ * Team folders in the order of the workspace's teams (General first), then any others by name.
+ * The API lists teams oldest first, which is the order on the Paper boards.
+ */
+export function orderedRoots(state: TreeState, teamRootOrder: readonly string[]): TreeNode[] {
+  const roots = shareRoots(state);
+  const rank = new Map(teamRootOrder.map((rootId, index) => [rootId, index]));
+  return [...roots].sort((a, b) => {
+    const ra = rank.get(a.id) ?? Number.MAX_SAFE_INTEGER;
+    const rb = rank.get(b.id) ?? Number.MAX_SAFE_INTEGER;
+    return ra - rb;
+  });
+}
+
+/**
+ * The rows the explorer shows: team folders, and the contents of each open folder, depth
+ * first. A new file or folder being named appears at the top of its folder. A design (a `.design`
+ * folder) is one row: its files stay out of the tree (contracts/design.md, "In Files").
+ */
+export function explorerRows(
+  state: TreeState,
+  roots: readonly TreeNode[],
+  expanded: ReadonlySet<string>,
+  edit: EditIntent | null,
+): ExplorerRow[] {
+  const rows: ExplorerRow[] = [];
+  const creating = edit?.mode === "create" ? edit : null;
+
+  const visit = (node: TreeNode, depth: number) => {
+    rows.push({ type: "node", node, depth });
+    if (node.kind !== "folder" || isDesignNode(node) || !expanded.has(node.id)) return;
+    if (creating && creating.parentId === node.id) {
+      rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth: depth + 1 });
+    }
+    for (const child of childrenOf(state, node.id)) visit(child, depth + 1);
+  };
+
+  for (const root of roots) visit(root, 0);
+  return rows;
+}
+
+/** The row to focus after pressing ← on `id`: its folder, unless it is an open folder (then it closes). */
+export function parentRowId(state: TreeState, id: string): string | null {
+  return state.nodes.get(id)?.parentId ?? null;
+}

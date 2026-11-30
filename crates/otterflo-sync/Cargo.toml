@@ -1,0 +1,62 @@
+[package]
+name = "otterflo-sync"
+description = "Otterflo's sync engine: workspace items, downloads, uploads, conflicts and the change feed over the storage API, for File Provider (through UniFFI) and the CLI"
+version.workspace = true
+license = "MIT"
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+# `lib` for Rust users (the demo, the CLI, the Tauri app), `staticlib` for the File Provider
+# extension (Xcode links it), `cdylib` for UniFFI's library mode (bindings are read from it).
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[features]
+default = []
+# The `uniffi-bindgen` binary, for scripts/swift-bindings.sh only.
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+[[bin]]
+name = "otterflo-sync-demo"
+path = "src/bin/otterflo-sync-demo.rs"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+otterflo-chunk = { workspace = true, features = ["serde"] }
+async-trait.workspace = true
+base64.workspace = true
+bytes.workspace = true
+chrono.workspace = true
+futures.workspace = true
+mime_guess.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+# The feed over wss:// in production; rustls with the provider the workspace already uses.
+tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
+tracing.workspace = true
+tracing-subscriber.workspace = true
+# Claude Code's labels: paths compare Unicode-normalized, like names in storage.
+unicode-normalization.workspace = true
+uuid.workspace = true
+# Not in the workspace yet. Versions are at least 7 days old (docs/development.md, "Package age").
+# rusqlite 0.43.0 (2026-11-15) uses libsqlite3-sys 0.40, the one sqlx-sqlite already locks.
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+# notify 8.2.2 (2026-11-08): the folder watcher of the mirror (the demo and the CLI).
+notify = "=8.2.2"
+# uniffi 0.32.2 (2026-09-23): the Swift bindings.
+uniffi = { version = "=0.32.2", default-features = false }
+# ignore 0.4.34 (2026-10-27): a workspace folder's `.gitignore` files, read as git reads them
+# (src/folder_rules.rs). Its globset is held at 0.4.21 (2026-10-27) in Cargo.lock.
+ignore = "=0.4.34"
+
+[dev-dependencies]
+# SHA-256 for the PKCE challenge of the tests' desktop sign-in.
+aws-lc-rs.workspace = true

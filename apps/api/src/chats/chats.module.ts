@@ -1,0 +1,36 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { RunsModule } from '../runs/runs.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
+import { SearchIndexModule } from '../search/search-index.module.js';
+import { TokensModule } from '../tokens/tokens.module.js';
+import { User } from '../users/entities/user.entity.js';
+import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { ChatsController } from './controllers/chats.controller.js';
+import { ChatPostsService } from './services/chat-posts.service.js';
+import { ChatsService } from './services/chats.service.js';
+import { ChatMember } from './entities/chat-member.entity.js';
+import { ChatMessage } from './entities/chat-message.entity.js';
+import { Chat } from './entities/chat.entity.js';
+
+/** Chats, their messages and their sharing (contracts/chat-sharing.md). */
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([Chat, ChatMessage, ChatMember, User]),
+    WorkspacesModule,
+    RunsModule,
+    AgentSettingsModule,
+    SharingModule,
+    // Storage tokens, to find the folder of each attached file.
+    TokensModule,
+    // The search index's hooks (contracts/search.md).
+    SearchIndexModule,
+  ],
+  controllers: [ChatsController],
+  // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").
+  providers: [ChatsService, ChatPostsService],
+  // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
+  exports: [ChatPostsService, ChatsService],
+})
+export class ChatsModule {}

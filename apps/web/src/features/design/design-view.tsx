@@ -1,0 +1,645 @@
+import type { DesignOp } from "@otterflo/design";
+import { Button } from "@otterflo/ui/components/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@otterflo/ui/components/dropdown-menu";
+import { KeepBar } from "@otterflo/ui/components/keep-bar";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Switch } from "@otterflo/ui/components/switch";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
+import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import type { TreeNode } from "@/lib/tree/tree-state";
+import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
+import { AgentBanner } from "./activity/agent-banner";
+import { useDesignActivity } from "./activity/use-activity";
+import { useDesignReview } from "./activity/use-review";
+import type { TextEditing } from "./canvas/artboard-host";
+import { withAssetUrls } from "./canvas/artboard-html";
+import { Canvas, type ArtboardBadge, type CanvasArtboardView } from "./canvas/canvas";
+import { CanvasController } from "./canvas/canvas-controller";
+import { arrowDelta, moveOps, nudgeFlowOps, type DragSubject } from "./canvas/drag-ops";
+import { fitView, nextArtboardPlace, nextZoomStep, previousZoomStep, revealRect, zoomAt, type Rect, type Viewport } from "./canvas/geometry";
+import { normalizeSelection } from "./canvas/hit-test";
+import { fittedImage, imageHtml, insertOps } from "./canvas/insert";
+import { designKeyAction, isTypingTarget, type DesignKeyAction } from "./canvas/keys";
+import { DesignToolbar } from "./canvas/toolbar";
+import { setDesignFocus } from "./design-focus";
+import { designExtensions, type DesignApi, type DesignSelection, type DesignTool } from "./extensions";
+import { HtmlView } from "./html-view";
+import { Inspector } from "./inspector/inspector";
+import { autoLayoutStyles, CANVAS_SECTIONS } from "./inspector/sections";
+import { elementChildren, findNode, isAbsolute, parentMap } from "./layers/layer-tree";
+import { LayersPanel } from "./layers/layers-panel";
+import { engineFor, useDesign } from "./use-design";
+
+// The plug-ins (brand-kit/, export/, present/, live-data/, comments/, …) register themselves.
+import.meta.glob("./*/register.ts", { eager: true });
+
+/*
+ * A design open in Files (W105–W112, contracts/design.md): the file bar, the toolbar, the
+ * Artboards and Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom
+ * the Keep and Rewind bar and the plug-ins' bars. While an agent designs, an orange banner sits
+ * over the canvas with Stop.
+ */
+
+const EMPTY: DesignSelection = { artboard: null, oids: [] };
+const NARROW = 820;
+
+/**
+ * Where each open design was left, for this page's life: the view and the selection come back
+ * when its tab is shown again, or when the chat is shown or hidden beside it.
+ */
+const remembered = new Map<string, { view: Viewport; selection: DesignSelection }>();
+
+export function DesignView({ node }: { node: TreeNode }) {
+  const { session, state, design, css, fontsLoaded, readOnly, files } = useDesign(node);
+  const controller = useMemo(() => new CanvasController(), []);
+  const extensions = useMemo(() => designExtensions(), []);
+  const sections = useMemo(() => [...CANVAS_SECTIONS, ...extensions.inspectorSections].sort((a, b) => a.order - b.order), [extensions]);
+  const mac = useMemo(() => detectPlatform() === "mac", []);
+
+  const memory = remembered.get(node.id);
+  const [selection, setSelection] = useState<DesignSelection>(memory?.selection ?? EMPTY);
+  const [tool, setTool] = useState<DesignTool>("move");
+  const [view, setView] = useState<Viewport>(memory?.view ?? { x: 48, y: 48, zoom: 0.2 });
+  const [rightPanel, setRightPanel] = useState("inspector");
+  const [htmlOpen, setHtmlOpen] = useState(false);
+  const [editing, setEditing] = useState<TextEditing | null>(null);
+  const [panning, setPanning] = useState(false);
+  const [narrow, setNarrow] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const fitted = useRef(Boolean(memory));
+  useEffect(() => {
+    remembered.set(node.id, { view, selection });
+  }, [node.id, view, selection]);
+
+  const activity = useDesignActivity(node.id);
+  const order = useMemo(() => state.artboards.map((artboard) => artboard.id), [state.artboards]);
+  const review = useDesignReview(files, order);
+
+  // Layers that went away (an agent's change, someone else's save) leave the selection.
+  useEffect(() => {
+    if (!selection.artboard) return;
+    const artboard = state.artboards.find((each) => each.id === selection.artboard);
+    if (!artboard) {
+      setSelection(EMPTY);
+      return;
+    }
+    const parents = parentMap(artboard.tree);
+    const kept = normalizeSelection(selection.oids, (oid) => parents.get(oid) ?? null, (oid) => parents.has(oid));
+    if (kept.length !== selection.oids.length) setSelection({ artboard: kept.length ? artboard.id : null, oids: kept });
+  }, [state.artboards]);
+
+  // The chat's chip names the selected layer.
+  useEffect(() => {
+    const artboard = state.artboards.find((each) => each.id === selection.artboard);
+    const oid = selection.oids[0];
+    const layer = artboard && oid ? findNode(artboard.tree, oid) : null;
+    setDesignFocus(
+      node.id,
+      artboard && layer ? { label: layer.label, artboard: artboard.id, oid: layer.oid === artboard.tree.root.oid ? null : layer.oid } : null,
+    );
+  }, [node.id, selection, state.artboards]);
+  useEffect(() => () => setDesignFocus(node.id, null), [node.id]);
+
+  // Narrow (the chat or a task beside it): the canvas keeps the room, the layers panel goes.
+  useLayoutEffect(() => {
+    const element = rootRef.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setNarrow(element.clientWidth < NARROW));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+
+  const apply = useCallback(
+    (artboard: string, ops: DesignOp[]) => {
+      if (readOnly || ops.length === 0) return null;
+      const outcome = session.apply(artboard, ops);
+      if (outcome && outcome.removed.length > 0) toast(`Some of that isn't allowed in a design, so it was left out`);
+      return outcome;
+    },
+    [session, readOnly],
+  );
+
+  const rects = useCallback(
+    (ids?: readonly string[]) =>
+      (ids ?? state.artboards.map((artboard) => artboard.id)).map((id) => controller.rect(id)).filter((rect): rect is Rect => rect !== null),
+    [controller, state.artboards],
+  );
+
+  const reveal = useCallback(
+    (artboard: string, oid?: string | null) => {
+      const rect = oid ? controller.canvasBox(artboard, oid) : controller.rect(artboard);
+      if (!rect) return;
+      setView((current) => revealRect(current, rect, controller.viewportSize()));
+    },
+    [controller],
+  );
+
+  const select = useCallback((next: DesignSelection) => {
+    setSelection(next);
+  }, []);
+
+  const api = useMemo<DesignApi>(
+    () => ({
+      design,
+      selection,
+      select,
+      tool,
+      setTool,
+      apply: (artboard, ops) => void apply(artboard, ops),
+      updateManifest: (change) => {
+        if (!readOnly) session.updateManifest(change);
+      },
+      zoom: view.zoom,
+      toViewport: (artboard, x, y) => controller.toViewport(artboard, x, y),
+      measure: (artboard, oid) => controller.measure(artboard, oid),
+      rightPanel,
+      setRightPanel,
+      readOnly,
+      reveal,
+      agentTargets: activity.targets.map((target) => ({ artboard: target.artboard, oids: target.oids, agent: target.run.agent })),
+    }),
+    // `fontsLoaded` and `view` change what is measured.
+    [design, selection, select, tool, apply, readOnly, session, view, controller, rightPanel, reveal, activity.targets, fontsLoaded],
+  );
+
+  // Plug-ins' render transforms run as hooks, in the order they registered.
+  const transforms = extensions.renderTransforms.map((transform) => transform.useTransform(api));
+  const artboardViews = useMemo<CanvasArtboardView[]>(
+    () =>
+      state.artboards.map((artboard) => {
+        let html = artboard.html;
+        for (const transform of transforms) if (transform) html = transform(artboard.id, html);
+        return { id: artboard.id, tree: artboard.tree, shown: withAssetUrls(html, design.assetUrl) };
+      }),
+    [state.artboards, design.assetUrl, ...transforms],
+  );
+
+  // Open on the whole design, once its artboards have drawn.
+  useLayoutEffect(() => {
+    if (fitted.current || !state.loaded) return;
+    const size = controller.viewportSize();
+    if (size.width === 0) return;
+    const all = rects();
+    if (state.artboards.length > 0 && all.length < state.artboards.length) return;
+    fitted.current = true;
+    if (all.length > 0) setView(fitView(all, size, { maxZoom: 1 }));
+  });
+
+  const viewportCenter = () => {
+    const size = controller.viewportSize();
+    return { x: size.width / 2, y: size.height / 2 };
+  };
+
+  function zoom(action: "in" | "out" | "fit" | "selection" | number) {
+    const size = controller.viewportSize();
+    if (action === "in") setView((current) => zoomAt(current, nextZoomStep(current.zoom), viewportCenter()));
+    else if (action === "out") setView((current) => zoomAt(current, previousZoomStep(current.zoom), viewportCenter()));
+    else if (action === "fit") {
+      const all = rects();
+      if (all.length > 0) setView(fitView(all, size, { maxZoom: 1 }));
+    } else if (action === "selection") {
+      const boxes = selection.artboard ? selection.oids.map((oid) => controller.canvasBox(selection.artboard!, oid)).filter((box): box is Rect => box !== null) : [];
+      const target = boxes.length > 0 ? boxes : rects();
+      if (target.length > 0) setView(fitView(target, size, { maxZoom: 4 }));
+    } else setView((current) => zoomAt(current, action, viewportCenter()));
+  }
+
+  async function addArtboard(rect?: Rect) {
+    if (readOnly) return;
+    const place = rect ?? { ...nextArtboardPlace(rects()), width: 1080, height: 1080 };
+    const id = await session.createArtboard({
+      name: rect ? "Frame" : `Artboard ${state.artboards.length + 1}`,
+      width: Math.max(1, Math.round(place.width)),
+      height: Math.max(1, Math.round(place.height)),
+      x: place.x,
+      y: place.y,
+    });
+    if (!id) return;
+    setSelection({ artboard: id, oids: [id] });
+    requestAnimationFrame(() => reveal(id));
+  }
+
+  async function deleteArtboard(id: string) {
+    const name = state.artboards.find((each) => each.id === id)?.tree.name ?? "Artboard";
+    const tree = state.artboards.find((each) => each.id === id)?.tree;
+    const deleted = await session.deleteArtboard(id);
+    setSelection(EMPTY);
+    if (!deleted || !tree) return;
+    toast(`Deleted “${name}”`, {
+      action: {
+        label: "Undo",
+        onClick: () => void session.createArtboard({ id, name: deleted.name, width: tree.width ?? 1080, height: tree.height ?? 1080, x: tree.x, y: tree.y, html: deleted.html }),
+      },
+    });
+  }
+
+  function subject(artboard: string, oid: string): DragSubject | null {
+    const tree = state.artboards.find((each) => each.id === artboard)?.tree;
+    const layer = tree ? findNode(tree, oid) : null;
+    if (!tree || !layer) return null;
+    if (layer.oid === tree.root.oid) return { oid, artboard: true, absolute: false, box: { x: tree.x, y: tree.y, width: 0, height: 0 }, styles: layer.styles };
+    const box = controller.measure(artboard, oid);
+    if (!box) return null;
+    return { oid, artboard: false, absolute: isAbsolute(layer), box, styles: layer.styles };
+  }
+
+  function createdRoots(artboard: string, created: readonly string[]): string[] {
+    const html = session.edits(artboard)?.html;
+    if (!html) return [];
+    const parents = parentMap(engineFor(artboard).parseArtboard(html));
+    const set = new Set(created);
+    return created.filter((oid) => {
+      const parent = parents.get(oid);
+      return parent !== undefined && !(parent && set.has(parent));
+    });
+  }
+
+  function run(action: DesignKeyAction): boolean {
+    const artboard = state.artboards.find((each) => each.id === selection.artboard);
+    const oids = selection.oids;
+    const rootSelected = artboard && oids.includes(artboard.tree.root.oid);
+    switch (action.type) {
+      case "tool":
+        if (action.tool === "image") imageInput.current?.click();
+        else setTool(action.tool);
+        return true;
+      case "zoom-in":
+        zoom("in");
+        return true;
+      case "zoom-out":
+        zoom("out");
+        return true;
+      case "zoom-fit":
+        zoom("fit");
+        return true;
+      case "zoom-100":
+        zoom(1);
+        return true;
+      case "zoom-selection":
+        zoom("selection");
+        return true;
+      case "undo": {
+        const id = session.undo(selection.artboard);
+        if (!id) toast("Nothing to undo");
+        return true;
+      }
+      case "redo":
+        session.redo(selection.artboard);
+        return true;
+      case "html":
+        setHtmlOpen((open) => !open);
+        return true;
+      case "escape":
+        if (tool !== "move") setTool("move");
+        else if (oids.length > 0 && artboard) {
+          const parents = parentMap(artboard.tree);
+          const parent = parents.get(oids[0]!) ?? null;
+          setSelection(parent && !rootSelected ? { artboard: artboard.id, oids: [parent] } : EMPTY);
+        } else if (activity.stop) activity.stop();
+        return true;
+      default:
+        break;
+    }
+    if (!artboard || oids.length === 0 || readOnly) return false;
+    switch (action.type) {
+      case "nudge": {
+        const delta = arrowDelta(action.key, action.big);
+        const ops: DesignOp[] = [];
+        const parents = parentMap(artboard.tree);
+        for (const oid of oids) {
+          const each = subject(artboard.id, oid);
+          if (!each) continue;
+          if (each.artboard || each.absolute) ops.push(...moveOps(each, delta));
+          else {
+            const parent = parents.get(oid);
+            const parentNode = parent ? findNode(artboard.tree, parent) : null;
+            if (parent && parentNode) ops.push(...nudgeFlowOps(elementChildren(parentNode).map((child) => child.oid), oid, parent, action.key));
+          }
+        }
+        apply(artboard.id, ops);
+        return true;
+      }
+      case "delete":
+        if (rootSelected) void deleteArtboard(artboard.id);
+        else {
+          apply(artboard.id, [{ op: "delete", oids }]);
+          setSelection(EMPTY);
+        }
+        return true;
+      case "duplicate":
+        if (rootSelected) {
+          void session.duplicateArtboard(artboard.id).then((id) => id && setSelection({ artboard: id, oids: [id] }));
+        } else {
+          const outcome = apply(artboard.id, [{ op: "duplicate", oids }]);
+          const copies = outcome ? createdRoots(artboard.id, outcome.created) : [];
+          if (copies.length > 0) setSelection({ artboard: artboard.id, oids: copies });
+        }
+        return true;
+      case "enter": {
+        const layer = findNode(artboard.tree, oids[0]!);
+        if (!layer) return false;
+        if (layer.kind === "text") setEditing({ artboard: artboard.id, oid: layer.oid });
+        else {
+          const children = elementChildren(layer).map((child) => child.oid);
+          if (children.length > 0) setSelection({ artboard: artboard.id, oids: children });
+        }
+        return true;
+      }
+      case "select-all": {
+        const parents = parentMap(artboard.tree);
+        const parent = rootSelected ? artboard.tree.root.oid : (parents.get(oids[0]!) ?? artboard.tree.root.oid);
+        const parentNode = findNode(artboard.tree, parent);
+        if (parentNode) setSelection({ artboard: artboard.id, oids: elementChildren(parentNode).map((child) => child.oid) });
+        return true;
+      }
+      case "auto-layout": {
+        const layer = findNode(artboard.tree, oids[0]!);
+        if (layer && (layer.kind === "frame" || layer.kind === "artboard")) apply(artboard.id, oids.map((oid) => ({ op: "styles" as const, oid, styles: autoLayoutStyles(layer) })));
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const origin = event.nativeEvent.composedPath()[0] ?? event.target;
+    if (event.defaultPrevented || editing) return;
+    // ⇧⌘M works from inside the HTML view's text too, to go back to the canvas.
+    if (isTypingTarget(origin)) {
+      if (designKeyAction(event, mac)?.type === "html") {
+        event.preventDefault();
+        setHtmlOpen((open) => !open);
+      }
+      return;
+    }
+    if (event.key === " " && !event.metaKey && !event.ctrlKey) {
+      event.preventDefault();
+      if (!event.repeat) setPanning(true);
+      return;
+    }
+    const action = designKeyAction(event, mac);
+    if (!action) return;
+    if (run(action)) event.preventDefault();
+  }
+
+  async function onImage(file: File | undefined) {
+    if (!file || readOnly) return;
+    const target =
+      state.artboards.find((each) => each.id === selection.artboard) ?? state.artboards[0] ?? null;
+    if (!target) {
+      toast("Add an artboard first");
+      return;
+    }
+    const src = await session.uploadAsset(file);
+    if (!src) return;
+    const natural = await imageSize(file);
+    const width = controller.size(target.id)?.width ?? target.tree.width ?? 1080;
+    const height = controller.size(target.id)?.height ?? target.tree.height ?? 1080;
+    const size = fittedImage(natural, width);
+    // Into the selected frame, else the artboard, in the middle.
+    const picked = selection.artboard === target.id && selection.oids[0] ? findNode(target.tree, selection.oids[0]) : null;
+    const parent = picked && (picked.kind === "frame" || picked.kind === "artboard") ? picked : target.tree.root;
+    const parentBox = controller.measure(target.id, parent.oid) ?? { x: 0, y: 0, width, height };
+    const at = { x: (parentBox.width - size.width) / 2, y: (parentBox.height - size.height) / 2 };
+    const name = file.name.replace(/\.[^.]+$/, "") || "Image";
+    const outcome = apply(target.id, insertOps(parent.oid, imageHtml(src, at, size, name), { root: parent.oid === target.tree.root.oid, parentPositioned: !controller.isStatic(target.id, parent.oid) }));
+    const created = outcome?.created[0];
+    if (created) setSelection({ artboard: target.id, oids: [created] });
+  }
+
+  // Agents at work: the layers they set, and the artboards they design or made.
+  // The artboard each agent works on now, or worked on last while its run is still at it.
+  const designing = useMemo(
+    () => new Set(activity.runs.flatMap((each) => ((each.current ?? each.last)?.artboard ? [(each.current ?? each.last)!.artboard!] : []))),
+    [activity.runs],
+  );
+  const badges = useMemo(() => {
+    const map = new Map<string, ArtboardBadge>();
+    for (const id of review?.created ?? []) map.set(id, { kind: "new" });
+    for (const id of designing) map.set(id, { kind: "designing" });
+    return map;
+  }, [review?.created, designing]);
+  const agentOnSelection = useMemo(() => {
+    for (const target of activity.targets) {
+      if (target.artboard === selection.artboard && target.oids.some((oid) => selection.oids.includes(oid))) return target.run.agent.name;
+    }
+    return null;
+  }, [activity.targets, selection]);
+
+  const [reviewIndex, setReviewIndex] = useState(-1);
+  function step(direction: 1 | -1) {
+    const list = review?.artboards ?? [];
+    if (list.length === 0) return;
+    const next = (reviewIndex + direction + list.length) % list.length;
+    setReviewIndex(next);
+    const id = list[next]!;
+    setSelection({ artboard: id, oids: [id] });
+    reveal(id);
+  }
+
+  const panel = rightPanel === "inspector" ? null : extensions.rightPanels.find((each) => each.id === rightPanel);
+  const currentArtboard = state.artboards.find((each) => each.id === selection.artboard) ?? state.artboards[0] ?? null;
+
+  return (
+    <div
+      ref={rootRef}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      onKeyUp={(event) => {
+        if (event.key === " ") setPanning(false);
+      }}
+      onBlur={() => setPanning(false)}
+      className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+    >
+      <Breadcrumb
+        node={node}
+        className="border-b border-border pr-2 pl-4"
+        trailing={
+          <>
+            {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
+            <span aria-hidden className="h-4 w-px bg-border" />
+            <label className="flex h-6 cursor-default items-center gap-1.5 rounded-sm pr-1.25 pl-1.5 text-xs font-medium text-foreground hover:bg-accent">
+              <Switch checked={htmlOpen} onCheckedChange={(checked) => setHtmlOpen(checked)} aria-label="HTML" />
+              HTML
+              <Kbd keys="shift+mod+m" size="xs" variant="quiet" />
+            </label>
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />} />}>
+                  <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent>More</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem disabled={!state.canUndo || readOnly} onClick={() => session.undo(selection.artboard)}>
+                    Undo
+                    <DropdownMenuShortcut>⌘Z</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={!state.canRedo || readOnly} onClick={() => session.redo(selection.artboard)}>
+                    Redo
+                    <DropdownMenuShortcut>⇧⌘Z</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem disabled={readOnly} onClick={() => void addArtboard()}>
+                    New artboard
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => zoom("fit")}>
+                    Zoom to fit
+                    <DropdownMenuShortcut>⇧1</DropdownMenuShortcut>
+                  </DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
+      <DesignToolbar
+        compact={narrow}
+        tool={tool}
+        readOnly={readOnly}
+        onTool={(next) => (next === "image" ? imageInput.current?.click() : setTool(next))}
+        zoom={view.zoom}
+        onZoom={zoom}
+        actions={extensions.toolbarActions.map((action) => (
+          <action.Component key={action.id} api={api} />
+        ))}
+      />
+      <input
+        ref={imageInput}
+        type="file"
+        accept="image/png,image/jpeg,image/gif,image/webp,image/svg+xml"
+        hidden
+        onChange={(event) => {
+          void onImage(event.target.files?.[0]);
+          event.target.value = "";
+        }}
+      />
+      <div className="flex min-h-0 flex-1">
+        {!narrow ? (
+          <LayersPanel
+            artboards={state.artboards}
+            sizeOf={(id) => controller.size(id)}
+            selection={selection}
+            select={select}
+            reveal={reveal}
+            apply={(artboard, ops) => void apply(artboard, ops)}
+            addArtboard={() => void addArtboard()}
+            reorderArtboards={(ids) => session.updateManifest((manifest) => ({ ...manifest, order: ids }))}
+            readOnly={readOnly}
+            agentMarks={api.agentTargets}
+            designing={designing}
+            created={review?.created ?? new Set()}
+            changed={review?.changed ?? new Set()}
+          />
+        ) : null}
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          {htmlOpen ? (
+            <HtmlView artboard={currentArtboard} readOnly={readOnly} onChange={(id, html) => session.replaceHtml(id, html)} />
+          ) : !state.loaded && state.artboards.length === 0 ? (
+            <div className="flex flex-1 items-center justify-center bg-muted dark:bg-sidebar" aria-busy="true" aria-label="Loading">
+              <Skeleton className="size-40" />
+            </div>
+          ) : (
+            <Canvas
+              controller={controller}
+              api={api}
+              artboards={artboardViews}
+              css={css}
+              view={view}
+              setView={setView}
+              selection={selection}
+              select={select}
+              tool={tool}
+              setTool={setTool}
+              readOnly={readOnly}
+              apply={apply}
+              editing={editing}
+              setEditing={setEditing}
+              panning={panning}
+              canvasClicks={extensions.canvasClicks}
+              overlays={extensions.overlays}
+              agents={activity.targets.map((target) => ({ artboard: target.artboard, oids: target.oids, name: target.run.agent.name }))}
+              badges={badges}
+              createArtboard={(rect) => void addArtboard(rect)}
+              layoutKey={fontsLoaded}
+              onPointerDownCapture={() => rootRef.current?.focus({ preventScroll: true })}
+            />
+          )}
+          {state.loaded && state.artboards.length === 0 && !htmlOpen ? (
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="pointer-events-auto flex flex-col items-center gap-2 text-xs text-muted-foreground">
+                No artboards yet.
+                {!readOnly ? (
+                  <Button size="sm" variant="outline" onClick={() => void addArtboard()}>
+                    New artboard
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
+          {activity.banner && !htmlOpen ? (
+            <div className="pointer-events-none absolute inset-x-3 top-3 z-10">
+              <AgentBanner text={activity.banner} onStop={activity.stop} stopping={activity.stopping} />
+            </div>
+          ) : null}
+          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-10 flex flex-col items-center gap-2">
+            {review ? (
+              <KeepBar
+                className="pointer-events-auto"
+                count={review.review.items.length}
+                summary={review.summary}
+                onPrevious={review.artboards.length > 1 ? () => step(-1) : undefined}
+                onNext={review.artboards.length > 0 ? () => step(1) : undefined}
+                onRewind={() => void review.rewind()}
+                onKeep={() => void review.keep()}
+                rewinding={review.rewinding}
+                keeping={review.keeping}
+              />
+            ) : null}
+            {extensions.bottomBars.map((bar) => (
+              <div key={bar.id} className="pointer-events-auto">
+                <bar.Component api={api} />
+              </div>
+            ))}
+          </div>
+        </div>
+        {panel ? (
+          <aside aria-label={panel.title} className="flex w-68 shrink-0 flex-col overflow-hidden border-l border-border bg-background">
+            <panel.Component api={api} />
+          </aside>
+        ) : (
+          <Inspector api={api} sections={sections} agent={agentOnSelection} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function imageSize(file: File): Promise<{ width: number; height: number }> {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const image = new Image();
+    image.onload = () => {
+      resolve({ width: image.naturalWidth, height: image.naturalHeight });
+      URL.revokeObjectURL(url);
+    };
+    image.onerror = () => {
+      resolve({ width: 400, height: 300 });
+      URL.revokeObjectURL(url);
+    };
+    image.src = url;
+  });
+}

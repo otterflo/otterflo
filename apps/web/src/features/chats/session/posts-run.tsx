@@ -1,0 +1,372 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Kbd } from "@otterflo/ui/components/kbd";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import {
+  AlertCircleIcon,
+  ArrowRight01Icon,
+  ArrowReloadHorizontalIcon,
+  Clock01Icon,
+  ComputerTerminal01Icon,
+  Database01Icon,
+  File01Icon,
+  Globe02Icon,
+  HugeiconsIcon,
+  LockKeyIcon,
+  PencilEdit02Icon,
+  Search01Icon,
+  type IconSvgElement,
+} from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
+import { queryKeys } from "@/lib/api/queries";
+import type { Message } from "@/lib/api/types";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { getNode, pathOf } from "@/lib/tree/tree-state";
+import { workspaceAgentsQuery } from "@/features/settings/api";
+import { displayName, displayNameOfPath, fileRole, fileRoleAt } from "@/features/files/display-name";
+import { NodeIcon } from "@/features/files/node-icon";
+import { ApprovalCard, HiddenApprovalCard } from "../approval-card";
+import { ChatMarkdown } from "../chat-markdown";
+import { baseName, clockTime, firstName } from "../format";
+import { HiddenLine } from "../hidden-line";
+import { isRunActive, pendingApprovals, type RunState } from "../run-state";
+import type { Approval, ApprovalDecision } from "../run-types";
+import type { RunViewProps } from "../run-view";
+import { useNow } from "../use-now";
+import { useRun, useRunsStore } from "../use-runs";
+import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, stepCounts, type StepCount } from "./posts";
+import { ForChip } from "./session-panel";
+import { useSessionPanel } from "./session-split";
+
+/*
+ * A run with posts in the conversation (W47, "Conversation, steps folded"): the agent, who it
+ * works for, and what it posted, each post with its time; under the first, "Show steps" with what
+ * the run did, which opens its session in the right panel. While it works, one orange line says
+ * what it is doing. Approval cards show only to the person they are for; the others see whom the
+ * run waits on.
+ */
+
+const COUNT_ICONS: Record<StepCount["kind"], IconSvgElement> = {
+  read: File01Icon,
+  query: Database01Icon,
+  edit: PencilEdit02Icon,
+  search: Search01Icon,
+  command: ComputerTerminal01Icon,
+  web: Globe02Icon,
+};
+
+export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath }: RunViewProps) {
+  const run = useRun(runId, { follow: live });
+  const store = useRunsStore();
+  const queryClient = useQueryClient();
+  const session = useSessionPanel();
+  const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
+  const agentName = agentDisplayName({ id: agentId, name: run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name });
+  const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
+  const agent: AgentLogoProps["agent"] = agentList.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
+  const person = run.run?.startedBy ?? (replies[0]?.author.userId ? { userId: replies[0].author.userId, name: replies[0].author.name } : null);
+  const active = isRunActive(run);
+  const now = useNow(1_000, active);
+  const chatId = run.run?.chatId ?? replies[0]?.chatId ?? null;
+
+  // A post lands in the chat's messages before its step ends: read them again then.
+  const previous = useRef(run);
+  useEffect(() => {
+    if (chatId && postMayHaveLanded(previous.current, run)) void queryClient.invalidateQueries({ queryKey: queryKeys.messages(chatId) });
+    previous.current = run;
+  }, [run, chatId, queryClient]);
+
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
+    store
+      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
+      .then(() => onDenyingChange(null))
+      .catch((error: unknown) => toast.error("Couldn't answer", { description: error instanceof Error ? error.message : "Try again." }));
+  };
+
+  return (
+    <PostsRunBody
+      run={run}
+      posts={replies.filter((reply) => reply.role === "assistant")}
+      agent={agent}
+      agentName={agentName}
+      person={person}
+      viewerId={viewerId}
+      live={live}
+      now={now}
+      open={session?.runId === runId}
+      modelName={agentList.data?.flatMap((entry) => entry.models).find((item) => item.id === run.run?.model.id)?.name ?? null}
+      onToggleSession={() => session?.toggle(runId)}
+      onOpenSession={() => session?.open(runId)}
+      openPath={openPath}
+      approvalCard={(approval) => {
+        const props = {
+          approval,
+          agentName,
+          deciding: run.deciding[approval.id],
+          denying: denyingId === approval.id,
+          onDenyingChange: (denying: boolean) => onDenyingChange(denying ? approval.id : null),
+          onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => decide(approval.id, decision, message, inputs),
+        };
+        return approval.hidden ? <HiddenApprovalCard key={approval.id} {...props} /> : <ApprovalCard key={approval.id} {...props} agent={agent} viewerId={viewerId} />;
+      }}
+    />
+  );
+}
+
+/** What PostsRun shows, from the run's state: no data of its own, so the dev preview can draw it. */
+export function PostsRunBody({
+  run,
+  posts,
+  agent,
+  agentName,
+  person,
+  viewerId,
+  live,
+  now,
+  open,
+  modelName,
+  onToggleSession,
+  onOpenSession,
+  openPath,
+  approvalCard,
+}: {
+  run: RunState;
+  /** The run's posts (and final answer), oldest first. */
+  posts: readonly Message[];
+  agent: AgentLogoProps["agent"];
+  agentName: string;
+  person: { userId: string; name: string } | null;
+  viewerId: string;
+  /** The chat's newest run: its bar shows ⌘⇧S. */
+  live: boolean;
+  now: number;
+  /** Its session is open in the right panel. */
+  open: boolean;
+  modelName: string | null;
+  onToggleSession: () => void;
+  onOpenSession: () => void;
+  openPath: (path: string) => void;
+  /** The card for an approval that waits for this reader. */
+  approvalCard: (approval: Approval) => ReactNode;
+}) {
+  const steps = runSteps(run);
+  const active = isRunActive(run);
+  const status = statusLine(run, agentName, viewerId);
+  const end = endLine(run, agentName, posts.length > 0, viewerId);
+  const pending = pendingApprovals(run);
+  const firstAt = posts[0]?.createdAt ?? run.run?.createdAt ?? null;
+
+  const bar =
+    steps.length > 0 || run.ended ? (
+      <StepsBar
+        count={steps.length}
+        counts={stepCounts(steps)}
+        cost={runCostLine(run, now)}
+        model={run.run?.model.id ?? null}
+        modelName={modelName}
+        open={open}
+        shortcut={live}
+        onToggle={onToggleSession}
+      />
+    ) : null;
+
+  return (
+    <article aria-label={`${agentName} for ${person ? firstName(person.name) : "you"}`} className="flex flex-col gap-2.5">
+      <header className="flex h-5 min-w-0 items-center gap-2">
+        <AgentLogo agent={agent} size={20} builtInMark="wand" />
+        <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
+        {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
+        {firstAt ? <span className="shrink-0 text-xs text-muted-foreground">{clockTime(firstAt)}</span> : null}
+        {posts[0]?.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
+      </header>
+
+      {posts.length === 0 ? bar : null}
+      {posts.map((post, index) => (
+        <div key={post.id} className="flex flex-col gap-2">
+          {index > 0 ? (
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              {clockTime(post.createdAt)}
+              {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
+            </span>
+          ) : null}
+          <Post post={post} onOpen={openPath} />
+          {index === 0 ? bar : null}
+        </div>
+      ))}
+
+      {pending.map((approval) =>
+        approval.requestedFor.userId === viewerId ? (
+          approvalCard(approval)
+        ) : (
+          <p key={approval.id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
+            Waiting on {firstName(approval.requestedFor.name)}'s approval
+          </p>
+        ),
+      )}
+
+      {status ? (
+        <button
+          type="button"
+          onClick={onOpenSession}
+          className="flex w-fit max-w-full items-center gap-2 rounded-sm text-left text-xs text-agent-foreground outline-none hover:underline focus-visible:underline"
+          aria-label={`${status}. Show the steps`}
+        >
+          {run.status === "queued" ? <span className="size-1.5 shrink-0 rounded-full bg-agent" /> : <Spinner className="size-3 shrink-0" />}
+          <span className="truncate">{status}</span>
+        </button>
+      ) : null}
+      {active && run.stream === "reconnecting" ? (
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+          <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+          Connection lost. Reconnecting
+        </span>
+      ) : null}
+
+      {end ? (
+        <p className={cn("flex items-center gap-1.5 text-xs", run.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
+          {run.status === "failed" ? <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" /> : null}
+          {end}
+        </p>
+      ) : null}
+      {run.ended && run.changedFiles.length > 0 ? <ChangedFiles paths={run.changedFiles} openPath={openPath} /> : null}
+    </article>
+  );
+}
+
+function FinalAnswerMark({ agentName }: { agentName: string }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<span className="shrink-0 cursor-default text-xs text-muted-foreground" />}>· final answer</TooltipTrigger>
+      <TooltipContent>{agentName} posted nothing, so its last words are shown</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** One post: its text, or that it is hidden from this reader (by folders or data sources), and the files it attached. */
+export function Post({ post, onOpen }: { post: Message; onOpen: (path: string) => void }) {
+  if (post.hidden) return <HiddenLine sources={post.sources} dataSources={post.dataSources} plugins={post.plugins} />;
+  return (
+    <>
+      <ChatMarkdown text={post.content} />
+      <PostAttachments attachments={post.attachments as Array<{ nodeId?: string; hidden?: boolean; name?: string | null }>} onOpen={onOpen} />
+    </>
+  );
+}
+
+function PostAttachments({ attachments, onOpen }: { attachments: Array<{ nodeId?: string; hidden?: boolean; name?: string | null }>; onOpen: (path: string) => void }) {
+  const tree = useTreeState();
+  if (!attachments.length) return null;
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {attachments.map((attachment, index) => {
+        if (attachment.hidden || !attachment.nodeId) {
+          return (
+            <span key={index} className="flex h-[22px] items-center gap-1.5 rounded-sm border border-border px-1.5 text-xs text-muted-foreground">
+              <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+              Hidden{attachment.name ? `: in ${attachment.name}` : ""}
+            </span>
+          );
+        }
+        const node = getNode(tree, attachment.nodeId);
+        const path = node ? pathOf(tree, attachment.nodeId) : null;
+        const gone = tree.loaded && !node;
+        return (
+          <button
+            key={attachment.nodeId}
+            type="button"
+            disabled={!path}
+            onClick={() => path && onOpen(path)}
+            className="flex h-[22px] max-w-60 items-center gap-1.5 rounded-sm border border-border bg-background px-1.5 text-xs text-foreground outline-none hover:bg-accent focus-visible:border-border-focus disabled:text-muted-foreground"
+          >
+            <NodeIcon name={node?.name ?? "File"} mediaType={node?.mediaType} role={node ? fileRole(node, tree) : "file"} strokeWidth={1.75} className="size-3.5 shrink-0" />
+            <span className="truncate">{gone ? "Deleted file" : node ? displayName(node, tree) : "File"}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/**
+ * "Show steps (12)", with what the run did and what it cost (W47's folded bar). It opens the
+ * run's session in the right panel, and closes it again.
+ */
+function StepsBar({
+  count,
+  counts,
+  cost,
+  model,
+  modelName,
+  open,
+  shortcut,
+  onToggle,
+}: {
+  count: number;
+  counts: StepCount[];
+  cost: string;
+  model: string | null;
+  modelName: string | null;
+  open: boolean;
+  /** Show ⌘⇧S: the chat's newest run. */
+  shortcut: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={open}
+      onClick={onToggle}
+      className={cn(
+        "flex h-[30px] w-full min-w-0 items-center gap-2.5 rounded-md border border-border pr-2.5 pl-2 text-left outline-none hover:bg-accent focus-visible:border-border-focus",
+        open ? "bg-accent" : "bg-sidebar",
+      )}
+    >
+      <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3.5 shrink-0 text-foreground transition-transform", open && "rotate-180")} />
+      <span className="shrink-0 text-xs font-medium text-foreground">
+        {open ? "Hide steps" : "Show steps"} <span className="font-normal text-muted-foreground">({count})</span>
+      </span>
+      {/* Counts that don't fit wrap onto a line of their own, which stays out of sight. */}
+      <span className="flex h-4 min-w-0 flex-wrap items-center gap-x-2.5 overflow-hidden pl-1">
+        {counts.map((item) => (
+          <span key={item.kind} className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            <HugeiconsIcon icon={COUNT_ICONS[item.kind]} strokeWidth={2} aria-hidden className="size-3" />
+            {item.label}
+          </span>
+        ))}
+      </span>
+      <span className="flex-1" />
+      {/* W47: the model is in the session's header; here it is the cost line's tooltip. */}
+      {cost ? (
+        <span className="shrink-0 text-xs text-muted-foreground" title={modelName ?? model ?? undefined}>
+          {cost}
+        </span>
+      ) : null}
+      {shortcut ? <Kbd variant="quiet" size="sm" keys="mod+shift+s" className="max-sm:hidden" /> : null}
+    </button>
+  );
+}
+
+/** The files the run changed: each opens in the editor, where Keep and Rewind wait. */
+function ChangedFiles({ paths, openPath }: { paths: readonly string[]; openPath: (path: string) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>
+      {paths.map((path) => (
+        <button
+          key={path}
+          type="button"
+          onClick={() => openPath(path)}
+          title={path}
+          className="flex h-[22px] max-w-64 items-center gap-1.5 rounded-sm border border-border bg-muted px-1.5 text-sm text-foreground outline-none hover:bg-accent focus-visible:border-border-focus"
+        >
+          <NodeIcon name={baseName(path)} role={fileRoleAt(baseName(path), path)} strokeWidth={1.75} className="size-3.5 shrink-0" />
+          <span className="truncate">{displayNameOfPath(path)}</span>
+        </button>
+      ))}
+    </div>
+  );
+}

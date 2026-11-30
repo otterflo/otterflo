@@ -1,0 +1,51 @@
+import {
+  Column,
+  CreateDateColumn,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  PrimaryGeneratedColumn,
+  type Relation,
+  UpdateDateColumn,
+} from 'typeorm';
+import { User } from '../../users/entities/user.entity.js';
+import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+
+/** A chat. Only the person who started it sees it. */
+@Entity({ name: 'chats' })
+@Index(['workspaceId', 'createdBy', 'updatedAt'])
+export class Chat {
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
+
+  /** Null until set; the UI shows "New chat". */
+  @Column({ type: 'text', nullable: true })
+  title: string | null;
+
+  /**
+   * The agent that answers in this chat: the last one a message named. Null: the workspace's
+   * default agent, if it has one.
+   */
+  @Column({ type: 'text', nullable: true })
+  agentId: string | null;
+
+  @CreateDateColumn({ type: 'timestamptz' })
+  createdAt: Date;
+
+  /** Moves forward with every message. */
+  @UpdateDateColumn({ type: 'timestamptz' })
+  updatedAt: Date;
+
+  @Column({ type: 'uuid' })
+  workspaceId: string;
+  @ManyToOne(() => Workspace, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'workspace_id' })
+  workspace?: Relation<Workspace>;
+
+  @Column({ type: 'uuid' })
+  createdBy: string;
+  @ManyToOne(() => User, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'created_by' })
+  creator?: Relation<User>;
+}

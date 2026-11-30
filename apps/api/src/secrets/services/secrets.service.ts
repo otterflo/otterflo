@@ -1,0 +1,370 @@
+import { randomUUID } from 'node:crypto';
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import type { DataSource, Repository } from 'typeorm';
+import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
+import type { Actor } from '../../auth/lib/actor.js';
+import { InjectEnv } from '../../config/config.module.js';
+import type { Env } from '../../config/lib/env.js';
+import { conflict, invalid, notFound } from '../../common/lib/errors.js';
+import { isUuid } from '../../common/lib/ids.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import type { CreateSecretDto, SecretDto, SecretScopeInputDto, SecretUseDto, UpdateSecretDto } from '../dto/secrets.dto.js';
+import { Secret } from '../entities/secret.entity.js';
+import {
+  folderPath,
+  nameProblem,
+  orderedUses,
+  parseFolderPath,
+  type ScopedSecret,
+  type ScopeKind,
+  ScopePathError,
+  scopeKey,
+  type SecretUse,
+  tidyValue,
+  usesProblem,
+  valueProblem,
+} from '../lib/secret-rules.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
+
+/** A secret's row with where it works now and who set it, as one query reads it. */
+export interface SecretRow extends ScopedSecret {
+  workspaceId: string;
+  uses: SecretUse[];
+  routineIds: string[] | null;
+  repo: string | null;
+  valueSealed: string;
+  createdBy: { userId: string; name: string } | null;
+  updatedBy: { userId: string; name: string } | null;
+  createdAt: Date;
+  updatedAt: Date;
+  lastUsedAt: Date | null;
+}
+
+/** The scope a body asked for, checked against the workspace: what is stored. */
+interface StoredScope {
+  kind: ScopeKind;
+  teamId: string | null;
+  subpath: string | null;
+  mountId: string | null;
+  repo: string | null;
+}
+
+const UNIQUE_VIOLATION = '23505';
+
+const personOf = (id: unknown, name: unknown, email: unknown): { userId: string; name: string } | null =>
+  typeof id === 'string' ? { userId: id, name: (typeof name === 'string' && name.trim()) || (typeof email === 'string' ? email : 'Former member') } : null;
+
+/**
+ * Secrets (contracts/secrets.md): owners and admins add, change and delete them; members list
+ * them. Values are sealed at rest and never returned or logged: they leave the API only to a
+ * server runner, for one run (SecretRunsService).
+ */
+@Injectable()
+export class SecretsService {
+  private readonly logger = new Logger(SecretsService.name);
+  private readonly sealer: Sealer;
+
+  constructor(
+    @InjectDataSource() private readonly db: DataSource,
+    @InjectRepository(Secret) private readonly secrets: Repository<Secret>,
+    private readonly access: WorkspaceAccessService,
+    @InjectEnv() env: Env,
+    keyring: Keyring,
+    private readonly agentFiles: AgentFilesNotifier,
+  ) {
+    this.sealer = keyring.sealer('secret-value');
+  }
+
+  // --- the REST routes ---------------------------------------------------------------------------
+
+  async list(actor: Actor, workspaceId: string): Promise<SecretDto[]> {
+    await this.access.membership(actor, workspaceId);
+    return this.toDtos(await this.rows(workspaceId));
+  }
+
+  async create(actor: Actor, workspaceId: string, input: CreateSecretDto): Promise<SecretDto> {
+    await this.access.requireAdmin(actor, workspaceId, 'add secrets');
+    const name = this.checkName(input.name);
+    const value = this.checkValue(input.value);
+    const uses = this.checkUses(input.uses);
+    const scope = await this.scopeFrom(workspaceId, input.scope);
+    const routineIds = uses.includes('routines') ? await this.checkRoutines(workspaceId, input.routineIds ?? null) : null;
+    const id = randomUUID();
+    try {
+      await this.secrets.insert({
+        id,
+        workspaceId,
+        name,
+        scopeKind: scope.kind,
+        teamId: scope.teamId,
+        subpath: scope.subpath,
+        mountId: scope.mountId,
+        repo: scope.repo,
+        scopeKey: scopeKey(scope),
+        uses,
+        routineIds,
+        valueSealed: this.sealer.seal(value, id),
+        createdBy: actor.userId,
+        updatedBy: actor.userId,
+      });
+    } catch (error) {
+      throw await this.taken(error, name, scope);
+    }
+    this.logger.log(`Secret ${id} (${name}) added to workspace ${workspaceId}`);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'secret_added');
+    return this.one(workspaceId, id);
+  }
+
+  async update(actor: Actor, workspaceId: string, secretId: string, input: UpdateSecretDto): Promise<SecretDto> {
+    await this.access.requireAdmin(actor, workspaceId, 'change secrets');
+    const row = await this.find(workspaceId, secretId);
+    const changes: Partial<Secret> = {};
+    const name = input.name !== undefined ? this.checkName(input.name) : row.name;
+    if (name !== row.name) changes.name = name;
+    let scope: StoredScope = { kind: row.scopeKind, teamId: row.teamId, subpath: row.subpath, mountId: row.mountId, repo: row.repo };
+    if (input.scope) {
+      scope = await this.scopeFrom(workspaceId, input.scope);
+      Object.assign(changes, { scopeKind: scope.kind, teamId: scope.teamId, subpath: scope.subpath, mountId: scope.mountId, repo: scope.repo });
+    }
+    changes.scopeKey = scopeKey(scope);
+    const uses = input.uses !== undefined ? this.checkUses(input.uses) : row.uses;
+    if (input.uses !== undefined) changes.uses = uses;
+    if (!uses.includes('routines')) changes.routineIds = null;
+    else if (input.routineIds !== undefined) changes.routineIds = await this.checkRoutines(workspaceId, input.routineIds);
+    if (input.value !== undefined) {
+      changes.valueSealed = this.sealer.seal(this.checkValue(input.value), row.id);
+      changes.updatedAt = new Date();
+      changes.updatedBy = actor.userId;
+    }
+    try {
+      await this.secrets.update({ id: row.id, workspaceId }, changes);
+    } catch (error) {
+      throw await this.taken(error, name, scope);
+    }
+    this.logger.log(`Secret ${row.id} (${name}) changed in workspace ${workspaceId}${input.value !== undefined ? ': new value' : ''}`);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'secret_changed');
+    return this.one(workspaceId, row.id);
+  }
+
+  async remove(actor: Actor, workspaceId: string, secretId: string): Promise<void> {
+    await this.access.requireAdmin(actor, workspaceId, 'delete secrets');
+    const row = await this.find(workspaceId, secretId);
+    await this.secrets.delete({ id: row.id, workspaceId });
+    this.logger.log(`Secret ${row.id} (${row.name}) deleted from workspace ${workspaceId}`);
+    await this.agentFiles.touch(workspaceId, 'everyone', 'secret_removed');
+  }
+
+  /** The audit trail of one secret: the runs that got it, newest first. */
+  async uses(actor: Actor, workspaceId: string, secretId: string, limit = 50): Promise<SecretUseDto[]> {
+    await this.access.requireAdmin(actor, workspaceId, 'see which runs used a secret');
+    const missing = notFound('Secret not found.');
+    if (!isUuid(secretId)) throw missing;
+    // A deleted secret's trail stays: its id is still in secret_uses.
+    const rows: Array<Record<string, unknown>> = await this.db.query(
+      `SELECT su."run_id", su."use", su."approval_id", su."used_at", r."kind", r."agent", r."chat_id", r."task_id", r."routine_id",
+              r."started_by", u."name" AS "person_name", u."email" AS "person_email"
+       FROM "secret_uses" su
+       LEFT JOIN "runs" r ON r."id" = su."run_id"
+       LEFT JOIN "users" u ON u."id" = r."started_by"
+       WHERE su."workspace_id" = $1 AND su."secret_id" = $2
+       ORDER BY su."used_at" DESC
+       LIMIT $3`,
+      [workspaceId, secretId, Math.min(Math.max(limit, 1), 200)],
+    );
+    if (!rows.length && !(await this.secrets.existsBy({ id: secretId, workspaceId }))) throw missing;
+    return rows.map((row) => {
+      const agent = row.agent as { id?: string; name?: string } | null;
+      return {
+        runId: String(row.run_id),
+        kind: row.kind === 'chat' || row.kind === 'task' ? row.kind : null,
+        use: String(row.use),
+        agent: agent?.id ? { id: agent.id, name: agent.name ?? agent.id } : null,
+        startedBy: personOf(row.started_by, row.person_name, row.person_email),
+        chatId: (row.chat_id as string | null) ?? null,
+        taskId: (row.task_id as string | null) ?? null,
+        routineId: (row.routine_id as string | null) ?? null,
+        approvalId: (row.approval_id as string | null) ?? null,
+        usedAt: row.used_at as Date,
+      };
+    });
+  }
+
+  // --- for runs (SecretRunsService) --------------------------------------------------------------
+
+  /** The workspace's secrets with where each works now, by name. Holds sealed values: never log a row. */
+  async rows(workspaceId: string, ids?: readonly string[]): Promise<SecretRow[]> {
+    if (!isUuid(workspaceId)) return [];
+    const rows: Array<Record<string, unknown>> = await this.db.query(
+      `SELECT s.*, t."name" AS "team_name", m."id" AS "mount_found", m."team_id" AS "mount_team_id", m."subpath" AS "mount_subpath",
+              mt."name" AS "mount_team_name",
+              cu."name" AS "created_by_name", cu."email" AS "created_by_email", uu."name" AS "updated_by_name", uu."email" AS "updated_by_email"
+       FROM "secrets" s
+       LEFT JOIN "teams" t ON t."id" = s."team_id"
+       LEFT JOIN "repo_mounts" m ON m."id" = s."mount_id" AND m."workspace_id" = s."workspace_id"
+       LEFT JOIN "teams" mt ON mt."id" = m."team_id"
+       LEFT JOIN "users" cu ON cu."id" = s."created_by"
+       LEFT JOIN "users" uu ON uu."id" = s."updated_by"
+       WHERE s."workspace_id" = $1 ${ids ? `AND s."id" = ANY($2::uuid[])` : ''}
+       ORDER BY s."name", s."created_at"`,
+      ids ? [workspaceId, ids.filter(isUuid)] : [workspaceId],
+    );
+    return rows.map((row) => this.toRow(row));
+  }
+
+  /** A row's value, or null when it can't be decrypted (another BETTER_AUTH_SECRET). */
+  open(row: Pick<SecretRow, 'id' | 'valueSealed'>): string | null {
+    try {
+      return this.sealer.openText(row.valueSealed, row.id);
+    } catch {
+      this.logger.warn(`Secret ${row.id} can't be decrypted with this BETTER_AUTH_SECRET`);
+      return null;
+    }
+  }
+
+  // --- helpers -----------------------------------------------------------------------------------
+
+  private toRow(row: Record<string, unknown>): SecretRow {
+    const kind = row.scope_kind as ScopeKind;
+    let path: string | null = null;
+    let teamId = (row.team_id as string | null) ?? null;
+    if (kind === 'folder' && typeof row.team_name === 'string') path = folderPath(row.team_name, String(row.subpath ?? ''));
+    if (kind === 'repo' && row.mount_found && typeof row.mount_team_name === 'string') {
+      path = folderPath(row.mount_team_name, String(row.mount_subpath ?? ''));
+      teamId = row.mount_team_id as string;
+    }
+    return {
+      id: row.id as string,
+      workspaceId: row.workspace_id as string,
+      name: row.name as string,
+      kind,
+      path,
+      teamId,
+      mountId: (row.mount_id as string | null) ?? null,
+      repo: (row.repo as string | null) ?? null,
+      uses: orderedUses((row.uses as string[]) ?? []),
+      routineIds: (row.routine_ids as string[] | null) ?? null,
+      valueSealed: row.value_sealed as string,
+      createdBy: personOf(row.created_by, row.created_by_name, row.created_by_email),
+      updatedBy: personOf(row.updated_by, row.updated_by_name, row.updated_by_email),
+      createdAt: row.created_at as Date,
+      updatedAt: row.updated_at as Date,
+      lastUsedAt: (row.last_used_at as Date | null) ?? null,
+    };
+  }
+
+  private async toDtos(rows: SecretRow[]): Promise<SecretDto[]> {
+    const routineIds = [...new Set(rows.flatMap((row) => row.routineIds ?? []))];
+    const names = new Map<string, string>();
+    if (routineIds.length) {
+      const found: Array<{ id: string; name: string }> = await this.db.query(`SELECT "id", "name" FROM "routines" WHERE "id" = ANY($1::uuid[])`, [routineIds]);
+      for (const routine of found) names.set(routine.id, routine.name);
+    }
+    return rows
+      .map((row) => ({
+        id: row.id,
+        workspaceId: row.workspaceId,
+        name: row.name,
+        scope:
+          row.kind === 'workspace'
+            ? { kind: row.kind, path: null }
+            : row.kind === 'folder'
+              ? { kind: row.kind, path: row.path, teamId: row.teamId! }
+              : { kind: row.kind, path: row.path, teamId: row.teamId!, mountId: row.mountId!, repo: row.repo ?? '' },
+        uses: row.uses,
+        // A routine deleted since is left out.
+        routines: row.routineIds ? row.routineIds.flatMap((id) => (names.has(id) ? [{ id, name: names.get(id)! }] : [])) : null,
+        createdBy: row.createdBy,
+        updatedBy: row.updatedBy,
+        createdAt: row.createdAt,
+        updatedAt: row.updatedAt,
+        lastUsedAt: row.lastUsedAt,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name) || (a.scope.path ?? '').localeCompare(b.scope.path ?? ''));
+  }
+
+  private async one(workspaceId: string, id: string): Promise<SecretDto> {
+    const [dto] = await this.toDtos(await this.rows(workspaceId, [id]));
+    if (!dto) throw notFound('Secret not found.');
+    return dto;
+  }
+
+  private async find(workspaceId: string, secretId: string): Promise<Secret> {
+    const row = isUuid(secretId) ? await this.secrets.findOneBy({ id: secretId, workspaceId }) : null;
+    if (!row) throw notFound('Secret not found.');
+    return row;
+  }
+
+  private checkName(input: string): string {
+    const name = input.trim();
+    const problem = nameProblem(name);
+    if (problem) throw invalid(problem, { field: 'name' });
+    return name;
+  }
+
+  private checkValue(input: string): string {
+    const value = tidyValue(input);
+    const problem = valueProblem(value);
+    if (problem) throw invalid(problem, { field: 'value' });
+    return value;
+  }
+
+  private checkUses(input: readonly string[]): SecretUse[] {
+    const problem = usesProblem(input);
+    if (problem) throw invalid(problem, { field: 'uses' });
+    return orderedUses(input);
+  }
+
+  /** The routines, all in this workspace; null for every routine. */
+  private async checkRoutines(workspaceId: string, ids: readonly string[] | null): Promise<string[] | null> {
+    if (ids === null) return null;
+    const unique = [...new Set(ids)];
+    if (!unique.length) throw invalid('Pick at least one routine, or every routine.', { field: 'routineIds' });
+    const found: Array<{ id: string }> = await this.db.query(`SELECT "id" FROM "routines" WHERE "workspace_id" = $1 AND "id" = ANY($2::uuid[])`, [
+      workspaceId,
+      unique,
+    ]);
+    if (found.length !== unique.length) throw invalid("One of those routines isn't in this workspace.", { field: 'routineIds' });
+    return unique;
+  }
+
+  /** A body's scope, checked against the workspace. */
+  private async scopeFrom(workspaceId: string, input: SecretScopeInputDto): Promise<StoredScope> {
+    if (input.kind === 'workspace') return { kind: 'workspace', teamId: null, subpath: null, mountId: null, repo: null };
+    if (input.kind === 'repo') {
+      if (!input.mountId) throw invalid('Pick the repo: scope.mountId.', { field: 'scope' });
+      const rows: Array<{ id: string; team_id: string; subpath: string; repo: string }> = await this.db.query(
+        `SELECT "id", "team_id", "subpath", "repo" FROM "repo_mounts" WHERE "id" = $1 AND "workspace_id" = $2`,
+        [input.mountId, workspaceId],
+      );
+      const mount = rows[0];
+      if (!mount) throw invalid("That repo isn't mounted in this workspace.", { field: 'scope' });
+      return { kind: 'repo', teamId: mount.team_id, subpath: mount.subpath, mountId: mount.id, repo: mount.repo };
+    }
+    let parsed;
+    try {
+      parsed = parseFolderPath(input.path);
+    } catch (error) {
+      if (error instanceof ScopePathError) throw invalid(error.message, { field: 'scope' });
+      throw error;
+    }
+    const teams: Array<{ id: string; name: string }> = await this.db.query(
+      `SELECT "id", "name" FROM "teams" WHERE "workspace_id" = $1 AND lower("name") = lower($2)`,
+      [workspaceId, parsed.teamName],
+    );
+    const team = teams[0];
+    if (!team) throw invalid(`${parsed.teamName} isn't a team folder in this workspace.`, { field: 'scope' });
+    return { kind: 'folder', teamId: team.id, subpath: parsed.subpath, mountId: null, repo: null };
+  }
+
+  /** 409 for a name set for that scope already; anything else as it is. */
+  private async taken(error: unknown, name: string, scope: StoredScope): Promise<unknown> {
+    if ((error as { code?: string } | null)?.code !== UNIQUE_VIOLATION) return error;
+    let where = 'the whole workspace';
+    if (scope.kind !== 'workspace') {
+      const rows: Array<{ name: string }> = await this.db.query(`SELECT "name" FROM "teams" WHERE "id" = $1`, [scope.teamId]);
+      where = folderPath(rows[0]?.name ?? '', scope.subpath ?? '');
+    }
+    return conflict(`${name} is already set for ${where}.`, { field: 'name' });
+  }
+}

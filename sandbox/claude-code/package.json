@@ -1,0 +1,8 @@
+{
+  "name": "otterflo-claude-code",
+  "private": true,
+  "description": "Claude Code, through its ACP adapter, as the runner installs it in E2B sandboxes at start: from npm, pinned by package-lock.json (sandbox/README.md, \"Claude Code on E2B\").",
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "0.109.1"
+  }
+}

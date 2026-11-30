@@ -1,0 +1,456 @@
+/**
+ * Agent runs, their events and approvals, as the product API serves them (contracts/agent-runs.md).
+ * Times are ISO 8601 strings.
+ */
+import { readPluginApproval } from "@/features/plugins/approval";
+import type { PluginApproval } from "@/features/plugins/types";
+import { reroutedFromEvent, waitingFromEvent } from "@/features/run-locations/place-events";
+import type { RunLocationFields } from "@/features/run-locations/types";
+import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
+import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
+
+export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
+export type RunKind = "chat" | "task";
+export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["queued", "running", "waiting_approval"];
+
+/** Queued, running or waiting for an approval: the agent may still act. */
+export function isActiveRunStatus(status: string | null | undefined): boolean {
+  return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status ?? "");
+}
+
+/** A person, as shown next to a run or an approval. */
+export interface PersonRef {
+  userId: string;
+  name: string;
+}
+
+export interface RunAgent {
+  id: string;
+  name: string;
+  /** `otterflo` for the built-in agent; coding agents name their own harness. */
+  harness: string;
+}
+
+export interface ModelRef {
+  provider: string;
+  id: string;
+}
+
+export interface RunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  /** Null when the model has no price in the runner's price table. */
+  costCents: number | null;
+}
+
+/** With where it is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md). */
+export interface Run extends RunLocationFields {
+  id: string;
+  workspaceId: string;
+  kind: RunKind;
+  chatId: string | null;
+  taskId: string | null;
+  agent: RunAgent;
+  model: ModelRef;
+  /** The person the run acts for. */
+  startedBy: PersonRef;
+  status: RunStatus;
+  mode: RunMode;
+  budget: { maxCostCents: number; maxMinutes: number };
+  usage: RunUsage;
+  /** Where it runs; `runnerId` with `kind: "runner"`, for a run sent to a remote runner (`where: "runner:<id>"`). */
+  /**
+   * `runnerId` for a remote runner or a Mac; `name` for a Mac: the name it had when the run started (W119);
+   * `plan` for a Mac: the words shown instead of a cost ("Your OpenAI API key"), fixed at its start.
+   */
+  sandbox: { kind: string; runnerId?: string; name?: string; plan?: string } | null;
+  summary: string | null;
+  error: string | null;
+  changedFiles: string[];
+  conflicts: string[];
+  /** An owner or admin looking at someone else's chat run: no summary, files or events. */
+  contentHidden: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /**
+   * The routine and its firing that started the run (contracts/routines.md), or null. A routine's
+   * run is an ordinary chat or task run acting for the routine's owner. Older servers leave them out.
+   */
+  routineId?: string | null;
+  firingId?: string | null;
+}
+
+export type ApprovalStatus = "pending" | "allowed" | "denied" | "canceled" | "expired";
+export type ApprovalDecision = "allow_once" | "always_allow" | "deny";
+
+export interface Approval {
+  id: string;
+  runId: string;
+  /** The rule key, such as `write_file` or `shell`. */
+  tool: string;
+  /** Short and plain: "Save plan.md". */
+  title: string;
+  /** One plain sentence: "Otterflo wants to save /General/plan.md." */
+  details: string;
+  /** The tool input with secrets removed, up to 64 KiB of it. */
+  input: Record<string, unknown>;
+  /**
+   * The input was too long and was cut: what the card shows isn't all the agent would send. The
+   * API says so inside `input` (`input.inputTruncated`); `parseApproval` sets it here too.
+   */
+  inputTruncated?: boolean;
+  /** The person the run acts for: only they can answer. */
+  requestedFor: PersonRef;
+  createdAt: string;
+  status: ApprovalStatus;
+  decision: ApprovalDecision | null;
+  message: string | null;
+  decidedAt: string | null;
+  /** Set when the MCP server holds the call: after this the approval expires. */
+  expiresAt: string | null;
+  /** Where the run came from, for the Inbox. */
+  run?: { kind: RunKind; chatId: string | null; taskId: string | null; agent: { id: string; name: string } };
+  /**
+   * A local session's card (an agent signed in on someone's machine, no run): which agent asks,
+   * on which device, "Claude Code on Alex's Mac" (contracts/agents-anywhere.md, "Attribution").
+   */
+  agent?: { id: string | null; name: string; device: string | null } | null;
+  /**
+   * In a shared chat: a card the reader can't see, because its run used a folder they can't open
+   * (contracts/chat-sharing.md). It comes without `tool`, `title`, `details` or `input` (empty
+   * here); who it waits for, its status and its answer stay.
+   */
+  hidden?: boolean;
+  /** The folders a hidden card's run used, by name. */
+  sources?: string[];
+  /** The data sources a hidden card's run queried as an audience more open than the reader's, by name. */
+  dataSources?: string[];
+  /** The app accounts a hidden card's run used that the reader couldn't use, by handle. */
+  plugins?: string[];
+  /**
+   * A write to an app account (contracts/plugins.md, "Approval cards for writes"): what goes out,
+   * shown as W125's card. Null on other cards.
+   */
+  plugin?: PluginApproval | null;
+}
+
+export type StepStatus = "ok" | "error" | "denied";
+
+/**
+ * The server-sent events of a run, with their `seq`. In a shared chat, parts that came from a
+ * folder the reader can't open, or from a data source queried as an audience more open than
+ * theirs, or from an app account they couldn't use, arrive redacted (contracts/chat-sharing.md,
+ * "Hidden parts"): `hidden` lists the folders, `hiddenDataSources` the data sources and
+ * `hiddenPlugins` the accounts, in place of the text, title or summary. A part hidden by data
+ * sources or accounts alone has `hidden: []`.
+ */
+export type RunEvent =
+  | { type: "run.started"; seq: number; run: Run | null }
+  | { type: "message.delta"; seq: number; text: string; hidden?: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] }
+  | {
+      type: "message.completed";
+      seq: number;
+      messageId: string | null;
+      text: string;
+      hidden?: string[];
+      hiddenDataSources?: string[];
+      hiddenPlugins?: string[];
+    }
+  | {
+      type: "step.started";
+      seq: number;
+      stepId: string;
+      tool: { name: string; server: string };
+      title: string;
+      /** The folder, data source or app account the step used, by name, when it is hidden from this reader. */
+      hidden?: string;
+      /** What `hidden` names: a folder (`source`), a data source (`dataSource`) or an app account (`plugin`). */
+      hiddenKind?: HiddenKind;
+    }
+  | {
+      type: "step.finished";
+      seq: number;
+      stepId: string;
+      status: StepStatus;
+      summary: string;
+      /** A chat's `query_source` or `describe_source` step: what it returned, masked for the run's person. */
+      answer?: StepAnswer;
+      /** The step is hidden from this reader after all: the folder or data source, by name, as on `step.started`. */
+      hidden?: string;
+      hiddenKind?: HiddenKind;
+    }
+  | { type: "approval.requested"; seq: number; approval: Approval }
+  | {
+      type: "approval.resolved";
+      seq: number;
+      approvalId: string;
+      /**
+       * `waiting`: a write to an app account nobody answered while its call was held. The card stays
+       * pending (`plugin.waiting`) and the run goes on (contracts/plugins.md, "Waiting actions").
+       */
+      status: "allowed" | "denied" | "expired" | "waiting";
+      decision: ApprovalDecision | null;
+      by: PersonRef | null;
+      /** What the person said with the answer: a denial's reason. */
+      message: string | null;
+    }
+  | {
+      type: "run.finished";
+      seq: number;
+      status: "finished" | "stopped";
+      summary: string | null;
+      usage: RunUsage | null;
+      changedFiles: string[];
+      conflicts: string[];
+      /** In a shared chat: the run used these folders, which the reader can't open; `summary` is null. */
+      hidden?: string[];
+      hiddenDataSources?: string[];
+      hiddenPlugins?: string[];
+    }
+  | {
+      type: "run.failed";
+      seq: number;
+      /** Null when it is hidden from the reader (`hidden`). */
+      error: string | null;
+      summary: string | null;
+      usage: RunUsage | null;
+      changedFiles: string[];
+      conflicts: string[];
+      /** A run on the person's own Claude plan that hit its limit: which window, and when it resets. */
+      planLimit?: PlanLimit | null;
+      hidden?: string[];
+      hiddenDataSources?: string[];
+      hiddenPlugins?: string[];
+    }
+  | { type: "run.stopped"; seq: number; by: PersonRef | null }
+  /** It waits for an away place (contracts/run-locations.md, "Fields and events"). */
+  | { type: "run.waiting"; seq: number; waiting: NonNullable<RunLocationFields["waiting"]> }
+  /** It was placed again before it started: where it is now, and why. */
+  | { type: "run.rerouted"; seq: number; location: NonNullable<RunLocationFields["location"]>; fallback: NonNullable<RunLocationFields["fallback"]> };
+
+/**
+ * Why a part of a shared chat is hidden: a folder the reader can't open, a data source, or an app
+ * account they couldn't use (`plugin`). A step whose place Otterflo couldn't tell (`unplaced`)
+ * counts as every folder (or account), fail closed, and names none.
+ */
+export type HiddenKind = "folder" | "dataSource" | "plugin" | "unplaced";
+
+export type RunEventType = RunEvent["type"];
+
+/** After these a run sends nothing more, and its stream ends. */
+export const FINAL_EVENT_TYPES: readonly RunEventType[] = ["run.finished", "run.failed"];
+
+type Data = Record<string, unknown>;
+
+const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
+const strings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+/** The folders (or data sources) a hidden part came from. */
+const sources = (value: unknown): string[] => strings(value).filter((name) => name.trim() !== "");
+
+/** A hidden part's places: its folders (`sources`), data sources (`dataSources`) and app accounts (`plugins`). */
+function hiddenParts(data: Data): { hidden: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] } {
+  const dataSources = sources(data.dataSources);
+  const plugins = sources(data.plugins);
+  return {
+    hidden: sources(data.sources),
+    ...(dataSources.length ? { hiddenDataSources: dataSources } : {}),
+    ...(plugins.length ? { hiddenPlugins: plugins } : {}),
+  };
+}
+
+/** What hides a step: a folder (`source`), else a data source (`dataSource`), else an app account (`plugin`); an unnamed one is a folder. */
+function hiddenStep(data: Data): { hidden: string; hiddenKind: HiddenKind } {
+  if (data.unplaced === true) return { hidden: "", hiddenKind: "unplaced" };
+  const folder = str(data.source);
+  if (folder || (!str(data.dataSource) && !str(data.plugin))) return { hidden: folder ?? "", hiddenKind: "folder" };
+  const dataSource = str(data.dataSource);
+  return dataSource ? { hidden: dataSource, hiddenKind: "dataSource" } : { hidden: str(data.plugin) ?? "", hiddenKind: "plugin" };
+}
+
+function person(value: unknown): PersonRef | null {
+  if (!value || typeof value !== "object") return null;
+  const { userId, name } = value as Data;
+  return typeof userId === "string" ? { userId, name: typeof name === "string" ? name : "" } : null;
+}
+
+function usage(value: unknown): RunUsage | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Data;
+  const count = (item: unknown) => (typeof item === "number" && Number.isFinite(item) && item > 0 ? item : 0);
+  const cost = data.costCents;
+  return {
+    inputTokens: count(data.inputTokens),
+    outputTokens: count(data.outputTokens),
+    costCents: typeof cost === "number" && Number.isFinite(cost) ? cost : null,
+  };
+}
+
+/**
+ * An approval as the API sends it, in a run's events or from the approvals list. When the API had
+ * to cut the input it marks `input.inputTruncated` (contracts/agent-runs.md, "Approvals"); the
+ * approval then carries `inputTruncated: true` itself, which `canAllow` and the cards read.
+ * A card hidden from the reader (`hidden: true`, no tool, title, details or input) is kept as
+ * hidden, never dropped. Null when it has no id, or no tool while it isn't hidden.
+ */
+export function parseApproval(value: unknown): Approval | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Data;
+  const id = str(data.id);
+  const hidden = data.hidden === true;
+  const tool = hidden ? "" : str(data.tool);
+  if (!id || tool === null || (!hidden && !tool)) return null;
+  const status = str(data.status);
+  const input = !hidden && data.input && typeof data.input === "object" && !Array.isArray(data.input) ? (data.input as Data) : {};
+  const truncated = input.inputTruncated === true || data.inputTruncated === true;
+  return {
+    id,
+    runId: str(data.runId) ?? "",
+    tool,
+    title: hidden ? "" : str(data.title) || tool,
+    details: hidden ? "" : (str(data.details) ?? ""),
+    input,
+    ...(truncated ? { inputTruncated: true } : {}),
+    ...(hidden
+      ? {
+          hidden: true,
+          sources: sources(data.sources),
+          ...(sources(data.dataSources).length ? { dataSources: sources(data.dataSources) } : {}),
+          ...(sources(data.plugins).length ? { plugins: sources(data.plugins) } : {}),
+        }
+      : {}),
+    requestedFor: person(data.requestedFor) ?? { userId: "", name: "" },
+    createdAt: str(data.createdAt) ?? "",
+    status: (["pending", "allowed", "denied", "canceled", "expired"].includes(status ?? "") ? status : "pending") as ApprovalStatus,
+    decision: (["allow_once", "always_allow", "deny"].includes(str(data.decision) ?? "") ? data.decision : null) as ApprovalDecision | null,
+    message: str(data.message),
+    decidedAt: str(data.decidedAt),
+    expiresAt: str(data.expiresAt),
+    run: data.run && typeof data.run === "object" ? (data.run as Approval["run"]) : undefined,
+    ...(data.agent && typeof data.agent === "object" && str((data.agent as Data).name)
+      ? { agent: { id: str((data.agent as Data).id), name: str((data.agent as Data).name)!, device: str((data.agent as Data).device) } }
+      : {}),
+    ...(hidden ? {} : withPlugin(data.plugin)),
+  };
+}
+
+function withPlugin(value: unknown): { plugin?: PluginApproval } {
+  const plugin = readPluginApproval(value);
+  return plugin ? { plugin } : {};
+}
+
+/** The approvals list as `parseApproval` reads each one, leaving out any it can't read. */
+export function parseApprovals(value: unknown): Approval[] {
+  if (!Array.isArray(value)) return [];
+  return value.map(parseApproval).filter((item): item is Approval => item !== null);
+}
+
+/**
+ * A server-sent event as a typed run event, or null when its name is unknown or its data is not
+ * what the contract says. Fields the client doesn't need are dropped.
+ */
+export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const data = raw as Data;
+  const seq = typeof data.seq === "number" && Number.isInteger(data.seq) ? data.seq : null;
+  if (seq === null) return null;
+  switch (type) {
+    case "run.started":
+      return { type, seq, run: data.run && typeof data.run === "object" ? (data.run as Run) : null };
+    case "message.delta": {
+      if (data.hidden === true) return { type, seq, text: "", ...hiddenParts(data) };
+      const text = str(data.text);
+      return text === null ? null : { type, seq, text };
+    }
+    case "message.completed": {
+      if (data.hidden === true) return { type, seq, messageId: str(data.messageId), text: "", ...hiddenParts(data) };
+      const text = str(data.text);
+      return text === null ? null : { type, seq, messageId: str(data.messageId), text };
+    }
+    case "step.started": {
+      const stepId = str(data.stepId);
+      if (stepId && data.hidden === true) return { type, seq, stepId, tool: { name: "", server: "" }, title: "", ...hiddenStep(data) };
+      const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
+      const name = str(tool.name);
+      if (!stepId || !name) return null;
+      return { type, seq, stepId, tool: { name, server: str(tool.server) ?? "otterflo" }, title: str(data.title) || name };
+    }
+    case "step.finished": {
+      const stepId = str(data.stepId);
+      const status = str(data.status);
+      if (!stepId) return null;
+      if (data.hidden === true) {
+        // A redacted step may finish without saying how; it simply stops running. It never has an answer.
+        return { type, seq, stepId, status: status === "error" || status === "denied" ? status : "ok", summary: "", ...hiddenStep(data) };
+      }
+      if (status !== "ok" && status !== "error" && status !== "denied") return null;
+      const answer = parseStepAnswer(data.answer);
+      return { type, seq, stepId, status, summary: str(data.summary) ?? "", ...(answer ? { answer } : {}) };
+    }
+    case "approval.requested": {
+      const parsed = parseApproval(data.approval);
+      return parsed ? { type, seq, approval: parsed } : null;
+    }
+    case "approval.resolved": {
+      const approvalId = str(data.approvalId);
+      if (!approvalId) return null;
+      const decision = str(data.decision);
+      const status = str(data.status);
+      // `waiting` comes with no decision: the card stays pending, past its call's hold.
+      const resolved: "allowed" | "denied" | "expired" | "waiting" =
+        status === "expired" || status === "denied" || status === "allowed" || status === "waiting"
+          ? status
+          : decision === "deny"
+            ? "denied"
+            : "allowed";
+      return {
+        type,
+        seq,
+        approvalId,
+        status: resolved,
+        decision: decision === "allow_once" || decision === "always_allow" || decision === "deny" ? decision : null,
+        by: person(data.by),
+        message: str(data.message)?.trim() || null,
+      };
+    }
+    case "run.finished":
+      return {
+        type,
+        seq,
+        status: data.status === "stopped" ? "stopped" : "finished",
+        summary: data.hidden === true ? null : str(data.summary),
+        usage: usage(data.usage),
+        changedFiles: strings(data.changedFiles),
+        conflicts: strings(data.conflicts),
+        ...(data.hidden === true ? hiddenParts(data) : {}),
+      };
+    case "run.failed":
+      return {
+        type,
+        seq,
+        // A hidden end has no error to show; one that isn't hidden always says something.
+        error: data.hidden === true ? null : str(data.error) || "The run failed.",
+        summary: data.hidden === true ? null : str(data.summary),
+        usage: usage(data.usage),
+        changedFiles: strings(data.changedFiles),
+        conflicts: strings(data.conflicts),
+        planLimit: data.hidden === true ? null : planLimitOf(data),
+        ...(data.hidden === true ? hiddenParts(data) : {}),
+      };
+    case "run.stopped":
+      return { type, seq, by: person(data.by) };
+    case "run.waiting": {
+      const waiting = waitingFromEvent(data);
+      return waiting ? { type, seq, waiting } : null;
+    }
+    case "run.rerouted": {
+      const rerouted = reroutedFromEvent(data);
+      return rerouted ? { type, seq, ...rerouted } : null;
+    }
+    default:
+      return null;
+  }
+}

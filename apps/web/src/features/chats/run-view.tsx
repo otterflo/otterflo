@@ -1,0 +1,553 @@
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "@otterflo/ui/components/sonner";
+import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { Button } from "@otterflo/ui/components/button";
+import { ShortcutScope } from "@otterflo/ui/components/kbd";
+import { RunList, RunRow, RunStatusIcon } from "@otterflo/ui/components/run-row";
+import { Spinner } from "@otterflo/ui/components/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import {
+  Alert02Icon,
+  AlertCircleIcon,
+  ArrowReloadHorizontalIcon,
+  CancelCircleIcon,
+  HugeiconsIcon,
+  LockKeyIcon,
+  Tick02Icon,
+} from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
+import type { Message } from "@/lib/api/types";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { nodeAtPath } from "@/lib/tree/tree-state";
+import { useFilesState } from "@/features/files/files-store";
+import { FileIcon } from "@/features/files/file-icon";
+import { showsAgentEdit } from "@/features/files/review";
+import { workspaceAgentsQuery } from "@/features/settings/api";
+import { BudgetStopNotice } from "@/features/spend/ask";
+import { useRunners } from "@/features/runners/api";
+import { EndedBadge, endingRunnerName, RunnerEndedBody, RunnerWaitNotice, runnerOf } from "@/features/runners/run-notice";
+import { ranFor, runnerEnding, runnerWait, type RunnerEnding } from "@/features/runners/run-wait";
+import { isMacRun, macPlanText } from "@/features/runners/macs";
+import { MacChip, MacWaitCard } from "@/features/runners/runs-on";
+import { useMacRun } from "@/features/runners/use-mac-run";
+import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
+import { runPlaceNote } from "@/features/run-locations/words";
+import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
+import { ChatLine, ForChip, LineHeader } from "./chat-lines";
+import { ChatMarkdown } from "./chat-markdown";
+import { HiddenAnswer, PlaceList } from "./hidden-line";
+import { hiddenEndLead, hiddenPlaces } from "./hidden-text";
+import { baseName, duration, firstName, folderLabel, timeLeft } from "./format";
+import { isRunActive, runEndParts, type RunState } from "./run-state";
+import { useSharedChat } from "./shared-chat";
+import type { ApprovalDecision } from "./run-types";
+import { ToolSteps } from "./tool-steps";
+import { useNow } from "./use-now";
+import { useRun, useRunsStore } from "./use-runs";
+import { planLimitLine } from "@/features/machines/plan-limit";
+
+/*
+ * One agent run in a chat (W04 to W06): the agent and whose access it works with, then what it
+ * wrote, its tool steps and its approval cards in the order they happened, and, once it ends,
+ * the files it changed (each opens in the editor with Keep and Rewind) and what it used.
+ */
+
+export interface RunViewProps {
+  runId: string;
+  /** The agent's saved messages, shown until the run's events load or when they can't be read. */
+  replies: readonly Message[];
+  /** For a run that hasn't said which agent it is yet. */
+  fallbackAgent: { id: string; name: string } | null;
+  workspaceId: string;
+  viewerId: string;
+  /** Read the run's events live until it ends: the newest run in the chat. */
+  live: boolean;
+  /** The approval whose reason field is open (the panel routes ⌘⌫ to it). */
+  denyingId: string | null;
+  onDenyingChange: (approvalId: string | null) => void;
+  /** Opens a workspace path in the editor. */
+  openPath: (path: string) => void;
+  /**
+   * A run its remote runner ended (W103): start it again, the same way, on the same runner. The
+   * buttons show only when given, and only to the person the run was for.
+   */
+  onStartAgain?: (runId: string) => void;
+  /** The same, somewhere else: the chat opens its agent menu. */
+  onStartElsewhere?: (runId: string) => void;
+}
+
+export function RunView({
+  runId,
+  replies,
+  fallbackAgent,
+  workspaceId,
+  viewerId,
+  live,
+  denyingId,
+  onDenyingChange,
+  openPath,
+  onStartAgain,
+  onStartElsewhere,
+}: RunViewProps) {
+  const run = useRun(runId, { follow: live });
+  const store = useRunsStore();
+  const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
+  const agentName = agentDisplayName({ id: agentId, name: run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name });
+  // Logos go by the list's `logo`, not the id: the run names its agent, the list draws it.
+  const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
+  const agent: AgentLogoProps["agent"] = agentList.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
+  const personName = run.run?.startedBy.name ?? replies[0]?.author.name ?? "";
+  const personId = run.run?.startedBy.userId ?? replies[0]?.author.userId ?? null;
+  const active = isRunActive(run);
+  const { shared } = useSharedChat();
+  const forViewer = personId === viewerId;
+
+  // A run sent to a remote runner (W103): while it waits for the runner, and once the runner ended it.
+  // Members see no runners: the line names none then.
+  const { workspace } = useActiveWorkspace();
+  const { runners } = useRunners(workspaceId, workspace.role);
+  const runnerId = run.run?.sandbox?.kind === "runner" ? (run.run.sandbox.runnerId ?? null) : null;
+  const runner = runnerOf(runners, runnerId);
+  const status = run.status ?? run.run?.status ?? null;
+  const onRunner = Boolean(runnerId) && active;
+  const now = useNow(15_000, onRunner);
+  const wait = onRunner ? runnerWait({ status, createdAt: run.run?.createdAt, runnerId }, runner, new Date(now)) : null;
+  const ending = status === "failed" && !run.endHidden ? runnerEnding(run.error ?? run.run?.error, { onRemoteRunner: Boolean(runnerId) }) : null;
+  const runnerName = ending ? endingRunnerName(ending, runner) : null;
+  // A run on its person's own Mac (W119): "on Alex's Mac", and while the Mac sleeps, its person's choice.
+  const stepCount = run.blocks.reduce((count, block) => count + (block.kind === "steps" ? block.steps.length : 0), 0);
+  const onMac = useMacRun(run.run, active ? status : null, viewerId, stepCount);
+  // In a shared chat the first step says whose access the agent works with (W28).
+  const accessNote = shared && personName ? `with ${forViewer ? "your" : `${firstName(personName)}'s`} access` : null;
+  const firstSteps = run.blocks.find((block) => block.kind === "steps")?.key;
+
+  const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
+    store
+      .decide(runId, approvalId, decision, { message, inputs, by: { userId: viewerId, name: "" } })
+      .then(() => onDenyingChange(null))
+      .catch((error: unknown) => toast.error("Couldn't answer", { description: errorText(error) }));
+  };
+
+  if (run.hidden) return <HiddenRun run={run} agentName={agentName} personName={personName} />;
+
+  const loaded = run.lastSeq > 0;
+  const stop = () => void store.stop(runId).catch((error: unknown) => toast.error("Couldn't stop the agent", { description: errorText(error) }));
+  // Where it ran when that isn't where it was sent, and who pays now; or what it waits for (contracts/run-locations.md).
+  const placeNote = (fields: NonNullable<RunState["run"]>) => (
+    <RunPlaceNoteView fields={fields} mine={forViewer} workspaceName={workspace.name} agentName={agentName} harness={fields.agent.harness} />
+  );
+  // A note that it went elsewhere says where it is: a queued run then needs no second line.
+  const noted = Boolean(run.run && !run.run.waiting && runPlaceNote(run.run, { mine: forViewer, workspaceName: workspace.name }));
+  const queuedOn = run.run?.location && run.run.location.kind !== "cloud" ? run.run.location.name : null;
+  const body = (
+    <>
+      {run.run && !run.run.waiting ? placeNote(run.run) : null}
+      {loaded
+        ? run.blocks.map((block) => {
+            if (block.kind === "steps") {
+              return (
+                <ToolSteps
+                  key={block.key}
+                  steps={block.steps}
+                  run={run}
+                  viewerId={viewerId}
+                  accessNote={block.key === firstSteps ? accessNote : null}
+                />
+              );
+            }
+            if (block.kind === "text") {
+              if (block.hidden) return <HiddenAnswer key={block.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
+              return block.text.trim() ? <ChatMarkdown key={block.key} text={block.text} /> : null;
+            }
+            const approval = run.approvals[block.approvalId];
+            if (!approval) return null;
+            // Once answered, the step it held says how it went ("Created version 1", "Denied by you").
+            // A hidden step says nothing, so a hidden card keeps its line: whom it asked, how it went (W28).
+            if (approval.status !== "pending" && !approval.hidden && Object.values(run.stepApproval).includes(approval.id)) return null;
+            return (
+              <ApprovalBlock
+                key={block.key}
+                approval={approval}
+                run={run}
+                agent={agent}
+                agentName={agentName}
+                viewerId={viewerId}
+                denying={denyingId === approval.id}
+                onDenyingChange={(denying) => onDenyingChange(denying ? approval.id : null)}
+                onDecide={(decision, message, inputs) => decide(approval.id, decision, message, inputs)}
+                onStop={active ? stop : undefined}
+              />
+            );
+          })
+        : replies.map((reply) =>
+            reply.hidden ? (
+              <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} plugins={reply.plugins} />
+            ) : (
+              <ChatMarkdown key={reply.id} text={reply.content} />
+            ),
+          )}
+
+      {onMac.wait ? (
+        <MacWaitCard
+          wait={onMac.wait}
+          choice={onMac.choice}
+          onFinishInCloud={onMac.onFinishInCloud}
+          finishing={onMac.finishing}
+          onWait={onMac.onWait}
+          cloudCost={onMac.cloudCost}
+        />
+      ) : wait ? (
+        <RunnerWaitNotice
+          wait={wait}
+          runner={runner}
+          onStop={forViewer ? stop : undefined}
+          stopping={run.stopping}
+          stopKeys={live ? "mod+." : undefined}
+        />
+      ) : active && run.run?.waiting ? (
+        placeNote(run.run)
+      ) : active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
+        run.status === "queued" ? (
+          noted ? null : (
+            <span className="flex items-center gap-2 text-xs text-muted-foreground">
+              <RunStatusIcon status="queued" />
+              {queuedOn ? `Waiting for ${queuedOn} to start ${agentName}` : `Queued, waiting for ${agentName} to start`}
+            </span>
+          )
+        ) : (
+          <span className="flex items-center gap-2 text-xs text-agent-foreground">
+            <Spinner className="size-3" />
+            Working
+          </span>
+        )
+      ) : null}
+
+      {active && run.stream === "reconnecting" ? (
+        <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+          <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+          Connection lost. Reconnecting
+        </span>
+      ) : null}
+
+      <RunEnd
+        run={run}
+        viewerId={viewerId}
+        workspaceId={workspaceId}
+        openPath={openPath}
+        ending={ending}
+        onStartAgain={forViewer && onStartAgain ? () => onStartAgain(runId) : undefined}
+        onStartElsewhere={forViewer && onStartElsewhere ? () => onStartElsewhere(runId) : undefined}
+      />
+    </>
+  );
+
+  if (shared) {
+    // W28: the agent's mark at the left, its name, whose access, and when, like a person's line.
+    return (
+      <article aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
+        <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
+          <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
+            {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
+            {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
+            {ending ? <EndedBadge /> : null}
+          </LineHeader>
+          {body}
+        </ChatLine>
+      </article>
+    );
+  }
+  if (ending) {
+    // W103: a run its runner ended is a card of its own, with Start again on ⌘↵ while focus is in it.
+    return (
+      <ShortcutScope
+        render={<article />}
+        aria-label={`${agentName} on ${runnerName}, ended`}
+        className="flex flex-col rounded-xl border border-destructive/25 bg-background"
+      >
+        <header className="flex h-10 items-center gap-2 border-b border-border px-3">
+          <AgentLogo agent={agent} size={18} builtInMark="wand" />
+          <span className="text-sm font-semibold text-foreground">{agentName}</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">on {runnerName}</span>
+          <EndedBadge />
+        </header>
+        <div className="flex flex-col gap-2.5 p-3">{body}</div>
+      </ShortcutScope>
+    );
+  }
+  return (
+    <article aria-label={`${agentName} for ${firstName(personName) || "you"}`} className="flex flex-col gap-2.5">
+      <header className="flex items-center gap-2">
+        <AgentTile size="sm" variant={run.status === "stopped" || run.status === "failed" ? "muted" : "default"} />
+        <span className="text-sm font-semibold text-foreground">{agentName}</span>
+        {personName ? <span className="text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
+        {onMac.mac ? <MacChip name={onMac.mac.name} /> : null}
+      </header>
+      {body}
+    </article>
+  );
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : "Try again.";
+}
+
+function ApprovalBlock({
+  approval,
+  run,
+  agent,
+  agentName,
+  viewerId,
+  denying,
+  onDenyingChange,
+  onDecide,
+  onStop,
+}: {
+  approval: NonNullable<RunState["approvals"][string]>;
+  run: RunState;
+  agent: AgentLogoProps["agent"];
+  agentName: string;
+  viewerId: string;
+  denying: boolean;
+  onDenyingChange: (denying: boolean) => void;
+  onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
+  /** Stops the run (a hidden card that waits for the reader offers Stop). */
+  onStop?: () => void;
+}) {
+  const now = useNow(1_000, approval.status === "pending" && Boolean(approval.expiresAt));
+  const expired = approval.status === "pending" && Boolean(approval.expiresAt) && timeLeft(approval.expiresAt, now) === null;
+  // A card hidden from this reader shows nothing of what it asks, asked or answered. When it
+  // waits for them, they can still deny it (⌘⌫); Allow stays off, and Stop works as ever.
+  if (approval.hidden) {
+    const waitsForViewer = approval.status === "pending" && !expired && approval.requestedFor.userId === viewerId;
+    return waitsForViewer ? (
+      <HiddenApprovalCard
+        approval={approval}
+        agentName={agentName}
+        deciding={run.deciding[approval.id]}
+        denying={denying}
+        onDenyingChange={onDenyingChange}
+        onDecide={onDecide}
+        onStop={onStop}
+        stopping={run.stopping}
+      />
+    ) : (
+      <HiddenApprovalRow approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} expired={expired} />
+    );
+  }
+  if (approval.status !== "pending" || expired) {
+    return <ApprovalOutcomeRow approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} expired={expired} />;
+  }
+  return (
+    <ApprovalCard
+      approval={approval}
+      agent={agent}
+      agentName={agentName}
+      viewerId={viewerId}
+      deciding={run.deciding[approval.id]}
+      denying={denying}
+      onDenyingChange={onDenyingChange}
+      onDecide={onDecide}
+    />
+  );
+}
+
+/** How the run ended: the reason it failed or stopped, the files it changed, what it used. */
+function RunEnd({
+  run,
+  viewerId,
+  workspaceId,
+  openPath,
+  ending,
+  onStartAgain,
+  onStartElsewhere,
+}: {
+  run: RunState;
+  viewerId: string;
+  workspaceId: string;
+  openPath: (path: string) => void;
+  /** Its remote runner ended it (W103): the reason comes with Start again and Start elsewhere. */
+  ending?: RunnerEnding | null;
+  onStartAgain?: () => void;
+  onStartElsewhere?: () => void;
+}) {
+  // A failed run shows what it got done the same way a finished one does (runEndParts).
+  const end = runEndParts(run);
+  if (!end) return null;
+  if (end.hidden) return <HiddenRunEnd run={run} hidden={end.hidden} dataSources={end.hiddenDataSources} plugins={end.hiddenPlugins} durationMs={end.durationMs} />;
+
+  return (
+    <div className="flex flex-col gap-2">
+      {end.error && ending ? (
+        <RunnerEndedBody
+          error={end.error}
+          ending={ending}
+          context={endedContext(run)}
+          onStartAgain={onStartAgain}
+          onStartElsewhere={onStartElsewhere}
+        />
+      ) : end.error ? (
+        <p className="flex items-start gap-2 text-sm text-destructive">
+          <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="mt-px size-4 shrink-0" />
+          <span>{end.error}</span>
+        </p>
+      ) : null}
+      {end.planLimit ? <p className="pl-6 text-xs text-muted-foreground">{planLimitLine(end.planLimit)}</p> : null}
+      {end.stopped ? (
+        <p className="flex items-center gap-2 text-xs text-muted-foreground">
+          <RunStatusIcon status="stopped" />
+          <span>{stoppedLine(run, viewerId)}</span>
+        </p>
+      ) : null}
+      {/* A budget stopped it: its person can ask to carry on (features/spend, W44). */}
+      {end.stopped ? <BudgetStopNotice runId={run.runId} summary={run.summary} startedBy={run.run?.startedBy.userId} viewerId={viewerId} /> : null}
+      {end.summary ? <p className="text-sm leading-5 text-foreground">{end.summary}</p> : null}
+      {end.conflicts.length > 0 ? (
+        <p className="flex items-start gap-2 text-xs text-warning">
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+          <span>
+            Not saved, because someone else changed {end.conflicts.length === 1 ? "it" : "them"} during the run:{" "}
+            {end.conflicts.map(baseName).join(", ")}
+          </span>
+        </p>
+      ) : null}
+      {end.changedFiles.length > 0 ? <ChangedFiles paths={end.changedFiles} workspaceId={workspaceId} openPath={openPath} /> : null}
+      {end.usage ? <span className="text-xs text-muted-foreground">{end.usage}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * How a run ended, for a reader it used folders or data sources they can't see (W28, W31): that it
+ * finished or failed, and how long it took, with its summary, error and changed files hidden.
+ */
+function HiddenRunEnd({
+  run,
+  hidden,
+  dataSources,
+  plugins,
+  durationMs,
+}: {
+  run: RunState;
+  hidden: readonly string[];
+  dataSources: readonly string[] | null;
+  plugins: readonly string[] | null;
+  durationMs: number | null;
+}) {
+  const status = run.status === "failed" ? "failed" : run.status === "stopped" ? "stopped" : "finished";
+  const lead = hiddenEndLead(status, durationMs !== null && durationMs >= 1000 ? duration(durationMs) : null);
+  const places = hiddenPlaces(hidden, dataSources, plugins);
+  return (
+    <p className="flex min-h-4.5 flex-wrap items-center gap-x-1.5 gap-y-0.5 pl-0.5 text-xs">
+      {status === "failed" ? (
+        <HugeiconsIcon icon={CancelCircleIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-destructive" />
+      ) : status === "stopped" ? (
+        <RunStatusIcon status="stopped" />
+      ) : (
+        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-success" />
+      )}
+      <span className="shrink-0 text-foreground">{lead}</span>
+      <span className="shrink-0 text-muted-foreground">·</span>
+      <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-muted-foreground" />
+      {status === "failed" ? (
+        <>
+          <span className="shrink-0 text-muted-foreground">Error hidden, it used</span>
+          <PlaceList places={places} />
+        </>
+      ) : (
+        <span className="text-muted-foreground">Summary and changed files hidden</span>
+      )}
+    </p>
+  );
+}
+
+/** "Ran 6 min before it ended", or "Never started" for a run no runner picked up. */
+function endedContext(run: RunState): string | null {
+  const ran = ranFor(run.run?.startedAt, run.run?.finishedAt);
+  if (ran) return ran.charAt(0).toUpperCase() + ran.slice(1);
+  return run.run && !run.run.startedAt ? "Never started" : null;
+}
+
+function stoppedLine(run: RunState, viewerId: string): string {
+  const summary = run.summary ?? "";
+  // A budget stop says why in its summary; a person's stop says who.
+  if (/limit/i.test(summary)) return summary;
+  if (run.stoppedBy) return run.stoppedBy.userId === viewerId ? "Stopped by you" : `Stopped by ${firstName(run.stoppedBy.name)}`;
+  return summary || "Stopped";
+}
+
+/** The files a run changed. Each opens in the editor, where Keep and Rewind wait for the agent's changes. */
+function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string[]; workspaceId: string; openPath: (path: string) => void }) {
+  const tree = useTreeState();
+  const files = useFilesState(workspaceId);
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>
+      {paths.map((path) => {
+        const node = tree.loaded ? nodeAtPath(tree, path) : undefined;
+        const gone = tree.loaded && !node;
+        const review = node ? showsAgentEdit(node, files.kept[node.id] ?? null) : false;
+        return (
+          <Tooltip key={path}>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  disabled={gone}
+                  onClick={() => openPath(path)}
+                  className={cn(
+                    "flex h-[22px] max-w-64 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1.5 pl-1.5 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:border-border-focus disabled:text-muted-foreground",
+                  )}
+                />
+              }
+            >
+              <FileIcon name={baseName(path)} strokeWidth={1.75} className="size-3.5 shrink-0" />
+              <span className="truncate">{baseName(path)}</span>
+              {review ? <span aria-label="Waiting for Keep or Rewind" className="size-1.5 shrink-0 rounded-full bg-agent" /> : null}
+            </TooltipTrigger>
+            <TooltipContent side="top">
+              {gone ? "Not in the workspace any more" : review ? `Review in ${folderLabel(path) || "the editor"}` : folderLabel(path) || path}
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Someone else's chat run, seen by an owner or admin: that it exists, its status and cost, and Stop. */
+function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: string; personName: string }) {
+  const store = useRunsStore();
+  const status = run.status ?? "queued";
+  const active = isRunActive(run);
+  const cost = run.run?.usage.costCents;
+  return (
+    <RunList>
+      <RunRow
+        agentName={agentName}
+        startedFor={firstName(personName)}
+        status={status}
+        activity={`Only ${firstName(personName) || "its person"} can see what it does`}
+        meta={
+          active ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              loading={run.stopping}
+              onClick={() =>
+                void store.stop(run.runId).catch((error: unknown) => toast.error("Couldn't stop the run", { description: errorText(error) }))
+              }
+            >
+              Stop
+            </Button>
+          ) : isMacRun(run.run) ? (
+            macPlanText(run.run)
+          ) : typeof cost === "number" && cost > 0 ? (
+            `$${(cost / 100).toFixed(2)}`
+          ) : undefined
+        }
+      />
+    </RunList>
+  );
+}

@@ -1,0 +1,44 @@
+import { Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { SearchIndexModule } from '../search/search-index.module.js';
+import { User } from '../users/entities/user.entity.js';
+import { ProjectIndexRow } from './entities/project-index-row.entity.js';
+import { ProjectsController } from './controllers/projects.controller.js';
+import { ProjectsService } from './services/projects.service.js';
+import { TeamsModule } from '../teams/teams.module.js';
+import { TokensModule } from '../tokens/tokens.module.js';
+import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { TaskComment } from './entities/task-comment.entity.js';
+import { TaskIndexRow } from './entities/task-index-row.entity.js';
+import { TaskAccessService } from './services/task-access.service.js';
+import { TaskChangeHooks } from './services/task-change-hooks.js';
+import { TaskIndexConsumer } from './services/task-index.consumer.js';
+import { TaskIndexService } from './services/task-index.service.js';
+import { TaskStorageService } from './services/task-storage.js';
+import { TaskToolsFactory } from './services/task-tools.js';
+import { TasksController } from './controllers/tasks.controller.js';
+import { TasksService } from './services/tasks.service.js';
+import { RunLocationsModule } from '../run-locations/run-locations.module.js';
+
+/**
+ * Projects and tasks: Markdown files in the workspace (project.md, tasks/*.md), an index of them
+ * for boards (fed by storage change events on the consumer group `api-tasks`), comments, and
+ * the task tools of the MCP server.
+ */
+@Module({
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
+  controllers: [ProjectsController, TasksController],
+  providers: [
+    TaskStorageService,
+    TaskAccessService,
+    TaskIndexService,
+    TaskIndexConsumer,
+    ProjectsService,
+    TasksService,
+    TaskToolsFactory,
+    TaskChangeHooks,
+  ],
+  // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
+  exports: [TasksService, TaskToolsFactory, TaskChangeHooks],
+})
+export class TasksModule {}

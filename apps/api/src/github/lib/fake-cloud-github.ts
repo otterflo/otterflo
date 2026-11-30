@@ -1,0 +1,417 @@
+// Otterflo Cloud's GitHub service in memory, mounted on the fake cloud (`OTTERFLO_CLOUD=fake`;
+// refused in production): install sessions and their fake install page, installations bound to
+// one workspace across the cloud, the REST pass-through answering in GitHub's own shapes (with
+// `Otterflo-Upstream: github`) from a fake GitHub (FakeGithubProvider's store, seeded as
+// GITHUB_FAKE_SEED is), git tokens, and deliveries queued as `github.delivery` events. The real
+// clients send it the same requests they send the cloud. No test calls GitHub or Otterflo Cloud.
+import { createHash, randomBytes } from 'node:crypto';
+import type { Env } from '../../config/lib/env.js';
+import type { FakeAnswer, FakeCloud, FakeInstance, FakeRequest } from '../../cloud/lib/fake-cloud.js';
+import { FakeError } from '../../cloud/lib/fake-cloud.js';
+import { FakeGithubProvider, type FakeSeed } from '../services/fake-github.provider.js';
+import { GITHUB_SETUP_PATH, GITHUB_UPSTREAM_HEADER, type InstallSession, type InstallSessionError } from './cloud-github.js';
+import { basicTokenAuthorization, type GithubLink, ProviderError } from './github-provider.js';
+import { fakeRequestedBy } from '../../plugins/lib/fake-connect-client.js';
+
+type Json = Record<string, unknown>;
+
+/** `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.github`: GITHUB_FAKE_SEED's shape. */
+export type FakeCloudGithubSeed = FakeSeed;
+
+interface FakeSession extends InstallSession {
+  instanceId: string;
+  workspaceId: string;
+  state: string;
+  returnUrl: string;
+  /** Who asked, as the cloud's confirmation page names them. */
+  requestedBy?: { name?: string; email?: string };
+}
+
+interface Binding {
+  instanceId: string;
+  workspaceId: string;
+  boundAt: string;
+}
+
+/** A git token the fake minted: tests read what each was for. */
+export interface FakeGitToken {
+  instanceId: string;
+  workspaceId: string;
+  installationId: string;
+  repo: string;
+  access: 'read' | 'write';
+  runId: string | null;
+  branch: string | null;
+  upstreamUrl: string;
+}
+
+/** Where the fake's git tokens point when a repo has no `gitUrl` of its own: nowhere a runner can reach. */
+export const FAKE_GIT_PROXY_URL = 'https://git.otterflo.fake.invalid';
+
+const ulid = (): string => [...randomBytes(26)].map((byte) => '0123456789abcdefghjkmnpqrstvwxyz'[byte % 32]).join('');
+const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
+const SESSION_MS = 30 * 60_000;
+/** A delivery over this goes as `payloadUrl` (the cloud's 256 KB). */
+const INLINE_MAX_BYTES = 256 * 1024;
+
+export class FakeCloudGithub {
+  /** GitHub itself, in memory: seed installations, repos, branches, pull requests and checks on it. */
+  readonly github: FakeGithubProvider;
+  readonly sessions = new Map<string, FakeSession>();
+  readonly bindings = new Map<string, Binding>();
+  readonly gitTokens: FakeGitToken[] = [];
+  /** Every pass-through call, `<method> <GitHub path>`, for tests that count them. */
+  readonly calls: string[] = [];
+  private readonly payloads = new Map<string, { instanceId: string; json: string }>();
+
+  constructor(
+    private readonly cloud: FakeCloud,
+    private readonly options: { pageUrl: string; githubUrl: string; seed?: FakeCloudGithubSeed },
+  ) {
+    this.github = new FakeGithubProvider({ GITHUB_PROVIDER: 'fake', GITHUB_URL: options.githubUrl } as Env);
+    if (options.seed) this.github.seed(options.seed);
+  }
+
+  /** Mounts the GitHub service's routes on the fake cloud. */
+  attach(): void {
+    // Not workspace routes: the floor's list and a large delivery's payload.
+    this.cloud.mount(['/v1/github/installations', '/v1/github/deliveries'], (request) => this.instanceRoutes(request), { service: 'github', workspace: false });
+    this.cloud.mount(['/v1/github'], (request) => this.workspaceRoutes(request), { service: 'github', workspace: true });
+    // Unlinked or revoked: the instance's installations are free again.
+    this.cloud.onUnlink((instance) => {
+      for (const [id, binding] of this.bindings) if (binding.instanceId === instance.id) this.bindings.delete(id);
+    });
+  }
+
+  /** Forgets sessions, bindings, tokens and calls (GitHub's store stays): between test files. */
+  reset(): void {
+    this.sessions.clear();
+    this.bindings.clear();
+    this.gitTokens.length = 0;
+    this.calls.length = 0;
+    this.payloads.clear();
+  }
+
+  /**
+   * The fake install page (GitHub's, then the cloud's Setup URL): the person installs the App on
+   * `installation` (the first the fake GitHub knows, unless said), or says no (`deny`), or GitHub
+   * fails (`error`). The installation is bound to the session's workspace, and the browser goes
+   * back to the server's setup route, as the cloud sends it.
+   */
+  install(sessionId: string, choice: { installation?: string; deny?: boolean; error?: string } = {}): string {
+    const session = this.sessions.get(sessionId);
+    if (!session) throw new Error('No such install session.');
+    const back = (params: Record<string, string>) => {
+      const url = new URL(session.returnUrl);
+      for (const [name, value] of Object.entries({ ...params, state: session.state, cloud_session: session.id })) url.searchParams.set(name, value);
+      return url.toString();
+    };
+    const fail = (error: InstallSessionError) => {
+      session.status = error === 'expired' ? 'expired' : 'failed';
+      session.error = error;
+      return back({ error });
+    };
+    if (session.status === 'bound' && session.installation) return back({ installation_id: session.installation.installationId, setup_action: session.setupAction ?? 'install' });
+    if (session.status !== 'pending') return back({ error: session.error ?? 'expired' });
+    if (Date.parse(session.expiresAt) <= Date.now()) return fail('expired');
+    if (choice.deny) return fail('not_your_installation');
+    if (choice.error) return fail(choice.error as InstallSessionError);
+    const installationId = choice.installation ?? [...this.github.installations.keys()][0];
+    const info = installationId ? this.github.installations.get(installationId) : undefined;
+    if (!info) return fail('installation_not_found');
+    session.installation = { installationId: info.installationId, account: info.account, repositorySelection: info.repositorySelection, suspended: info.suspended };
+    session.setupAction = 'install';
+    const bound = this.bindings.get(info.installationId);
+    if (bound && (bound.instanceId !== session.instanceId || bound.workspaceId !== session.workspaceId)) return fail('installation_in_use');
+    this.bindings.set(info.installationId, { instanceId: session.instanceId, workspaceId: session.workspaceId, boundAt: bound?.boundAt ?? new Date().toISOString() });
+    session.status = 'bound';
+    session.verifiedPerson = true;
+    return back({ installation_id: info.installationId, setup_action: 'install' });
+  }
+
+  /**
+   * GitHub delivers a webhook to the cloud: it is routed by installation to its (instance,
+   * workspace) and queued as `github.delivery`. A payload over 256 KB (or `large`) goes as
+   * `payloadUrl`. Returns null for an installation bound nowhere (the cloud drops it).
+   */
+  deliver(input: { installationId: string; event: string; payload: Json; deliveryId?: string; large?: boolean }): { deliveryId: string; eventId: string } | null {
+    const binding = this.bindings.get(input.installationId);
+    if (!binding) return null;
+    const deliveryId = input.deliveryId ?? `fake-delivery-${ulid()}`;
+    const json = JSON.stringify(input.payload);
+    const large = input.large || Buffer.byteLength(json) > INLINE_MAX_BYTES;
+    if (large) this.payloads.set(deliveryId, { instanceId: binding.instanceId, json });
+    const event = this.cloud.emit(binding.instanceId, 'github.delivery', binding.workspaceId, {
+      installationId: input.installationId,
+      deliveryId,
+      event: input.event,
+      ...(large ? { payloadUrl: `/v1/github/deliveries/${encodeURIComponent(deliveryId)}/payload` } : { payload: input.payload }),
+    });
+    return { deliveryId, eventId: event.id };
+  }
+
+  // --- the routes -------------------------------------------------------------------------------
+
+  private async instanceRoutes(request: FakeRequest): Promise<FakeAnswer | null> {
+    const { method, path, instance } = request;
+    if (method === 'GET' && path === '/v1/github/installations') {
+      const installations = [...this.bindings].filter(([, binding]) => binding.instanceId === instance.id).map(([id, binding]) => this.installationView(id, binding));
+      return { status: 200, body: { installations } };
+    }
+    const payload = /^\/v1\/github\/deliveries\/([^/]+)\/payload$/.exec(path);
+    if (method === 'GET' && payload) {
+      const kept = this.payloads.get(decodeURIComponent(payload[1]!));
+      if (!kept || kept.instanceId !== instance.id) throw new FakeError(404, 'not_found', 'No such delivery payload.');
+      return { status: 200, text: kept.json };
+    }
+    return null;
+  }
+
+  private async workspaceRoutes(request: FakeRequest): Promise<FakeAnswer | null> {
+    const { method, path, instance } = request;
+    const workspaceId = request.workspaceId!;
+    if (method === 'POST' && path === '/v1/github/install-sessions') return this.createSession(instance, workspaceId, request.body);
+    const session = /^\/v1\/github\/install-sessions\/([^/]+)$/.exec(path);
+    if (method === 'GET' && session) {
+      const found = this.sessions.get(decodeURIComponent(session[1]!));
+      if (!found || found.instanceId !== instance.id || found.workspaceId !== workspaceId) throw new FakeError(404, 'not_found', 'No such install session.');
+      const expired = found.status === 'pending' && Date.parse(found.expiresAt) <= Date.now();
+      const { instanceId: _instance, workspaceId: _workspace, state: _state, returnUrl: _return, requestedBy: _asked, ...view } = found;
+      return { status: 200, body: { ...view, status: expired ? 'expired' : found.status, error: expired ? 'expired' : found.error } };
+    }
+    const installation = /^\/v1\/github\/installations\/([^/]+)(\/.*)?$/.exec(path);
+    if (!installation) return null;
+    const installationId = installation[1]!;
+    const rest = installation[2] ?? '';
+    const binding = GITHUB_ID.test(installationId) ? this.bindings.get(installationId) : undefined;
+    const mine = binding && binding.instanceId === instance.id && binding.workspaceId === workspaceId;
+    if (!mine) throw new FakeError(404, 'not_found', 'This GitHub installation isn’t linked to this workspace.');
+    if (rest === '' && method === 'GET') return { status: 200, body: this.installationView(installationId, binding) };
+    if (rest === '' && method === 'DELETE') {
+      this.bindings.delete(installationId);
+      return { status: 204 };
+    }
+    if (rest === '/git-tokens' && method === 'POST') return this.gitToken(instance, workspaceId, installationId, request.body);
+    if (rest.startsWith('/api/')) return this.passThrough(installationId, workspaceId, request, rest.slice('/api'.length));
+    return null;
+  }
+
+  private createSession(instance: FakeInstance, workspaceId: string, body: Json): FakeAnswer {
+    const state = typeof body.state === 'string' ? body.state : '';
+    const returnUrl = typeof body.returnUrl === 'string' ? body.returnUrl : '';
+    if (!state || state.length > 1024) throw new FakeError(400, 'invalid', 'state is required.');
+    // As the cloud checks it: strict, for its confirmation page.
+    const requestedBy = fakeRequestedBy(body.requestedBy);
+    let url: URL;
+    try {
+      url = new URL(returnUrl);
+    } catch {
+      throw new FakeError(400, 'invalid', 'returnUrl isn’t a URL.');
+    }
+    if (url.search || url.hash || !url.pathname.endsWith(GITHUB_SETUP_PATH)) throw new FakeError(400, 'invalid', `returnUrl must be the server’s ${GITHUB_SETUP_PATH}.`);
+    // A linked server's return is its own registered API address (`PUT /v1/instance` first); hosted's any https one.
+    if (instance.kind === 'self_hosted') {
+      const apiUrl = instance.apiUrl?.replace(/\/+$/, '') ?? null;
+      if (!apiUrl) throw new FakeError(409, 'conflict', 'Register this server’s addresses first (PUT /v1/instance).');
+      if (`${url.origin}${url.pathname.slice(0, -GITHUB_SETUP_PATH.length)}` !== apiUrl) {
+        throw new FakeError(400, 'invalid', 'returnUrl must be under the API_PUBLIC_URL this server registered.', { apiUrl });
+      }
+    }
+    const id = `gis_${ulid()}`;
+    const expiresAt = new Date(Date.now() + SESSION_MS).toISOString();
+    this.sessions.set(id, { id, status: 'pending', setupAction: null, installation: null, verifiedPerson: false, error: null, expiresAt, instanceId: instance.id, workspaceId, state, returnUrl, ...(requestedBy ? { requestedBy } : {}) });
+    return { status: 201, body: { id, url: `${this.options.pageUrl}/${id}`, expiresAt } };
+  }
+
+  private installationView(installationId: string, binding: Binding): Json {
+    const info = this.github.installations.get(installationId);
+    return {
+      installationId,
+      workspaceId: binding.workspaceId,
+      account: info?.account ?? { login: 'unknown', type: 'Organization' },
+      repositorySelection: info?.repositorySelection ?? 'selected',
+      suspended: info?.suspended ?? false,
+      boundAt: binding.boundAt,
+    };
+  }
+
+  private gitToken(instance: FakeInstance, workspaceId: string, installationId: string, body: Json): FakeAnswer {
+    const repo = typeof body.repo === 'string' ? body.repo : '';
+    const access = body.access === 'read' || body.access === 'write' ? body.access : null;
+    const runId = typeof body.runId === 'string' && body.runId ? body.runId : null;
+    const branch = typeof body.branch === 'string' && body.branch ? body.branch : null;
+    if (!/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(repo) || !access) throw new FakeError(400, 'invalid', 'repo and access are required.');
+    if (access === 'write' && (!runId || !branch)) throw new FakeError(400, 'invalid', 'A write token needs the run’s id and branch.');
+    const found = this.github.repos.get(repo.toLowerCase());
+    if (!found || found.installationId !== installationId) throw new FakeError(404, 'not_found', `${repo} isn’t one of the repositories Otterflo’s App can see.`, { reason: 'repository_not_reachable' });
+    if (access === 'write' && branch === found.defaultBranch) {
+      throw new FakeError(400, 'invalid', `${branch} is ${found.repo}’s default branch: a run pushes only its own branch.`, { reason: 'default_branch' });
+    }
+    const expiresAt = new Date(Date.now() + 3_600_000).toISOString();
+    const hosted = instance.kind === 'hosted';
+    const upstreamUrl = found.gitUrl ?? (hosted ? `${this.options.githubUrl}/${found.repo}.git` : `${FAKE_GIT_PROXY_URL}/${installationId}/${found.repo}.git`);
+    const secret = randomBytes(24).toString('base64url');
+    const authorization = hosted ? basicTokenAuthorization(`ghs_fake${secret}`) : `Bearer ofcg_${secret}`;
+    this.gitTokens.push({ instanceId: instance.id, workspaceId, installationId, repo: found.repo, access, runId, branch, upstreamUrl });
+    return { status: 201, body: { upstreamUrl, authorization, expiresAt } };
+  }
+
+  // --- the REST pass-through, in GitHub's shapes ------------------------------------------------
+
+  private async passThrough(installationId: string, workspaceId: string, request: FakeRequest, rest: string): Promise<FakeAnswer> {
+    const link: GithubLink = { installationId, workspaceId };
+    const github = (status: number, body: unknown, text?: string): FakeAnswer => {
+      const out = text ?? (body === undefined ? '' : JSON.stringify(body));
+      const etag = `W/"${createHash('sha1').update(out).digest('hex')}"`;
+      const headers = { [GITHUB_UPSTREAM_HEADER]: 'github', etag, 'x-ratelimit-remaining': '4999', 'x-ratelimit-reset': String(Math.floor(Date.now() / 1000) + 3600) };
+      if (request.method === 'GET' && status === 200 && request.headers['if-none-match'] === etag) return { status: 304, text: '', headers };
+      return { status, text: out, headers };
+    };
+    const missing = () => github(404, { message: 'Not Found', documentation_url: 'https://docs.github.com/rest' });
+    const pathPart = rest;
+    const query = request.query;
+    const method = request.method;
+    this.calls.push(`${method} ${pathPart}`);
+    try {
+      if (method === 'GET' && pathPart === '/installation/repositories') {
+        const repos = await this.github.repositories(link, 1000);
+        const perPage = Number(query.get('per_page') ?? 30) || 30;
+        const page = Number(query.get('page') ?? 1) || 1;
+        return github(200, { total_count: repos.length, repositories: repos.slice((page - 1) * perPage, page * perPage).map((repo) => this.repoJson(repo.repo)) });
+      }
+      const match = /^\/repos\/([^/]+)\/([^/]+)(\/.*)?$/.exec(pathPart);
+      if (!match) return this.notAllowlisted();
+      const repo = `${decodeURIComponent(match[1]!)}/${decodeURIComponent(match[2]!)}`;
+      const sub = match[3] ?? '';
+      const parts = sub.split('/').filter(Boolean).map(decodeURIComponent);
+      const accept = request.headers.accept ?? '';
+      if (method === 'GET' && sub === '') return github(200, this.repoJson((await this.github.repository(link, repo)).repo));
+      if (method === 'GET' && parts[0] === 'branches' && parts.length === 1) {
+        const branches = await this.github.branches(link, repo, 1000);
+        const perPage = Number(query.get('per_page') ?? 30) || 30;
+        const page = Number(query.get('page') ?? 1) || 1;
+        return github(200, branches.slice((page - 1) * perPage, page * perPage).map((branch) => ({ name: branch.name, commit: { sha: branch.sha } })));
+      }
+      if (method === 'GET' && parts[0] === 'branches') {
+        const name = parts.slice(1).join('/');
+        const found = (await this.github.branches(link, repo, 1000)).find((branch) => branch.name === name);
+        return found ? github(200, { name, commit: { sha: found.sha } }) : missing();
+      }
+      if (method === 'GET' && sub === '/pulls') {
+        const state = (query.get('state') ?? 'open') as 'open' | 'closed' | 'all';
+        const head = query.get('head');
+        const pulls = (await this.github.listPulls(link, repo, state, 100)).filter((pull) => !head || `${repo.split('/')[0]}:${pull.headRef}` === head);
+        return github(200, pulls.map((pull) => this.pullJson(pull)));
+      }
+      if (method === 'POST' && sub === '/pulls') {
+        const body = request.body as { title?: string; head?: string; base?: string; body?: string; draft?: boolean };
+        const pull = await this.github.openPull(link, repo, { title: String(body.title ?? ''), head: String(body.head ?? ''), base: String(body.base ?? ''), body: String(body.body ?? ''), draft: !!body.draft }, { userId: '' });
+        return github(201, this.pullJson({ ...pull, author: 'otterflo[bot]', createdAt: null, updatedAt: null }));
+      }
+      if (method === 'GET' && parts[0] === 'commits' && parts.length === 3 && parts[2] === 'check-runs') {
+        const checks = await this.github.checks(link, repo, parts[1]!);
+        return github(200, {
+          total_count: checks.length,
+          check_runs: checks.map((check) => ({
+            name: check.name,
+            status: check.status,
+            conclusion: check.conclusion,
+            html_url: check.url,
+            completed_at: check.completedAt ?? null,
+            output: { title: check.summary ?? null, summary: null },
+          })),
+        });
+      }
+      if (method === 'GET' && parts[0] === 'commits' && parts.length === 2) {
+        const sha = await this.github.commitOf(link, repo, parts[1]!);
+        return accept.includes('application/vnd.github.sha') ? github(200, undefined, sha) : github(200, { sha });
+      }
+      if (method === 'GET' && sub === '/commits') {
+        const sha = query.get('sha') ?? (await this.github.repository(link, repo)).defaultBranch;
+        const commit = await this.github.lastCommit(link, repo, await this.github.commitOf(link, repo, sha));
+        return github(200, commit ? [{ sha: commit.sha, commit: { message: commit.message, author: { name: commit.author, date: commit.date } } }] : []);
+      }
+      if (method === 'GET' && parts[0] === 'contents') {
+        const ref = query.get('ref') ?? (await this.github.repository(link, repo)).defaultBranch;
+        const sha = await this.github.commitOf(link, repo, ref);
+        const path = parts.slice(1).join('/');
+        try {
+          const read = await this.github.file(link, repo, sha, path, 100 * 1024 * 1024);
+          const name = path.split('/').pop() ?? path;
+          return github(200, { type: 'file', name, path, size: read.size, encoding: 'base64', content: read.bytes.toString('base64') });
+        } catch (error) {
+          if (!(error instanceof ProviderError) || !/is a folder/.test(error.message)) {
+            if (path) throw error;
+          }
+        }
+        const entries = await this.github.folder(link, repo, sha, path);
+        return github(200, entries.map((entry) => ({ type: entry.kind === 'folder' ? 'dir' : 'file', name: entry.name, path: entry.path, size: entry.size ?? 0 })));
+      }
+      if (method === 'GET' && parts[0] === 'compare' && parts.length === 2) {
+        const at = parts[1]!.indexOf('...');
+        if (at <= 0) return this.notAllowlisted();
+        const compared = await this.github.compare(link, repo, parts[1]!.slice(0, at), parts[1]!.slice(at + 3));
+        return github(200, { ahead_by: compared.aheadBy, behind_by: compared.behindBy, files: compared.files.map((file) => ({ filename: file.path, status: file.status, patch: file.patch ?? undefined })) });
+      }
+      if (method === 'POST' && parts[0] === 'issues' && parts.length === 3 && parts[2] === 'comments') {
+        const body = request.body as { body?: string };
+        await this.github.comment(link, repo, Number(parts[1]), String(body.body ?? ''), { userId: '' });
+        return github(201, { id: this.github.comments.length, body: body.body ?? '' });
+      }
+      return this.notAllowlisted();
+    } catch (error) {
+      if (error instanceof ProviderError && error.status === 404) return missing();
+      if (error instanceof ProviderError && error.status === 422) return github(422, { message: 'Validation Failed' });
+      if (error instanceof ProviderError && (error.status === 0 || error.status >= 500)) throw new FakeError(503, 'unavailable', 'GitHub can’t be reached right now. Try again later.', { reason: 'github_unavailable' });
+      throw error;
+    }
+  }
+
+  private notAllowlisted(): never {
+    throw new FakeError(404, 'not_found', 'Otterflo Cloud doesn’t pass this GitHub call through.', { reason: 'not_allowlisted' });
+  }
+
+  private repoJson(name: string): Json {
+    const repo = this.github.repos.get(name.toLowerCase())!;
+    return {
+      id: Number(repo.id),
+      full_name: repo.repo,
+      private: repo.private,
+      default_branch: repo.defaultBranch,
+      description: repo.description ?? null,
+      language: repo.language ?? null,
+      pushed_at: repo.pushedAt ?? null,
+    };
+  }
+
+  private pullJson(pull: {
+    number: number;
+    url: string;
+    title: string;
+    state: 'open' | 'closed';
+    draft: boolean;
+    merged: boolean;
+    mergedAt: string | null;
+    headRef: string;
+    headSha: string;
+    baseRef: string;
+    author: string | null;
+    createdAt: string | null;
+    updatedAt: string | null;
+  }): Json {
+    return {
+      number: pull.number,
+      html_url: pull.url,
+      title: pull.title,
+      state: pull.state,
+      draft: pull.draft,
+      merged: pull.merged,
+      merged_at: pull.mergedAt,
+      head: { ref: pull.headRef, sha: pull.headSha },
+      base: { ref: pull.baseRef },
+      user: pull.author ? { login: pull.author } : null,
+      created_at: pull.createdAt,
+      updated_at: pull.updatedAt,
+    };
+  }
+}

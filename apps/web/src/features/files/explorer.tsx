@@ -1,0 +1,993 @@
+import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogMedia,
+  AlertDialogTitle,
+} from "@otterflo/ui/components/alert-dialog";
+import { Button } from "@otterflo/ui/components/button";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@otterflo/ui/components/dropdown-menu";
+import { SidebarContent, SidebarHeader, SidebarMenuSkeleton, SidebarTitle } from "@otterflo/ui/components/sidebar";
+import { toast } from "@otterflo/ui/components/sonner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import {
+  Tree,
+  TreeAgentDot,
+  TreeAgentWorking,
+  TreeReadOnly,
+  TreeRow,
+  TreeRowInput,
+  TreeSyncing,
+} from "@otterflo/ui/components/tree";
+import {
+  Add01Icon,
+  ArrowReloadHorizontalIcon,
+  Delete02Icon,
+  Download04Icon,
+  FileAddIcon,
+  File02Icon,
+  FolderAddIcon,
+  HistoryIcon,
+  HugeiconsIcon,
+  Link01Icon,
+  MoreHorizontalIcon,
+  PencilEdit02Icon,
+  Upload01Icon,
+} from "@otterflo/ui/lib/icons";
+import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
+import type { TaskStatus } from "@otterflo/ui/lib/tasks";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, urlIn, type FileRef } from "@/lib/links";
+import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { childrenOf, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
+import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
+import { isTableTab } from "@/features/sources/table-tab";
+import { isMapTab } from "@/features/workspace-map/map-tab";
+import { MapTreeRow } from "@/features/workspace-map/map-tree-row";
+import { TeamSourceRows } from "@/features/sources/tree-rows";
+import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
+import { isBrandKitFolder } from "@/features/design/brand-kit/kit-folder";
+import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
+import { isCodeTab, taskIdFromBranch } from "@/features/github/format";
+import type { RepoMount } from "@/features/github/types";
+import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
+import { askRepoDrop, dropLabel, RepoDropHost } from "@/features/github/repo-drop-dialog";
+import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
+import { RepoTreeRows } from "@/features/github/repo-view";
+import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
+import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
+import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
+import { FilesChatsSection } from "./chats-section";
+import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
+import { filesStore, useFilesState } from "./files-store";
+import { NodeIcon } from "./node-icon";
+import { showsAgentEdit } from "./review";
+import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
+import { checkMove, freeName, targetFolderId } from "./tree-ops";
+import { useFileActions } from "./use-file-actions";
+import { useCanWrite, useTeamsByRoot } from "./use-teams";
+
+const NODE_DRAG_TYPE = "application/x-otterflo-node";
+
+/** A link that opens a file in the workbench: `/w/{ws}/files/{name}-{id}` (contracts/web-addresses.md). */
+export function fileLink(workspaceSlug: string, node: FileRef): string {
+  return urlIn(workspaceSlug, at.file(node));
+}
+
+/**
+ * The Files side panel (W04): team folders and their files. Click a file to open it, a folder
+ * to open or close it. Drag to move within a team folder, drop files from the computer to
+ * upload, drag a file out of the browser to save a copy on the computer (Chromium, ./drag-out),
+ * right-click for more. Keys: arrows move, Enter opens, F2 renames, ⌫ deletes.
+ */
+export function FilesSidePanel() {
+  const { workspace } = useActiveWorkspace();
+  const session = useWorkspaceStorage();
+  const downloadLinks = useDownloadLinks(session?.storage);
+  const state = useTreeState();
+  const sync = useTreeSyncStatus();
+  const files = useFilesState(workspace.id);
+  const store = filesStore(workspace.id);
+  const actions = useFileActions();
+  const { byRoot, order } = useTeamsByRoot();
+  const canWrite = useCanWrite();
+  const agents = useAgentActivity();
+  const syncing = useSyncActivity();
+  const taskFiles = useTaskFiles();
+  const progressOf = useProjectProgress();
+  // Folders where a GitHub repo is mounted (W113d, W114a-c, features/github).
+  const repos = useRepoFolders(workspace.id, state);
+
+  const roots = useMemo(() => orderedRoots(state, order), [state, order]);
+  const rows = useMemo(() => explorerRows(state, roots, files.expanded, files.edit), [state, roots, files.expanded, files.edit]);
+  const general = roots.find((root) => byRoot.get(root.id)?.isGeneral) ?? roots[0] ?? null;
+
+  const [focusId, setFocusId] = useState<string | null>(null);
+  const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<TreeNode | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
+  const uploadInput = useRef<HTMLInputElement>(null);
+  const uploadTarget = useRef<string | null>(null);
+  const expandTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+
+  // A first visit opens General, as on the first-run board (W03).
+  useEffect(() => {
+    if (!state.loaded || !general || files.selectedId !== null || files.tabs.tabs.length > 0) return;
+    store.expand([general.id]);
+    store.select(general.id);
+  }, [state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
+
+  // Files that were deleted or moved out of reach leave their tabs and selection.
+  useEffect(() => {
+    // A database table's tab (W39) and the map's (W116) aren't nodes: they stay.
+    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id));
+  }, [state, store]);
+
+  const busyFolders = useMemo(() => {
+    const folders = new Set<string>();
+    for (const task of syncing.tasks) if (task.status === "running" && task.parentId) folders.add(task.parentId);
+    return folders;
+  }, [syncing.tasks]);
+
+  const folderFor = (nodeId: string | null) => targetFolderId(state, nodeId) ?? general?.id ?? null;
+  const writable = (nodeId: string | null) => {
+    const node = nodeId ? getNode(state, nodeId) : null;
+    return node ? canWrite(node.rootId) : true;
+  };
+
+  function startCreate(kind: "file" | "folder", nodeId: string | null = files.selectedId) {
+    const parentId = folderFor(nodeId);
+    if (!parentId) return;
+    if (!writable(parentId)) {
+      toast.error("You can read this folder, not change it.");
+      return;
+    }
+    store.startEdit({ mode: "create", parentId, kind });
+  }
+
+  /** W74's "New page": `Untitled.md` (or `Untitled 2.md`…) in the folder, opened as a page. */
+  async function newPage(nodeId: string | null = files.selectedId) {
+    const parentId = folderFor(nodeId);
+    if (!parentId) return;
+    if (!writable(parentId)) {
+      toast.error("You can read this folder, not change it.");
+      return;
+    }
+    const created = await actions.create(parentId, freeName(state, parentId, NEW_PAGE_NAME), "file");
+    if (created) store.setMode(created.id, "preview");
+  }
+
+  function startUpload(nodeId: string | null = files.selectedId) {
+    uploadTarget.current = folderFor(nodeId);
+    uploadInput.current?.click();
+  }
+
+  /** New › Design (W111): the New design dialog for the folder. */
+  function startDesign(nodeId: string | null = files.selectedId) {
+    const parentId = folderFor(nodeId);
+    if (!parentId) return;
+    if (!writable(parentId)) {
+      toast.error("You can read this folder, not change it.");
+      return;
+    }
+    openNewDesign(parentId);
+  }
+
+  /** A brand kit folder (contracts/design.md, "The brand kit"): it opens its Kit view. */
+  const isKitFolder = (node: TreeNode) =>
+    isBrandKitFolder(pathOf(state, node.id) ?? node.path, childrenOf(state, node.id).map((child) => child.name));
+
+  function startRename(node: TreeNode) {
+    if (node.parentId === null) {
+      toast("Rename team folders in Settings, under Teams.");
+      return;
+    }
+    store.startEdit({ mode: "rename", nodeId: node.id });
+  }
+
+  function activate(node: TreeNode) {
+    setFocusId(node.id);
+    // A design is a folder that opens as one file (contracts/design.md, "In Files").
+    if (node.kind === "folder" && !isDesignNode(node)) {
+      store.select(node.id);
+      // A brand kit opens its Kit view too (W107), and stays open in the tree.
+      // A repo folder opens its repo's tab too (W114a).
+      if ((isKitFolder(node) || repos.mountOf(node)) && files.tabs.active !== node.id) {
+        actions.open(node.id);
+        store.setExpanded(node.id, true);
+      } else {
+        store.setExpanded(node.id, !files.expanded.has(node.id));
+      }
+    } else {
+      actions.open(node.id);
+    }
+  }
+
+  // Keyboard: a roving focus over the visible rows.
+  const nodeRows = rows.filter((row): row is Extract<ExplorerRow, { type: "node" }> => row.type === "node");
+  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (files.selectedId ?? nodeRows[0]?.node.id ?? null);
+
+  function focusRow(id: string | null | undefined) {
+    if (!id) return;
+    setFocusId(id);
+    requestAnimationFrame(() => {
+      treeRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus();
+    });
+  }
+
+  function onTreeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
+    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
+    const index = nodeRows.findIndex((row) => row.node.id === id);
+    const row = nodeRows[index];
+    if (!row) return;
+    const node = row.node;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusRow(nodeRows[index + 1]?.node.id);
+        return;
+      case "ArrowUp":
+        event.preventDefault();
+        focusRow(nodeRows[index - 1]?.node.id);
+        return;
+      case "Home":
+        event.preventDefault();
+        focusRow(nodeRows[0]?.node.id);
+        return;
+      case "End":
+        event.preventDefault();
+        focusRow(nodeRows[nodeRows.length - 1]?.node.id);
+        return;
+      case "ArrowRight":
+        if (node.kind !== "folder" || isDesignNode(node)) return;
+        event.preventDefault();
+        if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
+        else focusRow(childrenOf(state, node.id)[0]?.id);
+        return;
+      case "ArrowLeft":
+        event.preventDefault();
+        if (node.kind === "folder" && files.expanded.has(node.id)) store.setExpanded(node.id, false);
+        else focusRow(node.parentId);
+        return;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        activate(node);
+        return;
+      case "F2":
+        event.preventDefault();
+        startRename(node);
+        return;
+      case "Delete":
+      case "Backspace":
+        if (node.parentId === null || !writable(node.id)) return;
+        event.preventDefault();
+        setConfirmDelete(node);
+        return;
+    }
+  }
+
+  // Dragging: rows move within their team folder; files from the computer upload.
+  function dragKind(event: DragEvent): "node" | "files" | null {
+    const types = Array.from(event.dataTransfer.types);
+    if (types.includes(NODE_DRAG_TYPE)) return "node";
+    if (types.includes("Files")) return "files";
+    return null;
+  }
+
+  /** Where a drop on a row lands: the folder itself, else the row's folder (a design counts as a file). */
+  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node) ? node.id : node.parentId);
+
+  function onRowDragOver(event: DragEvent, node: TreeNode) {
+    const kind = dragKind(event);
+    if (!kind) return;
+    const folderId = dropFolderId(node);
+    if (!folderId || !writable(folderId)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = kind === "node" ? "move" : "copy";
+    setDropTargetId(folderId);
+    if (folderId === node.id && !files.expanded.has(node.id) && expandTimer.current?.id !== node.id) {
+      if (expandTimer.current) clearTimeout(expandTimer.current.timer);
+      expandTimer.current = { id: node.id, timer: setTimeout(() => store.setExpanded(node.id, true), 600) };
+    }
+  }
+
+  function endDrag() {
+    setDropTargetId(null);
+    if (expandTimer.current) clearTimeout(expandTimer.current.timer);
+    expandTimer.current = null;
+  }
+
+  function onRowDrop(event: DragEvent, node: TreeNode) {
+    const folderId = dropFolderId(node);
+    endDrag();
+    if (!folderId) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const dragged = event.dataTransfer.getData(NODE_DRAG_TYPE);
+    const dropped = Array.from(event.dataTransfer.files);
+    // Git owns a repo folder: ask first, beside the repo or into it (W114c, features/github).
+    const repo = repos.containing(folderId);
+    if (repo && (dragged || dropped.length > 0)) {
+      const beside = repo.folder.parentId;
+      const besideNode = beside ? getNode(state, beside) : undefined;
+      if (!beside || !besideNode) return;
+      const row = (event.currentTarget as HTMLElement).getBoundingClientRect();
+      const draggedNode = dragged ? getNode(state, dragged) : undefined;
+      askRepoDrop({
+        workspaceId: workspace.id,
+        mount: repo.mount,
+        folderName: repo.folder.name,
+        besideName: besideNode.name,
+        label: dropLabel(draggedNode ? [displayName(draggedNode, state)] : dropped.map((file) => file.name)),
+        at: { x: row.right + 14, y: Math.max(8, row.top - 22) },
+        putBeside: async () => {
+          if (!dragged) return (await actions.upload(beside, dropped)).length > 0;
+          const problem = checkMove(state, dragged, beside);
+          if (problem === "unchanged") return true;
+          if (problem) {
+            toast.error(problem);
+            return false;
+          }
+          return actions.move(dragged, beside);
+        },
+      });
+      return;
+    }
+    if (dragged) {
+      const problem = checkMove(state, dragged, folderId);
+      if (problem === "unchanged") return;
+      if (problem) {
+        toast.error(problem);
+        return;
+      }
+      void actions.move(dragged, folderId);
+      return;
+    }
+    if (dropped.length > 0) void actions.upload(folderId, dropped);
+  }
+
+  const menuNode = menuNodeId ? getNode(state, menuNodeId) ?? null : null;
+  const loading = !state.loaded && (sync.status === "loading" || sync.status === "idle");
+
+  return (
+    <>
+      <SidebarHeader>
+        <SidebarTitle>
+          Files
+          <div className="flex items-center gap-0.5">
+            <DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New" />} />}>
+                  <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
+                </TooltipTrigger>
+                <TooltipContent>New</TooltipContent>
+              </Tooltip>
+              <DropdownMenuContent align="start" className="w-48">
+                <DropdownMenuItem onClick={() => void newPage()}>
+                  <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />
+                  New page
+                  <DropdownMenuShortcut className="text-2xs text-muted-foreground/70">.md</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => startCreate("file")}>
+                  <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.5} />
+                  New file
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => startCreate("folder")}>
+                  <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+                  New folder
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => startDesign()}>
+                  <DesignIcon />
+                  Design
+                  <DropdownMenuShortcut>{formatShortcut(NEW_DESIGN_SHORTCUT)}</DropdownMenuShortcut>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onClick={() => startUpload()}>
+                  <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} />
+                  Upload
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger
+                render={<Button variant="ghost" size="icon-sm" aria-label="Upload files" onClick={() => startUpload()} />}
+              >
+                <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} className="size-4" />
+              </TooltipTrigger>
+              <TooltipContent>Upload files</TooltipContent>
+            </Tooltip>
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem onClick={() => startCreate("folder")}>
+                  <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+                  New folder
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void session?.sync.refresh().catch(() => {})}>
+                  <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
+                  Refresh
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => {
+                    for (const id of files.expanded) store.setExpanded(id, false);
+                  }}
+                >
+                  Close all folders
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </SidebarTitle>
+      </SidebarHeader>
+
+      <SidebarContent
+        className="px-2 pb-2"
+        onDragOver={(event) => {
+          if (dragKind(event) !== "files" || !general) return;
+          event.preventDefault();
+          setDropTargetId(general.id);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) endDrag();
+        }}
+        onDrop={(event) => {
+          endDrag();
+          if (!general || event.dataTransfer.files.length === 0) return;
+          event.preventDefault();
+          void actions.upload(general.id, Array.from(event.dataTransfer.files));
+        }}
+      >
+        {loading ? (
+          <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading files">
+            {Array.from({ length: 6 }, (_, index) => (
+              <SidebarMenuSkeleton key={index} showIcon />
+            ))}
+          </div>
+        ) : sync.status === "error" && !state.loaded ? (
+          <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
+            Can't load the files.
+            <Button size="sm" variant="outline" onClick={() => session?.sync.reconnectNow()}>
+              Try again
+            </Button>
+          </div>
+        ) : (
+          <ContextMenu
+            onOpenChange={(open) => {
+              if (!open) setMenuNodeId(null);
+            }}
+          >
+            <ContextMenuTrigger
+              render={
+                <Tree
+                  ref={treeRef}
+                  aria-label="Files"
+                  onKeyDown={onTreeKeyDown}
+                  onContextMenu={(event) => {
+                    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
+                    setMenuNodeId(id ?? null);
+                  }}
+                />
+              }
+            >
+              {/* W116: the workspace map, first in the tree. */}
+              <MapTreeRow />
+              {rows.map((row) =>
+                row.type === "create" ? (
+                  <TreeRow
+                    key={`create-${row.parentId}`}
+                    depth={row.depth}
+                    icon={row.kind === "folder" ? <FolderIcon /> : <FileIcon name="new.txt" />}
+                  >
+                    <NameField
+                      initial={row.kind === "folder" ? "New folder" : "Untitled.txt"}
+                      label={row.kind === "folder" ? "Folder name" : "File name"}
+                      onCommit={async (name) => {
+                        store.startEdit(null);
+                        if (name) await actions.create(row.parentId, name, row.kind);
+                      }}
+                      onCancel={() => store.startEdit(null)}
+                    />
+                  </TreeRow>
+                ) : (
+                  <Fragment key={row.node.id}>
+                    <ExplorerNodeRow
+                      node={row.node}
+                      label={displayName(row.node, state)}
+                      role={fileRole(row.node, state)}
+                      taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
+                      depth={row.depth}
+                      team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
+                      expanded={row.node.kind === "folder" && !isDesignNode(row.node) ? files.expanded.has(row.node.id) : undefined}
+                      selected={files.selectedId === row.node.id}
+                      focusable={currentFocus === row.node.id}
+                      renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
+                      dropTarget={dropTargetId === row.node.id}
+                      repo={repos.mountOf(row.node)}
+                      repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
+                      trailing={
+                        agents.nodes.has(row.node.id) ? (
+                          <TreeAgentWorking />
+                        ) : syncing.busyNodes.has(row.node.id) || busyFolders.has(row.node.id) ? (
+                          <TreeSyncing />
+                        ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
+                          <TreeAgentDot />
+                        ) : row.node.parentId === null && !canWrite(row.node.id) ? (
+                          <TreeReadOnly />
+                        ) : fileRole(row.node, state) === "project" ? (
+                          <ProjectProgress progress={progressOf(row.node.parentId)} />
+                        ) : null
+                      }
+                      onActivate={() => activate(row.node)}
+                      onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
+                      onRename={async (name) => {
+                        store.startEdit(null);
+                        // A project.md row is the project: renaming it renames the project's folder.
+                        if (fileRole(row.node, state) === "project" && row.node.parentId) await actions.rename(row.node.parentId, name);
+                        else await actions.rename(row.node.id, name);
+                      }}
+                      onCancelRename={() => store.startEdit(null)}
+                      onDragOver={(event) => onRowDragOver(event, row.node)}
+                      onDrop={(event) => onRowDrop(event, row.node)}
+                      onDragEnd={endDrag}
+                      downloadLinks={downloadLinks}
+                    />
+                    {/* An open repo folder lists the repo's files at its branch (W114a, features/github). */}
+                    {repos.mountOf(row.node) && files.expanded.has(row.node.id) ? (
+                      <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
+                    ) : null}
+                    {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
+                    {row.node.parentId === null && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
+                  </Fragment>
+                ),
+              )}
+            </ContextMenuTrigger>
+            <ContextMenuContent className="w-56">
+              <ExplorerMenu
+                node={menuNode}
+                writable={writable(menuNode?.id ?? general?.id ?? null)}
+                onOpen={(node) => actions.open(node.id)}
+                onNewPage={(node) => void newPage(node?.id ?? null)}
+                onNewFile={(node) => startCreate("file", node?.id ?? null)}
+                onNewFolder={(node) => startCreate("folder", node?.id ?? null)}
+                onUpload={(node) => startUpload(node?.id ?? null)}
+                onRename={startRename}
+                onHistory={(node) => {
+                  actions.open(node.id);
+                  store.setHistoryOpen(true);
+                }}
+                onDownload={(node) => void actions.download(node.id)}
+                onCopyLink={(node) => {
+                  void navigator.clipboard
+                    .writeText(fileLink(workspace.slug, node))
+                    .then(() => toast.success("Link copied"))
+                    .catch(() => toast.error("Couldn't copy the link"));
+                }}
+                onDelete={(node) => setConfirmDelete(node)}
+              />
+            </ContextMenuContent>
+          </ContextMenu>
+        )}
+      </SidebarContent>
+
+      {/* W92: the workspace's chats under the tree, like VS Code's Timeline. */}
+      <FilesChatsSection />
+
+      <input
+        ref={uploadInput}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const chosen = Array.from(event.target.files ?? []);
+          event.target.value = "";
+          const target = uploadTarget.current ?? general?.id;
+          if (target && chosen.length > 0) void actions.upload(target, chosen);
+        }}
+      />
+
+      <DeleteDialog
+        node={confirmDelete}
+        label={confirmDelete ? displayName(confirmDelete, state) : ""}
+        teamName={confirmDelete ? (byRoot.get(confirmDelete.rootId)?.name ?? getNode(state, confirmDelete.rootId)?.name ?? "") : ""}
+        onClose={() => setConfirmDelete(null)}
+        onDelete={async (node) => {
+          const ok = await actions.remove(node.id);
+          if (ok) setConfirmDelete(null);
+        }}
+      />
+
+      {/* New › Design (W111, ⌥⌘D): features/design/new-design. */}
+      <NewDesignHost />
+      {/* A drop on a repo folder: beside it, or into it (W114c). */}
+      <RepoDropHost />
+    </>
+  );
+}
+
+function ExplorerNodeRow({
+  node,
+  label,
+  role,
+  taskStatus,
+  depth,
+  team,
+  expanded,
+  selected,
+  focusable,
+  renaming,
+  dropTarget,
+  repo,
+  repoBranch,
+  trailing,
+  onActivate,
+  onToggle,
+  onRename,
+  onCancelRename,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+  downloadLinks,
+}: {
+  node: TreeNode;
+  /** The name shown (W74): pages without ".md", a project.md as its project. */
+  label: string;
+  role: ReturnType<typeof fileRole>;
+  taskStatus: TaskStatus | null;
+  depth: number;
+  team: Parameters<typeof TeamFolderSquare>[0]["team"];
+  expanded: boolean | undefined;
+  selected: boolean;
+  focusable: boolean;
+  renaming: boolean;
+  dropTarget: boolean;
+  /** The GitHub repo mounted at this folder (features/github): its mark, branch and pull requests. */
+  repo?: RepoMount | null;
+  /** The branch its open code tab shows, else its default. */
+  repoBranch?: string | null;
+  trailing: ReactNode;
+  onActivate: () => void;
+  onToggle: () => void;
+  onRename: (name: string) => Promise<void>;
+  onCancelRename: () => void;
+  onDragOver: (event: DragEvent) => void;
+  onDrop: (event: DragEvent) => void;
+  onDragEnd: () => void;
+  /** Null where a file can't be dragged out of the browser. */
+  downloadLinks: DownloadLinks | null;
+}) {
+  const isRoot = node.parentId === null;
+  // A file's download link is asked for while the pointer rests on it, so a drag has one ready.
+  const draggableOut = node.kind === "file" && downloadLinks !== null;
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prepareDragOut = () => {
+    if (draggableOut) downloadLinks.prefetch(node.id, node.version);
+  };
+  const stopHover = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  };
+  useEffect(() => stopHover, []);
+  const icon = repo ? (
+    <RepoFolderIcon />
+  ) : isRoot ? (
+    <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
+  ) : node.kind === "folder" && role !== "design" ? (
+    <FolderIcon />
+  ) : (
+    <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
+  );
+  // Renaming a page edits its name before ".md" (W74); a project.md row renames its project.
+  const rename = role === "project" ? { value: label, suffix: null } : renameParts(node.name);
+
+  return (
+    <TreeRow
+      data-node-id={node.id}
+      tabIndex={focusable ? 0 : -1}
+      depth={depth}
+      expanded={expanded}
+      selected={selected}
+      strong={isRoot}
+      dropTarget={dropTarget}
+      icon={icon}
+      trailing={trailing}
+      title={label}
+      draggable={!isRoot && !renaming}
+      onToggle={onToggle}
+      onClick={onActivate}
+      onPointerEnter={
+        draggableOut
+          ? () => {
+              stopHover();
+              hoverTimer.current = setTimeout(prepareDragOut, HOVER_DELAY_MS);
+            }
+          : undefined
+      }
+      onPointerLeave={draggableOut ? stopHover : undefined}
+      onPointerDown={draggableOut ? prepareDragOut : undefined}
+      onDragStart={(event) => {
+        event.dataTransfer.setData(NODE_DRAG_TYPE, node.id);
+        // Dropped inside Otterflo it moves; dropped on the computer it's copied there and stays here.
+        const link = draggableOut ? downloadLinks.ready(node.id, node.version) : null;
+        if (link) {
+          event.dataTransfer.setData(DOWNLOAD_URL_TYPE, downloadUrlValue(link, pageDownloadsBase()));
+          event.dataTransfer.effectAllowed = "copyMove";
+        } else {
+          event.dataTransfer.effectAllowed = "move";
+        }
+      }}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+    >
+      {renaming ? (
+        <NameField
+          initial={rename.value}
+          suffix={rename.suffix}
+          label="New name"
+          onCommit={(typed) => {
+            const name = rename.suffix ? renamedName(node.name, typed) : typed;
+            return name ? onRename(name) : Promise.resolve(onCancelRename());
+          }}
+          onCancel={onCancelRename}
+        />
+      ) : (
+        <>
+          <span className="truncate">{label}</span>
+          {repo ? <RepoBadge branch={repoBranch ? (taskIdFromBranch(repoBranch) ?? repoBranch) : (repo.defaultBranch ?? null)} pulls={repo.openPullRequests} /> : null}
+        </>
+      )}
+    </TreeRow>
+  );
+}
+
+/**
+ * Naming in place: Enter or leaving the field saves, Esc cancels. The name before the extension
+ * starts selected. A page's field holds its name without ".md", shown small and gray after it
+ * (W74): the extension stays on commit.
+ */
+function NameField({
+  initial,
+  suffix = null,
+  label,
+  onCommit,
+  onCancel,
+}: {
+  initial: string;
+  suffix?: string | null;
+  label: string;
+  onCommit: (name: string) => Promise<void> | void;
+  onCancel: () => void;
+}) {
+  const done = useRef(false);
+  const finish = (value: string | null) => {
+    if (done.current) return;
+    done.current = true;
+    if (value === null) onCancel();
+    else void onCommit(value.trim());
+  };
+  const input = (
+    <TreeRowInput
+      aria-label={label}
+      defaultValue={initial}
+      autoFocus
+      className={suffix ? "ml-0 h-full flex-1 rounded-[3px] border-0 bg-transparent pr-0" : undefined}
+      onClick={(event) => event.stopPropagation()}
+      onFocus={(event) => {
+        const dot = suffix ? -1 : initial.lastIndexOf(".");
+        event.currentTarget.setSelectionRange(0, dot > 0 ? dot : initial.length);
+      }}
+      onKeyDown={(event) => {
+        event.stopPropagation();
+        if (event.key === "Enter") {
+          event.preventDefault();
+          finish(event.currentTarget.value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          finish(null);
+        }
+      }}
+      onBlur={(event) => finish(event.currentTarget.value === "" ? null : event.currentTarget.value)}
+    />
+  );
+  if (!suffix) return input;
+  return (
+    <span className="-ml-1 flex h-5 w-full min-w-0 items-center rounded-[4px] border border-border-focus bg-background pr-1.5">
+      {input}
+      <span aria-hidden className="shrink-0 pl-1 text-2xs text-muted-foreground/70">
+        {suffix.toLowerCase()}
+      </span>
+    </span>
+  );
+}
+
+/** A project.md row's progress: done of all but canceled (W74's "8/14"). */
+function ProjectProgress({ progress }: { progress: { done: number; total: number } | undefined }) {
+  if (!progress || progress.total === 0) return null;
+  return (
+    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+      {progress.done}/{progress.total}
+    </span>
+  );
+}
+
+function ExplorerMenu({
+  node,
+  writable,
+  onOpen,
+  onNewPage,
+  onNewFile,
+  onNewFolder,
+  onUpload,
+  onRename,
+  onHistory,
+  onDownload,
+  onCopyLink,
+  onDelete,
+}: {
+  node: TreeNode | null;
+  writable: boolean;
+  onOpen: (node: TreeNode) => void;
+  onNewPage: (node: TreeNode | null) => void;
+  onNewFile: (node: TreeNode | null) => void;
+  onNewFolder: (node: TreeNode | null) => void;
+  onUpload: (node: TreeNode | null) => void;
+  onRename: (node: TreeNode) => void;
+  onHistory: (node: TreeNode) => void;
+  onDownload: (node: TreeNode) => void;
+  onCopyLink: (node: TreeNode) => void;
+  onDelete: (node: TreeNode) => void;
+}) {
+  // A design opens like a file; its files are downloaded and dated one by one, inside it.
+  const design = isDesignNode(node);
+  if (node && (node.kind === "file" || design)) {
+    return (
+      <>
+        <DropdownMenuItem inset onClick={() => onOpen(node)}>
+          Open
+          <DropdownMenuShortcut>↵</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        {design ? null : (
+          <DropdownMenuItem onClick={() => onDownload(node)}>
+            <HugeiconsIcon icon={Download04Icon} strokeWidth={1.5} />
+            Download
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onClick={() => onCopyLink(node)}>
+          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+          Copy link
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
+          <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
+          Rename
+          <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+        </DropdownMenuItem>
+        {design ? null : (
+          <DropdownMenuItem onClick={() => onHistory(node)}>
+            <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
+            Version history
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem variant="destructive" disabled={!writable} onClick={() => onDelete(node)}>
+          <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+          Delete
+          <DropdownMenuShortcut>⌫</DropdownMenuShortcut>
+        </DropdownMenuItem>
+      </>
+    );
+  }
+  const isRoot = node?.parentId === null;
+  return (
+    <>
+      <DropdownMenuItem disabled={!writable} onClick={() => onNewPage(node)}>
+        <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />
+        New page
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!writable} onClick={() => onNewFile(node)}>
+        <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.5} />
+        New file
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!writable} onClick={() => onNewFolder(node)}>
+        <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
+        New folder
+      </DropdownMenuItem>
+      <DropdownMenuItem disabled={!writable} onClick={() => onUpload(node)}>
+        <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} />
+        Upload files
+      </DropdownMenuItem>
+      {node && !isRoot ? (
+        <>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
+            <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
+            Rename
+            <DropdownMenuShortcut>F2</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" disabled={!writable} onClick={() => onDelete(node)}>
+            <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+            Delete
+            <DropdownMenuShortcut>⌫</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function DeleteDialog({
+  node,
+  label,
+  teamName,
+  onClose,
+  onDelete,
+}: {
+  node: TreeNode | null;
+  /** The name shown for it (W74). */
+  label: string;
+  teamName: string;
+  onClose: () => void;
+  onDelete: (node: TreeNode) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const shown = useRef<{ node: TreeNode; label: string } | null>(null);
+  if (node) shown.current = { node, label };
+  const current = node ?? shown.current?.node ?? null;
+  return (
+    <AlertDialog open={node !== null} onOpenChange={(open) => !open && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogMedia className="text-destructive">
+            <HugeiconsIcon icon={Delete02Icon} strokeWidth={1.5} />
+          </AlertDialogMedia>
+          <AlertDialogTitle>Delete “{node ? label : shown.current?.label}”?</AlertDialogTitle>
+          <AlertDialogDescription>
+            {current?.kind === "folder"
+              ? `The folder and everything in it go away for everyone in ${teamName}.`
+              : `It goes away for everyone in ${teamName}.`}
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            shortcut="mod+backspace"
+            loading={busy}
+            onClick={async () => {
+              if (!node) return;
+              setBusy(true);
+              try {
+                await onDelete(node);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Delete
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

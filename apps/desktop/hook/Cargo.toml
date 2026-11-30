@@ -1,0 +1,27 @@
+# `otterflo-hook`: Claude Code's PostToolUse hook for its file tools (contracts/desktop.md,
+# "Labeling Claude Code's edits"), and the protocol the app shares with it.
+#
+# A crate of its own, not one of the app's binaries: it ships in the app at
+# Contents/Helpers/otterflo-hook, signed without the app's entitlements (least privilege, and a
+# binary that doesn't link WebKit starts in milliseconds). The app depends on its library half.
+[package]
+name = "otterflo-hook"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "AGPL-3.0-only"
+# Its workspace is the app's (src-tauri), not the repository's.
+workspace = "../src-tauri"
+
+[lib]
+name = "otterflo_hook"
+path = "src/lib.rs"
+
+[[bin]]
+name = "otterflo-hook"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"

@@ -1,0 +1,218 @@
+import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
+import { Navigate, Outlet, useMatches, useNavigate, useParams } from "@tanstack/react-router";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
+import { SidebarProvider } from "@otterflo/ui/components/sidebar";
+import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
+import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { rememberWorkspace } from "@/features/workspaces/last-workspace";
+import { SuspendedBanner } from "@/features/workspaces/suspended-banner";
+import { useWorkspaceTab } from "@/features/workspaces/tab-identity";
+import { meQuery, queryKeys } from "@/lib/api/queries";
+import type { Me, WorkspaceSummary } from "@/lib/api/types";
+import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
+import { authClient } from "@/lib/auth/auth-client";
+import { at } from "@/lib/links";
+import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
+import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
+import { DesktopAccountMenu } from "@/features/desktop/account-menu";
+import { isDesktop } from "@/features/desktop/bridge";
+import { AccountMenu } from "./account-menu";
+import { activeActivityId } from "./activity";
+import { ActivityBar } from "./activity-bar";
+import { CommandPalette } from "./command-palette";
+import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
+import { HelpMenu } from "./help-menu";
+import { useRegisterSidePanel } from "./layout-store";
+import { activities, commandSources, slots, statusItems } from "./registry";
+import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
+import { ShellSlotsContext } from "./slots";
+import { clampSidePanelWidth, SIDE_PANEL_WIDTH } from "./split-view";
+import { TitleBar } from "./title-bar";
+
+/**
+ * The signed-in frame of `/w/{slug}` (every board from W03 on): the title bar over the page, the
+ * workspace's storage session and live state, and the ⌘K palette. The workspace is the one in the
+ * URL (contracts/web-addresses.md), so each tab acts in its own. ⌘K opens the palette and ⌘, settings.
+ */
+export function AppFrame({ workspaceId }: { workspaceId: string }) {
+  const { data: me } = useSuspenseQuery(meQuery());
+  const workspace = me.workspaces.find((item) => item.id === workspaceId);
+  // Left or removed meanwhile: `/` finds where to go.
+  if (!workspace) return <Navigate to="/" replace />;
+  return <WorkspaceFrame me={me} workspace={workspace} />;
+}
+
+/**
+ * Keeps the rest in step with the workspace in the URL: the tab's title and icon (W91a), where `/`
+ * goes next time, Better Auth's active workspace for anything that still reads it, and the
+ * address itself when the workspace's slug changes.
+ */
+function useWorkspaceInUrl(me: Me, workspace: WorkspaceSummary): void {
+  const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const params = useParams({ strict: false }) as { workspace?: string };
+  useWorkspaceTab(workspace);
+
+  useEffect(() => {
+    rememberWorkspace(workspace.id);
+  }, [workspace.id]);
+
+  useEffect(() => {
+    if (me.activeWorkspaceId === workspace.id) return;
+    // Requests name their workspace, so this is only for `/v1/me` and older clients.
+    void authClient.organization.setActive({ organizationId: workspace.id }).then((result) => {
+      if (result.error) return;
+      queryClient.setQueryData<Me>(queryKeys.me, (previous) => (previous ? { ...previous, activeWorkspaceId: workspace.id } : previous));
+    });
+  }, [workspace.id]);
+
+  // Renamed here or by someone else: the same page under the new address.
+  useEffect(() => {
+    if (!params.workspace || params.workspace === workspace.slug) return;
+    void navigate({
+      to: ".",
+      params: (previous: Record<string, string>) => ({ ...previous, workspace: workspace.slug }),
+      search: true,
+      hash: true,
+      replace: true,
+    });
+  }, [params.workspace, workspace.slug, navigate]);
+}
+
+function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary }) {
+  // One choice of workspace per render, shared by the storage session and every screen.
+  const active = useMemo<ActiveWorkspace>(() => ({ me, workspace }), [me, workspace]);
+  useWorkspaceInUrl(me, workspace);
+  const navigate = useNavigate();
+  const [palette, setPalette] = useState({ open: false, query: "" });
+
+  const controls = useMemo<CommandPaletteControls>(
+    () => ({
+      open: (query = "") => setPalette({ open: true, query }),
+      close: () => setPalette((previous) => ({ ...previous, open: false })),
+    }),
+    [],
+  );
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (matchesShortcut(event, "mod+k")) {
+        event.preventDefault();
+        setPalette((previous) => ({ open: !previous.open, query: "" }));
+      } else if (matchesShortcut(event, "mod+,")) {
+        event.preventDefault();
+        void navigate(at.settings());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navigate]);
+
+  return (
+    <ActiveWorkspaceContext value={active}>
+      <WorkspaceStorageProvider workspaceId={workspace.id}>
+        <WorkspaceRuntimeProvider workspaceId={workspace.id}>
+          <ShellSlotsContext value={slots}>
+            <CommandPaletteContext value={controls}>
+              <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
+                <TitleBar />
+                {workspace.suspended ? <SuspendedBanner name={workspace.name} /> : null}
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <Outlet />
+                </div>
+              </div>
+              <CommandPalette
+                sources={commandSources}
+                open={palette.open}
+                initialQuery={palette.query}
+                onOpenChange={(open) => setPalette((previous) => ({ ...previous, open }))}
+              />
+              {slots.overlays.map((Overlay, index) => (
+                <Overlay key={index} />
+              ))}
+            </CommandPaletteContext>
+          </ShellSlotsContext>
+        </WorkspaceRuntimeProvider>
+      </WorkspaceStorageProvider>
+    </ActiveWorkspaceContext>
+  );
+}
+
+/**
+ * The shell (W04): the activity bar, the open activity's side panel, its main view and the
+ * status bar. ⌘B, or clicking the open activity again, hides and shows the side panel. Its right
+ * edge drags to resize it (one width for every activity, kept on this device); a double-click
+ * puts it back to 260px.
+ */
+export function ShellLayout() {
+  const matches = useMatches();
+  const activeId = activeActivityId(matches);
+  const active = activities.find((activity) => activity.id === activeId) ?? null;
+  const [sidePanelOpen, setSidePanelOpen] = useStoredState("otterflo.shell.side-panel", true, isBoolean);
+  const SidePanel = active?.sidePanel;
+  const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
+  const sidePanelWidth = clampSidePanelWidth(storedWidth);
+  const toggleSidePanel = useCallback(() => setSidePanelOpen((open) => !open), [setSidePanelOpen]);
+  // The title bar's side panel button (W78), for activities with a side panel.
+  useRegisterSidePanel(
+    SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null,
+  );
+
+  return (
+    <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
+      <div className="flex min-h-0 flex-1">
+        <ActivityBar
+          activities={activities}
+          activeId={activeId}
+          onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
+          footer={
+            <>
+              <HelpMenu />
+              {/* In the Otterflo app: every signed-in account (D11). */}
+              {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}
+            </>
+          }
+        />
+        {SidePanel && sidePanelOpen ? (
+          <>
+            <aside
+              aria-label={active.label}
+              className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
+              style={{ width: sidePanelWidth }}
+            >
+              <SidePanel />
+            </aside>
+            <ResizeHandle
+              label="Resize the side panel"
+              value={sidePanelWidth}
+              min={SIDE_PANEL_WIDTH.min}
+              max={SIDE_PANEL_WIDTH.max}
+              onResize={(delta) => setStoredWidth((previous) => clampSidePanelWidth(clampSidePanelWidth(previous) + delta))}
+              onReset={() => setStoredWidth(SIDE_PANEL_WIDTH.default)}
+            />
+          </>
+        ) : null}
+        <main className="flex min-w-0 flex-1 flex-col">
+          <Outlet />
+        </main>
+        {slots.asides?.map((Aside, index) => (
+          <Aside key={index} />
+        ))}
+      </div>
+      <StatusBar>
+        <StatusBarGroup>
+          {statusItems.start.map((Item, index) => (
+            <Item key={index} />
+          ))}
+        </StatusBarGroup>
+        <StatusBarGroup>
+          {statusItems.end.map((Item, index) => (
+            <Item key={index} />
+          ))}
+        </StatusBarGroup>
+      </StatusBar>
+    </SidebarProvider>
+  );
+}

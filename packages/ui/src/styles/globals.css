@@ -1,0 +1,310 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+ * Dark mode follows the nearest theme class. A `.light` island inside `.dark` stays light,
+ * so the dev gallery can show both themes side by side.
+ */
+@custom-variant dark (&:is(.dark *):not(.dark .light *));
+
+/* Apps scan their own files automatically; this adds the shared components. */
+@source "../**/*.{ts,tsx}";
+
+/*
+ * Otterflo theme (docs/design.md). Every text color below is at least 4.5:1 on the
+ * surfaces it is used on, in light and dark.
+ */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-heading: var(--font-sans);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  /* Fields and outline controls darken to this border on keyboard focus. */
+  --color-border-focus: var(--border-focus);
+  /* The fill of fields and outline buttons. */
+  --color-field: var(--field);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-hover: var(--secondary-hover);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
+  --color-link: var(--link);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  /* Selected rows (file tree, lists). */
+  --color-tint: var(--tint);
+  --color-tint-foreground: var(--tint-foreground);
+  /* A selected row with keyboard focus: one shade from the tint. */
+  --color-tint-hover: var(--tint-hover);
+  /* Agent activity only: the dot and spinner, content an agent changed, text about agents. */
+  --color-agent: var(--agent);
+  --color-agent-tint: var(--agent-tint);
+  --color-agent-foreground: var(--agent-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  /* Key chips on outline, secondary, ghost and soft destructive buttons. */
+  --color-kbd: var(--kbd);
+  --color-kbd-foreground: var(--kbd-foreground);
+  /* Behind dialogs and sheets. */
+  --color-scrim: var(--scrim);
+  /*
+   * Corner radius follows control height: 16–24px → sm (6px), 26–30px → md (8px),
+   * 32–48px → lg (10px), 52px and up → xl (12px).
+   */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.2);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  /* Elevation. Light mode uses soft ink shadows; dark mode goes deeper instead of wider. */
+  --shadow-popover: var(--popover-shadow);
+  --shadow-floating: var(--floating-shadow);
+  --shadow-dialog: var(--dialog-shadow);
+  --shadow-toast: var(--toast-shadow);
+  --shadow-sheet: var(--sheet-shadow);
+  --shadow-segment: var(--segment-shadow);
+}
+
+/*
+ * The dense product scale (docs/design.md, "Sizes and density"): 13px body, 12px secondary,
+ * 11px badges and key chips, 15px dialog titles, 18px settings titles.
+ */
+@theme {
+  --text-2xs: 11px;
+  --text-2xs--line-height: 14px;
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 13px;
+  --text-sm--line-height: 18px;
+  --text-md: 15px;
+  --text-md--line-height: 20px;
+  --text-lg: 18px;
+  --text-lg--line-height: 24px;
+}
+
+:root,
+.light {
+  color-scheme: light;
+
+  /* Inter for all UI text, Geist Mono for code. The word "Otterflo" is the outlined lockup. */
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --radius: 0.625rem;
+
+  --background: #ffffff;
+  --foreground: #0e0f12;
+  --card: #ffffff;
+  --card-foreground: #0e0f12;
+  --popover: #ffffff;
+  --popover-foreground: #0e0f12;
+  --primary: #4a12e0;
+  --primary-foreground: #ffffff;
+  /* One shade darker: hover and keyboard focus. No rings or glows anywhere. */
+  --primary-hover: #3f00cb;
+  --link: #4a12e0;
+  --secondary: #f5f5f7;
+  --secondary-foreground: #0e0f12;
+  --secondary-hover: #ebebee;
+  --muted: #f5f5f7;
+  --muted-foreground: #6b6b74;
+  --accent: #f0f0f3;
+  --accent-foreground: #0e0f12;
+  --destructive: #c10007;
+  --border: #e8e8ec;
+  --border-focus: #8e8e96;
+  --input: #e8e8ec;
+  --field: #ffffff;
+  /* Kept for the indigo outline on selected sheet cells. Controls never draw a ring. */
+  --ring: #4a12e0;
+  --chart-1: #4a12e0;
+  --chart-2: #ff2e8a;
+  --chart-3: #ff4a2a;
+  --chart-4: #ffd24d;
+  --chart-5: #8a24e6;
+  --sidebar: #fafafa;
+  --sidebar-foreground: #0e0f12;
+  --sidebar-primary: #4a12e0;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #f0f0f3;
+  --sidebar-accent-foreground: #0e0f12;
+  --sidebar-border: #e8e8ec;
+  --sidebar-ring: #4a12e0;
+
+  --tint: #f0ecfe;
+  --tint-foreground: #4a12e0;
+  --tint-hover: #e4dcfd;
+  /* Agent activity is orange: dots and spinners, the tint on changed content, and its text. */
+  --agent: #ea580c;
+  --agent-tint: #fff3ea;
+  --agent-foreground: #c2410c;
+  --success: #15803d;
+  /* Yellow, always with a warning-triangle icon, so it never reads as agent orange. */
+  --warning: #a16207;
+  --kbd: #f0f0f3;
+  --kbd-foreground: #6b6b74;
+  --scrim: rgb(14 15 18 / 10%);
+
+  --popover-shadow: 0 8px 24px #0e0f1214, 0 1px 2px #0e0f120f;
+  --floating-shadow: 0 12px 32px #0e0f121f, 0 0 0 1px #0e0f1214;
+  --dialog-shadow: 0 24px 48px #0e0f1224, 0 0 0 1px #0e0f1214;
+  --toast-shadow: 0 8px 24px #0e0f121a, 0 0 0 1px #0e0f1214;
+  --sheet-shadow: -16px 0 40px #0e0f121a;
+  --segment-shadow: 0 1px 2px #0e0f1214, 0 0 0 1px #0e0f120a;
+
+  /* Team folder squares: linear-gradient(in oklab 135deg, from, to). Saffron takes an ink icon. */
+  --team-indigo: linear-gradient(in oklab 135deg, #4a12e0, #6a22ec);
+  --team-violet: linear-gradient(in oklab 135deg, #8a24e6, #b01ed0);
+  --team-magenta: linear-gradient(in oklab 135deg, #d81fb0, #ff2e8a);
+  --team-red: linear-gradient(in oklab 135deg, #ff3a64, #ff4a2a);
+  --team-orange: linear-gradient(in oklab 135deg, #ff7a30, #ff9636);
+  --team-saffron: linear-gradient(in oklab 135deg, #ffc23d, #ffd24d);
+
+  /*
+   * The brand blend, for brand moments only (the app icon, posters, sign-in art): one 45° gradient,
+   * bottom-left to top-right, from indigo through magenta, pink-coral and red-orange to a short
+   * saffron end. This is the only definition in the app; it is copied, by script, from the brand
+   * files (mark-v2/brand-blend.css). Large sizes lay the grain over it (overlay, about 36%);
+   * app tiles at 32 px and below have none. Use the `otterflo-blend` and `otterflo-blend-grain`
+   * utilities below.
+   */
+  --otterflo-blend: linear-gradient(45deg, #4411DC 0%, #4511DB 1.7%, #4612DB 3.3%, #4812DB 5%, #4913DB 6.7%, #4B13DA 8.3%, #4D14DA 10%, #4F14DA 11.7%, #5215D9 13.3%, #5615D9 15%, #5A16D8 16.7%, #5E17D8 18.3%, #6418D7 20%, #6A19D6 21.7%, #701AD4 23.3%, #771CD2 25%, #7F1ED0 26.7%, #871FCD 28.3%, #8F21C9 30%, #9723C5 31.7%, #9F25C1 33.3%, #A727BD 35%, #AE29B8 36.7%, #B52BB3 38.3%, #BB2DAE 40%, #C12FA9 41.7%, #C630A5 43.3%, #CB32A1 45%, #CF349D 46.7%, #D33599 48.3%, #D63695 50%, #D93791 51.7%, #DC388D 53.3%, #DF3988 55%, #E23A83 56.7%, #E53A7E 58.3%, #E83C78 60%, #EB3D72 61.7%, #ED3F6C 63.3%, #EF4266 65%, #F14560 66.7%, #F3485A 68.3%, #F44D55 70%, #F6514F 71.7%, #F7574B 73.3%, #F85D46 75%, #F96342 76.7%, #FA6A3E 78.3%, #FB723A 80%, #FC7A36 81.7%, #FD8234 83.3%, #FD8A33 85%, #FE9333 86.7%, #FE9B35 88.3%, #FDA338 90%, #FDAA3C 91.7%, #FCB041 93.3%, #FBB646 95%, #FBBB4A 96.7%, #FABE4E 98.3%, #F9C151 100%);
+  --otterflo-blend-fallback: #D63695;
+  /* The grain: gray fractal noise at 36%, tiled at 160 px, laid on with overlay. Matched to the app icon PNGs. */
+  --otterflo-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='g' x='0' y='0' color-interpolation-filters='sRGB'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 1'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23g)' opacity='0.36'/%3E%3C/svg%3E");
+}
+
+.dark {
+  color-scheme: dark;
+
+  --background: #191a1b;
+  --foreground: #f5f5f6;
+  --card: #202123;
+  --card-foreground: #f5f5f6;
+  --popover: #242527;
+  --popover-foreground: #f5f5f6;
+  /* Filled controls keep a saturated indigo with white text; links and indigo text use a lighter blue-indigo. */
+  --primary: #5437eb;
+  --primary-foreground: #ffffff;
+  /* Keyboard focus and hover go one shade lighter in dark mode. */
+  --primary-hover: #685ef7;
+  --link: #9babfd;
+  --secondary: #2b2c2e;
+  --secondary-foreground: #f5f5f6;
+  --secondary-hover: #333436;
+  --muted: #2b2c2e;
+  --muted-foreground: #a3a3a8;
+  --accent: #2e2f32;
+  --accent-foreground: #f5f5f6;
+  --destructive: #fa695c;
+  --border: rgb(255 255 255 / 10%);
+  --border-focus: rgb(255 255 255 / 40%);
+  --input: rgb(255 255 255 / 15%);
+  --field: rgb(255 255 255 / 4%);
+  --ring: #5437eb;
+  --chart-1: #5437eb;
+  --chart-2: #ff2e8a;
+  --chart-3: #ff4a2a;
+  --chart-4: #ffd24d;
+  --chart-5: #b01ed0;
+  --sidebar: #121314;
+  --sidebar-foreground: #f5f5f6;
+  --sidebar-primary: #5437eb;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2e2f32;
+  --sidebar-accent-foreground: #f5f5f6;
+  --sidebar-border: rgb(255 255 255 / 10%);
+  --sidebar-ring: #5437eb;
+
+  --tint: #212538;
+  --tint-foreground: #a4bbff;
+  --tint-hover: #2b3150;
+  --agent: #ff8a3d;
+  --agent-tint: #2b2019;
+  --agent-foreground: #ff8a3d;
+  --success: #4ade80;
+  --warning: #fbbf24;
+  --kbd: rgb(255 255 255 / 12%);
+  --kbd-foreground: #c4c4c9;
+  --scrim: rgb(0 0 0 / 40%);
+
+  --popover-shadow: 0 12px 32px #00000073;
+  --floating-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);
+  --dialog-shadow: 0 24px 48px #00000080, 0 0 0 1px rgb(255 255 255 / 10%);
+  --toast-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);
+  --sheet-shadow: -16px 0 40px #00000073;
+  --segment-shadow: 0 1px 2px #00000066, 0 0 0 1px rgb(255 255 255 / 6%);
+}
+
+@utility otterflo-blend {
+  background-color: var(--otterflo-blend-fallback);
+  background-image: var(--otterflo-blend);
+}
+
+@utility otterflo-blend-grain {
+  background-color: var(--otterflo-blend-fallback);
+  background-image: var(--otterflo-grain), var(--otterflo-blend);
+  background-blend-mode: overlay, normal;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+  html {
+    @apply font-sans;
+  }
+  /* 13px body text, like a code editor (docs/design.md). */
+  body {
+    @apply bg-background text-sm text-foreground antialiased;
+  }
+  /*
+   * No focus rings or glows anywhere (docs/design.md): the browser never draws one. Keyboard
+   * focus makes a control one shade darker, like hover, and each control sets that look with
+   * `focus-visible:`. These catch the ones that only set a hover look, so focus never goes
+   * invisible: text links underline, and rows and items take their hover fill.
+   */
+  :focus-visible {
+    outline: none;
+  }
+  [class*="hover:underline"]:focus-visible {
+    text-decoration-line: underline;
+  }
+  [class*="hover:bg-accent"]:focus-visible {
+    background-color: var(--accent);
+  }
+  [class*="hover:bg-sidebar-accent"]:focus-visible {
+    background-color: var(--sidebar-accent);
+  }
+  [class*="hover:text-foreground"]:focus-visible {
+    color: var(--foreground);
+  }
+}

@@ -1,0 +1,158 @@
+// What an approval card says for a tool call the MCP server holds: a short title ("Save
+// plan.md"), one plain sentence ("OpenCode wants to save /General/plan.md.") and the input with
+// secrets removed. The runner words the cards it makes the same way, and the built-in agent
+// redacts its steps' input the same way (apps/otterflo-agent/src/redact.ts). Everything here is stored in run events,
+// so it goes through safe-text: Postgres refuses NUL and half an emoji. Framework-free.
+import { clipText, safeText } from '../../common/lib/safe-text.js';
+
+type Args = Record<string, unknown>;
+
+const SECRET_KEY = /(pass(word)?|secret|token|api[_-]?key|authorization|cookie|credential|private[_-]?key)/i;
+
+/** The most of a tool's input a card keeps, as UTF-8 JSON: what a run event takes. */
+export const MAX_INPUT_BYTES = 64 * 1024;
+/** Beyond these, values are cut too. Tool schemas keep real inputs far below them. */
+const MAX_ITEMS = 500;
+const MAX_KEYS = 200;
+const MAX_DEPTH = 8;
+/**
+ * In characters. Each is at most two UTF-16 units, so titles stay under the run event's 200
+ * and details under its 500, and nothing cuts them again.
+ */
+const MAX_TITLE = 80;
+const MAX_DETAILS = 240;
+
+const str = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const num = (value: unknown): number | null => (Number.isFinite(value) ? (value as number) : null);
+const title = (text: string) => clipText(text, MAX_TITLE);
+
+/** "/General/notes/Q4 roadmap.md" → "Q4 roadmap.md". */
+function fileName(path: string | null): string {
+  if (!path || path === '/') return 'the team folders';
+  return path.split('/').filter(Boolean).at(-1) ?? path;
+}
+
+/** "write_file" → "Write file". */
+function humanize(name: string): string {
+  const words = name.replace(/[_-]+/g, ' ').trim();
+  return words ? words[0]!.toUpperCase() + words.slice(1) : name;
+}
+
+export function approvalTitle(tool: string, args: Args): string {
+  const path = str(args.path);
+  switch (tool) {
+    case 'write_file':
+      return title(`Save ${fileName(path)}`);
+    case 'restore_version':
+      return title(`Restore ${fileName(path)} to version ${num(args.version) ?? '?'}`);
+    case 'read_file':
+      return title(`Read ${fileName(path)}`);
+    case 'list_files':
+      return title(path && path !== '/' ? `List ${fileName(path)}` : 'List the team folders');
+    case 'search_files':
+      return title(`Search for "${str(args.query) ?? ''}"`);
+    case 'list_versions':
+      return title(`List versions of ${fileName(path)}`);
+    case 'create_task':
+      return title(`Create task "${str(args.title) ?? 'untitled'}"`);
+    case 'update_task':
+      return title(`Update task ${str(args.id) ?? ''}`.trim());
+    case 'get_task':
+      return title(`Read task ${str(args.id) ?? ''}`.trim());
+    case 'read_document':
+      return title(`Read ${fileName(path)}`);
+    case 'convert_document':
+      return title(`Save ${fileName(str(args.outputPath))}`);
+    case 'list_tasks':
+      return 'List tasks';
+    case 'next_task':
+      return 'Find the next task';
+    default:
+      return title(humanize(tool));
+  }
+}
+
+export function approvalDetails(agentName: string, tool: string, args: Args): string {
+  const path = str(args.path);
+  const sentence = (() => {
+    switch (tool) {
+      case 'write_file':
+        return `${agentName} wants to save ${path ?? 'a file'}.`;
+      case 'restore_version':
+        return `${agentName} wants to restore ${path ?? 'a file'} to version ${num(args.version) ?? '?'}.`;
+      case 'create_task':
+        return `${agentName} wants to create the task "${str(args.title) ?? 'untitled'}".`;
+      case 'update_task':
+        return `${agentName} wants to update ${str(args.id) ?? 'a task'}.`;
+      case 'convert_document':
+        return `${agentName} wants to save ${str(args.outputPath) ?? 'a file'}, made from ${path ?? 'a file'}.`;
+      default:
+        return `${agentName} wants to use ${humanize(tool)}.`;
+    }
+  })();
+  return clipText(sentence, MAX_DETAILS);
+}
+
+/** At most `limit` characters of a string, made safe. Notes in `cut` when something went. */
+function cutString(value: string, limit: number, cut: { any: boolean }): string {
+  // A character is at most two UTF-16 units: never look at more of a long string than that.
+  const head = value.length > 2 * limit + 2 ? value.slice(0, 2 * limit + 2) : value;
+  const kept = clipText(head, limit);
+  if (head !== value || kept !== safeText(head)) cut.any = true;
+  return kept;
+}
+
+function clean(value: unknown, depth: number, limit: number, cut: { any: boolean }): unknown {
+  if (typeof value === 'string') return cutString(value, limit, cut);
+  if (value === null || typeof value !== 'object') return value;
+  if (depth >= MAX_DEPTH) {
+    cut.any = true;
+    return '…';
+  }
+  if (Array.isArray(value)) {
+    if (value.length > MAX_ITEMS) cut.any = true;
+    return value.slice(0, MAX_ITEMS).map((item) => clean(item, depth + 1, limit, cut));
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length > MAX_KEYS) cut.any = true;
+  return Object.fromEntries(
+    entries
+      .slice(0, MAX_KEYS)
+      .map(([key, item]) => [safeText(key), SECRET_KEY.test(key) ? '[removed]' : clean(item, depth + 1, limit, cut)]),
+  );
+}
+
+/** The input with secrets removed and strings cut to `limit` characters, flagged when anything was cut. */
+function redactedWithin(input: unknown, limit: number): Record<string, unknown> {
+  const cut = { any: false };
+  const cleaned = clean(input ?? {}, 0, limit, cut);
+  const object = cleaned && typeof cleaned === 'object' && !Array.isArray(cleaned) ? (cleaned as Record<string, unknown>) : { value: cleaned };
+  return cut.any ? { ...object, inputTruncated: true } : object;
+}
+
+const fits = (value: unknown) => Buffer.byteLength(JSON.stringify(value)) <= MAX_INPUT_BYTES;
+
+/**
+ * A copy of a tool's input that is safe to show and store: secrets removed, and as much of the
+ * rest as fits in MAX_INPUT_BYTES of JSON. When anything was cut it carries `inputTruncated:
+ * true`, so a card can say the person isn't seeing everything, or refuse to allow it.
+ */
+export function redactInput(input: unknown): Record<string, unknown> {
+  const whole = redactedWithin(input, MAX_INPUT_BYTES);
+  if (fits(whole)) return whole;
+  // Cut long strings to the longest length that still fits.
+  let shortest = 1;
+  let longest = MAX_INPUT_BYTES - 1;
+  let best: Record<string, unknown> | null = null;
+  while (shortest <= longest) {
+    const limit = Math.floor((shortest + longest) / 2);
+    const candidate = redactedWithin(input, limit);
+    if (fits(candidate)) {
+      best = candidate;
+      shortest = limit + 1;
+    } else {
+      longest = limit - 1;
+    }
+  }
+  return best ?? { note: 'The input was too large to show.', inputTruncated: true };
+}

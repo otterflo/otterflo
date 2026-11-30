@@ -1,0 +1,34 @@
+/*
+ * Dev gallery only. Keyboard focus can't be shown on many controls at once, so specimens with
+ * data-preview="focus" copy the :focus-visible look from packages/ui. Keep these in step with
+ * the components: filled controls take --primary-hover, outline controls and fields darken
+ * their border, ghost and secondary controls fill like hover.
+ */
+[data-preview="focus"][data-variant="default"] {
+  background-color: var(--primary-hover);
+}
+[data-preview="focus"][data-variant="outline"],
+[data-preview="focus"][data-slot="input"],
+[data-preview="focus"][data-slot="select-trigger"],
+[data-preview="focus"][data-slot="input-group"],
+[data-preview="focus"][data-slot="textarea"],
+[data-preview="focus"][data-slot="property-pill"] {
+  border-color: var(--border-focus);
+}
+[data-preview="focus"][data-variant="ghost"] {
+  background-color: var(--accent);
+}
+[data-preview="focus"][data-variant="secondary"],
+[data-preview="focus"][data-slot="property-pill"] {
+  background-color: var(--secondary-hover);
+}
+[data-preview="focus"][data-slot="checkbox"]:not([data-checked]),
+[data-preview="focus"][data-slot="radio-group-item"]:not([data-checked]) {
+  border-color: var(--muted-foreground);
+}
+[data-preview="focus"][data-slot="checkbox"][data-checked],
+[data-preview="focus"][data-slot="radio-group-item"][data-checked],
+[data-preview="focus"][data-slot="switch"][data-checked] {
+  background-color: var(--primary-hover);
+  border-color: var(--primary-hover);
+}

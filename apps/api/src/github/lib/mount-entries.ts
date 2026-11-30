@@ -1,0 +1,44 @@
+// A workspace's repo mounts with their paths (contracts/github.md, "Repo mounts"), read straight
+// from the tables. Framework-free (it takes the connection it reads with), so modules RunsModule
+// depends on, such as the workspace map, can read mounts without importing the GitHub module.
+import type { DataSource, EntityManager } from 'typeorm';
+
+/** A mount with its workspace path, for runs, the MCP guard and the workspace map. */
+export interface MountEntry {
+  id: string;
+  workspaceId: string;
+  teamId: string;
+  /** The team folder's share root. */
+  rootId: string;
+  /** `/Engineering/projects/acme/app`, with the team folder's name as it is now. */
+  path: string;
+  repo: string;
+  defaultBranch: string;
+  installationId: string;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Every mount of a workspace, by path. */
+export async function readMountEntries(db: DataSource | EntityManager, workspaceId: string): Promise<MountEntry[]> {
+  if (!UUID.test(workspaceId)) return [];
+  const rows: Array<{ id: string; team_id: string; root_id: string; team_name: string; subpath: string; repo: string; default_branch: string; installation_id: string }> =
+    await db.query(
+      `SELECT m."id", m."team_id", t."root_id", t."name" AS "team_name", m."subpath", m."repo", m."default_branch", m."installation_id"
+       FROM "repo_mounts" m JOIN "teams" t ON t."id" = m."team_id"
+       WHERE m."workspace_id" = $1`,
+      [workspaceId],
+    );
+  return rows
+    .map((row) => ({
+      id: row.id,
+      workspaceId,
+      teamId: row.team_id,
+      rootId: row.root_id,
+      path: `/${row.team_name}/${row.subpath}`,
+      repo: row.repo,
+      defaultBranch: row.default_branch,
+      installationId: row.installation_id,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path));
+}

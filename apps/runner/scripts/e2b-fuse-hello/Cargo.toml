@@ -1,0 +1,17 @@
+# A minimal FUSE file system for the E2B spike (apps/runner/tests/e2b_spike.rs, "FUSE"): fuser's
+# hello example, one read-only file. The spike builds it inside an E2B sandbox; it is not part of
+# the runner or of the repository's workspace.
+[package]
+name = "e2b-fuse-hello"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+# 0.18.0 (2026-07-22): the newest release at least 7 days old when the spike was written. Without
+# libfuse, fuser mounts with mount(2) as root, and through fusermount3 as any other user.
+fuser = { version = "=0.18.0", default-features = false }

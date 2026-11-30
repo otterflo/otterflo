@@ -1,0 +1,65 @@
+import { matchesShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
+import type { ApprovalDecision } from "./run-types";
+
+/*
+ * Keys in the chat panel (docs/design.md, "Keyboard shortcuts on buttons"):
+ * - The composer: ↵ sends, ⇧↵ adds a line. While the @ list is open, ↑ ↓ move, ↵ or ⇥ add the
+ *   file, Esc closes the list.
+ * - An approval card answers ⌘↵ (Allow once), ⌥⌘↵ (Always allow) and ⌘⌫ (Deny) while focus is
+ *   inside it (the card is a shortcut scope). The person usually has the composer focused when
+ *   a card arrives, so the panel passes those keys on to the card that waits for them, except
+ *   ⌘⌫ while there is text to delete. A card whose input was cut short takes no Allow key.
+ * - Stop (⌘.) is the Stop button's own shortcut, scoped to the page: the whole files workbench
+ *   (editor and chat), or the Chats page.
+ */
+
+type KeyEventLike = Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"> & {
+  isComposing?: boolean;
+};
+
+export const APPROVAL_SHORTCUTS: Readonly<Record<ApprovalDecision, string>> = {
+  allow_once: "mod+enter",
+  always_allow: "alt+mod+enter",
+  deny: "mod+backspace",
+};
+
+export const STOP_SHORTCUT = "mod+.";
+
+export interface ApprovalKeyContext {
+  /** The key came from inside an approval card, whose own buttons answer it. */
+  inApprovalCard: boolean;
+  /** The text of the focused field, or null when focus isn't in a text field. */
+  fieldText: string | null;
+  platform: ShortcutPlatform;
+  /** False when the card's input was cut short (`canAllow`): only Deny answers it. */
+  allowable?: boolean;
+}
+
+/** The answer a key gives the waiting approval from elsewhere in the chat panel, if any. */
+export function approvalKeyDecision(event: KeyEventLike, context: ApprovalKeyContext): ApprovalDecision | null {
+  if (context.inApprovalCard || event.isComposing) return null;
+  const allowable = context.allowable ?? true;
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.always_allow, context.platform)) return allowable ? "always_allow" : null;
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.allow_once, context.platform)) return allowable ? "allow_once" : null;
+  if (matchesShortcut(event, APPROVAL_SHORTCUTS.deny, context.platform)) {
+    // ⌘⌫ deletes to the start of the line while typing; it denies only from an empty field.
+    return context.fieldText === null || context.fieldText === "" ? "deny" : null;
+  }
+  return null;
+}
+
+export type ComposerKeyAction = "send" | "mention-next" | "mention-previous" | "mention-pick" | "mention-close";
+
+/** What a key in the composer's text field does; null leaves it to the field. */
+export function composerKeyAction(event: KeyEventLike, context: { mentionOpen: boolean }): ComposerKeyAction | null {
+  if (event.isComposing) return null;
+  const plain = !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
+  if (context.mentionOpen) {
+    if (event.key === "ArrowDown" && plain) return "mention-next";
+    if (event.key === "ArrowUp" && plain) return "mention-previous";
+    if ((event.key === "Enter" || event.key === "Tab") && plain) return "mention-pick";
+    if (event.key === "Escape") return "mention-close";
+  }
+  if (event.key === "Enter" && plain) return "send";
+  return null;
+}

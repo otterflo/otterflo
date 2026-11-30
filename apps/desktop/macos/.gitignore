@@ -1,0 +1,11 @@
+# Local signing settings. Never committed (see Signing.local.xcconfig.example).
+Signing.local.xcconfig
+# Xcode's build output and per-user state.
+build/
+xcuserdata/
+*.xcworkspace/xcuserdata/
+# The sync engine's Swift bindings: build output of crates/otterflo-sync/scripts/swift-bindings.sh.
+Generated/
+# Swift Package Manager's build output and state.
+.build/
+.swiftpm/

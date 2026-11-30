@@ -1,0 +1,108 @@
+# Web shell
+
+How a screen joins the web app (`apps/web`). The shell draws the frame from the Paper boards (W03 to W05): the title bar, the activity bar, a side panel, the main view and the status bar. Screens plug into it through one registry list, `apps/web/src/shell/registry.ts`, and never edit the shell's own files.
+
+## The frame
+
+```
+┌ Title bar: workspace switcher · ⌘K search · user menu ─────────────────────┐
+│ Activity │ Side panel │ Main view                                          │
+│ bar      │ (260)      │                                                    │
+│ (44)     │            │                                                    │
+├ Status bar: sync · runner                          agent at work · presence ┤
+```
+
+| Part | Where it comes from |
+|---|---|
+| Title bar, ⌘K palette, workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
+| Activity bar, side panel, status bar | `shell/app-frame.tsx` (`ShellLayout`): activities with `placement: "shell"` |
+| Side panel | The open activity's `sidePanel` component |
+| Main view | The open activity's routes |
+
+Activities with `placement: "page"` (Settings, W09) fill the window under the title bar, with no activity bar, side panel or status bar. They still get an activity bar item.
+
+## Adding an activity
+
+1. Write the activity in your feature folder, such as `src/features/chats/activity.tsx`:
+
+   ```tsx
+   import { createRoute, type AnyRoute } from "@tanstack/react-router";
+   import { MessageCircleIcon } from "@otterflo/ui/lib/icons";
+   import { defineActivity } from "@/shell/activity";
+
+   export const chatsActivity = defineActivity({
+     id: "chats",
+     label: "Chats",
+     icon: MessageCircleIcon,
+     path: "/chats",
+     sidePanel: ChatsSidePanel,
+     useBadge: undefined, // or a hook returning a count, as the Inbox does
+     routes: (parent: AnyRoute) => {
+       const chats = createRoute({ getParentRoute: () => parent, path: "/chats", component: ChatsHome });
+       // `{title}-{id}`: read it with idFromSlug (lib/links.ts).
+       const chat = createRoute({ getParentRoute: () => chats, path: "$chat", component: ChatView });
+       return [chats.addChildren([chat])];
+     },
+   });
+   ```
+
+2. Put it in the `activities` list in `shell/registry.ts`. The list order is the activity bar order; `position: "bottom"` sends an item to the bottom (only Settings).
+
+The shell gives each activity a pathless layout route tagged with its id, and makes your routes its children. That is how it knows which activity is open: no path matching. Every activity sits under the workspace's route, `/w/$workspace` (contracts/web-addresses.md), so `path: "/chats"` is `/w/{slug}/chats`, and the workspace in the URL is the one the page acts in.
+
+### Links
+
+Build every link with `lib/links.ts`, never as a fixed path: `navigate(at.chat(chat))`, `<Link {...at.settings("members")} />`, `urlIn(workspace.slug, at.file(node))` for a link people copy. A target is a route template (`/w/$workspace/chats/$chat`) and its params; the workspace comes from the current address. Items with a name (files, chats, tasks, projects, teams, data sources) have a readable part and their id (`launch-plan-4f0e…`): read the id with `idFromSlug`, never the name, and put an old name right with `useCanonicalAddress` (`lib/use-canonical-address.ts`). `src/__tests__/workspace-links.test.ts` fails on a fixed path. Activities start as placeholders in `src/features/placeholders/activities.tsx` until their screens are built (Routines replaced Monitors); replace an entry in the registry with your own activity, and delete its placeholder when nothing uses it.
+
+### Side panels
+
+The side panel is a 260px column on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
+
+```tsx
+<SidebarHeader>
+  <SidebarTitle>Chats {/* actions: ghost icon-sm buttons */}</SidebarTitle>
+</SidebarHeader>
+<SidebarContent>
+  <SidebarGroup>…</SidebarGroup>
+</SidebarContent>
+```
+
+⌘B, or clicking the open activity again, hides and shows the panel.
+
+### Main views
+
+- Fill the height: the main view is a flex column; use `flex-1 min-h-0` and scroll inside.
+- For two panels side by side, use `SplitView` from `shell/split-view.tsx` (the primary view takes the rest; the secondary panel has a width the person drags, remembered per `storageKey`).
+- Shortcuts on buttons need a scope. Wrap the view in `<ShortcutScope page>` if its buttons have page-wide keys (docs/design.md, "Keyboard shortcuts on buttons").
+
+## Slots
+
+Some screens show a part another feature owns. The registry's `slots` object holds them; the files workbench reads them with `useShellSlot`.
+
+| Slot | Props | Default |
+|---|---|---|
+| `chatPanel` | `ChatPanelProps` (`shell/slots.ts`): `workspaceId`, `activeFile`, `openFile(nodeId)`, `chatId`, `setChatId(chatId)` | `EmptyChatPanel`, the board's empty chat column |
+
+The chat column sits at the left of the files workbench (W04). `activeFile` is the file in view, to offer as context; `openFile` opens a file in the editor; `chatId` comes from the `?chat=` search param. To fill it, set `slots.chatPanel` to your component.
+
+## Command palette
+
+`commandSources` in the registry is what ⌘K searches. A source is `{ id, order, useGroups(query) }`, where `useGroups` is a hook returning `[{ heading, entries }]`. Files are `order` 10, so they come first; chats should be 20. Entries have a `label`, optional `highlight` ranges (use `rankByMatch` from `shell/commands.ts`), an `icon`, gray `meta`, and `run(event)`; `event.altKey` means "open to the side".
+
+## Status bar
+
+`statusItems` in the registry lists the items, `start` (left) and `end` (right). Each is a component that renders a kit `StatusItem`, or nothing when it has nothing to say. The runner and presence items render nothing until the API serves them.
+
+## What the shell provides
+
+| Need | Use |
+|---|---|
+| The person and workspace | `useActiveWorkspace()` (`lib/api/use-workspace.ts`): the workspace in the URL, as the frame chose it, which always matches the storage session, even mid-switch. Don't take the workspace from the `me` query, or the session's active workspace, in a screen. |
+| The file tree, live | `useTreeState()`, `useTreeSyncStatus()`, `useWorkspaceStorage()` (`lib/storage/workspace-storage.tsx`) |
+| Opening a file | `navigate(at.file(node))` (`lib/links.ts`): `/w/{ws}/files/{name}-{id}`, or `useFileActions().open(nodeId)` in the files feature |
+| Agents at work, writes in flight | `useAgentActivity()`, `useSyncActivity()` (`shell/runtime/workspace-runtime.tsx`); report run activity with `useWorkspaceRuntime().agentActivity.report(...)` |
+| Opening the palette | `useCommandPalette().open(query)` |
+
+## Checks
+
+`src/shell/__tests__/registry.test.ts` checks the registry (unique ids and paths, Settings at the bottom) and that each activity's routes report the right open activity. Run `pnpm --filter @otterflo/web test` after editing the registry.

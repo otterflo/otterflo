@@ -1,0 +1,8 @@
+{
+  "name": "otterflo-codex",
+  "private": true,
+  "description": "Codex's ACP adapter, as the desktop app installs it on a person's Mac: from npm, pinned by package-lock.json, without Codex itself (sandbox/README.md, \"Codex's adapter on a Mac\").",
+  "dependencies": {
+    "@agentclientprotocol/codex-acp": "2.9.0"
+  }
+}

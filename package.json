@@ -1,0 +1,21 @@
+{
+  "name": "otterflo",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "build": "turbo build",
+    "dev": "turbo dev",
+    "check-types": "turbo check-types",
+    "lint": "turbo lint",
+    "test": "turbo test"
+  },
+  "devDependencies": {
+    "pm2": "7.1.2",
+    "turbo": "2.11.13",
+    "typescript": "6.0.3"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "packageManager": "pnpm@12.22.0"
+}

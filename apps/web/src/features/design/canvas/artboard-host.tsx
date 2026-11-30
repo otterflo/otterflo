@@ -1,0 +1,120 @@
+import { memo, useLayoutEffect, useRef } from "react";
+import type { CanvasController } from "./canvas-controller";
+import { shadowContent } from "./artboard-html";
+
+/** A text layer being edited in place: committing hands back its new text. */
+export interface TextEditing {
+  artboard: string;
+  oid: string;
+}
+
+/**
+ * One artboard, drawn into a shadow root of its own (contracts/design.md, "Showing a design"),
+ * from HTML that was sanitized first. While one of its text layers is being edited the drawing
+ * holds still, so the caret stays where it is.
+ */
+export const ArtboardHost = memo(function ArtboardHost({
+  id,
+  html,
+  css,
+  x,
+  y,
+  editing,
+  controller,
+  onCommitText,
+}: {
+  id: string;
+  /** Sanitized, with assets as blob: URLs and plug-ins' transforms applied. */
+  html: string;
+  css: string;
+  x: number;
+  y: number;
+  /** The oid of the text layer being edited here, or null. */
+  editing: string | null;
+  controller: CanvasController;
+  onCommitText: (artboard: string, oid: string, text: string | null) => void;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const host = ref.current;
+    if (!host) return;
+    if (!host.shadowRoot) host.attachShadow({ mode: "open" });
+    controller.register(id, host);
+    return () => controller.register(id, null);
+  }, [controller, id]);
+
+  // Draw, unless a text layer is being edited (its DOM is what the person is typing in). A layer
+  // made a moment ago isn't drawn yet: draw first, then edit it.
+  useLayoutEffect(() => {
+    const shadow = ref.current?.shadowRoot;
+    if (!shadow) return;
+    if (editing && shadow.querySelector(`[data-oid="${CSS.escape(editing)}"]`)) return;
+    shadow.innerHTML = shadowContent(html, css);
+    controller.rendered();
+  }, [html, css, editing, controller]);
+
+  // The artboard's size can change without its HTML changing (fonts, images loading).
+  useLayoutEffect(() => {
+    const root = ref.current?.shadowRoot?.querySelector("[data-artboard]");
+    if (!root || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => controller.rendered());
+    observer.observe(root);
+    const images = Array.from(ref.current?.shadowRoot?.querySelectorAll("img") ?? []);
+    const onLoad = () => controller.rendered();
+    for (const image of images) image.addEventListener("load", onLoad);
+    return () => {
+      observer.disconnect();
+      for (const image of images) image.removeEventListener("load", onLoad);
+    };
+  }, [html, css, controller]);
+
+  // Editing a text layer in place: the element becomes editable, with its text selected.
+  useLayoutEffect(() => {
+    if (!editing) return;
+    const element = controller.element(id, editing) as HTMLElement | null;
+    if (!element) {
+      onCommitText(id, editing, null);
+      return;
+    }
+    const before = element.innerText;
+    try {
+      element.contentEditable = "plaintext-only";
+    } catch {
+      element.contentEditable = "true";
+    }
+    element.focus({ preventScroll: true });
+    const selection = (ref.current?.shadowRoot as ShadowRoot & { getSelection?: () => Selection | null })?.getSelection?.() ?? document.getSelection();
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+
+    let done = false;
+    const finish = (keep: boolean) => {
+      if (done) return;
+      done = true;
+      const text = element.innerText.replace(/\n$/, "");
+      element.contentEditable = "false";
+      onCommitText(id, editing, keep && text !== before ? text : null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      event.stopPropagation();
+      if (event.key === "Escape" || (event.key === "Enter" && (event.metaKey || event.ctrlKey))) {
+        event.preventDefault();
+        finish(true);
+      }
+    };
+    const onBlur = () => finish(true);
+    element.addEventListener("keydown", onKeyDown);
+    element.addEventListener("blur", onBlur);
+    return () => {
+      element.removeEventListener("keydown", onKeyDown);
+      element.removeEventListener("blur", onBlur);
+      finish(true);
+    };
+    // onCommitText is stable for the canvas's life.
+  }, [editing, id, controller]);
+
+  return <div ref={ref} data-artboard-host={id} style={{ left: x, top: y }} />;
+});

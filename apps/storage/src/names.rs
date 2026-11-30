@@ -1,0 +1,115 @@
+//! Node names and paths.
+
+use unicode_normalization::UnicodeNormalization;
+
+use crate::error::ApiError;
+
+/// Longest name, in bytes of UTF-8.
+pub const MAX_NAME_BYTES: usize = 255;
+
+/// Deepest a file or folder may be: levels below its share root (the root is level 0).
+pub const MAX_DEPTH: i32 = 100;
+
+/// Names are 1–255 bytes of UTF-8, with no `/` or NUL, and not `.` or `..`.
+pub fn validate(name: &str) -> Result<(), ApiError> {
+    if name.is_empty() || name.len() > MAX_NAME_BYTES {
+        return Err(ApiError::invalid("A name is 1 to 255 bytes long"));
+    }
+    if name.contains(['/', '\0']) {
+        return Err(ApiError::invalid("A name can't contain \"/\" or NUL"));
+    }
+    if name == "." || name == ".." {
+        return Err(ApiError::invalid("A name can't be \".\" or \"..\""));
+    }
+    Ok(())
+}
+
+/// The form two names are compared in: "Plan.md" and "plan.MD" are the same name in a folder,
+/// as are the composed and decomposed spellings of "é" (macOS file names arrive decomposed).
+///
+/// Upper-casing before lower-casing folds characters whose lower case depends on context
+/// (Greek final sigma) or that have several lower-case partners (the Kelvin sign).
+pub fn name_key(name: &str) -> String {
+    let composed: String = name.nfc().collect();
+    composed.to_uppercase().to_lowercase().nfc().collect()
+}
+
+/// Splits `/Marketing/plan.md` into its names. A trailing `/` is allowed.
+pub fn split_path(path: &str) -> Result<Vec<&str>, ApiError> {
+    let Some(rest) = path.strip_prefix('/') else {
+        return Err(ApiError::invalid("A path starts with \"/\""));
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    if rest.is_empty() {
+        return Err(ApiError::invalid("A path names at least a team folder"));
+    }
+    let names: Vec<&str> = rest.split('/').collect();
+    if names.iter().any(|n| n.is_empty()) {
+        return Err(ApiError::invalid("A path has no empty names"));
+    }
+    Ok(names)
+}
+
+/// `parent` + `/` + `name`.
+pub fn join(parent: &str, name: &str) -> String {
+    let mut path = String::with_capacity(parent.len() + 1 + name.len());
+    path.push_str(parent);
+    path.push('/');
+    path.push_str(name);
+    path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn valid_names() {
+        for name in [
+            "plan.md",
+            "a",
+            "...",
+            ".hidden",
+            "Q3 plan (final).docx",
+            "日本語",
+            &"x".repeat(255),
+        ] {
+            assert!(validate(name).is_ok(), "{name}");
+        }
+        for name in [
+            "",
+            ".",
+            "..",
+            "a/b",
+            "a\0b",
+            &"x".repeat(256),
+            &"é".repeat(128),
+        ] {
+            assert!(validate(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
+    fn case_and_normalization_insensitive() {
+        assert_eq!(name_key("Plan.MD"), name_key("plan.md"));
+        assert_eq!(name_key("Caf\u{e9}"), name_key("cafe\u{301}"));
+        assert_eq!(name_key("ΟΔΟΣ"), name_key("οδοσ"));
+        assert_eq!(name_key("οδος"), name_key("οδοσ"));
+        assert_eq!(name_key("\u{212a}elvin"), name_key("kelvin"));
+        assert_ne!(name_key("plan.md"), name_key("plan.mdx"));
+    }
+
+    #[test]
+    fn paths() {
+        assert_eq!(
+            split_path("/Marketing/plan.md").unwrap(),
+            ["Marketing", "plan.md"]
+        );
+        assert_eq!(split_path("/Marketing/").unwrap(), ["Marketing"]);
+        assert!(split_path("Marketing").is_err());
+        assert!(split_path("/").is_err());
+        assert!(split_path("//x").is_err());
+        assert!(split_path("/a//b").is_err());
+        assert_eq!(join("/Marketing", "plan.md"), "/Marketing/plan.md");
+    }
+}

@@ -1,0 +1,546 @@
+# Dev stack for Otterflo on port block 4300 (docs/development.md lists every port).
+# Start it with `make up`.
+#
+# Sources are bind-mounted. node_modules, cargo caches and build output live in named
+# volumes, so the container's Linux binaries never mix with the host's.
+# Adding a workspace package with dependencies? Add a node_modules volume for it below.
+
+name: otterflo
+
+# Settings (docs/development.md, "Environment variables"): the values below are the dev stack's.
+# The repository's root .env fills in only the names a service lists with no value (`NAME:`), and
+# only through scripts/compose.sh (or `make`), which hands it to Compose; Compose alone would look
+# in .docker/. No service gets the whole file. OTTERFLO_ROOT_ENV=off keeps the apps' own loaders
+# from reading the root file through the bind mount; while apps/api/.env or apps/runner/.env still
+# exist, the API and the runner read those as before (remove that fallback once they're moved).
+x-node-env: &node-env
+  NODE_ENV: development
+  OTTERFLO_ROOT_ENV: "off"
+  DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
+  REDIS_URL: redis://redis:6379
+  API_PORT: "4302"
+  API_PUBLIC_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
+  WEB_URL: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+  # The web app, and the cloud's dev account pages (otterflo-cloud's apps/account), which sign in
+  # with this server's session as app.otterflo.com does with hosted's.
+  CORS_ORIGINS: http://app.otterflo.localhost:${NGINX_PORT:-4300},http://app.otterflo.localhost:4405
+  AUTH_COOKIE_DOMAIN: otterflo.localhost
+  AUTH_COOKIE_PREFIX: otterflo
+  TRUST_PROXY: uniquelocal
+  STORAGE_INTERNAL_URL: http://storage:4303
+  STORAGE_PUBLIC_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
+  STORAGE_SERVICE_TOKEN: local-only-service-token
+  # The runner (apps/runner) and the API share this secret for /internal/runs. Local only.
+  AGENTS_SERVICE_TOKEN: local-only-agents-service-token
+  # How services inside the network reach the API, and its MCP server.
+  API_INTERNAL_URL: http://api:4302
+  # The design renderer, on its internal network (the design-renderer service below).
+  DESIGN_RENDERER_URL: http://design-renderer:4304
+  # Included models (docs/development.md, "Included models in development"): the scripted model, so
+  # onboarding can be walked without paid calls. Override with real ones from the environment.
+  INCLUDED_MODELS_PROVIDER: ${INCLUDED_MODELS_PROVIDER:-openai-compatible}
+  INCLUDED_MODELS_API_KEY: ${INCLUDED_MODELS_API_KEY:-}
+  INCLUDED_MODELS_BASE_URL: ${INCLUDED_MODELS_BASE_URL-http://app:9999/v1}
+  INCLUDED_MODELS: ${INCLUDED_MODELS:-scripted-model}
+  INCLUDED_FAST_MODEL: ${INCLUDED_FAST_MODEL:-}
+  INCLUDED_PRICE_INPUT_USD_PER_MTOK: ${INCLUDED_PRICE_INPUT_USD_PER_MTOK:-0}
+  INCLUDED_PRICE_OUTPUT_USD_PER_MTOK: ${INCLUDED_PRICE_OUTPUT_USD_PER_MTOK:-0}
+  # Otterflo Cloud and plugins in development (docs/development.md, "Otterflo Cloud and plugins in
+  # development"): the cloud (its link pages, connect service and events) and the mail client in
+  # memory, so linking, the connect flow, the IMAP form and the agent tools work with no live calls.
+  # `make up` with OTTERFLO_CLOUD=live reaches the real one once a server admin links the server.
+  OTTERFLO_CLOUD: ${OTTERFLO_CLOUD:-fake}
+  IMAP_PLUGIN: ${IMAP_PLUGIN:-fake}
+  SMTP_URL: smtp://mailpit:1025
+  MAIL_FROM: Otterflo <hello@otterflo.localhost>
+  VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
+  VITE_STORAGE_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
+  VITE_HMR_CLIENT_PORT: ${NGINX_PORT:-4300}
+  # The API's own settings from the root .env (unset there: unset here; the API's defaults).
+  BETTER_AUTH_SECRET:
+  GOOGLE_CLIENT_ID:
+  GOOGLE_CLIENT_SECRET:
+  GITHUB_PROVIDER:
+  GITHUB_URL:
+  GITHUB_API_URL:
+  GITHUB_APP_ID:
+  GITHUB_APP_SLUG:
+  GITHUB_APP_PRIVATE_KEY_PATH:
+  GITHUB_CLIENT_ID:
+  GITHUB_CLIENT_SECRET:
+  GITHUB_WEBHOOK_SECRET:
+  GITHUB_FAKE_SEED:
+  GIT_PROXY_URL:
+  GIT_PROXY_PUBLIC_URL:
+  GIT_COMMIT_EMAIL:
+  OTTERFLO_CLOUD_URL:
+  OTTERFLO_CLOUD_WEB_URL:
+  OTTERFLO_CLOUD_KEY:
+  OTTERFLO_CLOUD_SERVICE_TOKEN:
+  OTTERFLO_CLOUD_FAKE_SEED:
+  SERVER_ADMIN_EMAILS:
+  API_INSTANCE_URL:
+  MACHINES:
+  MACHINES_WORKSPACES:
+  MACHINE_RETENTION_DAYS:
+  SESSION_TTL_HOURS:
+  ALLOW_PRIVATE_MODEL_ENDPOINTS:
+  ALLOW_PRIVATE_MAIL_HOSTS:
+  DEV_VERIFIED_AGENTS:
+  SIGNUP_MODE:
+  SIGNUP_ALLOWED_DOMAINS:
+  SIGNUP_ALLOWED_EMAILS:
+  SIGNUP_WAITLIST_URL:
+  TURNSTILE_SITE_KEY:
+  TURNSTILE_SECRET_KEY:
+  TURNSTILE_VERIFY_URL:
+  AUTH_RATE_LIMIT:
+  INCLUDED_DAILY_CENTS:
+  INCLUDED_MONTHLY_CENTS:
+  WORKSPACE_SANDBOX_LIMIT:
+  PERSON_SANDBOX_LIMIT:
+  WORKSPACES_PER_PERSON:
+  SANDBOX_EGRESS_WORKSPACES:
+  MAIL_DAILY_LIMIT:
+  MAIL_CODES_PER_ADDRESS_HOUR:
+  MAIL_CODES_PER_CLIENT_HOUR:
+  MAIL_INVITATIONS_PER_WORKSPACE_DAY:
+  MCP_APPROVAL_TIMEOUT_SECONDS:
+  ROUTINE_JITTER_SECONDS:
+  RUNNER_RELEASES_URL:
+  SEARCH_BACKFILL_ON_BOOT:
+
+x-node: &node
+  build:
+    context: ..
+    dockerfile: .docker/Dockerfile
+    target: dev
+  image: otterflo-dev:local
+  working_dir: /repo
+  # No env_file: the root .env reaches it by name only (x-node-env above).
+  environment: *node-env
+  volumes:
+    - ..:/repo
+    - pnpm-store:/pnpm/store
+    - node-modules-root:/repo/node_modules
+    - node-modules-api:/repo/apps/api/node_modules
+    - node-modules-web:/repo/apps/web/node_modules
+    - node-modules-ui:/repo/packages/ui/node_modules
+    - node-modules-design:/repo/packages/design/node_modules
+    - node-modules-otterflo-agent:/repo/apps/otterflo-agent/node_modules
+    - node-modules-design-renderer:/repo/apps/design-renderer/node_modules
+    # The desktop app builds on the host (docs/development.md, "The desktop app"); its Tauri CLI
+    # still installs here, so it stays out of the host's folder.
+    - node-modules-desktop:/repo/apps/desktop/node_modules
+    - api-dist:/repo/apps/api/dist
+
+# Each run's sandbox gets an internal network of its own (no route out), made and removed with
+# the run by the runner. On it the sandbox reaches two names and nothing else:
+# mcp.otterflo.internal (the gateway below, which forwards only /mcp to the API) and
+# models.otterflo.internal (the runner's model proxy). Sandboxes never share a network.
+
+services:
+  # Postgres 18 (demo-db too). Another major means migrating the postgres-data volume.
+  postgres:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: otterflo
+      POSTGRES_PASSWORD: otterflo
+      POSTGRES_DB: otterflo
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-4332}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U otterflo -d otterflo"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8.10.3-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "127.0.0.1:${REDIS_PORT:-4379}:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # S3-compatible object storage, standing in for Cloudflare R2 in development.
+  # versitygw keeps each object as a plain file under /data/<bucket>/<key>.
+  objects:
+    image: versity/versitygw:v1.11.0
+    entrypoint: ["sh", "-c", "mkdir -p /data/otterflo-dev && exec versitygw --port :7070 posix /data"]
+    environment:
+      ROOT_ACCESS_KEY_ID: otterflo
+      ROOT_SECRET_ACCESS_KEY: local-only-objects-secret
+    ports:
+      - "127.0.0.1:${OBJECTS_PORT:-4371}:7070"
+    volumes:
+      - objects-data:/data
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7070"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Catches every email (sign-up, invitations) in a local inbox. Nothing leaves the machine.
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: 1
+      MP_SMTP_AUTH_ALLOW_INSECURE: 1
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-4325}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-4326}:8025"
+
+  # Installs dependencies for Linux, builds @otterflo/design (the API imports its build; the app
+  # container then rebuilds it on change) and runs pending API migrations. `make deps` re-runs it.
+  deps:
+    <<: *node
+    command: >-
+      sh -c "pnpm install --frozen-lockfile
+      && pnpm --filter @otterflo/design build
+      && pnpm --filter @otterflo/api db:migrate"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # The Rust storage service, rebuilt on change by cargo-watch.
+  storage:
+    build:
+      context: ..
+      dockerfile: .docker/Dockerfile
+      target: rust-dev
+    image: otterflo-rust-dev:local
+    working_dir: /repo
+    command: ["cargo", "watch", "-w", "crates", "-w", "apps/storage", "-x", "run -p otterflo-storage"]
+    environment:
+      # Everything else it needs is set here.
+      OTTERFLO_ROOT_ENV: "off"
+      # Development only (apps/storage/README.md, "Development tokens"): a local key instead of the
+      # API's JWKS, from the root .env. Unset there: unset here.
+      DEV_SIGNING_KEY:
+      DEV_JWKS_JSON:
+      RUST_LOG: info,otterflo_storage=debug
+      STORAGE_PORT: "4303"
+      DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
+      REDIS_URL: redis://redis:6379
+      # Object storage (docs/self-hosting/storage.md): s3 with the local versitygw below.
+      STORAGE_BACKEND: s3
+      S3_ENDPOINT: http://objects:7070
+      S3_BUCKET: otterflo-dev
+      # versitygw accepts only its own region (us-east-1 by default) and rejects R2's "auto".
+      S3_REGION: us-east-1
+      S3_ACCESS_KEY_ID: otterflo
+      S3_SECRET_ACCESS_KEY: local-only-objects-secret
+      JWKS_URL: http://api:4302/.well-known/jwks.json
+      TOKEN_ISSUER: otterflo-api
+      TOKEN_AUDIENCE: otterflo-storage
+      SERVICE_TOKEN: local-only-service-token
+      CORS_ORIGINS: http://app.otterflo.localhost:${NGINX_PORT:-4300}
+    volumes:
+      - ..:/repo
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/repo/target
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:4303/health"]
+      interval: 10s
+      timeout: 5s
+      start_period: 600s
+      retries: 10
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      objects:
+        condition: service_healthy
+
+  # One container runs the API and the web app under pm2 (ecosystem.dev.config.cjs).
+  app:
+    <<: *node
+    command: [node, node_modules/pm2/bin/pm2-runtime, --formatted, ecosystem.dev.config.cjs]
+    # tini as PID 1 reaps exited child processes (pm2-runtime does not).
+    init: true
+    networks:
+      default:
+        aliases: [api, web]
+      # The API reaches the design renderer here, and nothing else is on it.
+      renderer: {}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          Promise.all(['http://127.0.0.1:4302/health', 'http://127.0.0.1:4301/'].map((u) => fetch(u)))
+          .then((rs) => process.exit(rs.every((r) => r.ok) ? 0 : 1), () => process.exit(1))
+      interval: 10s
+      timeout: 5s
+      start_period: 180s
+      retries: 10
+    depends_on:
+      deps:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+
+  # The runner (apps/runner): it takes every run, the built-in agent's too, and starts a sandbox
+  # for each. So it has the Docker socket, which is root on the Docker host; no other service
+  # has it. cargo-watch rebuilds it on change; a restart ends the runs it was working on.
+  runner:
+    # The storage service builds this image; a build of its own here would label it again.
+    image: otterflo-rust-dev:local
+    working_dir: /repo
+    # cargo-watch rebuilds and restarts the runner on change, its agents' versions in
+    # sandbox/versions.ts included (apps/runner/build.rs reads them). On a stop, the runner itself
+    # gets SIGTERM and time to end its runs; cargo-watch alone would kill it at once.
+    command:
+      - sh
+      - -c
+      - |
+        cargo watch -w apps/runner -w sandbox/versions.ts -x "run -p otterflo-runner" &
+        watcher=$$!
+        stop() {
+          pkill -TERM -x otterflo-runner
+          i=0
+          while pgrep -x otterflo-runner >/dev/null && [ $$i -lt 25 ]; do sleep 1; i=$$((i + 1)); done
+          kill $$watcher 2>/dev/null
+        }
+        trap stop TERM INT
+        wait $$watcher
+    init: true
+    stop_grace_period: 30s
+    environment:
+      OTTERFLO_ROOT_ENV: "off"
+      RUST_LOG: info,otterflo_runner=debug
+      API_INTERNAL_URL: http://api:4302
+      AGENTS_SERVICE_TOKEN: local-only-agents-service-token
+      REDIS_URL: redis://redis:6379
+      # Its name in the Redis consumer groups and on its sandboxes. Stable, so a restart finds
+      # what it left behind.
+      RUNNER_CONSUMER: runner-dev
+      DOCKER_HOST: unix:///var/run/docker.sock
+      # A network per sandbox, with the MCP gateway and this runner attached to it.
+      SANDBOX_NETWORK: per-run
+      SANDBOX_MCP_GATEWAY: otterflo-mcp-gateway-1
+      SANDBOX_EGRESS: ${SANDBOX_EGRESS:-false}
+      SANDBOX_MCP_URL: http://mcp.otterflo.internal/mcp
+      MODEL_PROXY_HOST: 0.0.0.0
+      MODEL_PROXY_PORT: "4310"
+      MODEL_PROXY_URL: http://models.otterflo.internal:4310
+      # Where the model proxy sends Anthropic calls. The Claude Code smoke points it at a scripted
+      # model in the app container: MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up.
+      MODEL_PROXY_ANTHROPIC_URL: ${MODEL_PROXY_ANTHROPIC_URL:-https://api.anthropic.com}
+      # Data sources may be on private networks, as demo-db is. Set it to false on a server many
+      # workspaces share (contracts/data-sources.md).
+      ALLOW_PRIVATE_SOURCES: "true"
+      # docker (the default) or e2b: sandboxes on E2B, which reach the model proxy and the MCP
+      # gateway at public addresses (apps/runner/README.md, "E2B"; apps/runner/scripts/e2b-spike.sh
+      # sets them to temporary tunnels). E2B_API_KEY comes from the root .env, below.
+      SANDBOX_PROVIDER: ${SANDBOX_PROVIDER:-docker}
+      MODEL_PROXY_PUBLIC_URL: ${MODEL_PROXY_PUBLIC_URL:-}
+      SANDBOX_MCP_PUBLIC_URL: ${SANDBOX_MCP_PUBLIC_URL:-}
+      # The runner's own settings from the root .env, and nothing else of it: never the API's
+      # secrets (unset there: unset here; the runner's defaults).
+      E2B_API_KEY:
+      E2B_API_URL:
+      E2B_DOMAIN:
+      E2B_SANDBOX_URL:
+      E2B_SANDBOX_TIMEOUT_SECONDS:
+      E2B_MAX_TIMEOUT_SECONDS:
+      E2B_PAUSED_RETENTION_SECONDS:
+      # The development fallback model keys (docs/development.md, "Runner"): they cost money.
+      ANTHROPIC_API_KEY:
+      OPENAI_API_KEY:
+      OPENAI_COMPATIBLE_API_KEY:
+      OPENAI_COMPATIBLE_URL:
+      MISTRAL_API_KEY:
+      GOOGLE_API_KEY:
+      MACHINES:
+      MACHINE_IDLE_SECONDS:
+      MACHINE_MEMORY_MB:
+      MACHINE_RETENTION_DAYS:
+      MACHINE_RUNS:
+      SESSION_IDLE_SECONDS:
+      SESSION_TTL_HOURS:
+      SESSION_WARM_POOL:
+      SESSION_MAX_PAUSED:
+      SESSION_PAUSED_MEMORY_MB:
+      RUNNER_CONCURRENCY:
+      ALLOW_PRIVATE_MODEL_ENDPOINTS:
+      SANDBOX_RUNTIME:
+      SANDBOX_IMAGES:
+      WORKSPACE_VIEW:
+    volumes:
+      - ..:/repo
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/repo/target
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      # Any answer from the model proxy: the runner is up.
+      test: ["CMD", "curl", "-sS", "-o", "/dev/null", "http://127.0.0.1:4310/"]
+      interval: 10s
+      timeout: 5s
+      start_period: 600s
+      retries: 10
+    depends_on:
+      redis:
+        condition: service_healthy
+      app:
+        condition: service_healthy
+      mcp-gateway:
+        condition: service_started
+
+  # A remote runner (contracts/remote-runners.md), as on a customer's own machine: the same runner in
+  # remote mode, dialing out to the API through nginx (api.otterflo.localhost:4300, the host's
+  # published port) with a runner token. It never takes a connection, gets no AGENTS_SERVICE_TOKEN
+  # and no Redis, and is the only container on its sandboxes' networks (MCP goes through its model
+  # proxy). Its model calls go to OPENAI_COMPATIBLE_URL, an address nothing listens on unless you set
+  # REMOTE_RUNNER_MODEL_URL, so no run costs money. Not part of `make up`: docs/development.md,
+  # "A remote runner", has the token and the commands.
+  remote-runner:
+    profiles: [remote-runner]
+    image: otterflo-rust-dev:local
+    working_dir: /repo
+    command:
+      - sh
+      - -c
+      - |
+        cargo watch -w apps/runner -w sandbox/versions.ts -x "run -p otterflo-runner -- remote" &
+        watcher=$$!
+        stop() {
+          pkill -TERM -f "otterflo-runner remote"
+          i=0
+          while pgrep -f "otterflo-runner remote" >/dev/null && [ $$i -lt 25 ]; do sleep 1; i=$$((i + 1)); done
+          kill $$watcher 2>/dev/null
+        }
+        trap stop TERM INT
+        wait $$watcher
+    init: true
+    stop_grace_period: 30s
+    environment:
+      OTTERFLO_ROOT_ENV: "off"
+      RUST_LOG: info,otterflo_runner=debug
+      OTTERFLO_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
+      OTTERFLO_RUNNER_TOKEN: ${OTTERFLO_RUNNER_TOKEN:-}
+      # runs.json (its record of runs, with their leases) and sources.json (its sources' settings).
+      RUNNER_DATA_DIR: /var/lib/otterflo-runner
+      DOCKER_HOST: unix:///var/run/docker.sock
+      SANDBOX_NETWORK: per-run
+      # Apart from the dev runner's 10.213.0.0/16, so the two never ask Docker for the same subnet.
+      SANDBOX_SUBNETS: 10.214.0.0/16
+      SANDBOX_EGRESS: "false"
+      MODEL_PROXY_HOST: 0.0.0.0
+      MODEL_PROXY_PORT: "4310"
+      MODEL_PROXY_URL: http://models.otterflo.internal:4310
+      OPENAI_COMPATIBLE_URL: ${REMOTE_RUNNER_MODEL_URL:-http://127.0.0.1:9/v1}
+      ALLOW_PRIVATE_SOURCES: "true"
+    # The public names, as a customer's machine reaches them: the host's nginx.
+    extra_hosts:
+      - api.otterflo.localhost:host-gateway
+      - storage.otterflo.localhost:host-gateway
+    volumes:
+      - ..:/repo
+      - cargo-registry:/usr/local/cargo/registry
+      - cargo-target:/repo/target
+      - /var/run/docker.sock:/var/run/docker.sock
+      - remote-runner-data:/var/lib/otterflo-runner
+
+  # The demo data source: Larkspur Analytics, an invented company's Postgres (docs/development.md,
+  # "Demo database"). Seeded from .docker/demo-db each time it starts, since its disk is a tmpfs,
+  # with the roles and masked views of masking layer (a). No ports: the runner reaches it as
+  # demo-db:5432, and sandboxes, each on a network of its own, can't. psql:
+  # docker compose -p otterflo -f .docker/docker-compose.dev.yml exec demo-db psql -U demo_admin larkspur
+  demo-db:
+    image: postgres:18.7-alpine
+    environment:
+      POSTGRES_USER: demo_admin
+      POSTGRES_PASSWORD: local-only-demo-admin
+      POSTGRES_DB: larkspur
+    volumes:
+      - ./demo-db:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo_admin -d larkspur"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # The design renderer (apps/design-renderer): headless Chromium for design screenshots and
+  # exports (contracts/design.md). Only the API reaches it, on the `renderer` network, which has no
+  # way out (internal: true): no host port, no nginx route. It gets the key derived from the service
+  # token, never the token: RENDERER_KEY is local-only-service-token's
+  # (printf %s "$STORAGE_SERVICE_TOKEN" | node dist/derive-key.js in the image). After changing
+  # apps/design-renderer: docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build design-renderer
+  design-renderer:
+    build:
+      context: ..
+      dockerfile: apps/design-renderer/Dockerfile
+    image: otterflo-design-renderer:local
+    environment:
+      RENDERER_KEY: 6c11c576d1b76e7a9fdef192829a3438d694f65f8ca58d20d48b85f3f6d46446
+    networks: [renderer]
+    # tini reaps Chromium's exited helper processes.
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    pids_limit: 512
+
+  # The one way from a sandbox to the API: /mcp with a run token, and nothing else. The runner
+  # attaches it to each sandbox's network as mcp.otterflo.internal.
+  mcp-gateway:
+    image: nginx:1.30.7-alpine
+    volumes:
+      - ./mcp-gateway:/etc/nginx/conf.d:ro
+    depends_on:
+      app:
+        condition: service_healthy
+
+  nginx:
+    image: nginx:1.30.7-alpine
+    ports:
+      - "${NGINX_PORT:-4300}:80"
+    volumes:
+      # Mount the directory, not the file, so edits show up on `nginx -s reload`.
+      - ./nginx:/etc/nginx/conf.d:ro
+    depends_on:
+      app:
+        condition: service_healthy
+      storage:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  redis-data:
+  objects-data:
+  pnpm-store:
+  node-modules-root:
+  node-modules-api:
+  node-modules-web:
+  node-modules-ui:
+  node-modules-design:
+  node-modules-otterflo-agent:
+  node-modules-design-renderer:
+  node-modules-desktop:
+  api-dist:
+  cargo-registry:
+  cargo-target:
+  remote-runner-data:
+
+networks:
+  # The design renderer's network: the API and the renderer, and no way out.
+  renderer:
+    internal: true

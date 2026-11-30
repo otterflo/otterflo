@@ -1,0 +1,27 @@
+// Settings shared by every target. The team comes from the uncommitted Signing.local.xcconfig
+// (copy Signing.local.xcconfig.example); without it, build with scripts/build-extension.sh, which
+// signs to run locally instead.
+#include? "../Signing.local.xcconfig"
+
+MACOSX_DEPLOYMENT_TARGET = 13.0
+SDKROOT = macosx
+SWIFT_VERSION = 5.0
+MARKETING_VERSION = 0.0.1
+CURRENT_PROJECT_VERSION = 1
+GENERATE_INFOPLIST_FILE = NO
+ENABLE_HARDENED_RUNTIME = YES
+// Automatic signing takes this generic identity and picks the certificate of DEVELOPMENT_TEAM;
+// scripts/build-extension.sh checks the team of what it signed.
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_IDENTITY = Apple Development
+ENABLE_USER_SCRIPT_SANDBOXING = YES
+DEAD_CODE_STRIPPING = YES
+ALWAYS_SEARCH_USER_PATHS = NO
+
+// Every bundle id starts with this; the App Group and the Keychain group are named after it
+// (contracts/desktop.md, "Signing the app"). The team prefix makes both the team's own.
+// The dev host and its extension override the prefix (com.otterflo.desktop.dev), so they never
+// share an id, an App Group or a Keychain group with the real app.
+OTTERFLO_BUNDLE_PREFIX = com.otterflo.desktop
+OTTERFLO_APP_GROUP = $(DEVELOPMENT_TEAM).$(OTTERFLO_BUNDLE_PREFIX)
+OTTERFLO_KEYCHAIN_GROUP = $(DEVELOPMENT_TEAM).$(OTTERFLO_BUNDLE_PREFIX)

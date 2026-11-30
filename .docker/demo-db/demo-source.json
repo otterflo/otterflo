@@ -1,0 +1,88 @@
+{
+  "about": "The demo source on demo-db. add-demo-source.mjs adds it to a workspace, generate-setup.mts writes 20-otterflo-setup.sql from it, and the API's e2e test uses it. Each column lists its levels in the order of levelOrder, and its mask when it is masked for anyone.",
+  "name": "Larkspur demo",
+  "kind": "postgres",
+  "connection": {
+    "host": "demo-db",
+    "port": 5432,
+    "database": "larkspur",
+    "user": "otterflo_reader",
+    "password": "local-only-demo-reader",
+    "sslMode": "disable"
+  },
+  "schemas": ["public"],
+  "enforcement": "database",
+  "folder": "Customer data",
+  "defaultDbRole": "otterflo_default",
+  "audiences": [
+    { "name": "Support", "team": "Customer success", "dbRole": "otterflo_support" },
+    { "name": "Finance", "team": "Finance", "dbRole": "otterflo_finance" }
+  ],
+  "levelOrder": ["default", "Support", "Finance"],
+  "tables": {
+    "accounts": {
+      "id": ["visible", "visible", "visible"],
+      "name": ["visible", "visible", "visible"],
+      "domain": ["visible", "visible", "visible"],
+      "plan": ["visible", "visible", "visible"],
+      "industry": ["visible", "visible", "visible"],
+      "country": ["visible", "visible", "visible"],
+      "seats": ["visible", "visible", "visible"],
+      "tax_id": ["hidden", "hidden", "visible"],
+      "created_at": ["visible", "visible", "visible"]
+    },
+    "contacts": {
+      "id": ["visible", "visible", "visible"],
+      "account_id": ["visible", "visible", "visible"],
+      "first_name": ["hidden", "visible", "masked", "name"],
+      "last_name": ["hidden", "visible", "masked", "name"],
+      "email": ["hidden", "visible", "masked", "email"],
+      "phone": ["hidden", "masked", "hidden", "phone"],
+      "title": ["visible", "visible", "visible"],
+      "created_at": ["visible", "visible", "visible"]
+    },
+    "subscriptions": {
+      "id": ["visible", "visible", "visible"],
+      "account_id": ["visible", "visible", "visible"],
+      "plan": ["visible", "visible", "visible"],
+      "status": ["visible", "visible", "visible"],
+      "mrr_cents": ["hidden", "hidden", "visible"],
+      "started_at": ["visible", "visible", "visible"],
+      "canceled_at": ["visible", "visible", "visible"]
+    },
+    "invoices": {
+      "id": ["visible", "visible", "visible"],
+      "account_id": ["visible", "visible", "visible"],
+      "subscription_id": ["visible", "visible", "visible"],
+      "number": ["visible", "visible", "visible"],
+      "amount_cents": ["hidden", "hidden", "visible"],
+      "currency": ["visible", "visible", "visible"],
+      "status": ["visible", "visible", "visible"],
+      "issued_at": ["visible", "visible", "visible"],
+      "paid_at": ["visible", "visible", "visible"],
+      "billing_email": ["hidden", "masked", "visible", "email"],
+      "card_number": ["hidden", "hidden", "masked", "card"],
+      "billing_address": ["hidden", "hidden", "masked", "full"]
+    },
+    "support_tickets": {
+      "id": ["visible", "visible", "visible"],
+      "account_id": ["visible", "visible", "visible"],
+      "contact_id": ["visible", "visible", "visible"],
+      "subject": ["visible", "visible", "visible"],
+      "priority": ["visible", "visible", "visible"],
+      "status": ["visible", "visible", "visible"],
+      "requester_email": ["hidden", "visible", "masked", "email"],
+      "opened_at": ["visible", "visible", "visible"],
+      "closed_at": ["visible", "visible", "visible"]
+    },
+    "product_events": {
+      "id": ["visible", "visible", "visible"],
+      "account_id": ["visible", "visible", "visible"],
+      "contact_id": ["visible", "visible", "visible"],
+      "event": ["visible", "visible", "visible"],
+      "occurred_at": ["visible", "visible", "visible"],
+      "ip_address": ["hidden", "masked", "hidden", "full"],
+      "properties": ["hidden", "visible", "hidden"]
+    }
+  }
+}

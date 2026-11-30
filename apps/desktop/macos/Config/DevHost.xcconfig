@@ -1,0 +1,11 @@
+// Otterflo Drive Dev: a stand-in for the Tauri app while developing the drive extension. It has
+// ids and groups of its own (com.otterflo.desktop.dev), so it never takes the real app's place
+// with File Provider, and only scripts/build-dev-host.sh builds it.
+#include "Base.xcconfig"
+
+OTTERFLO_BUNDLE_PREFIX = com.otterflo.desktop.dev
+PRODUCT_NAME = OtterfloDriveDev
+PRODUCT_BUNDLE_IDENTIFIER = $(OTTERFLO_BUNDLE_PREFIX)
+INFOPLIST_FILE = Config/DevHost-Info.plist
+CODE_SIGN_ENTITLEMENTS = Config/DevHost.entitlements
+LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks

@@ -1,0 +1,165 @@
+import { Module } from '@nestjs/common';
+import { ActivityModule } from './activity/activity.module.js';
+import { AgentConnectionsModule } from './agent-connections/agent-connections.module.js';
+import { AgentFilesModule } from './agent-files/agent-files.module.js';
+import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
+import { ApiKeysModule } from './api-keys/api-keys.module.js';
+import { ApprovalsModule } from './approvals/approvals.module.js';
+import { RoutinesModule } from './routines/routines.module.js';
+import { AuthModule, AuthProvidersModule, AuthRoutesModule } from './auth/auth.module.js';
+import { ChatsModule } from './chats/chats.module.js';
+import { CloudModule } from './cloud/cloud.module.js';
+import { CommentsModule } from './comments/comments.module.js';
+import { AppConfigModule } from './config/config.module.js';
+import { DatabaseModule } from './database/database.module.js';
+import { EncryptionModule } from './encryption/encryption.module.js';
+import { DesignModule } from './design/design.module.js';
+import { DesignReviewModule } from './design-review/design-review.module.js';
+import { DesignDataModule } from './design-data/design-data.module.js';
+import { DesignExportModule } from './design-export/design-export.module.js';
+import { DesktopModule } from './desktop/desktop.module.js';
+import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
+import { GithubModule } from './github/github.module.js';
+import { HealthModule } from './health/health.module.js';
+import { InboxModule } from './inbox/inbox.module.js';
+import { InvitationsModule } from './invitations/invitations.module.js';
+import { McpModule } from './mcp/mcp.module.js';
+import { OnboardingModule } from './onboarding/onboarding.module.js';
+import { PluginsModule } from './plugins/plugins.module.js';
+import { RetentionModule } from './retention/retention.module.js';
+import { MembersModule } from './members/members.module.js';
+import { ModelProvidersModule } from './model-providers/model-providers.module.js';
+import { RedisModule } from './redis/redis.module.js';
+import { MacRunsModule } from './mac-runs/mac-runs.module.js';
+import { InstructionsModule } from './instructions/instructions.module.js';
+import { MachinesModule } from './machines/machines.module.js';
+import { RunLocationsModule } from './run-locations/run-locations.module.js';
+import { RunMovesModule } from './run-locations/moves/run-moves.module.js';
+import { RunnerCodesModule } from './runner-codes/runner-codes.module.js';
+import { SandboxTimeModule } from './sandbox-time/sandbox-time.module.js';
+import { SeatsModule } from './seats/seats.module.js';
+import { BillingModule } from './billing/billing.module.js';
+import { RunnersModule } from './runners/runners.module.js';
+import { RunsModule } from './runs/runs.module.js';
+import { SearchModule } from './search/search.module.js';
+import { SecretsModule } from './secrets/secrets.module.js';
+import { SharingModule } from './sharing/sharing.module.js';
+import { SignupsModule } from './signups/signups.module.js';
+import { SourcesModule } from './sources/sources.module.js';
+import { SpendRequestsModule } from './spend/spend-requests.module.js';
+import { SpendModule } from './spend/spend.module.js';
+import { StorageModule } from './storage/storage.module.js';
+import { SuspensionsModule } from './suspensions/suspensions.module.js';
+import { TasksModule } from './tasks/tasks.module.js';
+import { TeamsModule } from './teams/teams.module.js';
+import { TokensModule } from './tokens/tokens.module.js';
+import { ToolRulesModule } from './tool-rules/tool-rules.module.js';
+import { UsersModule } from './users/users.module.js';
+import { WorkspaceAddressesModule } from './workspace-addresses/workspace-addresses.module.js';
+import { WorkspacesModule } from './workspaces/workspaces.module.js';
+import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
+
+/**
+ * The product API: Better Auth at /api/auth, REST at /v1, the MCP server at /mcp, the JWK Set
+ * at /.well-known/jwks.json, OpenAPI at /docs, and /health.
+ */
+@Module({
+  imports: [
+    AppConfigModule,
+    EncryptionModule,
+    DatabaseModule,
+    RedisModule,
+    StorageModule,
+    AuthModule,
+    AuthRoutesModule,
+    AuthProvidersModule,
+    // The desktop app's sign-in through the browser, and its bearer sessions (contracts/desktop.md).
+    DesktopModule,
+    UsersModule,
+    WorkspacesModule,
+    // Workspace addresses: checking and resolving slugs, and asking to join (contracts/product-api.md).
+    WorkspaceAddressesModule,
+    // Members: their list, role changes and removal (which stops their runs).
+    MembersModule,
+    InvitationsModule,
+    TeamsModule,
+    TokensModule,
+    FileReviewsModule,
+    // Chats, and who they are shared with (contracts/chat-sharing.md).
+    SharingModule,
+    ChatsModule,
+    // Comments on files and designs, and agent mentions that start chat runs (contracts/design.md).
+    CommentsModule,
+    // Designs: making one, the activity stream, and the MCP design tools (contracts/design.md).
+    DesignModule,
+    // A design request's checks before it is approved (contracts/design.md, "Design requests").
+    DesignReviewModule,
+    // Live data in designs: the data endpoint and the binding tools (contracts/design.md, "Live data").
+    DesignDataModule,
+    // Design screenshots and exports, through the design renderer (contracts/design.md, "Screenshots and export").
+    DesignExportModule,
+    ApiKeysModule,
+    McpModule,
+    // Search across files, tasks and chats, and its index (contracts/search.md).
+    SearchModule,
+    // The workspace map (contracts/workspace-map.md).
+    WorkspaceMapModule,
+    ActivityModule,
+    TasksModule,
+    // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
+    RunsModule,
+    ApprovalsModule,
+    // The Inbox's reviews and each person's "done" state.
+    InboxModule,
+    ToolRulesModule,
+    ModelProvidersModule,
+    AgentSettingsModule,
+    // Monthly budgets, the spend ledger, model prices and usage (contracts/spend.md).
+    SpendModule,
+    // Asking to go over a budget: Allow this run and Raise the budget (contracts/spend.md).
+    SpendRequestsModule,
+    // Data sources: read-only databases with column rules per audience (contracts/data-sources.md).
+    SourcesModule,
+    // Remote runners on customers' own machines, dialing out with a token (contracts/remote-runners.md).
+    RunnersModule,
+    // A person's own Mac: Finish in Otterflo cloud for its waiting runs (contracts/remote-runners.md, "A person's Mac").
+    MacRunsModule,
+    // Run locations: run orders, placing, moves, runner sign-in codes and sandbox time (contracts/run-locations.md).
+    RunLocationsModule,
+    RunMovesModule,
+    RunnerCodesModule,
+    SandboxTimeModule,
+    // Billing (contracts/plans-and-billing.md): editors for seats, hosted Settings › Billing, plans and features.
+    SeatsModule,
+    BillingModule,
+    // A person's cloud machine: Claude Code on their own Claude plan, its sign-in and its relay (contracts/agent-runs.md).
+    MachinesModule,
+    // Agent instructions: the workspace's, each team's and each person's own, and requests to change them (contracts/agents-anywhere.md).
+    InstructionsModule,
+    // Routines: runs that start on a schedule, a change or a webhook (contracts/routines.md).
+    RoutinesModule,
+    // GitHub: repos mounted in the tree, task runs' branches and pull requests, webhooks (contracts/github.md).
+    GithubModule,
+    // Secrets: environment variables runs get in their sandboxes, values write-only (contracts/secrets.md).
+    SecretsModule,
+    // The generated AGENTS.md and CLAUDE.md, their notifier and the app's event stream (contracts/agents-anywhere.md).
+    AgentFilesModule,
+    // Agents signing in to the MCP server with OAuth: discovery, consent, Connected agents (contracts/agents-anywhere.md).
+    AgentConnectionsModule,
+    // Otterflo Cloud: the server's link, its events reader and the storage service's credentials (contracts/cloud-services.md).
+    CloudModule,
+    // Plugins: app accounts through Otterflo Cloud's connect service or Otterflo's own IMAP client, the agent tools (contracts/plugins.md).
+    PluginsModule,
+    // Onboarding: the company lookup, the workspace it sets up, domain join (contracts/onboarding.md).
+    OnboardingModule,
+    // The daily retention sweep: ended sessions after 90 days, lookups' email and IP after 30 (contracts/product-api.md).
+    RetentionModule,
+    // Who may sign up: the list server admins keep for SIGNUP_MODE=invite (contracts/product-api.md, "Sign-ups").
+    SignupsModule,
+    // The kill switch for one workspace: server admins suspend and resume it (contracts/product-api.md, "Suspended workspaces").
+    SuspensionsModule,
+    // /health (alive) and /ready (the database, its migrations, Better Auth, Redis and storage).
+    HealthModule,
+  ],
+})
+export class AppModule {}

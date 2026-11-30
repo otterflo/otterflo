@@ -1,0 +1,175 @@
+import { describe, expect, it } from 'vitest';
+import { ASK_ONLY_TOOLS, defaultRule, NO_ASK_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
+
+describe('tool groups for the agent rules page', () => {
+  it('lists every tool once, by group, in the page order, leaving out empty groups', () => {
+    const tools = toolsByGroup();
+    expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
+    const groups = [...new Set(tools.map((tool) => tool.group.id))];
+    // Nothing moves, renames or deletes yet, so that group is left out.
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
+      ['list_files', 'Read files and tasks'],
+      ['read_file', 'Read files and tasks'],
+      ['search_files', 'Read files and tasks'],
+      ['list_versions', 'Read files and tasks'],
+      ['search', 'Read files and tasks'],
+      ['grep_files', 'Read files and tasks'],
+      ['workspace_map', 'Read files and tasks'],
+      ['describe_folder', 'Read files and tasks'],
+      ['list_tasks', 'Read files and tasks'],
+      ['get_task', 'Read files and tasks'],
+      ['next_task', 'Read files and tasks'],
+      ['get_instructions', 'Read files and tasks'],
+      ['read', 'Read files and tasks'],
+      ['glob', 'Read files and tasks'],
+      ['grep', 'Read files and tasks'],
+      ['skill', 'Read files and tasks'],
+      ['list_comments', 'Read files and tasks'],
+      ['design_get_info', 'Read files and tasks'],
+      ['design_get_layers', 'Read files and tasks'],
+      ['design_get_html', 'Read files and tasks'],
+      ['design_check', 'Read files and tasks'],
+      ['design_screenshot', 'Read files and tasks'],
+      ['read_document', 'Read files and tasks'],
+      ['list_pull_requests', 'Read files and tasks'],
+      ['get_pull_request', 'Read files and tasks'],
+      ['get_checks', 'Read files and tasks'],
+      ['write_file', 'Write files'],
+      ['convert_document', 'Write files'],
+      ['add_comment', 'Edit designs'],
+      ['reply_comment', 'Edit designs'],
+      ['resolve_comment', 'Edit designs'],
+      ['design_create', 'Edit designs'],
+      ['design_create_artboard', 'Edit designs'],
+      ['design_write_html', 'Edit designs'],
+      ['design_update_styles', 'Edit designs'],
+      ['design_set_text', 'Edit designs'],
+      ['design_rename_nodes', 'Edit designs'],
+      ['design_move_nodes', 'Edit designs'],
+      ['design_duplicate_nodes', 'Edit designs'],
+      ['design_delete_nodes', 'Edit designs'],
+      ['design_add_asset', 'Edit designs'],
+      ['design_bind_data', 'Edit designs'],
+      ['design_unbind', 'Edit designs'],
+      ['restore_version', 'Restore old versions'],
+      ['create_task', 'Create and update tasks'],
+      ['update_task', 'Create and update tasks'],
+      ['list_sources', 'Query data sources'],
+      ['describe_source', 'Query data sources'],
+      ['query_source', 'Query data sources'],
+      ['list_plugins', 'Use plugins'],
+      ['find_plugin_apis', 'Use plugins'],
+      ['describe_plugin_api', 'Use plugins'],
+      ['run_plugin_api', 'Use plugins'],
+      ['get_plugin_result', 'Use plugins'],
+      ['list_routines', 'Routines'],
+      ['create_routine', 'Routines'],
+      ['update_routine', 'Routines'],
+      ['update_instructions', 'Change agent instructions'],
+      ['shell', 'Run shell commands'],
+      ['edit', 'Edit code'],
+      ['git_push', 'GitHub'],
+      ['open_pull_request', 'GitHub'],
+      ['comment_on_pull_request', 'GitHub'],
+      ['use_secret', 'Use secrets'],
+      ['webfetch', 'Fetch web pages'],
+      ['post_message', 'Post to people'],
+    ]);
+  });
+
+  it('keeps the groups in the order the page shows them, and shows one once it has a tool', () => {
+    expect(TOOL_GROUPS.map((group) => group.title)).toEqual([
+      'Read files and tasks',
+      'Write files',
+      'Edit designs',
+      'Move, rename and delete',
+      'Restore old versions',
+      'Create and update tasks',
+      'Query data sources',
+      'Use plugins',
+      'Routines',
+      'Change agent instructions',
+      'Run shell commands',
+      'Edit code',
+      'GitHub',
+      'Use secrets',
+      'Fetch web pages',
+      'Post to people',
+    ]);
+    const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
+    const tools = toolsByGroup([...TOOL_CATALOG, mover]);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
+  });
+
+  it('takes only Allowed or Off for webfetch, and it is Off when nothing is set', () => {
+    expect([...NO_ASK_TOOLS]).toEqual(['webfetch']);
+    expect(TOOL_CATALOG.find((tool) => tool.tool === 'webfetch')?.group).toBe('web');
+    expect(rulesTaken('webfetch')).toEqual(['allowed', 'off']);
+    expect(rulesTaken('shell')).toEqual(['allowed', 'ask', 'off']);
+    expect([defaultRule('webfetch', false), defaultRule('shell', false), defaultRule('read', true)]).toEqual(['off', 'ask', 'allowed']);
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.default, tool.takes.join('/')]]));
+    expect(shown.webfetch).toEqual(['off', 'allowed/off']);
+    expect(shown.write_file).toEqual(['ask', 'allowed/ask/off']);
+    expect(shown.list_files).toEqual(['allowed', 'allowed/ask/off']);
+    // Data sources: describing reads, querying asks, since rows go to the agent's model provider.
+    expect([shown.list_sources, shown.describe_source]).toEqual([['allowed', 'allowed/ask/off'], ['allowed', 'allowed/ask/off']]);
+    expect(shown.query_source).toEqual(['ask', 'allowed/ask/off']);
+    expect(ruleForTool('query_source', {}, true)).toBe('ask');
+    expect(ruleForTool('query_source', { '*': 'allowed' }, true)).toBe('allowed');
+    // Search only reads: Allowed unless a rule says otherwise.
+    expect(shown.search).toEqual(['allowed', 'allowed/ask/off']);
+    expect(shown.grep_files).toEqual(['allowed', 'allowed/ask/off']);
+    // The workspace map only reads: Allowed unless a rule says otherwise (contracts/workspace-map.md).
+    expect([shown.workspace_map, shown.describe_folder]).toEqual([['allowed', 'allowed/ask/off'], ['allowed', 'allowed/ask/off']]);
+    // Routines: listing reads; making and changing one asks (contracts/routines.md).
+    expect([shown.list_routines, shown.create_routine, shown.update_routine]).toEqual([
+      ['allowed', 'allowed/ask/off'],
+      ['ask', 'allowed/ask/off'],
+      ['ask', 'allowed/ask/off'],
+    ]);
+    // Comments (contracts/design.md): listing reads; writing them is in the design group, Allowed by default.
+    expect([shown.list_comments, shown.add_comment, shown.reply_comment, shown.resolve_comment]).toEqual([
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+    ]);
+    // Designs (contracts/design.md): reading is in the read group; every design tool runs by default, kept or rewound like any edit.
+    for (const tool of ['design_get_info', 'design_check', 'design_create', 'design_write_html', 'design_update_styles', 'design_delete_nodes', 'design_add_asset']) {
+      expect(shown[tool], tool).toEqual(['allowed', 'allowed/ask/off']);
+    }
+    expect(ruleForTool('design_write_html', {}, false)).toBe('allowed');
+    expect(ruleForTool('design_write_html', { design_write_html: 'ask' }, false)).toBe('ask');
+    expect(ruleForTool('design_write_html', { '*': 'off' }, false)).toBe('off');
+  });
+
+  it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {
+    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+    expect(settleNoAskTools({ '*': 'ask', write_file: 'allowed' })).toEqual({ '*': 'ask', write_file: 'allowed', webfetch: 'off' });
+    expect(settleNoAskTools({ webfetch: 'ask' })).toEqual({ webfetch: 'off' });
+    // Allowed or Off as set, or following a `*` of Allowed (Full access) or Off.
+    expect(settleNoAskTools({ webfetch: 'allowed' })).toEqual({ webfetch: 'allowed' });
+    expect(settleNoAskTools({ '*': 'allowed' })).toEqual({ '*': 'allowed' });
+    expect(settleNoAskTools({ '*': 'off' })).toEqual({ '*': 'off' });
+    expect(ruleForTool('webfetch', {}, false)).toBe('off');
+    expect(ruleForTool('webfetch', { '*': 'ask' }, false)).toBe('off');
+    expect(ruleForTool('webfetch', { '*': 'allowed' }, false)).toBe('allowed');
+    expect(ruleForTool('shell', {}, false)).toBe('ask');
+  });
+
+  it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
+    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret']);
+    expect(rulesTaken('use_secret')).toEqual(['ask', 'off']);
+    expect(defaultRule('use_secret', false)).toBe('ask');
+    expect(ruleForTool('use_secret', {}, false)).toBe('ask');
+    // Neither a `*` of Allowed (Full access) nor a rule of Allowed opens it; Off holds.
+    expect(ruleForTool('use_secret', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('use_secret', { use_secret: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('use_secret', { '*': 'off' }, false)).toBe('off');
+    expect(ruleForTool('use_secret', { '*': 'allowed', use_secret: 'off' }, false)).toBe('off');
+    // Runs' rules don't list it: the API applies it to the context's secrets.
+    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+  });
+});

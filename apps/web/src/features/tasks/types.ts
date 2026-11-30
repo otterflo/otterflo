@@ -1,0 +1,283 @@
+import type { PluginApproval } from "@/features/plugins/types";
+import type { RunLocationFields } from "@/features/run-locations/types";
+import type { RunStatus, TaskAssignee, TaskPriority, TaskStatus } from "@otterflo/ui/lib/tasks";
+
+/*
+ * Tasks API and agent runs, as contracts/tasks-api.md and contracts/agent-runs.md describe them.
+ * Times are ISO 8601 strings; dates (`due`, `targetDate`) are YYYY-MM-DD.
+ */
+
+export type { RunStatus, TaskPriority, TaskStatus };
+
+export type ProjectStatus = "backlog" | "planned" | "in_progress" | "paused" | "completed" | "canceled";
+
+/** How much a run may do without asking. */
+export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+
+/** Where a coding agent runs. The built-in agent always runs on the server's own runner and takes none. */
+/** `mac`: the person's own Mac, with their own Claude Code (contracts/remote-runners.md, "A person's Mac"). */
+export type SandboxKind = "docker" | "runner" | "desktop" | "hosted" | "mac";
+
+/** A person or an agent: an assignee, a project's lead, who started a task's latest run. */
+export type Ref = TaskAssignee;
+
+/** Who made a change, as the storage service records it: a person, or an agent for a person. */
+export interface AuthorRef {
+  userId: string;
+  name: string;
+  agent: { id: string; name: string } | null;
+}
+
+/** The agent run on a task while it is queued, running or waiting for an approval. */
+export interface TaskRunning {
+  runId: string;
+  agentName: string;
+  /** The person the run acts for: "<agentName> for <startedFor>". */
+  startedFor: string;
+  startedAt: string;
+}
+
+/** The task's newest agent run, of any status, from the list's own query (contracts/tasks-api.md). */
+export interface TaskLastRun {
+  status: RunStatus;
+  /** How many files the run changed. */
+  changedFiles: number;
+}
+
+export interface TaskSummary {
+  /** `MKT-12`. Null only for a file without an ID (see `error`). */
+  id: string | null;
+  title: string;
+  status: TaskStatus | null;
+  priority: TaskPriority | null;
+  assignee: Ref | null;
+  labels: string[];
+  due: string | null;
+  /** A fractional index, ordering the task within its column. */
+  rank: string | null;
+  teamId: string | null;
+  projectId: string | null;
+  /** Workspace path of the task file. */
+  path: string;
+  updatedAt: string;
+  /** Why the file is not a valid task, in plain words, or null. */
+  error: string | null;
+  /**
+   * The task file's node. Optional, like the three fields after it, only while servers from
+   * before "Files that don't read cleanly" (contracts/tasks-api.md) may answer.
+   */
+  nodeId?: string | null;
+  /** The file had slips the API read past (a colon in a title, `status: Doing`); it reads as valid. */
+  recovered?: boolean;
+  /** The file version the fields in `unreadFields` come from; null when the file never read cleanly. */
+  lastGoodVersion?: number | null;
+  /** Fields shown from `lastGoodVersion` because the file's own can't be read now, such as `["status"]`. */
+  unreadFields?: string[];
+  running: TaskRunning | null;
+  /** The newest agent run on the task, or null when it has none. Only the file that owns the ID has one. */
+  lastRun: TaskLastRun | null;
+}
+
+export interface Task extends TaskSummary {
+  /** Markdown, the body of the task file. */
+  description: string;
+  nodeId: string;
+  /** The file version: send it back as `baseVersion`. */
+  version: number;
+  startedBy: Ref | null;
+  createdAt: string | null;
+  createdBy: AuthorRef | null;
+  updatedBy: AuthorRef | null;
+}
+
+export interface Project {
+  id: string;
+  teamId: string | null;
+  /** The folder's name. */
+  name: string;
+  status: ProjectStatus | null;
+  lead: Ref | null;
+  targetDate: string | null;
+  /** The project's folder, such as `/Marketing/Spring launch`. */
+  path: string;
+  nodeId: string | null;
+  /** `done` counts tasks in Done; `total` every task but canceled ones. */
+  progress: { done: number; total: number };
+  error: string | null;
+}
+
+export interface Comment {
+  id: string;
+  taskId: string;
+  content: string;
+  author: AuthorRef;
+  createdAt: string;
+}
+
+/** One field a version changed. `from` and `to` are left out for the description. */
+export interface Change {
+  field: string;
+  from?: unknown;
+  to?: unknown;
+}
+
+export interface ActivityItem {
+  type: "comment" | "version" | "run";
+  at: string;
+  /** For runs: the person the run acts for, with its agent. */
+  by: AuthorRef;
+  comment?: Comment;
+  version?: number;
+  restoredFrom?: number | null;
+  /** Empty for the first version; null for versions too old to compare. */
+  changes?: Change[] | null;
+  run?: Run;
+}
+
+export interface RunAgent {
+  id: string;
+  name: string;
+  harness: string;
+}
+
+/** With where it is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md). */
+export interface Run extends RunLocationFields {
+  id: string;
+  workspaceId: string;
+  kind: "chat" | "task";
+  chatId: string | null;
+  taskId: string | null;
+  agent: RunAgent;
+  model: { provider: string; id: string };
+  startedBy: { userId: string; name: string };
+  status: RunStatus;
+  mode: RunMode;
+  budget: { maxCostCents: number; maxMinutes: number };
+  usage: { inputTokens: number; outputTokens: number; costCents: number | null };
+  /** `runnerId` with `kind: "runner"`: the remote runner the run was sent to (contracts/remote-runners.md). */
+  /** `name` with `kind: "mac"`: the Mac's name when the run started (W119's "on Alex's Mac"). */
+  /** `plan` for a place on the person's own plan: the words shown instead of a cost ("Your Claude plan"). */
+  sandbox: { kind: SandboxKind; runnerId?: string; name?: string; plan?: string } | null;
+  summary: string | null;
+  error: string | null;
+  changedFiles: string[];
+  conflicts: string[];
+  contentHidden: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  finishedAt: string | null;
+  /**
+   * The routine and its firing that started the run (contracts/routines.md), or null. A routine's
+   * run is an ordinary chat or task run acting for the routine's owner. Older servers leave them out.
+   */
+  routineId?: string | null;
+  firingId?: string | null;
+}
+
+export type ApprovalDecision = "allow_once" | "always_allow" | "deny";
+
+export interface Approval {
+  id: string;
+  runId: string;
+  tool: string;
+  title: string;
+  /** One plain sentence. */
+  details: string;
+  input: unknown;
+  requestedFor: { userId: string; name: string };
+  createdAt: string;
+  status: "pending" | "allowed" | "denied" | "canceled" | "expired";
+  expiresAt: string | null;
+  decision?: ApprovalDecision | null;
+  message?: string | null;
+  decidedAt?: string | null;
+  run?: { kind: "chat" | "task"; chatId: string | null; taskId: string | null; agent: RunAgent };
+  /** A write to an app account (contracts/plugins.md, W125): what goes out. Null on other cards. */
+  plugin?: PluginApproval | null;
+}
+
+/** What `POST /v1/workspaces/:id/tasks/check` read from a task file's text (contracts/tasks-api.md). */
+export interface TaskCheckFields {
+  id: string | null;
+  title: string | null;
+  status: TaskStatus | null;
+  priority: TaskPriority | null;
+  /** As written in the file: `user:<id>` or `agent:<id>`. */
+  assignee: string | null;
+  labels: string[] | null;
+  due: string | null;
+}
+
+/** `task` is false for a path that isn't a task file; then the rest is null. */
+export interface TaskCheck {
+  task: boolean;
+  error: string | null;
+  recovered: boolean | null;
+  fields: TaskCheckFields | null;
+}
+
+// Requests ---------------------------------------------------------------------------------
+
+/** `GET /v1/workspaces/:id/tasks` filters. */
+export interface TaskFilters {
+  teamId?: string;
+  projectId?: string;
+  /** One status or several. */
+  status?: TaskStatus | readonly TaskStatus[];
+  /** `me`, `none`, `user:<id>` or `agent:<id>`. */
+  assignee?: string;
+  /** `me` or `user:<id>`: whose latest run it was. */
+  startedBy?: string;
+  q?: string;
+}
+
+export interface CreateTaskInput {
+  teamId: string;
+  projectId?: string;
+  title: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  /** `me`, `user:<id>` or `agent:<id>`. */
+  assignee?: string | null;
+  labels?: string[];
+  due?: string | null;
+}
+
+export interface UpdateTaskInput {
+  title?: string;
+  description?: string;
+  status?: TaskStatus;
+  priority?: TaskPriority;
+  /** `me`, `user:<id>`, `agent:<id>`, or null to unassign. */
+  assignee?: string | null;
+  labels?: string[];
+  due?: string | null;
+  rank?: string;
+  baseVersion?: number;
+}
+
+export interface CreateProjectInput {
+  teamId: string;
+  name: string;
+  /** A member's user id. */
+  lead?: string | null;
+  targetDate?: string | null;
+  status?: ProjectStatus;
+}
+
+export interface UpdateProjectInput {
+  name?: string;
+  lead?: string | null;
+  status?: ProjectStatus;
+  targetDate?: string | null;
+}
+
+export interface StartRunInput {
+  agent: string;
+  model?: { provider: string; id: string };
+  /** A sandbox kind, or a remote runner as `runner:<id>` (contracts/remote-runners.md, "Where a run goes"). */
+  where?: SandboxKind | "auto" | "cloud" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
+  budget?: { maxCostCents?: number; maxMinutes?: number };
+  mode?: RunMode;
+}

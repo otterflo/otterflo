@@ -1,0 +1,75 @@
+import { forwardRef, Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { ApprovalsModule } from '../approvals/approvals.module.js';
+import { CloudModule } from '../cloud/cloud.module.js';
+import { McpModule } from '../mcp/mcp.module.js';
+import { Run } from '../runs/entities/run.entity.js';
+import { RunsModule } from '../runs/runs.module.js';
+import { SpendModule } from '../spend/spend.module.js';
+import { TasksModule } from '../tasks/tasks.module.js';
+import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { AccountsController, WorkspaceAccountsController } from './controllers/accounts.controller.js';
+import { CardMediaController } from './controllers/card-media.controller.js';
+import { ConnectFlowsController } from './controllers/connect-flows.controller.js';
+import { FakeConnectController } from './controllers/fake-connect.controller.js';
+import { PluginsController } from './controllers/plugins.controller.js';
+import { PluginAccountAccess } from './entities/plugin-account-access.entity.js';
+import { PluginAccount } from './entities/plugin-account.entity.js';
+import { PluginCall } from './entities/plugin-call.entity.js';
+import { PluginConnectFlow } from './entities/plugin-connect-flow.entity.js';
+import { CARD_MEDIA_FETCH_POLICY, DEFAULT_CARD_MEDIA_POLICY } from './lib/card-media.js';
+import { CardMediaService } from './services/card-media.service.js';
+import { ConnectFlowsService } from './services/connect-flows.service.js';
+import { ConnectService } from './services/connect.service.js';
+import { OwnerTagsService } from './services/owner-tags.service.js';
+import { PluginOwnerTag } from './entities/plugin-owner-tag.entity.js';
+import { MailClientService } from './services/mail-client.service.js';
+import { MailSettingsService } from './services/mail-settings.service.js';
+import { PluginAccountsService } from './services/plugin-accounts.service.js';
+import { PluginCallsService } from './services/plugin-calls.service.js';
+import { PluginEventsService } from './services/plugin-events.service.js';
+import { PluginsListService } from './services/plugins-list.service.js';
+
+/**
+ * Plugins (contracts/plugins.md): app accounts through Otterflo Cloud's connect service (or IMAP
+ * mailboxes on Otterflo's own client), the umbrella list and catalog, connect flows, the agent
+ * tools' calls with their write cards, and the connect service's events from the cloud module's
+ * reader. Databases (SourcesModule) and GitHub (GithubModule) keep their modules; their routes are
+ * under /plugins too.
+ */
+@Module({
+  imports: [
+    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, Run]),
+    CloudModule,
+    WorkspacesModule,
+    TasksModule,
+    SpendModule,
+    ApprovalsModule,
+    RunsModule,
+    forwardRef(() => McpModule),
+  ],
+  controllers: [
+    PluginsController,
+    WorkspaceAccountsController,
+    AccountsController,
+    ConnectFlowsController,
+    FakeConnectController,
+    CardMediaController,
+  ],
+  providers: [
+    ConnectService,
+    OwnerTagsService,
+    MailClientService,
+    MailSettingsService,
+    PluginAccountsService,
+    ConnectFlowsService,
+    PluginCallsService,
+    PluginEventsService,
+    PluginsListService,
+    // Images on write cards (lib/card-media.ts): the e2e tests point the fetcher at a local server.
+    { provide: CARD_MEDIA_FETCH_POLICY, useValue: DEFAULT_CARD_MEDIA_POLICY },
+    CardMediaService,
+  ],
+  exports: [PluginCallsService, PluginAccountsService, ConnectService, MailClientService],
+})
+export class PluginsModule {}

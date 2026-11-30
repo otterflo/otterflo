@@ -1,0 +1,173 @@
+// Shapes from contracts/agent-runs.md, shared by the run entities, DTOs and services.
+// Framework-free with relative imports only, so entity files can use it.
+import { macAgentOf } from '../../runners/lib/runner-types.js';
+
+export const RUN_KINDS = ['chat', 'task'] as const;
+export type RunKind = (typeof RUN_KINDS)[number];
+
+export const RUN_STATUSES = ['queued', 'running', 'waiting_approval', 'finished', 'failed', 'stopped'] as const;
+export type RunStatus = (typeof RUN_STATUSES)[number];
+
+/** A run in one of these is still going: the agent may act, and its MCP token works. */
+export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting_approval'];
+
+export function isActiveStatus(status: string): boolean {
+  return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
+}
+
+export const SANDBOX_KINDS = ['docker', 'runner', 'desktop', 'hosted'] as const;
+export type SandboxKind = (typeof SANDBOX_KINDS)[number];
+
+/**
+ * Where a run goes: a sandbox kind as before, a named remote runner, `runner:<runnerId>`
+ * (contracts/remote-runners.md, "Where a run goes"), or the starting person's own Mac,
+ * `mac:<runnerId>` ("A person's Mac").
+ */
+export type RunWhere = SandboxKind | `runner:${string}` | `mac:${string}` | `server:${string}` | 'auto' | 'cloud' | 'machine';
+export const RUN_WHERE_PATTERN = /^(docker|runner|desktop|hosted|auto|cloud|machine|server:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|runner:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|mac:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const NAMED_RUNNER = /^runner:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const NAMED_MAC = /^mac:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const NAMED_SERVER = /^server:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+/** A `where` that names a remote runner, and nothing else. */
+export const REMOTE_RUNNER_WHERE = NAMED_RUNNER;
+/** A `where` that names a remote runner or a person's Mac: what chat messages and routines take (routines refuse a Mac with 403). */
+export const NAMED_WHERE = /^(auto|cloud|machine|(runner|mac|server):[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+/** The remote runner a `where` names, or null. */
+export function runnerIdOf(where: string | null | undefined): string | null {
+  const match = where ? NAMED_RUNNER.exec(where) : null;
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+/** The person's Mac a `where` names (`mac:<runnerId>`), or null. */
+export function macIdOf(where: string | null | undefined): string | null {
+  const match = where ? NAMED_MAC.exec(where) : null;
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+/** Whether a `where` is the starting person's own cloud machine (contracts/agent-runs.md, "A person's cloud machine"). */
+export function isMachineWhere(where: string | null | undefined): boolean {
+  return where?.toLowerCase() === 'machine';
+}
+
+/** The person's own server a `where` names (`server:<runnerId>`, contracts/run-locations.md), or null. */
+export function serverIdOf(where: string | null | undefined): string | null {
+  const match = where ? NAMED_SERVER.exec(where) : null;
+  return match ? match[1]!.toLowerCase() : null;
+}
+
+/** A run's `where` again, from its sandbox: what a carried-on run starts with. */
+export function whereOf(sandbox: RunSandbox | null | undefined): RunWhere | null {
+  if (!sandbox) return null;
+  if (sandbox.kind === 'mac') return sandbox.runnerId ? `mac:${sandbox.runnerId}` : null;
+  if (sandbox.kind === 'server') return sandbox.runnerId ? `server:${sandbox.runnerId}` : null;
+  if (sandbox.kind === 'machine') return 'machine';
+  return sandbox.kind === 'runner' && sandbox.runnerId ? `runner:${sandbox.runnerId}` : sandbox.kind;
+}
+
+/**
+ * A Mac's Claude Code run uses the model the person's own Claude Code picks: recorded as this
+ * (contracts/remote-runners.md, "A person's Mac"). Every Mac agent's is `macModelFor`.
+ */
+export const MAC_MODEL: RunModel = { provider: 'anthropic', id: 'default' };
+
+/**
+ * The model a Mac's run records for its agent's harness: `{ provider: "openai", id: "default" }`
+ * for Codex, `{ provider: "google", id: "default" }` for Antigravity. The person's own CLI picks
+ * the real one.
+ */
+export function macModelFor(harness: string | null | undefined): RunModel {
+  const agent = macAgentOf(harness);
+  return agent ? { provider: agent.model.provider, id: agent.model.id } : MAC_MODEL;
+}
+
+/**
+ * How much a run may do without asking, on top of the workspace's tool rules: Ask before
+ * changes (the default), Accept edits or Full access. The sandbox's approval presets
+ * (apps/runner/src/rules.rs) use the same names with dashes.
+ */
+export const RUN_MODES = ['ask_before_changes', 'accept_edits', 'full_access'] as const;
+export type RunMode = (typeof RUN_MODES)[number];
+export const DEFAULT_RUN_MODE: RunMode = 'ask_before_changes';
+/** The highest mode a workspace allows unless an owner or admin lowers it (`maxRunMode`). */
+export const MAX_RUN_MODE: RunMode = 'full_access';
+
+/**
+ * The agent a run uses. Agent and harness ids are plain strings, checked against the agent
+ * registry (packages/agent-registry), so a new agent needs no migration.
+ */
+export interface RunAgent {
+  id: string;
+  name: string;
+  harness: string;
+}
+
+export interface RunModel {
+  provider: string;
+  id: string;
+}
+
+export interface RunBudget {
+  maxCostCents: number;
+  maxMinutes: number;
+}
+
+/** `costCents` is null when the model has no price in the runner's price table. */
+export interface RunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  costCents: number | null;
+  /** Seconds of Otterflo's standard sandbox, for runs on its time (contracts/run-locations.md); with SANDBOX_TIME on only. */
+  sandboxSeconds?: number | null;
+}
+
+export interface RunSandbox {
+  /** `mac`: the person's own Mac (`where: "mac:<id>"`), with their own agent and no sandbox. */
+  kind: SandboxKind | 'mac' | 'server' | 'machine';
+  /** With `kind: "runner"` or `"mac"`: the remote runner or Mac the run was sent to (contracts/remote-runners.md). */
+  runnerId?: string;
+  /** With `kind: "machine"`: the person's cloud machine (`where: "machine"`). */
+  machineId?: string;
+  /** With `kind: "mac"`: the Mac's name when the run started ("on Alex's Mac"). */
+  name?: string;
+  /**
+   * With `kind: "mac"`: what clients show instead of a cost, fixed at start ("Your Claude plan",
+   * "Your OpenAI API key"). Absent on a Mac run started before 2026-11-28.
+   */
+  plan?: string;
+}
+
+/** One file a run changed, as counted once the run ended (`Run.fileChanges`). */
+export interface RunFileChange {
+  /** The workspace path the run changed. */
+  path: string;
+  nodeId: string;
+  /** The run's last version of the file. */
+  version: number;
+  /** The version before the run's first save of it; 0 when the run created the file. */
+  baseVersion: number;
+  /** Lines added and removed from `baseVersion` to `version`; null when the file isn't text or is too large to compare. */
+  added: number | null;
+  removed: number | null;
+}
+
+/** What a run changed, file by file, with line counts: the Inbox's review rows. */
+export interface RunFileChanges {
+  files: RunFileChange[];
+  /** Changed paths that could not be counted: moved or deleted since, or never saved by the run. */
+  missing: string[];
+  /** Lines added and removed across the files that could be compared. */
+  added: number;
+  removed: number;
+  countedAt: string;
+}
+
+/** A person, as shown next to a run or an approval. */
+export interface PersonRef {
+  userId: string;
+  name: string;
+}
+
+export const DEFAULT_BUDGET: RunBudget = { maxCostCents: 500, maxMinutes: 30 };
+export const BUDGET_LIMITS = { maxCostCents: 100_000, maxMinutes: 24 * 60 } as const;
+export const EMPTY_USAGE: RunUsage = { inputTokens: 0, outputTokens: 0, costCents: 0 };

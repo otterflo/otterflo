@@ -1,0 +1,10 @@
+// Never run: a target with the app's bundle id and entitlements, so Xcode's automatic signing
+// makes (and renews) the app's development provisioning profile. scripts/build-extension.sh puts
+// that profile and these entitlements in the Tauri app.
+#include "Base.xcconfig"
+
+PRODUCT_NAME = OtterfloAppProfile
+PRODUCT_BUNDLE_IDENTIFIER = $(OTTERFLO_BUNDLE_PREFIX)
+INFOPLIST_FILE = Config/AppProfile-Info.plist
+CODE_SIGN_ENTITLEMENTS = Config/App.entitlements
+SKIP_INSTALL = YES

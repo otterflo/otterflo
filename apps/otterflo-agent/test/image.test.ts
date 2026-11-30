@@ -1,0 +1,189 @@
+// The built-in agent's real image, over ACP, the way the runner starts it: a read-only root
+// filesystem, tmpfs volumes, no capabilities, the run file in /etc/otterflo/run, and the agent
+// started with `docker exec` on stdio. The model is scripted and the MCP server is a fake one that
+// holds write_file for an approval, both on this machine: nothing calls a real provider.
+// Needs Docker and the image (`make sandbox-image-otterflo-agent`); skipped without them.
+import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { AcpClient } from './fixtures/acp-client.js';
+import { type FakeMcp, MCP_TOKEN, startFakeMcp } from './fixtures/fake-mcp.js';
+import { PROXY_TOKEN, type ScriptedModel, startScriptedModel } from './fixtures/scripted-model.js';
+
+const version = /^export const OTTERFLO_AGENT_VERSION = '(.+)';$/m.exec(readFileSync(new URL('../../../sandbox/versions.ts', import.meta.url), 'utf8'))![1]!;
+const IMAGE = process.env.OTTERFLO_AGENT_IMAGE ?? `otterflo-sandbox:otterflo-agent-${version}`;
+const HOST = 'host.docker.internal';
+
+const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+const hasImage = (() => {
+  try {
+    docker('image', 'inspect', IMAGE);
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+/** A fixture's address, as the container reaches this machine. */
+const fromContainer = (url: string) => {
+  const parsed = new URL(url);
+  parsed.hostname = HOST;
+  return parsed.toString().replace(/\/$/, '');
+};
+
+describe.skipIf(!hasImage)(`the built-in agent's image (${IMAGE})`, () => {
+  let mcp: FakeMcp;
+  let model: ScriptedModel;
+  let container = '';
+  const agents: ChildProcessWithoutNullStreams[] = [];
+
+  beforeAll(async () => {
+    mcp = await startFakeMcp('0.0.0.0');
+    model = await startScriptedModel('0.0.0.0');
+    // As the runner starts it: read-only, the five tmpfs volumes, no capabilities.
+    container = docker(
+      'run', '-d', '--rm', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--memory', '512m', '--pids-limit', '128',
+      '--add-host', `${HOST}:host-gateway`,
+      '--tmpfs', '/home/agent:uid=1000,gid=1000,mode=0700,size=64m',
+      '--tmpfs', '/tmp:mode=1777,size=64m',
+      '--tmpfs', '/var/tmp:mode=1777,size=16m',
+      '--tmpfs', '/run/lock:mode=1777,size=1m',
+      // setgid, so the run file the runner writes as root is the agent group's.
+      '--tmpfs', '/etc/otterflo/run:uid=0,gid=1000,mode=2750,size=1m',
+      IMAGE,
+    );
+  });
+  afterEach(() => {
+    for (const agent of agents.splice(0)) agent.kill();
+    mcp.calls.length = 0;
+    mcp.autoAnswer = null;
+    model.calls.length = 0;
+    model.clear();
+  });
+  afterAll(async () => {
+    if (container) docker('rm', '-f', container);
+    await mcp.close();
+    await model.close();
+  });
+
+  function writeRunFile(modelOverrides: Record<string, unknown> = {}) {
+    const file = {
+      version: 1,
+      run: { id: 'run-1', kind: 'task', chatId: null, taskId: 'MKT-3', agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' } },
+      instruction: 'Tidy the launch notes.',
+      history: [],
+      person: { userId: 'u1', name: 'Alex Morgan' },
+      workspace: { id: 'w1', name: 'Acme' },
+      folder: '/Marketing/Spring launch',
+      rules: { '*': 'ask' },
+      approvalTimeoutSeconds: 300,
+      model: { provider: 'openai-compatible', id: 'test-model', api: 'openai', baseUrl: fromContainer(model.baseUrl), apiKey: PROXY_TOKEN, fastId: null, ...modelOverrides },
+      mcpToolTimeoutMs: 360_000,
+    };
+    execFileSync('docker', ['exec', '-i', '-u', '0', container, 'sh', '-c', 'cat > /etc/otterflo/run/run.json && chmod 0640 /etc/otterflo/run/run.json'], {
+      input: JSON.stringify(file),
+    });
+  }
+
+  /** Starts the agent as the runner does, and opens its session. */
+  async function startAgent(): Promise<{ client: AcpClient; sessionId: string; stderr: () => string }> {
+    const agent = spawn('docker', ['exec', '-i', '-u', 'agent', '-w', '/home/agent', container, 'otterflo-agent']);
+    agents.push(agent);
+    let stderr = '';
+    agent.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString('utf8')));
+    const client = new AcpClient(agent.stdin, agent.stdout);
+    const init = await client.request('initialize', { protocolVersion: 1, clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }, clientInfo: { name: 'otterflo' } });
+    expect(init).toMatchObject({ protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } }, agentInfo: { name: 'otterflo-agent', version } });
+    const { sessionId } = await client.request<{ sessionId: string }>('session/new', {
+      cwd: '/home/agent',
+      mcpServers: [{ type: 'http', name: 'otterflo', url: fromContainer(mcp.url), headers: [{ name: 'Authorization', value: `Bearer ${MCP_TOKEN}` }] }],
+    });
+    return { client, sessionId, stderr: () => stderr };
+  }
+
+  const prompt = (client: AcpClient, sessionId: string) => client.request<{ stopReason: string }>('session/prompt', { sessionId, prompt: [{ type: 'text', text: 'Tidy the launch notes.' }] });
+
+  it('runs a turn on a read-only root: text, a read and an allowed save, with their steps', async () => {
+    writeRunFile();
+    const { client, sessionId } = await startAgent();
+    model.queue(
+      { text: 'Reading the notes.', tools: [{ name: 'read_file', args: { path: '/Marketing/Spring launch/notes.md' } }] },
+      { tools: [{ name: 'write_file', args: { path: '/Marketing/Spring launch/notes.md', content: 'Short notes.', baseVersion: 3 } }] },
+      { text: 'I tidied the notes.' },
+    );
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    held.answer('allow');
+    expect(await answered).toEqual({ stopReason: 'end_turn' });
+    expect(client.messages()).toEqual(['Reading the notes.', 'I tidied the notes.']);
+    expect(client.toolUpdates().map((update) => [update.sessionUpdate, update.kind ?? update.status, update._meta.otterflo.tool])).toEqual([
+      ['tool_call', 'read', 'read_file'],
+      ['tool_call_update', 'completed', 'read_file'],
+      ['tool_call', 'edit', 'write_file'],
+      ['tool_call_update', 'completed', 'write_file'],
+    ]);
+    expect(client.toolUpdates()[3]!._meta.otterflo.changedPaths).toEqual(['/Marketing/Spring launch/notes.md']);
+    // The system prompt came from the run file; the model was called through the "proxy" with the run token.
+    expect(model.calls[0]!.headers.authorization).toBe(`Bearer ${PROXY_TOKEN}`);
+    expect(model.calls[0]!.body.messages[0].content).toContain('You are working on a task (MKT-3).');
+    // It wrote nothing anywhere, not even in its own tmpfs volumes.
+    expect(docker('exec', container, 'sh', '-c', 'ls -A /home/agent /tmp /var/tmp')).toBe('/home/agent:\n\n/tmp:\n\n/var/tmp:');
+  });
+
+  it.each([
+    ['deny', 'denied'],
+    ['expire', 'expired'],
+  ] as const)('carries on when a held call is answered %s, and says why it did not run', async (answer, approval) => {
+    writeRunFile();
+    const { client, sessionId } = await startAgent();
+    model.queue({ tools: [{ name: 'write_file', args: { path: '/Marketing/Spring launch/notes.md', content: 'x' } }] }, { text: 'I left the notes as they were.' });
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    // The call stays open while the person decides.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(client.toolUpdates()).toHaveLength(1);
+    held.answer(answer);
+    expect(await answered).toEqual({ stopReason: 'end_turn' });
+    expect(client.toolUpdates()[1]).toMatchObject({ sessionUpdate: 'tool_call_update', status: 'failed', _meta: { otterflo: { tool: 'write_file', approval } } });
+    expect(client.messages()).toEqual(['I left the notes as they were.']);
+  });
+
+  it('cancels a held call within seconds, and the call hangs up', async () => {
+    writeRunFile({ provider: 'anthropic', id: 'claude-sonnet-5-5', api: 'anthropic' });
+    const { client, sessionId } = await startAgent();
+    model.queue({ text: 'Saving.', tools: [{ name: 'write_file', args: { path: '/Marketing/Spring launch/notes.md', content: 'x' } }] });
+    const answered = prompt(client, sessionId);
+    const held = await mcp.nextHeld();
+    // Anthropic Messages, with the token as x-api-key.
+    expect(model.calls[0]).toMatchObject({ path: '/v1/messages', headers: { 'x-api-key': PROXY_TOKEN } });
+    const started = Date.now();
+    client.notify('session/cancel', { sessionId });
+    expect(await answered).toEqual({ stopReason: 'cancelled' });
+    expect(Date.now() - started).toBeLessThan(5_000);
+    await held.hungUp;
+    expect(client.toolUpdates().at(-1)).toMatchObject({ sessionUpdate: 'tool_call_update', status: 'failed', content: [{ content: { text: 'Stopped' } }] });
+  });
+
+  it('fails session/new plainly without a run file, and says nothing secret on stderr', async () => {
+    docker('exec', '-u', '0', container, 'rm', '-f', '/etc/otterflo/run/run.json');
+    const agent = spawn('docker', ['exec', '-i', '-u', 'agent', container, 'otterflo-agent']);
+    agents.push(agent);
+    const client = new AcpClient(agent.stdin, agent.stdout);
+    await client.request('initialize', { protocolVersion: 1 });
+    await expect(client.request('session/new', { mcpServers: [] })).rejects.toEqual({
+      code: -32603,
+      message: 'The agent could not read its run file: there is no /etc/otterflo/run/run.json.',
+    });
+  });
+
+  it('keeps the run token and the run file from stderr', async () => {
+    writeRunFile();
+    const { client, sessionId, stderr } = await startAgent();
+    model.queue({ status: 400, message: 'The proxy refused this call.' });
+    await expect(prompt(client, sessionId)).rejects.toEqual({ code: -32603, message: 'The call to OpenAI-compatible failed: The proxy refused this call.' });
+    agents.at(-1)!.stdin.end();
+    await new Promise((resolve) => agents.at(-1)!.on('close', resolve));
+    expect(stderr()).not.toContain(PROXY_TOKEN);
+    expect(stderr()).not.toContain(MCP_TOKEN);
+  });
+});

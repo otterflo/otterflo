@@ -1,0 +1,27 @@
+{
+  "name": "@otterflo/design-renderer",
+  "version": "0.0.1",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "description": "Draws design artboards with headless Chromium for screenshots and export (contracts/design.md, \"Screenshots and export\"). Reached only from the API, on an internal network.",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --enable-source-maps dist/main.js",
+    "check-types": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:docker": "vitest run --config ./vitest.config.docker.ts"
+  },
+  "dependencies": {
+    "@noble/hashes": "2.4.0",
+    "@otterflo/design": "workspace:*",
+    "pdf-lib": "1.17.1",
+    "playwright-core": "1.65.1"
+  },
+  "devDependencies": {
+    "@otterflo/typescript-config": "workspace:*",
+    "@types/node": "26.6.6",
+    "typescript": "6.0.3",
+    "vitest": "5.1.1"
+  }
+}

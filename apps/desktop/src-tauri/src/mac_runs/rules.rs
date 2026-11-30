@@ -1,0 +1,508 @@
+//! Which of the run's rules an agent's permission request falls under (contracts/agent-runs.md,
+//! "Rule keys"), the way the runner reads an ACP tool call (apps/runner/src/acp.rs, rules.rs):
+//! a built-in tool's name first, then the call's kind (`execute` is `shell`; `edit`, `delete` and
+//! `move` are `edit`; `read` is `read`; `search` is `grep`; `fetch` is `webfetch`), and an MCP
+//! tool's name only from its name or, for a call of no known kind, its title. Codex's MCP calls
+//! (`codex-acp`) are `execute` calls naming their `server` and `tool` in `rawInput`, titled
+//! `mcp.<server>.<tool>`: read as MCP tools before the kind. Its web searches are `search` calls
+//! with a query and an action: `websearch`, not `grep`.
+//!
+//! On a Mac, Otterflo's own MCP tools are always allowed here: the MCP server applies the run's
+//! rules to them itself. Everything else follows the run's rules, with the runner's defaults.
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde_json::Value;
+
+/// The name of Otterflo's MCP server in the run's Claude Code session.
+pub const OTTERFLO_SERVER: &str = "otterflo";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    Allowed,
+    Ask,
+    Off,
+}
+
+/// The run's rules by tool name (the context's `rules`), with `*` as the default.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Rules(HashMap<String, Rule>);
+
+impl Rules {
+    /// The context's `rules` object. Values that aren't rules are left out.
+    pub fn from_context(value: &Value) -> Self {
+        let mut rules = HashMap::new();
+        if let Some(object) = value.as_object() {
+            for (key, value) in object {
+                let rule = match value.as_str() {
+                    Some("allowed") => Rule::Allowed,
+                    Some("ask") => Rule::Ask,
+                    Some("off") => Rule::Off,
+                    _ => continue,
+                };
+                rules.insert(key.clone(), rule);
+            }
+        }
+        Self(rules)
+    }
+
+    fn get(&self, key: &str) -> Option<Rule> {
+        self.0.get(key).copied()
+    }
+}
+
+/// One tool, as rules and step events see it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolRef {
+    /// What a rule names, and what Always allow remembers.
+    pub rule_key: String,
+    pub name: String,
+    /// `sandbox` for Claude Code's own tools (the name steps use on every runner), an MCP
+    /// server's name, or `agent` for a tool of no known kind.
+    pub server: String,
+}
+
+impl ToolRef {
+    fn new(rule_key: &str, name: &str, server: &str) -> Self {
+        Self { rule_key: rule_key.into(), name: name.into(), server: server.into() }
+    }
+}
+
+/// Built-in tool names across agents (Claude Code's among them), and the tool each one is.
+const NAMES: [(&str, &str); 31] = [
+    ("shell", "shell"),
+    ("bash", "shell"),
+    ("exec", "shell"),
+    ("exec_command", "shell"),
+    ("shell_command", "shell"),
+    ("local_shell", "shell"),
+    ("run_command", "shell"),
+    ("terminal", "shell"),
+    ("edit", "edit"),
+    ("multiedit", "edit"),
+    ("str_replace", "edit"),
+    ("notebookedit", "edit"),
+    ("delete", "edit"),
+    ("move", "edit"),
+    ("write", "write"),
+    ("create", "write"),
+    ("patch", "patch"),
+    ("apply_patch", "patch"),
+    ("read", "read"),
+    ("view", "read"),
+    ("glob", "glob"),
+    ("ls", "glob"),
+    ("list", "glob"),
+    ("grep", "grep"),
+    ("search", "grep"),
+    ("webfetch", "webfetch"),
+    ("web_fetch", "webfetch"),
+    ("fetch", "webfetch"),
+    ("websearch", "websearch"),
+    ("web_search", "websearch"),
+    ("skill", "skill"),
+];
+
+const KINDS: [(&str, &str); 7] =
+    [("execute", "shell"), ("edit", "edit"), ("delete", "edit"), ("move", "edit"), ("read", "read"), ("search", "grep"), ("fetch", "webfetch")];
+
+/// Tools that only read: they run when nothing is set for them.
+const READ_FAMILY: [&str; 3] = ["glob", "grep", "skill"];
+/// Other names for a tool's rule.
+const ALIASES: [(&str, &str); 3] = [("bash", "shell"), ("write", "edit"), ("patch", "edit")];
+
+/// Claude Code's own tools that only look things up for itself: no rule applies.
+const INTERNAL_NAMES: [&str; 1] = ["ToolSearch"];
+
+fn text(call: &Value, key: &str) -> Option<String> {
+    call.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()).map(str::to_string)
+}
+
+fn sandbox(tool: &str) -> ToolRef {
+    let rule_key = if tool == "write" || tool == "patch" { "edit" } else { tool };
+    ToolRef::new(rule_key, tool, "sandbox")
+}
+
+/// An MCP tool's name as Claude Code writes it: `mcp__<server>__<tool>`, or `<server>/<tool>`,
+/// `<server>.<tool>`, `<server>:<tool>`, `<server>_<tool>`.
+fn mcp_tool(candidate: Option<&str>) -> Option<ToolRef> {
+    let candidate = candidate?;
+    if let Some(rest) = candidate.strip_prefix("mcp__")
+        && let Some((server, tool)) = rest.split_once("__")
+        && !server.is_empty()
+        && !tool.is_empty()
+    {
+        return Some(ToolRef::new(tool, tool, server));
+    }
+    for separator in ["/", ".", ":"] {
+        let prefix = format!("{OTTERFLO_SERVER}{separator}");
+        if let Some(tool) = candidate.strip_prefix(&prefix).filter(|tool| !tool.is_empty()) {
+            return Some(ToolRef::new(tool, tool, OTTERFLO_SERVER));
+        }
+    }
+    let prefix = format!("{OTTERFLO_SERVER}_");
+    candidate.strip_prefix(&prefix).filter(|tool| !tool.is_empty()).map(|tool| ToolRef::new(tool, tool, OTTERFLO_SERVER))
+}
+
+/// Codex's MCP tool call: `rawInput: { server, tool, arguments }` with the title
+/// `mcp.<server>.<tool>`, or its standalone approval naming only `rawInput.serverName`.
+fn codex_mcp_tool(call: &Value) -> Option<ToolRef> {
+    if text(call, "kind").as_deref() != Some("execute") {
+        return None;
+    }
+    let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    if let (Some(server), Some(tool)) = (text(&input, "server"), text(&input, "tool"))
+        && input.get("arguments").is_some()
+    {
+        return Some(ToolRef::new(&tool, &tool, &server));
+    }
+    if let Some(title) = text(call, "title")
+        && let Some(rest) = title.strip_prefix("mcp.")
+        && let Some((server, tool)) = rest.split_once('.')
+        && !server.is_empty()
+        && !tool.is_empty()
+    {
+        return Some(ToolRef::new(tool, tool, server));
+    }
+    if text(call, "title").as_deref() == Some("MCP tool call approval")
+        && let Some(server) = text(&input, "serverName")
+    {
+        return Some(ToolRef::new("tool", "tool", &server));
+    }
+    None
+}
+
+/// Antigravity's MCP tool call: titled `Run mcp_<server>_<tool>?` (or `Running mcp_<server>_<tool>`),
+/// or its proxy for tools its context left out, `MCP Tool <tool>` with `rawInput: { ServerName,
+/// ToolName, Arguments }` (agy 1.5). Otterflo's own server is named `otterflo`, so
+/// `mcp_otterflo_<tool>` is one of its tools.
+fn antigravity_mcp_tool(call: &Value) -> Option<ToolRef> {
+    let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    if let (Some(server), Some(tool)) = (text(&input, "ServerName"), text(&input, "ToolName")) {
+        return Some(ToolRef::new(&tool, &tool, &server));
+    }
+    let title = text(call, "title")?;
+    let named = title.strip_prefix("Run ").or_else(|| title.strip_prefix("Running ")).unwrap_or(&title).trim_end_matches('?').trim();
+    let rest = named.strip_prefix("mcp_")?;
+    let own = format!("{OTTERFLO_SERVER}_");
+    if let Some(tool) = rest.strip_prefix(&own).filter(|tool| !tool.is_empty()) {
+        return Some(ToolRef::new(tool, tool, OTTERFLO_SERVER));
+    }
+    let (server, tool) = rest.split_once('_').filter(|(server, tool)| !server.is_empty() && !tool.is_empty())?;
+    Some(ToolRef::new(tool, tool, server))
+}
+
+/// Which tool an ACP tool call is.
+pub fn tool_ref(call: &Value) -> ToolRef {
+    let name = text(call, "name");
+    if let Some(by_name) = mcp_tool(name.as_deref()) {
+        return by_name;
+    }
+    if let Some(codex) = codex_mcp_tool(call) {
+        return codex;
+    }
+    if let Some(antigravity) = antigravity_mcp_tool(call) {
+        return antigravity;
+    }
+    // Codex's web search: a `search` call with its query and action, not a search of the files.
+    if text(call, "kind").as_deref() == Some("search")
+        && call.get("rawInput").is_some_and(|input| input.get("query").is_some() && input.get("action").is_some())
+    {
+        return sandbox("websearch");
+    }
+    if let Some(known) = name.as_ref().and_then(|name| {
+        let lower = name.to_lowercase();
+        NAMES.iter().find(|(known, _)| *known == lower).map(|(_, tool)| *tool)
+    }) {
+        return sandbox(known);
+    }
+    let kind = text(call, "kind");
+    if let Some(by_kind) = kind.as_ref().and_then(|kind| KINDS.iter().find(|(known, _)| known == kind).map(|(_, tool)| *tool)) {
+        return sandbox(by_kind);
+    }
+    // A title is what the agent shows: trusted last, for calls of no name and no known kind.
+    if name.is_none()
+        && let Some(by_title) = mcp_tool(text(call, "title").as_deref())
+    {
+        return by_title;
+    }
+    let name = name.or(kind).unwrap_or_else(|| "tool".into());
+    ToolRef::new(&name, &name, "agent")
+}
+
+/// The agent thinking, changing its own mode, or looking up its own tools: no rule applies.
+pub fn is_internal(call: &Value) -> bool {
+    let kind = text(call, "kind");
+    if matches!(kind.as_deref(), Some("think") | Some("switch_mode")) {
+        return true;
+    }
+    if let Some(name) = text(call, "name") {
+        return INTERNAL_NAMES.contains(&name.as_str());
+    }
+    matches!(kind.as_deref(), None | Some("other")) && text(call, "title").is_some_and(|title| INTERNAL_NAMES.contains(&title.as_str()))
+}
+
+fn reads_only(tool: &ToolRef) -> bool {
+    tool.server == "sandbox" && (tool.rule_key == "read" || READ_FAMILY.contains(&tool.rule_key.as_str()))
+}
+
+/// The rule for one tool. Otterflo's own MCP tools are allowed (the MCP server rules on them).
+/// Claude Code's tools: their own key (or another name for it), then `read` for glob, grep and
+/// skill, then `*`. Other MCP servers: `<server>:<tool>`, `<server>:*`, the bare name, then `*`.
+/// With nothing set, a tool that only reads runs, and anything else asks.
+pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
+    if tool.server == OTTERFLO_SERVER {
+        return Rule::Allowed;
+    }
+    let fallback = || rules.get("*").unwrap_or(if reads_only(tool) { Rule::Allowed } else { Rule::Ask });
+    match tool.server.as_str() {
+        "sandbox" => {
+            let key = tool.rule_key.as_str();
+            let own = rules.get(key).or_else(|| ALIASES.iter().filter(|(_, target)| *target == key).find_map(|(alias, _)| rules.get(alias)));
+            let family = if READ_FAMILY.contains(&key) { rules.get("read") } else { None };
+            own.or(family).unwrap_or_else(fallback)
+        }
+        "agent" => rules.get(&tool.name).unwrap_or_else(fallback),
+        server => rules
+            .get(&format!("{server}:{}", tool.name))
+            .or_else(|| rules.get(&format!("{server}:*")))
+            .or_else(|| rules.get(&tool.name))
+            .unwrap_or_else(fallback),
+    }
+}
+
+/// Whether a call changes files: what the app records as Claude Code's edits.
+pub fn changes_files(tool: &ToolRef) -> bool {
+    tool.server == "sandbox" && tool.rule_key == "edit"
+}
+
+/// Cuts text to `max` characters, with an ellipsis.
+pub fn clip(text: &str, max: usize) -> String {
+    let text = text.trim();
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let kept: String = text.chars().take(max.saturating_sub(1)).collect();
+    format!("{}…", kept.trim_end())
+}
+
+fn input_text(input: &Value, keys: &[&str]) -> Option<String> {
+    keys.iter().find_map(|key| input.get(*key).and_then(Value::as_str).filter(|value| !value.trim().is_empty()).map(str::to_string))
+}
+
+/// A path as the card shows it: inside the run's folder, relative to it.
+fn shown_path(path: &str, folder: &Path) -> String {
+    match Path::new(path).strip_prefix(folder) {
+        Ok(rest) if !rest.as_os_str().is_empty() => rest.display().to_string(),
+        _ => path.to_string(),
+    }
+}
+
+/// The first path a call names: its ACP `locations`, then its input's path fields.
+pub fn first_path(call: &Value) -> Option<String> {
+    call.get("locations")
+        .and_then(Value::as_array)
+        .and_then(|locations| locations.iter().find_map(|location| text(location, "path")))
+        .or_else(|| call.get("rawInput").and_then(|input| input_text(input, &["file_path", "path", "filePath", "notebook_path"])))
+}
+
+/// A step's or a card's title: short and plain ("Edit notes.md", "Run npm test").
+pub fn title(tool: &ToolRef, call: &Value, folder: &Path) -> String {
+    let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    let path = || first_path(call).map(|path| shown_path(&path, folder));
+    let own = match (tool.server.as_str(), tool.name.as_str()) {
+        ("sandbox", "shell") => {
+            input_text(&input, &["command", "cmd"]).map(|command| format!("Run {}", command.lines().next().unwrap_or_default().trim()))
+        }
+        ("sandbox", "read") => path().map(|path| format!("Read {path}")),
+        ("sandbox", "edit" | "write" | "patch") => path().map(|path| format!("Edit {path}")),
+        ("sandbox", "glob") => input_text(&input, &["pattern"]).map(|pattern| format!("Find files matching {pattern}")),
+        ("sandbox", "grep") => input_text(&input, &["pattern", "query"]).map(|pattern| format!("Search files for \"{pattern}\"")),
+        ("sandbox", "webfetch") => input_text(&input, &["url"]).map(|url| format!("Fetch {}", host(&url))),
+        _ => None,
+    };
+    clip(&own.or_else(|| text(call, "title")).unwrap_or_else(|| tool.name.clone()), 80)
+}
+
+fn host(url: &str) -> String {
+    url::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_string)).unwrap_or_else(|| url.to_string())
+}
+
+/// A card's one plain sentence: what the tool does here, on the person's own Mac, with `agent`
+/// ("Claude Code", "Codex").
+pub fn details(tool: &ToolRef, call: &Value, device: &str, agent: &str) -> String {
+    let input = call.get("rawInput").cloned().unwrap_or(Value::Null);
+    let sentence = match (tool.server.as_str(), tool.rule_key.as_str()) {
+        ("sandbox", "shell") => format!("It runs on {device}, in the run's folder, as you."),
+        ("sandbox", "edit") => format!("It changes files on {device}. Otterflo syncs the change, and you can rewind it."),
+        ("sandbox", "read" | "glob" | "grep") => format!("It reads files on {device}."),
+        ("sandbox", "webfetch") => format!("It downloads {} from the internet.", input_text(&input, &["url"]).unwrap_or_else(|| "a page".into())),
+        ("sandbox", "websearch") => "It sends the search to a web search service.".to_string(),
+        ("sandbox", "skill") => "It loads the skill's instructions.".to_string(),
+        ("agent", _) => format!("{agent} on {device} asks before it uses {}.", tool.name),
+        (server, _) => format!("It uses {} on {server}, one of your {agent}'s MCP servers.", tool.name),
+    };
+    clip(&sentence, 240)
+}
+
+/// A card's input: strings cut to 2,000 characters, at most 100 items and 6 levels deep.
+pub fn safe_input(input: &Value) -> Value {
+    fn safe(value: &Value, depth: usize) -> Value {
+        if depth > 6 {
+            return Value::String("…".into());
+        }
+        match value {
+            Value::String(text) => Value::String(clip(text, 2_000)),
+            Value::Array(items) => Value::Array(items.iter().take(100).map(|item| safe(item, depth + 1)).collect()),
+            Value::Object(object) => Value::Object(object.iter().take(100).map(|(key, value)| (key.clone(), safe(value, depth + 1))).collect()),
+            other => other.clone(),
+        }
+    }
+    safe(input, 0)
+}
+
+/// The option of exactly that kind, or None: Antigravity's `allow_always` is remembered in the
+/// person's own `agy`, so it is never picked for `allow_once` (nor `reject_always`).
+pub fn pick_exact(options: &[Value], kind: &str) -> Option<String> {
+    options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some(kind)).and_then(|option| text(option, "optionId"))
+}
+
+/// The option of a kind, falling back from `allow_always` to `allow_once` and back.
+pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
+    let order: &[&str] = match kind {
+        "reject_once" => &["reject_once", "reject_always"],
+        "allow_always" => &["allow_always", "allow_once"],
+        _ => &["allow_once", "allow_always"],
+    };
+    order.iter().find_map(|wanted| {
+        options.iter().find(|option| option.get("kind").and_then(Value::as_str) == Some(wanted)).and_then(|option| text(option, "optionId"))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn rules(value: Value) -> Rules {
+        Rules::from_context(&value)
+    }
+
+    #[test]
+    fn reads_claude_codes_calls_by_kind_and_mcp_tools_by_name_or_title() {
+        assert_eq!(tool_ref(&json!({ "kind": "execute", "title": "`npm test`" })), ToolRef::new("shell", "shell", "sandbox"));
+        assert_eq!(tool_ref(&json!({ "kind": "edit", "title": "Write notes.md" })), ToolRef::new("edit", "edit", "sandbox"));
+        assert_eq!(tool_ref(&json!({ "kind": "move" })).rule_key, "edit");
+        assert_eq!(tool_ref(&json!({ "kind": "delete" })).rule_key, "edit");
+        assert_eq!(tool_ref(&json!({ "kind": "read" })).rule_key, "read");
+        assert_eq!(tool_ref(&json!({ "kind": "search" })).rule_key, "grep");
+        assert_eq!(tool_ref(&json!({ "kind": "fetch" })).rule_key, "webfetch");
+        assert_eq!(tool_ref(&json!({ "name": "Write" })), ToolRef::new("edit", "write", "sandbox"));
+        assert_eq!(tool_ref(&json!({ "name": "mcp__otterflo__write_file" })), ToolRef::new("write_file", "write_file", "otterflo"));
+        assert_eq!(
+            tool_ref(&json!({ "kind": "other", "title": "mcp__linear__create_issue" })),
+            ToolRef::new("create_issue", "create_issue", "linear")
+        );
+        // A command titled like an MCP tool is still a command.
+        assert_eq!(tool_ref(&json!({ "kind": "execute", "title": "otterflo_read_file" })).rule_key, "shell");
+        assert_eq!(tool_ref(&json!({ "title": "Something new" })), ToolRef::new("tool", "tool", "agent"));
+        assert!(is_internal(&json!({ "kind": "think" })));
+        assert!(is_internal(&json!({ "kind": "other", "title": "ToolSearch" })));
+        assert!(!is_internal(&json!({ "kind": "execute", "title": "ToolSearch" })));
+    }
+
+    #[test]
+    fn follows_the_runs_rules_with_the_runners_defaults_and_otterflos_tools_allowed() {
+        let empty = rules(json!({}));
+        let shell = tool_ref(&json!({ "kind": "execute" }));
+        let edit = tool_ref(&json!({ "kind": "edit" }));
+        let grep = tool_ref(&json!({ "kind": "search" }));
+        let otterflo = tool_ref(&json!({ "name": "mcp__otterflo__write_file" }));
+        let linear = tool_ref(&json!({ "name": "mcp__linear__create_issue" }));
+        assert_eq!(rule_for(&shell, &empty), Rule::Ask);
+        assert_eq!(rule_for(&edit, &empty), Rule::Ask);
+        assert_eq!(rule_for(&grep, &empty), Rule::Allowed);
+        assert_eq!(rule_for(&otterflo, &rules(json!({ "*": "off", "write_file": "off" }))), Rule::Allowed);
+        assert_eq!(rule_for(&linear, &empty), Rule::Ask);
+        let set = rules(json!({ "shell": "off", "write": "allowed", "read": "off", "linear:*": "allowed", "*": "ask", "junk": 3 }));
+        assert_eq!(rule_for(&shell, &set), Rule::Off);
+        assert_eq!(rule_for(&edit, &set), Rule::Allowed);
+        assert_eq!(rule_for(&grep, &set), Rule::Off);
+        assert_eq!(rule_for(&linear, &set), Rule::Allowed);
+        assert_eq!(rule_for(&tool_ref(&json!({ "kind": "fetch" })), &set), Rule::Ask);
+        assert_eq!(rule_for(&shell, &rules(json!({ "bash": "allowed" }))), Rule::Allowed);
+        assert!(changes_files(&edit));
+        assert!(!changes_files(&shell));
+    }
+
+    #[test]
+    fn titles_and_cards_say_what_happens_on_this_mac() {
+        let folder = Path::new("/Users/alex/Code/acme/Development");
+        let edit = json!({ "kind": "edit", "title": "Write /Users/alex/Code/acme/Development/notes.md", "locations": [{ "path": "/Users/alex/Code/acme/Development/notes.md" }] });
+        let shell = json!({ "kind": "execute", "title": "`npm test`", "rawInput": { "command": "npm test\nmore" } });
+        assert_eq!(title(&tool_ref(&edit), &edit, folder), "Edit notes.md");
+        assert_eq!(title(&tool_ref(&shell), &shell, folder), "Run npm test");
+        assert_eq!(title(&tool_ref(&json!({ "title": "x".repeat(200) })), &json!({ "title": "x".repeat(200) }), folder).chars().count(), 80);
+        assert_eq!(details(&tool_ref(&shell), &shell, "Alex’s Mac", "Claude Code"), "It runs on Alex’s Mac, in the run's folder, as you.");
+        assert!(details(&tool_ref(&edit), &edit, "Alex’s Mac", "Claude Code").contains("rewind"));
+        let linear = json!({ "name": "mcp__linear__create_issue" });
+        assert_eq!(details(&tool_ref(&linear), &linear, "Alex’s Mac", "Codex"), "It uses create_issue on linear, one of your Codex's MCP servers.");
+        assert_eq!(first_path(&json!({ "rawInput": { "file_path": "/a/b.md" } })).as_deref(), Some("/a/b.md"));
+        assert_eq!(safe_input(&json!({ "text": "y".repeat(3000) }))["text"].as_str().unwrap().chars().count(), 2_000);
+    }
+
+    #[test]
+    fn reads_codexs_calls_as_codex_acp_reports_them() {
+        // An MCP tool call, and its approval naming the same call: Otterflo's own is allowed.
+        let call = json!({ "kind": "execute", "title": "mcp.otterflo.write_file", "rawInput": { "server": "otterflo", "tool": "write_file", "arguments": { "path": "/a.md" } } });
+        assert_eq!(tool_ref(&call), ToolRef::new("write_file", "write_file", "otterflo"));
+        assert_eq!(rule_for(&tool_ref(&call), &rules(json!({ "*": "off" }))), Rule::Allowed);
+        assert_eq!(tool_ref(&json!({ "kind": "execute", "title": "mcp.linear.create_issue" })), ToolRef::new("create_issue", "create_issue", "linear"));
+        let standalone = json!({ "kind": "execute", "title": "MCP tool call approval", "rawInput": { "serverName": "linear", "description": "Create an issue?" } });
+        assert_eq!(rule_for(&tool_ref(&standalone), &rules(json!({ "linear:*": "allowed" }))), Rule::Allowed);
+        // A command is still a command, its network access too.
+        let command = json!({ "kind": "execute", "title": "npm test", "rawInput": { "command": "npm test", "cwd": "/w" } });
+        assert_eq!(tool_ref(&command).rule_key, "shell");
+        assert_eq!(title(&tool_ref(&command), &command, Path::new("/w")), "Run npm test");
+        let network = json!({ "kind": "execute", "title": "https network access to registry.npmjs.org", "rawInput": { "command": "npm i", "url": "https://registry.npmjs.org" } });
+        assert_eq!(tool_ref(&network).rule_key, "shell");
+        // A file change, and a web search.
+        let edit = json!({ "kind": "edit", "title": "Editing files", "locations": [{ "path": "/w/notes.md" }] });
+        assert_eq!((tool_ref(&edit).rule_key.as_str(), title(&tool_ref(&edit), &edit, Path::new("/w")).as_str()), ("edit", "Edit notes.md"));
+        let search = json!({ "kind": "search", "title": "Web search: otterflo", "rawInput": { "query": "otterflo", "action": { "type": "search" } } });
+        assert_eq!(tool_ref(&search), ToolRef::new("websearch", "websearch", "sandbox"));
+        assert_eq!(tool_ref(&json!({ "kind": "search", "rawInput": { "pattern": "TODO" } })).rule_key, "grep");
+        // Plan mode's "Implement this plan?" is the agent's own.
+        assert!(is_internal(&json!({ "kind": "switch_mode", "title": "Implement this plan?" })));
+    }
+
+    #[test]
+    fn reads_antigravitys_mcp_calls_and_never_picks_its_allow_always() {
+        let own = tool_ref(&json!({ "toolCallId": "c1", "kind": "execute", "title": "Run mcp_otterflo_post_message?" }));
+        assert_eq!((own.server.as_str(), own.name.as_str()), ("otterflo", "post_message"));
+        assert_eq!(rule_for(&own, &rules(json!({ "*": "off" }))), Rule::Allowed);
+        let proxied = tool_ref(&json!({ "kind": "execute", "title": "MCP Tool search_files", "rawInput": { "ServerName": "otterflo", "ToolName": "search_files", "Arguments": {} } }));
+        assert_eq!((proxied.server.as_str(), proxied.name.as_str()), ("otterflo", "search_files"));
+        let other = tool_ref(&json!({ "kind": "execute", "title": "Running mcp_github_create_issue" }));
+        assert_eq!((other.server.as_str(), other.name.as_str()), ("github", "create_issue"));
+        // agy's own tools keep their kinds.
+        assert_eq!(tool_ref(&json!({ "kind": "execute", "title": "run_command", "rawInput": { "CommandLine": "ls" } })).rule_key, "shell");
+        assert_eq!(tool_ref(&json!({ "kind": "edit", "title": "Run edit_file?" })).rule_key, "edit");
+        let options = vec![
+            json!({ "optionId": "remember-this-command", "kind": "allow_always" }),
+            json!({ "optionId": "stop-this-command", "kind": "reject_once" }),
+        ];
+        assert_eq!(pick_exact(&options, "allow_once"), None);
+        assert_eq!(pick_exact(&options, "reject_once").as_deref(), Some("stop-this-command"));
+    }
+
+    #[test]
+    fn picks_the_closest_option() {
+        let options = vec![json!({ "kind": "allow_always", "optionId": "always" }), json!({ "kind": "reject_once", "optionId": "no" })];
+        assert_eq!(pick_option(&options, "allow_once").as_deref(), Some("always"));
+        assert_eq!(pick_option(&options, "reject_once").as_deref(), Some("no"));
+        assert_eq!(pick_option(&[], "allow_once"), None);
+    }
+}

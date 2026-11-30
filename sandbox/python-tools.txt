@@ -1,0 +1,8 @@
+# Python tools in the coding agents' sandbox images, beside pip (sandbox/Dockerfile, the base
+# stage; contracts/agent-runs.md, "Templates"): uv, which installs a repo's dependencies from
+# uv.lock. Pinned with its hashes, at least 7 days old when pinned (0.13.9, 2026-11-17, pinned
+# 2026-11-28). Wheels only, for x86_64 and aarch64. pip installs it with --require-hashes
+# --only-binary=:all: --no-deps, into the same environment as the document libraries.
+uv==0.13.9 \
+    --hash=sha256:d7f459fe4fd247d830351c75686d3996ace3c6f3f728eb0e85a30b7ada0cef19 \
+    --hash=sha256:ecb6028d79dc96fbeafffe5c8af62a7099487ebc05a701e76714eebcffd06375

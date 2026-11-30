@@ -1,0 +1,23 @@
+//! The rules a model proxy applies to agents' model calls (contracts/agent-runs.md, "Model
+//! proxy"), shared by the runner's model proxy (`apps/runner/src/proxy.rs`) and Otterflo Cloud's
+//! model gateway, so both apply the same ones:
+//!
+//! - [`routes`]: which calls are forwarded, by API, method and path;
+//! - [`calls`] and [`body`]: what a call may hold (fields, tools, content), checked and written
+//!   afresh, so the provider can't reach the internet for the sandbox;
+//! - [`headers`]: which headers go on and come back;
+//! - [`usage`] and [`stream`]: reading token counts from plain and streamed answers as they pass
+//!   through, and settling each call once;
+//! - [`pricing`]: what a call costs at given rates, and its worst case before it goes out.
+//!
+//! The rates, the keys, the budgets and the server are the caller's.
+
+pub mod body;
+pub mod calls;
+pub mod headers;
+pub mod pricing;
+pub mod routes;
+pub mod stream;
+pub mod usage;
+
+pub use pricing::{BYTES_PER_INPUT_TOKEN, DEFAULT_MAX_OUTPUT_TOKENS};

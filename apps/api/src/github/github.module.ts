@@ -1,0 +1,88 @@
+import { forwardRef, Module } from '@nestjs/common';
+import { TypeOrmModule } from '@nestjs/typeorm';
+import { CloudModule } from '../cloud/cloud.module.js';
+import { ENV } from '../config/config.module.js';
+import type { Env } from '../config/lib/env.js';
+import { RoutinesModule } from '../routines/routines.module.js';
+import { Run } from '../runs/entities/run.entity.js';
+import { RunsModule } from '../runs/runs.module.js';
+import { TasksModule } from '../tasks/tasks.module.js';
+import { TokensModule } from '../tokens/tokens.module.js';
+import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { GithubFakeCloudController } from './controllers/github-fake-cloud.controller.js';
+import { GithubInternalController } from './controllers/github-internal.controller.js';
+import { GithubSetupController } from './controllers/github-setup.controller.js';
+import { GithubWebhooksController } from './controllers/github-webhooks.controller.js';
+import { GithubController } from './controllers/github.controller.js';
+import { ReposController, TaskPullRequestsController, WorkspaceReposController } from './controllers/repo-mounts.controller.js';
+import { RepoReadsController } from './controllers/repo-reads.controller.js';
+import { GithubInstallation } from './entities/github-installation.entity.js';
+import { GithubTaskBranch } from './entities/github-task-branch.entity.js';
+import { RepoMount } from './entities/repo-mount.entity.js';
+import { GITHUB_PROVIDER, type GithubProvider, resolveGithubProvider } from './lib/github-provider.js';
+import { CloudGithubProvider } from './services/cloud-github.provider.js';
+import { DirectGithubProvider } from './services/direct-github.provider.js';
+import { FakeGithubProvider } from './services/fake-github.provider.js';
+import { GithubCheckFixesService } from './services/github-check-fixes.service.js';
+import { GithubCloudEventsService } from './services/github-cloud-events.service.js';
+import { GithubInstallationsService } from './services/github-installations.service.js';
+import { GithubRunsService } from './services/github-runs.service.js';
+import { GithubWebhooksService } from './services/github-webhooks.service.js';
+import { RepoMirrorClient } from './services/repo-mirror.client.js';
+import { RepoMountsService } from './services/repo-mounts.service.js';
+import { McpModule } from '../mcp/mcp.module.js';
+import { GithubToolsService } from './services/github-tools.service.js';
+import { RepoReadsService } from './services/repo-reads.service.js';
+
+/**
+ * GitHub (contracts/github.md): a workspace's link to GitHub, repos mounted at paths in team
+ * folders, task runs' repos and their pull requests, and GitHub's webhooks. Everything that
+ * talks to GitHub goes through one GithubProvider (GITHUB_PROVIDER, `auto` by default): `direct`
+ * (this server's GitHub App), `cloud` (Otterflo's App through Otterflo Cloud) or `fake` (in
+ * memory, for tests). Runs gain `repos` through RunContextParts;
+ * comments and failed checks fire routines through RoutineGithubService. The MCP server's file
+ * tools refuse writes in repo folders with RepoMountsService.
+ */
+@Module({
+  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule, forwardRef(() => McpModule)],
+  controllers: [
+    GithubController,
+    GithubSetupController,
+    GithubWebhooksController,
+    WorkspaceReposController,
+    ReposController,
+    RepoReadsController,
+    TaskPullRequestsController,
+    GithubInternalController,
+    // The fake cloud's install page (OTTERFLO_CLOUD=fake only).
+    GithubFakeCloudController,
+  ],
+  providers: [
+    DirectGithubProvider,
+    FakeGithubProvider,
+    CloudGithubProvider,
+    {
+      provide: GITHUB_PROVIDER,
+      inject: [ENV, DirectGithubProvider, FakeGithubProvider, CloudGithubProvider],
+      useFactory: (env: Env, direct: DirectGithubProvider, fake: FakeGithubProvider, cloud: CloudGithubProvider): GithubProvider => {
+        const id = resolveGithubProvider(env);
+        return id === 'fake' ? fake : id === 'cloud' ? cloud : direct;
+      },
+    },
+    GithubInstallationsService,
+    RepoMountsService,
+    GithubRunsService,
+    GithubWebhooksService,
+    // GitHub's deliveries through Otterflo Cloud's events (contracts/cloud-services.md, "GitHub").
+    GithubCloudEventsService,
+    // "Fix the failing check": the claim on a task run, checked on GitHub (contracts/github.md).
+    GithubCheckFixesService,
+    // The reads of a mounted repo: a runner's mirror first, else the provider's REST (contracts/github.md, "Reads").
+    RepoMirrorClient,
+    RepoReadsService,
+    // The GitHub tools on the MCP server (contracts/agents-anywhere.md, "GitHub tools").
+    GithubToolsService,
+  ],
+  exports: [RepoMountsService, GithubToolsService],
+})
+export class GithubModule {}

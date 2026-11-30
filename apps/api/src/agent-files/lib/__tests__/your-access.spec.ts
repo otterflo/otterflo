@@ -1,0 +1,140 @@
+import { describe, expect, it } from 'vitest';
+import { ACCESS_CHARS, type AccessFacts, fitLines, renderYourAccess, rulesLine } from '../your-access.js';
+
+const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
+  personName: 'Alex Morgan',
+  role: 'member',
+  workspaceName: 'Acme',
+  teams: ['Development', 'Marketing'],
+  reach: { kind: 'person' },
+  folders: [
+    { path: '/General', canEdit: true },
+    { path: '/Development', canEdit: true },
+    { path: '/Marketing', canEdit: true },
+  ],
+  repos: [{ path: '/Development/web', repo: 'acme/web', branch: 'main' }],
+  github: 'connected',
+  databases: [{ name: 'Orders', folder: '/General', kind: 'postgres', audience: 'Everyone', masked: true }],
+  plugins: [
+    {
+      handle: 'hello@acme.example',
+      providerName: 'Gmail',
+      whose: 'workspace',
+      abilities: [
+        { id: 'read', rule: 'allowed' },
+        { id: 'send', rule: 'ask' },
+        { id: 'delete', rule: 'off' },
+      ],
+    },
+  ],
+  secrets: ['SENTRY_DSN', 'STRIPE_TEST_KEY'],
+  budgets: { runCents: 500, monthly: [{ name: 'Acme', limitCents: 50_000 }] },
+  rules: {},
+  mode: 'ask_before_changes',
+  cap: 'full_access',
+  sandbox: false,
+  ...over,
+});
+
+describe('renderYourAccess', () => {
+  it('says who, then one line each: folders, repos, databases, plugins, secrets, budgets and rules', () => {
+    const text = renderYourAccess(facts());
+    const lines = text.split('\n');
+    expect(lines[0]).toBe('Alex Morgan · member of Acme · teams Development, Marketing. Check live with workspace_map, describe_folder, list_sources and list_plugins.');
+    expect(lines[1]).toBe('');
+    expect(lines.slice(2)).toEqual([
+      '- Folders: /General (can edit), /Development (can edit), /Marketing (can edit)',
+      '- Repos: /Development/web · acme/web (main). Push with your own git; pull requests through open_pull_request (asks first)',
+      '- Databases: Orders in /General (postgres, as Everyone; some columns are masked)',
+      "- Plugins: hello@acme.example (Gmail, the workspace's): read Allowed, send Asks first, delete Off",
+      '- Secrets Otterflo runs may use: SENTRY_DSN, STRIPE_TEST_KEY (names only; never in this folder)',
+      '- Budgets: a run for you may spend up to $5.00; monthly: Acme $500.00',
+      expect.stringMatching(/^- Rules: reading runs, writing files asks first, .*queries ask first, plugin calls follow each account's rules, .*\. Mode: Ask before changes \(Acme allows up to Full access\)$/),
+    ]);
+  });
+
+  it('leaves out what the person has none of', () => {
+    const text = renderYourAccess(facts({ teams: [], repos: [], databases: [], plugins: [], secrets: [], folders: [], budgets: { runCents: 500, monthly: [] } }));
+    expect(text).toContain('· in General only.');
+    expect(text).toContain('- Folders: none you can open');
+    for (const gone of ['Repos', 'Databases', 'Plugins', 'Secrets']) expect(text).not.toContain(`- ${gone}`);
+    expect(text).toContain('- Budgets: a run for you may spend up to $5.00; no monthly budgets');
+  });
+
+  it('lists the first 12 folders and 10 databases, then a count; past 10 plugin accounts, a count per provider', () => {
+    const folders = Array.from({ length: 20 }, (_, i) => ({ path: `/Team ${String(i + 1).padStart(2, '0')}`, canEdit: i % 2 === 0 }));
+    const databases = Array.from({ length: 14 }, (_, i) => ({ name: `DB${i + 1}`, folder: '/General', kind: 'postgres', audience: null, masked: false }));
+    const plugins = Array.from({ length: 12 }, (_, i) => ({ handle: `box${i}@acme.example`, providerName: i < 8 ? 'Gmail' : 'Slack', whose: 'yours' as const, abilities: [] }));
+    const text = renderYourAccess(facts({ folders, databases, plugins }));
+    expect(text).toContain('/Team 12 (read only), … and 8 more (workspace_map)');
+    expect(text).not.toContain('/Team 13');
+    expect(text).toContain('DB10 in /General (postgres, as the default audience), … and 4 more (list_sources)');
+    expect(text).toContain("- Plugins: 12 accounts (Gmail 8, Slack 4); list_plugins shows each one's rules");
+  });
+
+  it('applies run_plugin_api over each ability: Off turns plugins off, Ask makes every call ask', () => {
+    expect(renderYourAccess(facts({ rules: { run_plugin_api: 'off' } }))).toContain('- Plugins: off (your rules turn run_plugin_api off)');
+    expect(renderYourAccess(facts({ rules: { run_plugin_api: 'ask' } }))).toContain('read Asks first, send Asks first, delete Off');
+  });
+
+  it("says when pull requests can't open", () => {
+    expect(renderYourAccess(facts({ github: 'none' }))).toContain("GitHub isn't connected to Acme right now, so pull requests can't open");
+  });
+
+  it("describes a task run's reach, its pushes and its secrets", () => {
+    const text = renderYourAccess(
+      facts({
+        reach: { kind: 'task', team: 'Marketing', folder: '/Marketing/Spring launch' },
+        folders: [
+          { path: '/General', canEdit: false },
+          { path: '/Marketing', canEdit: true },
+        ],
+        budgets: { runCents: 250, monthly: [] },
+        sandbox: true,
+        mode: 'accept_edits',
+        cap: 'accept_edits',
+      }),
+    );
+    expect(text).toContain("This task's run reaches what everyone in Marketing can open, and changes files in /Marketing/Spring launch only.");
+    expect(text).toContain('- Folders: /General (read only), /Marketing (can edit)');
+    expect(text).toContain('Pushes go through Otterflo (git_push asks first)');
+    expect(text).toContain('- Secrets this run may get: SENTRY_DSN, STRIPE_TEST_KEY');
+    expect(text).toContain('- Budgets: this run may spend up to $2.50; no monthly budgets');
+    expect(text).toMatch(/shell commands ask first, editing code asks first, pushing to GitHub asks first, fetching web pages is off\. Mode: Accept edits$/);
+  });
+
+  it("says a shared chat's run reaches only what every reader can open", () => {
+    expect(renderYourAccess(facts({ reach: { kind: 'chat', shared: true } }))).toContain('This chat is shared, so this run reaches only what everyone reading it can open.');
+    expect(renderYourAccess(facts({ reach: { kind: 'chat', shared: false } }))).not.toContain('This chat is shared');
+  });
+
+  it('keeps the section within its budget, cutting the longest lines at a separator', () => {
+    const plugins = Array.from({ length: 10 }, (_, i) => ({
+      handle: `a-very-long-mailbox-name-${i}@acme.example`,
+      providerName: 'Gmail',
+      whose: 'workspace' as const,
+      abilities: ['read', 'draft', 'send', 'organize', 'delete'].map((id) => ({ id, rule: 'ask' as const })),
+    }));
+    const secrets = Array.from({ length: 30 }, (_, i) => `A_RATHER_LONG_SECRET_NAME_NUMBER_${i}`);
+    const text = renderYourAccess(facts({ plugins, secrets }));
+    expect(text.length).toBeLessThanOrEqual(ACCESS_CHARS);
+    expect(text).toMatch(/- Plugins: .* …\n/);
+    expect(text).toContain('- Rules: ');
+  });
+});
+
+describe('rulesLine', () => {
+  it('says each group once, with the mode applied by the caller', () => {
+    expect(rulesLine({ write_file: 'allowed', convert_document: 'allowed', query_source: 'allowed' }, false)).toMatch(/^reading runs, writing files runs, .*queries run, /);
+    expect(rulesLine({ '*': 'off' }, false)).toMatch(/^reading is off, writing files is off, .*queries are off/);
+    // A group whose tools differ.
+    expect(rulesLine({ list_files: 'off' }, false)).toMatch(/^reading varies by tool,/);
+    expect(rulesLine({}, false)).not.toContain('shell');
+  });
+});
+
+describe('fitLines', () => {
+  it('leaves lines that fit alone', () => {
+    expect(fitLines('head', ['- a', '- b'], 100)).toEqual(['- a', '- b']);
+  });
+});

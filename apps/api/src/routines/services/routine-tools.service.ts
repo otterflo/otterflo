@@ -1,0 +1,170 @@
+import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
+import type { Actor } from '../../auth/lib/actor.js';
+import type { Run } from '../../runs/entities/run.entity.js';
+import type { RoutineDto, CreateRoutineDto, UpdateRoutineDto } from '../dto/routines.dto.js';
+import {
+  RoutineToolError,
+  type RoutineToolset,
+  type CreateRoutineInput,
+  type TriggerToolInput,
+  type UpdateRoutineInput,
+} from '../lib/routine-tools.js';
+import type { TriggerInput } from '../lib/triggers.js';
+import { RoutineFoldersService, type TeamFolder } from './routine-folders.service.js';
+import { RoutinesService } from './routines.service.js';
+
+/** The team a task run works in (src/mcp/lib/run-scope.ts). */
+export interface ToolTeamScope {
+  id: string;
+  name: string;
+}
+
+export const NO_ROUTINES_FROM_ROUTINES = 'This run was started by a routine, so it can\'t create or change routines. Routines can\'t start routines.';
+
+/** What an agent sees of a routine: never a webhook secret. */
+function summary(dto: RoutineDto) {
+  return {
+    id: dto.id,
+    name: dto.name,
+    description: dto.description,
+    folder: dto.folder.path,
+    owner: dto.owner.name,
+    agent: dto.agent,
+    mode: dto.mode,
+    budget: dto.budget,
+    instruction: dto.instruction,
+    action: dto.action,
+    triggers: dto.triggers,
+    maxRunsPerDay: dto.limits.maxRunsPerDay,
+    state: dto.state,
+    pausedReason: dto.pausedReason,
+    runsToday: dto.runsToday,
+    nextRunAt: dto.nextRunAt,
+    lastFiring: dto.lastFiring,
+    canEdit: dto.canEdit,
+  };
+}
+
+/** Agents can't add plugin triggers (W152's picker chooses the account): only keep one, by its id. */
+const PLUGIN_BY_PEOPLE = "Plugin triggers are chosen in the routine's editor, so agents can't add them. Keep one by passing just its id and kind.";
+
+const toTrigger = (input: TriggerToolInput): TriggerInput => {
+  if (input.kind === 'plugin' && !input.id) throw new RoutineToolError(PLUGIN_BY_PEOPLE);
+  return toTriggerInput(input);
+};
+
+const toTriggerInput = (input: TriggerToolInput): TriggerInput => ({
+  ...(input.id ? { id: input.id } : {}),
+  kind: input.kind,
+  ...(input.cron !== undefined ? { cron: input.cron } : {}),
+  ...(input.timeZone !== undefined ? { timeZone: input.timeZone } : {}),
+  ...(input.on !== undefined ? { on: input.on } : {}),
+  ...(input.path !== undefined ? { path: input.path } : {}),
+  ...(input.status !== undefined ? { status: input.status } : {}),
+});
+
+/**
+ * The MCP tools' work for one caller: an API key's owner, or a run's person. Routines can't
+ * start routines: a run a routine started may list them, not create or change them. A
+ * task run works in its task's team only.
+ */
+@Injectable()
+export class RoutineToolsService {
+  constructor(
+    @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly routines: RoutinesService,
+    private readonly folders: RoutineFoldersService,
+  ) {}
+
+  for(actor: Actor, run: (() => Promise<Run>) | null, team: () => Promise<ToolTeamScope | null>): RoutineToolset {
+    const workspaceId = actor.apiKey?.workspaceId ?? actor.activeWorkspaceId ?? '';
+    const notFromRoutines = async () => {
+      if (run && (await run()).routineId) throw new RoutineToolError(NO_ROUTINES_FROM_ROUTINES);
+    };
+    /** A team the agent named, kept to the run's team for a task run. */
+    const teamNamed = async (given: string | undefined): Promise<TeamFolder | null> => {
+      const scope = await team();
+      const teams = await this.folders.teams(workspaceId);
+      if (given === undefined) return scope ? (teams.get(scope.id) ?? null) : null;
+      const wanted = given.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
+      const found = [...teams.values()].find((t) => t.id === given.trim() || t.name.toLowerCase() === wanted || t.key.toLowerCase() === wanted);
+      if (!found) throw new RoutineToolError(`There is no team folder called ${given}. Use list_files with path "/" to see them.`);
+      if (scope && found.id !== scope.id) throw new RoutineToolError(`This run works in the ${scope.name} team only. Leave out team, or use ${scope.name}.`);
+      return found;
+    };
+    const projectNamed = async (folder: TeamFolder, given: string): Promise<string> => {
+      const rows: Array<{ id: string }> = await this.dataSource.query(
+        `SELECT "id" FROM "project_index" WHERE "workspace_id" = $1 AND "root_id" = $2 AND lower("name") = lower($3) LIMIT 1`,
+        [workspaceId, folder.rootId, given.trim()],
+      );
+      if (!rows[0]) throw new RoutineToolError(`There is no project called ${given} in ${folder.name}.`);
+      return rows[0].id;
+    };
+    /** The routine, if this run may touch it: in the run's team for a task run. */
+    const inScope = async (id: string) => {
+      const dto = await this.routines.get(actor, id);
+      const scope = await team();
+      if (scope && dto.folder.teamId !== scope.id) throw new RoutineToolError(`No routine ${id} in ${scope.name}, the team this run works in.`);
+      return dto;
+    };
+
+    return {
+      list: async ({ team: given, project }) => {
+        const folder = await teamNamed(given);
+        const projectId = folder && project ? await projectNamed(folder, project) : undefined;
+        const list = await this.routines.list(actor, workspaceId, { ...(folder ? { teamId: folder.id } : {}), ...(projectId ? { projectId } : {}) });
+        return { routines: list.map(summary) };
+      },
+      create: async (input: CreateRoutineInput) => {
+        await notFromRoutines();
+        const folder = await teamNamed(input.team);
+        if (!folder) throw new RoutineToolError('Name the team folder the routine lives in.');
+        const body: CreateRoutineDto = {
+          name: input.name,
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          folder: { teamId: folder.id, projectId: input.project ? await projectNamed(folder, input.project) : null },
+          ...(input.agent || input.model ? { agent: { id: input.agent ?? '', ...(input.model ? { model: input.model } : {}) } } : {}),
+          ...(input.mode ? { mode: input.mode } : {}),
+          ...(input.budget ? { budget: input.budget } : {}),
+          instruction: input.instruction,
+          ...(input.action ? { action: input.action } : {}),
+          triggers: input.triggers.map(toTrigger) as CreateRoutineDto['triggers'],
+          ...(input.maxRunsPerDay ? { limits: { maxRunsPerDay: input.maxRunsPerDay } } : {}),
+        };
+        // An agent named only by its model keeps the default agent.
+        if (body.agent && !body.agent.id) delete (body.agent as { id?: string }).id;
+        const created = await this.routines.create(actor, workspaceId, body);
+        return { routine: summary(created) };
+      },
+      update: async (input: UpdateRoutineInput) => {
+        await notFromRoutines();
+        const current = await inScope(input.id);
+        const changes: UpdateRoutineDto = {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+          ...(input.description !== undefined ? { description: input.description } : {}),
+          ...(input.instruction !== undefined ? { instruction: input.instruction } : {}),
+          ...(input.mode !== undefined ? { mode: input.mode } : {}),
+          ...(input.budget !== undefined ? { budget: input.budget } : {}),
+          ...(input.action !== undefined ? { action: input.action } : {}),
+          ...(input.triggers !== undefined ? { triggers: input.triggers.map(toTrigger) as UpdateRoutineDto['triggers'] } : {}),
+          ...(input.maxRunsPerDay !== undefined ? { limits: { maxRunsPerDay: input.maxRunsPerDay } } : {}),
+          ...(input.agent !== undefined || input.model !== undefined
+            ? { agent: { id: input.agent ?? current.agent.id, ...(input.model ? { model: input.model } : {}) } }
+            : {}),
+        };
+        if (input.team !== undefined || input.project !== undefined) {
+          const folder = (await teamNamed(input.team ?? current.folder.teamId))!;
+          const projectId = input.project === null ? null : input.project !== undefined ? await projectNamed(folder, input.project) : input.team === undefined ? current.folder.projectId : null;
+          changes.folder = { teamId: folder.id, projectId };
+        }
+        let dto = current;
+        if (Object.keys(changes).length) dto = await this.routines.update(actor, input.id, changes);
+        if (input.state === 'paused' && dto.state === 'active') dto = await this.routines.pause(actor, input.id);
+        if (input.state === 'active' && dto.state === 'paused') dto = await this.routines.resume(actor, input.id);
+        return { routine: summary(dto) };
+      },
+    };
+  }
+}

@@ -1,0 +1,398 @@
+import { Logger } from '@nestjs/common';
+import { McpServer, type McpServerOptions, type RegisteredTool, type ServerContext } from '@modelcontextprotocol/server';
+import type { CallToolResult, InputRequiredResult } from '@modelcontextprotocol/server';
+import { z } from 'zod';
+import { type RoutineToolset, registerRoutineTools } from '../../routines/lib/routine-tools.js';
+import { type PostToolset, registerPostTools } from '../../chats/lib/post-tools.js';
+import { type CommentToolset, registerCommentTools } from '../../comments/lib/comment-tools.js';
+import { registerDesignTools } from '../../design/lib/design-tools.js';
+import type { DesignToolContext } from '../../design/lib/design-toolset.js';
+import { type DesignDataToolset, registerDesignDataTools } from '../../design-data/lib/design-data-tools.js';
+import { type DesignScreenshotToolset, registerScreenshotTool } from '../../design-export/lib/screenshot-tool.js';
+import { AppError } from '../../common/lib/errors.js';
+import { type DocumentToolset, registerDocumentTools } from '../../documents/lib/document-tools.js';
+import { registerSearchTools, type SearchToolset } from '../../search/lib/mcp-tools.js';
+import { registerSourceTools, type SourceToolset } from '../../sources/lib/source-tools.js';
+import { registerPluginTools } from '../../plugins/lib/plugin-tools.js';
+import type { PluginToolset } from '../../plugins/services/plugin-calls.service.js';
+import { readDesignPath } from '../../tasks/lib/design-path.js';
+import { isIsoDate } from '../../tasks/lib/fields.js';
+import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib/task-file.js';
+import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
+import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
+import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
+import { ToolError } from './paths.js';
+import type { TaskToolset } from './run-scope.js';
+import { applyGate, type ToolGate } from './tool-gate.js';
+import type { WorkspaceFiles } from './workspace-files.js';
+
+const logger = new Logger('McpTools');
+
+export const MCP_INSTRUCTIONS = [
+  'Files in an Otterflo workspace, shared by a team and its agents.',
+  'Paths start with a team folder: /General/notes.md. Use list_files with path "/" to see the team folders.',
+  'Every save adds a version. Pass the version you read as baseVersion to write_file, so you never overwrite',
+  "someone else's change; list_versions and restore_version go back in time. Your changes are recorded as yours,",
+  'on behalf of the person whose API key you use.',
+  'Tasks are Markdown files in tasks/ folders, with IDs such as MKT-12: use list_tasks, get_task, create_task,',
+  'update_task and next_task to work with them.',
+  'search finds files, tasks and chats by their words; grep_files runs a regular expression over the text of files.',
+  'workspace_map shows the layout of the folders you can open; describe_folder tells one folder in full.',
+  'Data sources are read-only databases: list_sources, describe_source, then query_source with one SELECT; masked columns come back masked.',
+  "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads run, changes ask your person first.",
+  'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
+  'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
+  'Designs are .design folders of HTML artboards: design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
+  'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
+].join(' ');
+
+const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
+
+/** Runs a tool. Problems the agent can fix come back as tool errors, not protocol errors. */
+async function run(open: () => Promise<WorkspaceFiles>, call: (files: WorkspaceFiles) => Promise<CallToolResult>): Promise<CallToolResult> {
+  try {
+    return await call(await open());
+  } catch (error) {
+    if (error instanceof ToolError || error instanceof AppError) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] };
+    }
+    logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    return { isError: true, content: [{ type: 'text', text: 'Something went wrong. Try again.' }] };
+  }
+}
+
+const path = z.string().min(1).max(4096).describe('Workspace path, for example /General/notes.md');
+const version = z.number().int().min(1);
+
+/**
+ * The Otterflo MCP server for one request. `open` mints a fresh storage token (with the agent
+ * in `act`) and returns the workspace's files as that person and agent. `tasks` gives the task
+ * tools for the same person and agent. `gate` applies an agent run's rules (src/mcp/lib/tool-gate.ts).
+ */
+export function createMcpServer(
+  open: () => Promise<WorkspaceFiles>,
+  tasks?: () => TaskToolset,
+  gate?: ToolGate,
+  search?: () => SearchToolset,
+  sources?: () => SourceToolset,
+  routines?: () => RoutineToolset,
+  posts?: () => PostToolset,
+  comments?: () => CommentToolset,
+  designTools?: () => Promise<DesignToolContext>,
+  designData?: () => DesignDataToolset,
+  designScreenshot?: () => DesignScreenshotToolset,
+  workspaceMap?: () => WorkspaceMapToolset,
+  documents?: () => DocumentToolset,
+  plugins?: () => PluginToolset,
+  instructions?: () => InstructionToolset,
+  github?: () => GithubToolset,
+  /** A local session's check_approval and the server's `requestState` check (contracts/agents-anywhere.md, "Waiting"). */
+  local?: { checkApproval: CheckApproval; requestState: McpServerOptions['requestState'] },
+): McpServer {
+  const server = new McpServer(
+    { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
+    { capabilities: { tools: {} }, instructions: MCP_INSTRUCTIONS, ...(local ? { requestState: local.requestState } : {}) },
+  );
+  const tools: Record<string, RegisteredTool> = {};
+
+  tools.list_files = server.registerTool(
+    'list_files',
+    {
+      title: 'List files',
+      description: 'Folders and files under a path, with size, version and when and by whom each was last changed.',
+      inputSchema: {
+        path: path.optional().describe('Folder to list. Defaults to "/", the team folders.'),
+        depth: z.number().int().min(1).max(5).optional().describe('Levels below the path to include, 1–5. Default 2.'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => run(open, async (files) => ({ content: [json(await files.listFiles(args))] })),
+  );
+
+  tools.read_file = server.registerTool(
+    'read_file',
+    {
+      title: 'Read a file',
+      description:
+        'The text of a file (UTF-8), the latest version or an earlier one. Binary and very large files return their details only.',
+      inputSchema: {
+        path,
+        version: version.optional().describe('An earlier version to read. Defaults to the latest.'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) =>
+      run(open, async (files) => {
+        const { meta, text, note } = await files.readFile(args);
+        return {
+          content: [json(note ? { ...meta, note } : meta), ...(text !== null ? [{ type: 'text' as const, text }] : [])],
+        };
+      }),
+  );
+
+  tools.write_file = server.registerTool(
+    'write_file',
+    {
+      title: 'Write a file',
+      description:
+        'Creates a file (and missing folders) or saves new content as a new version. Pass baseVersion, the version you ' +
+        'read: if someone saved after it, nothing is written and the error names the current version. ' +
+        'After writing a task file (a .md file in a tasks/ folder), the answer has taskProblem when it ' +
+        "doesn't read as a task: fix the file and write it again.",
+      inputSchema: {
+        path,
+        content: z.string().max(10_000_000).describe('The whole new content, as UTF-8 text.'),
+        baseVersion: version.optional().describe('The version you based the change on. Omit to create a file, or to overwrite the latest version.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    (args) => run(open, async (files) => ({ content: [json(await files.writeFile(args))] })),
+  );
+
+  tools.search_files = server.registerTool(
+    'search_files',
+    {
+      title: 'Search files',
+      description: 'Files and folders whose name contains the query (case-insensitive).',
+      inputSchema: { query: z.string().min(1).max(200) },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => run(open, async (files) => ({ content: [json(await files.searchFiles(args))] })),
+  );
+
+  tools.list_versions = server.registerTool(
+    'list_versions',
+    {
+      title: 'List versions',
+      description: "A file's versions, newest first, with who made each and when.",
+      inputSchema: { path },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => run(open, async (files) => ({ content: [json(await files.listVersions(args))] })),
+  );
+
+  tools.restore_version = server.registerTool(
+    'restore_version',
+    {
+      title: 'Restore a version',
+      description:
+        'Rewinds a file to an earlier version. History is kept: the restored content becomes a new version. ' +
+        "For a task file, the answer has taskProblem when that version doesn't read as a task.",
+      inputSchema: { path, version: version.describe('The version to go back to.') },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    (args) => run(open, async (files) => ({ content: [json(await files.restoreVersion(args))] })),
+  );
+
+  // search and grep_files (contracts/search.md): listed always, like the file tools.
+  registerSearchTools(server, tools, search);
+  // workspace_map and describe_folder (contracts/workspace-map.md): listed always, like search.
+  registerWorkspaceMapTools(server, tools, workspaceMap);
+  if (tasks) registerTaskTools(server, tasks, tools);
+  // list_sources, describe_source and query_source (contracts/data-sources.md).
+  if (sources) registerSourceTools(server, sources, tools);
+  // list_routines, create_routine and update_routine (contracts/routines.md).
+  if (routines) registerRoutineTools(server, routines, tools);
+  // post_message, for run tokens of runs with posts only (contracts/agent-runs.md, "Posts and the session").
+  registerPostTools(server, tools, posts);
+  // list_comments, add_comment, reply_comment and resolve_comment (contracts/design.md, "Comments").
+  if (comments) registerCommentTools(server, comments, tools);
+  // The design tools (contracts/design.md, "Agents: the design tools").
+  if (designTools) registerDesignTools(server, designTools, tools);
+  // design_screenshot, design_bind_data and design_unbind (contracts/design.md, "Screenshots and export", "Live data").
+  if (designScreenshot) registerScreenshotTool(server, designScreenshot, tools);
+  if (designData) registerDesignDataTools(server, designData, tools);
+  // read_document and convert_document (contracts/documents.md).
+  if (documents) registerDocumentTools(server, documents, tools);
+  // list_pull_requests, get_pull_request, get_checks, open_pull_request and comment_on_pull_request (contracts/agents-anywhere.md, "GitHub tools").
+  if (github) registerGithubTools(server, github, tools);
+  // list_plugins, find_plugin_apis, describe_plugin_api, get_plugin_result and run_plugin_api (contracts/plugins.md, "Agent tools").
+  if (plugins) registerPluginTools(server, plugins, tools, gate);
+  // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
+  if (instructions) registerInstructionTools(server, instructions, tools, gate);
+  // The tools as they run once allowed: check_approval runs a card's call through these, once.
+  const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
+  if (gate) applyGate(tools, gate);
+  if (local) registerCheckApproval(server, local.checkApproval, ungated);
+  return server;
+}
+
+type ToolHandler = (args: Record<string, unknown>, ctx: ServerContext) => CallToolResult | InputRequiredResult | Promise<CallToolResult | InputRequiredResult>;
+
+/**
+ * check_approval for a local session: holds again like the call did, then answers the card's call
+ * (run now, exactly as it was asked, once), the refusal, `waiting` again, or that it expired.
+ */
+export type CheckApproval = (
+  approvalId: string,
+  run: (tool: string, args: Record<string, unknown>) => Promise<CallToolResult | InputRequiredResult>,
+  ctx: ServerContext,
+) => Promise<CallToolResult>;
+
+function registerCheckApproval(server: McpServer, check: CheckApproval, tools: Record<string, ToolHandler>): void {
+  server.registerTool(
+    'check_approval',
+    {
+      title: 'Check an approval',
+      description:
+        'Waits for the answer to an approval card a call of yours made (its approvalId came back with status "waiting"). ' +
+        'When the person allowed it, the call runs now and this answers its result; otherwise it says they said no, ' +
+        "that nobody answered in time, or that it's still waiting. Don't call the original tool again.",
+      inputSchema: { approvalId: z.string().uuid().describe('The approvalId from the "waiting" answer.') },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    async ({ approvalId }, ctx) => {
+      try {
+        return await check(
+          approvalId,
+          async (tool, args) => {
+            const handler = tools[tool];
+            if (!handler) return { isError: true, content: [{ type: 'text', text: `${tool} isn't a tool here any more, so it did not run.` }] };
+            return handler(args, ctx);
+          },
+          ctx,
+        );
+      } catch (error) {
+        if (error instanceof ToolError || error instanceof AppError) return { isError: true, content: [{ type: 'text', text: error.message }] };
+        logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
+        return { isError: true, content: [{ type: 'text', text: 'Something went wrong. Try again.' }] };
+      }
+    },
+  );
+}
+
+// --- task tools ------------------------------------------------------------------------------
+
+/** Runs a task tool and returns its result as JSON. Problems the agent can fix are tool errors. */
+async function runTask(tasks: () => TaskToolset, call: (tools: TaskToolset) => Promise<unknown>): Promise<CallToolResult> {
+  try {
+    return { content: [json(await call(tasks()))] };
+  } catch (error) {
+    if (error instanceof ToolError || error instanceof AppError) {
+      return { isError: true, content: [{ type: 'text', text: error.message }] };
+    }
+    logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
+    return { isError: true, content: [{ type: 'text', text: 'Something went wrong. Try again.' }] };
+  }
+}
+
+const taskId = z.string().regex(new RegExp(TASK_ID_PATTERN), 'A task ID looks like MKT-12').describe('The task ID, such as MKT-12');
+const team = z.string().min(1).max(100).describe('Team name or key, such as Marketing or MKT');
+const project = z.string().min(1).max(200).describe('Project name, such as Spring launch');
+const taskStatus = z.enum(TASK_STATUSES);
+const taskPriority = z.enum(TASK_PRIORITIES);
+const assignee = z
+  .string()
+  .regex(/^(me|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, 'Use "me", "user:<id>" or "agent:<id>"')
+  .describe('"me" (you), "user:<id>" for a person, or "agent:<id>"');
+const title = z.string().trim().min(1).max(200).regex(/^[^\r\n]*$/, 'A title is one line');
+const description = z.string().max(100_000).describe('Markdown');
+const labels = z.array(z.string().trim().min(1).max(50).regex(/^[^,\r\n]+$/, 'No commas in labels')).max(20);
+const date = z.string().refine(isIsoDate, 'Use a date such as 2026-12-04').describe('YYYY-MM-DD');
+const reviewer = z
+  .string()
+  .regex(/^user:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/, 'Use "user:<id>": a person approves')
+  .describe('Who approves the task: "user:<id>", a person in the workspace');
+const design = z
+  .string()
+  .refine((value) => readDesignPath(value) !== null, 'Use the path of a .design folder, such as /Marketing/Spring launch/social-posts.design')
+  .describe('The design the task tracks: the path of a .design folder');
+
+function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {
+  tools.list_tasks = server.registerTool(
+    'list_tasks',
+    {
+      title: 'List tasks',
+      description:
+        'Tasks by team, project, status or assignee, in board order (by status, then rank). Each has its ID, properties and file path.',
+      inputSchema: {
+        team: team.optional(),
+        project: project.optional(),
+        status: z.array(taskStatus).max(6).optional().describe('Only these statuses.'),
+        assignee: z
+          .string()
+          .regex(/^(me|none|(user|agent):[A-Za-z0-9][A-Za-z0-9._-]{0,127})$/, 'Use "me", "none", "user:<id>" or "agent:<id>"')
+          .optional()
+          .describe('"me" (you), "none", "user:<id>" or "agent:<id>".'),
+        query: z.string().min(1).max(200).optional().describe('Text in the ID, title or description.'),
+        limit: z.number().int().min(1).max(200).optional().describe('At most this many tasks, 1–200. Default 50.'),
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => runTask(tasks, (tools) => tools.list(args)),
+  );
+
+  tools.get_task = server.registerTool(
+    'get_task',
+    {
+      title: 'Get a task',
+      description: "One task with its description, properties and recent activity. Its version is update_task's baseVersion.",
+      inputSchema: { id: taskId },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => runTask(tasks, (tools) => tools.get(args)),
+  );
+
+  tools.create_task = server.registerTool(
+    'create_task',
+    {
+      title: 'Create a task',
+      description:
+        "Creates a task in a team, or in one of its projects. It gets the team's next ID (such as MKT-13) and a file in the tasks/ folder.",
+      inputSchema: {
+        team,
+        project: project.optional().describe('A project in the team. Without one, the task goes in the team folder.'),
+        title,
+        description: description.optional(),
+        status: taskStatus.optional().describe('Default todo.'),
+        priority: taskPriority.optional().describe('Default none.'),
+        assignee: assignee.optional(),
+        labels: labels.optional(),
+        due: date.optional(),
+        reviewer: reviewer.optional(),
+        design: design.optional(),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    (args) => runTask(tasks, (tools) => tools.create(args)),
+  );
+
+  tools.update_task = server.registerTool(
+    'update_task',
+    {
+      title: 'Update a task',
+      description:
+        'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design) and can add a comment. ' +
+        'Pass baseVersion, the version from get_task: if someone changed the task after it, nothing is saved and the error says so.',
+      inputSchema: {
+        id: taskId,
+        status: taskStatus.optional(),
+        assignee: assignee.nullable().optional().describe('"me" (you), "user:<id>" or "agent:<id>"; null unassigns.'),
+        priority: taskPriority.optional(),
+        title: title.optional(),
+        description: description.optional().describe('The whole new description, in Markdown.'),
+        labels: labels.optional().describe('Replaces the labels.'),
+        due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
+        reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
+        design: design.nullable().optional().describe('The path of a .design folder; null clears it.'),
+        comment: z.string().trim().min(1).max(20_000).optional().describe('A comment to add, such as what you did.'),
+        baseVersion: version.optional().describe('The version you based the change on.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    (args) => runTask(tasks, (tools) => tools.update(args)),
+  );
+
+  tools.next_task = server.registerTool(
+    'next_task',
+    {
+      title: 'Next task',
+      description:
+        'The next task assigned to you: your task in progress, else your most urgent Todo. ' +
+        'Set its status to in_progress with update_task when you start, and to in_review when you are done.',
+      inputSchema: { team: team.optional(), project: project.optional() },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (args) => runTask(tasks, (tools) => tools.next(args)),
+  );
+}

@@ -1,0 +1,157 @@
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsISO8601, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { PersonRefDto } from '../../runs/dto/runs.dto.js';
+import { APPROVAL_DECISIONS, APPROVAL_STATUSES, type ApprovalDecision, type ApprovalStatus } from '../entities/approval.entity.js';
+
+export class DecideApprovalDto {
+  @ApiProperty({ enum: APPROVAL_DECISIONS, description: '`always_allow` also allows this tool for the caller from now on, in this workspace.' })
+  @IsIn(APPROVAL_DECISIONS)
+  decision: ApprovalDecision;
+
+  @ApiPropertyOptional({ maxLength: 2000, example: 'Not this file. Use the Q4 one.', description: "With `deny`, it goes back to the agent as the reason." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(2000)
+  message?: string;
+
+  @ApiPropertyOptional({
+    type: 'array',
+    items: { type: 'object', nullable: true, additionalProperties: true },
+    description:
+      'A write to an app account only (contracts/plugins.md, "Approval cards for writes"): the edited calls, in order, one per item of the card; ' +
+      '`null` drops one. Checked against the API before anything runs.',
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  inputs?: Array<Record<string, unknown> | null>;
+}
+
+class ApprovalRunDto {
+  @ApiProperty({ enum: ['chat', 'task'] })
+  kind: string;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  chatId: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'MKT-12' })
+  taskId: string | null;
+
+  @ApiProperty({ example: { id: 'otterflo', name: 'Otterflo' } })
+  agent: { id: string; name: string };
+}
+
+/** A local session's agent (contracts/agents-anywhere.md, "Attribution"): "Claude Code on Alex's Mac". */
+class ApprovalAgentDto {
+  @ApiProperty({ type: String, nullable: true, example: 'claude-code', description: "The agent registry's id, or null." })
+  id: string | null;
+
+  @ApiProperty({ example: 'Claude Code' })
+  name: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Alex’s Mac' })
+  device: string | null;
+}
+
+export class ApprovalDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: 'Null for a local session\'s card: `agent` says who asks.' })
+  runId: string | null;
+
+  @ApiProperty({ example: 'write_file' })
+  tool: string;
+
+  @ApiProperty({ example: 'Save plan.md' })
+  title: string;
+
+  @ApiProperty({ example: 'Otterflo wants to save /Marketing/plan.md.' })
+  details: string;
+
+  @ApiProperty({ type: 'object', additionalProperties: true, description: 'The tool input, with secrets removed.' })
+  input: Record<string, unknown>;
+
+  @ApiProperty({ type: PersonRefDto, description: 'The person the run acts for. Only they can decide.' })
+  requestedFor: PersonRefDto;
+
+  @ApiProperty({ type: String, format: 'date-time' })
+  createdAt: Date;
+
+  @ApiProperty({
+    enum: APPROVAL_STATUSES,
+    description: '`canceled`: the run ended before anyone answered. `expired`: nobody answered a tool call the MCP server held, in time.',
+  })
+  status: ApprovalStatus;
+
+  @ApiProperty({ enum: APPROVAL_DECISIONS, nullable: true })
+  decision: ApprovalDecision | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  message: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  decidedAt: Date | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'date-time',
+    nullable: true,
+    description:
+      'Set when the MCP server holds the agent\'s tool call for this approval: after this, the agent gets an error and the approval expires. ' +
+      'Null when the run waits as long as it takes.',
+  })
+  expiresAt: Date | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'A write to an app account (contracts/plugins.md, "Approval cards for writes"): `{ account, api, ability, items, preview, rule, notes, editable, waitsUntil }`, ' +
+      'and `waiting: true` once its call stopped being held. Null on every other card.',
+  })
+  plugin: Record<string, unknown> | null;
+
+  @ApiProperty({ type: ApprovalRunDto, nullable: true, description: 'Where the run came from, for the Inbox. Null for a local session\'s card.' })
+  run: ApprovalRunDto | null;
+
+  @ApiProperty({
+    type: ApprovalAgentDto,
+    nullable: true,
+    description: 'A local session\'s card: the connected agent, or the API key\'s client, that asks. Null on a run\'s card.',
+  })
+  agent: ApprovalAgentDto | null;
+}
+
+export class ListApprovalsQuery {
+  @ApiPropertyOptional({
+    default: 'pending',
+    example: 'allowed,denied,expired',
+    description: `\`pending\` (the default), \`all\`, or statuses separated by commas: ${APPROVAL_STATUSES.join(', ')}. \`allowed,denied,expired\` lists what the caller handled.`,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  status?: string;
+
+  @ApiPropertyOptional({
+    type: String,
+    format: 'date-time',
+    example: '2026-11-23T00:00:00.000Z',
+    description: 'Only approvals answered or ended at or after this time (pending ones: asked then), such as the start of today for Handled today.',
+  })
+  @IsOptional()
+  @IsISO8601()
+  since?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 200 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}

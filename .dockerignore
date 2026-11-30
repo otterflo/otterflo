@@ -1,0 +1,40 @@
+# The build context of .docker/Dockerfile (the repository root): what its targets copy, and
+# nothing that could leak. Images built elsewhere have their own (<Dockerfile>.dockerignore).
+
+# Secrets: never in a build context.
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+
+# Build output and caches, which the builds make for themselves.
+**/node_modules
+**/dist
+**/build
+**/coverage
+**/.turbo
+**/.vite
+**/*.tsbuildinfo
+target
+**/target
+.pnpm-mutex
+
+# Not part of any image here.
+.git
+.gstack
+.idea
+.vscode
+**/.DS_Store
+**/*.log
+apps/desktop
+apps/ios
+apps/android
+apps/website
+apps/cli
+apps/otterflo-agent
+apps/design-renderer
+docs
+contracts
+ee
+scripts

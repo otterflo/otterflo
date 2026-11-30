@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { emptyTree, loadTree } from "@/lib/tree/tree-state";
+import { fullTree, node } from "@/test/fixtures";
+import { designFiles, freeArtboardId, freeAssetName, kitFile, kitFiles, orderArtboards } from "../design-files";
+
+const tree = loadTree(
+  emptyTree,
+  fullTree([
+    node({ id: "g", name: "General", kind: "folder" }),
+    node({ id: "company", name: "Company", kind: "folder", parentId: "g", rootId: "g" }),
+    node({ id: "brand", name: "brand", kind: "folder", parentId: "company", rootId: "g" }),
+    node({ id: "tokens", name: "tokens.json", parentId: "brand", rootId: "g" }),
+    node({ id: "fonts", name: "fonts", kind: "folder", parentId: "brand", rootId: "g" }),
+    node({ id: "font", name: "Fraunces.woff2", parentId: "fonts", rootId: "g" }),
+    node({ id: "m", name: "Marketing", kind: "folder" }),
+    node({ id: "d", name: "social-posts.design", kind: "folder", parentId: "m", rootId: "m" }),
+    node({ id: "manifest", name: "design.json", parentId: "d", rootId: "m" }),
+    node({ id: "ab", name: "artboards", kind: "folder", parentId: "d", rootId: "m" }),
+    node({ id: "a1", name: "k3f9x2ab.html", parentId: "ab", rootId: "m" }),
+    node({ id: "a2", name: "p0q1r2cd.html", parentId: "ab", rootId: "m" }),
+    node({ id: "stray", name: "notes.txt", parentId: "ab", rootId: "m" }),
+    node({ id: "as", name: "assets", kind: "folder", parentId: "d", rootId: "m" }),
+    node({ id: "logo", name: "logo.svg", parentId: "as", rootId: "m" }),
+  ]),
+);
+
+describe("a design's files", () => {
+  it("finds the manifest, the artboards by id and the assets", () => {
+    const files = designFiles(tree, "d");
+    expect(files.manifest?.id).toBe("manifest");
+    expect(files.artboards.map((file) => file.id).sort()).toEqual(["k3f9x2ab", "p0q1r2cd"]);
+    expect(files.assets.map((asset) => asset.name)).toEqual(["logo.svg"]);
+  });
+
+  it("opens a design without design.json or folders as an empty one", () => {
+    const files = designFiles(tree, "m");
+    expect(files.manifest).toBeNull();
+    expect(files.artboards).toEqual([]);
+    expect(files.assets).toEqual([]);
+  });
+
+  it("orders artboards by the manifest, then the rest by name; ids with no file are skipped", () => {
+    const artboards = [
+      { id: "c", name: "Story" },
+      { id: "a", name: "Instagram post" },
+      { id: "b", name: "LinkedIn post" },
+      { id: "d", name: "Banner" },
+    ];
+    expect(orderArtboards(artboards, ["b", "missing", "a", "b"], (artboard) => artboard.name).map((artboard) => artboard.id)).toEqual(["b", "a", "d", "c"]);
+  });
+
+  it("finds the brand kit and its files", () => {
+    const kit = kitFiles(tree, "/General/Company/brand");
+    expect(kit.folder?.id).toBe("brand");
+    expect(kit.tokens?.id).toBe("tokens");
+    expect(kitFile(tree, "brand", "fonts/Fraunces.woff2")?.id).toBe("font");
+    expect(kitFile(tree, "brand", "../secrets.txt")).toBeNull();
+    expect(kitFiles(tree, "/General/Nowhere")).toEqual({ folder: null, tokens: null });
+  });
+
+  it("picks an artboard id that isn't taken", () => {
+    const ids = ["k3f9x2ab", "zzzzzzzz"];
+    let call = 0;
+    expect(freeArtboardId(new Set(["k3f9x2ab"]), () => ids[call++]!)).toBe("zzzzzzzz");
+  });
+
+  it("names an uploaded asset like design_add_asset does", () => {
+    expect(freeAssetName(["logo.png"], "acme-mark.png")).toBe("acme-mark.png");
+    expect(freeAssetName(["logo.png", "Logo 2.png"], "logo.png")).toBe("logo 3.png");
+    expect(freeAssetName([], "my/../photo?.jpg")).toBe("my-.-photo-.jpg");
+  });
+});

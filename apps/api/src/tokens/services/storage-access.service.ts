@@ -1,0 +1,122 @@
+import { Injectable } from '@nestjs/common';
+import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
+import { invalid } from '../../common/lib/errors.js';
+import { InjectEnv } from '../../config/config.module.js';
+import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
+import type { Env } from '../../config/lib/env.js';
+import { TeamsService } from '../../teams/services/teams.service.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { type ActingAgent, LABEL_AGENTS, type RootGrants, rootGrants } from '../lib/access-token.js';
+import { AccessTokensService } from './access-tokens.service.js';
+
+export interface StorageAccess {
+  token: string;
+  expiresAt: Date;
+  storageUrl: string;
+  roots: RootGrants;
+}
+
+/** The grants for `onlyRoots` alone, of the ones in `grants` ("*" reaches every root). */
+export function narrowGrants(grants: RootGrants, onlyRoots: string[]): RootGrants {
+  const narrowed: RootGrants = {};
+  for (const rootId of onlyRoots) {
+    const actions = grants[rootId] ?? grants['*'];
+    if (actions?.length) narrowed[rootId] = [...actions];
+  }
+  return narrowed;
+}
+
+/**
+ * The grants with `write` kept only on `writeRoots` (where they had it): every other root stays
+ * listable and readable. For a run kept to one folder (contracts/onboarding.md).
+ */
+export function limitWrites(grants: RootGrants, writeRoots: string[]): RootGrants {
+  const limited: RootGrants = {};
+  for (const [root, actions] of Object.entries(grants)) {
+    const rest = actions.filter((action) => action !== 'write');
+    if (rest.length) limited[root] = rest;
+  }
+  for (const root of writeRoots) {
+    const had = grants[root] ?? grants['*'];
+    if (!had?.includes('write')) continue;
+    limited[root] = [...new Set([...(limited[root] ?? had.filter((action) => action !== 'write')), 'write' as const])];
+  }
+  return limited;
+}
+
+/** What the desktop app may ask a storage token to say (contracts/desktop.md, "Agent and device labels"). */
+export interface StorageTokenLabels {
+  agent?: string;
+  device?: string;
+}
+
+/**
+ * The agent and device a storage token is labeled with. Only a session made by desktop sign-in
+ * may ask for labels (`400` otherwise); `agent` may only be `claude-code`, `codex` or
+ * `antigravity`. A label grants nothing: the token's roots stay the person's.
+ */
+export function storageTokenLabels(actor: Actor, labels: StorageTokenLabels | undefined): { agent?: ActingAgent; device?: string } {
+  const asked = labels ?? {};
+  if (asked.agent === undefined && asked.device === undefined) return {};
+  if (!actor.desktop || actor.apiKey || actor.run) {
+    throw invalid('Agent and device labels are only for the Otterflo app, signed in with desktop sign-in.');
+  }
+  const result: { agent?: ActingAgent; device?: string } = {};
+  if (asked.agent !== undefined) {
+    // Own keys only: "constructor" isn't an agent.
+    const agent = Object.hasOwn(LABEL_AGENTS, asked.agent) ? LABEL_AGENTS[asked.agent] : undefined;
+    if (!agent) throw invalid(`agent must be one of: ${Object.keys(LABEL_AGENTS).join(', ')}.`);
+    result.agent = agent;
+  }
+  if (asked.device !== undefined) {
+    const device = normalizeDevice(asked.device);
+    if (!device) throw invalid('device must be 1 to 64 characters, without control characters.');
+    result.device = device;
+  }
+  return result;
+}
+
+/** Issues storage access tokens with the roots the caller's role allows. */
+@Injectable()
+export class StorageAccessService {
+  private readonly storageUrl: string;
+
+  constructor(
+    private readonly access: WorkspaceAccessService,
+    private readonly teams: TeamsService,
+    private readonly tokens: AccessTokensService,
+    @InjectEnv() env: Env,
+  ) {
+    this.storageUrl = env.STORAGE_PUBLIC_URL;
+  }
+
+  /**
+   * A token for `actor` in a workspace. `agent` is the agent acting for the person (MCP);
+   * requests made with an API key are otherwise attributed to the key. `onlyRoots` narrows the
+   * token to those share roots, of the ones the person can reach (an agent run's folder).
+   * `runId` is the agent run the token is for, so the storage service records it on every change
+   * made with it (contracts/access-token.md, `run`); a run token's actor gives its run without it.
+   * `device` is the desktop app's device label (`dev`), from storageTokenLabels only.
+   */
+  async issue(
+    actor: Actor,
+    workspaceId: string,
+    agent?: ActingAgent,
+    options: { onlyRoots?: string[]; runId?: string; writeRoots?: string[]; device?: string } = {},
+  ): Promise<StorageAccess> {
+    const { role } = await this.access.membership(actor, workspaceId);
+    const rootIds = role === 'member' ? await this.teams.memberRootIds(workspaceId, actor.userId) : [];
+    const granted = options.onlyRoots ? narrowGrants(rootGrants(role, rootIds), options.onlyRoots) : rootGrants(role, rootIds);
+    const roots = options.writeRoots ? limitWrites(granted, options.writeRoots) : granted;
+    const { token, expiresAt } = await this.tokens.mint({
+      userId: actor.userId,
+      name: displayName(actor),
+      workspaceId,
+      roots,
+      agent: agent ?? actorAgent(actor),
+      runId: options.runId ?? actor.run?.id ?? null,
+      device: options.device ?? null,
+    });
+    return { token, expiresAt, storageUrl: this.storageUrl, roots };
+  }
+}

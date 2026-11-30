@@ -1,0 +1,816 @@
+//! Tool rules (Allowed / Ask / Off by tool name), as contracts/agent-runs.md has them under
+//! "Rule keys", and what each harness makes of them.
+//!
+//! Rule keys a harness understands:
+//! - `*`: the default for every tool. Without it, tools ask.
+//! - Sandbox tools: `shell`, `edit` (also covers write and patch), `read`, `glob`, `grep`,
+//!   `skill` and `webfetch`. `glob`, `grep` and `skill` follow `read` unless set. `bash`,
+//!   `write` and `patch` are other names for `shell` and `edit`.
+//! - MCP tools: the tool's name (`write_file`, on every MCP server), or `<server>:<tool>`.
+//!   `<server>:*` covers a whole server.
+
+use serde::de::{Deserializer, MapAccess, Visitor};
+use serde::{Deserialize, Serialize, Serializer};
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Rule {
+    Allowed,
+    Ask,
+    Off,
+}
+
+impl Rule {
+    fn parse(value: &str) -> Option<Rule> {
+        match value {
+            "allowed" => Some(Rule::Allowed),
+            "ask" => Some(Rule::Ask),
+            "off" => Some(Rule::Off),
+            _ => None,
+        }
+    }
+}
+
+/// Rules by tool name, in the order the API sent them. Values that are not rules are left out.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Rules(Vec<(String, Rule)>);
+
+impl Rules {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, key: &str) -> Option<Rule> {
+        self.0.iter().find(|(k, _)| k == key).map(|(_, rule)| *rule)
+    }
+
+    /// Sets a rule, keeping the place of one already there.
+    pub fn set(&mut self, key: impl Into<String>, rule: Rule) {
+        let key = key.into();
+        match self.0.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = rule,
+            None => self.0.push((key, rule)),
+        }
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = (&str, Rule)> {
+        self.0.iter().map(|(key, rule)| (key.as_str(), *rule))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<K: Into<String>> FromIterator<(K, Rule)> for Rules {
+    fn from_iter<I: IntoIterator<Item = (K, Rule)>>(iter: I) -> Self {
+        let mut rules = Rules::new();
+        for (key, rule) in iter {
+            rules.set(key, rule);
+        }
+        rules
+    }
+}
+
+impl<'de> Deserialize<'de> for Rules {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct RulesVisitor;
+        impl<'de> Visitor<'de> for RulesVisitor {
+            type Value = Rules;
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("rules by tool name")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Rules, A::Error> {
+                let mut rules = Rules::new();
+                while let Some((key, value)) = map.next_entry::<String, serde_json::Value>()? {
+                    if let Some(rule) = value.as_str().and_then(Rule::parse) {
+                        rules.set(key, rule);
+                    }
+                }
+                Ok(rules)
+            }
+            fn visit_unit<E>(self) -> Result<Rules, E> {
+                Ok(Rules::new())
+            }
+        }
+        deserializer.deserialize_any(RulesVisitor)
+    }
+}
+
+impl Serialize for Rules {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, rule) in &self.0 {
+            map.serialize_entry(key, rule)?;
+        }
+        map.end()
+    }
+}
+
+/// Where the harness writes the run's agent config. Root-owned in the sandbox images.
+pub const CONFIG_DIR: &str = "/etc/otterflo";
+
+pub const SANDBOX_TOOLS: [&str; 7] = ["shell", "edit", "read", "glob", "grep", "skill", "webfetch"];
+const READ_FAMILY: [&str; 3] = ["glob", "grep", "skill"];
+/// Other names for sandbox tools, in the order they are looked up.
+const ALIASES: [(&str, &str); 3] = [("bash", "shell"), ("write", "edit"), ("patch", "edit")];
+/// OpenCode tool names that use another tool's permission action.
+const TOOL_ACTIONS: [(&str, &str); 2] = [("write", "edit"), ("patch", "edit")];
+
+/// Otterflo MCP tools that only read (`readOnlyHint`).
+pub const OTTERFLO_READ_ONLY: [&str; 11] = [
+    "list_files",
+    "read_file",
+    "search_files",
+    "list_versions",
+    "search",
+    "grep_files",
+    "workspace_map",
+    "describe_folder",
+    "list_sources",
+    "describe_source",
+    "list_routines",
+];
+
+/// The MCP server's name for the run's tools, in step events (`tool.server`).
+pub const OTTERFLO_SERVER: &str = "otterflo";
+
+/// One tool, as rules and step events see it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ToolRef {
+    /// The rule key: what `always_allow` saves a rule for.
+    pub rule_key: String,
+    /// The tool and where it comes from (`sandbox`, an MCP server, `opencode` or `agent`).
+    pub name: String,
+    pub server: String,
+}
+
+impl ToolRef {
+    pub fn new(
+        rule_key: impl Into<String>,
+        name: impl Into<String>,
+        server: impl Into<String>,
+    ) -> Self {
+        Self {
+            rule_key: rule_key.into(),
+            name: name.into(),
+            server: server.into(),
+        }
+    }
+
+    pub fn sandbox(name: &str, rule_key: &str) -> Self {
+        Self::new(rule_key, name, "sandbox")
+    }
+}
+
+fn reads_only(tool: &ToolRef) -> bool {
+    if tool.server == "sandbox" {
+        return tool.rule_key == "read" || READ_FAMILY.contains(&tool.rule_key.as_str());
+    }
+    tool.server == OTTERFLO_SERVER && OTTERFLO_READ_ONLY.contains(&tool.name.as_str())
+}
+
+/// The rule for one tool: its own key (or another name for it), then `read` for glob, grep and
+/// skill, then the default. MCP tools look up `<server>:<tool>`, `<server>:*` and the bare name.
+/// A tool with no rule at all runs when it only reads, and asks otherwise.
+pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
+    let fallback = || {
+        rules.get("*").unwrap_or(if reads_only(tool) {
+            Rule::Allowed
+        } else {
+            Rule::Ask
+        })
+    };
+    match tool.server.as_str() {
+        "sandbox" => {
+            let key = tool.rule_key.as_str();
+            let own = rules.get(key).or_else(|| {
+                ALIASES
+                    .iter()
+                    .filter(|(_, target)| *target == key)
+                    .find_map(|(alias, _)| rules.get(alias))
+            });
+            let family = if READ_FAMILY.contains(&key) {
+                rules.get("read")
+            } else {
+                None
+            };
+            own.or(family).unwrap_or_else(fallback)
+        }
+        "opencode" | "agent" => rules.get(&tool.name).unwrap_or_else(fallback),
+        server => rules
+            .get(&format!("{server}:{}", tool.name))
+            .or_else(|| rules.get(&format!("{server}:*")))
+            .or_else(|| rules.get(&tool.name))
+            .unwrap_or_else(fallback),
+    }
+}
+
+/// Whether a rule key names a sandbox tool (or another name for one), rather than an MCP tool.
+pub fn is_sandbox_rule_key(key: &str) -> bool {
+    let lower = key.to_lowercase();
+    SANDBOX_TOOLS.contains(&lower.as_str())
+        || ALIASES.iter().any(|(alias, _)| *alias == lower)
+        || lower == "websearch"
+        || lower == "external_directory"
+}
+
+/// OpenCode's name for a server or tool: anything but letters, digits, `_` and `-` becomes `_`.
+pub fn normalize_name(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// MCP server names as the agent sees them, in order: kept unique and off OpenCode's own
+/// `opencode_` and `browser` tools.
+pub fn mcp_server_names<'a>(servers: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
+    let mut names: Vec<(String, String)> = Vec::new();
+    let mut used: Vec<String> = Vec::new();
+    for original in servers {
+        let mut base = normalize_name(original);
+        if base.is_empty() {
+            base = "mcp".into();
+        }
+        let lower = base.to_lowercase();
+        if lower == "opencode" || lower == "browser" {
+            base = format!("{base}-mcp");
+        }
+        let mut name = base.clone();
+        let mut i = 2;
+        while used.contains(&name.to_lowercase()) {
+            name = format!("{base}-{i}");
+            i += 1;
+        }
+        used.push(name.to_lowercase());
+        match names.iter_mut().find(|(o, _)| o == original) {
+            Some(entry) => entry.1 = name,
+            None => names.push((original.to_string(), name)),
+        }
+    }
+    names
+}
+
+/// Which tool an OpenCode tool name or permission action is.
+pub fn tool_ref<'a>(name: &str, servers: impl IntoIterator<Item = &'a str>) -> ToolRef {
+    let lower = name.to_lowercase();
+    let action = TOOL_ACTIONS
+        .iter()
+        .find(|(tool, _)| *tool == lower)
+        .map(|(_, action)| *action);
+    if SANDBOX_TOOLS.contains(&lower.as_str()) || action.is_some() || lower == "websearch" {
+        return ToolRef::sandbox(&lower, action.unwrap_or(&lower));
+    }
+    if lower == "external_directory" {
+        return ToolRef::sandbox("external_directory", "external_directory");
+    }
+    for (original, normalized) in mcp_server_names(servers) {
+        let prefix = format!("{normalized}_");
+        if name.len() > prefix.len() && name.starts_with(&prefix) {
+            let tool = &name[prefix.len()..];
+            return ToolRef::new(tool, tool, original);
+        }
+    }
+    ToolRef::new(name, name, "opencode")
+}
+
+/// `*` and `?` wildcards, as OpenCode matches permission actions.
+pub fn wildcard(value: &str, pattern: &str) -> bool {
+    let value: Vec<char> = value.chars().collect();
+    let pattern: Vec<char> = pattern.chars().collect();
+    let (mut v, mut p) = (0, 0);
+    let (mut star, mut mark) = (None::<usize>, 0);
+    while v < value.len() {
+        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == value[v]) {
+            v += 1;
+            p += 1;
+        } else if p < pattern.len() && pattern[p] == '*' {
+            star = Some(p);
+            mark = v;
+            p += 1;
+        } else if let Some(s) = star {
+            p = s + 1;
+            mark += 1;
+            v = mark;
+        } else {
+            return false;
+        }
+    }
+    while p < pattern.len() && pattern[p] == '*' {
+        p += 1;
+    }
+    p == pattern.len()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PermissionRule {
+    pub action: String,
+    pub resource: String,
+    pub effect: &'static str,
+}
+
+impl PermissionRule {
+    fn new(action: impl Into<String>, resource: impl Into<String>, effect: &'static str) -> Self {
+        Self {
+            action: action.into(),
+            resource: resource.into(),
+            effect,
+        }
+    }
+}
+
+/// A hard allow or deny for every agent in the sandbox, including any OpenCode starts on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Policy {
+    pub action: String,
+    pub resource: String,
+    pub effect: &'static str,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PermissionPlan {
+    /// Ordered rules for the session: the last match wins.
+    pub permissions: Vec<PermissionRule>,
+    pub policies: Vec<Policy>,
+}
+
+fn effect_of(rule: Rule) -> &'static str {
+    match rule {
+        Rule::Allowed => "allow",
+        Rule::Off => "deny",
+        Rule::Ask => "ask",
+    }
+}
+
+/// OpenCode's own tools that make no sense in a run: they never reach the model.
+pub fn fixed_rules() -> Vec<PermissionRule> {
+    vec![
+        // The sandbox is the boundary, so paths outside the workdir need no extra check.
+        PermissionRule::new("external_directory", "*", "allow"),
+        // No Code Mode: each tool is called on its own, with its own step and approval.
+        PermissionRule::new("execute", "*", "deny"),
+        // The browser tools drive the OpenCode desktop app's browser.
+        PermissionRule::new("browser", "*", "deny"),
+        // Session, worktree, model and MCP resource utilities.
+        PermissionRule::new("opencode_*", "*", "deny"),
+        // Nobody is there to answer a question; the agent says what it needs in its reply.
+        PermissionRule::new("question", "*", "deny"),
+        // Subagent sessions follow their own agent's permissions, not the run's rules.
+        PermissionRule::new("subagent", "*", "deny"),
+        PermissionRule::new("todowrite", "*", "deny"),
+    ]
+}
+
+/// The effect OpenCode uses for `action` on every resource: the last rule that matches.
+fn effective(rules: &[PermissionRule], action: &str) -> &'static str {
+    rules
+        .iter()
+        .rev()
+        .find(|rule| rule.resource == "*" && wildcard(action, &rule.action))
+        .map(|rule| rule.effect)
+        .unwrap_or("ask")
+}
+
+/// Turns a run's rules into OpenCode permissions, and the policies that mirror their denies.
+pub fn plan_permissions<'a>(
+    rules: &Rules,
+    servers: impl IntoIterator<Item = &'a str>,
+) -> PermissionPlan {
+    let names = mcp_server_names(servers);
+    let mut ordered = vec![PermissionRule::new(
+        "*",
+        "*",
+        effect_of(rules.get("*").unwrap_or(Rule::Ask)),
+    )];
+
+    // Every sandbox tool, by its resolved rule.
+    for tool in SANDBOX_TOOLS {
+        ordered.push(PermissionRule::new(
+            tool,
+            "*",
+            effect_of(rule_for(&ToolRef::sandbox(tool, tool), rules)),
+        ));
+    }
+
+    // MCP tools with a rule of their own, and the Otterflo tools that only read. A server-wide
+    // rule comes first, so the rules for single tools after it win.
+    for (original, normalized) in &names {
+        if let Some(wide) = rules.get(&format!("{original}:*")) {
+            ordered.push(PermissionRule::new(
+                format!("{normalized}_*"),
+                "*",
+                effect_of(wide),
+            ));
+        }
+        let mut tools: Vec<String> = Vec::new();
+        let mut add = |tool: &str| {
+            if !tools.iter().any(|t| t == tool) {
+                tools.push(tool.to_string());
+            }
+        };
+        if original == OTTERFLO_SERVER {
+            OTTERFLO_READ_ONLY.iter().for_each(|tool| add(tool));
+        }
+        for (key, _) in rules.iter() {
+            match key.find(':') {
+                Some(colon) if colon > 0 => {
+                    if key[..colon].eq_ignore_ascii_case(original) && &key[colon + 1..] != "*" {
+                        add(&key[colon + 1..]);
+                    }
+                }
+                _ if key != "*" && !is_sandbox_rule_key(key) => add(key),
+                _ => {}
+            }
+        }
+        for tool in tools {
+            let rule = rule_for(&ToolRef::new(&tool, &tool, original.as_str()), rules);
+            ordered.push(PermissionRule::new(
+                format!("{normalized}_{}", normalize_name(&tool)),
+                "*",
+                effect_of(rule),
+            ));
+        }
+    }
+
+    ordered.extend(fixed_rules());
+    // Keep the run's config out of the agent's file tools, unless the tool is off anyway.
+    for action in ["read", "edit"] {
+        if effective(&ordered, action) != "deny" {
+            ordered.push(PermissionRule::new(
+                action,
+                format!("{CONFIG_DIR}/*"),
+                "deny",
+            ));
+        }
+    }
+
+    // Policies in the same order. A policy `allow` only lifts an earlier deny; it grants nothing.
+    let mut policies = Vec::new();
+    let mut denied = false;
+    for rule in &ordered {
+        let resource = if rule.action == "*" && rule.resource == "*" {
+            "*".to_string()
+        } else {
+            format!("{}:{}", rule.action, rule.resource)
+        };
+        if rule.effect == "deny" {
+            policies.push(Policy {
+                action: "tool.use".into(),
+                resource,
+                effect: "deny",
+            });
+            denied = true;
+        } else if denied {
+            policies.push(Policy {
+                action: "tool.use".into(),
+                resource,
+                effect: "allow",
+            });
+        }
+    }
+    PermissionPlan {
+        permissions: ordered,
+        policies,
+    }
+}
+
+/// The rules a coding harness applies itself. The sandbox's own tools and `*` keep their rules.
+/// The Otterflo MCP tools are enforced by the API's MCP server for the run's token, which holds
+/// calls under Ask for an approval, so the agent doesn't ask first (that would make two cards);
+/// tools that are Off stay off here too.
+pub fn harness_rules(rules: &Rules) -> Rules {
+    let mut out = Rules::new();
+    for (key, rule) in rules.iter() {
+        if key == "*" || is_sandbox_rule_key(key) {
+            out.set(key, rule);
+        } else if rule == Rule::Off {
+            out.set(format!("{OTTERFLO_SERVER}:{key}"), Rule::Off);
+        }
+    }
+    out.set(format!("{OTTERFLO_SERVER}:*"), Rule::Allowed);
+    out
+}
+
+#[cfg(test)]
+pub(crate) fn rules(entries: &[(&str, Rule)]) -> Rules {
+    entries.iter().map(|(key, rule)| (*key, *rule)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rule::{Allowed, Ask, Off};
+    use super::*;
+
+    const OTTERFLO: [&str; 1] = ["otterflo"];
+
+    /// OpenCode's own evaluation: the last rule whose action and resource match wins; none asks.
+    fn evaluate(plan: &[PermissionRule], action: &str, resource: &str) -> &'static str {
+        plan.iter()
+            .rev()
+            .find(|rule| wildcard(action, &rule.action) && wildcard(resource, &rule.resource))
+            .map(|rule| rule.effect)
+            .unwrap_or("ask")
+    }
+
+    fn eval(plan: &PermissionPlan, action: &str) -> &'static str {
+        evaluate(&plan.permissions, action, "x")
+    }
+
+    #[test]
+    fn maps_allowed_ask_and_off_with_the_default_first() {
+        let plan = plan_permissions(
+            &rules(&[
+                ("*", Ask),
+                ("shell", Allowed),
+                ("edit", Off),
+                ("write_file", Ask),
+            ]),
+            OTTERFLO,
+        );
+        assert_eq!(plan.permissions[0], PermissionRule::new("*", "*", "ask"));
+        assert_eq!(eval(&plan, "shell"), "allow");
+        assert_eq!(
+            evaluate(&plan.permissions, "edit", "/workspace/a.md"),
+            "deny"
+        );
+        assert_eq!(eval(&plan, "otterflo_write_file"), "ask");
+        assert_eq!(eval(&plan, "otterflo_read_file"), "ask");
+        assert_eq!(eval(&plan, "webfetch"), "ask");
+    }
+
+    #[test]
+    fn asks_for_everything_without_a_default() {
+        assert_eq!(
+            plan_permissions(&Rules::new(), []).permissions[0],
+            PermissionRule::new("*", "*", "ask")
+        );
+    }
+
+    #[test]
+    fn glob_grep_and_skill_follow_read_unless_set() {
+        let plan = plan_permissions(&rules(&[("*", Ask), ("read", Allowed), ("grep", Off)]), []);
+        assert_eq!(eval(&plan, "read"), "allow");
+        assert_eq!(eval(&plan, "glob"), "allow");
+        assert_eq!(eval(&plan, "skill"), "allow");
+        assert_eq!(eval(&plan, "grep"), "deny");
+    }
+
+    #[test]
+    fn accepts_other_names_for_shell_and_edit() {
+        let plan = plan_permissions(&rules(&[("bash", Allowed), ("write", Off)]), []);
+        assert_eq!(eval(&plan, "shell"), "allow");
+        assert_eq!(eval(&plan, "edit"), "deny");
+    }
+
+    #[test]
+    fn a_qualified_mcp_rule_wins_over_a_bare_one() {
+        let plan = plan_permissions(
+            &rules(&[
+                ("*", Allowed),
+                ("create_issue", Ask),
+                ("github:create_issue", Off),
+                ("otterflo:*", Ask),
+            ]),
+            ["otterflo", "github"],
+        );
+        assert_eq!(eval(&plan, "github_create_issue"), "deny");
+        assert_eq!(eval(&plan, "otterflo_create_issue"), "ask");
+        assert_eq!(eval(&plan, "otterflo_list_files"), "ask");
+        assert_eq!(eval(&plan, "github_list_repos"), "allow");
+    }
+
+    #[test]
+    fn always_turns_off_the_tools_that_make_no_sense_in_a_run() {
+        let plan = plan_permissions(&rules(&[("*", Allowed)]), OTTERFLO);
+        for action in [
+            "execute",
+            "browser",
+            "question",
+            "subagent",
+            "opencode_session_move",
+        ] {
+            assert_eq!(eval(&plan, action), "deny", "{action}");
+        }
+        assert_eq!(eval(&plan, "external_directory"), "allow");
+        // They come after the run's own rules, so no rule can turn them back on.
+        let fixed = fixed_rules();
+        let first = plan
+            .permissions
+            .iter()
+            .position(|rule| *rule == fixed[0])
+            .unwrap();
+        assert_eq!(
+            &plan.permissions[first..first + fixed.len()],
+            fixed.as_slice()
+        );
+        assert!(
+            !plan.permissions[..first]
+                .iter()
+                .any(|rule| rule.action == "execute")
+        );
+    }
+
+    #[test]
+    fn tools_that_only_read_run_when_there_is_no_rule() {
+        let plan = plan_permissions(&Rules::new(), OTTERFLO);
+        assert_eq!(eval(&plan, "read"), "allow");
+        assert_eq!(eval(&plan, "grep"), "allow");
+        assert_eq!(eval(&plan, "otterflo_read_file"), "allow");
+        assert_eq!(eval(&plan, "otterflo_write_file"), "ask");
+        assert_eq!(eval(&plan, "shell"), "ask");
+        // A default rule covers reads too.
+        assert_eq!(
+            eval(
+                &plan_permissions(&rules(&[("*", Ask)]), OTTERFLO),
+                "otterflo_read_file"
+            ),
+            "ask"
+        );
+    }
+
+    #[test]
+    fn keeps_the_run_config_out_of_the_file_tools() {
+        let plan = plan_permissions(&rules(&[("*", Allowed)]), []);
+        assert_eq!(
+            evaluate(&plan.permissions, "read", "/etc/otterflo/opencode.json"),
+            "deny"
+        );
+        assert_eq!(
+            evaluate(&plan.permissions, "edit", "/etc/otterflo/opencode.json"),
+            "deny"
+        );
+        assert_eq!(
+            evaluate(&plan.permissions, "read", "/workspace/notes.md"),
+            "allow"
+        );
+    }
+
+    #[test]
+    fn adds_no_path_rule_for_a_tool_that_is_off() {
+        let plan = plan_permissions(&rules(&[("*", Allowed), ("edit", Off)]), []);
+        let last = plan
+            .permissions
+            .iter()
+            .rev()
+            .find(|rule| rule.action == "edit")
+            .unwrap();
+        assert_eq!(*last, PermissionRule::new("edit", "*", "deny"));
+    }
+
+    #[test]
+    fn mirrors_denies_as_policies() {
+        let plan = plan_permissions(&rules(&[("*", Off), ("shell", Ask)]), []);
+        assert_eq!(
+            plan.policies[0],
+            Policy {
+                action: "tool.use".into(),
+                resource: "*".into(),
+                effect: "deny"
+            }
+        );
+        assert_eq!(
+            plan.policies[1],
+            Policy {
+                action: "tool.use".into(),
+                resource: "shell:*".into(),
+                effect: "allow"
+            }
+        );
+        assert!(plan.policies.contains(&Policy {
+            action: "tool.use".into(),
+            resource: "subagent:*".into(),
+            effect: "deny"
+        }));
+        // Policies never allow anything before a deny.
+        let open = plan_permissions(&rules(&[("*", Allowed)]), []);
+        assert_eq!(
+            open.policies[0],
+            Policy {
+                action: "tool.use".into(),
+                resource: "execute:*".into(),
+                effect: "deny"
+            }
+        );
+    }
+
+    #[test]
+    fn ignores_values_that_are_not_rules() {
+        let parsed: Rules =
+            serde_json::from_str(r#"{"shell":"yes","*":"maybe","read":"allowed"}"#).unwrap();
+        assert_eq!(parsed, rules(&[("read", Allowed)]));
+        let plan = plan_permissions(&parsed, []);
+        assert_eq!(eval(&plan, "shell"), "ask");
+        assert_eq!(plan.permissions[0], PermissionRule::new("*", "*", "ask"));
+    }
+
+    #[test]
+    fn keeps_the_order_the_api_sent() {
+        let parsed: Rules =
+            serde_json::from_str(r#"{"write_file":"allowed","*":"ask","read":"allowed"}"#).unwrap();
+        assert_eq!(
+            parsed.iter().map(|(key, _)| key).collect::<Vec<_>>(),
+            ["write_file", "*", "read"]
+        );
+        assert_eq!(
+            serde_json::to_string(&parsed).unwrap(),
+            r#"{"write_file":"allowed","*":"ask","read":"allowed"}"#
+        );
+    }
+
+    #[test]
+    fn normalizes_server_names_and_keeps_them_unique() {
+        let names = mcp_server_names(["otterflo", "my server", "my_server", "opencode"]);
+        let values: Vec<&str> = names.iter().map(|(_, name)| name.as_str()).collect();
+        assert_eq!(
+            values,
+            ["otterflo", "my_server", "my_server-2", "opencode-mcp"]
+        );
+    }
+
+    #[test]
+    fn names_sandbox_tools_mcp_tools_and_the_rest() {
+        assert_eq!(
+            tool_ref("shell", OTTERFLO),
+            ToolRef::new("shell", "shell", "sandbox")
+        );
+        assert_eq!(
+            tool_ref("write", OTTERFLO),
+            ToolRef::new("edit", "write", "sandbox")
+        );
+        assert_eq!(
+            tool_ref("otterflo_write_file", OTTERFLO),
+            ToolRef::new("write_file", "write_file", "otterflo")
+        );
+        assert_eq!(
+            tool_ref("mystery", OTTERFLO),
+            ToolRef::new("mystery", "mystery", "opencode")
+        );
+    }
+
+    #[test]
+    fn looks_up_the_most_specific_rule_first() {
+        let r = rules(&[
+            ("*", Ask),
+            ("read", Allowed),
+            ("bash", Off),
+            ("otterflo:write_file", Off),
+            ("write_file", Allowed),
+        ]);
+        assert_eq!(rule_for(&ToolRef::sandbox("grep", "grep"), &r), Allowed);
+        assert_eq!(rule_for(&ToolRef::sandbox("shell", "shell"), &r), Off);
+        assert_eq!(
+            rule_for(&ToolRef::new("write_file", "write_file", "otterflo"), &r),
+            Off
+        );
+        assert_eq!(
+            rule_for(&ToolRef::new("write_file", "write_file", "github"), &r),
+            Allowed
+        );
+        assert_eq!(
+            rule_for(&ToolRef::new("mystery", "mystery", "agent"), &Rules::new()),
+            Ask
+        );
+    }
+
+    #[test]
+    fn harness_keeps_sandbox_tools_and_leaves_mcp_tools_to_the_mcp_server() {
+        let r = rules(&[
+            ("shell", Ask),
+            ("edit", Allowed),
+            ("bash", Off),
+            ("*", Ask),
+            ("write_file", Ask),
+            ("read_file", Allowed),
+            ("restore_version", Off),
+        ]);
+        assert_eq!(
+            harness_rules(&r),
+            rules(&[
+                ("shell", Ask),
+                ("edit", Allowed),
+                ("bash", Off),
+                ("*", Ask),
+                ("otterflo:restore_version", Off),
+                ("otterflo:*", Allowed),
+            ])
+        );
+    }
+
+    #[test]
+    fn matches_wildcards() {
+        assert!(wildcard("opencode_session_move", "opencode_*"));
+        assert!(wildcard("anything", "*"));
+        assert!(wildcard("/etc/otterflo/opencode.json", "/etc/otterflo/*"));
+        assert!(wildcard("ab", "a?"));
+        assert!(!wildcard("shell", "edit"));
+        assert!(!wildcard("otterflo_read_file", "github_*"));
+    }
+}

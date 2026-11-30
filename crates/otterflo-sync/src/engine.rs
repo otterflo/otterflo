@@ -1,0 +1,1506 @@
+//! The engine: one per drive (File Provider domain), shaped for File Provider's replicated
+//! model. The system owns the files; the engine answers its questions (items, enumeration,
+//! changes) and carries out its requests (fetch, create, modify, delete) over the storage API.
+
+use std::collections::HashSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use bytes::Bytes;
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
+use otterflo_chunk::{ChunkRef, ContentVerifier, Hash, Layout, Manifest, ReadChunker};
+use tokio::io::AsyncWriteExt;
+
+use crate::cache::{ChunkCache, DEFAULT_CACHE_MAX_BYTES};
+use crate::client::{Client, CommitRequest, CommitTarget, Failure};
+use crate::error::{Result, SyncError};
+use crate::labels::Labels;
+use crate::model::{
+    ChangeSet, CommitResult, EngineStatus, FetchedContents, ItemCapabilities, ItemChanges,
+    ItemKind, ItemPage, ItemVersion, Node, NodeKind, ROOT_ITEM_ID, SyncConflict, SyncItem,
+    WriteOutcome, parse_time_ms,
+};
+use crate::names::{conflict_copy_name, is_valid_name, media_type_for};
+use crate::never_synced::{is_never_synced, is_never_synced_name, join};
+use crate::state::{Held, State, StoredItem};
+use crate::token::{Credentials, Tokens, now_ms};
+
+/// For a lazy view of the workspace (`crates/otterflo-fuse`).
+pub(crate) mod view;
+
+/// How a drive's engine is set up.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct EngineConfig {
+    /// The workspace this drive shows. Tokens for any other workspace are refused.
+    pub workspace_id: String,
+    /// Where the drive's state lives: the SQLite file and the chunk cache. One folder per
+    /// drive, such as `<App Group>/Sync/<userId>.<workspaceId>`.
+    pub state_dir: String,
+    /// Where downloads are written before File Provider takes them. Use the domain's
+    /// `NSFileProviderManager.temporaryDirectoryURL()`; `<state_dir>/tmp` when `None`.
+    pub temp_dir: Option<String>,
+    /// The Mac's name, such as "Alex's Mac": sent with every token request (the `dev` claim)
+    /// and used in the names of conflict copies. At most 64 characters are used.
+    pub device_name: Option<String>,
+    /// The chunk cache's cap; 2 GB when `None`.
+    pub cache_max_bytes: Option<u64>,
+    /// The root item's name, the workspace's name; "Otterflo" when `None`.
+    pub display_name: Option<String>,
+}
+
+/// How to settle a conflict (D15).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ConflictChoice {
+    /// Keep Otterflo's version: this device's copy is deleted (it stays in history).
+    UseOtterflo,
+    /// Keep this device's: the copy becomes the file's next version, then is deleted.
+    UseThisMac,
+    /// Keep both files as they are.
+    KeepBoth,
+}
+
+/// Progress of one download or upload. Return `false` to cancel it.
+#[uniffi::export(foreign)]
+pub trait ProgressListener: Send + Sync {
+    fn progress(&self, completed: u64, total: u64) -> bool;
+}
+
+/// A file is at most 16 GiB (`contracts/storage-api.yaml`).
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024 * 1024;
+const MAX_CHUNKS: usize = 65_537;
+/// Items per page of an enumeration.
+const PAGE_SIZE: usize = 500;
+/// Anchors are `t1:<cursor>`: the storage tree cursor, versioned so the format can change.
+const ANCHOR_PREFIX: &str = "t1:";
+/// Chunk downloads and uploads in flight at once.
+const PARALLEL_CHUNKS: usize = 4;
+
+/// Content ready to commit: inline, or chunks the server has.
+#[derive(Debug, Clone)]
+pub(crate) struct Prepared {
+    pub size: u64,
+    pub hash: Hash,
+    pub inline: Option<Vec<u8>>,
+    pub chunks: Vec<ChunkRef>,
+}
+
+impl Prepared {
+    fn empty() -> Self {
+        Self {
+            size: 0,
+            hash: Hash::of(b""),
+            inline: Some(Vec::new()),
+            chunks: Vec::new(),
+        }
+    }
+}
+
+enum DownloadError {
+    /// A cached chunk didn't match its hash: drop it and download again.
+    DamagedCache(String),
+    Other(SyncError),
+}
+
+impl From<SyncError> for DownloadError {
+    fn from(err: SyncError) -> Self {
+        Self::Other(err)
+    }
+}
+
+impl From<Failure> for DownloadError {
+    fn from(failure: Failure) -> Self {
+        Self::Other(failure.into())
+    }
+}
+
+impl From<io::Error> for DownloadError {
+    fn from(err: io::Error) -> Self {
+        Self::Other(err.into())
+    }
+}
+
+pub struct Engine {
+    workspace_id: String,
+    state_dir: PathBuf,
+    device_name: Option<String>,
+    display_name: String,
+    temp_dir: PathBuf,
+    state: State,
+    labels: Labels,
+    cache: ChunkCache,
+    client: Client,
+    tokens: Arc<Tokens>,
+    /// The workspace's repo folders (`/Development/web`), in lower case: read only on a drive
+    /// ([`Engine::set_repo_folders`]).
+    repo_folders: std::sync::RwLock<Vec<String>>,
+}
+
+/// Where an item is against the repo folders: git owns what is inside one, and the storage
+/// service refuses every change there, and to the folder itself or a folder holding one
+/// (`409 repo_folder`, `holds_repo_folder`; contracts/agents-anywhere.md, "Read only on the
+/// computer").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RepoPlace {
+    Outside,
+    /// A folder with a repo folder somewhere inside it: it can't be renamed, moved or deleted.
+    Holds,
+    /// A repo folder, or in one: nothing can change.
+    Inside,
+}
+
+pub(crate) fn repo_place(repo_folders: &[String], path: &str) -> RepoPlace {
+    let path = path.trim_end_matches('/').to_lowercase();
+    if path.is_empty() {
+        return RepoPlace::Outside;
+    }
+    let mut place = RepoPlace::Outside;
+    for repo in repo_folders {
+        if path == *repo || path.starts_with(&format!("{repo}/")) {
+            return RepoPlace::Inside;
+        }
+        if repo.starts_with(&format!("{path}/")) {
+            place = RepoPlace::Holds;
+        }
+    }
+    place
+}
+
+impl Engine {
+    /// Opens a drive's engine: its state, its chunk cache, and an HTTP client. Nothing is
+    /// fetched until asked.
+    pub fn open(config: EngineConfig, credentials: Arc<dyn Credentials>) -> Result<Arc<Self>> {
+        if config.workspace_id.trim().is_empty() {
+            return Err(SyncError::invalid("workspace_id is required"));
+        }
+        let state_dir = PathBuf::from(&config.state_dir);
+        let state = State::open(&state_dir)?;
+        let temp_dir = config
+            .temp_dir
+            .as_deref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| state_dir.join("tmp"));
+        std::fs::create_dir_all(&temp_dir)?;
+        let device_name = config
+            .device_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| name.chars().take(64).collect::<String>());
+        let tokens = Arc::new(Tokens::new(
+            credentials,
+            config.workspace_id.clone(),
+            device_name.clone(),
+        ));
+        let client = Client::new(tokens.clone())?;
+        let cache = ChunkCache::new(
+            &state_dir,
+            config.cache_max_bytes.unwrap_or(DEFAULT_CACHE_MAX_BYTES),
+        );
+        Ok(Arc::new(Self {
+            workspace_id: config.workspace_id,
+            labels: Labels::for_state_dir(&state_dir),
+            state_dir,
+            device_name,
+            display_name: config.display_name.unwrap_or_else(|| "Otterflo".into()),
+            temp_dir,
+            state,
+            cache,
+            client,
+            tokens,
+            repo_folders: std::sync::RwLock::new(Vec::new()),
+        }))
+    }
+
+    /// The workspace's repo folders (`/Development/web`), as the app learned them from the
+    /// product API: on a drive they are read only, and so is everything in them; a folder
+    /// holding one can't be renamed, moved or deleted. Returns whether they changed.
+    pub fn set_repo_folders(&self, paths: Vec<String>) -> bool {
+        let mut paths: Vec<String> = paths
+            .iter()
+            .map(|path| format!("/{}", path.trim_matches('/')).to_lowercase())
+            .filter(|path| path.len() > 1)
+            .collect();
+        paths.sort();
+        paths.dedup();
+        let mut current = self
+            .repo_folders
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let changed = *current != paths;
+        *current = paths;
+        changed
+    }
+
+    pub fn workspace_id(&self) -> &str {
+        &self.workspace_id
+    }
+
+    pub(crate) fn state(&self) -> &State {
+        &self.state
+    }
+
+    pub(crate) fn client(&self) -> &Client {
+        &self.client
+    }
+
+    pub(crate) fn device_label(&self) -> &str {
+        self.device_name.as_deref().unwrap_or("this device")
+    }
+
+    /// Whether this person may change what is in a team folder (its share root), as their last
+    /// token says: the mirror's read-only modes (contracts/agents-anywhere.md).
+    pub(crate) fn writes_root(&self, root_id: &str) -> bool {
+        self.tokens.roots().allows(root_id, "write")
+    }
+
+    // ---- items ----
+
+    /// The drive's root item: the workspace, holding the team folders.
+    pub fn root_item(&self) -> SyncItem {
+        SyncItem {
+            id: ROOT_ITEM_ID.into(),
+            parent_id: ROOT_ITEM_ID.into(),
+            name: self.display_name.clone(),
+            kind: ItemKind::Folder,
+            path: "/".into(),
+            size: 0,
+            server_version: None,
+            version: ItemVersion {
+                content: "1".into(),
+                metadata: "1".into(),
+            },
+            content_hash: None,
+            media_type: None,
+            created_at_ms: None,
+            updated_at_ms: None,
+            updated_by: None,
+            updated_by_agent: None,
+            updated_on_device: None,
+            is_team_folder: false,
+            capabilities: ItemCapabilities {
+                read: true,
+                write: false,
+                rename: false,
+                reparent: false,
+                delete: false,
+                add_children: false,
+            },
+        }
+    }
+
+    fn to_item(&self, stored: &StoredItem, path: String) -> SyncItem {
+        let roots = self.tokens.roots();
+        let read = roots.allows(&stored.root_id, "read");
+        let write = roots.allows(&stored.root_id, "write");
+        let team = stored.is_team_folder();
+        let folder = stored.kind == ItemKind::Folder;
+        let repo = repo_place(
+            &self
+                .repo_folders
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            &path,
+        );
+        let capabilities = if repo == RepoPlace::Inside {
+            ItemCapabilities {
+                read,
+                write: false,
+                rename: false,
+                reparent: false,
+                delete: false,
+                add_children: false,
+            }
+        } else if team {
+            ItemCapabilities {
+                read,
+                write: false,
+                rename: false,
+                reparent: false,
+                delete: false,
+                add_children: write,
+            }
+        } else {
+            let movable = write && repo == RepoPlace::Outside;
+            ItemCapabilities {
+                read,
+                write: write && !folder,
+                rename: movable,
+                reparent: movable,
+                delete: movable,
+                add_children: write && folder,
+            }
+        };
+        let content = if folder {
+            stored.child_rev.to_string()
+        } else {
+            stored.version.unwrap_or(0).to_string()
+        };
+        let author = stored.updated_by.as_ref();
+        SyncItem {
+            id: stored.id.clone(),
+            parent_id: stored
+                .parent_id
+                .clone()
+                .unwrap_or_else(|| ROOT_ITEM_ID.into()),
+            name: stored.name.clone(),
+            kind: stored.kind,
+            path,
+            size: if folder { 0 } else { stored.size.unwrap_or(0) },
+            server_version: if folder { None } else { stored.version },
+            version: ItemVersion {
+                content,
+                metadata: stored.meta_rev.to_string(),
+            },
+            content_hash: stored.content_hash.clone(),
+            media_type: stored.media_type.clone(),
+            created_at_ms: parse_time_ms(stored.created_at.as_deref()),
+            updated_at_ms: parse_time_ms(stored.updated_at.as_deref()),
+            updated_by: author
+                .map(|a| a.name.clone())
+                .filter(|name| !name.is_empty()),
+            updated_by_agent: author
+                .and_then(|a| a.agent.as_ref())
+                .map(|agent| agent.name.clone()),
+            updated_on_device: author.and_then(|a| a.device.clone()),
+            is_team_folder: team,
+            capabilities,
+        }
+    }
+
+    /// Stores a node from the server and returns it as an item.
+    fn node_item(&self, node: &Node) -> Result<SyncItem> {
+        self.state.upsert(std::slice::from_ref(node))?;
+        let stored = self
+            .state
+            .item(&node.id)?
+            .ok_or_else(|| SyncError::local("an item vanished from the sync state"))?;
+        let path = if node.path.is_empty() {
+            self.state.path_of(&node.id)?.unwrap_or_default()
+        } else {
+            node.path.clone()
+        };
+        Ok(self.to_item(&stored, path))
+    }
+
+    fn stored_item(&self, id: &str) -> Result<Option<SyncItem>> {
+        let Some(stored) = self.state.item(id)? else {
+            return Ok(None);
+        };
+        let path = self.state.path_of(id)?.unwrap_or_default();
+        Ok(Some(self.to_item(&stored, path)))
+    }
+
+    /// One item, fresh from the server (or as last seen, while offline).
+    pub async fn item(&self, id: &str) -> Result<SyncItem> {
+        if id == ROOT_ITEM_ID {
+            return Ok(self.root_item());
+        }
+        let item = match self.client.node(id).await {
+            Ok(node) => self.node_item(&node)?,
+            Err(failure) if failure.status() == Some(404) => {
+                self.state.remove_subtree(id)?;
+                return Err(SyncError::not_found(format!(
+                    "item {id} is not in Otterflo"
+                )));
+            }
+            Err(failure) => {
+                let err = SyncError::from(failure);
+                match self.stored_item(id)? {
+                    Some(item) if err.is_offline() => item,
+                    _ => return Err(err),
+                }
+            }
+        };
+        if is_never_synced(&item.path) {
+            return Err(SyncError::not_found(format!("{} never syncs", item.path)));
+        }
+        Ok(item)
+    }
+
+    async fn path_of(&self, id: &str) -> Result<String> {
+        if id == ROOT_ITEM_ID {
+            return Ok("/".into());
+        }
+        if let Some(path) = self.state.path_of(id)? {
+            return Ok(path);
+        }
+        let node = self.client.node(id).await?;
+        self.state.upsert(std::slice::from_ref(&node))?;
+        Ok(node.path)
+    }
+
+    // ---- enumeration ----
+
+    /// What is in a folder ([`ROOT_ITEM_ID`] for the team folders), a page at a time. The
+    /// first page (`page = None`) reads the folder from the server; later pages come from the
+    /// state it stored. While offline, the folder as last listed.
+    pub async fn enumerate_items(
+        &self,
+        container_id: &str,
+        page: Option<&str>,
+    ) -> Result<ItemPage> {
+        let parent = (container_id != ROOT_ITEM_ID).then_some(container_id);
+        let offset = parse_page(page)?;
+        if offset == 0 {
+            match self.client.listing(parent).await {
+                Ok(listing) => {
+                    self.state.replace_children(parent, &listing.nodes)?;
+                    if self.state.cursor()?.is_none() {
+                        self.state.set_cursor(&listing.cursor)?;
+                    }
+                }
+                Err(failure) => {
+                    let err = SyncError::from(failure);
+                    if matches!(err, SyncError::NotFound { .. })
+                        && let Some(id) = parent
+                    {
+                        self.state.remove_subtree(id)?;
+                    }
+                    let known = match parent {
+                        None => true,
+                        Some(id) => self.state.item(id)?.is_some(),
+                    };
+                    if !(err.is_offline() && known) {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        let parent_path = match parent {
+            None => "/".to_string(),
+            Some(id) => self
+                .state
+                .path_of(id)?
+                .ok_or_else(|| SyncError::not_found(format!("folder {id} is not in Otterflo")))?,
+        };
+        let rows = self.state.children(parent, offset, PAGE_SIZE + 1)?;
+        let more = rows.len() > PAGE_SIZE;
+        let items = rows
+            .iter()
+            .take(PAGE_SIZE)
+            .map(|row| (row, join(&parent_path, &row.name)))
+            .filter(|(_, path)| !is_never_synced(path))
+            .map(|(row, path)| self.to_item(row, path))
+            .collect();
+        Ok(ItemPage {
+            items,
+            next_page: more.then(|| (offset + PAGE_SIZE).to_string()),
+        })
+    }
+
+    /// The working set: every item of the drive. The first page reads the whole tree and
+    /// sets the cursor to match it, so [`Self::current_anchor`] after it reports exactly the
+    /// changes after this snapshot.
+    pub async fn enumerate_working_set(&self, page: Option<&str>) -> Result<ItemPage> {
+        let offset = parse_page(page)?;
+        if offset == 0 {
+            match self.client.tree().await {
+                Ok(tree) => {
+                    self.state.replace_all(&tree.nodes)?;
+                    self.state.set_cursor(&tree.cursor)?;
+                }
+                Err(failure) => {
+                    let err = SyncError::from(failure);
+                    if !(err.is_offline() && self.state.cursor()?.is_some()) {
+                        return Err(err);
+                    }
+                }
+            }
+        }
+        let paths = self.state.all_paths()?;
+        let rows = self.state.items_page(offset, PAGE_SIZE + 1)?;
+        let more = rows.len() > PAGE_SIZE;
+        let items = rows
+            .iter()
+            .take(PAGE_SIZE)
+            .filter_map(|row| paths.get(&row.id).map(|path| (row, path.clone())))
+            .filter(|(_, path)| !is_never_synced(path))
+            .map(|(row, path)| self.to_item(row, path))
+            .collect();
+        Ok(ItemPage {
+            items,
+            next_page: more.then(|| (offset + PAGE_SIZE).to_string()),
+        })
+    }
+
+    /// The anchor to ask for changes from: the stored cursor, or the server's position now.
+    pub async fn current_anchor(&self) -> Result<String> {
+        if let Some(cursor) = self.state.cursor()? {
+            return Ok(anchor_for(&cursor));
+        }
+        let cursor = self.client.cursor_now().await?;
+        self.state.set_cursor(&cursor)?;
+        Ok(anchor_for(&cursor))
+    }
+
+    /// What changed in the drive after `anchor`, from `GET /v1/tree?since=`. The state is
+    /// updated and its cursor moves forward. [`SyncError::AnchorExpired`] means the anchor
+    /// can't be used (malformed, or from another server): enumerate the working set again.
+    pub async fn enumerate_changes(&self, anchor: &str) -> Result<ChangeSet> {
+        let cursor = parse_anchor(anchor).ok_or(SyncError::AnchorExpired)?;
+        let tree = match self.client.tree_since(&cursor).await {
+            Ok(tree) => tree,
+            Err(failure) if failure.status() == Some(400) => return Err(SyncError::AnchorExpired),
+            Err(failure) => return Err(failure.into()),
+        };
+        if tree.full {
+            // The cursor is ahead of the server's journal (a reset database, say).
+            return Err(SyncError::AnchorExpired);
+        }
+        self.state.upsert(&tree.nodes)?;
+        for id in &tree.removed {
+            self.state.remove_subtree(id)?;
+        }
+        self.state.advance_cursor(&tree.cursor)?;
+        let mut updated = Vec::with_capacity(tree.nodes.len());
+        for node in &tree.nodes {
+            if is_never_synced(&node.path) {
+                continue;
+            }
+            if let Some(stored) = self.state.item(&node.id)? {
+                updated.push(self.to_item(&stored, node.path.clone()));
+            }
+        }
+        Ok(ChangeSet {
+            updated,
+            deleted: tree.removed,
+            anchor: anchor_for(&tree.cursor),
+            more_coming: false,
+        })
+    }
+
+    /// Brings the state up to date: the whole tree the first time, then the changes since the
+    /// stored cursor. For the mirror and the CLI, which don't hold anchors of their own.
+    pub async fn refresh(&self) -> Result<ChangeSet> {
+        if let Some(cursor) = self.state.cursor()? {
+            match self.enumerate_changes(&anchor_for(&cursor)).await {
+                Err(SyncError::AnchorExpired) => {}
+                other => return other,
+            }
+        }
+        let tree = self.client.tree().await?;
+        self.state.replace_all(&tree.nodes)?;
+        self.state.set_cursor(&tree.cursor)?;
+        let updated = tree
+            .nodes
+            .iter()
+            .filter(|node| !is_never_synced(&node.path))
+            .filter_map(|node| {
+                self.state
+                    .item(&node.id)
+                    .ok()
+                    .flatten()
+                    .map(|stored| self.to_item(&stored, node.path.clone()))
+            })
+            .collect();
+        Ok(ChangeSet {
+            updated,
+            deleted: Vec::new(),
+            anchor: anchor_for(&tree.cursor),
+            more_coming: false,
+        })
+    }
+
+    // ---- downloads ----
+
+    /// Downloads a file (its latest version, or `version`) into a new file in the temporary
+    /// folder, through its manifest and the chunk cache.
+    pub async fn fetch_contents(
+        &self,
+        id: &str,
+        version: Option<u64>,
+        progress: Option<&dyn ProgressListener>,
+    ) -> Result<FetchedContents> {
+        let node = match self.client.node(id).await {
+            Ok(node) => node,
+            Err(failure) if failure.status() == Some(404) => {
+                self.state.remove_subtree(id)?;
+                return Err(SyncError::not_found(format!(
+                    "item {id} is not in Otterflo"
+                )));
+            }
+            Err(failure) => return Err(failure.into()),
+        };
+        let mut item = self.node_item(&node)?;
+        if item.is_folder() {
+            return Err(SyncError::invalid("folders have no content to fetch"));
+        }
+        tokio::fs::create_dir_all(&self.temp_dir).await?;
+        let dest = self.temp_dir.join(format!(
+            "{}-{}",
+            uuid::Uuid::new_v4().simple(),
+            safe_file_name(&item.name)
+        ));
+        let manifest = match self
+            .download_to(id, version.or(node.version), &dest, progress)
+            .await
+        {
+            Ok(manifest) => manifest,
+            Err(err) => {
+                let _ = tokio::fs::remove_file(&dest).await;
+                return Err(err);
+            }
+        };
+        self.state.set_held(&Held {
+            item_id: id.to_string(),
+            kind: ItemKind::File,
+            version: Some(manifest.version),
+            content_hash: Some(manifest.content_hash.to_hex()),
+            size: Some(manifest.size),
+            local_path: None,
+            local_mtime_ns: None,
+        })?;
+        item.server_version = Some(manifest.version);
+        item.version.content = manifest.version.to_string();
+        item.size = manifest.size;
+        item.content_hash = Some(manifest.content_hash.to_hex());
+        Ok(FetchedContents {
+            path: dest.to_string_lossy().into_owned(),
+            item,
+        })
+    }
+
+    /// Downloads a version into `dest` (created or replaced), checking every chunk and the
+    /// whole file against the manifest.
+    pub(crate) async fn download_to(
+        &self,
+        id: &str,
+        version: Option<u64>,
+        dest: &Path,
+        progress: Option<&dyn ProgressListener>,
+    ) -> Result<Manifest> {
+        for attempt in 0..2 {
+            match self.download_once(id, version, dest, progress).await {
+                Ok(manifest) => return Ok(manifest),
+                Err(DownloadError::DamagedCache(hash)) if attempt == 0 => {
+                    tracing::warn!(%hash, "a cached chunk was damaged; downloading it again");
+                    self.cache.remove(&self.state, &hash).await?;
+                }
+                Err(DownloadError::DamagedCache(_)) => {
+                    return Err(SyncError::local("a cached chunk is damaged"));
+                }
+                Err(DownloadError::Other(err)) => return Err(err),
+            }
+        }
+        unreachable!("the loop returns")
+    }
+
+    async fn download_once(
+        &self,
+        id: &str,
+        version: Option<u64>,
+        dest: &Path,
+        progress: Option<&dyn ProgressListener>,
+    ) -> std::result::Result<Manifest, DownloadError> {
+        let manifest = self.client.manifest(id, version).await?;
+        manifest
+            .validate()
+            .map_err(|err| SyncError::local(format!("the manifest is malformed: {err}")))?;
+        let content = manifest.to_content();
+        let mut verifier = ContentVerifier::new(&content);
+        let mut file = tokio::fs::File::create(dest).await?;
+        let total = manifest.size;
+        let mut done = 0u64;
+        report(progress, done, total)?;
+        if let Some(data) = &manifest.inline {
+            verifier
+                .update(data)
+                .map_err(|err| SyncError::local(format!("downloaded content: {err}")))?;
+            file.write_all(data).await?;
+            done = data.len() as u64;
+            report(progress, done, total)?;
+        } else {
+            let hashes: Vec<Hash> = manifest.chunks.iter().map(|chunk| chunk.hash).collect();
+            let mut chunks = futures::stream::iter(hashes)
+                .map(|hash: Hash| async move {
+                    let hex = hash.to_hex();
+                    self.chunk_bytes(&hash, &hex)
+                        .await
+                        .map(|(bytes, cached)| (bytes, cached, hex))
+                })
+                .buffered(PARALLEL_CHUNKS);
+            while let Some(next) = chunks.next().await {
+                let (bytes, cached, hex) = next?;
+                if verifier.update(&bytes).is_err() {
+                    if cached {
+                        return Err(DownloadError::DamagedCache(hex));
+                    }
+                    return Err(SyncError::local("a downloaded chunk didn't match").into());
+                }
+                file.write_all(&bytes).await?;
+                done += bytes.len() as u64;
+                report(progress, done, total)?;
+            }
+        }
+        verifier
+            .finish()
+            .map_err(|err| SyncError::local(format!("downloaded content: {err}")))?;
+        file.flush().await?;
+        Ok(manifest)
+    }
+
+    /// A chunk from the cache, or from the server (then cached). True when from the cache.
+    async fn chunk_bytes(&self, hash: &Hash, hex: &str) -> Result<(Bytes, bool)> {
+        if let Some(bytes) = self.cache.get(&self.state, hex).await? {
+            return Ok((bytes, true));
+        }
+        let bytes = self.client.chunk(hex).await?;
+        if Hash::of(&bytes) != *hash {
+            return Err(SyncError::local(format!("chunk {hex} changed in transit")));
+        }
+        self.cache.put(&self.state, hex, &bytes).await?;
+        Ok((bytes, false))
+    }
+
+    // ---- uploads ----
+
+    /// Chunks a file, asks which chunks are missing and uploads them.
+    pub(crate) async fn prepare(
+        &self,
+        path: &Path,
+        agent: Option<&str>,
+        progress: Option<&dyn ProgressListener>,
+    ) -> Result<Prepared> {
+        let owned = path.to_path_buf();
+        let content = tokio::task::spawn_blocking(move || {
+            otterflo_chunk::scan(io::BufReader::new(std::fs::File::open(owned)?))
+        })
+        .await??;
+        if content.size > MAX_FILE_BYTES {
+            return Err(SyncError::TooLarge {
+                message: "a file is at most 16 GiB".into(),
+            });
+        }
+        match content.layout {
+            Layout::Inline(data) => {
+                report(progress, content.size, content.size)?;
+                Ok(Prepared {
+                    size: content.size,
+                    hash: content.hash,
+                    inline: Some(data),
+                    chunks: Vec::new(),
+                })
+            }
+            Layout::Chunks(chunks) => {
+                if chunks.len() > MAX_CHUNKS {
+                    return Err(SyncError::TooLarge {
+                        message: "the file has too many chunks".into(),
+                    });
+                }
+                self.upload_missing(path, &chunks, content.size, agent, progress)
+                    .await?;
+                Ok(Prepared {
+                    size: content.size,
+                    hash: content.hash,
+                    inline: None,
+                    chunks,
+                })
+            }
+        }
+    }
+
+    /// Uploads the chunks of `path` the server says it is missing, checking that the file
+    /// still cuts into `chunks`.
+    async fn upload_missing(
+        &self,
+        path: &Path,
+        chunks: &[ChunkRef],
+        total: u64,
+        agent: Option<&str>,
+        progress: Option<&dyn ProgressListener>,
+    ) -> Result<()> {
+        let mut seen = HashSet::new();
+        let unique: Vec<ChunkRef> = chunks
+            .iter()
+            .filter(|chunk| seen.insert(chunk.hash))
+            .copied()
+            .collect();
+        let missing: HashSet<String> = self
+            .client
+            .missing(&unique, agent)
+            .await?
+            .into_iter()
+            .collect();
+        if missing.is_empty() {
+            report(progress, total, total)?;
+            return Ok(());
+        }
+        let changed = || SyncError::local("the file changed while it was uploading; try again");
+        let (tx, mut rx) = tokio::sync::mpsc::channel::<io::Result<otterflo_chunk::Chunk>>(2);
+        let owned = path.to_path_buf();
+        let reader = tokio::task::spawn_blocking(move || -> io::Result<()> {
+            let file = std::fs::File::open(owned)?;
+            for chunk in ReadChunker::new(file) {
+                if tx.blocking_send(chunk).is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        let mut index = 0usize;
+        let mut done = 0u64;
+        let mut uploaded = HashSet::new();
+        let mut in_flight = FuturesUnordered::new();
+        while let Some(chunk) = rx.recv().await {
+            let chunk = chunk?;
+            if chunks.get(index).map(|c| c.hash) != Some(chunk.hash) {
+                return Err(changed());
+            }
+            index += 1;
+            let size = chunk.size();
+            let hex = chunk.hash.to_hex();
+            if missing.contains(&hex) && uploaded.insert(hex.clone()) {
+                let data = Bytes::from(chunk.data);
+                in_flight.push(async move {
+                    self.client
+                        .put_chunk(&hex, data, agent)
+                        .await
+                        .map(|()| size)
+                });
+                while in_flight.len() >= PARALLEL_CHUNKS {
+                    if let Some(sent) = in_flight.next().await {
+                        done += sent?;
+                        report(progress, done, total)?;
+                    }
+                }
+            } else {
+                done += size;
+                report(progress, done, total)?;
+            }
+        }
+        while let Some(sent) = in_flight.next().await {
+            done += sent?;
+            report(progress, done, total)?;
+        }
+        reader.await??;
+        if index != chunks.len() {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    /// Commits prepared content; uploads chunks again once if the server lost some.
+    async fn commit(
+        &self,
+        target: CommitTarget,
+        name: &str,
+        prepared: &Prepared,
+        contents: Option<&Path>,
+        agent: Option<&str>,
+    ) -> std::result::Result<CommitResult, Failure> {
+        let request = CommitRequest {
+            target,
+            size: prepared.size,
+            content_hash: prepared.hash.to_hex(),
+            media_type: Some(media_type_for(name)),
+            inline: prepared.inline.clone(),
+            chunks: prepared.chunks.clone(),
+        };
+        match self.client.commit(&request, agent).await {
+            Err(failure) if failure.is(422, "missing_chunks") => {
+                if let Some(path) = contents {
+                    self.upload_missing(path, &prepared.chunks, prepared.size, agent, None)
+                        .await?;
+                }
+                self.client.commit(&request, agent).await
+            }
+            other => other,
+        }
+    }
+
+    /// Saves this device's content as a new file next to `name`, under the first free
+    /// conflict-copy name.
+    async fn commit_copy(
+        &self,
+        parent_id: &str,
+        name: &str,
+        prepared: &Prepared,
+        contents: Option<&Path>,
+        agent: Option<&str>,
+    ) -> Result<Node> {
+        for attempt in 1..=50 {
+            let copy_name = conflict_copy_name(name, self.device_label(), attempt);
+            let target = CommitTarget::New {
+                parent_id: parent_id.to_string(),
+                name: copy_name.clone(),
+            };
+            match self
+                .commit(target, &copy_name, prepared, contents, agent)
+                .await
+            {
+                Ok(result) => return Ok(result.node),
+                Err(failure) if failure.is(409, "name_taken") => continue,
+                Err(failure) => return Err(failure.into()),
+            }
+        }
+        Err(SyncError::NameTaken {
+            message: format!("no free name for a copy of {name}"),
+        })
+    }
+
+    fn record_held(&self, node: &Node, prepared: &Prepared) -> Result<()> {
+        self.state.set_held(&Held {
+            item_id: node.id.clone(),
+            kind: ItemKind::File,
+            version: node.version,
+            content_hash: Some(prepared.hash.to_hex()),
+            size: Some(prepared.size),
+            local_path: None,
+            local_mtime_ns: None,
+        })
+    }
+
+    /// The agent a content commit of the file at `path` is labeled for: the one the caller
+    /// named, else Claude Code when the app recorded its edit of the file in the last 2 minutes
+    /// (`labels.rs`; the label is used up). Asked right before the commit, so a label the hook
+    /// writes while the file uploads still counts.
+    fn agent_for(&self, explicit: Option<&str>, path: &str) -> Result<Option<String>> {
+        if let Some(agent) = explicit {
+            return Ok(Some(agent.to_string()));
+        }
+        self.labels.take(&self.state, path)
+    }
+
+    /// Creates a folder, or a file from `contents` (an empty file when `None`).
+    ///
+    /// When the name is taken: the existing folder is used; a file with the same content is
+    /// used; otherwise "Keep both" saves this content as `<name> (<device>).<ext>` and the
+    /// outcome's item is that copy, with the conflict.
+    pub async fn create_item(
+        &self,
+        parent_id: &str,
+        name: &str,
+        kind: ItemKind,
+        contents: Option<&Path>,
+        agent: Option<&str>,
+        progress: Option<&dyn ProgressListener>,
+    ) -> Result<WriteOutcome> {
+        if !is_valid_name(name) {
+            return Err(SyncError::invalid(format!("{name:?} is not a valid name")));
+        }
+        if parent_id == ROOT_ITEM_ID {
+            return Err(SyncError::not_permitted(
+                "Team folders are made in Otterflo, not in a drive",
+            ));
+        }
+        let parent_path = self.path_of(parent_id).await?;
+        let path = join(&parent_path, name);
+        if is_never_synced(&path) {
+            return Err(SyncError::NeverSynced {
+                name: name.to_string(),
+            });
+        }
+        if kind == ItemKind::Folder {
+            return match self.client.create_folder(parent_id, name, agent).await {
+                Ok(node) => Ok(written(self.node_item(&node)?)),
+                Err(failure) if failure.is(409, "name_taken") => {
+                    match self.client.resolve(&path).await? {
+                        Some(node) if node.kind == NodeKind::Folder => {
+                            Ok(written(self.node_item(&node)?))
+                        }
+                        _ => Err(failure.into()),
+                    }
+                }
+                Err(failure) => Err(failure.into()),
+            };
+        }
+        let prepared = match contents {
+            Some(path) => self.prepare(path, None, progress).await?,
+            None => Prepared::empty(),
+        };
+        let agent = self.agent_for(agent, &path)?;
+        let agent = agent.as_deref();
+        let target = CommitTarget::New {
+            parent_id: parent_id.to_string(),
+            name: name.to_string(),
+        };
+        match self.commit(target, name, &prepared, contents, agent).await {
+            Ok(result) => {
+                self.record_held(&result.node, &prepared)?;
+                Ok(written(self.node_item(&result.node)?))
+            }
+            Err(failure) if failure.is(409, "name_taken") => {
+                let existing = self.client.resolve(&path).await?;
+                if let Some(node) = &existing
+                    && node.kind == NodeKind::File
+                    && node.content_hash.as_deref() == Some(prepared.hash.to_hex().as_str())
+                {
+                    self.record_held(node, &prepared)?;
+                    return Ok(written(self.node_item(node)?));
+                }
+                if let Some(node) = &existing
+                    && node.kind == NodeKind::Folder
+                {
+                    return Err(failure.into());
+                }
+                let copy = self
+                    .commit_copy(parent_id, name, &prepared, contents, agent)
+                    .await?;
+                self.record_held(&copy, &prepared)?;
+                if let Some(node) = &existing {
+                    self.state.upsert(std::slice::from_ref(node))?;
+                }
+                let conflict = self.state.add_conflict(&SyncConflict {
+                    id: 0,
+                    item_id: existing.as_ref().map(|n| n.id.clone()).unwrap_or_default(),
+                    item_path: path.clone(),
+                    copy_id: copy.id.clone(),
+                    copy_path: copy.path.clone(),
+                    server_version: existing.as_ref().and_then(|n| n.version).unwrap_or(0),
+                    at_ms: now_ms(),
+                })?;
+                Ok(WriteOutcome {
+                    item: self.node_item(&copy)?,
+                    should_fetch_content: false,
+                    conflict: Some(conflict),
+                })
+            }
+            Err(failure) => Err(failure.into()),
+        }
+    }
+
+    /// Renames, moves and/or saves new content for an item. `base_version` is the version
+    /// File Provider based the change on: a content commit is made against
+    /// `base_version.content`. If Otterflo has a newer version, "Keep both": Otterflo's version
+    /// stays the item (`should_fetch_content` is set) and this content is saved as
+    /// `<name> (<device>).<ext>`, reported in `conflict`.
+    pub async fn modify_item(
+        &self,
+        id: &str,
+        base_version: &ItemVersion,
+        changes: &ItemChanges,
+        agent: Option<&str>,
+        progress: Option<&dyn ProgressListener>,
+    ) -> Result<WriteOutcome> {
+        if id == ROOT_ITEM_ID {
+            return Err(SyncError::not_permitted(
+                "the drive's root can't be changed",
+            ));
+        }
+        let mut node = match self.client.node(id).await {
+            Ok(node) => node,
+            Err(failure) if failure.status() == Some(404) => {
+                self.state.remove_subtree(id)?;
+                return Err(SyncError::not_found(format!(
+                    "item {id} is not in Otterflo"
+                )));
+            }
+            Err(failure) => return Err(failure.into()),
+        };
+        self.state.upsert(std::slice::from_ref(&node))?;
+
+        let rename = changes.name.as_deref().filter(|name| *name != node.name);
+        let new_parent = changes
+            .parent_id
+            .as_deref()
+            .filter(|parent| Some(*parent) != node.parent_id.as_deref());
+        if rename.is_some() || new_parent.is_some() {
+            node = self
+                .rename_or_move(&node, rename, new_parent, agent)
+                .await?;
+        }
+
+        if let Some(contents) = changes.contents_path.as_deref() {
+            if node.kind == NodeKind::Folder {
+                return Err(SyncError::invalid("folders have no content"));
+            }
+            let base: u64 = base_version.content.parse().map_err(|_| {
+                SyncError::invalid(format!("{:?} is not a file version", base_version.content))
+            })?;
+            let contents = Path::new(contents);
+            let prepared = self.prepare(contents, None, progress).await?;
+            if node.version == Some(base)
+                && node.content_hash.as_deref() == Some(prepared.hash.to_hex().as_str())
+            {
+                // Nothing new to save.
+                self.record_held(&node, &prepared)?;
+                return Ok(written(self.node_item(&node)?));
+            }
+            let agent = self.agent_for(agent, &node.path)?;
+            let agent = agent.as_deref();
+            let target = CommitTarget::Existing {
+                node_id: id.to_string(),
+                base_version: base,
+            };
+            match self
+                .commit(target, &node.name, &prepared, Some(contents), agent)
+                .await
+            {
+                Ok(result) => {
+                    self.record_held(&result.node, &prepared)?;
+                    return Ok(written(self.node_item(&result.node)?));
+                }
+                Err(failure) => {
+                    let Some(current) = failure.conflict_version() else {
+                        return Err(failure.into());
+                    };
+                    return self
+                        .keep_both(id, current, &prepared, contents, agent)
+                        .await;
+                }
+            }
+        }
+        Ok(written(self.node_item(&node)?))
+    }
+
+    /// A content commit hit `409 conflict`: Otterflo's version stays the item and this
+    /// content goes next to it as a copy.
+    async fn keep_both(
+        &self,
+        id: &str,
+        server_version: u64,
+        prepared: &Prepared,
+        contents: &Path,
+        agent: Option<&str>,
+    ) -> Result<WriteOutcome> {
+        let node = self.client.node(id).await?;
+        if node.content_hash.as_deref() == Some(prepared.hash.to_hex().as_str()) {
+            // Both sides saved the same content: nothing to keep twice.
+            self.record_held(&node, prepared)?;
+            return Ok(WriteOutcome {
+                item: self.node_item(&node)?,
+                should_fetch_content: false,
+                conflict: None,
+            });
+        }
+        let parent_id = node
+            .parent_id
+            .clone()
+            .ok_or_else(|| SyncError::invalid("team folders have no content"))?;
+        let copy = self
+            .commit_copy(&parent_id, &node.name, prepared, Some(contents), agent)
+            .await?;
+        self.state.upsert(std::slice::from_ref(&copy))?;
+        self.record_held(&copy, prepared)?;
+        let conflict = self.state.add_conflict(&SyncConflict {
+            id: 0,
+            item_id: id.to_string(),
+            item_path: node.path.clone(),
+            copy_id: copy.id.clone(),
+            copy_path: copy.path.clone(),
+            server_version: node.version.unwrap_or(server_version),
+            at_ms: now_ms(),
+        })?;
+        tracing::info!(
+            item = %node.path,
+            copy = %copy.path,
+            "kept both: Otterflo's version stays, this device's is saved as a copy"
+        );
+        Ok(WriteOutcome {
+            item: self.node_item(&node)?,
+            should_fetch_content: true,
+            conflict: Some(conflict),
+        })
+    }
+
+    async fn rename_or_move(
+        &self,
+        node: &Node,
+        rename: Option<&str>,
+        new_parent: Option<&str>,
+        agent: Option<&str>,
+    ) -> Result<Node> {
+        if node.parent_id.is_none() {
+            return Err(SyncError::not_permitted(
+                "Team folders are renamed and moved in Otterflo, not in a drive",
+            ));
+        }
+        if new_parent == Some(ROOT_ITEM_ID) {
+            return Err(SyncError::not_permitted(
+                "Only team folders sit at the top of a drive",
+            ));
+        }
+        let name = rename.unwrap_or(&node.name);
+        if !is_valid_name(name) {
+            return Err(SyncError::invalid(format!("{name:?} is not a valid name")));
+        }
+        let parent_id = new_parent.or(node.parent_id.as_deref()).unwrap_or_default();
+        let parent_path = self.path_of(parent_id).await?;
+        if is_never_synced(&join(&parent_path, name)) {
+            return Err(SyncError::NeverSynced {
+                name: name.to_string(),
+            });
+        }
+        let mut ticket = None;
+        if let Some(parent) = new_parent {
+            let parent_root = match self.state.item(parent)? {
+                Some(stored) => stored.root_id,
+                None => self.client.node(parent).await?.root_id,
+            };
+            if parent_root != node.root_id {
+                ticket = Some(self.move_ticket(&node.id, parent).await?);
+            }
+        }
+        let moved = match self
+            .client
+            .patch(&node.id, rename, new_parent, ticket.as_deref(), agent)
+            .await
+        {
+            Err(failure) if failure.is(403, "cross_root_move") && ticket.is_none() => {
+                let parent = new_parent.unwrap_or_default();
+                let ticket = self.move_ticket(&node.id, parent).await?;
+                self.client
+                    .patch(&node.id, rename, new_parent, Some(&ticket), agent)
+                    .await?
+            }
+            other => other?,
+        };
+        self.state.upsert(std::slice::from_ref(&moved))?;
+        Ok(moved)
+    }
+
+    async fn move_ticket(&self, node_id: &str, parent_id: &str) -> Result<String> {
+        Ok(self
+            .tokens
+            .credentials()
+            .move_ticket(node_id.to_string(), parent_id.to_string())
+            .await?)
+    }
+
+    /// Deletes an item (a soft delete in Otterflo, restorable from version history). A file
+    /// that changed in Otterflo after `base_version` is kept: [`SyncError::DeletionRejected`].
+    /// An item already gone counts as deleted.
+    pub async fn delete_item(&self, id: &str, base_version: &ItemVersion) -> Result<()> {
+        if id == ROOT_ITEM_ID {
+            return Err(SyncError::not_permitted(
+                "the drive's root can't be deleted",
+            ));
+        }
+        let node = match self.client.node(id).await {
+            Ok(node) => node,
+            Err(failure) if failure.status() == Some(404) => {
+                self.state.remove_subtree(id)?;
+                return Ok(());
+            }
+            Err(failure) => return Err(failure.into()),
+        };
+        if node.parent_id.is_none() {
+            return Err(SyncError::not_permitted(
+                "Team folders are removed in Otterflo, not in a drive",
+            ));
+        }
+        if node.kind == NodeKind::File
+            && let Ok(base) = base_version.content.parse::<u64>()
+            && node.version.unwrap_or(0) > base
+        {
+            self.state.upsert(std::slice::from_ref(&node))?;
+            return Err(SyncError::DeletionRejected {
+                message: format!(
+                    "{} changed in Otterflo (version {}) after version {base}; it was kept",
+                    node.path,
+                    node.version.unwrap_or(0)
+                ),
+            });
+        }
+        match self.client.delete(id, None).await {
+            Ok(()) => {}
+            Err(failure) if failure.status() == Some(404) => {}
+            Err(failure) => return Err(failure.into()),
+        }
+        self.state.remove_subtree(id)?;
+        Ok(())
+    }
+
+    // ---- conflicts, labels, status ----
+
+    pub fn conflicts(&self) -> Result<Vec<SyncConflict>> {
+        self.state.conflicts()
+    }
+
+    pub fn dismiss_conflict(&self, id: i64) -> Result<()> {
+        self.state.dismiss_conflict(id)
+    }
+
+    /// Whether a new item named `name` in the folder `parent_id` would never sync. In a folder
+    /// the engine hasn't seen, the name alone decides.
+    pub fn never_syncs(&self, parent_id: &str, name: &str) -> bool {
+        let parent_path = if parent_id == ROOT_ITEM_ID {
+            Some("/".to_string())
+        } else {
+            self.state.path_of(parent_id).ok().flatten()
+        };
+        match parent_path {
+            Some(parent_path) => is_never_synced(&join(&parent_path, name)),
+            None => is_never_synced_name(name),
+        }
+    }
+
+    /// Claude Code changed the file at `path` (a storage path): its next commit within 2
+    /// minutes is labeled for `agent`. The same as the app's `record_agent_edit` with this
+    /// engine's state folder.
+    pub fn note_agent_edit(&self, path: &str, agent: &str) -> Result<()> {
+        crate::labels::record(&self.state_dir, path, agent)
+    }
+
+    /// Settles a conflict "Keep both" made (D15):
+    ///
+    /// - [`ConflictChoice::UseOtterflo`]: deletes this device's copy (a soft delete, so it stays
+    ///   in history).
+    /// - [`ConflictChoice::UseThisMac`]: saves the copy's content as the file's next version,
+    ///   then deletes the copy. The content isn't downloaded or uploaded again: the commit
+    ///   names the copy's chunks.
+    /// - [`ConflictChoice::KeepBoth`]: leaves both files, and the conflict is no longer listed.
+    ///
+    /// Either way the conflict leaves [`Self::conflicts`], as it does whenever its copy is
+    /// deleted some other way (the web app's dialog does these same steps itself).
+    pub async fn resolve_conflict(&self, conflict_id: i64, choice: ConflictChoice) -> Result<()> {
+        let conflict = self
+            .state
+            .conflict(conflict_id)?
+            .ok_or_else(|| SyncError::not_found(format!("no conflict {conflict_id}")))?;
+        match choice {
+            ConflictChoice::KeepBoth => {}
+            ConflictChoice::UseOtterflo => self.delete_copy(&conflict.copy_id).await?,
+            ConflictChoice::UseThisMac => {
+                let copy = match self.client.node(&conflict.copy_id).await {
+                    Ok(copy) => copy,
+                    Err(failure) if failure.status() == Some(404) => {
+                        self.state.remove_subtree(&conflict.copy_id)?;
+                        return Err(SyncError::not_found(format!(
+                            "{} is gone, so there is nothing to use",
+                            conflict.copy_path
+                        )));
+                    }
+                    Err(failure) => return Err(failure.into()),
+                };
+                let item = self.client.node(&conflict.item_id).await?;
+                let manifest = self.client.manifest(&copy.id, copy.version).await?;
+                let content = manifest.to_content();
+                let prepared = Prepared {
+                    size: content.size,
+                    hash: content.hash,
+                    inline: manifest.inline.clone(),
+                    chunks: match &content.layout {
+                        Layout::Inline(_) => Vec::new(),
+                        Layout::Chunks(chunks) => chunks.clone(),
+                    },
+                };
+                if item.content_hash.as_deref() != Some(prepared.hash.to_hex().as_str()) {
+                    let target = CommitTarget::Existing {
+                        node_id: item.id.clone(),
+                        base_version: item.version.unwrap_or(0),
+                    };
+                    let saved = self
+                        .commit(target, &item.name, &prepared, None, None)
+                        .await?;
+                    self.state.upsert(std::slice::from_ref(&saved.node))?;
+                }
+                self.delete_copy(&conflict.copy_id).await?;
+            }
+        }
+        self.state.dismiss_conflict(conflict_id)
+    }
+
+    async fn delete_copy(&self, copy_id: &str) -> Result<()> {
+        match self.client.delete(copy_id, None).await {
+            Ok(()) => {}
+            Err(failure) if failure.status() == Some(404) => {}
+            Err(failure) => return Err(failure.into()),
+        }
+        self.state.remove_subtree(copy_id)
+    }
+
+    /// The version of an item this device holds (fetched, uploaded or mirrored), if any.
+    pub fn held(&self, id: &str) -> Result<Option<Held>> {
+        self.state.held(id)
+    }
+
+    pub fn status(&self) -> Result<EngineStatus> {
+        Ok(EngineStatus {
+            cursor: self.state.cursor()?,
+            items: self.state.item_count()?,
+            conflicts: self.state.conflicts()?.len() as u64,
+            cache_bytes: self.cache.bytes(&self.state)?,
+            cache_max_bytes: self.cache.max_bytes(),
+        })
+    }
+}
+
+fn written(item: SyncItem) -> WriteOutcome {
+    WriteOutcome {
+        item,
+        should_fetch_content: false,
+        conflict: None,
+    }
+}
+
+fn report(progress: Option<&dyn ProgressListener>, done: u64, total: u64) -> Result<()> {
+    match progress {
+        Some(listener) if !listener.progress(done, total) => Err(SyncError::Canceled),
+        _ => Ok(()),
+    }
+}
+
+fn parse_page(page: Option<&str>) -> Result<usize> {
+    match page.map(str::trim).filter(|p| !p.is_empty()) {
+        None => Ok(0),
+        Some(page) => page
+            .parse()
+            .map_err(|_| SyncError::invalid(format!("{page:?} is not a page from this engine"))),
+    }
+}
+
+pub(crate) fn anchor_for(cursor: &str) -> String {
+    format!("{ANCHOR_PREFIX}{cursor}")
+}
+
+pub(crate) fn parse_anchor(anchor: &str) -> Option<String> {
+    anchor
+        .strip_prefix(ANCHOR_PREFIX)
+        .filter(|cursor| !cursor.is_empty() && cursor.bytes().all(|b| b.is_ascii_digit()))
+        .map(str::to_string)
+}
+
+fn safe_file_name(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|c| if c == '/' || c == '\0' { '-' } else { c })
+        .take(100)
+        .collect();
+    if safe.is_empty() { "file".into() } else { safe }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn repo_folders_and_what_holds_them_are_read_only_on_a_drive() {
+        let repos = vec!["/development/web".to_string()];
+        assert_eq!(repo_place(&repos, "/Development/web"), RepoPlace::Inside);
+        assert_eq!(
+            repo_place(&repos, "/Development/web/src/app.ts"),
+            RepoPlace::Inside
+        );
+        assert_eq!(repo_place(&repos, "/Development"), RepoPlace::Holds);
+        assert_eq!(
+            repo_place(&repos, "/Development/website"),
+            RepoPlace::Outside
+        );
+        assert_eq!(repo_place(&repos, "/Marketing/plan.md"), RepoPlace::Outside);
+        assert_eq!(repo_place(&repos, "/"), RepoPlace::Outside);
+        assert_eq!(repo_place(&[], "/Development/web"), RepoPlace::Outside);
+    }
+
+    #[test]
+    fn anchors_wrap_the_cursor() {
+        assert_eq!(anchor_for("42"), "t1:42");
+        assert_eq!(parse_anchor("t1:42").as_deref(), Some("42"));
+        assert_eq!(parse_anchor("t1:"), None);
+        assert_eq!(parse_anchor("t1:4x"), None);
+        assert_eq!(parse_anchor("42"), None);
+        assert_eq!(parse_anchor("t2:42"), None);
+    }
+
+    #[test]
+    fn pages() {
+        assert_eq!(parse_page(None).unwrap(), 0);
+        assert_eq!(parse_page(Some("")).unwrap(), 0);
+        assert_eq!(parse_page(Some("500")).unwrap(), 500);
+        assert!(parse_page(Some("x")).is_err());
+        assert_eq!(safe_file_name("a/b"), "a-b");
+        assert_eq!(safe_file_name(""), "file");
+    }
+}

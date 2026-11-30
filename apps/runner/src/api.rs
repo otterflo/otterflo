@@ -1,0 +1,844 @@
+//! The product API's internal routes for runners (`Authorization: Bearer <AGENTS_SERVICE_TOKEN>`),
+//! as contracts/agent-runs.md has them under "Runner protocol".
+
+use crate::protocol::{Decision, RunContext};
+use crate::proxy::{Lender, Refusal};
+use async_trait::async_trait;
+use serde::Deserialize;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The API answered with an error. `status` 0: it could not be reached.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{message}")]
+pub struct ApiError {
+    pub status: u16,
+    pub message: String,
+}
+
+impl ApiError {
+    /// Worth trying again: the API was down, answered 5xx, or asked to slow down (429, a remote
+    /// runner's rate limit).
+    pub fn transient(&self) -> bool {
+        self.status == 0 || self.status == 429 || self.status >= 500
+    }
+}
+
+/// `POST /internal/runs/:runId/approvals/:approvalId/expire`.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct ExpiredApproval {
+    pub status: String,
+    pub decision: Option<Decision>,
+    pub message: Option<String>,
+    #[serde(default)]
+    pub expired: u32,
+}
+
+/// `POST /internal/runs/:runId/spend/borrow`: the slice the run got (contracts/spend.md, "Slices").
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendGrant {
+    pub granted_cents: f64,
+    #[serde(default)]
+    pub borrowed_cents: f64,
+    #[serde(default)]
+    pub held_cents: f64,
+}
+
+/// Why a borrow got no slice.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BorrowError {
+    /// A budget refused it (`403` `budget_spent`): the API's message for the agent, and the line
+    /// for the run's summary.
+    Refused { message: String, summary: String },
+    /// The API couldn't be reached, or answered something else.
+    Failed(ApiError),
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageToken {
+    pub token: String,
+    pub expires_at: String,
+}
+
+/// Waits between tries while the API is down: about a minute in all, so a restart of the API
+/// doesn't fail a run.
+pub const RETRY_DELAYS: [Duration; 9] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+    Duration::from_secs(10),
+    Duration::from_secs(10),
+    Duration::from_secs(10),
+    Duration::from_secs(15),
+];
+
+/// What a run needs from the API, so tests can stand in for it.
+#[async_trait]
+pub trait Api: Send + Sync {
+    async fn context(&self, run_id: &str) -> Result<RunContext, ApiError>;
+    async fn storage_token(&self, run_id: &str) -> Result<StorageToken, ApiError>;
+    async fn expire_approval(
+        &self,
+        run_id: &str,
+        approval_id: &str,
+    ) -> Result<ExpiredApproval, ApiError>;
+    /// Borrows a slice of the run's money from the budgets that charge it.
+    async fn borrow_spend(
+        &self,
+        run_id: &str,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<SpendGrant, BorrowError> {
+        let _ = (run_id, spent_cents, min_cents, want_cents);
+        Err(BorrowError::Failed(ApiError {
+            status: 501,
+            message: "This API does not lend runs money.".into(),
+        }))
+    }
+    /// Says what became of a session's sandbox (`POST /internal/sessions/:sessionId/state`,
+    /// contracts/agent-runs.md, "Sessions"): `resuming`, `ready`, `paused` or `gone`, with the
+    /// reason for `gone`. Tried once: the next report says it again.
+    async fn session_state(
+        &self,
+        session_id: &str,
+        state: &str,
+        sandbox_id: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let _ = (session_id, state, sandbox_id, reason);
+        Ok(())
+    }
+    /// Says what became of a person's cloud machine (`POST /internal/machines/:machineId/state`,
+    /// contracts/agent-runs.md, "The account"): its state, its sign-in and the account's method,
+    /// email, plan and when the sign-in ends. Tried once: the next report says it again.
+    async fn machine_state(
+        &self,
+        machine_id: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let _ = (machine_id, body);
+        Ok(())
+    }
+    /// A storage token for a session's folder (`POST /internal/sessions/:sessionId/storage-token`),
+    /// to save an evicted sandbox's unsaved edits (contracts/agent-runs.md, "Paused cap").
+    async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
+        let _ = session_id;
+        Err(ApiError {
+            status: 501,
+            message: "This API gives sessions no storage tokens.".into(),
+        })
+    }
+    /// Where the git proxy fetches from and pushes to for one of a run's repos, with the header it
+    /// adds (`POST /internal/runs/:runId/github/upstream`, contracts/github.md).
+    async fn git_upstream(&self, run_id: &str, mount_id: &str) -> Result<GitUpstream, ApiError> {
+        let _ = (run_id, mount_id);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't serve repos.".into(),
+        })
+    }
+    /// The git proxy pushed a run's branch (`POST /internal/runs/:runId/github/pushes`).
+    async fn git_pushed(&self, run_id: &str, push: &serde_json::Value) -> Result<(), ApiError> {
+        let _ = (run_id, push);
+        Ok(())
+    }
+    /// A server's run, for the deployment's git proxy to take its tokens
+    /// (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md, "Repos on a
+    /// server"): `404` for any run that isn't a server's, `409` once it ended. Never log it.
+    async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
+        let _ = run_id;
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't serve servers' runs.".into(),
+        })
+    }
+    /// A push of a server's run that asks (`POST /internal/runs/:runId/github/push-approval`): the
+    /// same `git_push` card in its person's Inbox, held until they answer or it expires.
+    async fn git_push_approval(
+        &self,
+        run_id: &str,
+        request: &crate::harness::ApprovalRequest,
+    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
+        let _ = (run_id, request);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't hold servers' pushes.".into(),
+        })
+    }
+    /// The values of the run's secrets it may have now (`POST /internal/runs/:runId/secrets`,
+    /// contracts/secrets.md). They stay in memory: never log them.
+    async fn secret_values(
+        &self,
+        run_id: &str,
+        refs: &[String],
+    ) -> Result<crate::secrets::SecretValues, ApiError> {
+        let _ = (run_id, refs);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't serve secrets.".into(),
+        })
+    }
+}
+
+/// `POST /internal/runs/:runId/github/upstream`. The header stays in memory: never log it.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitUpstream {
+    pub repo: String,
+    pub upstream_url: String,
+    pub authorization: String,
+    pub expires_at: String,
+}
+
+impl std::fmt::Debug for GitUpstream {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GitUpstream")
+            .field("repo", &self.repo)
+            .field("upstream_url", &self.upstream_url)
+            .field("authorization", &"[hidden]")
+            .field("expires_at", &self.expires_at)
+            .finish()
+    }
+}
+
+/// `GET /internal/runs/:runId/github/remote`: a server's run as the deployment's git proxy takes
+/// it. Its repos carry their tokens: never log it.
+#[derive(Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteGitRun {
+    pub run_id: String,
+    pub runner_id: String,
+    /// The run's workspace, when the API says it: the mirrors are kept per workspace.
+    #[serde(default)]
+    pub workspace_id: Option<String>,
+    pub agent: RemoteGitAgent,
+    pub person: RemoteGitPerson,
+    /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None asks.
+    #[serde(default)]
+    pub git_push: Option<String>,
+    #[serde(default)]
+    pub repos: Vec<crate::git_proxy::RepoContext>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemoteGitAgent {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RemoteGitPerson {
+    pub name: String,
+}
+
+impl std::fmt::Debug for RemoteGitRun {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RemoteGitRun")
+            .field("run_id", &self.run_id)
+            .field("runner_id", &self.runner_id)
+            .field("git_push", &self.git_push)
+            .field("repos", &self.repos)
+            .finish()
+    }
+}
+
+/// How long the git proxy waits for a push's card: the API holds it up to
+/// MCP_APPROVAL_TIMEOUT_SECONDS (at most 540).
+pub const PUSH_APPROVAL_WAIT: Duration = Duration::from_secs(11 * 60);
+
+pub struct ApiClient {
+    base_url: String,
+    token: String,
+    /// Where a run's routes are: `/internal/runs` for a server runner (the agents service
+    /// token), `/v1/runner/runs` for a remote runner (the run's lease).
+    prefix: String,
+    http: reqwest::Client,
+    delays: Vec<Duration>,
+}
+
+/// A server runner's routes, with the agents service token.
+pub const INTERNAL_RUNS: &str = "/internal/runs";
+/// A remote runner's routes for one run, with that run's lease (contracts/remote-runners.md).
+pub const REMOTE_RUNS: &str = "/v1/runner/runs";
+
+impl ApiClient {
+    pub fn new(base_url: &str, token: &str) -> anyhow::Result<ApiClient> {
+        let http = reqwest::Client::builder()
+            .timeout(Duration::from_secs(15))
+            .build()?;
+        Ok(ApiClient {
+            base_url: base_url.trim_end_matches('/').to_string(),
+            token: token.to_string(),
+            prefix: INTERNAL_RUNS.to_string(),
+            http,
+            delays: RETRY_DELAYS.to_vec(),
+        })
+    }
+
+    /// A remote runner's client for one run: its routes under `/v1/runner/runs`, with the run's
+    /// lease as the bearer token. It opens that run and no other.
+    pub fn for_run(base_url: &str, lease: &str) -> anyhow::Result<ApiClient> {
+        let mut client = ApiClient::new(base_url, lease)?;
+        client.prefix = REMOTE_RUNS.to_string();
+        Ok(client)
+    }
+
+    fn path(&self, run_id: &str, rest: &str) -> String {
+        format!("{}/{}{rest}", self.prefix, urlencode(run_id))
+    }
+
+    /// For tests: shorter waits between tries.
+    pub fn with_delays(mut self, delays: Vec<Duration>) -> Self {
+        self.delays = delays;
+        self
+    }
+
+    async fn call(&self, method: reqwest::Method, path: &str) -> Result<bytes::Bytes, ApiError> {
+        let url = format!("{}{path}", self.base_url);
+        let sent = self
+            .http
+            .request(method, &url)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .send()
+            .await;
+        let response = match sent {
+            Ok(response) => response,
+            Err(error) => {
+                return Err(ApiError {
+                    status: 0,
+                    message: format!("The API at {} is not reachable ({error}).", self.base_url),
+                });
+            }
+        };
+        let status = response.status().as_u16();
+        let body = response.bytes().await.unwrap_or_default();
+        if status >= 400 {
+            let message = serde_json::from_slice::<serde_json::Value>(&body)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("The API answered {status}."));
+            return Err(ApiError { status, message });
+        }
+        Ok(body)
+    }
+
+    /// Tries again while the API is down or answers 5xx, waiting longer each time.
+    async fn retrying(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+    ) -> Result<bytes::Bytes, ApiError> {
+        let mut delays = self.delays.iter();
+        loop {
+            match self.call(method.clone(), path).await {
+                Err(error) if error.transient() => match delays.next() {
+                    Some(delay) => tokio::time::sleep(*delay).await,
+                    None => return Err(error),
+                },
+                other => return other,
+            }
+        }
+    }
+}
+
+impl ApiClient {
+    /// Sends a JSON body, trying again while the API is down or answers 5xx. An error answer
+    /// comes back with its body, for the fields beside its message.
+    async fn post_json(
+        &self,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<bytes::Bytes, (ApiError, serde_json::Value)> {
+        let url = format!("{}{path}", self.base_url);
+        let mut delays = self.delays.iter();
+        loop {
+            let sent = self
+                .http
+                .post(&url)
+                .bearer_auth(&self.token)
+                .header("accept", "application/json")
+                .json(body)
+                .send()
+                .await;
+            let failure = match sent {
+                Err(error) => (
+                    ApiError {
+                        status: 0,
+                        message: format!(
+                            "The API at {} is not reachable ({error}).",
+                            self.base_url
+                        ),
+                    },
+                    serde_json::Value::Null,
+                ),
+                Ok(response) => {
+                    let status = response.status().as_u16();
+                    let bytes = response.bytes().await.unwrap_or_default();
+                    if status < 400 {
+                        return Ok(bytes);
+                    }
+                    let value: serde_json::Value =
+                        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+                    let message = value
+                        .pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                        .unwrap_or_else(|| format!("The API answered {status}."));
+                    (ApiError { status, message }, value)
+                }
+            };
+            match delays.next() {
+                Some(delay) if failure.0.transient() => tokio::time::sleep(*delay).await,
+                _ => return Err(failure),
+            }
+        }
+    }
+}
+
+pub fn urlencode(value: &str) -> String {
+    value
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' {
+                c.to_string()
+            } else {
+                format!("%{:02X}", c as u32)
+            }
+        })
+        .collect()
+}
+
+#[async_trait]
+impl Api for ApiClient {
+    /// A run's context. It holds a model key: never log it.
+    async fn context(&self, run_id: &str) -> Result<RunContext, ApiError> {
+        let body = self
+            .retrying(reqwest::Method::GET, &self.path(run_id, "/context"))
+            .await?;
+        RunContext::parse(&body).map_err(|error| ApiError {
+            status: 502,
+            message: format!("The API sent a run context the runner can't read ({error})."),
+        })
+    }
+
+    /// A storage token for a task run's agent, for the share root of its folder. Tokens live 10 minutes.
+    async fn storage_token(&self, run_id: &str) -> Result<StorageToken, ApiError> {
+        let body = self
+            .retrying(reqwest::Method::POST, &self.path(run_id, "/storage-token"))
+            .await?;
+        serde_json::from_slice(&body).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a storage token the runner can't read.".into(),
+        })
+    }
+
+    /// Expires an approval nobody answered in time; the person's decision when it landed first.
+    async fn expire_approval(
+        &self,
+        run_id: &str,
+        approval_id: &str,
+    ) -> Result<ExpiredApproval, ApiError> {
+        let body = self
+            .call(
+                reqwest::Method::POST,
+                &self.path(
+                    run_id,
+                    &format!("/approvals/{}/expire", urlencode(approval_id)),
+                ),
+            )
+            .await?;
+        serde_json::from_slice(&body).map_err(|_| ApiError {
+            status: 502,
+            message: "The API's answer about an approval can't be read.".into(),
+        })
+    }
+
+    /// A slice of the run's money. A budget's refusal is `403` `budget_spent`, with `summary`.
+    async fn borrow_spend(
+        &self,
+        run_id: &str,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<SpendGrant, BorrowError> {
+        let body = serde_json::json!({ "spentCents": spent_cents, "minCents": min_cents, "wantCents": want_cents });
+        match self
+            .post_json(&self.path(run_id, "/spend/borrow"), &body)
+            .await
+        {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+                BorrowError::Failed(ApiError {
+                    status: 502,
+                    message: "The API sent a slice the runner can't read.".into(),
+                })
+            }),
+            Err((error, value)) => {
+                let code = value.pointer("/error/code").and_then(|c| c.as_str());
+                let summary = value.pointer("/error/summary").and_then(|s| s.as_str());
+                match (error.status, code, summary) {
+                    (403, Some("budget_spent"), Some(summary)) => Err(BorrowError::Refused {
+                        message: error.message,
+                        summary: summary.to_string(),
+                    }),
+                    _ => Err(BorrowError::Failed(error)),
+                }
+            }
+        }
+    }
+
+    async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
+        let body = self
+            .retrying(
+                reqwest::Method::POST,
+                &format!("/internal/sessions/{}/storage-token", urlencode(session_id)),
+            )
+            .await?;
+        serde_json::from_slice(&body).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a storage token the runner can't read.".into(),
+        })
+    }
+
+    async fn session_state(
+        &self,
+        session_id: &str,
+        state: &str,
+        sandbox_id: Option<&str>,
+        reason: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let url = format!(
+            "{}/internal/sessions/{}/state",
+            self.base_url,
+            urlencode(session_id)
+        );
+        let body = serde_json::json!({ "state": state, "sandboxId": sandbox_id, "reason": reason });
+        let sent = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| ApiError {
+                status: 0,
+                message: format!("The API at {} is not reachable ({error}).", self.base_url),
+            })?;
+        let status = sent.status().as_u16();
+        if status >= 400 {
+            return Err(ApiError {
+                status,
+                message: format!("The API answered {status}."),
+            });
+        }
+        Ok(())
+    }
+
+    async fn machine_state(
+        &self,
+        machine_id: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), ApiError> {
+        let url = format!(
+            "{}/internal/machines/{}/state",
+            self.base_url,
+            urlencode(machine_id)
+        );
+        let sent = self
+            .http
+            .post(&url)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .json(body)
+            .send()
+            .await
+            .map_err(|error| ApiError {
+                status: 0,
+                message: format!("The API at {} is not reachable ({error}).", self.base_url),
+            })?;
+        let status = sent.status().as_u16();
+        if status >= 400 {
+            return Err(ApiError {
+                status,
+                message: format!("The API answered {status}."),
+            });
+        }
+        Ok(())
+    }
+
+    /// The upstream for one of the run's repos, tried again while the API is down.
+    async fn git_upstream(&self, run_id: &str, mount_id: &str) -> Result<GitUpstream, ApiError> {
+        let body = serde_json::json!({ "mountId": mount_id });
+        let bytes = self
+            .post_json(&self.path(run_id, "/github/upstream"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a GitHub upstream the runner can't read.".into(),
+        })
+    }
+
+    async fn git_pushed(&self, run_id: &str, push: &serde_json::Value) -> Result<(), ApiError> {
+        self.post_json(&self.path(run_id, "/github/pushes"), push)
+            .await
+            .map(|_| ())
+            .map_err(|(error, _)| error)
+    }
+
+    /// A server's run for the git proxy, tried again while the API is down.
+    async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
+        let bytes = self
+            .retrying(reqwest::Method::GET, &self.path(run_id, "/github/remote"))
+            .await?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent a server's run the git proxy can't read.".into(),
+        })
+    }
+
+    /// A push's card, held by the API until the person answers: asked once (asked again, it would
+    /// be a second card), with a wait as long as the card's.
+    async fn git_push_approval(
+        &self,
+        run_id: &str,
+        request: &crate::harness::ApprovalRequest,
+    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
+        #[derive(Deserialize)]
+        struct Held {
+            decision: Decision,
+            #[serde(default)]
+            message: Option<String>,
+            #[serde(default)]
+            expired: bool,
+        }
+        let url = format!(
+            "{}{}",
+            self.base_url,
+            self.path(run_id, "/github/push-approval")
+        );
+        let body = serde_json::json!({
+            "title": request.title,
+            "details": request.details,
+            "input": request.input,
+        });
+        let sent = self
+            .http
+            .post(&url)
+            .timeout(PUSH_APPROVAL_WAIT)
+            .bearer_auth(&self.token)
+            .header("accept", "application/json")
+            .json(&body)
+            .send()
+            .await
+            .map_err(|error| ApiError {
+                status: 0,
+                message: format!("The API at {} is not reachable ({error}).", self.base_url),
+            })?;
+        let status = sent.status().as_u16();
+        let bytes = sent.bytes().await.unwrap_or_default();
+        if status >= 400 {
+            let message = serde_json::from_slice::<serde_json::Value>(&bytes)
+                .ok()
+                .and_then(|value| {
+                    value
+                        .pointer("/error/message")
+                        .and_then(|m| m.as_str())
+                        .map(str::to_string)
+                })
+                .unwrap_or_else(|| format!("The API answered {status}."));
+            return Err(ApiError { status, message });
+        }
+        let held: Held = serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API's answer about a push can't be read.".into(),
+        })?;
+        Ok(crate::harness::ApprovalDecision {
+            decision: held.decision,
+            message: held.message,
+            expired: held.expired,
+        })
+    }
+
+    /// The run's secret values, tried again while the API is down. Never log the answer.
+    async fn secret_values(
+        &self,
+        run_id: &str,
+        refs: &[String],
+    ) -> Result<crate::secrets::SecretValues, ApiError> {
+        let body = serde_json::json!({ "refs": refs });
+        let bytes = self
+            .post_json(&self.path(run_id, "/secrets"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent secrets the runner can't read.".into(),
+        })
+    }
+}
+
+/// What the agent hears when the budgets can't be asked: money is never spent without their say.
+pub const LEDGER_UNREACHABLE: &str =
+    "Otterflo couldn't check the workspace's budgets, so it stopped the run's model calls.";
+
+/// The model proxy's lender for one run: the API's ledger.
+pub struct ApiLender {
+    api: Arc<dyn Api>,
+    run_id: String,
+}
+
+impl ApiLender {
+    pub fn new(api: Arc<dyn Api>, run_id: &str) -> ApiLender {
+        ApiLender {
+            api,
+            run_id: run_id.to_string(),
+        }
+    }
+}
+
+#[async_trait]
+impl Lender for ApiLender {
+    async fn borrow(
+        &self,
+        spent_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
+    ) -> Result<f64, Refusal> {
+        match self
+            .api
+            .borrow_spend(&self.run_id, spent_cents, min_cents, want_cents)
+            .await
+        {
+            Ok(grant) => Ok(grant.granted_cents),
+            Err(BorrowError::Refused { message, summary }) => Err(Refusal { message, summary }),
+            Err(BorrowError::Failed(error)) => {
+                tracing::warn!(
+                    "Run {}: could not borrow from the workspace's budgets: {error}",
+                    self.run_id
+                );
+                Err(Refusal {
+                    message: LEDGER_UNREACHABLE.into(),
+                    summary: "Otterflo couldn't check the workspace's budgets.".into(),
+                })
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// An API that is down for its first `down` calls, then answers.
+    async fn flaky_api(down: usize) -> (String, Arc<AtomicUsize>) {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let app = axum::Router::new().fallback(move |headers: axum::http::HeaderMap| {
+            let seen = seen.clone();
+            async move {
+                assert_eq!(headers.get("authorization").unwrap(), "Bearer service-token-for-tests");
+                let n = seen.fetch_add(1, Ordering::SeqCst);
+                if n < down {
+                    return (axum::http::StatusCode::BAD_GATEWAY, "{}".to_string());
+                }
+                (axum::http::StatusCode::OK, serde_json::json!({ "token": "storage-token", "expiresAt": "2026-11-22T00:10:00Z" }).to_string())
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (url, calls)
+    }
+
+    #[tokio::test]
+    async fn tries_again_while_the_api_is_down() {
+        let (url, calls) = flaky_api(3).await;
+        let api = ApiClient::new(&url, "service-token-for-tests")
+            .unwrap()
+            .with_delays(vec![Duration::from_millis(5); 4]);
+        let token = api
+            .storage_token("3f8e1c2a-0000-4000-8000-000000000001")
+            .await
+            .unwrap();
+        assert_eq!(token.token, "storage-token");
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    #[tokio::test]
+    async fn gives_up_after_its_tries() {
+        let (url, calls) = flaky_api(100).await;
+        let api = ApiClient::new(&url, "service-token-for-tests")
+            .unwrap()
+            .with_delays(vec![Duration::from_millis(5); 2]);
+        let error = api.storage_token("r").await.err().unwrap();
+        assert_eq!(error.status, 502);
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        let unreachable = ApiClient::new("http://127.0.0.1:9", "t")
+            .unwrap()
+            .with_delays(vec![]);
+        assert_eq!(unreachable.context("r").await.err().unwrap().status, 0);
+    }
+
+    #[tokio::test]
+    async fn borrows_a_slice_and_reads_a_budgets_refusal() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                assert_eq!(uri.path(), "/internal/runs/r-1/spend/borrow");
+                let asked: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(asked["minCents"], 1.5);
+                match seen.fetch_add(1, Ordering::SeqCst) {
+                    0 => (axum::http::StatusCode::OK, serde_json::json!({ "grantedCents": 100, "borrowedCents": 100, "heldCents": 100 }).to_string()),
+                    1 => (
+                        axum::http::StatusCode::FORBIDDEN,
+                        serde_json::json!({ "error": { "code": "budget_spent", "message": "Marketing's budget for November is spent. Otterflo stopped the run's model calls.", "summary": "Marketing's budget for November is spent." } }).to_string(),
+                    ),
+                    _ => (axum::http::StatusCode::CONFLICT, serde_json::json!({ "error": { "code": "conflict", "message": "This run has ended." } }).to_string()),
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api: Arc<dyn Api> = Arc::new(ApiClient::new(&url, "t").unwrap().with_delays(vec![]));
+        let lender = ApiLender::new(api, "r-1");
+        assert_eq!(lender.borrow(0.0, 1.5, 100.0).await, Ok(100.0));
+        assert_eq!(
+            lender.borrow(0.5, 1.5, 100.0).await,
+            Err(Refusal {
+                message: "Marketing's budget for November is spent. Otterflo stopped the run's model calls.".into(),
+                summary: "Marketing's budget for November is spent.".into(),
+            })
+        );
+        // Anything else the ledger answers counts as a refusal too: money is never spent without its say.
+        assert_eq!(
+            lender.borrow(0.5, 1.5, 100.0).await.unwrap_err().message,
+            LEDGER_UNREACHABLE
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn waits_about_a_minute_in_all() {
+        let total: Duration = RETRY_DELAYS.iter().sum();
+        assert!(
+            total >= Duration::from_secs(55) && total <= Duration::from_secs(75),
+            "{total:?}"
+        );
+    }
+}

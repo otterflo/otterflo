@@ -1,0 +1,298 @@
+/*
+ * Routines as the API sends them (contracts/routines.md): the Routine, its triggers, its firings
+ * and the Inbox's `routine_paused` notices. Times are ISO 8601 strings.
+ */
+
+export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
+
+export interface PersonRef {
+  userId: string;
+  name: string;
+}
+
+export type RoutineState = "active" | "paused";
+
+export type PausedReason = "manual" | "failures" | "owner_left" | "lost_access" | "taken_over" | "plugin_disconnected";
+
+export type EventKind = "file.created" | "file.updated" | "file.deleted" | "task.created" | "task.status_changed";
+
+export const EVENT_KINDS: readonly EventKind[] = ["file.created", "file.updated", "file.deleted", "task.created", "task.status_changed"];
+
+export type TriggerKind = "schedule" | "event" | "webhook" | "plugin";
+
+export interface ScheduleTrigger {
+  id: string;
+  kind: "schedule";
+  cron: string;
+  timeZone: string;
+  /** The next slot; null while paused. */
+  nextAt: string | null;
+}
+
+export interface EventTrigger {
+  id: string;
+  kind: "event";
+  on: EventKind[];
+  /** A glob relative to the routine's folder; null: anything in it. */
+  path: string | null;
+  /** For task events: the new status must be one of these; null: any. */
+  status: string[] | null;
+}
+
+export interface WebhookTrigger {
+  id: string;
+  kind: "webhook";
+  hookId: string;
+  /** Where to send it: `POST`, signed. */
+  url: string;
+}
+
+/** What happens in a plugin account (contracts/routines.md, "Plugin"). */
+export type PluginEvent =
+  | "email.received"
+  | "email.reply"
+  | "chat.message.created"
+  | "chat.interaction.created"
+  | "social.comment.created"
+  | "social.message.received"
+  | "payments.payment.failed"
+  | "payments.dispute.created"
+  | "commerce.order.created";
+
+export type ConditionField = "from" | "to" | "subject" | "text" | "channel" | "has_file";
+export type ConditionOp = "is" | "is_not" | "at" | "not_at" | "has_any" | "has_none" | "yes" | "no";
+
+/** One "Only if" line; all of a trigger's must hold. */
+export interface PluginCondition {
+  field: ConditionField;
+  op: ConditionOp;
+  values: string[];
+}
+
+export interface PluginTrigger {
+  id: string;
+  kind: "plugin";
+  accountId: string;
+  /** The account as it is now; null once it was removed. */
+  account: { id: string; handle: string; provider: string; providerName: string; status: string } | null;
+  event: PluginEvent;
+  conditions: PluginCondition[];
+}
+
+export type Trigger = ScheduleTrigger | EventTrigger | WebhookTrigger | PluginTrigger;
+
+/** What a trigger is sent as, in a create or a change. An `id` of the same kind keeps it. */
+export type TriggerInput =
+  | { id?: string; kind: "schedule"; cron: string; timeZone?: string }
+  | { id?: string; kind: "event"; on: EventKind[]; path?: string | null; status?: string[] | null }
+  | { id?: string; kind: "webhook" }
+  | { id?: string; kind: "plugin"; accountId: string; event: PluginEvent; conditions: PluginCondition[] };
+
+export type RoutineAction =
+  | { kind: "chat"; chatId?: string | null }
+  | { kind: "task"; title: string; description: string; status: string };
+
+export type RoutineActionInput = { kind: "chat" } | { kind: "task"; title: string; description?: string; status?: string };
+
+export interface RoutineFolder {
+  teamId: string;
+  projectId: string | null;
+  /** The folder's name: the team's, or the project's. */
+  name: string;
+  /** `/Marketing`, `/Marketing/Spring launch`. */
+  path: string;
+}
+
+export interface RoutineAgent {
+  id: string;
+  name: string;
+  model: { provider: string; id: string };
+  where?: string | null;
+}
+
+export interface RoutineBudget {
+  /** null: the workspace's default. */
+  maxCostCents: number | null;
+  maxMinutes: number | null;
+}
+
+export type FiringKind = "schedule" | "event" | "webhook" | "manual" | "plugin";
+export type FiringStatus = "starting" | "started" | "skipped" | "failed_to_start";
+export type SkipReason = "still_running" | "daily_limit" | "budget_spent" | "paused" | "missed" | "lost_access" | "suspended";
+
+export interface LastFiring {
+  id: string;
+  kind: FiringKind;
+  status: FiringStatus;
+  reason: SkipReason | null;
+  at: string;
+  runId: string | null;
+}
+
+export interface Routine {
+  id: string;
+  workspaceId: string;
+  name: string;
+  description: string;
+  folder: RoutineFolder;
+  owner: PersonRef;
+  agent: RoutineAgent;
+  mode: RunMode;
+  budget: RoutineBudget;
+  instruction: string;
+  action: RoutineAction;
+  triggers: Trigger[];
+  limits: { maxRunsPerDay: number };
+  state: RoutineState;
+  pausedReason: PausedReason | null;
+  pausedAt: string | null;
+  pausedBy: PersonRef | null;
+  runsToday: number;
+  nextRunAt: string | null;
+  lastFiring: LastFiring | null;
+  /** The caller owns it: they may change it, run it now and rotate its secret. */
+  canEdit: boolean;
+  /** The caller may pause, resume and delete it: its owner, or an owner or admin. */
+  canManage: boolean;
+  createdAt: string;
+  updatedAt: string;
+  /** Shown once: on a create or change that adds a webhook, a rotation, a take-over. */
+  webhookSecret?: string;
+}
+
+export interface CreateRoutineInput {
+  name: string;
+  description?: string;
+  folder: { teamId: string; projectId?: string | null };
+  agent?: { id: string; model?: { provider: string; id: string }; where?: `runner:${string}` | "auto" | null };
+  mode?: RunMode;
+  budget?: { maxCostCents?: number | null; maxMinutes?: number | null };
+  instruction: string;
+  action?: RoutineActionInput;
+  triggers: TriggerInput[];
+  limits?: { maxRunsPerDay?: number };
+}
+
+export type UpdateRoutineInput = Partial<Omit<CreateRoutineInput, "description">> & { description?: string | null };
+
+export interface FiringChange {
+  kind: EventKind;
+  path: string;
+  taskId?: string;
+  title?: string;
+  from?: string | null;
+  to?: string | null;
+  by: string | null;
+  at: string;
+}
+
+export interface FiringPayload {
+  contentType: string | null;
+  bytes: number;
+  truncated: boolean;
+  text: string;
+}
+
+export interface Firing {
+  id: string;
+  routineId: string;
+  trigger: { id: string | null; kind: FiringKind };
+  scheduledFor: string | null;
+  receivedAt: string;
+  status: FiringStatus;
+  reason: SkipReason | null;
+  error: string | null;
+  /** The run it started, as the run is now. */
+  run: { id: string; status: string } | null;
+  /** One plain line: "Schedule, Monday 23 November 09:00 (Europe/London)". */
+  summary: string;
+  changes: FiringChange[] | null;
+  total: number | null;
+  /** A webhook's body, to the owner only. */
+  payload: FiringPayload | null;
+  by: PersonRef | null;
+  /** A plugin event's firing: what Otterflo read of each event, and why it matched, to the owner only. */
+  plugin?: FiringPlugin | null;
+  createdAt: string;
+}
+
+/** What Otterflo read of an item to check a trigger's conditions. */
+export interface PluginItem {
+  from: string | null;
+  to: string[];
+  subject: string | null;
+  channel: string | null;
+  text: string | null;
+  /** Where to open it at the provider, when it gave one. */
+  url?: string | null;
+}
+
+export interface FiringPluginEvent {
+  triggerId: string;
+  event: PluginEvent;
+  account: { id: string; handle: string; provider: string };
+  resource: { kind: string; id: string };
+  at: string;
+  /** The owner's only, and only when Otterflo read it. */
+  item: PluginItem | null;
+  matched: string[] | null;
+  /** Held back from this reader: "sender and subject for Alex only". */
+  hidden: boolean;
+  /** Discord's button or command, as the event carried it; the owner's only. */
+  interaction?: { name: string | null; userId: string | null; channelId: string | null; messageId: string | null; values: string[] } | null;
+}
+
+export interface FiringPlugin {
+  events: FiringPluginEvent[];
+  total: number;
+  problem: { code: "reconnect" | "read_off" | "not_usable" | "unreachable" | "unreadable"; account: string } | null;
+}
+
+/** An account W152's picker offers, with whether a routine in the folder could start on it. */
+export interface PluginTriggerAccount {
+  id: string;
+  provider: string;
+  providerName: string;
+  group: string;
+  handle: string;
+  owner: "you" | "workspace";
+  status: string;
+  usable: boolean;
+  why: string | null;
+  /** "Gmail · Acme’s · Sales can use it". */
+  line: string;
+  events: Array<{ event: PluginEvent; label: string; hint: string }>;
+}
+
+export interface PluginTriggerAccounts {
+  folder: { name: string; path: string };
+  /** The server can use Otterflo Cloud's plugins now. */
+  cloud: boolean;
+  accounts: PluginTriggerAccount[];
+}
+
+/** W153's "9 emails from the last 7 days match". */
+export interface PluginPreview {
+  supported: boolean;
+  days?: number;
+  matches?: number;
+  checked?: number;
+  items?: Array<{ at: string | null; from: string | null; subject: string | null }>;
+}
+
+export interface WebhookSecret {
+  hookId: string;
+  url: string;
+  secret: string;
+}
+
+export interface RoutineNotice {
+  id: string;
+  kind: "routine_paused";
+  reason: PausedReason;
+  /** One plain sentence. */
+  message: string;
+  routine: { id: string; name: string; owner: PersonRef };
+  createdAt: string;
+  doneAt: string | null;
+}

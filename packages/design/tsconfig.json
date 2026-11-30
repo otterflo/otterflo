@@ -1,0 +1,9 @@
+{
+  "extends": "@otterflo/typescript-config/library.json",
+  "compilerOptions": {
+    "lib": ["ES2023"],
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src", "vitest.config.ts"]
+}

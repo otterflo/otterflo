@@ -1,0 +1,188 @@
+import { describe, expect, it } from 'vitest';
+import type { RunDto } from '../../../runs/dto/runs.dto.js';
+import type { StoredRunEvent } from '../../../runs/lib/run-events.js';
+import { attachmentFor, canOpenPath, GONE_FOLDER, messageRoots, readerFor, RunEventsView, runFor, type TeamRoot, withoutRoots } from '../hidden-parts.js';
+
+const GENERAL = '00000000-0000-4000-8000-0000000000a1';
+const FINANCE = '00000000-0000-4000-8000-0000000000a2';
+const DESIGN = '00000000-0000-4000-8000-0000000000a3';
+const teams: TeamRoot[] = [
+  { id: 't1', name: 'General', key: 'GEN', rootId: GENERAL },
+  { id: 't2', name: 'Finance', key: 'FIN', rootId: FINANCE },
+  { id: 't3', name: 'Design', key: 'DES', rootId: DESIGN },
+];
+/** A member of General and Design, not Finance. */
+const member = readerFor(teams, { all: false, roots: new Set([GENERAL, DESIGN]) });
+const owner = readerFor(teams, { all: true, roots: new Set() });
+
+let seq = 0;
+const event = (type: string, data: Record<string, unknown>): StoredRunEvent => ({ runId: 'r1', seq: ++seq, type, data });
+
+describe('readers', () => {
+  it('open what their access says, and name folders as their teams are named now', () => {
+    expect(member.canOpen(GENERAL)).toBe(true);
+    expect(member.canOpen(FINANCE)).toBe(false);
+    expect(owner.canOpen(FINANCE)).toBe(true);
+    expect(member.nameOf(FINANCE)).toBe('Finance');
+    expect(member.nameOf('00000000-0000-4000-8000-0000000000ff')).toBe(GONE_FOLDER);
+    expect(canOpenPath('/general/plan.md', member)).toBe(true);
+    expect(canOpenPath('/Finance/q4.md', member)).toBe(false);
+    // A path in no folder of today's teams (renamed, or never one) stays hidden.
+    expect(canOpenPath('/Old name/a.md', owner)).toBe(false);
+  });
+});
+
+describe('attachments', () => {
+  it("are hidden from readers who can't open their folder, with the folder's name", () => {
+    expect(attachmentFor({ nodeId: 'n1', rootId: GENERAL }, member, false)).toEqual({ nodeId: 'n1' });
+    expect(attachmentFor({ nodeId: 'n2', rootId: FINANCE }, member, true)).toEqual({ hidden: true, name: 'Finance' });
+    expect(attachmentFor({ nodeId: 'n2', rootId: FINANCE }, owner, false)).toEqual({ nodeId: 'n2' });
+  });
+
+  it('attached before sharing (no folder on record), show to their author only', () => {
+    expect(attachmentFor({ nodeId: 'n3' }, member, true)).toEqual({ nodeId: 'n3' });
+    expect(attachmentFor({ nodeId: 'n3' }, owner, false)).toEqual({ hidden: true, name: null });
+  });
+});
+
+describe("agents' messages", () => {
+  it('depend on the folders their run used before them, or every folder of their person when none are on record', () => {
+    expect(messageRoots([GENERAL], [FINANCE])).toEqual([GENERAL]);
+    expect(messageRoots([], [FINANCE])).toEqual([]);
+    expect(messageRoots(null, [GENERAL, FINANCE])).toEqual([GENERAL, FINANCE]);
+  });
+});
+
+describe('a run as a reader sees it', () => {
+  const run = { summary: 'Q4 revenue was up 12%.', error: null, changedFiles: ['/General/notes.md', '/Finance/q4.md'], conflicts: ['/Finance/q3.md'] } as RunDto;
+
+  it("hides the summary and error once the run used a folder they can't open, and the files there", () => {
+    expect(runFor(run, [GENERAL, FINANCE], member)).toMatchObject({ summary: null, error: null, changedFiles: ['/General/notes.md'], conflicts: [] });
+    expect(runFor(run, [GENERAL], member)).toMatchObject({ summary: 'Q4 revenue was up 12%.', changedFiles: ['/General/notes.md'] });
+    expect(runFor(run, [GENERAL, FINANCE], owner)).toEqual(run);
+  });
+});
+
+describe('a chat run’s events as a reader sees them', () => {
+  it("counts the folders its workspace view touched as used from there on, as a step's", () => {
+    // contracts/chat-sharing.md, "The workspace view": `view.roots`, stored and never sent.
+    const before = event('message.completed', { messageId: 'm1', text: 'Looking around.' });
+    const touched = event('view.roots', { roots: [FINANCE] });
+    const after = event('message.completed', { messageId: 'm2', text: 'Finance has the Q4 forecast.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(before).data).toEqual({ messageId: 'm1', text: 'Looking around.' });
+    expect(forMember.view(touched).data).toEqual({});
+    expect(forMember.view(after).data).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'], dataSources: [] });
+    const forOwner = new RunEventsView(owner, []);
+    forOwner.view(touched);
+    expect(forOwner.view(after).data).toEqual({ messageId: 'm2', text: 'Finance has the Q4 forecast.' });
+  });
+
+  it('counts the folders its workspace map showed as used from its start, and never sends them on', () => {
+    // contracts/chat-sharing.md, "The workspace map": `run.started` carries the map's roots.
+    const run = { id: 'r1', summary: null, error: null, changedFiles: [], conflicts: [] } as unknown as RunDto;
+    const started = event('run.started', { run, roots: [GENERAL, FINANCE] });
+    const answer = event('message.completed', { messageId: 'm1', text: 'Finance has the Q4 forecast.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(started).data).toEqual({ run });
+    expect(forMember.view(answer).data).toEqual({ messageId: 'm1', hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(forMember.usedRoots()).toEqual([GENERAL, FINANCE]);
+    const forOwner = new RunEventsView(owner, []);
+    forOwner.view(started);
+    expect(forOwner.view(answer).data).toEqual(answer.data);
+    // A run started before maps were recorded used nothing at its start.
+    const before = new RunEventsView(member, [GENERAL, FINANCE]);
+    expect(before.view(event('run.started', { run })).data).toEqual({ run });
+    expect(before.usedRoots()).toEqual([]);
+  });
+
+  it('hides steps that used a folder the reader can not open, and what the agent said after one', () => {
+    const view = new RunEventsView(member, [GENERAL, FINANCE, DESIGN]);
+    const shown = (e: StoredRunEvent) => view.view(e).data;
+
+    expect(shown(event('message.delta', { text: 'Reading ' }))).toEqual({ text: 'Reading ' });
+    // `roots` is the API's own and never reaches a client.
+    expect(shown(event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read plan.md', roots: [GENERAL] }))).toEqual({
+      stepId: 's1',
+      tool: { name: 'read_file', server: 'otterflo' },
+      title: 'Read plan.md',
+    });
+    expect(shown(event('step.finished', { stepId: 's1', status: 'ok', summary: 'Version 3' }))).toEqual({ stepId: 's1', status: 'ok', summary: 'Version 3' });
+    expect(shown(event('message.completed', { messageId: 'm1', text: 'The plan is fine.' }))).toEqual({ messageId: 'm1', text: 'The plan is fine.' });
+
+    const hiddenStep = shown(event('step.started', { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] }));
+    expect(hiddenStep).toEqual({ stepId: 's2', hidden: true, source: 'Finance' });
+    expect(shown(event('step.finished', { stepId: 's2', status: 'ok', summary: 'Version 7' }))).toEqual({ stepId: 's2', status: 'ok', hidden: true, source: 'Finance' });
+    // A later step in a folder the reader opens still shows...
+    expect(shown(event('step.started', { stepId: 's3', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read brief.md', roots: [DESIGN] }))).toMatchObject({ title: 'Read brief.md' });
+    // ...but the agent's words after the hidden step don't, nor its approval cards.
+    expect(shown(event('message.delta', { text: 'Revenue was ' }))).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(shown(event('message.completed', { messageId: 'm2', text: 'Revenue was up.' }))).toEqual({ messageId: 'm2', hidden: true, sources: ['Finance'], dataSources: [] });
+    const card = shown(
+      event('approval.requested', {
+        approval: { id: 'a1', runId: 'r1', tool: 'write_file', title: 'Save summary.md', details: 'Otterflo wants to save /General/summary.md.', input: { path: '/General/summary.md', content: 'Revenue was up.' }, status: 'pending', requestedFor: { userId: 'u1', name: 'Alex Morgan' } },
+        roots: [GENERAL],
+      }),
+    );
+    expect(card).toEqual({ approval: { id: 'a1', runId: 'r1', status: 'pending', requestedFor: { userId: 'u1', name: 'Alex Morgan' }, hidden: true, sources: ['Finance'], dataSources: [] } });
+    // A person's answer is never hidden.
+    const resolved = { approvalId: 'a1', status: 'denied', decision: 'deny', by: { userId: 'u1', name: 'Alex Morgan' }, message: 'Not that file.' };
+    expect(shown(event('approval.resolved', resolved))).toEqual(resolved);
+    expect(
+      shown(event('run.finished', { status: 'finished', summary: 'Revenue was up 12%.', usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md', '/Finance/q4.md'], conflicts: [] })),
+    ).toEqual({ status: 'finished', summary: null, usage: { inputTokens: 1, outputTokens: 1, costCents: 0 }, changedFiles: ['/General/summary.md'], conflicts: [], hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(view.usedRoots()).toEqual([GENERAL, FINANCE, DESIGN]);
+  });
+
+  it('shows everything to a reader who can open every folder the run used, without `roots`', () => {
+    const view = new RunEventsView(owner, []);
+    const step = event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] });
+    expect(view.view(step).data).toEqual(withoutRoots(step.data));
+    expect(view.view(event('message.completed', { messageId: 'm1', text: 'Revenue was up.' })).data).toEqual({ messageId: 'm1', text: 'Revenue was up.' });
+    expect(view.view(event('run.failed', { error: 'The model failed.', changedFiles: ['/Finance/q4.md'] })).data).toEqual({ error: 'The model failed.', changedFiles: ['/Finance/q4.md'] });
+  });
+
+  it('counts an event stored before sharing (no roots on record) as every folder its person can open', () => {
+    const view = new RunEventsView(member, [GENERAL, FINANCE]);
+    expect(view.view(event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read plan.md' })).data).toEqual({
+      stepId: 's1',
+      hidden: true,
+      source: 'Finance',
+    });
+    expect(view.view(event('message.delta', { text: 'x' })).data).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+  });
+
+  it("hides a step whose place couldn't be told without naming a folder, and keeps it hidden", () => {
+    // A read of a folder no team has: it counts as every folder Alex opens (fail closed), but used none of them.
+    const read = { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md', roots: [GENERAL, FINANCE], unplaced: true };
+    const view = new RunEventsView(member, [GENERAL, FINANCE]);
+    const shown = (e: StoredRunEvent) => view.view(e).data;
+    expect(shown(event('step.started', read))).toEqual({ stepId: 's1', hidden: true, unplaced: true });
+    expect(shown(event('step.finished', { stepId: 's1', status: 'error', summary: 'No such folder' }))).toEqual({ stepId: 's1', status: 'error', hidden: true, unplaced: true });
+    expect(JSON.stringify(view.view(event('step.started', read)))).not.toContain('Finance');
+    // What follows is hidden as after any step that counts as every folder.
+    expect(shown(event('message.delta', { text: 'x' }))).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+
+    // A reader who opens every folder sees the step as it is, without `unplaced` or `roots`.
+    const open = new RunEventsView(owner, [GENERAL, FINANCE]);
+    expect(open.view(event('step.started', read)).data).toEqual({ stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read old.md' });
+    expect(withoutRoots({ approval: { id: 'a1' }, roots: [GENERAL], unplaced: true })).toEqual({ approval: { id: 'a1' } });
+
+    // A step that works across folders (a search) still names one.
+    const search = new RunEventsView(member, [GENERAL, FINANCE]);
+    expect(search.view(event('step.started', { stepId: 's2', tool: { name: 'search_files', server: 'otterflo' }, title: 'Search', roots: [GENERAL, FINANCE] })).data).toEqual({
+      stepId: 's2',
+      hidden: true,
+      source: 'Finance',
+    });
+  });
+
+  it('applies a change of access at once, to every part after it', () => {
+    const view = new RunEventsView(member, []);
+    view.view(event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] }));
+    expect(view.view(event('message.delta', { text: 'a' })).data).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+    view.setReader(readerFor(teams, { all: false, roots: new Set([GENERAL, FINANCE]) }));
+    expect(view.view(event('message.delta', { text: 'b' })).data).toEqual({ text: 'b' });
+    expect(view.view(event('step.finished', { stepId: 's1', status: 'ok', summary: 'Version 7' })).data).toEqual({ stepId: 's1', status: 'ok', summary: 'Version 7' });
+  });
+});

@@ -1,1 +1,54 @@
-# otterflo
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/readme-banner-dark.png">
+    <img alt="Otterflo: files, tools and agents, in one place." src="docs/brand/readme-banner-light.png" width="100%">
+  </picture>
+</p>
+
+# Otterflo
+
+One shared workspace for a team and its AI agents. Team folders, synced tools and chats live in one file tree. Any agent (Claude Code, Codex, OpenCode, Cursor, Gemini CLI or your own) works in it with the access of the person who asked, and every change can be kept or rewound.
+
+**Status:** pre-alpha. Expect breaking changes.
+
+## Repository layout
+
+Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust) and `packages/` (TypeScript). The sandbox images agents run in live in `sandbox/`.
+
+| Path | What it is | Stack | Status |
+|---|---|---|---|
+| `apps/web` | The workbench: file tree, chat and previews. The same bundle runs inside the desktop app | React, Vite, shadcn/ui | In progress |
+| `apps/api` | Product API: accounts, workspaces, teams, chats, plugins (app accounts through Otterflo Cloud's connect service or on the server, GitHub, databases), the Otterflo Cloud link, access tokens and the MCP server | NestJS | In progress |
+| `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed, on a local folder, S3, R2 or B2 | Rust, axum | In progress |
+| `apps/otterflo-agent` | The built-in agent as its own sandbox image, speaking ACP to the runner | TypeScript, Mastra | In progress |
+| `apps/runner` | Carries out every agent run: a sandbox per conversation (a chat or a task, plus its person), paused between runs, the model, git, storage and package registry proxies, events and approvals. Later it also runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | In progress |
+| `apps/desktop` | Desktop app for macOS, Windows and Linux: the workbench, with the workspace mounted as a folder | Tauri, Rust | Planned |
+| `apps/ios` | iPhone and iPad app | SwiftUI | Planned |
+| `apps/android` | Android app | Kotlin, Jetpack Compose | Planned |
+| `apps/cli` | Command line: sign in, mount, sync and run agents | Rust | Planned |
+| `apps/website` | Website: its own repository, `otterflo/otterflo-website` | Next.js | Moved |
+| `sandbox` | The sandbox images agents run in, their versions, and the scripted models the smoke test uses | Docker | In progress |
+| `crates/otterflo-chunk` | Chunking, hashing and the version format, shared by every client and the server | Rust | In progress |
+| `crates/otterflo-sync` | Sync engine shared by the desktop app and the CLI | Rust | Planned |
+| `crates/otterflo-fuse` | The lazy, per-person workspace view for agents' sandboxes: listed on demand, read by chunk, saved back from a draft | Rust, FUSE (Linux) | In progress: E2B runs mount it by default |
+| `crates/otterflo-core` | Client core for the desktop and mobile apps, with Swift and Kotlin bindings | Rust, UniFFI | Planned |
+| `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
+| `packages/typescript-config` | Shared TypeScript settings | | |
+| `ee/` | Enterprise features under a commercial license | | Planned |
+| `docs/` | Architecture, design and development notes | | |
+
+## Running it locally
+
+Everything runs in Docker. You need Docker (Docker Desktop or OrbStack) and `make`.
+
+| Command | What it does |
+|---|---|
+| `make up` | Builds and starts the whole stack |
+| `make logs` | Follows the logs |
+| `make down` | Stops the stack |
+
+Then open http://app.otterflo.localhost:4300. [docs/development.md](docs/development.md) lists the ports, hostnames and environment variables.
+
+## License
+
+Otterflo is licensed under the [GNU Affero General Public License v3.0](LICENSE). Libraries meant to be embedded in other software, such as `crates/otterflo-chunk`, are MIT-licensed. [LICENSING.md](LICENSING.md) lists what is under which license, and [TRADEMARK.md](TRADEMARK.md) covers the name and logo.
