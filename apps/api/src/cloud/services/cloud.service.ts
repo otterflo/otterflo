@@ -6,12 +6,12 @@ import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import { CloudClient, type CloudCredentials } from '../lib/cloud-client.js';
 import { type CloudTransport, fetchTransport } from '../lib/cloud-transport.js';
 import { CloudError, type CloudServiceName, HOSTED_INSTANCE_ID, keyLast4, OTTERFLO_RELEASE, SERVICES } from '../lib/cloud-wire.js';
 import { FakeCloud, type FakeCloudSeed } from '../lib/fake-cloud.js';
 import type { CloudLinkStatus, KeySource, LinkLimit, LinkServices } from '../entities/cloud-link.entity.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** `hosted` (the service token), `self_hosted` or `off` (contracts/cloud-services.md, CloudLink). */
 export type CloudMode = 'hosted' | 'self_hosted' | 'off';
@@ -57,7 +57,7 @@ const ROW_CACHE_MS = 2_000;
 @Injectable()
 export class CloudService implements OnModuleInit, OnApplicationBootstrap {
   private readonly logger = new Logger(CloudService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
   /** The fake, when `OTTERFLO_CLOUD=fake`: tests and the fake pages drive it. */
   readonly fake: FakeCloud | null;
   readonly client: CloudClient;
@@ -71,8 +71,9 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     @InjectEnv() private readonly env: Env,
+    keyring: Keyring,
   ) {
-    this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('secret-value');
     let transport: CloudTransport = fetchTransport;
     if (env.OTTERFLO_CLOUD === 'fake') {
       this.fake = new FakeCloud({ serviceToken: env.OTTERFLO_CLOUD_SERVICE_TOKEN ?? null, seed: this.seed().cloud });
@@ -150,11 +151,11 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
   }
 
   sealKey(key: string, serverId: string): string {
-    return sealSecretValue(key, this.kek, `cloud-key:${serverId}`);
+    return this.sealer.seal(key, `cloud-key:${serverId}`);
   }
 
   sealEventsSecret(secret: string, serverId: string): string {
-    return sealSecretValue(secret, this.kek, `cloud-events-secret:${serverId}`);
+    return this.sealer.seal(secret, `cloud-events-secret:${serverId}`);
   }
 
   /** The credentials requests carry now, or null when there is no usable link. */
@@ -166,7 +167,7 @@ export class CloudService implements OnModuleInit, OnApplicationBootstrap {
     const row = await this.link();
     if (!row?.key_sealed || row.status === 'revoked') return null;
     try {
-      return { authorization: `Bearer ${openSecretValue(row.key_sealed, this.kek, `cloud-key:${serverId}`)}`, serverId };
+      return { authorization: `Bearer ${this.sealer.openText(row.key_sealed, `cloud-key:${serverId}`)}`, serverId };
     } catch {
       this.logger.error("The Otterflo Cloud key can't be opened (was BETTER_AUTH_SECRET changed?). Link the server again.");
       return null;

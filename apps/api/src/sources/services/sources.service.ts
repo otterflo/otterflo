@@ -23,7 +23,6 @@ import type {
   UpdateSourceDto,
 } from '../dto/sources.dto.js';
 import { Source } from '../entities/source.entity.js';
-import { deriveSourcePasswordKek, openSourcePassword, sealSourcePassword } from '../lib/password-crypto.js';
 import { nameRule } from '../lib/name-rules.js';
 import { merged, newColumns, recommendedRule, withRule } from '../lib/recommended.js';
 import { audienceFor, columnAccess, strictestTables, type TableRules, tableRulesFor, withNewAudience, withoutAudience } from '../lib/rules.js';
@@ -45,6 +44,7 @@ import { RunnersService } from '../../runners/services/runners.service.js';
 import { suggest } from '../lib/suggestions.js';
 import { SourceNoticesService } from './source-notices.service.js';
 import { type RunnerError, SourceRunnerService, type SourceSpec } from './source-runner.service.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** How long the API waits for a runner's answer. */
 export const QUERY_WAIT_MS = 25_000;
@@ -87,7 +87,7 @@ const DEFAULT_AUDIENCE = { id: null, name: 'Default' } as const;
 @Injectable()
 export class SourcesService {
   private readonly logger = new Logger(SourcesService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
 
   constructor(
     @InjectRepository(Source) private readonly sources: Repository<Source>,
@@ -97,9 +97,10 @@ export class SourcesService {
     private readonly runners: RunnersService,
     private readonly notices: SourceNoticesService,
     @InjectEnv() env: Env,
+    keyring: Keyring,
     private readonly agentFiles: AgentFilesNotifier,
   ) {
-    this.kek = deriveSourcePasswordKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('source-password');
   }
 
   // --- who may see what --------------------------------------------------------------------
@@ -193,7 +194,7 @@ export class SourcesService {
               user: input.connection.user,
               sslMode: input.connection.sslMode ?? 'prefer',
             },
-      passwordSealed: !runner && password ? sealSourcePassword(password, this.kek, id) : null,
+      passwordSealed: !runner && password ? this.sealer.seal(password, id) : null,
       schemas: [...new Set(input.schemas ?? ['public'])],
       enforcement: 'checker',
       defaultDbRole: 'otterflo_default',
@@ -260,7 +261,7 @@ export class SourcesService {
       if (JSON.stringify(next) !== JSON.stringify(source.connection)) retest = true;
       source.connection = next;
       if (password !== undefined) {
-        source.passwordSealed = password === null ? null : sealSourcePassword(password, this.kek, source.id);
+        source.passwordSealed = password === null ? null : this.sealer.seal(password, source.id);
         retest = true;
       }
     }
@@ -646,7 +647,7 @@ export class SourcesService {
     let password: string | null = null;
     if (source.passwordSealed) {
       try {
-        password = openSourcePassword(source.passwordSealed, this.kek, source.id);
+        password = this.sealer.openText(source.passwordSealed, source.id);
       } catch {
         // Never log the sealed value: only which source failed.
         this.logger.warn(`The password for source ${source.id} can't be decrypted (was BETTER_AUTH_SECRET changed?)`);

@@ -9,10 +9,10 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import { Routine } from '../entities/routine.entity.js';
 import { type FiringPayload, LIMITS } from '../lib/routine-types.js';
 import { SIGNATURE_HEADER, SIGNATURE_TOLERANCE_SECONDS, verifySignature } from '../lib/signature.js';
-import { deriveWebhookSecretKek, openWebhookSecret } from '../lib/webhook-secret-crypto.js';
 import type { HookAcceptedDto } from '../dto/routines.dto.js';
 import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { RoutineFiringService } from './routine-firing.service.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** Requests one hook may get a minute, signed or not. */
 export const HOOK_RATE_LIMIT = 60;
@@ -60,16 +60,17 @@ export function payloadOf(body: Buffer, contentType: string | undefined): Firing
 @Injectable()
 export class RoutineHooksService {
   private readonly logger = new Logger(RoutineHooksService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
 
   constructor(
     @InjectRepository(Routine) private readonly routines: Repository<Routine>,
     private readonly redis: RedisService,
     private readonly firing: RoutineFiringService,
     @InjectEnv() env: Env,
+    keyring: Keyring,
     private readonly suspensions: SuspensionGate,
   ) {
-    this.kek = deriveWebhookSecretKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('routine-webhook-secret');
   }
 
   async receive(hookId: string, headers: Record<string, string | string[] | undefined>, body: Buffer, now: Date = new Date()): Promise<HookAcceptedDto> {
@@ -81,7 +82,7 @@ export class RoutineHooksService {
 
     let secret: string;
     try {
-      secret = openWebhookSecret(routine.webhookSecretSealed, this.kek, routine.id);
+      secret = this.sealer.openText(routine.webhookSecretSealed, routine.id);
     } catch {
       this.logger.error(`The webhook secret of routine ${routine.id} can't be opened (BETTER_AUTH_SECRET changed?).`);
       throw unauthorized('The signature is not valid.');

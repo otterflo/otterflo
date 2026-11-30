@@ -11,7 +11,6 @@ import { AppError, conflict, forbidden, invalid, notFound, unauthorized, unavail
 import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import type { CloudCredentials } from '../lib/cloud-client.js';
 import {
   challengeOf,
@@ -30,6 +29,7 @@ import {
 import type { LinkRequestStatus } from '../entities/cloud-link-request.entity.js';
 import type { LinkServices } from '../entities/cloud-link.entity.js';
 import { type CloudInstance, CloudService, type LinkRow, STORAGE_IN_USE_MS } from './cloud.service.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** A link request lasts this long (contracts/cloud-services.md, "Sign-in and return"). */
 const REQUEST_MINUTES = 30;
@@ -100,7 +100,7 @@ function sameSecret(a: string, b: string): boolean {
 @Injectable()
 export class CloudLinkService {
   private readonly logger = new Logger(CloudLinkService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
   private usageCache: { at: number; instanceId: string; value: CloudLinkView['usage'] } | null = null;
   private approveReadAt = 0;
 
@@ -109,8 +109,9 @@ export class CloudLinkService {
     private readonly cloud: CloudService,
     @Inject(AUTH) private readonly auth: Auth,
     @InjectEnv() private readonly env: Env,
+    keyring: Keyring,
   ) {
-    this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('secret-value');
   }
 
   // --- who --------------------------------------------------------------------------------------
@@ -225,7 +226,7 @@ export class CloudLinkService {
     const expiresAt = new Date(Date.now() + REQUEST_MINUTES * 60_000);
     await this.db.query(
       `INSERT INTO "cloud_link_requests" ("id", "user_id", "state_hash", "verifier_sealed", "services", "expires_at") VALUES ($1, $2, $3, $4, $5, $6)`,
-      [id, actor.userId, hashLinkState(state), sealSecretValue(verifier, this.kek, `cloud-link-verifier:${id}`), JSON.stringify(services), expiresAt],
+      [id, actor.userId, hashLinkState(state), this.sealer.seal(verifier, `cloud-link-verifier:${id}`), JSON.stringify(services), expiresAt],
     );
     const row = await this.cloud.link();
     const url = linkPageUrl(this.linkPage(), {
@@ -311,7 +312,7 @@ export class CloudLinkService {
     }
     let verifier: string;
     try {
-      verifier = openSecretValue(row.verifier_sealed, this.kek, `cloud-link-verifier:${row.id}`);
+      verifier = this.sealer.openText(row.verifier_sealed, `cloud-link-verifier:${row.id}`);
     } catch {
       await this.finish(row.id, 'failed', 'internal');
       return done('error', 'internal');

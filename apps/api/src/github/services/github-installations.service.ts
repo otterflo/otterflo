@@ -14,6 +14,7 @@ import { RepoMount } from '../entities/repo-mount.entity.js';
 import { installErrorMessage } from '../lib/cloud-github.js';
 import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../lib/github-provider.js';
 import { GITHUB_LIMITS } from '../lib/github-types.js';
+import { Keyring, type MacKeys } from '../../encryption/lib/keyring.js';
 import { readSetupState, signSetupState } from '../lib/github-tokens.js';
 import { providerProblem } from '../lib/provider-errors.js';
 import { requestedByOf } from '../../plugins/lib/connect-client.js';
@@ -48,6 +49,8 @@ export const linkOf = (installation: GithubInstallation): GithubLink => ({ insta
 @Injectable()
 export class GithubInstallationsService {
   private readonly logger = new Logger(GithubInstallationsService.name);
+  /** The install link's state: signed with the keyring's newest key, read with any. */
+  private readonly stateKeys: MacKeys;
 
   constructor(
     @InjectRepository(GithubInstallation) private readonly installations: Repository<GithubInstallation>,
@@ -56,7 +59,10 @@ export class GithubInstallationsService {
     @Inject(GITHUB_PROVIDER) private readonly provider: GithubProvider,
     @InjectEnv() private readonly env: Env,
     private readonly agentFiles: AgentFilesNotifier,
-  ) {}
+    keyring: Keyring,
+  ) {
+    this.stateKeys = keyring.macKeys('github-setup-state');
+  }
 
   /** The provider can serve workspaces now (the cloud provider: while the server is linked with `github` on). */
   isConfigured(): Promise<boolean> {
@@ -116,7 +122,7 @@ export class GithubInstallationsService {
     await this.access.requireAdmin(actor, workspaceId, 'connect GitHub');
     await this.requireConfigured();
     if (await this.forWorkspace(workspaceId)) throw conflict('This workspace is connected to GitHub already. Disconnect it first to install the App somewhere else.');
-    const state = signSetupState(this.env.BETTER_AUTH_SECRET, {
+    const state = signSetupState(this.stateKeys.sign, {
       workspaceId,
       userId: actor.userId,
       exp: Math.floor(Date.now() / 1000) + GITHUB_LIMITS.stateSeconds,
@@ -147,16 +153,16 @@ export class GithubInstallationsService {
     // return this server refuses lets it go again, unless the workspace already had it.
     const release = async () => {
       if (!cloudSession || !this.provider.forget || !/^[0-9]{1,20}$/.test(installationId)) return;
-      const signed = readSetupState(this.env.BETTER_AUTH_SECRET, query.state, 0);
+      const signed = readSetupState(this.stateKeys.verify, query.state, 0);
       if (!signed || (await this.installations.findOneBy({ workspaceId: signed.workspaceId, installationId }))) return;
       await this.provider.forget({ installationId, workspaceId: signed.workspaceId }).catch((error: unknown) => {
         this.logger.warn(`GitHub installation ${installationId} wasn't released at Otterflo Cloud: ${error instanceof Error ? error.message : String(error)}`);
       });
     };
-    const state = readSetupState(this.env.BETTER_AUTH_SECRET, query.state);
+    const state = readSetupState(this.stateKeys.verify, query.state);
     // The cloud's install failed (taken by another workspace, GitHub refused…): nothing was bound here.
     if (cloudSession && query.error) {
-      const signed = state ?? readSetupState(this.env.BETTER_AUTH_SECRET, query.state, 0);
+      const signed = state ?? readSetupState(this.stateKeys.verify, query.state, 0);
       if (signed && signed.userId === actor.userId) slug = await this.slugOf(signed.workspaceId);
       let login: string | null = null;
       if (query.error === 'installation_in_use' && signed && this.provider instanceof CloudGithubProvider) {

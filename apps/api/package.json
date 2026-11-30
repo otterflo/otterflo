@@ -19,6 +19,7 @@
     "db:generate": "pnpm typeorm migration:generate -d src/database/data-source.ts"
   },
   "dependencies": {
+    "@aws-sdk/client-kms": "3.1175.0",
     "@aws-sdk/rds-signer": "3.1175.0",
     "@better-auth/api-key": "1.7.27",
     "@better-auth/cimd": "1.7.27",

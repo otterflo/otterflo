@@ -11,7 +11,6 @@ import { isUuid } from '../../common/lib/ids.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { CreateSecretDto, SecretDto, SecretScopeInputDto, SecretUseDto, UpdateSecretDto } from '../dto/secrets.dto.js';
 import { Secret } from '../entities/secret.entity.js';
-import { deriveSecretKek, openSecretValue, sealSecretValue } from '../lib/secret-crypto.js';
 import {
   folderPath,
   nameProblem,
@@ -26,6 +25,7 @@ import {
   usesProblem,
   valueProblem,
 } from '../lib/secret-rules.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** A secret's row with where it works now and who set it, as one query reads it. */
 export interface SecretRow extends ScopedSecret {
@@ -63,16 +63,17 @@ const personOf = (id: unknown, name: unknown, email: unknown): { userId: string;
 @Injectable()
 export class SecretsService {
   private readonly logger = new Logger(SecretsService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
     @InjectRepository(Secret) private readonly secrets: Repository<Secret>,
     private readonly access: WorkspaceAccessService,
     @InjectEnv() env: Env,
+    keyring: Keyring,
     private readonly agentFiles: AgentFilesNotifier,
   ) {
-    this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('secret-value');
   }
 
   // --- the REST routes ---------------------------------------------------------------------------
@@ -103,7 +104,7 @@ export class SecretsService {
         scopeKey: scopeKey(scope),
         uses,
         routineIds,
-        valueSealed: sealSecretValue(value, this.kek, id),
+        valueSealed: this.sealer.seal(value, id),
         createdBy: actor.userId,
         updatedBy: actor.userId,
       });
@@ -132,7 +133,7 @@ export class SecretsService {
     if (!uses.includes('routines')) changes.routineIds = null;
     else if (input.routineIds !== undefined) changes.routineIds = await this.checkRoutines(workspaceId, input.routineIds);
     if (input.value !== undefined) {
-      changes.valueSealed = sealSecretValue(this.checkValue(input.value), this.kek, row.id);
+      changes.valueSealed = this.sealer.seal(this.checkValue(input.value), row.id);
       changes.updatedAt = new Date();
       changes.updatedBy = actor.userId;
     }
@@ -214,7 +215,7 @@ export class SecretsService {
   /** A row's value, or null when it can't be decrypted (another BETTER_AUTH_SECRET). */
   open(row: Pick<SecretRow, 'id' | 'valueSealed'>): string | null {
     try {
-      return openSecretValue(row.valueSealed, this.kek, row.id);
+      return this.sealer.openText(row.valueSealed, row.id);
     } catch {
       this.logger.warn(`Secret ${row.id} can't be decrypted with this BETTER_AUTH_SECRET`);
       return null;

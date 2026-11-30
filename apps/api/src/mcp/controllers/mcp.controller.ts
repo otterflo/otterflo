@@ -1,6 +1,5 @@
 import { Controller, Delete, Get, Logger, Post, Req, Res } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
-import { createHmac } from 'node:crypto';
 import {
   type AuthInfo,
   type CallToolResult,
@@ -18,6 +17,8 @@ import { mcpResource, workspaceResource } from '../../agent-connections/lib/mcp-
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { mcpCredentialFromHeaders } from '../../auth/lib/api-key-header.js';
+import { Keyring } from '../../encryption/lib/keyring.js';
+import { rotatingRequestStateCodec } from '../lib/rotating-state-codec.js';
 import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
 import { RoutineToolsService } from '../../routines/services/routine-tools.service.js';
@@ -191,8 +192,8 @@ export class McpController {
   });
   /**
    * A 2026-07-28 retry's `requestState`: the card and its call, signed (not encrypted: it carries no
-   * secret) under a key of its own derived from BETTER_AUTH_SECRET, and bound to the method and the
-   * session, valid for as long as the card.
+   * secret) under the keyring's key for it (newest signs, any verifies), and bound to the method and
+   * the session, valid for as long as the card.
    */
   private readonly cardStates;
 
@@ -226,12 +227,17 @@ export class McpController {
     private readonly githubTools: GithubToolsService,
     private readonly suspensions: SuspensionGate,
     @InjectEnv() private readonly env: Env,
+    keyring: Keyring,
   ) {
-    this.cardStates = createRequestStateCodec<CardState>({
-      key: createHmac('sha256', env.BETTER_AUTH_SECRET).update('otterflo:mcp:request-state').digest(),
-      ttlSeconds: LOCAL_CARD_SECONDS,
-      bind: (ctx) => `${ctx.mcpReq.method}\0${String((ctx.http?.authInfo?.extra as { sessionKey?: unknown } | undefined)?.sessionKey ?? '')}`,
-    });
+    this.cardStates = rotatingRequestStateCodec(
+      keyring.macKeys('mcp-request-state'),
+      (key) =>
+        createRequestStateCodec<CardState>({
+          key,
+          ttlSeconds: LOCAL_CARD_SECONDS,
+          bind: (ctx) => `${ctx.mcpReq.method}\0${String((ctx.http?.authInfo?.extra as { sessionKey?: unknown } | undefined)?.sessionKey ?? '')}`,
+        }),
+    );
   }
 
   @Post()

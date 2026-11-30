@@ -2,11 +2,11 @@ import { Injectable, type OnApplicationShutdown } from '@nestjs/common';
 import { invalid } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import { FakeMailClient } from '../lib/mail/fake-mail-client.js';
 import { ImapMailClient } from '../lib/mail/imap-mail-client.js';
 import type { MailClient, MailLogin } from '../lib/mail/mail-client.js';
 import type { AccountMail } from '../entities/plugin-account.entity.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** The IMAP login a form sends (PrimaryAPI's ImapCredentialsSchema), checked. */
 export interface MailForm {
@@ -72,10 +72,13 @@ export class MailClientService implements OnApplicationShutdown {
   readonly client: MailClient | null;
   /** The fake, when `IMAP_PLUGIN=fake`: tests read and drive it. */
   readonly fake: FakeMailClient | null;
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
 
-  constructor(@InjectEnv() private readonly env: Env) {
-    this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
+  constructor(
+    @InjectEnv() private readonly env: Env,
+    keyring: Keyring,
+  ) {
+    this.sealer = keyring.sealer('secret-value');
     if (env.IMAP_PLUGIN === 'fake') {
       this.fake = new FakeMailClient({ allowPrivateHosts: env.ALLOW_PRIVATE_MAIL_HOSTS });
       this.client = this.fake;
@@ -91,14 +94,14 @@ export class MailClientService implements OnApplicationShutdown {
   }
 
   seal(accountId: string, which: 'mail-password' | 'smtp-password', value: string): string {
-    return sealSecretValue(value, this.kek, `plugin-account:${accountId}:${which}`);
+    return this.sealer.seal(value, `plugin-account:${accountId}:${which}`);
   }
 
   /** A direct mailbox's login, its passwords opened. Throws when they can't be opened. */
   login(account: { id: string; mail: AccountMail | null; password_sealed: string | null; smtp_password_sealed: string | null }): MailLogin {
     if (!account.mail || !account.password_sealed) throw new Error('This mailbox has no saved login.');
-    const password = openSecretValue(account.password_sealed, this.kek, `plugin-account:${account.id}:mail-password`);
-    const smtpPassword = account.smtp_password_sealed ? openSecretValue(account.smtp_password_sealed, this.kek, `plugin-account:${account.id}:smtp-password`) : undefined;
+    const password = this.sealer.openText(account.password_sealed, `plugin-account:${account.id}:mail-password`);
+    const smtpPassword = account.smtp_password_sealed ? this.sealer.openText(account.smtp_password_sealed, `plugin-account:${account.id}:smtp-password`) : undefined;
     const mail = account.mail;
     return {
       email: mail.email,

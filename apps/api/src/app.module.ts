@@ -12,6 +12,7 @@ import { CloudModule } from './cloud/cloud.module.js';
 import { CommentsModule } from './comments/comments.module.js';
 import { AppConfigModule } from './config/config.module.js';
 import { DatabaseModule } from './database/database.module.js';
+import { EncryptionModule } from './encryption/encryption.module.js';
 import { DesignModule } from './design/design.module.js';
 import { DesignReviewModule } from './design-review/design-review.module.js';
 import { DesignDataModule } from './design-data/design-data.module.js';
@@ -63,6 +64,7 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
 @Module({
   imports: [
     AppConfigModule,
+    EncryptionModule,
     DatabaseModule,
     RedisModule,
     StorageModule,

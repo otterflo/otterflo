@@ -1,8 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import { InjectEnv } from '../../config/config.module.js';
-import type { Env } from '../../config/lib/env.js';
 import { rateLimited, unauthorized } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { RedisService } from '../../redis/services/redis.service.js';
@@ -12,7 +10,8 @@ import { primaryRole } from '../../workspaces/services/workspace-access.service.
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import type { Actor } from '../lib/actor.js';
 import { API_KEY_RATE_LIMIT } from '../lib/auth.options.js';
-import { deriveRunTokenKey, signRunToken, verifyRunToken } from '../lib/run-token.js';
+import { Keyring, type MacKeys } from '../../encryption/lib/keyring.js';
+import { signRunToken, verifyRunToken } from '../lib/run-token.js';
 
 export interface MintedRunToken {
   token: string;
@@ -45,21 +44,21 @@ const rateKey = (runId: string, window: number) => `otterflo:mcp:rate:run:${runI
 @Injectable()
 export class RunTokensService {
   private readonly logger = new Logger(RunTokensService.name);
-  private readonly key: Buffer;
+  private readonly keys: MacKeys;
 
   constructor(
-    @InjectEnv() env: Env,
+    keyring: Keyring,
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly redis: RedisService,
   ) {
-    this.key = deriveRunTokenKey(env.BETTER_AUTH_SECRET);
+    this.keys = keyring.macKeys('run-token');
   }
 
   mint(input: { runId: string; userId: string; workspaceId: string; agent: ActingAgent; ttlSeconds: number }): MintedRunToken {
     const exp = Math.floor(Date.now() / 1000) + Math.max(60, Math.floor(input.ttlSeconds));
     const token = signRunToken(
       { v: 1, run: input.runId, sub: input.userId, ws: input.workspaceId, act: { id: input.agent.id, name: input.agent.name }, exp },
-      this.key,
+      this.keys.sign,
     );
     return { token, expiresAt: new Date(exp * 1000) };
   }
@@ -73,7 +72,7 @@ export class RunTokensService {
   async authenticate(token: string): Promise<Actor> {
     let claims;
     try {
-      claims = verifyRunToken(token, this.key);
+      claims = verifyRunToken(token, this.keys.verify);
     } catch {
       throw unauthorized('This run token is not valid or has expired.');
     }

@@ -2,11 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { conflict, unavailable } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { ownerTag } from '../../cloud/lib/cloud-wire.js';
 import { CloudService, type ServiceBlock } from '../../cloud/services/cloud.service.js';
 import type { ConnectClient } from '../lib/connect-client.js';
 import { FakeConnect, type FakeConnectSeed } from '../lib/fake-connect-client.js';
 import { HttpConnectClient } from '../lib/live-connect-client.js';
+import { OwnerTagsService } from './owner-tags.service.js';
 
 /** Why accounts through the connect service can't be used here, in plain words. */
 export const BLOCK_MESSAGES: Record<ServiceBlock, string> = {
@@ -32,6 +32,7 @@ export class ConnectService {
   constructor(
     private readonly cloud: CloudService,
     @InjectEnv() private readonly env: Env,
+    private readonly ownerTags: OwnerTagsService,
   ) {
     this.client = new HttpConnectClient(cloud.client, () => cloud.instanceId());
     if (cloud.fake) {
@@ -59,8 +60,8 @@ export class ConnectService {
     return this.client;
   }
 
-  /** An account's owner tag at the connect service: `workspace`, or `person:<opaque>` (no names, no emails). */
-  ownerTag(workspaceId: string, ownerKind: 'workspace' | 'person', userId: string | null): string {
-    return ownerTag(this.env.BETTER_AUTH_SECRET, workspaceId, ownerKind === 'workspace' || !userId ? { kind: 'workspace' } : { kind: 'person', userId });
+  /** An account's owner tag at the connect service: `workspace`, or `person:<opaque>` (no names, no emails), kept in the database. */
+  ownerTag(workspaceId: string, ownerKind: 'workspace' | 'person', userId: string | null): Promise<string> {
+    return this.ownerTags.tag(workspaceId, ownerKind, userId);
   }
 }

@@ -1,9 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { BindingRefresh } from '@otterflo/design';
-import { InjectEnv } from '../../config/config.module.js';
-import type { Env } from '../../config/lib/env.js';
+import { Keyring } from '../../encryption/lib/keyring.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { deriveCacheKey, KEEP_SECONDS, open, REFRESH_EVERY_SECONDS, refreshKey, seal } from '../lib/result-cache.js';
+import { KEEP_SECONDS, open, REFRESH_EVERY_SECONDS, refreshKey, seal } from '../lib/result-cache.js';
 
 /** A binding's result as cached: what the query answered, already masked for the level set in its key. */
 export interface CachedResult {
@@ -25,9 +24,10 @@ export class BindingCacheService {
 
   constructor(
     private readonly redis: RedisService,
-    @InjectEnv() env: Env,
+    keyring: Keyring,
   ) {
-    this.key = deriveCacheKey(env.BETTER_AUTH_SECRET);
+    // A cache: what an older key sealed reads as a miss after a rotation, and is made again.
+    this.key = keyring.current('design-data-cache');
   }
 
   async get(cacheKey: string): Promise<CachedResult | null> {

@@ -21,11 +21,11 @@ import {
 } from '../lib/model-catalog.js';
 import type { CreateModelProviderDto, ModelProviderDto } from '../dto/model-providers.dto.js';
 import { privateEndpointProblem } from '../lib/private-endpoints.js';
-import { deriveProviderKeyKek, openProviderKey, sealProviderKey } from '../lib/provider-key-crypto.js';
 import { INCLUDED_PROVIDER_ID, type IncludedModels, includedModelsFrom, isIncludedModel } from '../lib/included-models.js';
 import { CLOUD_PROVIDER_ID, type CloudModelList, cloudDefault, cloudFastModel, cloudHas, cloudPrices } from '../lib/cloud-models.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
 import { CloudModelsService } from './cloud-models.service.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** What the runner needs to call a model. The key stays in the runner's memory. */
 export interface ModelCredentials {
@@ -55,7 +55,7 @@ function pickProvider(rows: ModelProvider[], model: RunModel): ModelProvider | u
 @Injectable()
 export class ModelProvidersService {
   private readonly logger = new Logger(ModelProvidersService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
   /** ALLOW_PRIVATE_MODEL_ENDPOINTS: off refuses base URLs on private networks. */
   private readonly allowPrivateEndpoints: boolean;
   /** The deployment's included models, or null when it includes none. */
@@ -66,9 +66,10 @@ export class ModelProvidersService {
     @InjectRepository(AgentSettings) private readonly settings: Repository<AgentSettings>,
     private readonly access: WorkspaceAccessService,
     @InjectEnv() env: Env,
+    keyring: Keyring,
     readonly cloud: CloudModelsService,
   ) {
-    this.kek = deriveProviderKeyKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('model-provider-key');
     this.allowPrivateEndpoints = env.ALLOW_PRIVATE_MODEL_ENDPOINTS;
     this.included = includedModelsFrom(env);
   }
@@ -168,7 +169,7 @@ export class ModelProvidersService {
         provider,
         label,
         baseUrl: input.baseUrl?.replace(/\/+$/, '') ?? null,
-        apiKeySealed: input.apiKey ? sealProviderKey(input.apiKey, this.kek, id) : null,
+        apiKeySealed: input.apiKey ? this.sealer.seal(input.apiKey, id) : null,
         models: [...new Set(input.models ?? [])],
         addedBy: actor.userId,
       }),
@@ -246,7 +247,7 @@ export class ModelProvidersService {
     let keyUnreadable = false;
     if (row?.apiKeySealed) {
       try {
-        apiKey = openProviderKey(row.apiKeySealed, this.kek, row.id);
+        apiKey = this.sealer.openText(row.apiKeySealed, row.id);
       } catch {
         keyUnreadable = true;
         // Never log the sealed value: only which provider failed.

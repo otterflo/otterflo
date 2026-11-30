@@ -76,14 +76,28 @@ export function linkPageUrl(
 }
 
 /**
- * The `owner` tag a plugin account's session carries (contracts/plugins.md, "Mapping to the
- * connect service"): `workspace`, or `person:<opaque>`, an HMAC of the person's id in the
- * workspace with a key derived from BETTER_AUTH_SECRET. No names, no emails; the same person in
- * another workspace gets another tag.
+ * The `owner` tag a plugin account's session carried before tags were kept in the database
+ * (contracts/plugins.md, "Mapping to the connect service"): `workspace`, or `person:<opaque>`, an
+ * HMAC of the person's id in the workspace with a key derived from BETTER_AUTH_SECRET. No names, no
+ * emails; the same person in another workspace gets another tag.
  */
 export function ownerTag(secret: string, workspaceId: string, owner: { kind: 'workspace' } | { kind: 'person'; userId: string }): string {
   if (owner.kind === 'workspace') return 'workspace';
   const key = Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), Buffer.from('otterflo-api'), Buffer.from('otterflo/cloud-owner-tag/v1'), 32));
-  const mac = createHmac('sha256', key).update(`${workspaceId.toLowerCase()}:${owner.userId.toLowerCase()}`).digest('base64url');
+  return legacyOwnerTag(key, workspaceId, owner.userId);
+}
+
+/**
+ * A person's tag the way it was made before tags were kept in the database (plugins/services/
+ * owner-tags.service.ts stores these as they are): an HMAC of the workspace and person under `key`,
+ * the keyring's legacy `cloud-owner-tag` key.
+ */
+export function legacyOwnerTag(key: Buffer, workspaceId: string, userId: string): string {
+  const mac = createHmac('sha256', key).update(`${workspaceId.toLowerCase()}:${userId.toLowerCase()}`).digest('base64url');
   return `person:${mac.slice(0, 32)}`;
+}
+
+/** A new person's tag: `person:` and 32 random base64url characters, kept in the database. */
+export function newOwnerTag(): string {
+  return `person:${randomBytes(24).toString('base64url')}`;
 }

@@ -6,6 +6,7 @@ import type { Actor } from '../../../auth/lib/actor.js';
 import type { Env } from '../../../config/lib/env.js';
 import type { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import type { Secret } from '../../entities/secret.entity.js';
+import { Keyring } from '../../../encryption/lib/keyring.js';
 import { deriveSecretKek, openSecretValue } from '../../lib/secret-crypto.js';
 import { SecretsService } from '../secrets.service.js';
 
@@ -64,7 +65,7 @@ function setup(role: 'owner' | 'member' = 'owner') {
   // Who a secret's change touches: everyone's generated AGENTS.md names the secrets (contracts/agents-anywhere.md).
   const touches: unknown[][] = [];
   const agentFiles = { touch: async (...args: unknown[]) => void touches.push(args) } as unknown as AgentFilesNotifier;
-  const service = new SecretsService(db, secrets, access, { BETTER_AUTH_SECRET: AUTH_SECRET } as Env, agentFiles);
+  const service = new SecretsService(db, secrets, access, { BETTER_AUTH_SECRET: AUTH_SECRET } as Env, new Keyring([], AUTH_SECRET), agentFiles);
   return { service, stored, touches };
 }
 
@@ -104,7 +105,7 @@ describe('SecretsService', () => {
     await service.create(alex, WORKSPACE, { name: 'SENDGRID_API_KEY', value: VALUE, scope: { kind: 'workspace' }, uses: ['chats'] });
     const [row] = await service.rows(WORKSPACE);
     expect(service.open(row!)).toBe(VALUE);
-    const other = new SecretsService({} as DataSource, {} as Repository<Secret>, {} as WorkspaceAccessService, { BETTER_AUTH_SECRET: 'another-secret' } as Env, {} as AgentFilesNotifier);
+    const other = new SecretsService({} as DataSource, {} as Repository<Secret>, {} as WorkspaceAccessService, { BETTER_AUTH_SECRET: 'another-secret' } as Env, new Keyring([], 'another-secret'), {} as AgentFilesNotifier);
     expect(other.open({ id: stored[0]!.id!, valueSealed: stored[0]!.valueSealed! })).toBeNull();
   });
 

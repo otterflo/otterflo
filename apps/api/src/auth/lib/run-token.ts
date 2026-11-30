@@ -23,7 +23,7 @@ export interface RunTokenClaims {
 const SALT = Buffer.from('otterflo-api');
 const INFO = Buffer.from('otterflo/run-token/v1');
 
-/** The HMAC key for run tokens, derived from BETTER_AUTH_SECRET. */
+/** The HMAC key for run tokens the way it was derived from BETTER_AUTH_SECRET before the keyring (encryption/lib/purposes.ts). */
 export function deriveRunTokenKey(secret: string): Buffer {
   return Buffer.from(hkdfSync('sha256', Buffer.from(secret, 'utf8'), SALT, INFO, 32));
 }
@@ -35,14 +35,17 @@ export function signRunToken(claims: RunTokenClaims, key: Buffer): string {
   return `${RUN_TOKEN_PREFIX}${payload}.${sign(payload, key)}`;
 }
 
-/** The claims of a valid, unexpired token. Throws with the reason otherwise. */
-export function verifyRunToken(token: string, key: Buffer, now = Math.floor(Date.now() / 1000)): RunTokenClaims {
+/** The claims of a valid, unexpired token signed with `key`, or any of `key` (the keyring's keys, newest first). Throws with the reason otherwise. */
+export function verifyRunToken(token: string, key: Buffer | readonly Buffer[], now = Math.floor(Date.now() / 1000)): RunTokenClaims {
   if (!token.startsWith(RUN_TOKEN_PREFIX)) throw new Error('Not a run token');
   const [payload, signature, ...rest] = token.slice(RUN_TOKEN_PREFIX.length).split('.');
   if (!payload || !signature || rest.length) throw new Error('Malformed run token');
-  const expected = Buffer.from(sign(payload, key));
   const actual = Buffer.from(signature);
-  if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) throw new Error('Bad signature');
+  const signed = (Array.isArray(key) ? key : [key as Buffer]).some((k) => {
+    const expected = Buffer.from(sign(payload, k));
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
+  });
+  if (!signed) throw new Error('Bad signature');
   let claims: Partial<RunTokenClaims>;
   try {
     claims = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Partial<RunTokenClaims>;

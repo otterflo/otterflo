@@ -10,7 +10,6 @@ import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { type ConnectAccount, type RequestedBy, requestedByOf } from '../lib/connect-client.js';
 import { CLIENT_CREDENTIAL_REFUSALS, shopDomain } from '../lib/merchant-apps.js';
@@ -19,6 +18,7 @@ import type { FlowStatus } from '../entities/plugin-connect-flow.entity.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService, mailOf, parseMailForm } from './mail-client.service.js';
 import { type AccountView, PluginAccountsService, providerName } from './plugin-accounts.service.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** A flow lasts this long, then ends `expired` and its session is ended. */
 const FLOW_MINUTES = 30;
@@ -147,7 +147,7 @@ function errorDetails(error: { code?: string; accountId?: string | null; handle?
 @Injectable()
 export class ConnectFlowsService {
   private readonly logger = new Logger(ConnectFlowsService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
 
   constructor(
     @InjectDataSource() private readonly db: DataSource,
@@ -157,9 +157,10 @@ export class ConnectFlowsService {
     private readonly mail: MailClientService,
     private readonly redis: RedisService,
     @InjectEnv() private readonly env: Env,
+    keyring: Keyring,
     private readonly agentFiles: AgentFilesNotifier,
   ) {
-    this.kek = deriveSecretKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('secret-value');
   }
 
   /** Who may add an account of this owner: anyone their own, owners and admins the workspace's (default 1). */
@@ -195,7 +196,7 @@ export class ConnectFlowsService {
    * account the connect service answers must carry the owner tag of who started the flow, in its
    * workspace (the tag is per workspace and person), or nothing is saved.
    */
-  private ownerTagOf(owner: Ownership): string {
+  private ownerTagOf(owner: Ownership): Promise<string> {
     return this.connect.ownerTag(owner.workspaceId, owner.ownerKind, owner.ownerKind === 'person' ? owner.userId : null);
   }
 
@@ -259,7 +260,7 @@ export class ConnectFlowsService {
       session = await client.startSession(input.workspaceId, {
         accountId: input.accountId,
         provider: input.provider,
-        owner: this.connect.ownerTag(input.workspaceId, input.ownerKind, ownerUserId),
+        owner: await this.connect.ownerTag(input.workspaceId, input.ownerKind, ownerUserId),
         reconnect: input.reconnect,
         redirectUrl: `${this.env.API_PUBLIC_URL}/v1/plugins/connect/return/${state}`,
         requestedBy: input.requestedBy,
@@ -281,7 +282,7 @@ export class ConnectFlowsService {
         input.reconnect,
         JSON.stringify(input.usedBy),
         session.id,
-        sealSecretValue(session.url, this.kek, `plugin-flow:${id}`),
+        this.sealer.seal(session.url, `plugin-flow:${id}`),
         hashState(state),
         FLOW_MINUTES,
       ],
@@ -299,7 +300,7 @@ export class ConnectFlowsService {
     let url: string | null = null;
     if (flow.status === 'pending' && flow.continue_url_sealed) {
       try {
-        url = openSecretValue(flow.continue_url_sealed, this.kek, `plugin-flow:${flow.id}`);
+        url = this.sealer.openText(flow.continue_url_sealed, `plugin-flow:${flow.id}`);
       } catch {
         url = null;
       }
@@ -478,7 +479,7 @@ export class ConnectFlowsService {
       await this.finish(flow, 'failed', { code: 'not_confirmed', message: ERROR_MESSAGES.not_confirmed });
       return;
     }
-    if (account.owner !== this.ownerTagOf(owner)) {
+    if (account.owner !== (await this.ownerTagOf(owner))) {
       await this.ownerMismatch('a sign-in', flow.workspace_id, accountId, sameAccount && !refreshed && !existing);
       await this.finish(flow, 'failed', { code: 'owner_mismatch', message: ERROR_MESSAGES.owner_mismatch });
       return;
@@ -519,7 +520,7 @@ export class ConnectFlowsService {
     if (!flow || !isUuid(accountId) || (await this.accounts.row(accountId))) return false;
     const account = await this.connect.client.account(flow.workspace_id, accountId).catch(() => null);
     if (!account || account.status === 'revoked') return false;
-    if (account.owner !== this.ownerTagOf(this.flowOwner(flow))) {
+    if (account.owner !== (await this.ownerTagOf(this.flowOwner(flow)))) {
       await this.ownerMismatch('a consent', flow.workspace_id, accountId, false);
       return false;
     }
@@ -596,7 +597,7 @@ export class ConnectFlowsService {
   private async saveNow(actor: Actor, workspaceId: string, ownerKind: 'workspace' | 'person', requested: string, usedBy: ReadonlyArray<{ teamId: string; subpath: string | null }>, account: ConnectAccount): Promise<string> {
     const owner: Ownership = { workspaceId, ownerKind, userId: actor.userId };
     const existing = await this.accounts.row(account.accountId);
-    if (account.owner !== this.ownerTagOf(owner) || (existing && !ownedBy(existing, owner))) {
+    if (account.owner !== (await this.ownerTagOf(owner)) || (existing && !ownedBy(existing, owner))) {
       await this.ownerMismatch(`connecting ${providerName(account.provider)}`, workspaceId, account.accountId, !existing && account.accountId === requested);
       throw conflict(ERROR_MESSAGES.owner_mismatch, { reason: 'owner_mismatch' });
     }
@@ -620,7 +621,7 @@ export class ConnectFlowsService {
     const accountId = randomUUID();
     let account: ConnectAccount;
     try {
-      account = await client.connectWithKey(workspaceId, { accountId, provider, owner: this.connect.ownerTag(workspaceId, ownerKind, actor.userId), apiKey: input.apiKey.trim() });
+      account = await client.connectWithKey(workspaceId, { accountId, provider, owner: await this.connect.ownerTag(workspaceId, ownerKind, actor.userId), apiKey: input.apiKey.trim() });
     } catch (error) {
       throw this.refusal(error);
     }
@@ -653,7 +654,7 @@ export class ConnectFlowsService {
     const accountId = randomUUID();
     let account: ConnectAccount;
     try {
-      account = await client.connectWithClientCredentials(workspaceId, { accountId, provider, owner: this.connect.ownerTag(workspaceId, ownerKind, actor.userId), clientId, clientSecret, ...(shop ? { shop } : {}) });
+      account = await client.connectWithClientCredentials(workspaceId, { accountId, provider, owner: await this.connect.ownerTag(workspaceId, ownerKind, actor.userId), clientId, clientSecret, ...(shop ? { shop } : {}) });
     } catch (error) {
       if (error instanceof CloudError && error.status === 400) {
         const reason = typeof error.details?.reason === 'string' ? error.details.reason : null;
@@ -700,7 +701,7 @@ export class ConnectFlowsService {
       const client = await this.connect.require();
       let result;
       try {
-        result = await client.connectMailbox(workspaceId, { accountId, owner: this.connect.ownerTag(workspaceId, ownerKind, actor.userId), login: form, dryRun });
+        result = await client.connectMailbox(workspaceId, { accountId, owner: await this.connect.ownerTag(workspaceId, ownerKind, actor.userId), login: form, dryRun });
       } catch (error) {
         throw this.refusal(error);
       }

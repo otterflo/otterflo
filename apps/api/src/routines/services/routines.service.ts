@@ -39,13 +39,13 @@ import { Routine } from '../entities/routine.entity.js';
 import { type Action, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
 import { newHookId, newWebhookSecret } from '../lib/signature.js';
 import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, type TriggerInput, withNextSlots } from '../lib/triggers.js';
-import { deriveWebhookSecretKek, sealWebhookSecret } from '../lib/webhook-secret-crypto.js';
 import { RoutineFoldersService, type FolderRef, type Reach, type TeamFolder } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RoutinePluginsService } from './routine-plugins.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import type { FiringPlugin, PluginTrigger } from '../lib/routine-types.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 /** Creates in one workspace take turns, so its 100 can't be passed (two-key form, "ofau"). */
 const WORKSPACE_LOCK = 0x6f66_6175;
@@ -89,7 +89,7 @@ export function actorFor(user: Pick<User, 'id' | 'name' | 'email' | 'image'>, wo
  */
 @Injectable()
 export class RoutinesService {
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
   private readonly publicUrl: string;
 
   constructor(
@@ -103,12 +103,13 @@ export class RoutinesService {
     private readonly notices: RoutineNoticesService,
     private readonly searchIndex: SearchIndexService,
     @InjectEnv() env: Env,
+    keyring: Keyring,
     private readonly runnerTargets: RunnerTargetsService,
     private readonly plugins: RoutinePluginsService,
     private readonly listening: RoutineListeningService,
     private readonly runLocations: RunLocationSettingsService,
   ) {
-    this.kek = deriveWebhookSecretKek(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('routine-webhook-secret');
     this.publicUrl = env.API_PUBLIC_URL;
   }
 
@@ -276,7 +277,7 @@ export class RoutinesService {
           chatId,
           nextRunAt: nextRunOf(triggers),
           hookId: secret ? newHookId() : null,
-          webhookSecretSealed: secret ? sealWebhookSecret(secret, this.kek, id) : null,
+          webhookSecretSealed: secret ? this.sealer.seal(secret, id) : null,
           consecutiveFailures: 0,
         }),
       );
@@ -320,7 +321,7 @@ export class RoutinesService {
       if (hasWebhook(triggers) && !current.hookId) {
         secret = newWebhookSecret();
         patch.hookId = newHookId();
-        patch.webhookSecretSealed = sealWebhookSecret(secret, this.kek, current.id);
+        patch.webhookSecretSealed = this.sealer.seal(secret, current.id);
       } else if (!hasWebhook(triggers)) {
         patch.hookId = null;
         patch.webhookSecretSealed = null;
@@ -417,7 +418,7 @@ export class RoutinesService {
         pausedBy: actor.userId,
         consecutiveFailures: 0,
         chatId,
-        ...(secret ? { hookId: newHookId(), webhookSecretSealed: sealWebhookSecret(secret, this.kek, fresh.id) } : {}),
+        ...(secret ? { hookId: newHookId(), webhookSecretSealed: this.sealer.seal(secret, fresh.id) } : {}),
         updatedAt: () => 'now()',
       } as never);
       const stillMember = (await this.folders.reach(fresh.workspaceId, previousOwner, tx)).role !== null;
@@ -445,7 +446,7 @@ export class RoutinesService {
     const secret = newWebhookSecret();
     await this.routines.update(
       { id: view.routine.id },
-      { webhookSecretSealed: sealWebhookSecret(secret, this.kek, view.routine.id), updatedAt: () => 'now()' } as never,
+      { webhookSecretSealed: this.sealer.seal(secret, view.routine.id), updatedAt: () => 'now()' } as never,
     );
     return { hookId: view.routine.hookId, url: this.hookUrl(view.routine.hookId), secret };
   }

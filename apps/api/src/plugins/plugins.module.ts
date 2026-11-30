@@ -21,6 +21,8 @@ import { CARD_MEDIA_FETCH_POLICY, DEFAULT_CARD_MEDIA_POLICY } from './lib/card-m
 import { CardMediaService } from './services/card-media.service.js';
 import { ConnectFlowsService } from './services/connect-flows.service.js';
 import { ConnectService } from './services/connect.service.js';
+import { OwnerTagsService } from './services/owner-tags.service.js';
+import { PluginOwnerTag } from './entities/plugin-owner-tag.entity.js';
 import { MailClientService } from './services/mail-client.service.js';
 import { MailSettingsService } from './services/mail-settings.service.js';
 import { PluginAccountsService } from './services/plugin-accounts.service.js';
@@ -37,7 +39,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, Run]),
+    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, Run]),
     CloudModule,
     WorkspacesModule,
     TasksModule,
@@ -56,6 +58,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
   ],
   providers: [
     ConnectService,
+    OwnerTagsService,
     MailClientService,
     MailSettingsService,
     PluginAccountsService,

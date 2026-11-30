@@ -24,7 +24,7 @@ The return goes to `API_PUBLIC_URL`, so it must be the address browsers reach th
 
 ### The key
 
-- Sealed on your server with the same encryption as secrets (a key derived from `BETTER_AUTH_SECRET`): keep that secret the same, or the server can't open its key and needs linking again.
+- Sealed on your server with the same encryption as secrets: a key from `ENCRYPTION_KEYS`, or derived from `BETTER_AUTH_SECRET` without it ([encryption-keys.md](encryption-keys.md)). Keep the key that sealed it, or the server can't open its key and needs linking again.
 - It never leaves the product API: never sent to a runner, a sandbox or the storage service, never logged, never shown again after linking (only its last 4).
 - **Rotate key** (`POST /v1/server/cloud/key/rotate`) gets a new key; the old one stops at the new one's first use, at most 24 hours later.
 - A pasted key binds to the first server that uses it; another server using it later is refused.

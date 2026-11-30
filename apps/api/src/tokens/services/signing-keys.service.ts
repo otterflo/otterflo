@@ -7,7 +7,7 @@ import type { Env } from '../../config/lib/env.js';
 import { TOKEN_LEEWAY_SECONDS, TOKEN_TTL_SECONDS } from '../lib/access-token.js';
 import { SigningKey } from '../entities/signing-key.entity.js';
 import { generateSigningKeyPair, type JwkSet } from '../lib/jwt.js';
-import { deriveKeyEncryptionKey, openPrivateKey, sealPrivateKey } from '../lib/key-crypto.js';
+import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
 export interface ActiveSigningKey {
   kid: string;
@@ -29,14 +29,15 @@ const RETIRED_GRACE_SECONDS = TOKEN_TTL_SECONDS + TOKEN_LEEWAY_SECONDS + 60;
 @Injectable()
 export class SigningKeysService implements OnApplicationBootstrap {
   private readonly logger = new Logger(SigningKeysService.name);
-  private readonly kek: Buffer;
+  private readonly sealer: Sealer;
   private active: (ActiveSigningKey & { loadedAt: number }) | null = null;
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectEnv() env: Env,
+    keyring: Keyring,
   ) {
-    this.kek = deriveKeyEncryptionKey(env.BETTER_AUTH_SECRET);
+    this.sealer = keyring.sealer('signing-key');
   }
 
   async onApplicationBootstrap(): Promise<void> {
@@ -87,7 +88,7 @@ export class SigningKeysService implements OnApplicationBootstrap {
     const keys = await tx.find(SigningKey, { where: { retiredAt: IsNull() }, order: { createdAt: 'DESC' } });
     for (const key of keys) {
       try {
-        const der = openPrivateKey(key.privateKey, this.kek, key.id);
+        const der = this.sealer.open(key.privateKey, key.id);
         return { kid: key.id, privateKey: createPrivateKey({ key: der, format: 'der', type: 'pkcs8' }) };
       } catch {
         this.logger.warn(`Signing key ${key.id} can't be decrypted (was BETTER_AUTH_SECRET changed?); retiring it`);
@@ -104,7 +105,7 @@ export class SigningKeysService implements OnApplicationBootstrap {
       id: kid,
       algorithm: 'EdDSA',
       publicKey: publicJwk,
-      privateKey: sealPrivateKey(der, this.kek, kid),
+      privateKey: this.sealer.seal(der, kid),
     });
     this.logger.log(`Created signing key ${kid}`);
     return { kid, privateKey };
