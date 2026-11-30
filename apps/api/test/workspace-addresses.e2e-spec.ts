@@ -75,7 +75,7 @@ describe('workspace addresses (e2e)', () => {
         slug: first,
         currentSlug: second,
         member: true,
-        workspace: { id: ws.id, name: 'Acme Software', slug: second, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: expect.any(String) },
+        workspace: { id: ws.id, name: 'Acme Software', slug: second, role: 'owner', plan: null, logo: null, color: null, lastActiveAt: expect.any(String), suspended: null },
         joinRequest: null,
       });
       const { rows } = await t.db.query(`SELECT slug FROM workspace_slugs WHERE workspace_id = $1 ORDER BY created_at, slug`, [ws.id]);
@@ -202,7 +202,7 @@ describe('workspace addresses (e2e)', () => {
         slug,
         currentSlug: slug,
         member: true,
-        workspace: { id, name: 'Acme Software', slug, role: 'owner', plan: null, logo: null, color: '#4A12E0', lastActiveAt: expect.any(String) },
+        workspace: { id, name: 'Acme Software', slug, role: 'owner', plan: null, logo: null, color: '#4A12E0', lastActiveAt: expect.any(String), suspended: null },
         joinRequest: null,
       });
 

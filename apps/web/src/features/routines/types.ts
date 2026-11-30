@@ -118,7 +118,7 @@ export interface RoutineBudget {
 
 export type FiringKind = "schedule" | "event" | "webhook" | "manual" | "plugin";
 export type FiringStatus = "starting" | "started" | "skipped" | "failed_to_start";
-export type SkipReason = "still_running" | "daily_limit" | "budget_spent" | "paused" | "missed" | "lost_access";
+export type SkipReason = "still_running" | "daily_limit" | "budget_spent" | "paused" | "missed" | "lost_access" | "suspended";
 
 export interface LastFiring {
   id: string;

@@ -634,7 +634,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         await this.cancelApprovals(client, run.id);
         const by = cleanPerson(data.by);
         const changes: Record<string, ColumnValue> = isActiveStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
-        return { changes, data: data.reason === 'moved' ? { by, reason: 'moved', movedTo: data.movedTo } : { by } };
+        if (data.reason === 'moved') return { changes, data: { by, reason: 'moved', movedTo: data.movedTo } };
+        // Its workspace was suspended (contracts/product-api.md, "Suspended workspaces").
+        return { changes, data: data.reason === 'workspace_suspended' ? { by, reason: 'workspace_suspended' } : { by } };
       }
       case 'run.finished': {
         await this.cancelApprovals(client, run.id);

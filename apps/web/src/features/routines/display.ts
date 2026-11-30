@@ -163,6 +163,7 @@ export const SKIP_WORDS: Record<SkipReason, string> = {
   paused: "paused",
   missed: "missed while offline",
   lost_access: "lost access",
+  suspended: "workspace suspended",
 };
 
 export interface Outcome {

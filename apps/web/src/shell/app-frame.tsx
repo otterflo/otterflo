@@ -6,6 +6,7 @@ import { SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { rememberWorkspace } from "@/features/workspaces/last-workspace";
+import { SuspendedBanner } from "@/features/workspaces/suspended-banner";
 import { useWorkspaceTab } from "@/features/workspaces/tab-identity";
 import { meQuery, queryKeys } from "@/lib/api/queries";
 import type { Me, WorkspaceSummary } from "@/lib/api/types";
@@ -117,6 +118,7 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
             <CommandPaletteContext value={controls}>
               <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
                 <TitleBar />
+                {workspace.suspended ? <SuspendedBanner name={workspace.name} /> : null}
                 <div className="flex min-h-0 flex-1 flex-col">
                   <Outlet />
                 </div>

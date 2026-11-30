@@ -20,7 +20,9 @@ import { StorageAccessService } from '../../tokens/services/storage-access.servi
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
+import { SUSPENSION_STOPPER, stoppedBeforeStartSummary } from '../../workspaces/lib/suspensions.js';
 import { OperatorListsService } from '../../workspaces/services/operator-lists.service.js';
+import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import {
   canOpenPath,
@@ -319,6 +321,8 @@ export class RunsService {
     private readonly holds: RunHoldsService,
     // SANDBOX_EGRESS_WORKSPACES: which workspaces' runs here may have the internet.
     private readonly lists: OperatorListsService,
+    // A suspended workspace starts no run, from anywhere (contracts/product-api.md, "Suspended workspaces").
+    private readonly suspensions: SuspensionGate,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -355,6 +359,8 @@ export class RunsService {
 
   /** Checks a run's input and fills in the workspace's defaults. Saves nothing. */
   async prepare(start: StartRunInput): Promise<PreparedRun> {
+    // Every start comes here: chats, tasks, comments, routines and their webhooks, API keys, MCP, moves and reroutes.
+    await this.suspensions.refuse(start.workspaceId);
     const settings = await this.settings.resolved(start.workspaceId);
     const agentId = start.agent ?? settings.defaultAgent ?? BUILT_IN_AGENT_ID;
     // `auto` walks the person's run order (or the workspace's otterfloStarts); `cloud` is these runners (contracts/run-locations.md).
@@ -737,18 +743,30 @@ export class RunsService {
     return active.length;
   }
 
-  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }): Promise<void> {
+  /**
+   * Stops every active run of a suspended workspace, on any place, as a person's Stop does, recorded
+   * as stopped by Otterflo for `workspace_suspended` (contracts/product-api.md, "Suspended
+   * workspaces"). Runs already asked to stop are left alone, so doing it again sends nothing new.
+   * Returns how many were asked to stop.
+   */
+  async stopSuspended(workspaceId: string, workspaceName: string): Promise<number> {
+    const active = await this.runs.find({ where: { workspaceId, status: In([...ACTIVE_RUN_STATUSES]), stoppedBy: IsNull() } });
+    for (const run of active) await this.requestStop(run, SUSPENSION_STOPPER, undefined, stoppedBeforeStartSummary(workspaceName));
+    return active.length;
+  }
+
+  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }, suspended?: string): Promise<void> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
     // (it may be starting it now), the stop goes to the runner, which ends the run.
     const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
-    await this.streams.appendEvent(run.id, 'run.stopped', movedTo ? { by, reason: 'moved', movedTo } : { by });
+    await this.streams.appendEvent(run.id, 'run.stopped', movedTo ? { by, reason: 'moved', movedTo } : suspended ? { by, reason: 'workspace_suspended' } : { by });
     if (!stoppedHere) {
       await this.streams.stop(run.id);
       return;
     }
     await this.streams.appendEvent(run.id, 'run.finished', {
       status: 'stopped',
-      summary: `Stopped by ${by.name} before it started.`,
+      summary: suspended ?? `Stopped by ${by.name} before it started.`,
       usage: run.usage,
       changedFiles: [],
     });

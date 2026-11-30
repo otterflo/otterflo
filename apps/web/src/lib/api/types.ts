@@ -23,6 +23,8 @@ export interface WorkspaceSummary {
   color?: string | null;
   /** When the person last made a request in the workspace, for the picker (W90). Older servers leave it out. */
   lastActiveAt?: string | null;
+  /** Set while the server's admins have suspended it (contracts/product-api.md, "Suspended workspaces"). Older servers leave it out. */
+  suspended?: { since: string } | null;
 }
 
 export interface Me {

@@ -12,6 +12,7 @@
     "test": "vitest run",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "typeorm": "node --env-file-if-exists=.env --import @swc-node/register/esm-register ./node_modules/typeorm/cli.js",
+    "cli": "node --env-file-if-exists=.env --import @swc-node/register/esm-register src/cli.ts",
     "db:migrate": "pnpm typeorm migration:run -d src/database/data-source.ts",
     "db:revert": "pnpm typeorm migration:revert -d src/database/data-source.ts",
     "db:show": "pnpm typeorm migration:show -d src/database/data-source.ts",

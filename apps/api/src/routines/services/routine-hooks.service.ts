@@ -11,6 +11,7 @@ import { type FiringPayload, LIMITS } from '../lib/routine-types.js';
 import { SIGNATURE_HEADER, SIGNATURE_TOLERANCE_SECONDS, verifySignature } from '../lib/signature.js';
 import { deriveWebhookSecretKek, openWebhookSecret } from '../lib/webhook-secret-crypto.js';
 import type { HookAcceptedDto } from '../dto/routines.dto.js';
+import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 
 /** Requests one hook may get a minute, signed or not. */
@@ -66,6 +67,7 @@ export class RoutineHooksService {
     private readonly redis: RedisService,
     private readonly firing: RoutineFiringService,
     @InjectEnv() env: Env,
+    private readonly suspensions: SuspensionGate,
   ) {
     this.kek = deriveWebhookSecretKek(env.BETTER_AUTH_SECRET);
   }
@@ -88,6 +90,8 @@ export class RoutineHooksService {
     // Never why: a wrong secret, an old timestamp and no header all look the same.
     if (!check.ok) throw unauthorized('The signature is not valid.');
     await this.takeSignature(hookId, check.signature);
+    // A suspended workspace takes no webhook, said only to the sender holding its secret (contracts/product-api.md, "Suspended workspaces").
+    await this.suspensions.refuse(routine.workspaceId);
 
     const trigger = routine.triggers.find((t) => t.kind === 'webhook')!;
     const contentType = headers['content-type'];

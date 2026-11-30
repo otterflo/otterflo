@@ -17,7 +17,7 @@ export interface MachineAccount {
 
 /** While the server or the workspace turned machines off ("Turned off"). */
 export interface MachineOff {
-  reason: "server" | "workspace";
+  reason: "server" | "workspace" | "suspended";
   since: string;
   deletesAt: string;
   message: string;

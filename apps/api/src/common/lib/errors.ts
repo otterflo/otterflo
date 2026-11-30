@@ -25,6 +25,7 @@ export type ErrorCode =
   | 'invalid_grant'
   | 'authorization_pending' | 'slow_down' | 'expired_token' | 'access_denied' | 'sandbox_time_spent' // runner sign-in codes (RFC 8628) and sandbox time (contracts/run-locations.md)
   | 'machines_off' | 'claude_code_unavailable' | 'signed_in' | 'terminal_open' | 'no_machine' | 'machine_signed_out' // a person's cloud machine (contracts/agent-runs.md)
+  | 'workspace_suspended' // a workspace the server's admins suspended (contracts/product-api.md, "Suspended workspaces")
   | 'internal'
   // Otterflo Cloud's own codes, passed on as the cloud answered them (contracts/cloud-services.md, "The wire").
   | 'service_off'

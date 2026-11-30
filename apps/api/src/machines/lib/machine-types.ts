@@ -13,12 +13,13 @@ export const MACHINE_END_REASONS = ['forgotten', 'expired', 'sandbox_lost', 'acc
 export type MachineEndReason = (typeof MACHINE_END_REASONS)[number];
 
 /**
- * Why a machine is off ("Turned off"): the server stopped offering machines (`MACHINES` off), or
- * the workspace turned Claude Code off. An off machine pauses and takes no runs; after
- * OFF_GRACE_MS still off it is forgotten (`turned_off`), and turned back on before then it is as
- * it was.
+ * Why a machine is off ("Turned off"): the server stopped offering machines (`MACHINES` off), the
+ * workspace turned Claude Code off, or the server's admins suspended the workspace
+ * (contracts/product-api.md, "Suspended workspaces"). An off machine pauses and takes no runs;
+ * after OFF_GRACE_MS still off it is forgotten (`turned_off`), and turned back on before then it
+ * is as it was.
  */
-export const MACHINE_OFF_REASONS = ['server', 'workspace'] as const;
+export const MACHINE_OFF_REASONS = ['server', 'workspace', 'suspended'] as const;
 export type MachineOffReason = (typeof MACHINE_OFF_REASONS)[number];
 export const OFF_GRACE_MS = 7 * 24 * 60 * 60_000;
 
@@ -65,6 +66,7 @@ export const ENDED_RUN: Record<MachineEndReason, string> = {
 const OFF_BECAUSE: Record<MachineOffReason, string> = {
   server: 'this server stopped offering cloud machines',
   workspace: 'this workspace turned Claude Code off',
+  suspended: 'this workspace is suspended',
 };
 
 /** What the account probe keeps (contracts/agent-runs.md, "The account"). Never a token. */

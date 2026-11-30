@@ -13,7 +13,7 @@ export const SESSION_STATES = ['resuming', 'ready', 'paused', 'gone'] as const;
  */
 export type SessionState = (typeof SESSION_STATES)[number];
 
-export const SESSION_END_REASONS = ['start_fresh', 'expired', 'deleted', 'access_lost', 'folder_changed', 'sandbox_lost', 'machine_gone'] as const;
+export const SESSION_END_REASONS = ['start_fresh', 'expired', 'deleted', 'access_lost', 'folder_changed', 'sandbox_lost', 'machine_gone', 'suspended'] as const;
 export type SessionEndReason = (typeof SESSION_END_REASONS)[number];
 
 /** What the runner may report with `gone`: the rest are the API's own reasons. */

@@ -12,6 +12,7 @@ import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { AGENTS_AVAILABLE_KEY, RUN_CONTROL_STREAM, RUN_EVENTS_STREAM } from '../../runs/lib/run-events.js';
 import { SessionsService } from '../../sessions/services/sessions.service.js';
 import { OperatorListsService } from '../../workspaces/services/operator-lists.service.js';
+import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { MachineDto } from '../dto/machines.dto.js';
 import { Machine } from '../entities/machine.entity.js';
@@ -68,6 +69,8 @@ export class MachinesService {
     private readonly access: WorkspaceAccessService,
     // MACHINES_WORKSPACES: which workspaces get machines while MACHINES is on.
     private readonly lists: OperatorListsService,
+    // A suspended workspace's machines are off, and it sets none up (contracts/product-api.md, "Suspended workspaces").
+    private readonly suspensions: SuspensionGate,
     private readonly agentSettings: AgentSettingsService,
     private readonly terminals: MachineTerminalsService,
     private readonly routes: MachineTerminalRoutesService,
@@ -100,6 +103,7 @@ export class MachinesService {
     await this.access.membership(actor, workspaceId);
     const known = await this.liveOf(workspaceId, actor.userId);
     if (known) return { machine: await this.toDto(known, displayName(actor)), created: false };
+    await this.suspensions.refuse(workspaceId);
     if (!(await this.lists.machinesFor(workspaceId))) throw new AppError('machines_off', MACHINES_OFF, 400);
     if ((await this.agentSettings.disabledAgents(workspaceId)).includes(CLAUDE_CODE)) {
       throw new AppError('claude_code_unavailable', CLAUDE_CODE_TURNED_OFF, 400);
@@ -206,14 +210,18 @@ export class MachinesService {
    *   (`turned_off`).
    * An accidental change of a setting never wipes anyone's sign-in at once.
    */
-  async sweep(now = new Date()): Promise<{ accessLost: number; turnedOff: number; turnedOn: number; forgotten: number }> {
+  async sweep(now = new Date(), workspaceId?: string): Promise<{ accessLost: number; turnedOff: number; turnedOn: number; forgotten: number }> {
     const left: Array<{ id: string }> = await this.dataSource.query(
       `SELECT "m"."id" FROM "machines" "m" LEFT JOIN "workspace_members" "wm" ON "wm"."workspace_id" = "m"."workspace_id" AND "wm"."user_id" = "m"."user_id"
        WHERE "m"."state" <> 'gone' AND "wm"."user_id" IS NULL`,
     );
     for (const { id } of left) await this.forgetFor(id, 'access_lost');
     const gone = new Set(left.map((row) => row.id));
-    const live = await this.machines.find({ where: { state: Not('gone') }, select: { id: true, workspaceId: true, offSince: true, offReason: true } });
+    // One workspace's alone when it is suspended or resumed (SuspensionsService), at once.
+    const live = await this.machines.find({
+      where: { state: Not('gone'), ...(workspaceId ? { workspaceId } : {}) },
+      select: { id: true, workspaceId: true, offSince: true, offReason: true },
+    });
     const counts = { accessLost: left.length, turnedOff: 0, turnedOn: 0, forgotten: 0 };
     const offIn = new Map<string, MachineOffReason | null>();
     for (const machine of live) {
@@ -234,8 +242,9 @@ export class MachinesService {
     return counts;
   }
 
-  /** Why a workspace's machines are off now: the server's `MACHINES`, then the workspace's Claude Code switch. */
+  /** Why a workspace's machines are off now: a suspension, the server's `MACHINES`, then the workspace's Claude Code switch. */
   private async offReasonOf(workspaceId: string): Promise<MachineOffReason | null> {
+    if (await this.suspensions.isSuspended(workspaceId)) return 'suspended';
     if (!(await this.lists.machinesFor(workspaceId))) return 'server';
     return (await this.agentSettings.disabledAgents(workspaceId)).includes(CLAUDE_CODE) ? 'workspace' : null;
   }

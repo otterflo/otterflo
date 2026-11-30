@@ -16,6 +16,7 @@ import { GENERAL_TEAM_NAME } from '../../teams/lib/team-colors.js';
 import { Member } from '../../members/entities/member.entity.js';
 import { Workspace } from '../entities/workspace.entity.js';
 import { WorkspaceSlug } from '../entities/workspace-slug.entity.js';
+import { SuspensionGate } from './suspension-gate.service.js';
 import { primaryRole, WorkspaceAccessService } from './workspace-access.service.js';
 import type { CreateWorkspaceDto, UpdateWorkspaceDto, WorkspaceDto, WorkspaceSummaryDto } from '../dto/workspaces.dto.js';
 import { isReservedSlug, SLUG_RULES_MESSAGE, type SlugProblem, slugProblem, slugify, withSuffix } from '../lib/slug.js';
@@ -51,7 +52,14 @@ export class WorkspacesService {
     private readonly access: WorkspaceAccessService,
     private readonly storage: StorageInternalClient,
     @InjectEnv() private readonly env: Env,
+    private readonly suspensions: SuspensionGate,
   ) {}
+
+  /** `suspended` for a workspace's DTO. */
+  private async suspendedOf(workspaceId: string): Promise<{ since: Date } | null> {
+    const since = (await this.suspensions.suspendedSince([workspaceId])).get(workspaceId);
+    return since ? { since } : null;
+  }
 
   /**
    * Each workspace's avatar URL and brand color, set in onboarding (`workspace_branding`,
@@ -110,7 +118,7 @@ export class WorkspacesService {
           this.auth.api.createOrganization({ headers, body: { name, slug }, returnHeaders: true }),
         ),
       );
-      return { id: created.id, name: created.name, slug: created.slug, role: 'owner', plan: null, logo: null, color: null, createdAt: created.createdAt };
+      return { id: created.id, name: created.name, slug: created.slug, role: 'owner', plan: null, logo: null, color: null, suspended: null, createdAt: created.createdAt };
     } catch (error) {
       // The storage workspace stays behind, empty; creating it again is harmless.
       this.logger.warn(`Workspace ${workspaceId} was created in storage but not here: ${String(error)}`);
@@ -122,7 +130,16 @@ export class WorkspacesService {
 
   async get(actor: Actor, workspaceId: string): Promise<WorkspaceDto> {
     const { workspace, role } = await this.access.membership(actor, workspaceId);
-    return { id: workspace.id, name: workspace.name, slug: workspace.slug, role, plan: null, ...(await this.brandOf(workspace.id)), createdAt: workspace.createdAt };
+    return {
+      id: workspace.id,
+      name: workspace.name,
+      slug: workspace.slug,
+      role,
+      plan: null,
+      ...(await this.brandOf(workspace.id)),
+      suspended: await this.suspendedOf(workspace.id),
+      createdAt: workspace.createdAt,
+    };
   }
 
   /** Renames a workspace or changes its slug (owners and admins). */
@@ -145,7 +162,16 @@ export class WorkspacesService {
       }
     }
     const updated = { ...workspace, ...changes };
-    return { id: updated.id, name: updated.name, slug: updated.slug, role, plan: null, ...(await this.brandOf(updated.id)), createdAt: updated.createdAt };
+    return {
+      id: updated.id,
+      name: updated.name,
+      slug: updated.slug,
+      role,
+      plan: null,
+      ...(await this.brandOf(updated.id)),
+      suspended: await this.suspendedOf(updated.id),
+      createdAt: updated.createdAt,
+    };
   }
 
   /** The caller's workspaces (only the key's workspace for an API key), oldest membership first. */
@@ -166,7 +192,8 @@ export class WorkspacesService {
 
   private async summaries(rows: Member[]): Promise<WorkspaceSummaryDto[]> {
     const present = rows.filter((row) => row.workspace);
-    const brands = await this.brands(present.map((row) => row.workspace!.id));
+    const ids = present.map((row) => row.workspace!.id);
+    const [brands, suspended] = await Promise.all([this.brands(ids), this.suspensions.suspendedSince(ids)]);
     return present.map((row) => ({
       id: row.workspace!.id,
       name: row.workspace!.name,
@@ -176,6 +203,7 @@ export class WorkspacesService {
       plan: null,
       ...(brands.get(row.workspace!.id) ?? { logo: null, color: null }),
       lastActiveAt: row.lastActiveAt ?? null,
+      suspended: suspended.has(row.workspace!.id) ? { since: suspended.get(row.workspace!.id)! } : null,
     }));
   }
 

@@ -184,6 +184,15 @@ export class SessionsService {
     );
   }
 
+  /** Ends every live session of a suspended workspace (`suspended`), in every place: their sandboxes go. */
+  async endWorkspace(workspaceId: string): Promise<number> {
+    const live = await this.sessions.find({ where: { workspaceId, endedAt: IsNull() }, select: { id: true } });
+    return this.endAll(
+      live.map((session) => session.id),
+      'suspended',
+    );
+  }
+
   /** Ends every live session on a person's cloud machine: it went (`machine_gone`). */
   async endMachine(machineId: string): Promise<number> {
     if (!isUuid(machineId)) return 0;

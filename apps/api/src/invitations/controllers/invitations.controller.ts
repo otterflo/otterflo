@@ -17,13 +17,17 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { CreateInvitationDto, InvitationDto } from '../dto/invitations.dto.js';
 import { InvitationsService } from '../services/invitations.service.js';
+import { SuspensionGate } from '../../workspaces/services/suspension-gate.service.js';
 
 @ApiTags('Invitations')
 @ApiCookieAuth()
 @ApiBearerAuth()
 @Controller('v1/workspaces/:id/invitations')
 export class InvitationsController {
-  constructor(private readonly invitations: InvitationsService) {}
+  constructor(
+    private readonly invitations: InvitationsService,
+    private readonly suspensions: SuspensionGate,
+  ) {}
 
   @Get()
   @ApiOperation({ summary: 'Pending invitations', description: 'Owners and admins.' })
@@ -44,13 +48,15 @@ export class InvitationsController {
   @ApiCreatedResponse({ type: InvitationDto })
   @ApiForbiddenResponse({ type: ErrorResponse })
   @ApiConflictResponse({ type: ErrorResponse, description: 'They are already a member.' })
-  create(
+  async create(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
     @CurrentActor() actor: Actor,
     @Param('id') id: string,
     @Body() body: CreateInvitationDto,
   ): Promise<InvitationDto> {
+    // A suspended workspace invites no one; its members are told why, anyone else gets the usual 404 (contracts/product-api.md, "Suspended workspaces").
+    await this.suspensions.refuseMember(actor.userId, id);
     return this.invitations.create(req, res, actor, id, body);
   }
 

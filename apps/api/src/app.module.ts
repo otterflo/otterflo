@@ -46,6 +46,7 @@ import { SourcesModule } from './sources/sources.module.js';
 import { SpendRequestsModule } from './spend/spend-requests.module.js';
 import { SpendModule } from './spend/spend.module.js';
 import { StorageModule } from './storage/storage.module.js';
+import { SuspensionsModule } from './suspensions/suspensions.module.js';
 import { TasksModule } from './tasks/tasks.module.js';
 import { TeamsModule } from './teams/teams.module.js';
 import { TokensModule } from './tokens/tokens.module.js';
@@ -148,6 +149,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     RetentionModule,
     // Who may sign up: the list server admins keep for SIGNUP_MODE=invite (contracts/product-api.md, "Sign-ups").
     SignupsModule,
+    // The kill switch for one workspace: server admins suspend and resume it (contracts/product-api.md, "Suspended workspaces").
+    SuspensionsModule,
     // /health (alive) and /ready (the database, its migrations, Better Auth, Redis and storage).
     HealthModule,
   ],

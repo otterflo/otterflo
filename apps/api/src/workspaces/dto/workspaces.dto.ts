@@ -50,6 +50,14 @@ export class UpdateWorkspaceDto {
   slug?: string;
 }
 
+/** The workspace is suspended (contracts/product-api.md, "Suspended workspaces"): never why, or by whom. */
+export class WorkspaceSuspendedDto {
+  @ApiProperty({ type: String, format: 'date-time' })
+  since: Date;
+}
+
+const SUSPENDED_DESCRIPTION = "Set while the server's admins have suspended it: its agents can't start runs, its files are as they were. Null otherwise.";
+
 export class WorkspaceDto {
   @ApiProperty({ format: 'uuid', example: '0b9c6c1e-5a8d-4f5e-9b51-2d1f0c8e7a41' })
   id: string;
@@ -71,6 +79,9 @@ export class WorkspaceDto {
 
   @ApiProperty({ type: String, nullable: true, example: '#1F7A4D', description: COLOR_DESCRIPTION })
   color: string | null;
+
+  @ApiProperty({ type: WorkspaceSuspendedDto, nullable: true, description: SUSPENDED_DESCRIPTION })
+  suspended: WorkspaceSuspendedDto | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
@@ -105,4 +116,7 @@ export class WorkspaceSummaryDto {
     description: 'When the caller last made a request in the workspace, as Member.lastActiveAt (up to 5 minutes behind), or null.',
   })
   lastActiveAt: Date | null;
+
+  @ApiProperty({ type: WorkspaceSuspendedDto, nullable: true, description: SUSPENDED_DESCRIPTION })
+  suspended: WorkspaceSuspendedDto | null;
 }

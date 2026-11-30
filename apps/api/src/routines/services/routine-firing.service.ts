@@ -236,6 +236,8 @@ export class RoutineFiringService implements OnModuleInit {
   private async outcomeOf(error: unknown, firingId: string): Promise<Outcome> {
     if (error instanceof Skip) return { status: 'skipped', reason: error.reason, error: error.message || null };
     if (error instanceof AppError && error.code === 'budget_spent') return { status: 'skipped', reason: 'budget_spent', error: error.message };
+    // A suspended workspace's firings are skipped, never failures: the routine isn't turned off for them.
+    if (error instanceof AppError && error.code === 'workspace_suspended') return { status: 'skipped', reason: 'suspended', error: error.message };
     // A run that was made but couldn't be queued failed already; the firing names it.
     const rows: Array<{ id: string }> = await this.dataSource.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 LIMIT 1`, [firingId]);
     if (error instanceof AppError) return { status: 'failed_to_start', error: error.message, runId: rows[0]?.id ?? null };

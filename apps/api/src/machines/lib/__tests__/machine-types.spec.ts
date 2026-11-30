@@ -119,6 +119,9 @@ describe('a machine turned off', () => {
     expect(offNotice({ offReason: 'server', offSince: since })!.message).toBe(
       "Your cloud machine is off because this server stopped offering cloud machines. It's deleted on December 5, 2026 unless it's turned back on.",
     );
+    expect(offNotice({ offReason: 'suspended', offSince: since })!.message).toBe(
+      "Your cloud machine is off because this workspace is suspended. It's deleted on December 5, 2026 unless it's turned back on.",
+    );
     expect(offNotice({ offReason: null, offSince: null })).toBeNull();
   });
 });

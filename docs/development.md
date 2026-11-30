@@ -422,6 +422,8 @@ The runner keeps its records in Redis, not Postgres. Migration `1795370000203` d
 
 **Health and readiness.** `GET /health` says the process answers and touches nothing else. `GET /ready` says it can serve: `200` `{ status: "ready", checks: { database, migrations, auth, redis, storage }, pendingMigrations }`, each check `ok`, or `503` with the same body and the failing ones `failing`. `migrations` fails while any migration of this build isn't applied (one a newer release ran doesn't count), `auth` while Better Auth's schema check fails (below), `storage` while the storage service's `/health` doesn't answer. Each check gives up after 2 seconds; answers are reused for a second; why a check failed is logged, never sent. Blue/green deploys start traffic on a new color once its `/ready` answers `200`.
 
+**The host's command.** `src/cli.ts` (`node dist/cli.js` in the API and migrate images; `pnpm --filter @otterflo/api cli` here) suspends and resumes a workspace from the database alone, for when the web app or sign-in is down (`contracts/product-api.md`, "Suspended workspaces"). It reads `DATABASE_URL` and the IAM settings, nothing else; the running API applies a suspension within 30 seconds.
+
 **Migrate before a new API starts, in development and in hosting.** Better Auth 1.7 checks its whole schema on every request: while any table of its plugins is missing (the OAuth server's, `contracts/agents-anywhere.md`, "Built (stream 1)", among them), it refuses every `/api/auth` call ("Database schema mismatch"), so sign-in, sign-up and sessions all fail. It remembers a failed check, so an API started before the migration ran needs a restart after it.
 
 Neither service queries the other's schema. They talk through the contracts in `contracts/`.

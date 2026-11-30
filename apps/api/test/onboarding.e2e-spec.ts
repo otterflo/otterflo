@@ -575,7 +575,7 @@ describe('onboarding (e2e)', () => {
       const me = (await alex.agent.get('/v1/me').expect(200)).body;
       const logoUrl = expect.stringMatching(new RegExp(`^http://api\\.otterflo\\.test/v1/workspaces/${ws}/avatar\\?v=\\d+$`));
       // No request has named the workspace yet: POST /v1/onboarding/company and GET /v1/me count for none.
-      expect(me.workspaces).toEqual([{ id: ws, name: 'Acme', slug: expect.any(String), role: 'owner', plan: null, logo: logoUrl, color: '#1F7A4D', lastActiveAt: null }]);
+      expect(me.workspaces).toEqual([{ id: ws, name: 'Acme', slug: expect.any(String), role: 'owner', plan: null, logo: logoUrl, color: '#1F7A4D', lastActiveAt: null, suspended: null }]);
       expect(me.activeWorkspaceId).toBe(ws);
       expect((await alex.agent.get(`/v1/workspaces/${ws}`).expect(200)).body).toMatchObject({ logo: logoUrl, color: '#1F7A4D' });
       const served = new URL(me.workspaces[0].logo);

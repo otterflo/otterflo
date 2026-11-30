@@ -19,7 +19,8 @@ export type FiringKind = (typeof FIRING_KINDS)[number];
 export const FIRING_STATUSES = ['starting', 'started', 'skipped', 'failed_to_start'] as const;
 export type FiringStatus = (typeof FIRING_STATUSES)[number];
 
-export const SKIP_REASONS = ['still_running', 'daily_limit', 'budget_spent', 'paused', 'missed', 'lost_access'] as const;
+/** `suspended`: the server's admins suspended the workspace (contracts/product-api.md, "Suspended workspaces"). */
+export const SKIP_REASONS = ['still_running', 'daily_limit', 'budget_spent', 'paused', 'missed', 'lost_access', 'suspended'] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
 export const EVENT_KINDS = ['file.created', 'file.updated', 'file.deleted', 'task.created', 'task.status_changed'] as const;
