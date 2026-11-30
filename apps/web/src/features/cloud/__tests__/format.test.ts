@@ -128,6 +128,11 @@ describe("linking's endings (W127)", () => {
     expect(linkEnding({ status: "failed", reason: "access_denied" })).toMatchObject({ title: "Not linked", action: "Try again" });
     expect(linkEnding({ status: "expired", reason: "expired" })).toMatchObject({ title: "Expired", action: "Link again" });
     expect(linkEnding({ status: "failed", reason: "plan_required" }).line).toBe("Pick a plan at app.otterflo.com first. Nothing was kept.");
+    expect(linkEnding({ status: "failed", reason: "server_limit" })).toEqual({
+      title: "Not linked",
+      line: "This account has as many linked servers as it may. Unlink one on app.otterflo.com first.",
+      action: "Try again",
+    });
     expect(linkEnding({ status: "pending", reason: "wrong_person" }, "Alex Morgan")).toMatchObject({ title: "Not linked yet", line: "It came back to someone else. Alex Morgan finishes it, signed in here.", action: null });
   });
 

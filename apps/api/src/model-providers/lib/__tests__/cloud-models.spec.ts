@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FAKE_CLOUD_MODELS } from '../fake-cloud-models.js';
-import { cloudDefault, cloudFastModel, cloudHas, cloudPrices, readModelList, tokenExpiry } from '../cloud-models.js';
+import { cloudDefault, cloudFastModel, cloudHas, cloudPrices, mintedLimit, readModelList, tokenExpiry } from '../cloud-models.js';
 
 const list = readModelList({ models: FAKE_CLOUD_MODELS, fastModel: 'claude-haiku-5-5' });
 
@@ -43,5 +43,13 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
     ]);
     expect(cloudPrices(list)).toHaveLength(5);
     expect(tokenExpiry(30, 0).getTime()).toBe((24 * 60 + 30) * 60_000);
+  });
+
+  it("reads the token's real limit from the mint: the cloud's when it clamped it, else the run's", () => {
+    expect(mintedLimit({ maxCostCents: 50 }, 500)).toBe(50);
+    expect(mintedLimit({}, 500)).toBe(500);
+    expect(mintedLimit({ maxCostCents: 900 }, 500)).toBe(500);
+    expect(mintedLimit({ maxCostCents: 0 }, 500)).toBe(500);
+    expect(mintedLimit({ maxCostCents: '50' }, 500)).toBe(500);
   });
 });

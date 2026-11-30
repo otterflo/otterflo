@@ -201,7 +201,7 @@ function InstallCard({ cloud, manage, workspaceName, workspaceId }: { cloud: boo
   const subtitle = !manage
     ? `An owner or admin can install it, to put ${workspaceName}'s repos in Files.`
     : cloud
-      ? `Put ${workspaceName}’s repos in Files with Otterflo’s GitHub App. Nothing to register on this server.`
+      ? `Put ${workspaceName}’s repos in Files with Otterflo’s GitHub App. Otterflo Cloud asks you to confirm, then GitHub opens.`
       : `Put ${workspaceName}'s repos in Files. Agents work on them in branches and pull requests.`;
   const card = (
     <section aria-label="GitHub" className="flex flex-col rounded-xl border border-border">

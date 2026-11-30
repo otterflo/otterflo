@@ -70,6 +70,9 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
   /** Connect in a new tab: the fake consent screen (`account`, `deny`, or `admin` for an organization's admin to approve first), then the return. */
   const connect = async (person: Person, body: Json, consent: { account?: string; deny?: boolean; also?: string; admin?: boolean } = {}) => {
     const flow = (await person.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send(body).expect(201)).body as Json;
+    // The cloud's confirmation page names who asked: the signed-in person.
+    const session = fake.sessions.get(new URL(flow.url).pathname.split('/').pop()!);
+    expect(session?.requestedBy).toEqual({ name: expect.stringMatching(/\S/) });
     const query = new URLSearchParams();
     if (consent.account) query.set('account', consent.account);
     if (consent.also) query.set('also', consent.also);
@@ -202,7 +205,9 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       expect(atCloud).toMatchObject({ provider: 'gmail', handle: 'sam@acme.example', workspaceId: ws });
       expect(atCloud.owner).toMatch(/^person:[A-Za-z0-9_-]{32}$/);
       expect(atCloud.owner).not.toContain(sam.userId);
-      expect(JSON.stringify([...fake.sessions.values()])).not.toContain('Sam Taylor');
+      // Nothing names the person but `requestedBy`, which the cloud's confirmation page shows and keeps no longer than a
+      // day after the session ends.
+      expect(JSON.stringify([...fake.sessions.values()].map(({ requestedBy: _asked, ...session }) => session))).not.toContain('Sam Taylor');
 
       // Owners and admins see someone's own account as a row only.
       const alexRows = (await alex.agent.get(`/v1/workspaces/${ws}/plugins`).expect(200)).body.plugins as Json[];

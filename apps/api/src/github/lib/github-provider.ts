@@ -5,6 +5,7 @@
 // "GitHub"); `fake` is in memory, for tests and development. Framework-free.
 import type { IncomingHttpHeaders } from 'node:http';
 import type { AppError } from '../../common/lib/errors.js';
+import type { RequestedBy } from '../../plugins/lib/connect-client.js';
 
 export const GITHUB_PROVIDERS = ['direct', 'cloud', 'fake'] as const;
 export type GithubProviderId = (typeof GITHUB_PROVIDERS)[number];
@@ -214,7 +215,8 @@ export interface GithubProvider {
    * Where an owner or admin goes to link the workspace; `state` comes back with them, to
    * `GET /v1/github/setup`. Async: the cloud makes an install session first.
    */
-  installUrl(input: { state: string; workspaceId: string }): Promise<string>;
+  /** `requestedBy`: who asked (the signed-in person), named on Otterflo Cloud's confirmation page; others ignore it. */
+  installUrl(input: { state: string; workspaceId: string; requestedBy?: RequestedBy }): Promise<string>;
   /**
    * What came back from that page, checked: the person (`code`, when the provider proves who
    * installed it; the cloud's `cloudSession`, which says so) can open the installation, and what

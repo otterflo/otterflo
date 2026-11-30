@@ -20,6 +20,7 @@ import type {
   CredentialCheck,
   MailDiscovery,
   MailLogin,
+  RequestedBy,
 } from './connect-client.js';
 
 type Json = Record<string, unknown>;
@@ -214,7 +215,10 @@ export class HttpConnectClient implements ConnectClient {
     return callResult(status, body);
   }
 
-  async startSession(ws: string, input: { accountId: string; provider: string; owner: string; reconnect: boolean; redirectUrl: string }): Promise<{ id: string; url: string; expiresAt: string }> {
+  async startSession(
+    ws: string,
+    input: { accountId: string; provider: string; owner: string; reconnect: boolean; redirectUrl: string; requestedBy?: RequestedBy },
+  ): Promise<{ id: string; url: string; expiresAt: string }> {
     const { body } = await this.cloud.request({ method: 'POST', path: '/v1/sessions', workspaceId: ws, body: input, idempotencyKey: writeKey('session') });
     const url = str(body.url);
     if (!url) throw new CloudError(502, 'invalid', 'Otterflo Cloud sent no sign-in address.');

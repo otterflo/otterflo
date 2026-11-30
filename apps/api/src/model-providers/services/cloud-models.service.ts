@@ -11,6 +11,7 @@ import {
   type CloudModelList,
   type CloudModelProvider,
   type MintedModelToken,
+  mintedLimit,
   readModelList,
   tokenExpiry,
 } from '../lib/cloud-models.js';
@@ -33,6 +34,11 @@ export interface CloudModelsState {
 export interface CloudRunModel {
   apiKey: string;
   baseUrl: string;
+}
+
+/** forRun's answer: the context's part, and the token's real spending limit (the plan's left, when that is less). */
+export interface CloudRunToken extends CloudRunModel {
+  maxCostCents: number;
 }
 
 /**
@@ -133,7 +139,7 @@ export class CloudModelsService {
    * last token a runner got works. Refusals answer as the contract says: the runner fails the run
    * with their message.
    */
-  async forRun(run: { id: string; workspaceId: string; maxCostCents: number; maxMinutes: number }, model: RunModel, fast: RunModel, web: boolean): Promise<CloudRunModel> {
+  async forRun(run: { id: string; workspaceId: string; maxCostCents: number; maxMinutes: number }, model: RunModel, fast: RunModel, web: boolean): Promise<CloudRunToken> {
     const state = await this.state();
     if (!state.on) {
       const row = await this.cloud.link();
@@ -174,7 +180,11 @@ export class CloudModelsService {
     for (const old of before) {
       if (old.token_id !== minted.id) await this.revoke(old.token_id).catch((error: unknown) => this.logger.warn(`Run ${run.id}: its earlier model token wasn't revoked: ${String(error)}`));
     }
-    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, '') };
+    // The cloud clamps the token's limit to what the plan has left: the gateway then refuses a call past it with the plan's
+    // words (plan_limit), so the run's own limit stays as it is, and this is only said.
+    const maxCostCents = mintedLimit(minted, body.maxCostCents);
+    if (maxCostCents < body.maxCostCents) this.logger.log(`Run ${run.id}: the plan has ${maxCostCents}¢ of cloud models left, below the run's ${body.maxCostCents}¢`);
+    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), maxCostCents };
   }
 
   /**

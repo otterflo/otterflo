@@ -12,7 +12,7 @@ import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { deriveSecretKek, openSecretValue, sealSecretValue } from '../../secrets/lib/secret-crypto.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import type { ConnectAccount } from '../lib/connect-client.js';
+import { type ConnectAccount, type RequestedBy, requestedByOf } from '../lib/connect-client.js';
 import { CLIENT_CREDENTIAL_REFUSALS, shopDomain } from '../lib/merchant-apps.js';
 import { hashState, newState, STATE_PATTERN } from '../lib/plugin-keys.js';
 import type { FlowStatus } from '../entities/plugin-connect-flow.entity.js';
@@ -218,7 +218,7 @@ export class ConnectFlowsService {
   async start(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown }): Promise<ConnectFlowView> {
     const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
     const provider = await this.provider(workspaceId, input.provider, 'oauth2');
-    return this.open({ workspaceId, userId: actor.userId, provider, ownerKind, accountId: randomUUID(), reconnect: false, usedBy: entries });
+    return this.open({ workspaceId, userId: actor.userId, requestedBy: requestedByOf(actor), provider, ownerKind, accountId: randomUUID(), reconnect: false, usedBy: entries });
   }
 
   async reconnect(actor: Actor, accountId: string): Promise<ConnectFlowView> {
@@ -230,6 +230,7 @@ export class ConnectFlowsService {
     return this.open({
       workspaceId: account.workspace_id,
       userId: actor.userId,
+      requestedBy: requestedByOf(actor),
       provider: account.provider,
       ownerKind: account.owner_kind,
       accountId: account.id,
@@ -241,6 +242,8 @@ export class ConnectFlowsService {
   private async open(input: {
     workspaceId: string;
     userId: string;
+    /** Who asked, for the cloud's confirmation page. */
+    requestedBy: RequestedBy;
     provider: string;
     ownerKind: 'workspace' | 'person';
     accountId: string;
@@ -259,6 +262,7 @@ export class ConnectFlowsService {
         owner: this.connect.ownerTag(input.workspaceId, input.ownerKind, ownerUserId),
         reconnect: input.reconnect,
         redirectUrl: `${this.env.API_PUBLIC_URL}/v1/plugins/connect/return/${state}`,
+        requestedBy: input.requestedBy,
       });
     } catch (error) {
       throw this.refusal(error);

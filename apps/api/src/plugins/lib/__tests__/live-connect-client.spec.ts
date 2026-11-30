@@ -51,6 +51,15 @@ describe('the connect client against the fake connect service', () => {
     expect(await client.account(WS, ACCOUNT)).toMatchObject({ status: 'revoked', reason: 'disconnected' });
   });
 
+  it('sends who asked, for the cloud’s confirmation page, and the cloud refuses anything else in it', async () => {
+    const { client, connect } = setup();
+    const session = await client.startSession(WS, { accountId: ACCOUNT, provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r', requestedBy: { name: 'Alex Morgan', email: 'alex@acme.example' } });
+    expect(connect.sessions.get(session.id)?.requestedBy).toEqual({ name: 'Alex Morgan', email: 'alex@acme.example' });
+    await expect(
+      client.startSession(WS, { accountId: '2b3c4d5e-6f7a-4b1c-8d2e-3f4a5b6c7d8e', provider: 'gmail', owner: 'workspace', reconnect: false, redirectUrl: 'https://otterflo.acme.example/r', requestedBy: { name: '' } }),
+    ).rejects.toMatchObject({ status: 400, code: 'invalid' });
+  });
+
   it('asks for the registered address first, and ends a pending session canceled', async () => {
     const { client, instance } = setup();
     instance.apiUrl = null;

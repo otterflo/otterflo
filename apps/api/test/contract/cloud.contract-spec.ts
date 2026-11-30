@@ -41,10 +41,12 @@ type ToolResult = { isError?: boolean; content: Array<{ type: string; text: stri
  */
 class CloudBrowser {
   private readonly jar = new Map<string, Map<string, string>>();
+  /** The cloud's confirmation pages this browser was shown, as HTML, newest last. */
+  readonly confirmations: string[] = [];
 
   constructor(private readonly here: request.Agent) {}
 
-  async fetch(method: string, url: string, body?: unknown): Promise<{ status: number; location: string | null; json: Json | null; text: string }> {
+  async fetch(method: string, url: string, body?: unknown, form?: URLSearchParams): Promise<{ status: number; location: string | null; json: Json | null; text: string }> {
     const host = new URL(url).host;
     const cookie = [...(this.jar.get(host) ?? new Map()).entries()].map(([name, value]) => `${name}=${value}`).join('; ');
     const res = await fetch(url, {
@@ -55,8 +57,9 @@ class CloudBrowser {
         // The account pages' API takes a browser's same-origin requests only.
         ...(url.startsWith(CLOUD_WEB) ? { origin: CLOUD_WEB } : {}),
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(form ? { 'content-type': 'application/x-www-form-urlencoded' } : {}),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: form ? form.toString() : body === undefined ? undefined : JSON.stringify(body),
     });
     const kept = this.jar.get(host) ?? new Map<string, string>();
     for (const line of res.headers.getSetCookie()) {
@@ -75,6 +78,24 @@ class CloudBrowser {
     return { status: res.status, location: res.headers.get('location'), json, text };
   }
 
+  /**
+   * The cloud's confirmation page (a sign-in or an install link): what a person reads, then Continue, a form POST with the
+   * page's hidden fields and its cookie. Answers where that sends the browser; null for any other page.
+   */
+  private async confirm(at: string, page: { status: number; text: string }): Promise<string | null> {
+    const action = /<form method="post" action="([^"]*)">/.exec(page.text)?.[1];
+    if (page.status !== 200 || !action) return null;
+    this.confirmations.push(page.text);
+    const unescape = (text: string) => text.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const form = new URLSearchParams();
+    for (const field of page.text.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)) form.set(unescape(field[1]!), unescape(field[2]!));
+    // The page names the cloud's public address; the stack answers at the one this browser reached.
+    const posted = new URL(unescape(action), at);
+    const answer = await this.fetch('POST', `${new URL(at).origin}${posted.pathname}${posted.search}`, undefined, form);
+    if (!answer.location) throw new Error(`The cloud's confirmation answered ${answer.status} at ${posted.pathname}`);
+    return answer.location;
+  }
+
   /** Follows redirects, this server's returns included, until the browser lands in the web app (or on a page). */
   async go(start: string): Promise<string> {
     let at = start;
@@ -86,7 +107,8 @@ class CloudBrowser {
         next = typeof res.headers.location === 'string' ? res.headers.location : null;
         if (!next) throw new Error(`This server answered ${res.status} at ${new URL(at).pathname}`);
       } else {
-        next = (await this.fetch('GET', at)).location;
+        const page = await this.fetch('GET', at);
+        next = page.location ?? (await this.confirm(at, page));
         if (!next) return at;
       }
       at = new URL(next, at).toString();
@@ -242,6 +264,8 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
       const signIn = new URL(flow.url);
       signIn.searchParams.set('account', 'alex');
       const landed = new URL(await browser.go(signIn.toString()));
+      // Before the provider's consent, the cloud named this server, the workspace and who asked: Alex.
+      expect(browser.confirmations.at(-1)).toContain('Alex Morgan');
       expect(landed.pathname).toBe('/plugins/connected');
       expect(Object.fromEntries(landed.searchParams)).toMatchObject({ flow: flow.id, status: 'connected', provider: 'gmail', workspace: slug });
       const done = (await alex.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body as Json;
@@ -321,6 +345,8 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
       expect(page.origin).toBe(new URL(CLOUD).origin);
       page.searchParams.set('account', 'globex');
       expect(await browser.go(page.toString())).toBe(`${WEB_ORIGIN}/w/${slug}/settings/plugins?github=connected`);
+      // The install link was the cloud's confirmation page first, naming who asked.
+      expect(browser.confirmations.at(-1)).toContain('Alex Morgan');
       const status = (await alex.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body as Json;
       expect(status).toMatchObject({ configured: true, provider: 'cloud', installation: { account: { login: 'globex' }, suspended: false } });
     });

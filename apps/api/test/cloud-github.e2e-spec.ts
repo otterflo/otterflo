@@ -105,6 +105,8 @@ describe('GitHub through Otterflo Cloud: install, pass-through reads, git tokens
     expect(fake.bindings.get(INSTALLATION)).toMatchObject({ workspaceId: ws });
     // The server never saw GitHub's OAuth code: the cloud proved who installed it.
     expect(cloud.fake.requests.filter((request) => request.path.startsWith('/v1/github/install-sessions')).every((request) => request.workspaceId === ws)).toBe(true);
+    // The cloud's confirmation page names who asked: the signed-in person.
+    expect([...fake.sessions.values()].at(-1)?.requestedBy).toEqual({ name: 'Alex Morgan' });
     const plugins = (await alex.agent.get(`/v1/workspaces/${ws}/plugins`).expect(200)).body.plugins as Json[];
     expect(plugins.find((plugin) => plugin.kind === 'github')).toMatchObject({ name: 'github.com/acme', via: 'cloud', status: 'connected' });
   });

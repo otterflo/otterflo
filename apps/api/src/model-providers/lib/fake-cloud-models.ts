@@ -129,6 +129,10 @@ export class FakeCloudModels {
         },
       );
     }
+    // As the cloud does: the token's limit is at most what the plan has left (micro-dollars; a cent is 10,000).
+    const left = usage.allowanceLimit === null ? null : Math.floor((usage.allowanceLimit - usage.allowanceUsed) / 10_000);
+    const clamped = left === null ? maxCostCents : Math.min(maxCostCents, left);
+    if (clamped < 1) throw new FakeError(403, 'plan_limit', "This month's Otterflo Cloud model allowance is used up.", { service: 'models', meter: 'cost_micros' });
     const token: FakeModelToken = {
       id: `mtk_${ulid()}`,
       token: `ofcm_${base62(40)}`,
@@ -136,7 +140,7 @@ export class FakeCloudModels {
       workspaceId,
       runId,
       models,
-      maxCostCents,
+      maxCostCents: clamped,
       expiresAt: new Date(expiresAt).toISOString(),
       web: body.web === true,
       revoked: false,
@@ -148,6 +152,7 @@ export class FakeCloudModels {
         id: token.id,
         token: token.token,
         expiresAt: token.expiresAt,
+        maxCostCents: token.maxCostCents,
         baseUrls: { anthropic: `${this.gatewayUrl}/anthropic`, openai: `${this.gatewayUrl}/openai/v1` },
       },
     };

@@ -415,6 +415,8 @@ export function linkEnding(request: Pick<LinkRequest, "status" | "reason">, admi
       return { title: "Not linked", line: "You canceled at app.otterflo.com. Nothing was kept.", action: "Try again" };
     case "plan_required":
       return { title: "Not linked", line: "Pick a plan at app.otterflo.com first. Nothing was kept.", action: "Try again" };
+    case "server_limit":
+      return { title: "Not linked", line: "This account has as many linked servers as it may. Unlink one on app.otterflo.com first.", action: "Try again" };
     case "wrong_person":
       return { title: "Not linked yet", line: `It came back to someone else. ${adminName ? `${adminName} finishes it, signed in here.` : "The server admin who started it finishes it here."}`, action: null };
     case "unreachable":

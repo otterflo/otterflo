@@ -836,12 +836,14 @@ export class RunsService {
       model.providerId === CLOUD_PROVIDER_ID
         ? {
             ...model,
-            ...(await this.providers.cloud.forRun(
-              { id: run.id, workspaceId: run.workspaceId, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
-              run.model,
-              fastModel,
-              rules.webfetch === 'allowed',
-            )),
+            ...(await this.providers.cloud
+              .forRun(
+                { id: run.id, workspaceId: run.workspaceId, maxCostCents: run.budget.maxCostCents, maxMinutes: run.budget.maxMinutes },
+                run.model,
+                fastModel,
+                rules.webfetch === 'allowed',
+              )
+              .then(({ apiKey, baseUrl }) => ({ apiKey, baseUrl }))),
           }
         : model;
     // The inline workspace map (contracts/workspace-map.md): null when it can't be built, never a failed run.

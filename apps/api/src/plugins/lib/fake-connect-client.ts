@@ -120,6 +120,25 @@ export interface FakeConnectAccount extends ConnectAccount {
   owner: string;
 }
 
+/**
+ * `requestedBy` as the cloud checks it (packages/contracts RequestedBySchema, strict): an object with only `name` (1 to 200
+ * characters) and `email`; anything else is `400 invalid`. Absent: undefined.
+ */
+export function fakeRequestedBy(raw: unknown): { name?: string; email?: string } | undefined {
+  if (raw === undefined) return undefined;
+  const value = raw as Record<string, unknown> | null;
+  const keys = value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : null;
+  const name = value?.name;
+  const email = value?.email;
+  const fits =
+    keys !== null &&
+    keys.every((key) => key === 'name' || key === 'email') &&
+    (name === undefined || (typeof name === 'string' && name.trim().length >= 1 && name.trim().length <= 200)) &&
+    (email === undefined || (typeof email === 'string' && email.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)));
+  if (!fits) throw new FakeError(400, 'invalid', 'requestedBy takes a name (1 to 200 characters) and an email address, nothing else.', { field: 'requestedBy' });
+  return { ...(typeof name === 'string' ? { name: name.trim() } : {}), ...(typeof email === 'string' ? { email } : {}) };
+}
+
 export interface FakeConnectSession {
   id: string;
   instanceId: string;
@@ -137,6 +156,8 @@ export interface FakeConnectSession {
   /** With `admin_consent_required`: the organization's admin's link (Microsoft). */
   adminConsentUrl?: string | null;
   expiresAt: string;
+  /** Who asked, as the cloud's confirmation page names them (strict, as the cloud checks it). */
+  requestedBy?: { name?: string; email?: string };
 }
 
 export interface FakeConnectCall {
@@ -444,6 +465,7 @@ export class FakeConnect {
         } else if (existing && existing.status !== 'revoked') {
           throw new FakeError(409, 'conflict', 'This account is connected already: reconnect it, or connect with a new account id.', { accountId: body.accountId });
         }
+        const requestedBy = fakeRequestedBy(body.requestedBy);
         const session: FakeConnectSession = {
           id: `ses_${randomUUID().replace(/-/g, '').slice(0, 24)}`,
           instanceId: instance.id,
@@ -458,6 +480,7 @@ export class FakeConnect {
           refreshed: false,
           error: null,
           expiresAt: new Date(Date.now() + 30 * 60_000).toISOString(),
+          ...(requestedBy ? { requestedBy } : {}),
         };
         this.sessions.set(session.id, session);
         return { status: 201, body: { id: session.id, url: `${this.consentBase}/${session.id}`, expiresAt: session.expiresAt } };

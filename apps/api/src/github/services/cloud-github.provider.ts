@@ -13,6 +13,7 @@ import {
   installErrorMessage,
 } from '../lib/cloud-github.js';
 import { FakeCloudGithub, type FakeCloudGithubSeed } from '../lib/fake-cloud-github.js';
+import type { RequestedBy } from '../../plugins/lib/connect-client.js';
 import { type GithubLink, type GithubProvider, type GitUpstream, type LinkInfo, ProviderError, type UpstreamRun, type WebhookDelivery } from '../lib/github-provider.js';
 import { GITHUB_API_VERSION, GITHUB_JSON, GithubRest, type RestAnswer, type RestRequest } from '../lib/github-rest.js';
 
@@ -74,14 +75,21 @@ export class CloudGithubProvider extends GithubRest implements GithubProvider {
 
   // --- linking --------------------------------------------------------------------------------
 
-  /** An install session: GitHub's install page for Otterflo's App; the cloud sends the browser back to this server's setup route. */
-  async installUrl(input: { state: string; workspaceId: string }): Promise<string> {
+  /**
+   * An install session: Otterflo Cloud's confirmation page (naming this server, the workspace and who asked), then GitHub's
+   * install page for Otterflo's App; the cloud sends the browser back to this server's setup route.
+   */
+  async installUrl(input: { state: string; workspaceId: string; requestedBy?: RequestedBy }): Promise<string> {
     try {
       const { body } = await this.cloud.client.request<{ id: string; url: string; expiresAt: string }>({
         method: 'POST',
         path: '/v1/github/install-sessions',
         workspaceId: input.workspaceId,
-        body: { state: input.state, returnUrl: `${this.env.API_PUBLIC_URL.replace(/\/+$/, '')}${GITHUB_SETUP_PATH}` },
+        body: {
+          state: input.state,
+          returnUrl: `${this.env.API_PUBLIC_URL.replace(/\/+$/, '')}${GITHUB_SETUP_PATH}`,
+          ...(input.requestedBy && Object.keys(input.requestedBy).length ? { requestedBy: input.requestedBy } : {}),
+        },
         idempotencyKey: `of-github-install-${randomUUID()}`,
       });
       return body.url;

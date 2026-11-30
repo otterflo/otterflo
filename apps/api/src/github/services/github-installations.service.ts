@@ -16,6 +16,7 @@ import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } 
 import { GITHUB_LIMITS } from '../lib/github-types.js';
 import { readSetupState, signSetupState } from '../lib/github-tokens.js';
 import { providerProblem } from '../lib/provider-errors.js';
+import { requestedByOf } from '../../plugins/lib/connect-client.js';
 import { CloudGithubProvider } from './cloud-github.provider.js';
 
 /** What the provider's setup redirect brings back. */
@@ -121,7 +122,7 @@ export class GithubInstallationsService {
       exp: Math.floor(Date.now() / 1000) + GITHUB_LIMITS.stateSeconds,
     });
     try {
-      return { url: await this.provider.installUrl({ state, workspaceId }) };
+      return { url: await this.provider.installUrl({ state, workspaceId, requestedBy: requestedByOf(actor) }) };
     } catch (error) {
       throw providerProblem(error, "GitHub's install link can't be made.");
     }

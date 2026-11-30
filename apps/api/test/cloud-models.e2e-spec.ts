@@ -116,6 +116,8 @@ describe("Otterflo Cloud's models: the row, run tokens and refusals (e2e)", () =
     expect(minted).toEqual([
       expect.objectContaining({ instanceId, workspaceId: ws, models: ['claude-sonnet-5-5', 'claude-haiku-5-5'], maxCostCents: expect.any(Number), revoked: false, token: context.model.apiKey }),
     ]);
+    // The token's limit stays out of the context: the runner keeps the run's own.
+    expect(context.model).not.toHaveProperty('maxCostCents');
     const lives = Date.parse(minted[0]!.expiresAt) - Date.now();
     expect(lives).toBeGreaterThan(24 * 3_600_000);
     // The run's web rule goes with it: the gateway passes provider web tools only when it allows them.

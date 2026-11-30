@@ -11,6 +11,7 @@ import { FakeError } from '../../cloud/lib/fake-cloud.js';
 import { FakeGithubProvider, type FakeSeed } from '../services/fake-github.provider.js';
 import { GITHUB_SETUP_PATH, GITHUB_UPSTREAM_HEADER, type InstallSession, type InstallSessionError } from './cloud-github.js';
 import { basicTokenAuthorization, type GithubLink, ProviderError } from './github-provider.js';
+import { fakeRequestedBy } from '../../plugins/lib/fake-connect-client.js';
 
 type Json = Record<string, unknown>;
 
@@ -22,6 +23,8 @@ interface FakeSession extends InstallSession {
   workspaceId: string;
   state: string;
   returnUrl: string;
+  /** Who asked, as the cloud's confirmation page names them. */
+  requestedBy?: { name?: string; email?: string };
 }
 
 interface Binding {
@@ -173,7 +176,7 @@ export class FakeCloudGithub {
       const found = this.sessions.get(decodeURIComponent(session[1]!));
       if (!found || found.instanceId !== instance.id || found.workspaceId !== workspaceId) throw new FakeError(404, 'not_found', 'No such install session.');
       const expired = found.status === 'pending' && Date.parse(found.expiresAt) <= Date.now();
-      const { instanceId: _instance, workspaceId: _workspace, state: _state, returnUrl: _return, ...view } = found;
+      const { instanceId: _instance, workspaceId: _workspace, state: _state, returnUrl: _return, requestedBy: _asked, ...view } = found;
       return { status: 200, body: { ...view, status: expired ? 'expired' : found.status, error: expired ? 'expired' : found.error } };
     }
     const installation = /^\/v1\/github\/installations\/([^/]+)(\/.*)?$/.exec(path);
@@ -197,6 +200,8 @@ export class FakeCloudGithub {
     const state = typeof body.state === 'string' ? body.state : '';
     const returnUrl = typeof body.returnUrl === 'string' ? body.returnUrl : '';
     if (!state || state.length > 1024) throw new FakeError(400, 'invalid', 'state is required.');
+    // As the cloud checks it: strict, for its confirmation page.
+    const requestedBy = fakeRequestedBy(body.requestedBy);
     let url: URL;
     try {
       url = new URL(returnUrl);
@@ -214,7 +219,7 @@ export class FakeCloudGithub {
     }
     const id = `gis_${ulid()}`;
     const expiresAt = new Date(Date.now() + SESSION_MS).toISOString();
-    this.sessions.set(id, { id, status: 'pending', setupAction: null, installation: null, verifiedPerson: false, error: null, expiresAt, instanceId: instance.id, workspaceId, state, returnUrl });
+    this.sessions.set(id, { id, status: 'pending', setupAction: null, installation: null, verifiedPerson: false, error: null, expiresAt, instanceId: instance.id, workspaceId, state, returnUrl, ...(requestedBy ? { requestedBy } : {}) });
     return { status: 201, body: { id, url: `${this.options.pageUrl}/${id}`, expiresAt } };
   }
 

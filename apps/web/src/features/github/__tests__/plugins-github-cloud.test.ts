@@ -55,7 +55,7 @@ describe("GitHub through Otterflo's App (W134)", () => {
     const html = render(card(cloud));
     expect(html).toContain("Not connected");
     expect(html).toContain("Through Otterflo Cloud");
-    expect(html).toContain("Put Acme’s repos in Files with Otterflo’s GitHub App. Nothing to register on this server.");
+    expect(html).toContain("Put Acme’s repos in Files with Otterflo’s GitHub App. Otterflo Cloud asks you to confirm, then GitHub opens.");
     expect(html).toMatch(/<button[^>]*>Install on GitHub/);
     for (const step of ["Install Otterflo’s app", "Pick repos to share", "Put each one in a folder"]) expect(html).toContain(step);
     expect(html).toContain("Push branches named otterflo/…");

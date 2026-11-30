@@ -66,7 +66,7 @@ export type LinkRequestStatus = "pending" | "linked" | "failed" | "expired" | "c
 export interface LinkRequest {
   id: string;
   status: LinkRequestStatus;
-  /** `access_denied`, `expired`, `plan_required`, `wrong_person`, `invalid_grant`, `unreachable`, `not_found`, `internal`. */
+  /** `access_denied`, `expired`, `plan_required`, `server_limit`, `wrong_person`, `invalid_grant`, `unreachable`, `not_found`, `internal`. */
   reason: string | null;
 }
 

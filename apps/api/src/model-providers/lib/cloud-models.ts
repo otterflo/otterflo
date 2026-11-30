@@ -35,6 +35,17 @@ export interface MintedModelToken {
   token: string;
   expiresAt: string;
   baseUrls: Record<CloudModelProvider, string>;
+  /**
+   * The token's spending limit: the run's, or less when the plan had less left at the mint (the cloud clamps it). Absent
+   * from clouds before 2026-11-30: the run's.
+   */
+  maxCostCents?: number;
+}
+
+/** The token's real limit: the cloud's when it sent a sound one, else what was asked. */
+export function mintedLimit(minted: { maxCostCents?: unknown }, asked: number): number {
+  const sent = minted.maxCostCents;
+  return typeof sent === 'number' && Number.isInteger(sent) && sent >= 1 && sent <= asked ? sent : asked;
 }
 
 /** The list as the cloud sent it, keeping only well-formed models of providers the gateway serves. */

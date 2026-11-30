@@ -4,6 +4,24 @@
 // under it adds the link's credentials and the workspace's header. Framework-free.
 import type { MailDiscovery } from './mail/lookup.js';
 
+/**
+ * Who asked for a sign-in or a GitHub install (contracts/cloud-services.md, "Sign-in and return"): the signed-in person,
+ * named on the cloud's confirmation page before the provider's consent. Only what the cloud takes: a name of 1 to 200
+ * characters and a valid address; anything else is left out rather than refused.
+ */
+export interface RequestedBy {
+  name?: string;
+  email?: string;
+}
+
+export function requestedByOf(person: { name?: string | null }): RequestedBy {
+  // The name only, never the email (decided 2026-11-30): owner tags keep the cloud from tying one person across
+  // workspaces, and an address would undo that. A hostile server could name anyone anyway; the page's real check is the
+  // server and the host the browser returns to.
+  const name = person.name?.trim() ?? '';
+  return name.length >= 1 && name.length <= 200 ? { name } : {};
+}
+
 /** A provider the connect service can connect (`GET /v1/providers`): availability is this instance's and plan's. */
 export interface ConnectProvider {
   id: string;
@@ -157,7 +175,10 @@ export interface ConnectClient {
   call(ws: string, input: { api: string; accountId: string; input: Record<string, unknown>; fields?: string[]; maxItems?: number }, options: ConnectCallOptions): Promise<ConnectCallResult>;
   /** A call's result once it is there (free), readable 24 hours. */
   result(ws: string, callId: string, trim: { fields?: string[]; maxItems?: number }): Promise<ConnectCallResult>;
-  startSession(ws: string, input: { accountId: string; provider: string; owner: string; reconnect: boolean; redirectUrl: string }): Promise<{ id: string; url: string; expiresAt: string }>;
+  startSession(
+    ws: string,
+    input: { accountId: string; provider: string; owner: string; reconnect: boolean; redirectUrl: string; requestedBy?: RequestedBy },
+  ): Promise<{ id: string; url: string; expiresAt: string }>;
   endSession(ws: string, sessionId: string): Promise<void>;
   session(ws: string, sessionId: string): Promise<ConnectSession | null>;
   account(ws: string, accountId: string): Promise<ConnectAccount | null>;
