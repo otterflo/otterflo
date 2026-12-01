@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/otterflo/otterflo/compare/v0.2.2...v0.3.0) (2026-12-01)
+
+
+### Features
+
+* **desktop:** build, sign and notarize the macOS app in public, with provenance ([#17](https://github.com/otterflo/otterflo/issues/17)) ([98ae16c](https://github.com/otterflo/otterflo/commit/98ae16c9f8c26abc40b9d3494418df024309627a))
+
 ## [0.2.2](https://github.com/otterflo/otterflo/compare/v0.2.1...v0.2.2) (2026-12-01)
 
 
