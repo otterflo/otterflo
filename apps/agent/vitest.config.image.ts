@@ -1,6 +1,6 @@
 import { defineConfig } from 'vitest/config';
 
-// The real image over ACP (test/image.test.ts): needs Docker and `make sandbox-image-otterflo-agent`.
+// The real image over ACP (test/image.test.ts): needs Docker and `make sandbox-image-agent`.
 export default defineConfig({
   test: {
     root: './',

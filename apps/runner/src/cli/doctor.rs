@@ -1308,7 +1308,7 @@ mod tests {
             .images
             .lock()
             .unwrap()
-            .retain(|image| image.contains("otterflo-agent"));
+            .retain(|image| image.contains(":agent-"));
         at.machine
             .outputs
             .lock()

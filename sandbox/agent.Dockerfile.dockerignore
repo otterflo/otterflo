@@ -4,8 +4,8 @@
 !pnpm-lock.yaml
 !pnpm-workspace.yaml
 !packages/typescript-config
-!apps/otterflo-agent
+!apps/agent
 **/node_modules
 **/dist
-apps/otterflo-agent/test
-apps/otterflo-agent/src/__tests__
+apps/agent/test
+apps/agent/src/__tests__

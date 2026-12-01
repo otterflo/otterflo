@@ -47,7 +47,7 @@ Background: a growing view among people building agent platforms is that showing
 
 ### The built-in agent
 
-`apps/otterflo-agent` gets `post_message` among its Otterflo MCP tools, and its prompt says: people see only what you post; post a result, a question or a decision for them. The model's own text goes to the session only. A post can attach files the run's person can open. Where the model streams tool arguments, the post streams into the chat; otherwise it appears whole.
+`apps/agent` gets `post_message` among its Otterflo MCP tools, and its prompt says: people see only what you post; post a result, a question or a decision for them. The model's own text goes to the session only. A post can attach files the run's person can open. Where the model streams tool arguments, the post streams into the chat; otherwise it appears whole.
 
 ### Coding agents that never call the tool
 

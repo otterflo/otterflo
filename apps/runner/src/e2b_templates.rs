@@ -5,7 +5,7 @@
 //! E2B builds a template from steps (`RUN`, `COPY`, `ENV`, `USER`, `WORKDIR`) and has no build
 //! stages, so each template here lists the same steps as its Dockerfile's stages:
 //! `sandbox/Dockerfile` (targets `opencode` and `claude-code`) and
-//! `sandbox/otterflo-agent.Dockerfile`. Change both together. The versions come from
+//! `sandbox/agent.Dockerfile`. Change both together. The versions come from
 //! sandbox/versions.ts (build.rs), as the runner's own do.
 
 use crate::agents::{OPENCODE_VERSION, OTTERFLO_AGENT_VERSION};
@@ -255,16 +255,16 @@ pub fn definitions() -> Vec<Definition> {
             dest: into("packages/typescript-config"),
         },
         Step::Copy {
-            source: "apps/otterflo-agent/package.json",
-            dest: into("apps/otterflo-agent/package.json"),
+            source: "apps/agent/package.json",
+            dest: into("apps/agent/package.json"),
         },
-        run("pnpm install --frozen-lockfile --filter @otterflo/otterflo-agent..."),
+        run("pnpm install --frozen-lockfile --filter @otterflo/agent..."),
         Step::Copy {
-            source: "apps/otterflo-agent",
-            dest: into("apps/otterflo-agent"),
+            source: "apps/agent",
+            dest: into("apps/agent"),
         },
         run(
-            "pnpm --filter @otterflo/otterflo-agent build && pnpm --filter @otterflo/otterflo-agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts",
+            "pnpm --filter @otterflo/agent build && pnpm --filter @otterflo/agent deploy --legacy --prod /opt/otterflo-agent && rm -rf /opt/otterflo-agent/src /opt/otterflo-agent/test /opt/otterflo-agent/tsconfig*.json /opt/otterflo-agent/vitest.config*.ts",
         ),
         // The image has no build tree and no pnpm, as the Dockerfile's last stage. Steps run in
         // the WORKDIR, so it leaves the build tree first.
@@ -313,17 +313,17 @@ pub fn definitions() -> Vec<Definition> {
             harness: BUILT_IN_HARNESS,
             name: "otterflo-agent",
             version: OTTERFLO_AGENT_VERSION,
-            mirrors: "sandbox/otterflo-agent.Dockerfile, stages build and otterflo-agent",
+            mirrors: "sandbox/agent.Dockerfile, stages build and otterflo-agent",
             from_image: NODE_IMAGE,
             steps: built_in,
             cpu_count: 2,
             memory_mb: 2048,
-            // As otterflo-agent.Dockerfile.dockerignore.
+            // As agent.Dockerfile.dockerignore.
             ignore: vec![
                 "node_modules",
                 "dist",
-                "apps/otterflo-agent/test",
-                "apps/otterflo-agent/src/__tests__",
+                "apps/agent/test",
+                "apps/agent/src/__tests__",
             ],
             third_party: false,
         },
@@ -1140,7 +1140,7 @@ mod tests {
         // No template installs third-party software under its own license.
         assert!(all.iter().all(|definition| !definition.third_party));
         // The Dockerfiles pin the same base image.
-        for dockerfile in ["Dockerfile", "otterflo-agent.Dockerfile"] {
+        for dockerfile in ["Dockerfile", "agent.Dockerfile"] {
             let path = default_repo().join("sandbox").join(dockerfile);
             let text = std::fs::read_to_string(&path).unwrap();
             assert!(

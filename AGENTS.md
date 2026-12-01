@@ -24,8 +24,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 ## Tests
 
 - Every unit test goes in a `__tests__` folder inside the folder that holds the file it tests. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
-- Use the app's name pattern: `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, `*.test.ts` in `apps/web`.
-- End-to-end and integration suites stay in their app's `test/` folder: `apps/api/test`, `apps/otterflo-agent/test`.
+- Use the app's name pattern: `*.spec.ts` in `apps/api` and `apps/agent`, `*.test.ts` in `apps/web`.
+- End-to-end and integration suites stay in their app's `test/` folder: `apps/api/test`, `apps/agent/test`.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
 
 ## Checks
@@ -38,7 +38,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | Spelling, then Rust and TypeScript unit tests, in Docker | `make test` |
 | API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e`. Otterflo Cloud (the link, its events and the connect service) and plugins run on the fake cloud and the fake mail client (`OTTERFLO_CLOUD=fake`, `IMAP_PLUGIN=fake`, also the Docker stack's defaults): no test calls Otterflo Cloud or a mail server (`docs/development.md`, "Otterflo Cloud and plugins in development") |
 | The API's live Otterflo Cloud clients against the cloud's contract stack (opt-in: `make contract-up` in otterflo-cloud first; mock providers and fakes only, never a provider, a model or GitHub) | `make contract` (`docs/development.md`, "Contract tests with Otterflo Cloud") |
-| The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/otterflo-agent test:image` |
+| The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/agent test:image` |
 | The runner with real sandboxes (needs Docker), the registry proxy included: installs from an internal network, and nothing else reached | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
 | Dependency caches with real sandboxes (needs Docker; reaches npm's registry) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` |
 | The runner on E2B (opt-in: E2B time, temporary tunnels) | `apps/runner/scripts/e2b-spike.sh` (`apps/runner/README.md`, "Tests") |

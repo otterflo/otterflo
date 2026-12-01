@@ -198,7 +198,7 @@ make sandbox-image
 
 `make sandbox-image-claude-code` and `make sandbox-image-codex` build the other two. Those images install Claude Code and the Codex CLI, which come under their own licenses: build them on your own machine only, and never publish them. The OpenCode image (MIT) may be published later.
 
-`make sandbox-image-otterflo-agent` builds the built-in agent's image, `otterflo-sandbox:otterflo-agent-<version>`, from `apps/otterflo-agent` (`sandbox/otterflo-agent.Dockerfile`, with the repository as its context). It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
+`make sandbox-image-agent` builds the built-in agent's image, `otterflo-sandbox:agent-<version>`, from `apps/agent` (`sandbox/agent.Dockerfile`, with the repository as its context). It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
 
 Every agent's version is set in `sandbox/versions.ts` (`sandbox/README.md`).
 
@@ -245,7 +245,7 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
 | `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in the root `.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
 | `apps/runner/scripts/e2b-view.sh` | Opt-in, the same way: the workspace view and the registry proxy in a live E2B sandbox, through temporary tunnels to the storage proxy and the registry proxy (`contracts/workspace-view.md`, "Runs"; `contracts/agent-runs.md`, "Registry proxy") |
-| `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
+| `pnpm --filter @otterflo/agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
 Each needs the images it runs, and skips without them. Their containers and networks are removed when they end: the smoke test's runs keep their sessions' sandboxes until its Start fresh removes them.
 
@@ -348,7 +348,7 @@ The compose profile `remote-runner` runs the runner in remote mode (`contracts/r
    curl -sS http://api.otterflo.localhost:4300/v1/workspaces/$WS/runners -H "authorization: Bearer $OTTERFLO_API_KEY"
    ```
 
-3. A task run on it: `POST /v1/tasks/<task id>/runs?workspaceId=$WS` with `{"agent":"otterflo","model":{"provider":"openai-compatible","id":"local-model"},"where":"runner:<runner id>"}`. It needs the built-in agent's image (`make sandbox-image-otterflo-agent`); against the default model address it ends with `run.failed`.
+3. A task run on it: `POST /v1/tasks/<task id>/runs?workspaceId=$WS` with `{"agent":"otterflo","model":{"provider":"openai-compatible","id":"local-model"},"where":"runner:<runner id>"}`. It needs the built-in agent's image (`make sandbox-image-agent`); against the default model address it ends with `run.failed`.
 4. demo-db through it: add a source with `"runnerId":"<runner id>"` and no `connection`, then give the runner its settings, which never reach the API:
 
    ```
@@ -484,8 +484,8 @@ src/users/
 ### Tests
 
 - A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
-- Test files are named `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, and `*.test.ts` in `apps/web`.
-- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), its contract suite against Otterflo Cloud (`apps/api/test/contract`, `*.contract-spec.ts`) and the built-in agent's image test (`apps/otterflo-agent/test`). Rust's integration tests, such as the runner's real-Docker tests, are in each crate's `tests/` folder.
+- Test files are named `*.spec.ts` in `apps/api` and `apps/agent`, and `*.test.ts` in `apps/web`.
+- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), its contract suite against Otterflo Cloud (`apps/api/test/contract`, `*.contract-spec.ts`) and the built-in agent's image test (`apps/agent/test`). Rust's integration tests, such as the runner's real-Docker tests, are in each crate's `tests/` folder.
 - Tests read no settings file: the API's loader (`src/config/lib/env-files.ts`) skips the root `.env` and `apps/api/.env` under Vitest and with `NODE_ENV=test`, so a run sees only what its suite sets (`test/setup/test-app.ts`) and what you pass in. Run the e2e suites in the `app` container with only their own settings too, since that container carries the dev stack's included model, which changes what a run start answers: `docker exec -w /repo/apps/api otterflo-app-1 sh -c 'env -i PATH="$PATH" HOME="$HOME" E2E_ADMIN_DATABASE_URL=postgres://otterflo:otterflo@postgres:5432/postgres E2E_DATABASE_NAME=otterflo_api_test_<you> E2E_REDIS_URL=redis://redis:6379/<n> npx vitest run --config ./vitest.config.e2e.ts'`.
 - Builds leave tests out.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
