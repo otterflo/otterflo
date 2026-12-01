@@ -51,7 +51,7 @@ async function fakeRenderer(): Promise<{ server: Server; url: string; calls: Jso
 }
 
 const renderer = await fakeRenderer();
-process.env.DESIGN_RENDERER_URL = renderer.url;
+process.env.RENDERER_URL = renderer.url;
 
 describe('documents (e2e)', () => {
   let t: TestApp;
@@ -191,7 +191,7 @@ describe('documents (e2e)', () => {
     expect(errorOf(await call(forSam, 'convert_document', { path: '/General/sam.md', to: 'docx', outputPath: '/Finance/sam.docx' }))).toMatch(/team folder|access/);
   });
 
-  it('prints PDFs through the design renderer, with its own key, as paged documents', async () => {
+  it('prints PDFs through the renderer, with its own key, as paged documents', async () => {
     const claude = await connect(alex.key);
     json(await call(claude, 'write_file', { path: '/Finance/letter.html', content: '<h1>Letter to investors</h1><p>Thank you for the axolotl round.</p><script>alert(1)</script>' }));
     const before = renderer.calls.length;

@@ -6,7 +6,7 @@ import { DocumentToolsService } from './services/document-tools.service.js';
 /**
  * Office files and PDFs (contracts/documents.md): the MCP tools `read_document` and
  * `convert_document` (DocumentToolsService, for the MCP server), on the document workers, with
- * PDFs printed by the design renderer (DesignExportModule's client).
+ * PDFs printed by the renderer (DesignExportModule's client).
  */
 @Module({
   imports: [DocumentWorkersModule, DesignExportModule],

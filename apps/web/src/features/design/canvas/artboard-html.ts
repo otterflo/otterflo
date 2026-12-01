@@ -5,7 +5,7 @@
  */
 
 /**
- * The renderer's reset (apps/design-renderer, page.ts), so the canvas draws what export draws.
+ * The renderer's reset (apps/renderer, page.ts), so the canvas draws what export draws.
  * The host is the containing block, at the artboard's corner, as the renderer's page is. The
  * artboard clips what spills over its edges, as an export's frame does.
  */

@@ -1,4 +1,4 @@
-// The design renderer (contracts/design.md, "Screenshots and export"). Environment:
+// The renderer (contracts/design.md, "Screenshots and export"). Environment:
 // - RENDERER_KEY: 64 hex characters, the key derived from the service token (the API's
 //   STORAGE_SERVICE_TOKEN) with BLAKE3 derive_key: `printf %s "$SERVICE_TOKEN" | node
 //   dist/derive-key.js`. The service token itself never enters this container, so a page that
@@ -26,7 +26,7 @@ drawer.warm().then(
   () => console.log('chromium ready'),
   (error: unknown) => console.error(`chromium did not start: ${error instanceof Error ? error.message : String(error)}`),
 );
-server.listen(port, '0.0.0.0', () => console.log(`design renderer listening on ${port}`));
+server.listen(port, '0.0.0.0', () => console.log(`renderer listening on ${port}`));
 
 const stop = () => {
   server.close();

@@ -19,7 +19,7 @@ Otterflo uses the local port block 4300.
 | 4312 | The runner's storage proxy, for the workspace view, with `WORKSPACE_VIEW=fuse` only (E2B's default): `contracts/agent-runs.md`, "Storage proxy" | |
 | 4313 | The runner's registry proxy: sandboxes without the internet install packages through it, inside Docker only: `contracts/agent-runs.md`, "Registry proxy" | |
 | none | `demo-db`, the demo data source (Postgres), inside Docker only: see "Demo database" | |
-| 4304 | `design-renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Design renderer" | |
+| 4304 | `renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Renderer" | |
 
 Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379, object storage 7070, Mailpit 1025). Docker publishes only nginx, Postgres, Redis, object storage and Mailpit to the host.
 
@@ -117,7 +117,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `ALLOW_PRIVATE_MAIL_HOSTS` | unset (`true`) | unset (`true`). `false` refuses IMAP and SMTP hosts on private, loopback or link-local addresses: set it on a server many workspaces share |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
-| `DESIGN_RENDERER_URL` | `http://design-renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Design renderer" |
+| `RENDERER_URL` | `http://renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Renderer" |
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). See "Private model endpoints" below |
 | `MCP_APPROVAL_TIMEOUT_SECONDS` | unset (`300`) | unset (`300`). How long the MCP server holds an agent's tool call under Ask for the person's answer; at most 540 |
 | `SESSION_TTL_HOURS` | unset (`24`) | unset (`24`). How long a session lasts without a run (`contracts/agent-runs.md`, "Sessions"); then the next run starts a new one. Set it the same as the runner's |
@@ -320,15 +320,15 @@ The values above are for local development only. Production secrets never go in 
 - **Add it to a workspace:** `OTTERFLO_API_KEY=ofk_… node .docker/demo-db/add-demo-source.mjs`, with an owner's or admin's API key. It makes the team folders Customer data, Customer success and Finance when the workspace has none by those names, adds the source in Customer data with its audiences and rules, and tests it. Put people in those teams to see one query visible, masked or refused. `OTTERFLO_API_URL` defaults to `http://api.otterflo.localhost:4300`.
 - **Tests.** The runner's connector tests read it, opt-in: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -T -e OTTERFLO_SOURCES_PG=1 storage cargo test -p otterflo-runner --test sources_postgres`. The API's `test/sources.e2e-spec.ts` reads it through a source worker it starts in the `runner` container (`otterflo-runner sources --until-stdin-closes`, on the suites' Redis database), and is skipped, saying why, without `demo-db` or the runner.
 
-## Design renderer
+## Renderer
 
-`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"), and prints the PDFs `convert_document` makes (`contracts/documents.md`, "The renderer's paged PDFs"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
+`renderer` (`apps/renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"), and prints the PDFs `convert_document` makes (`contracts/documents.md`, "The renderer's paged PDFs"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
 
-- **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `DESIGN_RENDERER_URL`.
-- **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-design-renderer:local node dist/derive-key.js`.
+- **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `RENDERER_URL`.
+- **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-renderer:local node dist/derive-key.js`.
 - **What it does with a call.** JavaScript is off, every request the page makes is refused except the call's own assets and fonts (served from memory under `https://design.invalid/`), and it sanitizes each artboard again. A new browser context per call, 30 s a call, 4 at once and 32 waiting, then `503`; a body of at most 64 MiB. The container is read-only with a tmpfs `/tmp`, no capabilities, 2 GiB of memory, and Chromium gets none of the service's environment.
-- **Changing it.** The dev stack builds the image; after changing `apps/design-renderer` or `packages/design`: `docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build design-renderer`.
-- **Tests.** `pnpm --filter @otterflo/design-renderer test` runs the unit tests with a fake browser. `OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/design-renderer test:docker` builds the image and draws with real Chromium: PNG, JPEG, PDF page sizes, one element, `maxSide`, the key, and that a page reaches nothing outside the call. The API's `test/design-data-export.e2e-spec.ts` uses a fake renderer that checks the API's tokens.
+- **Changing it.** The dev stack builds the image; after changing `apps/renderer` or `packages/design`: `docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build renderer`.
+- **Tests.** `pnpm --filter @otterflo/renderer test` runs the unit tests with a fake browser. `OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/renderer test:docker` builds the image and draws with real Chromium: PNG, JPEG, PDF page sizes, one element, `maxSide`, the key, and that a page reaches nothing outside the call. The API's `test/design-data-export.e2e-spec.ts` uses a fake renderer that checks the API's tokens.
 
 ## A remote runner
 

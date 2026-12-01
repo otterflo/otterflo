@@ -5,7 +5,12 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { blake3 } from '@noble/hashes/blake3.js';
 
-/** The BLAKE3 `derive_key` context of the key calls are signed with. The API uses the same. */
+/**
+ * The BLAKE3 `derive_key` context of the key calls are signed with. The API uses the same. It and
+ * AUDIENCE keep the service's first name (design-renderer): they are on the wire (the context
+ * makes the key, the audience is in every token), so changing either would make an API and a
+ * renderer from different releases refuse each other.
+ */
 export const KEY_CONTEXT = 'otterflo-design-renderer 2026-11-25 render calls';
 export const ISSUER = 'otterflo-api';
 export const AUDIENCE = 'otterflo-design-renderer';

@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { DesignRendererClient } from '../../design-export/services/design-renderer.client.js';
+import { RendererClient } from '../../design-export/services/renderer.client.js';
 import { decodeText, normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import type { WorkspaceFiles } from '../../mcp/lib/workspace-files.js';
 import type { DocumentToolset } from '../lib/document-tools.js';
@@ -25,13 +25,13 @@ const stem = (name: string) => name.replace(/\.[^.]+$/, '') || name;
  * read_document and convert_document (contracts/documents.md) for one MCP request: the file tools'
  * WorkspaceFiles (the person's storage token, a task run's team folder, a run's write scope and
  * the repo folders' guard) for the bytes, document workers for the parsing and writing, and the
- * design renderer for PDFs.
+ * renderer for PDFs.
  */
 @Injectable()
 export class DocumentToolsService {
   constructor(
     private readonly workers: DocumentWorkers,
-    private readonly renderer: DesignRendererClient,
+    private readonly renderer: RendererClient,
   ) {}
 
   for(options: { files: () => Promise<WorkspaceFiles> }): DocumentToolset {
@@ -71,7 +71,7 @@ export class DocumentToolsService {
     if (extensionOf(outputPath) !== input.to) throw new ToolError(`outputPath must end in .${input.to}, such as ${outputPath.replace(/\.[^./]*$/, '')}.${input.to}.`);
     if (input.pageSize && input.to !== 'pdf') throw new ToolError('pageSize is for PDFs only.');
     if (input.to === 'pdf' && !this.renderer.configured) {
-      throw new ToolError("PDFs can't be made on this server: the design renderer isn't set up (DESIGN_RENDERER_URL). .docx, .xlsx and .pptx still work.");
+      throw new ToolError("PDFs can't be made on this server: the renderer isn't set up (RENDERER_URL). .docx, .xlsx and .pptx still work.");
     }
 
     const files = await open();

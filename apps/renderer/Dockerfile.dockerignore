@@ -1,0 +1,12 @@
+# The renderer's image builds from the repository root: send only what it needs.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/typescript-config
+!packages/design
+!apps/renderer
+**/node_modules
+**/dist
+**/__tests__
+apps/renderer/test

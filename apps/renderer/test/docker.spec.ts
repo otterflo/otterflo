@@ -1,6 +1,6 @@
-// The design renderer's real image with real Chromium. Opt-in, like the runner's Docker tests:
-//   OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/design-renderer test:docker
-// It builds the image from the repository (apps/design-renderer/Dockerfile), starts it read-only
+// The renderer's real image with real Chromium. Opt-in, like the runner's Docker tests:
+//   OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/renderer test:docker
+// It builds the image from the repository (apps/renderer/Dockerfile), starts it read-only
 // with no capabilities, and checks what it draws and that the page reaches nothing outside the call.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -13,10 +13,10 @@ import { deriveKey, mintCallToken } from '../src/auth.js';
 const enabled = process.env.OTTERFLO_RENDERER_DOCKER === '1';
 const docker = enabled ? spawnSync('docker', ['version', '--format', '{{.Server.Version}}'], { encoding: 'utf8' }) : null;
 const skip = !enabled ? 'set OTTERFLO_RENDERER_DOCKER=1' : docker?.status !== 0 ? 'Docker is not running' : null;
-if (skip) console.warn(`Skipping the design renderer's Docker test: ${skip}`);
+if (skip) console.warn(`Skipping the renderer's Docker test: ${skip}`);
 
 const REPO = new URL('../../../', import.meta.url).pathname;
-const IMAGE = 'otterflo-design-renderer:test';
+const IMAGE = 'otterflo-renderer:test';
 const TOKEN = 'docker-test-service-token';
 const key = deriveKey(TOKEN);
 
@@ -30,7 +30,7 @@ const artboard = (id: string, width: number, height: number | null, inner = '') 
     <h1 data-oid="d4e5f6" style="margin: 0; font-size: 40px; line-height: 48px;">Plans that grow with you.</h1>${inner}</div>`,
 });
 
-describe.skipIf(!!skip)('the design renderer image', () => {
+describe.skipIf(!!skip)('the renderer image', () => {
   let container = '';
   let base = '';
   let leak: Server;
@@ -45,7 +45,7 @@ describe.skipIf(!!skip)('the design renderer image', () => {
     });
 
   beforeAll(async () => {
-    execFileSync('docker', ['build', '-f', 'apps/design-renderer/Dockerfile', '-t', IMAGE, '.'], { cwd: REPO, stdio: 'inherit' });
+    execFileSync('docker', ['build', '-f', 'apps/renderer/Dockerfile', '-t', IMAGE, '.'], { cwd: REPO, stdio: 'inherit' });
     // A server on the host that the page must never reach.
     leak = createServer((req, res) => {
       hits.push(req.url ?? '');

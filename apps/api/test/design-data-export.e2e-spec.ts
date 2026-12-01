@@ -94,7 +94,7 @@ async function fakeRenderer(): Promise<{ server: Server; url: string; calls: Jso
 const worker = await startWorker();
 if ('skip' in worker) console.warn(`Skipping the design data and export e2e: ${worker.skip}`);
 const renderer = 'skip' in worker ? null : await fakeRenderer();
-if (renderer) process.env.DESIGN_RENDERER_URL = renderer.url;
+if (renderer) process.env.RENDERER_URL = renderer.url;
 
 describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   let t: TestApp;

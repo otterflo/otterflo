@@ -71,7 +71,7 @@ jobs:
       - name: Type checks
         run: pnpm turbo run check-types
 
-      # The API's, the web app's, the built-in agent's, the design renderer's (faked browser) and @otterflo/design's.
+      # The API's, the web app's, the built-in agent's, the renderer's (faked browser) and @otterflo/design's.
       - name: Unit tests
         run: pnpm turbo run test
 
@@ -233,12 +233,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: [api, migrate, storage, runner, web, design-renderer]
+        image: [api, migrate, storage, runner, web, renderer]
         include:
-          # The production targets of .docker/Dockerfile, by name; the design renderer has a Dockerfile of its own.
+          # The production targets of .docker/Dockerfile, by name; the renderer has a Dockerfile of its own.
           - dockerfile: .docker/Dockerfile
-          - image: design-renderer
-            dockerfile: apps/design-renderer/Dockerfile
+          - image: renderer
+            dockerfile: apps/renderer/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -252,7 +252,7 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          target: ${{ matrix.image != 'design-renderer' && matrix.image || '' }}
+          target: ${{ matrix.image != 'renderer' && matrix.image || '' }}
           platforms: linux/arm64
           push: false
           # The web build needs the URLs it calls; any will do for a check.
