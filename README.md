@@ -49,6 +49,10 @@ Everything runs in Docker. You need Docker (Docker Desktop or OrbStack) and `mak
 
 Then open http://app.otterflo.localhost:4300. [docs/development.md](docs/development.md) lists the ports, hostnames and environment variables.
 
+## Contributing
+
+[CONTRIBUTING.md](CONTRIBUTING.md) covers pull requests and the [contributor agreement](CLA.md). Report security problems privately: [SECURITY.md](SECURITY.md).
+
 ## License
 
 Otterflo is licensed under the [GNU Affero General Public License v3.0](LICENSE). Libraries meant to be embedded in other software, such as `crates/otterflo-chunk`, are MIT-licensed. [LICENSING.md](LICENSING.md) lists what is under which license, and [TRADEMARK.md](TRADEMARK.md) covers the name and logo.
