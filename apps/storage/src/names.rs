@@ -34,6 +34,22 @@ pub fn name_key(name: &str) -> String {
     composed.to_uppercase().to_lowercase().nfc().collect()
 }
 
+/// Names kept for every person's own files (contracts/product-api.md, "My files and From
+/// chats"): a share root that isn't private can't take one, so `/My files/…` is always the
+/// person's own.
+pub const RESERVED_ROOT_NAMES: [&str; 2] = ["My files", "From chats"];
+
+/// Refuses a reserved name for a share root that isn't private.
+pub fn check_root_name(name: &str, private: bool) -> Result<(), ApiError> {
+    let key = name_key(name);
+    if !private && RESERVED_ROOT_NAMES.iter().any(|kept| name_key(kept) == key) {
+        return Err(ApiError::invalid(
+            "That name is kept for everyone's own files.",
+        ));
+    }
+    Ok(())
+}
+
 /// Splits `/Marketing/plan.md` into its names. A trailing `/` is allowed.
 pub fn split_path(path: &str) -> Result<Vec<&str>, ApiError> {
     let Some(rest) = path.strip_prefix('/') else {

@@ -5,9 +5,11 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { forbidden, notFound } from '../../common/lib/errors.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
+import type { RootGrants } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import type { ChatFilesTokenDto } from '../dto/chats.dto.js';
+import { FROM_CHATS_LIMIT, fromChatsFolderNames } from '../../my-files/lib/my-files.js';
+import type { ChatFilesTokenDto, FromChatsTokenDto } from '../dto/chats.dto.js';
 import type { Chat } from '../entities/chat.entity.js';
 import { chatFilesRootName, privateRootId } from '../lib/chat-files.js';
 
@@ -47,6 +49,40 @@ export class ChatFilesService {
       [rootId]: write ? ['list', 'read', 'write'] : ['list', 'read'],
     });
     return { token: issued.token, expiresAt: issued.expiresAt.toISOString(), storageUrl: issued.storageUrl, rootId, write };
+  }
+
+  /**
+   * `POST /v1/workspaces/:id/from-chats-token` (contracts/product-api.md, "From chats"): the chats
+   * the caller reads (theirs, and those shared with them) that have files, newest first, with their
+   * folder names, and a token that lists and reads the newest 100 roots, never writes. Taken off a
+   * chat, it is gone from the next answer.
+   */
+  async fromChats(actor: Actor, workspaceId: string): Promise<FromChatsTokenDto> {
+    const { workspace } = await this.access.membership(actor, workspaceId);
+    const rows: Array<{ id: string; title: string | null; files_root_id: string; created_at: Date; updated_at: Date }> = await this.dataSource.query(
+      `SELECT c."id", c."title", c."files_root_id", c."created_at", c."updated_at" FROM "chats" c
+       WHERE c."workspace_id" = $1 AND c."files_root_id" IS NOT NULL
+         AND (c."created_by" = $2 OR EXISTS (SELECT 1 FROM "chat_members" m WHERE m."chat_id" = c."id" AND m."user_id" = $2))
+       ORDER BY c."updated_at" DESC, c."id"`,
+      [workspace.id, actor.userId],
+    );
+    const names = fromChatsFolderNames(rows.map((row) => ({ chatId: row.id, title: row.title, createdAt: row.created_at })));
+    const inToken = rows.slice(0, FROM_CHATS_LIMIT);
+    const roots: RootGrants = Object.fromEntries(inToken.map((row) => [row.files_root_id, ['list', 'read']]));
+    const issued = await this.storageAccess.issueRoots(actor, workspace.id, roots);
+    return {
+      token: issued.token,
+      expiresAt: issued.expiresAt.toISOString(),
+      storageUrl: issued.storageUrl,
+      chats: rows.map((row, index) => ({
+        chatId: row.id,
+        title: row.title,
+        folderName: names.get(row.id)!,
+        rootId: row.files_root_id,
+        updatedAt: new Date(row.updated_at).toISOString(),
+        inToken: index < FROM_CHATS_LIMIT,
+      })),
+    };
   }
 
   /** The chat's files root, when it has files. */

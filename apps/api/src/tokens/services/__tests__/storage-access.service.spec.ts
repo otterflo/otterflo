@@ -2,6 +2,7 @@ import type { DataSource } from 'typeorm';
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../../auth/lib/actor.js';
 import type { Env } from '../../../config/lib/env.js';
+import type { MyFilesService } from '../../../my-files/services/my-files.service.js';
 import type { TeamsService } from '../../../teams/services/teams.service.js';
 import type { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import type { AccessTokensService } from '../access-tokens.service.js';
@@ -12,7 +13,7 @@ const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const opencode = { id: 'opencode', name: 'OpenCode' };
 
 /** The service over fakes; `minted` holds what each token was minted with. */
-function setup(options: { chatRoot?: string | null; role?: string } = {}) {
+function setup(options: { chatRoot?: string | null; role?: string; myFilesRoot?: string | null; runMyFilesRoot?: string | null } = {}) {
   const minted: Array<Parameters<AccessTokensService['mint']>[0]> = [];
   const service = new StorageAccessService(
     { membership: async () => ({ role: options.role ?? 'owner' }) } as unknown as WorkspaceAccessService,
@@ -23,8 +24,12 @@ function setup(options: { chatRoot?: string | null; role?: string } = {}) {
         return { token: 'token', expiresAt: new Date() };
       },
     } as unknown as AccessTokensService,
+    { rootOf: async () => options.myFilesRoot ?? null } as unknown as MyFilesService,
     { STORAGE_PUBLIC_URL: 'http://storage.test' } as Env,
-    { query: async () => (options.chatRoot ? [{ files_root_id: options.chatRoot }] : []) } as unknown as DataSource,
+    {
+      // The run's private roots: its chat's files, and its person's My files when the run may reach them.
+      query: async () => [{ files_root_id: options.chatRoot ?? null, my_files_root: options.runMyFilesRoot ?? null }],
+    } as unknown as DataSource,
   );
   return { service, minted };
 }
@@ -133,5 +138,38 @@ describe("a chat's own files (contracts/access-token.md, \"Private roots\")", ()
     const { service, minted } = setup({ role: 'owner' });
     await service.issueRoots(person, workspaceId, { [chatRoot]: ['list', 'read'] });
     expect(minted[0]?.roots).toEqual({ [chatRoot]: ['list', 'read'] });
+  });
+});
+
+describe('My files (contracts/access-token.md, "Private roots")', () => {
+  const mine = '6d1b8f2c-3e4a-8b5c-9d6e-7f8091a2b3c4';
+
+  it("names the person's own My files for their session, with write, beside \"*\"", async () => {
+    const { service, minted } = setup({ myFilesRoot: mine });
+    await service.issue(person, workspaceId, undefined, { myFiles: 'write' });
+    expect(minted[0]?.roots).toEqual({ '*': ['list', 'read', 'write'], [mine]: ['list', 'read', 'write'] });
+  });
+
+  it('reads it only, to look up what they attach', async () => {
+    const { service, minted } = setup({ myFilesRoot: mine, role: 'member' });
+    await service.issue(person, workspaceId, undefined, { myFiles: 'read' });
+    expect(minted[0]?.roots).toEqual({ [mine]: ['list', 'read'] });
+  });
+
+  it('leaves it out of every other token', async () => {
+    const { service, minted } = setup({ myFilesRoot: mine });
+    await service.issue(person, workspaceId);
+    await service.issue({ ...person, apiKey: { id: 'key-1', name: 'Scripts', workspaceId } }, workspaceId);
+    expect(minted.map((input) => Object.keys(input.roots))).toEqual([['*'], ['*']]);
+  });
+
+  it('names it read-only for a run its person chose it for, and never for one they did not', async () => {
+    const chose = setup({ myFilesRoot: mine, runMyFilesRoot: mine });
+    // Even asked for write, a run's token reads only.
+    await chose.service.issue(person, workspaceId, opencode, { runId, myFiles: 'write' });
+    expect(chose.minted[0]?.roots[mine]).toEqual(['list', 'read']);
+    const didNot = setup({ myFilesRoot: mine, runMyFilesRoot: null });
+    await didNot.service.issue(person, workspaceId, opencode, { runId, myFiles: 'write' });
+    expect(didNot.minted[0]?.roots[mine]).toBeUndefined();
   });
 });

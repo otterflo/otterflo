@@ -4,6 +4,7 @@ import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEq
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { MY_FILES_NOTE } from '../../my-files/lib/my-files.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
@@ -19,6 +20,7 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
+import { MAP_ROOTS_REF, MAP_ROOTS_SEQ } from '../../workspace-map/lib/chat-scope.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { SUSPENSION_STOPPER, stoppedBeforeStartSummary } from '../../workspaces/lib/suspensions.js';
 import { OperatorListsService } from '../../workspaces/services/operator-lists.service.js';
@@ -177,6 +179,11 @@ export interface StartRunInput {
    * (prepare, saving nothing) before it makes the task. Ignored once `taskId` is given.
    */
   chargeTeamId?: string | null;
+  /**
+   * A chat run its person let reach their own My files, read-only (contracts/product-api.md, "Runs
+   * and My files"). Ignored for every other kind of run.
+   */
+  myFiles?: boolean;
 }
 
 /** A run that was checked and filled in with the workspace's defaults, ready to save, with who it charges. */
@@ -201,6 +208,7 @@ export type PreparedRun = Pick<
   | 'posts'
   | 'runnerId'
   | 'writeScope'
+  | 'myFiles'
 > & { charge: RunCharge; placement?: PlacementRecord | null };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
@@ -490,6 +498,7 @@ export class RunsService {
       // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
       posts: settings.agentPosts,
       writeScope: input.writeScope ?? null,
+      myFiles: input.kind === 'chat' && input.myFiles === true,
       charge,
       placement: placed.placement,
     };
@@ -894,6 +903,8 @@ export class RunsService {
       run,
       attached.map((file) => file.path),
     );
+    // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
+    if (run.myFiles && run.kind === 'chat') parts.notes.push(MY_FILES_NOTE);
     const extras = await this.contextParts.for(run, { remote });
     return {
       run: toRunDto(run, personName),
@@ -990,11 +1001,25 @@ export class RunsService {
   }
 
   /** The files attached to the run's chat message, that the run's person can still open. */
+  /** Records share roots as used from a run's start, in the same row as its workspace map's folders (seq 0). */
+  private async recordUsedAtStart(runId: string, roots: string[]): Promise<void> {
+    await this.dataSource.query(
+      `INSERT INTO "run_roots" ("run_id", "seq", "kind", "ref", "roots") VALUES ($1, ${MAP_ROOTS_SEQ}, 'step', '${MAP_ROOTS_REF}', $2::uuid[])
+       ON CONFLICT ("run_id", "seq") DO UPDATE
+         SET "roots" = ARRAY(SELECT DISTINCT u FROM unnest("run_roots"."roots" || EXCLUDED."roots") AS u)`,
+      [runId, roots],
+    );
+  }
+
   private async attachedFiles(run: Run, actor: Actor): Promise<RunAttachment[]> {
     if (!run.messageId) return [];
     const message = await this.messages.findOneBy({ id: run.messageId });
     const nodeIds = (message?.attachments ?? []).map((attachment) => attachment.nodeId).filter(isUuid);
     if (!nodeIds.length) return [];
+    // A file attached from the person's My files counts as used from the run's start, as the map's
+    // folders do: the agent is told to read it (contracts/chat-sharing.md, "Hidden parts", "My files").
+    const mine = [...new Set((message?.attachments ?? []).filter((attachment) => attachment.myFile && attachment.rootId).map((attachment) => attachment.rootId!))];
+    if (mine.length && run.myFiles && run.kind === 'chat') await this.recordUsedAtStart(run.id, mine);
     try {
       // With the run named, the token also reaches the chat's own files (pasted and dropped ones:
       // contracts/access-token.md, "Run tokens"), so those are attached like any file.

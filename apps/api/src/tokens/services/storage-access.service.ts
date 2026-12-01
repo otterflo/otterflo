@@ -6,6 +6,7 @@ import { invalid } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
 import type { Env } from '../../config/lib/env.js';
+import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { type ActingAgent, LABEL_AGENTS, type RootGrants, rootGrants } from '../lib/access-token.js';
@@ -87,6 +88,7 @@ export class StorageAccessService {
     private readonly access: WorkspaceAccessService,
     private readonly teams: TeamsService,
     private readonly tokens: AccessTokensService,
+    private readonly myFiles: MyFilesService,
     @InjectEnv() env: Env,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {
@@ -99,13 +101,16 @@ export class StorageAccessService {
    * token to those share roots, of the ones the person can reach (an agent run's folder).
    * `runId` is the agent run the token is for, so the storage service records it on every change
    * made with it (contracts/access-token.md, `run`); a run token's actor gives its run without it.
-   * `device` is the desktop app's device label (`dev`), from storageTokenLabels only.
+   * `device` is the desktop app's device label (`dev`), from storageTokenLabels only. `myFiles`
+   * adds the person's own My files when they have one (contracts/access-token.md, "Private roots"):
+   * `write` for their signed-in session's token, `read` to look up what they attach; a run's
+   * tokens take it from the run (`runs.my_files`), read-only, and nothing else ever does.
    */
   async issue(
     actor: Actor,
     workspaceId: string,
     agent?: ActingAgent,
-    options: { onlyRoots?: string[]; runId?: string; writeRoots?: string[]; device?: string } = {},
+    options: { onlyRoots?: string[]; runId?: string; writeRoots?: string[]; device?: string; myFiles?: 'write' | 'read' } = {},
   ): Promise<StorageAccess> {
     const { role } = await this.access.membership(actor, workspaceId);
     const rootIds = role === 'member' ? await this.teams.memberRootIds(workspaceId, actor.userId) : [];
@@ -114,8 +119,12 @@ export class StorageAccessService {
     // A chat run reads its chat's own files (a private root `"*"` never reaches; contracts/access-token.md,
     // "Run tokens"): every reader of the chat can open them, so they never narrow.
     const runId = options.runId ?? actor.run?.id ?? null;
-    const chatRoot = runId ? await this.chatFilesRootOfRun(runId) : null;
-    const roots = chatRoot ? { ...limited, [chatRoot]: ['list', 'read'] as RootGrants[string] } : limited;
+    const ofRun = runId ? await this.privateRootsOfRun(runId) : null;
+    const roots: RootGrants = { ...limited };
+    if (ofRun?.chatRoot) roots[ofRun.chatRoot] = ['list', 'read'];
+    // Their My files: a run's only when its person chose it (contracts/product-api.md, "Runs and My files").
+    const mine = ofRun ? ofRun.myFilesRoot : options.myFiles ? await this.myFiles.rootOf(workspaceId, actor.userId) : null;
+    if (mine) roots[mine] = ofRun || options.myFiles === 'read' ? ['list', 'read'] : ['list', 'read', 'write'];
     const { token, expiresAt } = await this.tokens.mint({
       userId: actor.userId,
       name: displayName(actor),
@@ -126,6 +135,11 @@ export class StorageAccessService {
       device: options.device ?? null,
     });
     return { token, expiresAt, storageUrl: this.storageUrl, roots };
+  }
+
+  /** The caller's membership of a workspace (`404` when they have none), by id or address. */
+  membershipOf(actor: Actor, workspaceId: string) {
+    return this.access.membership(actor, workspaceId);
   }
 
   /**
@@ -147,12 +161,20 @@ export class StorageAccessService {
     return { token, expiresAt, storageUrl: this.storageUrl, roots };
   }
 
-  /** The private root of a chat run's chat's files, when it has one. */
-  private async chatFilesRootOfRun(runId: string): Promise<string | null> {
-    const rows: Array<{ files_root_id: string | null }> = await this.dataSource.query(
-      `SELECT c."files_root_id" FROM "runs" r JOIN "chats" c ON c."id" = r."chat_id" WHERE r."id" = $1`,
+  /**
+   * The private roots a run reads: its chat's own files, when the chat has any, and its person's My
+   * files, when they let a chat run reach them (`runs.my_files`).
+   */
+  private async privateRootsOfRun(runId: string): Promise<{ chatRoot: string | null; myFilesRoot: string | null }> {
+    const rows: Array<{ files_root_id: string | null; my_files_root: string | null }> = await this.dataSource.query(
+      `SELECT c."files_root_id",
+         CASE WHEN r."my_files" AND r."kind" = 'chat' THEN
+           (SELECT pr."root_id" FROM "person_roots" pr WHERE pr."workspace_id" = r."workspace_id" AND pr."user_id" = r."started_by")
+         END AS "my_files_root"
+       FROM "runs" r LEFT JOIN "chats" c ON c."id" = r."chat_id"
+       WHERE r."id" = $1`,
       [runId],
     );
-    return rows[0]?.files_root_id ?? null;
+    return { chatRoot: rows[0]?.files_root_id ?? null, myFilesRoot: rows[0]?.my_files_root ?? null };
   }
 }

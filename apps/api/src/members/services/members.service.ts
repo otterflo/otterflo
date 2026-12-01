@@ -7,6 +7,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MemberActivityService } from './member-activity.service.js';
 import { forbidden, lastOwner, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { primaryRole, WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { MemberDto, MemberRole } from '../dto/members.dto.js';
@@ -54,6 +55,7 @@ export class MembersService {
     private readonly runs: RunsService,
     private readonly activity: MemberActivityService,
     private readonly agentFiles: AgentFilesNotifier,
+    private readonly myFiles: MyFilesService,
   ) {}
 
   /** The workspace's members, oldest membership first. */
@@ -94,7 +96,8 @@ export class MembersService {
 
   /**
    * Removes someone from the workspace, or the caller themselves (leaving). Their team rows and
-   * their API keys for the workspace go, and the runs they started there stop. Their sessions
+   * their API keys for the workspace go, their My files is archived, and the runs they started
+   * there stop. Their sessions
    * stay, but stop working here.
    */
   async remove(actor: Actor, id: string, userId: string): Promise<void> {
@@ -126,6 +129,8 @@ export class MembersService {
     });
 
     this.activity.forget(workspaceId, removedId);
+    // Their My files: nobody opens it now, owners included (contracts/product-api.md, "My files").
+    await this.myFiles.personLeft(workspaceId, removedId);
     await this.agentFiles.touch(workspaceId, [removedId], 'member_removed');
     try {
       await this.runs.stopStartedBy(workspaceId, removedId, { userId: actor.userId, name: displayName(actor) });

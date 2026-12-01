@@ -348,6 +348,8 @@ pub async fn create_root(
     by: &Author,
 ) -> ApiResult<(Written, bool)> {
     names::validate(name)?;
+    let private = root_id.is_some_and(|id| crate::auth::is_private_root(&id));
+    names::check_root_name(name, private)?;
     let key = names::name_key(name);
     let mut change = Change::begin(state, workspace_id).await?;
     if let Some(id) = root_id
@@ -377,9 +379,11 @@ pub async fn create_root(
             false,
         ));
     }
-    if db::root_by_key(&mut change.tx, workspace_id, &key)
-        .await?
-        .is_some()
+    // Private roots' names needn't be unique ("My files" is everyone's).
+    if !private
+        && db::root_by_key(&mut change.tx, workspace_id, &key)
+            .await?
+            .is_some()
     {
         return Err(ApiError::name_taken(name));
     }
@@ -642,7 +646,15 @@ pub async fn rename(
     let new_parent = moved_to.as_ref().map(|p| p.id).or(node.parent_id);
     let clash = match new_parent {
         Some(parent) => db::child_by_key(&mut change.tx, parent, &key).await?,
-        None => db::root_by_key(&mut change.tx, caller.workspace_id, &key).await?,
+        None => {
+            let private = crate::auth::is_private_root(&node.id);
+            names::check_root_name(&new_name, private)?;
+            if private {
+                None
+            } else {
+                db::root_by_key(&mut change.tx, caller.workspace_id, &key).await?
+            }
+        }
     };
     if clash.is_some_and(|other| other.id != node.id) {
         return Err(ApiError::name_taken(&new_name));

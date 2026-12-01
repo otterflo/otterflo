@@ -33,6 +33,8 @@ import { useTeamsByRoot } from "@/features/files/use-teams";
 import { modelProvidersQuery } from "@/features/settings/api";
 import { ProviderLogo } from "@/features/settings/provider-logo";
 import { SettingsPage } from "@/features/settings/settings-page";
+import { MyFilesSquare } from "@/features/files/from-chats";
+import { isMyFilesRoot } from "@/features/files/my-files";
 import { bridgeErrorMessage, type DesktopDrive } from "./bridge";
 import { ClaudeCodeMark, useClaudeCodeActions } from "./claude-code-actions";
 import { folderStrip, folderTarget } from "./folder";
@@ -212,7 +214,9 @@ function SyncCard({
 }) {
   const tree = useTreeState();
   const teams = useTeamsByRoot();
-  const roots = [...shareRoots(tree)].sort((a, b) => teams.order.indexOf(a.id) - teams.order.indexOf(b.id));
+  // Team folders in the teams' order, then My files (no team's: contracts/product-api.md, "My files").
+  const rank = (id: string) => (teams.order.includes(id) ? teams.order.indexOf(id) : Number.MAX_SAFE_INTEGER);
+  const roots = [...shareRoots(tree)].sort((a, b) => rank(a.id) - rank(b.id));
   const online = total !== null && onThisMac !== null ? Math.max(0, total - onThisMac) : null;
   const icon = line.tone === "warn" ? Alert02Icon : line.tone === "busy" ? ArrowReloadHorizontalIcon : CheckmarkCircle02Icon;
   return (
@@ -269,7 +273,7 @@ function SyncCard({
                     </TooltipTrigger>
                     <TooltipContent>Every team folder syncs</TooltipContent>
                   </Tooltip>
-                  <TeamSquare color={team?.color} icon={teamIconFor(team)} size={16} />
+                  {isMyFilesRoot(root) ? <MyFilesSquare /> : <TeamSquare color={team?.color} icon={teamIconFor(team)} size={16} />}
                   <span className="truncate text-sm">{root.name}</span>
                 </span>
                 <span role="cell" className="w-[110px] shrink-0">

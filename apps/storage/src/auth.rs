@@ -102,21 +102,21 @@ pub struct Grants {
 /// Which roots a query may see.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RootFilter {
-    /// Every root but private ones.
-    All,
+    /// Every root but private ones, and the private roots listed (the ones the token names
+    /// beside `"*"`: a person's own My files in their session's token).
+    All(Vec<Uuid>),
     Only(Vec<Uuid>),
 }
 
 impl RootFilter {
     pub fn is_all(&self) -> bool {
-        matches!(self, Self::All)
+        matches!(self, Self::All(_))
     }
 
-    /// The listed roots (empty for [`RootFilter::All`]), for binding as `uuid[]`.
+    /// The listed roots, for binding as `uuid[]`: queries see `(all AND NOT private) OR listed`.
     pub fn ids(&self) -> Vec<Uuid> {
         match self {
-            Self::All => Vec::new(),
-            Self::Only(ids) => ids.clone(),
+            Self::All(ids) | Self::Only(ids) => ids.clone(),
         }
     }
 }
@@ -153,21 +153,24 @@ impl Grants {
         self.every_root.allows(action) || self.roots.values().any(|a| a.allows(action))
     }
 
-    /// The roots a query may see. [`RootFilter::All`] is every root but private ones: queries leave
-    /// those out (`storage.is_private_root`), and a private root named beside `"*"` is left out too
-    /// (the product API never mints such a token; leaving it out fails closed).
+    /// The roots a query may see. [`RootFilter::All`] is every root but private ones (queries leave
+    /// those out, `storage.is_private_root`), plus the private roots the token names beside `"*"`
+    /// for this action: an owner's or admin's session token names their own My files that way.
     pub fn roots_with(&self, action: Action) -> RootFilter {
-        if self.every_root.allows(action) {
-            RootFilter::All
-        } else {
+        let named = |private_only: bool| {
             let mut ids: Vec<Uuid> = self
                 .roots
                 .iter()
-                .filter(|(_, a)| a.allows(action))
+                .filter(|(id, a)| a.allows(action) && (!private_only || is_private_root(id)))
                 .map(|(id, _)| *id)
                 .collect();
             ids.sort();
-            RootFilter::Only(ids)
+            ids
+        };
+        if self.every_root.allows(action) {
+            RootFilter::All(named(true))
+        } else {
+            RootFilter::Only(named(false))
         }
     }
 }
@@ -727,7 +730,27 @@ mod tests {
         let all = Grants::from_claim(&[("*".to_string(), vec!["list".to_string()])].into());
         assert!(all.can(Uuid::new_v4(), Action::List));
         assert!(!all.can(Uuid::new_v4(), Action::Read));
-        assert_eq!(all.roots_with(Action::List), RootFilter::All);
+        assert_eq!(all.roots_with(Action::List), RootFilter::All(vec![]));
+
+        // A private root named beside "*" (a person's own My files) is listed with it; a team
+        // folder named beside "*" adds nothing.
+        let mine = uuid::Builder::from_custom_bytes(*Uuid::new_v4().as_bytes()).into_uuid();
+        let team = Uuid::new_v4();
+        let both = Grants::from_claim(
+            &[
+                (
+                    "*".to_string(),
+                    vec!["list".to_string(), "read".to_string()],
+                ),
+                (mine.to_string(), vec!["list".to_string()]),
+                (team.to_string(), vec!["list".to_string()]),
+            ]
+            .into(),
+        );
+        assert!(both.can(mine, Action::List));
+        assert!(!both.can(mine, Action::Read));
+        assert_eq!(both.roots_with(Action::List), RootFilter::All(vec![mine]));
+        assert_eq!(both.roots_with(Action::Read), RootFilter::All(vec![]));
     }
 
     #[tokio::test]

@@ -25,7 +25,9 @@ describe('storage access tokens and API keys (e2e)', () => {
     const jwks = (await t.browser().get('/.well-known/jwks.json').expect(200)).body as JwkSet;
 
     const minted = await owner.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200);
-    expect(minted.body).toEqual({ token: expect.any(String), expiresAt: expect.any(String), storageUrl: process.env.STORAGE_PUBLIC_URL });
+    // A signed-in session's token also names the person's own My files (contracts/product-api.md, "My files and From chats").
+    expect(minted.body).toEqual({ token: expect.any(String), expiresAt: expect.any(String), storageUrl: process.env.STORAGE_PUBLIC_URL, myFilesRootId: expect.any(String) });
+    const myFiles = minted.body.myFilesRootId as string;
     const { header } = decodeJwt(minted.body.token);
     expect(header).toEqual({ alg: 'EdDSA', typ: 'JWT', kid: jwks.keys[0]!.kid });
     const claims = verify(minted.body.token, jwks);
@@ -35,7 +37,7 @@ describe('storage access tokens and API keys (e2e)', () => {
       sub: owner.userId,
       ws: workspaceId,
       name: 'Alex Morgan',
-      roots: { '*': ['list', 'read', 'write'] },
+      roots: { '*': ['list', 'read', 'write'], [myFiles]: ['list', 'read', 'write'] },
       iat: expect.any(Number),
       exp: expect.any(Number),
       jti: expect.any(String),
@@ -46,10 +48,11 @@ describe('storage access tokens and API keys (e2e)', () => {
     const member = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [workspaceId, member.userId]);
     await owner.agent.post(`/v1/workspaces/${workspaceId}/teams/${marketing.id}/members`).send({ userId: member.userId }).expect(204);
-    const memberToken = (await member.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200)).body.token;
-    expect(verify(memberToken, jwks).roots).toEqual({
+    const memberMinted = (await member.agent.post(`/v1/workspaces/${workspaceId}/storage-token`).expect(200)).body;
+    expect(verify(memberMinted.token, jwks).roots).toEqual({
       [generalRoot]: ['list', 'read', 'write'],
       [marketing.rootId]: ['list', 'read', 'write'],
+      [memberMinted.myFilesRootId]: ['list', 'read', 'write'],
     });
     expect(sales.rootId).toBeDefined();
 

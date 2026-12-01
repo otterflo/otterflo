@@ -34,6 +34,15 @@ export class StorageTokenDto {
 
   @ApiProperty({ example: 'http://storage.otterflo.localhost:4300' })
   storageUrl: string;
+
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    required: false,
+    description: "The person's own My files, which the token names: for a signed-in session only (contracts/product-api.md, \"My files and From chats\").",
+  })
+  myFilesRootId?: string | null;
 }
 
 class JwkDto {

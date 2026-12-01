@@ -2,6 +2,8 @@
 // messages, of its runs and of their events, worked out every time they read from the share
 // roots each part used and what the reader can open now. Framework-free.
 import type { MessageAttachment } from '../../chats/entities/chat-message.entity.js';
+import { isPrivateRootId } from '../../chats/lib/chat-files.js';
+import { filesOf } from '../../my-files/lib/my-files.js';
 import type { RunDto } from '../../runs/dto/runs.dto.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import {
@@ -51,7 +53,9 @@ export const folderKey = (name: string) => name.normalize('NFC').toLowerCase();
 export function readerFor(teams: readonly TeamRoot[], access: RootAccess): Reader {
   const names = new Map(teams.map((team) => [team.rootId, team.name]));
   return {
-    canOpen: (rootId) => access.all || access.roots.has(rootId),
+    // Opening every folder never opens a private root (a chat's files, someone's My files):
+    // contracts/access-token.md, "Private roots".
+    canOpen: (rootId) => (access.all && !isPrivateRootId(rootId)) || access.roots.has(rootId),
     nameOf: (rootId) => names.get(rootId) ?? GONE_FOLDER,
     rootsOfPath: (path) => {
       const folder = teamFolderOf(path);
@@ -83,6 +87,29 @@ export function withChatFiles(reader: Reader, files: ChatFilesRoot | null): Read
   };
 }
 
+/** Whose My files each private person root is (contracts/product-api.md, "My files and From chats"). */
+export interface PeopleFiles {
+  /** The reader's own My files, which only they open. */
+  own: string | null;
+  /** Every person root of the workspace → its person's name. */
+  names: ReadonlyMap<string, string>;
+}
+
+/**
+ * A reader opens their own My files and nobody else's (contracts/chat-sharing.md, "Hidden parts",
+ * "My files"): what a run touched in someone else's is hidden from them, named "<Person>'s files".
+ */
+export function withMyFiles(reader: Reader, people: PeopleFiles): Reader {
+  return {
+    canOpen: (rootId) => rootId === people.own || reader.canOpen(rootId),
+    nameOf: (rootId) => {
+      const person = people.names.get(rootId);
+      return person === undefined ? reader.nameOf(rootId) : filesOf(person);
+    },
+    rootsOfPath: (path) => reader.rootsOfPath(path),
+  };
+}
+
 /** The roots of `roots` the reader can't open, each once, in order. */
 export function hiddenRoots(roots: Iterable<string>, reader: Reader): string[] {
   const hidden: string[] = [];
@@ -102,7 +129,9 @@ export function canOpenPath(path: string, reader: Reader): boolean {
 }
 
 /** An attachment as a reader sees it: `{ nodeId }`, or hidden with its folder's name. */
-export type AttachmentView = { nodeId: string; chatFile?: MessageAttachment['chatFile'] } | { hidden: true; name: string | null };
+export type AttachmentView =
+  | { nodeId: string; chatFile?: MessageAttachment['chatFile']; myFile?: MessageAttachment['myFile'] }
+  | { hidden: true; name: string | null };
 
 /**
  * An attachment is hidden from a reader who can't open its folder. One attached before chats
@@ -111,6 +140,12 @@ export type AttachmentView = { nodeId: string; chatFile?: MessageAttachment['cha
 export function attachmentFor(attachment: MessageAttachment, reader: Reader, readerIsAuthor: boolean): AttachmentView {
   // A chat file is the chat's own: every reader of the chat opens it (contracts/chat-sharing.md).
   if (attachment.chatFile) return { nodeId: attachment.nodeId, chatFile: attachment.chatFile };
+  // A file from its author's own My files: theirs alone; anyone else sees whose files it is in.
+  if (attachment.myFile) {
+    return readerIsAuthor
+      ? { nodeId: attachment.nodeId, myFile: attachment.myFile }
+      : { hidden: true, name: attachment.rootId ? reader.nameOf(attachment.rootId) : null };
+  }
   if (attachment.rootId) {
     return reader.canOpen(attachment.rootId) ? { nodeId: attachment.nodeId } : { hidden: true, name: reader.nameOf(attachment.rootId) };
   }

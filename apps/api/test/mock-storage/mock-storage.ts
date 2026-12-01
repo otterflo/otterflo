@@ -316,8 +316,9 @@ export class MockStorage {
     }
     const existing = this.nodes.get(rootId);
     if (existing) return [200, this.view(existing)];
-    const name = checkName(body.name);
-    if (this.roots(workspaceId).some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+    const name = checkRootName(body.name, isPrivateRoot(rootId));
+    // Private roots' names needn't be unique: every person's own is "My files".
+    if (!isPrivateRoot(rootId) && this.roots(workspaceId).some((r) => !isPrivateRoot(r.id) && r.name.toLowerCase() === name.toLowerCase())) {
       throw new HttpError(409, 'name_taken', 'A root with that name exists');
     }
     const by = (body.by as Partial<Author> | undefined) ?? { userId: 'system', name: 'Otterflo', agent: null };
@@ -338,8 +339,8 @@ export class MockStorage {
   private async renameRoot(workspaceId: string, rootId: string, body: Record<string, unknown>): Promise<RouteResult> {
     const root = this.nodes.get(rootId);
     if (!root || root.workspaceId !== workspaceId || root.parentId !== null || root.deleted) throw new HttpError(404, 'not_found', 'No such root');
-    const name = checkName(body.name);
-    if (this.roots(workspaceId).some((r) => r.id !== rootId && r.name.toLowerCase() === name.toLowerCase())) {
+    const name = checkRootName(body.name, isPrivateRoot(rootId));
+    if (!isPrivateRoot(rootId) && this.roots(workspaceId).some((r) => r.id !== rootId && !isPrivateRoot(r.id) && r.name.toLowerCase() === name.toLowerCase())) {
       throw new HttpError(409, 'name_taken', 'A root with that name exists');
     }
     root.name = name;
@@ -735,6 +736,15 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 /** A private root's id is a version-8 UUID, as the storage service tells them apart. */
+/** A share root's name: a team folder can't take "My files" or "From chats", as the storage service's names.rs. */
+function checkRootName(value: unknown, isPrivate: boolean): string {
+  const name = checkName(value);
+  if (!isPrivate && ['my files', 'from chats'].includes(name.toLowerCase())) {
+    throw new HttpError(400, 'invalid', "That name is kept for everyone's own files.");
+  }
+  return name;
+}
+
 function isPrivateRoot(rootId: string): boolean {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-8/i.test(rootId);
 }

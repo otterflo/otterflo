@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { MyFilesModule } from '../my-files/my-files.module.js';
 import { TeamsModule } from '../teams/teams.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { AccessTokensService } from './services/access-tokens.service.js';
@@ -13,7 +14,7 @@ import { StorageTokenController } from './controllers/storage-token.controller.j
 
 /** Signing keys, the JWK Set, storage access tokens and move tickets. */
 @Module({
-  imports: [TypeOrmModule.forFeature([SigningKey]), WorkspacesModule, TeamsModule],
+  imports: [TypeOrmModule.forFeature([SigningKey]), WorkspacesModule, TeamsModule, MyFilesModule],
   controllers: [JwksController, StorageTokenController, MoveTicketsController],
   providers: [SigningKeysService, AccessTokensService, StorageAccessService, MoveTicketsService],
   exports: [SigningKeysService, StorageAccessService],

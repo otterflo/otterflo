@@ -235,12 +235,13 @@ pub async fn resolve(
     let names = names::split_path(&query.path)?;
     let missing = || ApiError::not_found("Nothing at that path");
     let mut conn = state.db.acquire().await?;
-    let mut node = db::root_by_key(&mut conn, access.workspace_id, &names::name_key(names[0]))
+    // A token reaches at most one root of a name (private roots share theirs, "My files", but no
+    // token names two of them).
+    let mut node = db::roots_by_key(&mut conn, access.workspace_id, &names::name_key(names[0]))
         .await?
+        .into_iter()
+        .find(|root| access.can(root.root_id, Action::List))
         .ok_or_else(missing)?;
-    if !access.can(node.root_id, Action::List) {
-        return Err(missing());
-    }
     let mut path = format!("/{}", node.name);
     for name in &names[1..] {
         if !node.is_folder() {

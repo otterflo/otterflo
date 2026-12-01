@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import type { RunDto } from '../../../runs/dto/runs.dto.js';
 import type { StoredRunEvent } from '../../../runs/lib/run-events.js';
-import { attachmentFor, canOpenPath, GONE_FOLDER, messageRoots, readerFor, RunEventsView, runFor, type TeamRoot, withoutRoots } from '../hidden-parts.js';
+import {
+  attachmentFor,
+  canOpenPath,
+  GONE_FOLDER,
+  hiddenRoots,
+  messageRoots,
+  readerFor,
+  RunEventsView,
+  runFor,
+  type TeamRoot,
+  withMyFiles,
+  withoutRoots,
+} from '../hidden-parts.js';
 
 const GENERAL = '00000000-0000-4000-8000-0000000000a1';
 const FINANCE = '00000000-0000-4000-8000-0000000000a2';
@@ -184,5 +196,39 @@ describe('a chat run’s events as a reader sees them', () => {
     view.setReader(readerFor(teams, { all: false, roots: new Set([GENERAL, FINANCE]) }));
     expect(view.view(event('message.delta', { text: 'b' })).data).toEqual({ text: 'b' });
     expect(view.view(event('step.finished', { stepId: 's1', status: 'ok', summary: 'Version 7' })).data).toEqual({ stepId: 's1', status: 'ok', summary: 'Version 7' });
+  });
+});
+
+describe('My files in a shared chat (contracts/chat-sharing.md, "My files")', () => {
+  const general: TeamRoot = { id: 't-g', name: 'General', key: 'GEN', rootId: 'r-general' };
+  const alexFiles = '6d1b8f2c-3e4a-8b5c-9d6e-7f8091a2b3c4';
+  const samFiles = '7e2c9a3d-4f5b-8c6d-ae7f-8091a2b3c4d5';
+  const names = new Map([
+    [alexFiles, 'Alex Morgan'],
+    [samFiles, 'Sam Taylor'],
+  ]);
+  const owner = readerFor([general], { all: true, roots: new Set() });
+  const alex = withMyFiles(owner, { own: alexFiles, names });
+  const sam = withMyFiles(readerFor([general], { all: false, roots: new Set(['r-general']) }), { own: samFiles, names });
+
+  it('opens only its own person\'s My files: opening every folder never opens one', () => {
+    expect(owner.canOpen(alexFiles)).toBe(false);
+    expect(owner.canOpen('r-general')).toBe(true);
+    expect(alex.canOpen(alexFiles)).toBe(true);
+    expect(alex.canOpen(samFiles)).toBe(false);
+    expect(sam.canOpen(alexFiles)).toBe(false);
+  });
+
+  it("names someone else's My files by its person, never by its path", () => {
+    expect(hiddenRoots(['r-general', alexFiles], sam)).toEqual([alexFiles]);
+    expect(sam.nameOf(alexFiles)).toBe("Alex Morgan's files");
+  });
+
+  it('shows a file attached from My files to its author only', () => {
+    const attachment = { nodeId: 'n-1', rootId: alexFiles, myFile: { name: 'notes.md', size: 12, mediaType: 'text/markdown' } };
+    expect(attachmentFor(attachment, alex, true)).toEqual({ nodeId: 'n-1', myFile: attachment.myFile });
+    expect(attachmentFor(attachment, sam, false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
+    // An owner of the workspace too.
+    expect(attachmentFor(attachment, withMyFiles(owner, { own: null, names }), false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
   });
 });

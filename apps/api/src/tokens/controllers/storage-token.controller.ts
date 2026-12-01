@@ -1,4 +1,4 @@
-import { Body, Controller, HttpCode, Param, Post } from '@nestjs/common';
+import { Body, Controller, HttpCode, Logger, Param, Post } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -10,8 +10,9 @@ import {
   ApiTags,
 } from '@nestjs/swagger';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
-import type { Actor } from '../../auth/lib/actor.js';
+import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
+import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { StorageAccessService, storageTokenLabels } from '../services/storage-access.service.js';
 import { StorageTokenDto, StorageTokenRequestDto } from '../dto/tokens.dto.js';
 import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
@@ -21,7 +22,12 @@ import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while
 @ApiBearerAuth()
 @Controller('v1/workspaces/:id/storage-token')
 export class StorageTokenController {
-  constructor(private readonly storageAccess: StorageAccessService) {}
+  private readonly logger = new Logger(StorageTokenController.name);
+
+  constructor(
+    private readonly storageAccess: StorageAccessService,
+    private readonly myFiles: MyFilesService,
+  ) {}
 
   @Post()
   @AllowedWhileSuspended()
@@ -30,7 +36,8 @@ export class StorageTokenController {
     summary: 'Mint a storage access token',
     description:
       'A 10-minute token for the storage service. Owners and admins get every team folder; ' +
-      'members get General and their teams. The desktop app (a desktop sign-in session) may label the token with ' +
+      'members get General and their teams. A signed-in session\'s token also names the person\'s own My files (made the first time; ' +
+      '`myFilesRootId`), which no one else\'s token ever reaches. The desktop app (a desktop sign-in session) may label the token with ' +
       '`agent` and `device`, which the storage service records on the changes made with it; anyone else sending them gets 400.',
   })
   @ApiBody({ type: StorageTokenRequestDto, required: false })
@@ -39,7 +46,22 @@ export class StorageTokenController {
   @ApiNotFoundResponse({ type: ErrorResponse })
   async mint(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: StorageTokenRequestDto): Promise<StorageTokenDto> {
     const { agent, device } = storageTokenLabels(actor, body);
-    const { token, expiresAt, storageUrl } = await this.storageAccess.issue(actor, id, agent, { device });
-    return { token, expiresAt, storageUrl };
+    // A signed-in person's own files (contracts/product-api.md, "My files and From chats"); never an
+    // API key's, a run's or a connected agent's.
+    const session = !actor.apiKey && !actor.run && !actor.connection;
+    const myFilesRootId = session ? await this.ensureMyFiles(actor, id) : null;
+    const { token, expiresAt, storageUrl } = await this.storageAccess.issue(actor, id, agent, { device, ...(session ? { myFiles: 'write' as const } : {}) });
+    return { token, expiresAt, storageUrl, ...(session ? { myFilesRootId } : {}) };
+  }
+
+  /** The person's My files, made the first time. Sync never waits on it: a failure leaves it out this time. */
+  private async ensureMyFiles(actor: Actor, id: string): Promise<string | null> {
+    const { workspace } = await this.storageAccess.membershipOf(actor, id);
+    try {
+      return await this.myFiles.ensure(workspace.id, { userId: actor.userId, name: displayName(actor) });
+    } catch (error) {
+      this.logger.warn(`Could not make the My files of ${actor.userId} in ${workspace.id}: ${String(error)}`);
+      return null;
+    }
   }
 }

@@ -209,6 +209,13 @@ export class Run {
   @Column({ type: 'boolean', default: false })
   posts: boolean;
 
+  /**
+   * A chat run its person let reach their My files (contracts/product-api.md, "Runs and My files"):
+   * a file from it attached, or "Use My files". Its storage tokens then name their My files, read-only.
+   */
+  @Column({ type: 'boolean', default: false })
+  myFiles: boolean;
+
   /** How many times the run posted with post_message: at most 20. */
   @Column({ type: 'integer', default: 0 })
   postCount: number;

@@ -11,7 +11,8 @@ import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-stora
 import { findChild } from "@/lib/tree/tree-state";
 import { NodeIcon } from "@/features/files/node-icon";
 import { useCanWrite } from "@/features/files/use-teams";
-import { type ChatFiles, copyToFiles, saveTargets, type SaveTarget } from "./chat-files";
+import { copyToFiles, saveTargets, type SaveTarget } from "./chat-files";
+import type { StorageClient } from "@/lib/storage/client";
 import { isImageType, sizeLabel } from "./uploads";
 import { useChatFiles } from "./use-chat-files";
 
@@ -28,7 +29,7 @@ const THUMBNAIL_BYTES = 8_000_000;
 export function ChatFileChip({ chatId, nodeId, file, align = "start" }: { chatId: string; nodeId: string; file: ChatFile; align?: "start" | "end" }) {
   const files = useChatFiles(chatId);
   const image = isImageType(file.mediaType ?? "") && (file.size ?? 0) <= THUMBNAIL_BYTES;
-  const thumbnail = useObjectUrl(image ? files : null, nodeId);
+  const thumbnail = useObjectUrl(image ? (files?.storage ?? null) : null, nodeId);
   const [open, setOpen] = useState(false);
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -50,24 +51,31 @@ export function ChatFileChip({ chatId, nodeId, file, align = "start" }: { chatId
         <span className="truncate">{file.name}</span>
       </PopoverTrigger>
       <PopoverContent align={align} className="w-72 gap-0 p-0">
-        {open ? <ChatFileCard files={files} nodeId={nodeId} file={file} thumbnail={thumbnail} onDone={() => setOpen(false)} /> : null}
+        {open ? <ChatFileCard storage={files?.storage ?? null} nodeId={nodeId} file={file} thumbnail={thumbnail} onDone={() => setOpen(false)} /> : null}
       </PopoverContent>
     </Popover>
   );
 }
 
-function ChatFileCard({
-  files,
+/**
+ * A chat file's card: the file, Download, and "Save to Files". `storage` reads it: the chat's
+ * files token on a message, the From chats token in Files.
+ */
+export function ChatFileCard({
+  storage,
   nodeId,
   file,
   thumbnail,
   onDone,
+  where = "in this chat",
 }: {
-  files: ChatFiles | null;
+  storage: Pick<StorageClient, "getContent"> | null;
   nodeId: string;
   file: ChatFile;
   thumbnail: string | null;
   onDone: () => void;
+  /** Where it is, under its name: "in this chat" on a message, the chat's name in From chats. */
+  where?: string;
 }) {
   const session = useWorkspaceStorage();
   const tree = useTreeState();
@@ -77,10 +85,10 @@ function ChatFileCard({
   const targets = useMemo(() => saveTargets(tree, canWrite, query), [tree, canWrite, query]);
 
   const download = async () => {
-    if (!files) return;
+    if (!storage) return;
     setBusy("download");
     try {
-      const { blob } = await files.storage.getContent(nodeId);
+      const { blob } = await storage.getContent(nodeId);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -96,11 +104,11 @@ function ChatFileCard({
   };
 
   const save = async (target: SaveTarget) => {
-    if (!files || !session) return;
+    if (!storage || !session) return;
     setBusy("save");
     try {
       const saved = await copyToFiles({
-        from: files.storage,
+        from: storage,
         to: session.storage,
         nodeId,
         name: file.name,
@@ -126,9 +134,9 @@ function ChatFileCard({
       <div className="flex items-center gap-2 px-3 pt-2.5 pb-2">
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-sm font-medium text-foreground">{file.name}</span>
-          <span className="text-xs text-muted-foreground">{file.size === null ? "In this chat" : `${sizeLabel(file.size)} · in this chat`}</span>
+          <span className="text-xs text-muted-foreground">{file.size === null ? where.charAt(0).toUpperCase() + where.slice(1) : `${sizeLabel(file.size)} · ${where}`}</span>
         </div>
-        <Button variant="outline" size="sm" disabled={!files || busy !== null} onClick={() => void download()}>
+        <Button variant="outline" size="sm" disabled={!storage || busy !== null} onClick={() => void download()}>
           <HugeiconsIcon icon={Download01Icon} strokeWidth={1.75} data-icon="inline-start" />
           Download
         </Button>
@@ -145,7 +153,7 @@ function ChatFileCard({
                 key={target.id}
                 type="button"
                 role="listitem"
-                disabled={!files || busy !== null}
+                disabled={!storage || busy !== null}
                 onClick={() => void save(target)}
                 className={cn(
                   "flex h-7 shrink-0 items-center gap-1.5 rounded-sm px-1 text-left text-xs text-foreground outline-none hover:bg-accent focus-visible:bg-accent disabled:text-muted-foreground",
@@ -163,13 +171,13 @@ function ChatFileCard({
 }
 
 /** A file's content as a blob URL while mounted (for a thumbnail), read with the chat's token. */
-function useObjectUrl(files: ChatFiles | null, nodeId: string): string | null {
+export function useObjectUrl(storage: Pick<StorageClient, "getContent"> | null, nodeId: string): string | null {
   const [url, setUrl] = useState<string | null>(null);
   useEffect(() => {
-    if (!files || typeof URL.createObjectURL !== "function") return;
+    if (!storage || typeof URL.createObjectURL !== "function") return;
     let made: string | null = null;
     let live = true;
-    files.storage
+    storage
       .getContent(nodeId)
       .then(({ blob }) => {
         if (!live) return;
@@ -182,7 +190,7 @@ function useObjectUrl(files: ChatFiles | null, nodeId: string): string | null {
       if (made) URL.revokeObjectURL(made);
       setUrl(null);
     };
-  }, [files, nodeId]);
+  }, [storage, nodeId]);
   return url;
 }
 
