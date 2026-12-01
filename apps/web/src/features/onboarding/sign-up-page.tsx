@@ -38,7 +38,9 @@ export function SignUpRoute() {
 export function OnboardingSignUpPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const search = useSearch({ strict: false }) as { error?: string };
+  const search = useSearch({ strict: false }) as { error?: string; redirect?: string };
+  // From an invite (/invite/:id): an account, then back to the invite. No workspace of their own, no lookup.
+  const invite = search.redirect?.startsWith("/invite/") ? search.redirect : null;
   const capabilities = useQuery(capabilitiesQuery());
   const [pending, setPending] = useState<PendingSignUp | null>(() => readPendingSignUp());
   const [email, setEmail] = useState(pending?.email ?? "");
@@ -72,7 +74,10 @@ export function OnboardingSignUpPage() {
     setBusy("send");
     try {
       // The code and the lookup go out together; the site is read while the person checks their inbox.
-      const [, started] = await Promise.all([sendCode(address, turnstile.take()), onboardingApi.startLookup({ email: address }).catch(() => null)]);
+      const [, started] = await Promise.all([
+        sendCode(address, turnstile.take()),
+        invite ? Promise.resolve(null) : onboardingApi.startLookup({ email: address }).catch(() => null),
+      ]);
       if (started) queryClient.setQueryData(onboardingKeys.lookup(started.id), started);
       remember({ email: address, lookupId: started?.id ?? null, plain: false, sentAt: Date.now() });
       setCode("");
@@ -95,7 +100,10 @@ export function OnboardingSignUpPage() {
       await signInWithCode(pending!.email, code);
       queryClient.removeQueries({ queryKey: queryKeys.me });
       void queryClient.invalidateQueries({ queryKey: onboardingKeys.resume });
-      void navigate({ to: "/onboarding" });
+      if (invite) {
+        remember(null);
+        void navigate({ href: invite });
+      } else void navigate({ to: "/onboarding" });
     } catch (error) {
       if (isInviteOnly(error)) {
         setRefused(pending!.email);
@@ -127,19 +135,25 @@ export function OnboardingSignUpPage() {
     );
   }
 
-  const personal = kind === "personal" || lookup.data?.personal === true;
-  const subtitle = personal && domain ? `${domain} is a personal address. Point us at your company instead.` : "Use your work email. We set up the rest.";
+  const personal = !invite && (kind === "personal" || lookup.data?.personal === true);
+  const subtitle = invite
+    ? "Use the address your invite went to."
+    : personal && domain
+      ? `${domain} is a personal address. Point us at your company instead.`
+      : "Use your work email. We set up the rest.";
   const reading = lookup.data && lookup.data.status !== "needs_website" ? lookup.data : null;
 
   return (
     <main className="relative flex min-h-svh flex-col items-center bg-background px-4 pb-16" style={{ paddingTop: "clamp(72px, 13.3vh, 120px)" }}>
-      <div className="absolute inset-x-0 top-6 flex justify-center overflow-x-auto px-4 max-sm:hidden">
-        <StepIndicator progress={SIGN_UP_PROGRESS} />
-      </div>
+      {invite ? null : (
+        <div className="absolute inset-x-0 top-6 flex justify-center overflow-x-auto px-4 max-sm:hidden">
+          <StepIndicator progress={SIGN_UP_PROGRESS} />
+        </div>
+      )}
       <div className="flex flex-col items-center gap-4.5 pb-7">
         <OtterMark size={36} title="Otterflo" />
         <div className="flex flex-col items-center gap-1.5 text-center">
-          <h1 className="text-[22px] leading-7 font-semibold tracking-[-0.015em]">Create your workspace</h1>
+          <h1 className="text-[22px] leading-7 font-semibold tracking-[-0.015em]">{invite ? "Create your account" : "Create your workspace"}</h1>
           <p className="text-sm text-muted-foreground">{subtitle}</p>
         </div>
       </div>
@@ -155,7 +169,7 @@ export function OnboardingSignUpPage() {
               }}
               className="flex w-full flex-col gap-4 rounded-xl border border-foreground/10 bg-background p-5"
             >
-              <GoogleButton redirect="/onboarding" />
+              <GoogleButton redirect={invite ?? "/onboarding"} />
               {errors.form ? (
                 <Alert variant="destructive" icon={<HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.5} aria-hidden />}>
                   <AlertDescription className="text-destructive">{errors.form}</AlertDescription>
@@ -163,7 +177,7 @@ export function OnboardingSignUpPage() {
               ) : null}
               <div className="flex flex-col gap-1.5">
                 <label htmlFor="signup-email" className="text-sm">
-                  Work email
+                  {invite ? "Email" : "Work email"}
                 </label>
                 <div
                   className={cn(
@@ -185,7 +199,7 @@ export function OnboardingSignUpPage() {
                     }}
                     className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                   />
-                  {kind !== "invalid" ? (
+                  {kind !== "invalid" && !invite ? (
                     <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm bg-muted pr-1.5 pl-[5px] text-2xs font-medium">
                       <HugeiconsIcon
                         icon={kind === "work" ? Tick02Icon : InformationCircleIcon}
@@ -224,15 +238,15 @@ export function OnboardingSignUpPage() {
           </ShortcutScope>
           <p className="pt-5 text-xs text-muted-foreground">
             Have an account?{" "}
-            <Link to="/sign-in" search={{ redirect: undefined }} className="font-medium text-link hover:underline">
+            <Link to="/sign-in" search={{ redirect: invite ?? undefined }} className="font-medium text-link hover:underline">
               Sign in
             </Link>
           </p>
         </div>
 
-        <DashedArrow className="w-16 shrink-0 pt-32 pr-1.5 pl-2.5 max-lg:hidden" />
+        {invite ? null : <DashedArrow className="w-16 shrink-0 pt-32 pr-1.5 pl-2.5 max-lg:hidden" />}
 
-        <div className="flex w-full max-w-100 shrink-0">
+        <div className={cn("flex w-full max-w-100 shrink-0", invite && "hidden")}>
           {reading ? (
             <LookupChecklist lookup={reading} domain={reading.domain ?? domain ?? "your site"} />
           ) : personal ? (

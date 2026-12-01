@@ -65,7 +65,8 @@ async function skipIfSignedIn(queryClient: QueryClient, search: AuthSearch): Pro
   if (desktopBridge()) throw redirect({ to: "/desktop/setup" });
   const me = await loadMe(queryClient).catch(() => null);
   if (!me) return;
-  if (me.workspaces.length === 0) throw redirect({ to: "/onboarding" });
+  // An invite takes them in without a workspace of their own.
+  if (me.workspaces.length === 0 && !search.redirect?.startsWith("/invite/")) throw redirect({ to: "/onboarding" });
   throw redirect({ href: search.redirect ?? "/" });
 }
 
