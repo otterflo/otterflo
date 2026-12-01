@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.2](https://github.com/otterflo/otterflo/compare/v0.2.1...v0.2.2) (2026-12-01)
+
+
+### Bug Fixes
+
+* **web:** the invite page no longer flickers when you hover its buttons ([#15](https://github.com/otterflo/otterflo/issues/15)) ([a8ca92f](https://github.com/otterflo/otterflo/commit/a8ca92fed1b4096f2e15e68dd834cc10279db426))
+
 ## [0.2.1](https://github.com/otterflo/otterflo/compare/v0.2.0...v0.2.1) (2026-12-01)
 
 
