@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.2.0](https://github.com/otterflo/otterflo/compare/v0.1.0...v0.2.0) (2026-12-01)
+
+
+### Features
+
+* My files, a private space per person, with From chats ([#7](https://github.com/otterflo/otterflo/issues/7)) ([131fb28](https://github.com/otterflo/otterflo/commit/131fb28fbffd5c400e18afd5eed195fb45b23d5a))
+
+
+### Bug Fixes
+
+* **ci:** the web image check gets its URLs; Rust tests link without filling the disk ([#8](https://github.com/otterflo/otterflo/issues/8)) ([8d8abbe](https://github.com/otterflo/otterflo/commit/8d8abbec3db29246169d3c73f3c0963229d9a3e1))
+* **desktop:** Developer ID builds no longer stop silently on a profile without App Groups ([#9](https://github.com/otterflo/otterflo/issues/9)) ([e40195b](https://github.com/otterflo/otterflo/commit/e40195b97baaf9647045ff4b17335cb058745544))
+
 ## 0.1.0 (2026-12-01)
 
 
