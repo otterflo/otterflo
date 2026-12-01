@@ -110,10 +110,20 @@ jobs:
       # The storage tests' versitygw (apps/storage/tests/backends.rs), with the dev stack's local-only keys.
       OTTERFLO_TEST_S3_ENDPOINT: http://127.0.0.1:4371
       CARGO_TERM_COLOR: always
+      # Line tables only: full debug info made the test binaries big enough to fill the runner's disk while linking
+      # (ld died with SIGBUS, 2026-12-01).
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      # Room for the workspace's target/: the runner image's SDKs this job never uses.
+      - name: Disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
 
       # The dev stack's `objects` (a local S3, its root key for this job only). A step, not a service: the image needs a
       # command.
@@ -245,5 +255,9 @@ jobs:
           target: ${{ matrix.image != 'design-renderer' && matrix.image || '' }}
           platforms: linux/arm64
           push: false
+          # The web build needs the URLs it calls; any will do for a check.
+          build-args: |
+            VITE_API_URL=https://api.otterflo.example
+            VITE_STORAGE_URL=https://files.otterflo.example
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
