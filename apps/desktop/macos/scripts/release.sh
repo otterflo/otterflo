@@ -42,7 +42,8 @@
 #
 # The version is stamped into this checkout's tauri.conf.json and Cargo.toml for the build, then
 # put back.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "release: error: line $LINENO failed (exit $?)" >&2' ERR
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 desktop="$(cd "$here/.." && pwd)"
