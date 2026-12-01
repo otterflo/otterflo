@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 #
-# Otterflo's built-in agent (apps/otterflo-agent) as a sandbox image: it speaks ACP on stdin and
+# Otterflo's built-in agent (apps/agent) as a sandbox image: it speaks ACP on stdin and
 # stdout, so the runner starts it like any coding agent (contracts/builtin-agent.md). Build it
-# from the repository root, which is its context (otterflo-agent.Dockerfile.dockerignore keeps
+# from the repository root, which is its context (agent.Dockerfile.dockerignore keeps
 # the context to what the build needs):
 #
-#   make sandbox-image-otterflo-agent
+#   make sandbox-image-agent
 #
 # The version is set in sandbox/versions.ts (OTTERFLO_AGENT_VERSION); the Makefile reads it from
 # there and passes it in. The agent is ours (AGPL-3.0-only), and its
@@ -30,11 +30,11 @@ RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-n
       "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")" \
  && npm cache clean --force
 COPY packages/typescript-config packages/typescript-config
-COPY apps/otterflo-agent/package.json apps/otterflo-agent/
-RUN pnpm install --frozen-lockfile --filter @otterflo/otterflo-agent...
-COPY apps/otterflo-agent apps/otterflo-agent
-RUN pnpm --filter @otterflo/otterflo-agent build \
- && pnpm --filter @otterflo/otterflo-agent deploy --legacy --prod /out \
+COPY apps/agent/package.json apps/agent/
+RUN pnpm install --frozen-lockfile --filter @otterflo/agent...
+COPY apps/agent apps/agent
+RUN pnpm --filter @otterflo/agent build \
+ && pnpm --filter @otterflo/agent deploy --legacy --prod /out \
  && rm -rf /out/src /out/test /out/tsconfig*.json /out/vitest.config*.ts
 
 # ---------------------------------------------------------------------------------------
@@ -42,7 +42,7 @@ RUN pnpm --filter @otterflo/otterflo-agent build \
 # ---------------------------------------------------------------------------------------
 FROM ${NODE_IMAGE} AS otterflo-agent
 ARG OTTERFLO_AGENT_VERSION
-RUN test -n "$OTTERFLO_AGENT_VERSION" || { echo 'Build with make sandbox-image-otterflo-agent, which passes the version.' >&2; exit 1; }
+RUN test -n "$OTTERFLO_AGENT_VERSION" || { echo 'Build with make sandbox-image-agent, which passes the version.' >&2; exit 1; }
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini \
  && rm -rf /var/lib/apt/lists/*

@@ -18,7 +18,7 @@ CLAUDE_CODE_VERSION ?= $(call sandbox_version,CLAUDE_CODE_VERSION)
 CODEX_VERSION ?= $(call sandbox_version,CODEX_VERSION)
 OTTERFLO_AGENT_VERSION ?= $(call sandbox_version,OTTERFLO_AGENT_VERSION)
 
-.PHONY: up hosted self-hosted infra down logs ps restart sh deps migrate test spelling contract smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-otterflo-agent
+.PHONY: up hosted self-hosted infra down logs ps restart sh deps migrate test spelling contract smoke sandbox-image sandbox-image-claude-code sandbox-image-codex sandbox-image-agent
 
 ## Build and start the whole stack, the runner (apps/runner) included.
 up:
@@ -95,5 +95,5 @@ sandbox-image-codex:
 	docker build --target codex --build-arg CODEX_ACP_VERSION=$(CODEX_VERSION) -t otterflo-sandbox:codex-$(CODEX_VERSION) $(SANDBOX_DOCKERFILE)
 
 ## Otterflo's built-in agent over ACP, for the runner (contracts/builtin-agent.md). Ours, so it may be published.
-sandbox-image-otterflo-agent:
-	docker build -f $(SANDBOX_DOCKERFILE)/otterflo-agent.Dockerfile --build-arg OTTERFLO_AGENT_VERSION=$(OTTERFLO_AGENT_VERSION) -t otterflo-sandbox:otterflo-agent-$(OTTERFLO_AGENT_VERSION) .
+sandbox-image-agent:
+	docker build -f $(SANDBOX_DOCKERFILE)/agent.Dockerfile --build-arg OTTERFLO_AGENT_VERSION=$(OTTERFLO_AGENT_VERSION) -t otterflo-sandbox:agent-$(OTTERFLO_AGENT_VERSION) .

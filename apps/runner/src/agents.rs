@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 pub const OPENCODE_VERSION: &str = env!("OTTERFLO_OPENCODE_VERSION");
 pub const CLAUDE_CODE_VERSION: &str = env!("OTTERFLO_CLAUDE_CODE_VERSION");
 pub const CODEX_VERSION: &str = env!("OTTERFLO_CODEX_VERSION");
-/// The built-in agent's image (apps/otterflo-agent), versioned beside the coding agents.
+/// The built-in agent's image (apps/agent), versioned beside the coding agents.
 pub const OTTERFLO_AGENT_VERSION: &str = env!("OTTERFLO_BUILT_IN_VERSION");
 /// Where the built-in agent works: its home. It has no workspace folder.
 pub const BUILT_IN_HOME: &str = "/home/agent";
@@ -470,7 +470,7 @@ pub fn otterflo_agent() -> AcpAgent {
     AcpAgent {
         id: crate::protocol::BUILT_IN_HARNESS,
         name: "Otterflo",
-        image: format!("otterflo-sandbox:otterflo-agent-{OTTERFLO_AGENT_VERSION}"),
+        image: format!("otterflo-sandbox:agent-{OTTERFLO_AGENT_VERSION}"),
         command: vec!["otterflo-agent".into()],
         // Every provider the model proxy routes.
         providers: &[],

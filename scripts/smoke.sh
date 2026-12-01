@@ -511,14 +511,14 @@ else
 fi
 
 # --- The built-in agent in a sandbox, over ACP, against the scripted model ----------------------
-# Opt in with SMOKE_BUILTIN=1. It needs the built-in agent's image (make sandbox-image-otterflo-agent)
-# (make sandbox-image-otterflo-agent). Two chat messages: the agent asks to save a note each
+# Opt in with SMOKE_BUILTIN=1. It needs the built-in agent's image (make sandbox-image-agent)
+# (make sandbox-image-agent). Two chat messages: the agent asks to save a note each
 # time, through the workspace's MCP tools; the first card is allowed, the second denied.
-BUILTIN_IMAGE=otterflo-sandbox:otterflo-agent-$(version_of OTTERFLO_AGENT_VERSION)
+BUILTIN_IMAGE=otterflo-sandbox:agent-$(version_of OTTERFLO_AGENT_VERSION)
 if [ "${SMOKE_BUILTIN:-0}" != 1 ]; then
   echo "  skip  the built-in agent in a sandbox (opt in with SMOKE_BUILTIN=1)"
 elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
-  echo "  skip  the built-in agent in a sandbox: build its image first (make sandbox-image-otterflo-agent)"
+  echo "  skip  the built-in agent in a sandbox: build its image first (make sandbox-image-agent)"
 else
   BUILTIN_NOTES="/Marketing/notes-from-otterflo.md"
   stop_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
@@ -592,7 +592,7 @@ fi
 if [ "${SMOKE_CLOUD_MODELS:-0}" != 1 ]; then
   echo "  skip  a run on Otterflo Cloud's models (opt in with SMOKE_CLOUD_MODELS=1)"
 elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
-  echo "  skip  a run on Otterflo Cloud's models: build the built-in agent's image first (make sandbox-image-otterflo-agent)"
+  echo "  skip  a run on Otterflo Cloud's models: build the built-in agent's image first (make sandbox-image-agent)"
 elif api GET /v1/server/cloud && [ "$(get 'd["status"] == "linked" and d["services"]["models"]["state"] == "ok"')" != True ]; then
   echo "  skip  a run on Otterflo Cloud's models: link the server with models on first (a server admin pastes ofck_test_dev_0001 in Settings › Otterflo Cloud)"
 elif api GET "/v1/workspaces/$WS/model-providers" && [ "$(get '[p["id"] for p in d] == ["cloud"]')" != True ]; then

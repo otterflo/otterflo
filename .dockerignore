@@ -30,9 +30,8 @@ target
 apps/desktop
 apps/ios
 apps/android
-apps/website
 apps/cli
-apps/otterflo-agent
+apps/agent
 apps/design-renderer
 docs
 contracts

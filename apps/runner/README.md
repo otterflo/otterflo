@@ -9,7 +9,7 @@ It holds one or both kinds of connection:
 
 For each run it starts a sandbox, starts the agent inside it (the built-in agent too, as its own image speaking ACP), serves the model proxy, relays approvals and streams events back.
 
-Status: server mode runs every run: the built-in agent (its own image, `apps/otterflo-agent`) and the coding agents (OpenCode and Claude Code), all over ACP. Codex is wired but not offered. Remote mode (`otterflo-runner remote`) runs the runs sent to one runner of one workspace, and serves that workspace's data sources whose settings live on its machine ("Remote mode", below, and [contracts/remote-runners.md](../../contracts/remote-runners.md)). See "Runners" in [docs/architecture.md](../../docs/architecture.md).
+Status: server mode runs every run: the built-in agent (its own image, `apps/agent`) and the coding agents (OpenCode and Claude Code), all over ACP. Codex is wired but not offered. Remote mode (`otterflo-runner remote`) runs the runs sent to one runner of one workspace, and serves that workspace's data sources whose settings live on its machine ("Remote mode", below, and [contracts/remote-runners.md](../../contracts/remote-runners.md)). See "Runners" in [docs/architecture.md](../../docs/architecture.md).
 
 ## Running it
 
@@ -32,7 +32,7 @@ Status: server mode runs every run: the built-in agent (its own image, `apps/ott
 
 ## The built-in agent
 
-The built-in agent is a sandbox image like the coding agents' (`otterflo-sandbox:otterflo-agent-<version>`, from `apps/otterflo-agent`; `make sandbox-image-otterflo-agent`). Its contract is [contracts/builtin-agent.md](../../contracts/builtin-agent.md). The runner differs for it in four ways:
+The built-in agent is a sandbox image like the coding agents' (`otterflo-sandbox:agent-<version>`, from `apps/agent`; `make sandbox-image-agent`). Its contract is [contracts/builtin-agent.md](../../contracts/builtin-agent.md). The runner differs for it in four ways:
 
 - **No workspace.** Nothing is copied in or saved back. It works in its home, `/home/agent`, and reaches files only through the MCP server's tools.
 - **A run file.** The runner writes `/etc/otterflo/run/run.json` (read only): the run, its instruction, the chat history, the person, the workspace, the folder, the rules, and the model (provider, id, API, the proxy's address and the run's proxy token). The prompt is the image's.
@@ -201,7 +201,7 @@ With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterf
 | `DEP_INSTALL_TIMEOUT_SECONDS` | no (600) | The longest a run's own install takes, before its agent starts |
 | `RUST_LOG` | no (`info,otterflo_runner=debug`) | Log filter |
 
-The sandbox images: `make sandbox-image` (OpenCode), `make sandbox-image-claude-code` and `make sandbox-image-otterflo-agent` (the built-in agent). The runner offers a coding agent once its image is on the machine; a built-in run without its image fails, saying the image is not on this machine. It reads their versions from `sandbox/versions.ts` when it is built (`build.rs`), so a version bump there is picked up on the next build.
+The sandbox images: `make sandbox-image` (OpenCode), `make sandbox-image-claude-code` and `make sandbox-image-agent` (the built-in agent). The runner offers a coding agent once its image is on the machine; a built-in run without its image fails, saying the image is not on this machine. It reads their versions from `sandbox/versions.ts` when it is built (`build.rs`), so a version bump there is picked up on the next build.
 
 ## Tests
 

@@ -71,7 +71,7 @@ export function finalAnswerText(events: readonly SessionEvent[]): string | null 
 
 /**
  * What a coding agent's run with posts is told after its instruction. The built-in agent's prompt
- * says the same in its own words (apps/otterflo-agent).
+ * says the same in its own words (apps/agent).
  */
 export function postingInstruction(kind: 'chat' | 'task'): string {
   return kind === 'task'

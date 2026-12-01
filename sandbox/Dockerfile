@@ -6,7 +6,7 @@
 # PID 1, so background processes are reaped and `docker stop` is quick. Each target adds one
 # coding agent at a pinned version. The versions are set in one place, sandbox/versions.ts;
 # the Makefile reads them from there and passes them in, so build with make. The built-in
-# agent's image is otterflo-agent.Dockerfile, beside this one.
+# agent's image is agent.Dockerfile, beside this one.
 #
 # Targets (from the repository root):
 #   opencode     make sandbox-image

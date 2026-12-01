@@ -2,7 +2,7 @@
 // filesystem, tmpfs volumes, no capabilities, the run file in /etc/otterflo/run, and the agent
 // started with `docker exec` on stdio. The model is scripted and the MCP server is a fake one that
 // holds write_file for an approval, both on this machine: nothing calls a real provider.
-// Needs Docker and the image (`make sandbox-image-otterflo-agent`); skipped without them.
+// Needs Docker and the image (`make sandbox-image-agent`); skipped without them.
 import { type ChildProcessWithoutNullStreams, execFileSync, spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -11,7 +11,7 @@ import { type FakeMcp, MCP_TOKEN, startFakeMcp } from './fixtures/fake-mcp.js';
 import { PROXY_TOKEN, type ScriptedModel, startScriptedModel } from './fixtures/scripted-model.js';
 
 const version = /^export const OTTERFLO_AGENT_VERSION = '(.+)';$/m.exec(readFileSync(new URL('../../../sandbox/versions.ts', import.meta.url), 'utf8'))![1]!;
-const IMAGE = process.env.OTTERFLO_AGENT_IMAGE ?? `otterflo-sandbox:otterflo-agent-${version}`;
+const IMAGE = process.env.OTTERFLO_AGENT_IMAGE ?? `otterflo-sandbox:agent-${version}`;
 const HOST = 'host.docker.internal';
 
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', stdio: ['pipe', 'pipe', 'pipe'] }).trim();
