@@ -391,7 +391,13 @@ importers:
         specifier: 5.1.1
         version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
 
-  apps/design-renderer:
+  apps/desktop:
+    devDependencies:
+      '@tauri-apps/cli':
+        specifier: 2.12.6
+        version: 2.12.6
+
+  apps/renderer:
     dependencies:
       '@noble/hashes':
         specifier: 2.4.0
@@ -418,12 +424,6 @@ importers:
       vitest:
         specifier: 5.1.1
         version: 5.1.1(@types/node@26.6.6)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.1))
-
-  apps/desktop:
-    devDependencies:
-      '@tauri-apps/cli':
-        specifier: 2.12.6
-        version: 2.12.6
 
   apps/web:
     dependencies:

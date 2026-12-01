@@ -32,7 +32,7 @@ apps/ios
 apps/android
 apps/cli
 apps/agent
-apps/design-renderer
+apps/renderer
 docs
 contracts
 ee

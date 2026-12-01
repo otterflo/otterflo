@@ -1,6 +1,6 @@
 // convert_document's work in a worker thread (contracts/documents.md, "convert_document"): the
 // source text into blocks, slides or sheets, then a .docx, .xlsx or .pptx file, or the HTML the
-// design renderer prints to a PDF. Framework-free.
+// renderer prints to a PDF. Framework-free.
 import type { Block } from './blocks.js';
 import { CONVERSIONS, DocumentError, formatList, LIMITS, type OutputFormat, type SourceKind } from './formats.js';
 import { htmlBlocks } from './html.js';

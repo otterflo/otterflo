@@ -98,7 +98,7 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     DesignReviewModule,
     // Live data in designs: the data endpoint and the binding tools (contracts/design.md, "Live data").
     DesignDataModule,
-    // Design screenshots and exports, through the design renderer (contracts/design.md, "Screenshots and export").
+    // Design screenshots and exports, through the renderer (contracts/design.md, "Screenshots and export").
     DesignExportModule,
     ApiKeysModule,
     McpModule,

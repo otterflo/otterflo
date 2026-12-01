@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import type { DesignRendererClient } from '../../../design-export/services/design-renderer.client.js';
+import type { RendererClient } from '../../../design-export/services/renderer.client.js';
 import { ToolError } from '../../../mcp/lib/paths.js';
 import type { WorkspaceFiles, WriteFileInput } from '../../../mcp/lib/workspace-files.js';
 import { docxFile, minimalPdf, p } from '../../lib/__tests__/fixtures.js';
@@ -40,7 +40,7 @@ describe('the document tools', () => {
         printed.push(input);
         return { bytes: Buffer.from(minimalPdf([['Printed']])), pages: 1 };
       },
-    }) as unknown as DesignRendererClient;
+    }) as unknown as RendererClient;
   const tools = (files: ReturnType<typeof fakeFiles>, configured = true) => new DocumentToolsService(workers, renderer(configured)).for({ files: async () => files.workspace });
 
   it('reads a document with its file details, within the size limit', async () => {

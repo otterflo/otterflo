@@ -1,13 +1,13 @@
 # syntax=docker/dockerfile:1
 #
-# The design renderer (apps/design-renderer): headless Chromium for design screenshots and
+# The renderer (apps/renderer): headless Chromium for design screenshots and
 # exports (contracts/design.md, "Screenshots and export"). Build it from the repository root,
 # which is its context (Dockerfile.dockerignore keeps the context to what the build needs):
 #
-#   docker build -f apps/design-renderer/Dockerfile -t otterflo-design-renderer:local .
+#   docker build -f apps/renderer/Dockerfile -t otterflo-renderer:local .
 #
-# The dev stack builds it as the `design-renderer` service. It runs in Playwright's image, whose
-# browser matches playwright-core's version: keep PLAYWRIGHT_VERSION and apps/design-renderer's
+# The dev stack builds it as the `renderer` service. It runs in Playwright's image, whose
+# browser matches playwright-core's version: keep PLAYWRIGHT_VERSION and apps/renderer's
 # playwright-core pin the same.
 
 ARG NODE_IMAGE=node:26.13.1-trixie-slim
@@ -27,25 +27,25 @@ RUN npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-n
  && npm cache clean --force
 COPY packages/typescript-config packages/typescript-config
 COPY packages/design/package.json packages/design/
-COPY apps/design-renderer/package.json apps/design-renderer/
-RUN pnpm install --frozen-lockfile --filter @otterflo/design-renderer...
+COPY apps/renderer/package.json apps/renderer/
+RUN pnpm install --frozen-lockfile --filter @otterflo/renderer...
 COPY packages/design packages/design
-COPY apps/design-renderer apps/design-renderer
-RUN pnpm --filter @otterflo/design-renderer... run build \
- && pnpm --filter @otterflo/design-renderer deploy --legacy --prod /out \
+COPY apps/renderer apps/renderer
+RUN pnpm --filter @otterflo/renderer... run build \
+ && pnpm --filter @otterflo/renderer deploy --legacy --prod /out \
  && rm -rf /out/src /out/test /out/tsconfig*.json /out/vitest.config*.ts /out/Dockerfile*
 
 # ---------------------------------------------------------------------------------------
 # The image: Playwright's, with its Chromium, run as its unprivileged user
 # ---------------------------------------------------------------------------------------
-FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS design-renderer
-COPY --from=build /out /opt/design-renderer
+FROM mcr.microsoft.com/playwright:v${PLAYWRIGHT_VERSION}-noble AS renderer
+COPY --from=build /out /opt/renderer
 ENV NODE_ENV=production \
     RENDERER_PORT=4304
-LABEL org.opencontainers.image.title="Otterflo design renderer" \
+LABEL org.opencontainers.image.title="Otterflo renderer" \
       org.opencontainers.image.licenses="AGPL-3.0-only"
 USER pwuser
-WORKDIR /opt/design-renderer
+WORKDIR /opt/renderer
 EXPOSE 4304
 HEALTHCHECK --interval=10s --timeout=5s --start-period=30s --retries=5 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.RENDERER_PORT || 4304) + '/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]

@@ -15,7 +15,7 @@ import { EXTENSIONS, type ExportFormat, exportFileName, freeName, MEDIA_TYPES, s
 import { slidesFile } from '../lib/slides.js';
 import { artboardSvg, dataUrl, type InlineAsset } from '../lib/svg-export.js';
 import { zipFiles } from '../lib/zip.js';
-import { DesignRendererClient, type RenderCall, type RenderedImage } from './design-renderer.client.js';
+import { RendererClient, type RenderCall, type RenderedImage } from './renderer.client.js';
 
 /** Artboards one render call draws at most: each call must finish within the renderer's 30 s. */
 const ARTBOARDS_PER_CALL = 8;
@@ -53,7 +53,7 @@ export class DesignExportService {
   constructor(
     private readonly designs: DesignFilesService,
     private readonly data: DesignDataService,
-    private readonly renderer: DesignRendererClient,
+    private readonly renderer: RendererClient,
     private readonly storageAccess: StorageAccessService,
     private readonly storage: StoragePublicClient,
   ) {}
@@ -253,7 +253,7 @@ export class DesignExportService {
       scale,
       maxSide: 2048,
     });
-    if (!image) throw new DesignError(503, 'The design renderer drew nothing. Try again.');
+    if (!image) throw new DesignError(503, 'The renderer drew nothing. Try again.');
     return { image, artboard };
   }
 }
