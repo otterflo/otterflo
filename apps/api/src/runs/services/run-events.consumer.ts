@@ -687,7 +687,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       if (isTransientError(error)) throw error;
       this.logger.warn(`Run ${run.id}: could not tell where ${tool.name} works, so it counts as every folder: ${describe(error)}`);
       if (isPluginCallTool(tool)) return { roots: [], sources: null, plugins: await this.pluginUses.forStep(run, tool, undefined), unplaced: true };
-      const roots = await this.shareRoots.rootsOf(run.workspaceId, run.startedBy);
+      const roots = await this.shareRoots.runRootsOf(run);
       if (!isSourceTool(tool)) return { roots, sources: null, unplaced: true };
       return { roots, sources: { uses: await this.sourceUses.recordedPersonUses(run.workspaceId, run.startedBy), all: true }, unplaced: true };
     }

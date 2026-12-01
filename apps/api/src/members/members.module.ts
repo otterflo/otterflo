@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { RunsModule } from '../runs/runs.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
+import { MyFilesModule } from '../my-files/my-files.module.js';
 import { MembersController } from './controllers/members.controller.js';
 import { MembersService } from './services/members.service.js';
 
@@ -9,7 +10,7 @@ import { MembersService } from './services/members.service.js';
  * (RunsModule), and RunsModule imports WorkspacesModule, so this sits on top of both.
  */
 @Module({
-  imports: [WorkspacesModule, RunsModule],
+  imports: [WorkspacesModule, RunsModule, MyFilesModule],
   controllers: [MembersController],
   providers: [MembersService],
 })

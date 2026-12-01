@@ -52,7 +52,7 @@ import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
+import { childrenOf, findChild, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
@@ -79,6 +79,9 @@ import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase,
 import { checkMove, freeName, targetFolderId } from "./tree-ops";
 import { useFileActions } from "./use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "./use-teams";
+import { fromChatsStorage, FromChatsRows, MyFilesSquare } from "./from-chats";
+import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot } from "./my-files";
+import { copyToFiles } from "@/features/chats/chat-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
@@ -283,9 +286,11 @@ export function FilesSidePanel() {
   }
 
   // Dragging: rows move within their team folder; files from the computer upload.
-  function dragKind(event: DragEvent): "node" | "files" | null {
+  function dragKind(event: DragEvent): "node" | "files" | "chatFile" | null {
     const types = Array.from(event.dataTransfer.types);
     if (types.includes(NODE_DRAG_TYPE)) return "node";
+    // A file from From chats: always copied out, never moved (contracts/product-api.md, "From chats").
+    if (types.includes(CHAT_FILE_DRAG_TYPE)) return "chatFile";
     if (types.includes("Files")) return "files";
     return null;
   }
@@ -314,12 +319,36 @@ export function FilesSidePanel() {
     expandTimer.current = null;
   }
 
+  /** A From chats file dropped on a folder: a copy goes there (" 2" when the name is taken); the chat keeps its own. */
+  async function copyChatFile(file: NonNullable<ReturnType<typeof decodeDraggedChatFile>>, folderId: string) {
+    const from = fromChatsStorage(workspace.id);
+    if (!from || !session) return;
+    try {
+      const saved = await copyToFiles({
+        from,
+        to: session.storage,
+        nodeId: file.nodeId,
+        name: file.name,
+        folderId,
+        taken: (name) => Boolean(findChild(session.tree.getState(), folderId, name)),
+      });
+      toast.success(`Copied “${saved.name}”`);
+    } catch (error) {
+      toast.error(`Couldn't copy “${file.name}”`, { description: error instanceof Error ? error.message : undefined });
+    }
+  }
+
   function onRowDrop(event: DragEvent, node: TreeNode) {
     const folderId = dropFolderId(node);
     endDrag();
     if (!folderId) return;
     event.preventDefault();
     event.stopPropagation();
+    const chatFile = decodeDraggedChatFile(event.dataTransfer.getData(CHAT_FILE_DRAG_TYPE));
+    if (chatFile) {
+      void copyChatFile(chatFile, folderId);
+      return;
+    }
     const dragged = event.dataTransfer.getData(NODE_DRAG_TYPE);
     const dropped = Array.from(event.dataTransfer.files);
     // Git owns a repo folder: ask first, beside the repo or into it (W114c, features/github).
@@ -556,7 +585,9 @@ export function FilesSidePanel() {
                       <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
                     ) : null}
                     {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
-                    {row.node.parentId === null && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
+                    {/* My files opens with From chats first in it (contracts/product-api.md, "From chats"). */}
+                    {isMyFilesRoot(row.node) && files.expanded.has(row.node.id) ? <FromChatsRows workspaceId={workspace.id} depth={1} /> : null}
+                    {row.node.parentId === null && !isMyFilesRoot(row.node) && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
                   </Fragment>
                 ),
               )}
@@ -689,6 +720,8 @@ function ExplorerNodeRow({
   useEffect(() => stopHover, []);
   const icon = repo ? (
     <RepoFolderIcon />
+  ) : isRoot && isMyFilesRoot(node) ? (
+    <MyFilesSquare />
   ) : isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
   ) : node.kind === "folder" && role !== "design" ? (
@@ -710,7 +743,7 @@ function ExplorerNodeRow({
       dropTarget={dropTarget}
       icon={icon}
       trailing={trailing}
-      title={label}
+      title={isRoot && isMyFilesRoot(node) ? `${label} · only you` : label}
       draggable={!isRoot && !renaming}
       onToggle={onToggle}
       onClick={onActivate}

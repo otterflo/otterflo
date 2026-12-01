@@ -15,6 +15,8 @@ import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 /** A chat. Only the person who started it sees it. */
 @Entity({ name: 'chats' })
 @Index(['workspaceId', 'createdBy', 'updatedAt'])
+// One chat per files root (migration 1796090000000-ChatFiles).
+@Index('IDX_chats_files_root_id', ['filesRootId'], { unique: true, where: '"files_root_id" IS NOT NULL' })
 export class Chat {
   @PrimaryGeneratedColumn('uuid')
   id: string;

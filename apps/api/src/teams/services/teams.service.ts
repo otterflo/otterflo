@@ -6,6 +6,7 @@ import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notif
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { conflict, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { isReservedRootName } from '../../my-files/lib/my-files.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { TeamMember } from '../entities/team-member.entity.js';
@@ -209,8 +210,12 @@ export class TeamsService {
     return team;
   }
 
-  /** Team names are folder names, unique in a workspace regardless of case. */
+  /**
+   * Team names are folder names, unique in a workspace regardless of case. "My files" and "From
+   * chats" are everyone's own (contracts/product-api.md, "My files and From chats").
+   */
   private async assertNameFree(workspaceId: string, name: string, exceptTeamId?: string): Promise<void> {
+    if (isReservedRootName(name)) throw invalid("That name is kept for everyone's own files.");
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `SELECT id FROM teams
        WHERE workspace_id = $1 AND lower(name) = lower($2) AND ($3::uuid IS NULL OR id <> $3::uuid)`,

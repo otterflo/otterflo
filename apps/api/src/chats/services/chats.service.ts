@@ -6,8 +6,9 @@ import { type Actor, actorAgent, displayName } from '../../auth/lib/actor.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
-import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, readerFor, type TeamRoot, withChatFiles } from '../../sharing/lib/hidden-parts.js';
+import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
 import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
 import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
@@ -61,7 +62,7 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   chatId: message.chatId,
   role: message.role,
   content: message.content,
-  attachments: (message.attachments ?? []).map(({ nodeId, chatFile }) => (chatFile ? { nodeId, chatFile } : { nodeId })),
+  attachments: (message.attachments ?? []).map(({ nodeId, chatFile, myFile }) => (chatFile ? { nodeId, chatFile } : myFile ? { nodeId, myFile } : { nodeId })),
   author: { userId: message.authorUserId, agent: message.authorAgent, name: message.authorName },
   runId: message.runId ?? null,
   // Posts and the session (contracts/agent-runs.md): an agent's message saved the old way is `legacy`.
@@ -69,6 +70,9 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   model: message.model ? { provider: message.model.provider, id: message.model.id } : null,
   createdAt: message.createdAt,
 });
+
+/** A person signed in (a session), not an API key, a run or a connected agent: only they reach their own My files. */
+const isSignedIn = (actor: Actor): boolean => !actor.apiKey && !actor.run && !actor.connection;
 
 /**
  * Chats and their messages. A message starts an agent run when it names an agent, or when the
@@ -98,6 +102,7 @@ export class ChatsService {
     private readonly searchIndex: SearchIndexService,
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
+    private readonly myFiles: MyFilesService,
   ) {}
 
   /**
@@ -200,6 +205,9 @@ export class ChatsService {
     // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
     const attachments = await this.attachmentsOf(actor, chat, input.attachments ?? []);
+    // My files reach a run only when its person chose it, signed in (contracts/product-api.md, "Runs and My files").
+    if (input.agent?.myFiles && !isSignedIn(actor)) throw invalid('Only you, signed in, can let a run read your own My files.');
+    const myFiles = input.agent?.myFiles === true || attachments.some((attachment) => attachment.myFile);
     const agentId =
       input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
     const { message, run } = await this.dataSource.transaction(async (tx) => {
@@ -235,6 +243,7 @@ export class ChatsService {
             where: input.agent?.where ?? null,
             chatId: chat.id,
             messageId: saved.id,
+            myFiles,
           },
           tx,
         );
@@ -309,12 +318,12 @@ export class ChatsService {
     const looks = sources.length ? await this.usedSources(chat, sources) : [];
     const accounts = await this.pluginUses.accounts(chat.workspaceId);
     const calls = await this.usedAccounts(chat);
-    const files = await this.shareRoots.chatFiles(chat.id);
     return {
       people: await Promise.all(
         people.map(async (userId) => {
-          // The chat's own files are every reader's: never counted (contracts/chat-sharing.md).
-          const reader = withChatFiles(readerFor(teams, await this.shareRoots.accessOf(chat.workspaceId, userId)), files);
+          // As they would read the chat: its own files are every reader's, never counted; someone's
+          // My files is theirs alone, named "<Person>'s files" (contracts/chat-sharing.md).
+          const reader = await this.shareRoots.reader(chat.workspaceId, userId, teams, chat.id);
           const hidden = [...used]
             .filter(([rootId]) => !reader.canOpen(rootId))
             .map(([rootId, items]) => ({ rootId, name: reader.nameOf(rootId), items }))
@@ -419,10 +428,13 @@ export class ChatsService {
     if (!attached.length) return [];
     const workspaceId = chat.workspaceId;
     try {
-      // The chat's own files first (pasted and dropped: its private root), then the person's folders.
+      // The chat's own files first (pasted and dropped: its private root), then the person's folders,
+      // their own My files among them when they are signed in (contracts/product-api.md, "Runs and My files").
       const chatFiles = chat.filesRootId
         ? this.storage.withToken((await this.storageAccess.issueRoots(actor, workspaceId, { [chat.filesRootId]: ['list', 'read'] })).token)
         : null;
+      const signedIn = isSignedIn(actor);
+      const mine = signedIn ? await this.myFiles.rootOf(workspaceId, actor.userId) : null;
       let person: ReturnType<StoragePublicClient['withToken']> | null = null;
       return await Promise.all(
         attached.map(async ({ nodeId }): Promise<MessageAttachment> => {
@@ -430,9 +442,12 @@ export class ChatsService {
           if (own) {
             return { nodeId, rootId: own.rootId, chatFile: { name: own.name, size: own.size ?? null, mediaType: own.mediaType ?? null } };
           }
-          person ??= this.storage.withToken((await this.storageAccess.issue(actor, workspaceId)).token);
+          person ??= this.storage.withToken((await this.storageAccess.issue(actor, workspaceId, undefined, signedIn ? { myFiles: 'read' } : {})).token);
           const node = await person.node(nodeId);
           if (!node) throw invalid(`You can attach only files and folders you can open; ${nodeId} isn't one.`);
+          if (mine && node.rootId === mine) {
+            return { nodeId, rootId: node.rootId, myFile: { name: node.name, size: node.size ?? null, mediaType: node.mediaType ?? null } };
+          }
           return { nodeId, rootId: node.rootId };
         }),
       );

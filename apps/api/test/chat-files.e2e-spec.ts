@@ -89,7 +89,9 @@ describe('chat files (e2e)', () => {
     // An admin the chat isn't shared with: no files token, and their workspace token doesn't reach it.
     await filesToken(dana, chat.id).expect(403);
     const admin = await workspaceToken(dana);
-    expect(claimsOf(admin).roots).toEqual({ '*': ['list', 'read', 'write'] });
+    // Every folder, and their own My files: never the chat's root.
+    expect(claimsOf(admin).roots['*']).toEqual(['list', 'read', 'write']);
+    expect(claimsOf(admin).roots[rootId]).toBeUndefined();
     expect((await store(admin, `/v1/nodes/${shot.id}`)).status).toBe(404);
     const tree = (await (await store(admin, '/v1/tree')).json()) as Json;
     expect(tree.nodes.some((node: Json) => node.rootId === rootId)).toBe(false);

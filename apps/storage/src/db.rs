@@ -356,11 +356,30 @@ pub async fn root_by_key(
 ) -> sqlx::Result<Option<NodeRow>> {
     sqlx::query_as(AssertSqlSafe(format!(
         "SELECT {NODE_COLUMNS} FROM storage.nodes \
-         WHERE workspace_id = $1 AND parent_id IS NULL AND name_key = $2 AND deleted_at IS NULL"
+         WHERE workspace_id = $1 AND parent_id IS NULL AND name_key = $2 AND deleted_at IS NULL \
+             AND NOT storage.is_private_root(id)"
     )))
     .bind(workspace_id)
     .bind(name_key)
     .fetch_optional(conn)
+    .await
+}
+
+/// The live share roots with a name, private ones included (every person's own root is named
+/// "My files"): for finding the one a token reaches by path.
+pub async fn roots_by_key(
+    conn: &mut PgConnection,
+    workspace_id: Uuid,
+    name_key: &str,
+) -> sqlx::Result<Vec<NodeRow>> {
+    sqlx::query_as(AssertSqlSafe(format!(
+        "SELECT {NODE_COLUMNS} FROM storage.nodes \
+         WHERE workspace_id = $1 AND parent_id IS NULL AND name_key = $2 AND deleted_at IS NULL \
+         ORDER BY id"
+    )))
+    .bind(workspace_id)
+    .bind(name_key)
+    .fetch_all(conn)
     .await
 }
 

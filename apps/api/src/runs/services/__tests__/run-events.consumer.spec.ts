@@ -83,6 +83,8 @@ function consumerWith(deliveries = 1) {
       sources: null,
     })),
     rootsOf: vi.fn(async () => [] as string[]),
+    // Every folder its person can open, and their My files when the run may reach it.
+    runRootsOf: vi.fn(async () => [] as string[]),
   };
   const hub = { publish: vi.fn(async (_event: unknown) => undefined) };
   const consumer = new RunEventsConsumer(
@@ -293,9 +295,9 @@ describe('run events of a chat run', () => {
     const { client, stored, roots } = chatClient();
     const { handle, shareRoots } = consumerWith();
     shareRoots.rootsForStep.mockRejectedValueOnce(new TypeError('a bug'));
-    shareRoots.rootsOf.mockResolvedValueOnce([root]);
+    shareRoots.runRootsOf.mockResolvedValueOnce([root]);
     await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read', input: { path: '/x' } }));
-    expect(shareRoots.rootsOf).toHaveBeenCalledWith(userId, userId);
+    expect(shareRoots.runRootsOf).toHaveBeenCalledWith(expect.objectContaining({ id: runId }));
     expect(stored[0]!.data.roots).toEqual([root]);
     // Its hidden marker names no folder (contracts/chat-sharing.md, "Hidden parts").
     expect(stored[0]!.data.unplaced).toBe(true);

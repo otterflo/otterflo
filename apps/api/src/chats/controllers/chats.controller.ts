@@ -20,6 +20,7 @@ import { ErrorResponse } from '../../common/dto/common.dto.js';
 import {
   ChatDto,
   ChatFilesTokenDto,
+  FromChatsTokenDto,
   ChatMembersDto,
   CreateChatDto,
   CreateMessageDto,
@@ -182,6 +183,20 @@ export class ChatsController {
   @ApiNotFoundResponse({ type: ErrorResponse })
   filesToken(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatFilesTokenDto> {
     return this.chatFiles.token(actor, chatId);
+  }
+
+  @Post('workspaces/:id/from-chats-token')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'From chats: the chats with files you read, and a read-only token for them',
+    description:
+      'The view inside My files of the files pasted and dropped into the chats the caller can read, one folder per chat ' +
+      '(contracts/product-api.md, "From chats"), newest first, with a storage token that can list and read their roots (the 100 newest), never write.',
+  })
+  @ApiOkResponse({ type: FromChatsTokenDto })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  fromChatsToken(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<FromChatsTokenDto> {
+    return this.chatFiles.fromChats(actor, id);
   }
 
   @Delete('chats/:chatId/members/:userId')

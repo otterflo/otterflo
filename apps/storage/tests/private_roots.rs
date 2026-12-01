@@ -42,15 +42,27 @@ async fn world() -> World {
     assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
     let chat = app.token_for(private, &["list", "read", "write"]);
     let team_file = app
-        .upload(&every, team, "plan.md", Some("text/markdown"), b"launch plan\n")
+        .upload(
+            &every,
+            team,
+            "plan.md",
+            Some("text/markdown"),
+            b"launch plan\n",
+        )
         .await;
     // Big enough to be chunked, so a chunk is there to ask for.
     let big: Vec<u8> = (0..600_000u32).map(|i| (i % 251) as u8).collect();
     let private_file = app
         .upload(&chat, private, "Pasted image.png", Some("image/png"), &big)
         .await;
-    app.upload(&chat, private, "notes.md", Some("text/markdown"), b"secret launch notes\n")
-        .await;
+    app.upload(
+        &chat,
+        private,
+        "notes.md",
+        Some("text/markdown"),
+        b"secret launch notes\n",
+    )
+    .await;
     World {
         app,
         every,
@@ -94,14 +106,28 @@ async fn every_root_tokens_never_see_a_private_root() {
         format!("/v1/nodes/{}", w.private),
     ] {
         let answer = app.get(&uri, &w.every).await;
-        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{uri}: {}", answer.text());
+        assert_eq!(
+            answer.status,
+            StatusCode::NOT_FOUND,
+            "{uri}: {}",
+            answer.text()
+        );
     }
-    let listed = app.get("/v1/list?match=notes", &w.every).await;
+    let listed = app.get("/v1/tree?match=notes", &w.every).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text());
     assert!(!listed.text().contains("notes.md"), "{}", listed.text());
+    // The chat's token does find it by name, so the search above is a real one.
+    let own = app.get("/v1/tree?match=notes", &w.chat).await;
+    assert!(own.text().contains("notes.md"), "{}", own.text());
 
     // grep across every root it can read.
     let found = app
-        .json(Method::POST, "/v1/grep", &w.every, json!({ "pattern": "launch" }))
+        .json(
+            Method::POST,
+            "/v1/grep",
+            &w.every,
+            json!({ "pattern": "launch" }),
+        )
         .await;
     assert_eq!(found.status, StatusCode::OK, "{}", found.text());
     assert!(found.text().contains("plan.md"));
@@ -118,11 +144,15 @@ async fn every_root_tokens_never_see_a_private_root() {
             .unwrap()
             .to_string();
         assert_eq!(
-            app.get(&format!("/v1/chunks/{chunk}"), &w.chat).await.status,
+            app.get(&format!("/v1/chunks/{chunk}"), &w.chat)
+                .await
+                .status,
             StatusCode::OK
         );
         assert_eq!(
-            app.get(&format!("/v1/chunks/{chunk}"), &w.every).await.status,
+            app.get(&format!("/v1/chunks/{chunk}"), &w.every)
+                .await
+                .status,
             StatusCode::NOT_FOUND
         );
     }
@@ -167,17 +197,23 @@ async fn a_token_naming_it_works_as_with_any_root_and_sees_only_it() {
     // The team folder isn't the chat's.
     let team_file = w.team_file["node"]["id"].as_str().unwrap();
     assert_eq!(
-        app.get(&format!("/v1/nodes/{team_file}"), &w.chat).await.status,
+        app.get(&format!("/v1/nodes/{team_file}"), &w.chat)
+            .await
+            .status,
         StatusCode::NOT_FOUND
     );
     // A read-only token reads, doesn't write.
     let view = app.token_for(w.private, &["list", "read"]);
     assert_eq!(
-        app.get(&format!("/v1/nodes/{id}/content"), &view).await.status,
+        app.get(&format!("/v1/nodes/{id}/content"), &view)
+            .await
+            .status,
         StatusCode::OK
     );
     assert_eq!(
-        app.upload_raw(&view, w.private, "y.md", None, b"y").await.status,
+        app.upload_raw(&view, w.private, "y.md", None, b"y")
+            .await
+            .status,
         StatusCode::FORBIDDEN
     );
 }
@@ -187,7 +223,7 @@ async fn its_bytes_count_and_the_service_archives_it() {
     let w = world().await;
     let app = &w.app;
     let stored = otterflo_storage::db::stored_bytes(
-        &mut *app.db.pool.acquire().await.unwrap(),
+        &mut app.db.pool.acquire().await.unwrap(),
         app.workspace_id,
     )
     .await
@@ -203,7 +239,12 @@ async fn its_bytes_count_and_the_service_archives_it() {
             Value::Null,
         )
         .await;
-    assert_eq!(archived.status, StatusCode::NO_CONTENT, "{}", archived.text());
+    assert_eq!(
+        archived.status,
+        StatusCode::NO_CONTENT,
+        "{}",
+        archived.text()
+    );
     let tree = app.get("/v1/tree", &w.chat).await;
     assert!(!tree.text().contains("notes.md"), "{}", tree.text());
 }
@@ -232,4 +273,174 @@ async fn only_a_private_root_has_a_version_8_id() {
         )
         .await;
     assert_eq!(private_id_team.status, StatusCode::BAD_REQUEST);
+}
+
+/// Makes a person's own root ("My files", private) in the app's workspace.
+async fn my_files(app: &TestApp) -> Uuid {
+    let id = private_id();
+    let made = app
+        .internal(
+            Method::POST,
+            &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
+            json!({ "rootId": id, "name": "My files", "private": true }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
+    id
+}
+
+#[tokio::test]
+async fn everyone_has_a_root_named_my_files_and_a_path_finds_their_own() {
+    let app = TestApp::new().await;
+    let alex = my_files(&app).await;
+    let sam = my_files(&app).await;
+    let alex_token = app.token_for(alex, &["list", "read", "write"]);
+    let sam_token = app.token_for(sam, &["list", "read", "write"]);
+    app.upload(
+        &alex_token,
+        alex,
+        "notes.md",
+        Some("text/markdown"),
+        b"alex\n",
+    )
+    .await;
+    app.upload(&sam_token, sam, "notes.md", Some("text/markdown"), b"sam\n")
+        .await;
+
+    // The same path is each person's own file.
+    for (token, root) in [(&alex_token, alex), (&sam_token, sam)] {
+        let found = app
+            .get("/v1/resolve?path=/My%20files/notes.md", token)
+            .await;
+        assert_eq!(found.status, StatusCode::OK, "{}", found.text());
+        assert_eq!(found.json()["rootId"], root.to_string());
+        assert_eq!(found.json()["path"], "/My files/notes.md");
+    }
+    // An owner's "*" finds neither.
+    let every = app.token();
+    let none = app
+        .get("/v1/resolve?path=/My%20files/notes.md", &every)
+        .await;
+    assert_eq!(none.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_team_folder_cant_take_a_name_kept_for_everyones_own_files() {
+    let app = TestApp::new().await;
+    my_files(&app).await;
+    let uri = format!("/internal/v1/workspaces/{}/roots", app.workspace_id);
+    for name in ["My files", "my FILES", "From chats"] {
+        let made = app
+            .internal(Method::POST, &uri, json!({ "name": name }))
+            .await;
+        assert_eq!(
+            made.status,
+            StatusCode::BAD_REQUEST,
+            "{name}: {}",
+            made.text()
+        );
+    }
+    // Nor by a rename.
+    let team = app.root("Marketing").await;
+    let renamed = app
+        .internal(
+            Method::PATCH,
+            &format!("{uri}/{team}"),
+            json!({ "name": "My Files" }),
+        )
+        .await;
+    assert_eq!(
+        renamed.status,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        renamed.text()
+    );
+    // A team's own name is still unique among team folders.
+    let again = app
+        .internal(Method::POST, &uri, json!({ "name": "marketing" }))
+        .await;
+    assert_eq!(again.status, StatusCode::CONFLICT, "{}", again.text());
+}
+
+/// An owner's or admin's session token: `"*"`, and their own My files named beside it.
+fn every_root_and(app: &TestApp, own: Uuid) -> String {
+    let mut spec = app.spec();
+    let all: Vec<String> = ["list", "read", "write"]
+        .iter()
+        .map(|a| a.to_string())
+        .collect();
+    spec.roots = [("*".to_string(), all.clone()), (own.to_string(), all)].into();
+    app.signer.mint(&spec).unwrap()
+}
+
+#[tokio::test]
+async fn an_every_root_token_that_names_its_own_my_files_sees_both_and_no_one_elses() {
+    let app = TestApp::new().await;
+    let team = app.root("Marketing").await;
+    let alex = my_files(&app).await;
+    let sam = my_files(&app).await;
+    let owner = every_root_and(&app, alex);
+    app.upload(
+        &owner,
+        team,
+        "plan.md",
+        Some("text/markdown"),
+        b"launch plan\n",
+    )
+    .await;
+    let mine = app
+        .upload(
+            &owner,
+            alex,
+            "salary.md",
+            Some("text/markdown"),
+            b"launch raises\n",
+        )
+        .await;
+    let sam_token = app.token_for(sam, &["list", "read", "write"]);
+    app.upload(
+        &sam_token,
+        sam,
+        "sam.md",
+        Some("text/markdown"),
+        b"launch secret\n",
+    )
+    .await;
+
+    // The tree, its changes and a listing: the team folder and their own My files, never Sam's.
+    let tree = app.get("/v1/tree", &owner).await;
+    assert_eq!(
+        names(&tree.json()),
+        vec!["Marketing", "My files", "plan.md", "salary.md"]
+    );
+    let since = app.get("/v1/tree?since=0", &owner).await;
+    assert!(since.text().contains("salary.md"), "{}", since.text());
+    assert!(!since.text().contains("sam.md"), "{}", since.text());
+    let listed = app.get("/v1/tree?match=md", &owner).await;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.text());
+    assert!(listed.text().contains("salary.md"), "{}", listed.text());
+    assert!(!listed.text().contains("sam.md"), "{}", listed.text());
+
+    // Its files read and grep; Sam's don't.
+    let id = mine["node"]["id"].as_str().unwrap();
+    assert_eq!(
+        app.get(&format!("/v1/nodes/{id}/content"), &owner)
+            .await
+            .status,
+        StatusCode::OK
+    );
+    let found = app
+        .json(
+            Method::POST,
+            "/v1/grep",
+            &owner,
+            json!({ "pattern": "launch" }),
+        )
+        .await;
+    assert!(found.text().contains("salary.md"), "{}", found.text());
+    assert!(!found.text().contains("sam.md"), "{}", found.text());
+    let found = app
+        .get("/v1/resolve?path=/My%20files/salary.md", &owner)
+        .await;
+    assert_eq!(found.status, StatusCode::OK, "{}", found.text());
 }

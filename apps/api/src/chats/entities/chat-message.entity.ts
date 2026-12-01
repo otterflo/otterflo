@@ -36,6 +36,12 @@ export interface MessageAttachment {
    * the chat can open (contracts/chat-sharing.md).
    */
   chatFile?: { name: string; size: number | null; mediaType: string | null };
+  /**
+   * A file from its author's own My files (contracts/product-api.md, "Runs and My files"): its
+   * name, size and type when it was sent. Only its author opens it; other readers see it hidden,
+   * as "<Person>'s files".
+   */
+  myFile?: { name: string; size: number | null; mediaType: string | null };
 }
 
 /** The agent that wrote a message, as in change events: `{ id: "claude-code", name: "Claude Code" }`. */

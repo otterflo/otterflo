@@ -1,7 +1,7 @@
 import { infiniteQueryOptions, queryOptions, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryKeys } from "@/lib/api/queries";
-import type { Chat, ChatFilesToken, Member, Message, PostMessageInput } from "@/lib/api/types";
+import type { Chat, ChatFilesToken, FromChatsToken, Member, Message, PostMessageInput } from "@/lib/api/types";
 import { isApiError } from "@/lib/http/errors";
 import { parseApproval, parseApprovals, type Approval, type ApprovalDecision, type ApprovalStatus, type Run } from "./run-types";
 
@@ -82,6 +82,11 @@ export const chatsApi = {
    * dropping files into a message"): its creator and reply members can add files, view members read.
    */
   chatFilesToken: (chatId: string) => api.request<ChatFilesToken>("POST", `${chat(chatId)}/files-token`),
+  /**
+   * From chats (contracts/product-api.md, "From chats"): the chats with files the person reads, newest
+   * first, and a token that lists and reads their roots, never writes.
+   */
+  fromChatsToken: (workspaceId: string) => api.request<FromChatsToken>("POST", `${ws(workspaceId)}/from-chats-token`),
   /** A page of messages, oldest first: the newest `limit`, or with `before` the ones before that message. */
   listMessages: (chatId: string, page: { before?: string | null; limit?: number } = {}) => {
     const params = new URLSearchParams({ limit: String(page.limit ?? MESSAGE_PAGE) });

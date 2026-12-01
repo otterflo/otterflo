@@ -28,6 +28,7 @@ import { OnboardingModule } from './onboarding/onboarding.module.js';
 import { PluginsModule } from './plugins/plugins.module.js';
 import { RetentionModule } from './retention/retention.module.js';
 import { MembersModule } from './members/members.module.js';
+import { MyFilesModule } from './my-files/my-files.module.js';
 import { ModelProvidersModule } from './model-providers/model-providers.module.js';
 import { RedisModule } from './redis/redis.module.js';
 import { MacRunsModule } from './mac-runs/mac-runs.module.js';
@@ -81,6 +82,7 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     WorkspaceAddressesModule,
     // Members: their list, role changes and removal (which stops their runs).
     MembersModule,
+    MyFilesModule,
     InvitationsModule,
     TeamsModule,
     TokensModule,

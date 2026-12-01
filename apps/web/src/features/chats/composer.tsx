@@ -16,16 +16,18 @@ import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon, Upload01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowUp02Icon, Cancel01Icon, HugeiconsIcon, Shield01Icon, Upload01Icon, UserLock01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { AgentEntry } from "@/lib/agents";
-import { initials } from "@/lib/api/use-workspace";
+import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, type FileEntry } from "@/lib/tree/tree-state";
 import { rankByMatch } from "@/shell/commands";
 import type { ChatPanelFile } from "@/shell/slots";
 import { displayName, displayNameAt, fileRole, fileRoleAt, pageStem } from "@/features/files/display-name";
+import { fromChatsStorage } from "@/features/files/from-chats";
+import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
@@ -87,6 +89,8 @@ export function Composer({
   disabledReason,
   draftKey,
   chatFor = null,
+  myFiles = null,
+  shared = false,
   restore,
   release,
 }: {
@@ -128,6 +132,10 @@ export function Composer({
    * yet. Without it, files can't be pasted or dropped here.
    */
   chatFor?: (() => Promise<string>) | null;
+  /** "Use My files" for this chat's runs (contracts/product-api.md, "Runs and My files"), in the agent menu. */
+  myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
+  /** The chat is shared with others: what a run finds in My files is hidden from them, and the composer says so. */
+  shared?: boolean;
   /** Text to put back in the field (a queued message taken back to edit, W31); a new `key` puts it again. */
   restore?: { key: number; text: string } | null;
   /**
@@ -147,6 +155,7 @@ export function Composer({
   const listId = `mentions-${useId().replace(/:/g, "")}`;
   const stopReasonId = `${listId}-stop`;
   const tree = useTreeState();
+  const { workspace } = useActiveWorkspace();
   const { uploads, add: addUploads, remove: removeUpload, clear: clearUploads } = useChatUploads(draftKey, chatFor);
   const [dragging, setDragging] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -188,6 +197,10 @@ export function Composer({
     const ids = [...(riding ? [riding.nodeId] : []), ...picked];
     return [...new Set(ids)].slice(0, MAX_ATTACHMENTS);
   }, [riding, picked]);
+
+  // A run that reads My files in a shared chat: its answers are hidden from the others (contracts/chat-sharing.md).
+  const readsMyFiles = Boolean(myFiles?.on) || attachments.some((id) => isPrivateRootId(getNode(tree, id)?.rootId ?? ""));
+  const myFilesNote = shared && readsMyFiles ? "Others in this chat won't see what the agent finds in your files." : null;
 
   const mention = useMemo<Mention | null>(() => {
     const found = mentionAt(text, caret);
@@ -259,14 +272,27 @@ export function Composer({
     addFiles(images);
   };
 
+  /** A file dragged from From chats: copied into this chat's files, as a dropped file is (contracts/product-api.md, "From chats"). */
+  const addChatFile = async (dragged: DraggedChatFile) => {
+    const from = fromChatsStorage(workspace.id);
+    if (!from) return;
+    try {
+      const { blob, mediaType } = await from.getContent(dragged.nodeId);
+      addFiles([new File([blob], dragged.name, { type: mediaType ?? dragged.mediaType ?? blob.type })]);
+    } catch {
+      setNote(`“${dragged.name}” couldn't be read. Try again.`);
+    }
+  };
+  const takesDrag = (types: readonly string[]) => carriesFiles(types) || types.includes(CHAT_FILE_DRAG_TYPE);
+
   const dragProps = {
     onDragEnter: (event: DragEvent<HTMLDivElement>) => {
-      if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
+      if (!takesFiles || !takesDrag(Array.from(event.dataTransfer.types))) return;
       event.preventDefault();
       setDragging(true);
     },
     onDragOver: (event: DragEvent<HTMLDivElement>) => {
-      if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
+      if (!takesFiles || !takesDrag(Array.from(event.dataTransfer.types))) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
       if (!dragging) setDragging(true);
@@ -277,6 +303,13 @@ export function Composer({
     },
     onDrop: (event: DragEvent<HTMLDivElement>) => {
       setDragging(false);
+      const chatFile = takesFiles ? decodeDraggedChatFile(event.dataTransfer.getData(CHAT_FILE_DRAG_TYPE)) : null;
+      if (chatFile) {
+        event.preventDefault();
+        void addChatFile(chatFile);
+        textarea.current?.focus();
+        return;
+      }
       if (!takesFiles || !carriesFiles(event.dataTransfer.types)) return;
       event.preventDefault();
       const { files, folders } = filesFromDrop(event.dataTransfer);
@@ -424,6 +457,12 @@ export function Composer({
           {note}
         </p>
       ) : null}
+      {myFilesNote ? (
+        <p role="note" className="flex items-center gap-1.5 px-3 pt-1.5 text-xs text-muted-foreground">
+          <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+          {myFilesNote}
+        </p>
+      ) : null}
       <textarea
         ref={textarea}
         aria-label="Message"
@@ -457,6 +496,20 @@ export function Composer({
           <TooltipContent>Add files</TooltipContent>
         </Tooltip>
         <span className="flex-1" />
+        {myFiles?.on ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button variant="ghost" size="sm" className="gap-1 px-1.5 text-xs text-muted-foreground" aria-label="Stop using My files" onClick={() => myFiles.onChange(false)} />
+              }
+            >
+              <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} data-icon="inline-start" />
+              My files
+              <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
+            </TooltipTrigger>
+            <TooltipContent>The agent can read your own files. Click to stop.</TooltipContent>
+          </Tooltip>
+        ) : null}
         <AgentMenu
           agents={agents}
           agent={agent}
@@ -469,6 +522,7 @@ export function Composer({
           open={agentMenuOpen}
           onOpenChange={onAgentMenuOpenChange}
           disabled={disabled}
+          myFiles={myFiles}
         />
         {running ? (
           <StopButton stopping={stopping} onStop={onStop} disabledReason={stopDisabledReason} blockedBy={stopBlockedBy} reasonId={stopReasonId} />

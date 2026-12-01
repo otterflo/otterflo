@@ -2,6 +2,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -14,7 +15,7 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { ArrowDown01Icon, HugeiconsIcon, Settings01Icon } from "@otterflo/ui/lib/icons";
+import { ArrowDown01Icon, HugeiconsIcon, Settings01Icon, UserLock01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, canStartAgent, isBuiltInAgent, unavailableText, type AgentEntry } from "@/lib/agents";
 import { at } from "@/lib/links";
@@ -58,6 +59,7 @@ export function AgentMenu({
   open,
   onOpenChange,
   disabled,
+  myFiles,
 }: {
   agents: readonly AgentEntry[];
   agent: AgentEntry | null;
@@ -72,6 +74,11 @@ export function AgentMenu({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
+  /**
+   * "Use My files" (contracts/product-api.md, "Runs and My files"): let this chat's runs read the
+   * person's own files, read-only. Left out where runs can't (no My files yet).
+   */
+  myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
 }) {
   const navigate = useNavigate();
   const name = agent ? agentDisplayName(agent) : "Pick an agent";
@@ -194,6 +201,20 @@ export function AgentMenu({
                 </DropdownMenuRadioGroup>
               </DropdownMenuSubContent>
             </DropdownMenuSub>
+          </>
+        ) : null}
+        {myFiles ? (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuCheckboxItem className="h-auto gap-2 py-1.5" checked={myFiles.on} onCheckedChange={(on) => myFiles.onChange(on === true)}>
+              <span className="flex w-4.5 shrink-0 justify-center self-start pt-0.5">
+                <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.5} />
+              </span>
+              <span className="flex min-w-0 flex-col">
+                <span>Use My files</span>
+                <span className="text-xs text-muted-foreground">The agent can read your own files. Only you see them.</span>
+              </span>
+            </DropdownMenuCheckboxItem>
           </>
         ) : null}
         <DropdownMenuSeparator />

@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { MyFilesModule } from '../my-files/my-files.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SharingModule } from '../sharing/sharing.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
@@ -27,6 +28,8 @@ import { Chat } from './entities/chat.entity.js';
     TokensModule,
     // The search index's hooks (contracts/search.md).
     SearchIndexModule,
+    // Attaching from the person's own My files, and From chats (contracts/product-api.md).
+    MyFilesModule,
   ],
   controllers: [ChatsController],
   // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").

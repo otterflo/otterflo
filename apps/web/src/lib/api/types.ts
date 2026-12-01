@@ -88,6 +88,8 @@ export interface StorageToken {
   token: string;
   expiresAt: string;
   storageUrl: string;
+  /** The person's own My files, which a signed-in session's token names (contracts/product-api.md, "My files and From chats"). */
+  myFilesRootId?: string | null;
 }
 
 export interface Chat {
@@ -129,6 +131,8 @@ export interface MessageAttachment {
   nodeId: string;
   /** A chat file (pasted or dropped into the chat): read it with the chat's files token. */
   chatFile?: ChatFile;
+  /** For its author: a file from their own My files (hidden from every other reader). */
+  myFile?: ChatFile;
 }
 
 /** A file pasted or dropped into a chat, kept in the chat's own private root (contracts/product-api.md). */
@@ -139,6 +143,23 @@ export interface ChatFile {
 }
 
 /** `POST /v1/chats/:chatId/files-token`. */
+/** A chat in From chats: one folder of the view inside My files (contracts/product-api.md, "From chats"). */
+export interface FromChatsChat {
+  chatId: string;
+  title: string | null;
+  /** The title, "New chat" without one, numbered when titles repeat. */
+  folderName: string;
+  rootId: string;
+  updatedAt: string;
+  /** Whether the token names its root (the 100 newest); an older one opens with the chat's own files token. */
+  inToken: boolean;
+}
+
+/** `POST /v1/workspaces/:id/from-chats-token`: the chats with files the person reads, and a read-only token for them. */
+export interface FromChatsToken extends StorageToken {
+  chats: FromChatsChat[];
+}
+
 export interface ChatFilesToken extends StorageToken {
   /** The chat's files root: the parent to upload into. */
   rootId: string;
@@ -187,7 +208,13 @@ export interface PostMessageInput {
    * Starts a run with this agent; it becomes the chat's agent (contracts/agent-runs.md). `where`
    * sends this message's run to a remote runner (contracts/remote-runners.md); the chat keeps the agent, not where.
    */
-  agent?: { id: string; model?: { provider: string; id: string }; where?: "auto" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}` };
+  agent?: {
+    id: string;
+    model?: { provider: string; id: string };
+    where?: "auto" | "machine" | `runner:${string}` | `mac:${string}` | `server:${string}`;
+    /** Let the run read the sender's own My files, read-only (contracts/product-api.md, "Runs and My files"). */
+    myFiles?: boolean;
+  };
 }
 
 export type InvitationRole = "admin" | "member";

@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsInt,
   IsOptional,
@@ -80,6 +81,15 @@ export class MessageAgentDto {
   @IsOptional()
   @Matches(NAMED_WHERE, { message: 'agent.where must be auto, cloud, runner:<runnerId>, mac:<runnerId> or server:<runnerId>' })
   where?: `runner:${string}` | `mac:${string}`;
+
+  @ApiPropertyOptional({
+    description:
+      "Let this message's run read your own My files, read-only (contracts/product-api.md, \"Runs and My files\"). " +
+      'Attaching a file from My files does it too. In a chat shared with others, what the run finds there is hidden from them.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  myFiles?: boolean;
 }
 
 export class CreateMessageDto {
@@ -253,12 +263,51 @@ export class ChatFilesTokenDto {
   write: boolean;
 }
 
+/** A chat in From chats (contracts/product-api.md, "From chats"): one folder of the view. */
+export class FromChatsChatDto {
+  @ApiProperty({ format: 'uuid' })
+  chatId: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Launch plan' })
+  title: string | null;
+
+  @ApiProperty({ example: 'Launch plan (2)', description: "The folder's name: the title, \"New chat\" without one, numbered when titles repeat." })
+  folderName: string;
+
+  @ApiProperty({ format: 'uuid', description: "The chat's files root." })
+  rootId: string;
+
+  @ApiProperty({ format: 'date-time' })
+  updatedAt: string;
+
+  @ApiProperty({ description: 'Whether the token names this chat\'s root (the 100 newest); open an older one with its own files token.' })
+  inToken: boolean;
+}
+
+/** `POST /v1/workspaces/:id/from-chats-token`: the chats with files the caller reads, and a read-only token for their roots. */
+export class FromChatsTokenDto {
+  @ApiProperty()
+  token: string;
+
+  @ApiProperty({ format: 'date-time' })
+  expiresAt: string;
+
+  @ApiProperty({ example: 'https://files.otterflo.com' })
+  storageUrl: string;
+
+  @ApiProperty({ type: FromChatsChatDto, isArray: true, description: 'Newest first.' })
+  chats: FromChatsChatDto[];
+}
+
 export class MessageAttachmentDto {
   @ApiPropertyOptional({ format: 'uuid', description: 'Left out when the attachment is hidden from the caller.' })
   nodeId?: string;
 
   @ApiPropertyOptional({ type: ChatFileDto, description: "Set when it is a chat file: read it with the chat's files token." })
   chatFile?: ChatFileDto;
+
+  @ApiPropertyOptional({ type: ChatFileDto, description: "Set for its author when it is a file from their own My files; hidden from every other reader." })
+  myFile?: ChatFileDto;
 
   @ApiPropertyOptional({ enum: [true], description: "Set when the caller can't open the attachment's folder." })
   hidden?: true;

@@ -21,7 +21,7 @@ import { queryKeys } from "@/lib/api/queries";
 import type { ChatFile, Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { useStoredState } from "@/lib/local-storage";
+import { isStringArray, readStored, useStoredState, writeStored } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode, nodeAtPath } from "@/lib/tree/tree-state";
 import type { ChatPanelProps } from "@/shell/slots";
@@ -216,7 +216,7 @@ export function ChatPanel({
     const input: SendInput = {
       content,
       attachments: attachments.map((nodeId) => ({ nodeId })),
-      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}) },
+      agent: { id: agent.id, ...(model && !onMac ? { model: model.model } : {}), ...(runner ? { where: runner } : {}), ...(myFiles.on ? { myFiles: true } : {}) },
     };
     await sendInput(input);
   };
@@ -240,6 +240,15 @@ export function ChatPanel({
     return early.current;
   }, [chatId, workspaceId]);
 
+  // "Use My files", remembered per chat on this device (contracts/product-api.md, "Runs and My files").
+  const myFilesChats = useMyFilesChats(workspaceId);
+  const [newChatMyFiles, setNewChatMyFiles] = useState(false);
+  const myFiles = {
+    on: chatId ? myFilesChats.has(chatId) : newChatMyFiles,
+    onChange: (on: boolean) => (chatId ? myFilesChats.set(chatId, on) : setNewChatMyFiles(on)),
+  };
+  useEffect(() => setNewChatMyFiles(false), [chatId]);
+
   /** Sends a message's input now, or queues it behind the run going in the chat. */
   const sendInput = async (input: SendInput) => {
     if (chatId && running) {
@@ -258,6 +267,8 @@ export function ChatPanel({
       if (target) budgetNotes(workspaceId).clear(target);
       if (!chatId) {
         setLastAgent(input.agent.id);
+        // A new chat keeps "Use My files" as it was picked for its first message.
+        if (input.agent.myFiles) myFilesChats.set(result.chatId, true);
         setChatId(result.chatId);
       }
     } catch (error) {
@@ -469,6 +480,8 @@ export function ChatPanel({
                 <Composer
                   draftKey={chatId ?? "new"}
                   chatFor={chatFor}
+                  myFiles={myFiles}
+                  shared={(chat.data?.memberCount ?? 0) > 0}
                   activeFile={activeFile}
                   agents={agents}
                   agent={agent}
@@ -691,5 +704,24 @@ function QueuedMessage({
         </Button>
       </div>
     </div>
+  );
+}
+
+/** The chats of a workspace with "Use My files" on, on this device. */
+function useMyFilesChats(workspaceId: string) {
+  const key = `otterflo.chats.myFiles.${workspaceId}`;
+  const [ids, setIds] = useState<string[]>(() => readStored(key, [], isStringArray));
+  useEffect(() => setIds(readStored(key, [], isStringArray)), [key]);
+  return useMemo(
+    () => ({
+      has: (chatId: string) => ids.includes(chatId),
+      set: (chatId: string, on: boolean) =>
+        setIds((previous) => {
+          const next = on ? [...new Set([...previous, chatId])].slice(-200) : previous.filter((id) => id !== chatId);
+          writeStored(key, next.length ? next : undefined);
+          return next;
+        }),
+    }),
+    [ids, key],
   );
 }
