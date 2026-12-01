@@ -97,3 +97,6 @@ jobs:
     uses: ./.github/workflows/desktop-release.yml
     with:
       tag: ${{ needs.release-please.outputs.tag }}
+    # A called workflow gets no secrets unless they're passed, its environment's included: without this its build job
+    # saw the Apple secrets empty (v0.3.0, 2026-12-01). They still reach only the job that names the environment.
+    secrets: inherit
