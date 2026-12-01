@@ -4,7 +4,8 @@ name: Release
 #   1. Merged PRs land on main. Their titles (squash commits) say what changed: feat: ..., fix: ...
 #   2. This workflow keeps a release PR open with the next version and its CHANGELOG.md.
 #   3. Merging the release PR tags vX.Y.Z and creates the GitHub release; the runner's builds for Linux x86_64 and arm64
-#      are attached to it (apps/runner/scripts/release-build.sh). Otterflo Cloud's deploy pins the tag and ships it.
+#      are attached to it (apps/runner/scripts/release-build.sh), and the macOS app with its provenance, once a reviewer
+#      approves (desktop-release.yml). Otterflo Cloud's deploy pins the tag and ships it.
 # Only feat, fix and deps (and breaking changes, `feat!:`) start a release PR; everything else (chore, docs, refactor,
 # perf, ...) rides along with the next one.
 
@@ -82,3 +83,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.release-please.outputs.tag }}
         run: gh release upload "$TAG" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  # The macOS app, signed, notarized and attested, attached to the release (desktop-release.yml). Its environment asks
+  # for a reviewer's approval first.
+  desktop:
+    name: Desktop app
+    needs: release-please
+    if: needs.release-please.outputs.created == 'true'
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/desktop-release.yml
+    with:
+      tag: ${{ needs.release-please.outputs.tag }}

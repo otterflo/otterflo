@@ -11,8 +11,8 @@
 //! tauri signer sign --app-version 0.2.0 -f /tmp/update.key -p "" Otterflo.app.tar.gz
 //! ```
 //!
-//! The ignored test checks a release's own output (apps/desktop/macos/scripts/release.sh) the
-//! same way, with the key the app is built with:
+//! The ignored test checks a release's own output (apps/desktop/macos/scripts/release.sh, then
+//! apps/desktop/scripts/release-feed.sh) the same way, with the key its update is signed with:
 //!
 //! ```sh
 //! OTTERFLO_RELEASE_DIR=<release.sh's out dir> OTTERFLO_UPDATE_PUBKEY=<the update key> \
@@ -173,11 +173,11 @@ async fn the_app_reads_otterflos_feed_with_the_signed_version_required() {
     assert_eq!(conf["plugins"]["updater"]["endpoints"], json!(["https://releases.otterflo.com/desktop/latest.json"]));
     assert_eq!(conf["plugins"]["updater"]["requireSignedVersion"], json!(true));
     // The archive the release makes is the one the updater installs (`bundle.createUpdaterArtifacts`
-    // stays off: release.sh signs the archive after notarizing the app in it).
+    // stays off: release-feed.sh signs the archive after release.sh notarized the app in it).
     assert_ne!(conf["bundle"]["createUpdaterArtifacts"], json!(true));
 }
 
-/// A release's own feed and download (release.sh's out dir), checked with the app's update key.
+/// A release's own feed and download (release.sh's and release-feed.sh's out dir), checked with the update key.
 #[tokio::test]
 #[ignore = "needs OTTERFLO_RELEASE_DIR and OTTERFLO_UPDATE_PUBKEY: a release's output"]
 async fn a_releases_own_feed_checks_out() {

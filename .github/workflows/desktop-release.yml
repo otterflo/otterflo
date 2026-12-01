@@ -1,0 +1,247 @@
+name: Desktop release
+
+# The Otterflo app for macOS, built in the open (apps/desktop/macos/README.md, "Releases"): after Release Please tags a
+# release (release.yml), or by hand on a release tag: `gh workflow run desktop-release.yml --ref vX.Y.Z`.
+#
+#   build    on a Mac: the tag's app, signed with Program Alpha's Developer ID Application certificate, notarized and
+#            stapled, the update (.app.tar.gz) and the DMG (apps/desktop/macos/scripts/release.sh). The update's format
+#            is checked with the app's own updater, signed with a throwaway key (tests/updates_feed.rs).
+#   attach   provenance for the DMG and the update (GitHub's build attestations: this workflow, this commit, on GitHub's
+#            runners), then both attached to the tag's GitHub release with their SHA-256 sums.
+#
+# Anyone can check a download: gh attestation verify Otterflo_<version>_aarch64.dmg -R otterflo/otterflo
+#
+# The update key and releases.otterflo.com aren't here: otterflo-cloud's desktop workflow takes the attested files,
+# checks their provenance, signs the update with the update key and publishes it with the feed. A leak of anything in
+# this repository can't push an update to people's apps.
+#
+# Environment desktop-release (main and v* tags only; a required reviewer approves each run; admins can't skip it):
+#   variable  DESKTOP_TEAM_ID              the Apple Developer team id (10 characters)
+#             DESKTOP_XCODE                (optional) the Xcode to build with, /Applications/Xcode_<version>.app
+#   secrets   DEVELOPER_ID_P12             the Developer ID Application certificate and its private key, .p12, base64
+#             DEVELOPER_ID_P12_PASSWORD    its password
+#             DESKTOP_APP_PROFILE          the Developer ID provisioning profile for com.otterflo.desktop, base64
+#             DESKTOP_EXTENSION_PROFILE    the one for com.otterflo.desktop.drive, base64
+#             NOTARY_API_KEY               an App Store Connect API key (.p8, Developer role), its text or base64
+#             NOTARY_API_KEY_ID            its key id
+#             NOTARY_API_ISSUER            its issuer id
+# Every action is pinned by commit. Only the build job sees the secrets, and it can only read this repository.
+
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: The release to build (vX.Y.Z), tagged at this run's commit
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "The release to build (vX.Y.Z). Empty: the tag this runs on"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build, sign and notarize
+    # Apple silicon: the drive extension is arm64 only.
+    runs-on: macos-15
+    # Two notarizations, each waiting up to OTTERFLO_NOTARY_TIMEOUT for Apple (minutes are free here: a public
+    # repository's).
+    timeout-minutes: 330
+    environment: desktop-release
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tag has to be this run's commit: the provenance names the commit the run checked out, so a build of another
+      # commit couldn't be told apart from it.
+      - name: The release
+        id: release
+        env:
+          TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "::error::no release to build: run this on a release tag (vX.Y.Z), or give one"; exit 1; }
+          tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ $tagged == "$GITHUB_SHA" ]] \
+            || { echo "::error::$TAG is $tagged, not this run's commit $GITHUB_SHA: gh workflow run desktop-release.yml --ref $TAG"; exit 1; }
+          echo "tag=$TAG" >>"$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >>"$GITHUB_OUTPUT"
+
+      # The product's Node (.docker/Dockerfile and CI).
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26.13.1
+          package-manager-cache: false
+
+      # Before any secret is in reach: dependencies install with nothing to read.
+      - name: Xcode, pnpm, Rust and the Tauri CLI
+        env:
+          XCODE: ${{ vars.DESKTOP_XCODE }}
+        run: |
+          if [[ -n $XCODE ]]; then sudo xcode-select -s "$XCODE"; fi
+          npm install --global --allow-scripts=pnpm --no-fund --no-audit \
+            "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" \
+            --profile minimal --component rustfmt,clippy --target aarch64-apple-darwin
+          pnpm install --frozen-lockfile --filter '@otterflo/desktop...'
+          xcodebuild -version
+
+      # A keychain of this run's own, deleted at the end: the certificate never goes in the login keychain. The
+      # identity is the team's Developer ID Application one, by its SHA-1 (apps/desktop/macos/scripts/signing-identity.sh
+      # checks it belongs to the team).
+      - name: Signing keychain
+        env:
+          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
+          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+          TEAM: ${{ vars.DESKTOP_TEAM_ID }}
+        run: |
+          [[ $TEAM =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::set the variable DESKTOP_TEAM_ID in the environment desktop-release"; exit 1; }
+          keychain="$RUNNER_TEMP/otterflo-signing.keychain-db"
+          password=$(openssl rand -hex 24)
+          echo "::add-mask::$password"
+          security create-keychain -p "$password" "$keychain"
+          echo "SIGNING_KEYCHAIN=$keychain" >>"$GITHUB_ENV"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          umask 077
+          printf '%s' "$DEVELOPER_ID_P12" | base64 --decode >"$RUNNER_TEMP/developer-id.p12"
+          security import "$RUNNER_TEMP/developer-id.p12" -k "$keychain" -P "$DEVELOPER_ID_P12_PASSWORD" -f pkcs12 -T /usr/bin/codesign >/dev/null
+          rm -f "$RUNNER_TEMP/developer-id.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" >/dev/null
+          # The search list, this keychain first: one word per keychain.
+          # shellcheck disable=SC2046
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          identity=$(security find-identity -v -p codesigning "$keychain" \
+            | awk -v team="($TEAM)" '/"Developer ID Application: / && index($0, team) { print $2; exit }')
+          [[ $identity =~ ^[0-9A-F]{40}$ ]] \
+            || { echo "::error::DEVELOPER_ID_P12 holds no Developer ID Application identity of team $TEAM"; exit 1; }
+          printf 'DEVELOPMENT_TEAM = %s\nOTTERFLO_SIGNING_IDENTITY = %s\n' "$TEAM" "$identity" >"$RUNNER_TEMP/Signing.xcconfig"
+          echo "OTTERFLO_SIGNING_FILE=$RUNNER_TEMP/Signing.xcconfig" >>"$GITHUB_ENV"
+
+      - name: Profiles and the notary key
+        env:
+          DESKTOP_APP_PROFILE: ${{ secrets.DESKTOP_APP_PROFILE }}
+          DESKTOP_EXTENSION_PROFILE: ${{ secrets.DESKTOP_EXTENSION_PROFILE }}
+          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
+        run: |
+          umask 077
+          apple="$RUNNER_TEMP/apple"
+          mkdir -p "$apple"
+          printf '%s' "$DESKTOP_APP_PROFILE" | base64 --decode >"$apple/app.provisionprofile"
+          printf '%s' "$DESKTOP_EXTENSION_PROFILE" | base64 --decode >"$apple/drive.provisionprofile"
+          # The .p8 as its own text (-----BEGIN PRIVATE KEY-----) or base64 of the file; checked before Apple sees it.
+          if [[ $NOTARY_API_KEY == *"-----BEGIN PRIVATE KEY-----"* ]]; then
+            printf '%s\n' "$NOTARY_API_KEY" >"$apple/notary.p8"
+          else
+            printf '%s' "$NOTARY_API_KEY" | base64 --decode >"$apple/notary.p8"
+          fi
+          openssl pkey -in "$apple/notary.p8" -noout 2>/dev/null \
+            || { echo "::error::NOTARY_API_KEY isn't an App Store Connect key (.p8): set it to the file's text or its base64"; exit 1; }
+          {
+            echo "OTTERFLO_APP_PROFILE=$apple/app.provisionprofile"
+            echo "OTTERFLO_EXTENSION_PROFILE=$apple/drive.provisionprofile"
+            echo "OTTERFLO_NOTARY_KEY_PATH=$apple/notary.p8"
+          } >>"$GITHUB_ENV"
+
+      - name: Build, sign, notarize, staple; the update and the DMG
+        env:
+          OTTERFLO_NOTARY_KEY_ID: ${{ secrets.NOTARY_API_KEY_ID }}
+          OTTERFLO_NOTARY_ISSUER: ${{ secrets.NOTARY_API_ISSUER }}
+          OTTERFLO_NOTARY_TIMEOUT: 2h
+          VERSION: ${{ steps.release.outputs.version }}
+        run: apps/desktop/macos/scripts/release.sh "$VERSION" "$RUNNER_TEMP/out"
+
+      - name: Forget the keys
+        if: always()
+        run: |
+          if [[ -n ${SIGNING_KEYCHAIN:-} ]]; then security delete-keychain "$SIGNING_KEYCHAIN" || true; fi
+          rm -rf "$RUNNER_TEMP/apple" "$RUNNER_TEMP/Signing.xcconfig" "$RUNNER_TEMP/developer-id.p12"
+
+      # The update as the app's own updater (the plugin and src/updates.rs, in a mock app) takes it, from a feed on this
+      # runner: signed here with a throwaway key in a copy of the release, so the real signature (otterflo-cloud) has
+      # only the key to add.
+      - name: The update, read as the app reads it
+        env:
+          VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          check="$RUNNER_TEMP/check"
+          cp -R "$RUNNER_TEMP/out" "$check"
+          apps/desktop/node_modules/.bin/tauri signer generate --ci -p "" -w "$RUNNER_TEMP/throwaway.key" >/dev/null
+          pubkey=$(cat "$RUNNER_TEMP/throwaway.key.pub")
+          TAURI_SIGNING_PRIVATE_KEY_PATH="$RUNNER_TEMP/throwaway.key" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
+          OTTERFLO_UPDATE_PUBKEY="$pubkey" \
+            apps/desktop/scripts/release-feed.sh "$VERSION" "$check"
+          OTTERFLO_RELEASE_DIR="$check" OTTERFLO_UPDATE_PUBKEY="$pubkey" \
+            cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test updates_feed -- --ignored
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-${{ steps.release.outputs.version }}
+          path: ${{ runner.temp }}/out/desktop/${{ steps.release.outputs.version }}
+          if-no-files-found: error
+          retention-days: 30
+
+  attach:
+    name: Provenance, and attach to the release
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # The release's files, and the attestations (signed with this run's OIDC token through Sigstore).
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: desktop-${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/desktop
+
+      - name: The files, as built
+        id: files
+        working-directory: ${{ runner.temp }}/desktop
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          name="Otterflo_${VERSION}_aarch64"
+          sha256sum -c SHA256SUMS
+          mv SHA256SUMS "$name.sha256"
+          echo "name=$name" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            ${{ runner.temp }}/desktop/${{ steps.files.outputs.name }}.dmg
+            ${{ runner.temp }}/desktop/${{ steps.files.outputs.name }}.app.tar.gz
+
+      - name: Attach to the release
+        working-directory: ${{ runner.temp }}/desktop
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          NAME: ${{ steps.files.outputs.name }}
+        run: |
+          gh release upload "$TAG" "$NAME.dmg" "$NAME.app.tar.gz" "$NAME.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+          {
+            echo "Otterflo ${TAG#v} for macOS, attached to $TAG with its provenance."
+            echo
+            echo "Check a download: \`gh attestation verify $NAME.dmg -R $GITHUB_REPOSITORY\`"
+            echo
+            echo "otterflo-cloud's desktop workflow signs the update and publishes it to releases.otterflo.com."
+          } >>"$GITHUB_STEP_SUMMARY"
