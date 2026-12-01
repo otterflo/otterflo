@@ -38,7 +38,8 @@
 # OTTERFLO_VERSION (release.sh sets it) is the extension's version, as it is the app's.
 #
 # Usage: build-extension.sh [Debug|Release]. Default: Debug for `tauri build --debug`, else Release.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "build-extension: error: line $LINENO failed (exit $?)" >&2' ERR
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 repo="$(cd "$here/../../.." && pwd)"
@@ -64,8 +65,8 @@ if [[ -n "${OTTERFLO_APP_PROFILE:-}" || -n "${OTTERFLO_EXTENSION_PROFILE:-}" ]];
     echo "build-extension: error: a Developer ID build needs a team (Signing.local.xcconfig, or OTTERFLO_SIGNING_FILE) and both OTTERFLO_APP_PROFILE and OTTERFLO_EXTENSION_PROFILE." >&2
     exit 1
   fi
-  otterflo_profile_check "$OTTERFLO_APP_PROFILE" "$otterflo_bundle_prefix" "$team" "$OTTERFLO_SIGNING_IDENTITY"
-  otterflo_profile_check "$OTTERFLO_EXTENSION_PROFILE" "$otterflo_bundle_prefix.drive" "$team" "$OTTERFLO_SIGNING_IDENTITY"
+  otterflo_profile_check "$OTTERFLO_APP_PROFILE" "$otterflo_bundle_prefix" "$team" "$OTTERFLO_SIGNING_IDENTITY" || exit 1
+  otterflo_profile_check "$OTTERFLO_EXTENSION_PROFILE" "$otterflo_bundle_prefix.drive" "$team" "$OTTERFLO_SIGNING_IDENTITY" || exit 1
   developer_id=1
 fi
 

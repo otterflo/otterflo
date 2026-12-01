@@ -26,8 +26,10 @@ otterflo_developer_id_fail() {
   return 1
 }
 
+# Empty when the key isn't there (a profile without App Groups has none). Never fails: callers source this under
+# `set -e`, where a failing assignment would end the script without a word.
 otterflo_plist_value() {
-  /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null
+  /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true
 }
 
 otterflo_profile_check() {
