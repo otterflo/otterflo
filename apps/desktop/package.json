@@ -10,7 +10,8 @@
     "tauri:build": "bash scripts/tauri-build.sh",
     "tauri:build:debug": "bash scripts/tauri-build.sh --debug --bundles app",
     "tauri:test": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "tauri:clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings"
+    "tauri:clippy": "cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
+    "test": "node --test 'scripts/__tests__/*.test.mjs'"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.6"

@@ -39,13 +39,23 @@ For Developer ID builds (releases), make two Developer ID provisioning profiles 
 
 ## Releases
 
-`scripts/release.sh <version> <out dir>` makes a release on a Mac with Apple silicon: the app signed with Developer ID inside out, notarized and stapled, the update (`.app.tar.gz`, signed with the update key), the DMG (signed, notarized, stapled), and the update feed `desktop/latest.json` (`contracts/desktop.md`, "Releases" and "Updates"). Its header lists the settings. Otterflo's own releases run it from a GitHub workflow that holds the certificate, the profiles, the notary key and the update key. `--unsigned` does everything but Apple's parts, to try it on any Mac:
+`scripts/release.sh <version> <out dir>` makes a release on a Mac with Apple silicon: the app signed with Developer ID inside out, notarized and stapled, the update (`.app.tar.gz`), the DMG (signed, notarized, stapled) and their `SHA256SUMS` (`contracts/desktop.md`, "Releases" and "Updates"). Its header lists the settings. `../scripts/release-feed.sh <version> <out dir>` then signs the update with the update key, checks the signature as the app's updater does (`../scripts/verify-update.mjs`) and writes the feed, `desktop/latest.json`. It runs on any OS with Node.
+
+Otterflo's own releases split the two. This repository's `Desktop release` workflow (`.github/workflows/desktop-release.yml`) builds, signs and notarizes the tag's app on GitHub's Mac runners, in public, after a reviewer approves the run. It attaches the DMG and the update to the tag's GitHub release with build provenance. Otterflo Cloud's workflow checks that provenance, signs the update with the update key and publishes both to releases.otterflo.com. The update key never reaches this repository. To check a download:
+
+```sh
+gh attestation verify Otterflo_<version>_aarch64.dmg -R otterflo/otterflo
+```
+
+It says which workflow run, at which commit, built the file. `--unsigned` does everything but Apple's parts, to try a release on any Mac:
 
 ```sh
 pnpm --dir apps/desktop exec tauri signer generate --ci -p "" -w /tmp/update.key
+OTTERFLO_UPDATE_PUBKEY="$(cat /tmp/update.key.pub)" \
+  apps/desktop/macos/scripts/release.sh --unsigned 0.0.2 /tmp/otterflo-release
 TAURI_SIGNING_PRIVATE_KEY_PATH=/tmp/update.key TAURI_SIGNING_PRIVATE_KEY_PASSWORD="" \
   OTTERFLO_UPDATE_PUBKEY="$(cat /tmp/update.key.pub)" \
-  apps/desktop/macos/scripts/release.sh --unsigned 0.0.2 /tmp/otterflo-release
+  apps/desktop/scripts/release-feed.sh 0.0.2 /tmp/otterflo-release
 OTTERFLO_RELEASE_DIR=/tmp/otterflo-release OTTERFLO_UPDATE_PUBKEY="$(cat /tmp/update.key.pub)" \
   cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test updates_feed -- --ignored
 ```
