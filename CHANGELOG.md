@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.2.1](https://github.com/otterflo/otterflo/compare/v0.2.0...v0.2.1) (2026-12-01)
+
+
+### Bug Fixes
+
+* **web:** signing up from an invite comes back to the invite ([#11](https://github.com/otterflo/otterflo/issues/11)) ([6309bc4](https://github.com/otterflo/otterflo/commit/6309bc48043c202483fd295644d74e40889b581a))
+
 ## [0.2.0](https://github.com/otterflo/otterflo/compare/v0.1.0...v0.2.0) (2026-12-01)
 
 
