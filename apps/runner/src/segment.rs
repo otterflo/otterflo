@@ -738,18 +738,19 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn prices_a_google_models_calls_and_stops_at_the_budget_like_any_other() {
-        let (segment, _) = make(
-            context((1.0, 30.0), ("google", "gemini-4-carbon"), None),
-            TestApprovals::never(0),
-        );
+        // The budget is twice the first call at today's rates, so a dated price change (prices.rs) can't break it.
         let rates =
             crate::prices::rates_for("google", "gemini-4-carbon", 1_000, Utc::now()).unwrap();
-        segment.model_step(StepUsage::tokens(1_000, 350, 0), "gemini-4-carbon");
         let expected = (1_000.0 * rates.input + 350.0 * rates.output) / 1_000_000.0 * 100.0;
+        let (segment, _) = make(
+            context((expected * 2.0, 30.0), ("google", "gemini-4-carbon"), None),
+            TestApprovals::never(0),
+        );
+        segment.model_step(StepUsage::tokens(1_000, 350, 0), "gemini-4-carbon");
         let spent = segment.usage().cost_cents.unwrap();
         assert!((spent - expected).abs() < 1e-9, "{spent} vs {expected}");
         assert!(!segment.stop.is_cancelled());
-        // A big enough call spends the one-cent budget, and the run stops for its cost.
+        // A big enough call spends the budget, and the run stops for its cost.
         segment.model_step(StepUsage::tokens(1_000_000, 100_000, 0), "gemini-4-carbon");
         assert_eq!(segment.stop_reason(), Some(StopReason::Cost));
         segment.dispose();
