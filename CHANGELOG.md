@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/otterflo/otterflo/compare/v0.3.0...v0.4.0) (2026-12-02)
+
+
+### Features
+
+* **plugins:** a generic plugin path, Notion, and fewer provider-specific flows ([#24](https://github.com/otterflo/otterflo/issues/24)) ([3e1f5ba](https://github.com/otterflo/otterflo/commit/3e1f5ba407dc5d5c335fea0b6e8ac0ebafa40f14))
+
 ## [0.3.0](https://github.com/otterflo/otterflo/compare/v0.2.2...v0.3.0) (2026-12-01)
 
 
