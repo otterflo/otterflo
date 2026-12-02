@@ -37,7 +37,7 @@ DEFAULT_API_URL="https://api.otterflo.com"
 # Otterflo's release keys: Ed25519, each the raw 32-byte public key in base64, comma-separated;
 # a signature any one of them verifies is enough (two while the key is rotated). The release
 # build writes them here and into the runner.
-RELEASE_KEY=""
+RELEASE_KEY="EGlw80sel3aWhEiXb9JI8oPMuYDG1/3CZafCQ3rtKOo="
 
 # gVisor, pinned: the release the spikes tested, with its published SHA-512s.
 GVISOR_RELEASE="20261116.0"
