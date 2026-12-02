@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.5.0](https://github.com/otterflo/otterflo/compare/v0.4.0...v0.5.0) (2026-12-02)
+
+
+### Features
+
+* **runner:** Otterflo's release key ([#27](https://github.com/otterflo/otterflo/issues/27)) ([ba436ee](https://github.com/otterflo/otterflo/commit/ba436ee827d32bb783f37bba7831429901df6cd7))
+
 ## [0.4.0](https://github.com/otterflo/otterflo/compare/v0.3.0...v0.4.0) (2026-12-02)
 
 
