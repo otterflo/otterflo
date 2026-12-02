@@ -225,7 +225,11 @@ jobs:
 
   images:
     name: Image ${{ matrix.image }}
-    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    # Not skipped as a job on release PRs: a skipped matrix job reports one check named "Image ${{ matrix.image }}",
+    # never the "Image <name>" checks the ruleset requires, so a release PR waited forever (0.4.0, 2026-12-02). Each
+    # step skips instead, and every image's check reports.
+    env:
+      RELEASE_PR: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'release-please--') }}
     # arm64, as Otterflo's host runs: a native runner, no emulation. ARM64_RUNNER (a repository variable) names another
     # one, such as a larger runner.
     runs-on: ${{ vars.ARM64_RUNNER || 'ubuntu-24.04-arm' }}
@@ -241,14 +245,17 @@ jobs:
             dockerfile: apps/renderer/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.RELEASE_PR != 'true'
         with:
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: env.RELEASE_PR != 'true'
 
       # A check that each image builds. Nothing is pushed: Otterflo's deploy builds the images of the tag it pins and
       # pushes them.
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        if: env.RELEASE_PR != 'true'
         with:
           context: .
           file: ${{ matrix.dockerfile }}
