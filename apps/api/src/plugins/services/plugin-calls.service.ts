@@ -17,7 +17,7 @@ import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
-import { type AbilityId, abilitiesOf, abilityOf, OTHER_CHANGES, type PluginRule, stricter } from '../lib/abilities.js';
+import { type AbilityId, abilityLabel as labelOf, abilityOf, type PluginRule, stricter } from '../lib/abilities.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
@@ -429,7 +429,7 @@ export class PluginCallsService implements OnModuleInit {
     }
     const writes = api.writes !== 'never' && writesNow !== false;
     const ability = abilityOf(api, writesNow);
-    const abilityLabel = abilitiesOf(account.provider, account.handle).abilities.find((candidate) => candidate.id === ability)?.label ?? OTHER_CHANGES.label;
+    const abilityLabel = labelOf(account.provider, ability);
     const accountRule = this.accounts.ruleOf(account, ability);
     const toolRule = await caller.toolRule();
     const rule = stricter(accountRule, toolRule);

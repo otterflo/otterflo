@@ -4,7 +4,7 @@ import type { DataSource } from 'typeorm';
 import { type CloudEvent, CloudEventsService } from '../../cloud/services/cloud-events.service.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { Routine } from '../entities/routine.entity.js';
-import { checkItem, hearsType, interactionItem, interactionOf, keptItem, madeIds, needsRead, notUsable, sentByItself, specOf } from '../lib/plugin-triggers.js';
+import { checkItem, hearsType, keptItem, madeIds, needsRead, notUsable, sentByItself, specOf } from '../lib/plugin-triggers.js';
 import { DEBOUNCE_MS, type FiringPlugin, type FiringPluginEvent, LIMITS, type PendingPluginEvent, type PluginTrigger } from '../lib/routine-types.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 import { RoutineFoldersService } from './routine-folders.service.js';
@@ -50,7 +50,7 @@ export class RoutinePluginEventsService implements OnModuleInit {
 
   /** A `provider.event`: into the window of each active routine that hears it. Returns their ids. */
   async received(event: CloudEvent, now: Date = new Date()): Promise<string[]> {
-    const data = event.data as { accountId?: unknown; type?: unknown; resource?: unknown; occurredAt?: unknown; interaction?: unknown };
+    const data = event.data as { accountId?: unknown; type?: unknown; resource?: unknown; occurredAt?: unknown };
     const accountId = typeof data.accountId === 'string' && isUuid(data.accountId) ? data.accountId.toLowerCase() : null;
     const type = typeof data.type === 'string' ? data.type : null;
     const resource = data.resource && typeof data.resource === 'object' ? (data.resource as { kind?: unknown; id?: unknown }) : null;
@@ -74,8 +74,6 @@ export class RoutinePluginEventsService implements OnModuleInit {
       resource: { kind: resource.kind.slice(0, 100), id: String(resource.id).slice(0, 500) },
       occurredAt: typeof data.occurredAt === 'string' ? data.occurredAt : event.at,
       receivedAt: now.toISOString(),
-      // Only Discord's interactions carry anything more; everything else stays thin.
-      ...(type === 'chat.interaction.created' && data.interaction ? { interaction: interactionOf(data.interaction) } : {}),
     };
     const added: string[] = [];
     for (const routine of routines) {
@@ -166,12 +164,6 @@ export class RoutinePluginEventsService implements OnModuleInit {
         problemEvent ??= base;
         continue;
       }
-      // An interaction carries what conditions check: nothing to read.
-      if (pending.interaction) {
-        const check = checkItem(trigger, interactionItem(pending.interaction));
-        if (check.ok) matched.push({ ...base, interaction: pending.interaction, ...(trigger.conditions.length ? { matched: check.matched } : {}) });
-        continue;
-      }
       if (!needsRead(trigger)) {
         matched.push(base);
         continue;
@@ -184,7 +176,7 @@ export class RoutinePluginEventsService implements OnModuleInit {
         continue;
       }
       // An email its own mailbox sent never starts it (the loop guard's second half).
-      if (specOf(trigger.event)!.family === 'email' && sentByItself(read.item, account.handle)) continue;
+      if (specOf(trigger.event)?.family === 'email' && sentByItself(read.item, account.handle)) continue;
       const check = checkItem(trigger, read.item);
       if (!check.ok) continue;
       matched.push({ ...base, item: keptItem(read.item), matched: check.matched });

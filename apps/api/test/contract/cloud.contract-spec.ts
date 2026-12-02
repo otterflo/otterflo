@@ -1,15 +1,17 @@
 // The server's clients of Otterflo Cloud against the real cloud services (contracts/cloud-services.md;
 // docs/development.md, "Contract tests with Otterflo Cloud"): CloudLink (the link's sign-in and return
-// with PKCE, the services' approval and its return), the live ConnectClient (a sign-in, a read, a key,
-// a merchant's own app), the events reader, the storage service's credentials, and GitHub through
+// with PKCE, the services' approval and its return), the live ConnectClient (Notion's sign-in through
+// the sign-in page, a read, a key refused for a provider that signs in), the events reader, the storage
+// service's credentials, and GitHub through
 // Otterflo's App (an install session, the pass-through, a run's git token, git through the git proxy).
 // GitHub's owner here is `globex` (the cloud's scripts/contract/git-fixtures.sh), so the cloud's own
 // check, on `acme`, never holds it; the suite lets it go at the end. Billing (stream B2): the plan as the link
 // reads it, and editors reported as seat records.
 //
 // It runs the whole API, as the e2e suites do, with OTTERFLO_CLOUD=live pointed at otterflo-cloud's
-// contract stack (`make contract-up` there): every provider is its mock, GitHub the mock over the
-// cloud's .git-mock/, the model provider a fake. Nothing reaches a provider, a model or GitHub. It
+// contract stack (`make contract-up` there): Notion on the stack's fake sign-in service (contracts/cloud-services.md),
+// GitHub the mock over the cloud's .git-mock/, the model
+// provider a fake. Nothing reaches a provider, a model or GitHub. It
 // must run on the product's Docker network (`make contract` here), where the cloud's services have
 // their contract names. The suite plays the browser: app.otterflo.com's pages through their own API,
 // the cloud's sign-in and install pages, and this server's returns.
@@ -40,10 +42,14 @@ type ToolResult = { isError?: boolean; content: Array<{ type: string; text: stri
  * A browser for the cloud's pages: cookies by host (names and values only), redirects by hand. Its
  * hops to this server go through the person's own agent, so the returns see who is signed in here.
  */
+const unescapeHtml = (text: string) => text.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+
 class CloudBrowser {
   private readonly jar = new Map<string, Map<string, string>>();
   /** The cloud's confirmation pages this browser was shown, as HTML, newest last. */
   readonly confirmations: string[] = [];
+  /** Who the person is at the provider, on the fake sign-in service's consent (`<account>@acme.example`). */
+  account: string | null = null;
 
   constructor(private readonly here: request.Agent) {}
 
@@ -87,14 +93,38 @@ class CloudBrowser {
     const action = /<form method="post" action="([^"]*)">/.exec(page.text)?.[1];
     if (page.status !== 200 || !action) return null;
     this.confirmations.push(page.text);
-    const unescape = (text: string) => text.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+    const unescape = unescapeHtml;
     const form = new URLSearchParams();
     for (const field of page.text.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)) form.set(unescape(field[1]!), unescape(field[2]!));
     // The page names the cloud's public address; the stack answers at the one this browser reached.
     const posted = new URL(unescape(action), at);
     const answer = await this.fetch('POST', `${new URL(at).origin}${posted.pathname}${posted.search}`, undefined, form);
+    // A sign-in through the popup: Continue answers the page that opens the provider's consent.
+    if (!answer.location && answer.status === 200 && /data-token="/.test(answer.text)) return this.popupSignIn(at, answer.text);
     if (!answer.location) throw new Error(`The cloud's confirmation answered ${answer.status} at ${posted.pathname}`);
     return answer.location;
+  }
+
+  /**
+   * The page that opens the consent popup (contracts/cloud-services.md): what the popup
+   * does, the fake sign-in service's consent at `<data-host>/oauth/connect/<provider>?connect_session_token=<data-token>`,
+   * which connects at once and sends the creation webhook; then the page's own form, `POST /v1/sign-in/<code>/done` with
+   * its `state` and `outcome=connected`, sent with the page's `otterflo_sign_in` cookie. Answers where that sends the browser.
+   */
+  private async popupSignIn(at: string, html: string): Promise<string> {
+    const data = (name: string) => unescapeHtml(new RegExp(`data-${name}="([^"]*)"`).exec(html)?.[1] ?? '');
+    const consent = new URL(`${data('host').replace(/\/+$/, '')}/oauth/connect/${encodeURIComponent(data('provider'))}`);
+    consent.searchParams.set('connect_session_token', data('token'));
+    if (this.account) consent.searchParams.set('account', this.account);
+    const consented = await this.fetch('GET', consent.toString());
+    if (consented.status !== 200) throw new Error(`The fake consent answered ${consented.status}`);
+    const action = /<form id="done" method="post" action="([^"]*)">/.exec(html)?.[1];
+    const state = /<input type="hidden" name="state" value="([^"]*)">/.exec(html)?.[1];
+    if (!action || state === undefined) throw new Error('The sign-in page has no done form.');
+    const posted = new URL(unescapeHtml(action), at);
+    const done = await this.fetch('POST', `${new URL(at).origin}${posted.pathname}${posted.search}`, undefined, new URLSearchParams({ state: unescapeHtml(state), outcome: 'connected', error: '' }));
+    if (!done.location) throw new Error(`The sign-in's done answered ${done.status}`);
+    return done.location;
   }
 
   /** Follows redirects, this server's returns included, until the browser lands in the web app (or on a page). */
@@ -153,7 +183,7 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
   let ws: string;
   let slug: string;
   let events: import('../../src/cloud/services/cloud-events.service.js').CloudEventsService;
-  let gmail: Json;
+  let notion: Json;
   let approveUrl: URL;
   const clients: Client[] = [];
 
@@ -254,55 +284,57 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
   });
 
   describe('the connect service (ConnectClient)', () => {
-    it('lists what the cloud can connect', async () => {
+    it('lists what the cloud can connect: Notion, and none of the removed connectors', async () => {
       const catalog = (await alex.agent.get(`/v1/workspaces/${ws}/plugins/catalog`).expect(200)).body as Json;
-      expect(catalog.entries.find((entry: Json) => entry.provider === 'gmail')).toMatchObject({ available: true });
+      expect(catalog.entries.find((entry: Json) => entry.provider === 'notion')).toMatchObject({ name: 'Notion', available: true, authMethods: ['oauth'] });
+      for (const gone of ['gmail', 'microsoft', 'slack', 'stripe', 'shopify']) expect(catalog.entries.find((entry: Json) => entry.provider === gone)).toBeUndefined();
+      expect(catalog.entries.flatMap((entry: Json) => entry.authMethods)).not.toContain('client_credentials');
     });
 
-    it('connects your own Gmail through the cloud’s sign-in, and back', async () => {
-      const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'gmail', owner: 'me' }).expect(201)).body as Json;
+    it('connects your own Notion through the cloud’s sign-in, and back', async () => {
+      const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'notion', owner: 'me' }).expect(201)).body as Json;
       expect(flow.url.startsWith(`${CLOUD}/v1/sign-in/`)).toBe(true);
-      const signIn = new URL(flow.url);
-      signIn.searchParams.set('account', 'alex');
-      const landed = new URL(await browser.go(signIn.toString()));
+      // The fake consent signs in as alex@acme.example.
+      browser.account = 'alex';
+      const landed = new URL(await browser.go(flow.url));
       // Before the provider's consent, the cloud named this server, the workspace and who asked: Alex.
       expect(browser.confirmations.at(-1)).toContain('Alex Morgan');
       expect(landed.pathname).toBe('/plugins/connected');
-      expect(Object.fromEntries(landed.searchParams)).toMatchObject({ flow: flow.id, status: 'connected', provider: 'gmail', workspace: slug });
+      expect(Object.fromEntries(landed.searchParams)).toMatchObject({ flow: flow.id, status: 'connected', provider: 'notion', workspace: slug });
       const done = (await alex.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body as Json;
       expect(done).toMatchObject({ status: 'connected', error: null });
       // The owner check passed: the cloud answered the account with Alex's tag in this workspace.
-      gmail = (await alex.agent.get(`/v1/plugins/accounts/${done.account.id}`).expect(200)).body as Json;
-      expect(gmail).toMatchObject({ provider: 'gmail', owner: { kind: 'person', userId: alex.userId }, status: 'connected', via: 'cloud' });
+      notion = (await alex.agent.get(`/v1/plugins/accounts/${done.account.id}`).expect(200)).body as Json;
+      expect(notion).toMatchObject({ provider: 'notion', providerName: 'Notion', handle: 'alex@acme.example', owner: { kind: 'person', userId: alex.userId }, status: 'connected', via: 'cloud' });
+      // Its rules come from the catalog's labels: Notion's reads and its writes.
+      expect(notion.abilities.map((ability: Json) => ability.id)).toEqual(['read', 'change']);
     });
 
-    it('runs a read on it from an agent’s tools, answered by the mock from its fixtures', async () => {
+    it('runs a read on it from an agent’s tools, answered by the stack’s fake from the catalog’s examples', async () => {
       const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Contract' }).expect(201)).body.key as string;
       const client = new Client({ name: 'claude-code', version: '1' });
       await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
       clients.push(client);
-      const result = (await client.callTool({ name: 'run_plugin_api', arguments: { api: 'gmail.search', plugin: gmail.id, input: { query: 'invoice' } } })) as ToolResult;
+      const result = (await client.callTool({ name: 'run_plugin_api', arguments: { api: 'notion.search', plugin: notion.id, input: { query: 'invoice' } } })) as ToolResult;
       expect(result.isError ?? false).toBe(false);
       const body = JSON.parse(result.content[0]!.text) as Json;
       expect(body).toMatchObject({ status: 'done' });
       expect(body.results[0].output).toMatchObject({ found: expect.any(Boolean) });
     });
 
-    it('connects Stripe with a pasted key', async () => {
-      const stripe = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'stripe', owner: 'me', apiKey: 'mock_key_acme-payments' }).expect(201)).body as Json;
-      expect(stripe).toMatchObject({ provider: 'stripe', owner: { kind: 'person' }, via: 'cloud', status: 'connected' });
-      // Refused as a wrong key would be.
-      const refused = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'stripe', owner: 'me', apiKey: 'rk_test_not-a-mock-key-0001' }).expect(400)).body.error as Json;
-      expect(refused.reason).toBeTruthy();
+    it('connects the stack’s made-up sample-app with a pasted key, and refuses a key the provider refuses', async () => {
+      // `mock_key_<account>` connects that made-up account through the stack's fake; anything else is `key_rejected`.
+      const made = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'sample-app', owner: 'me', apiKey: 'mock_key_acme-sales' }).expect(201)).body as Json;
+      expect(made).toMatchObject({ provider: 'sample-app', owner: { kind: 'person', userId: alex.userId }, status: 'connected', via: 'cloud' });
+      await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'sample-app', owner: 'me', apiKey: 'not-a-mock-key-0123456789' }).expect(400);
+      await alex.agent.delete(`/v1/plugins/accounts/${made.id}`).expect(200);
     });
 
-    it("connects a merchant's own Shopify app, and keeps Shopify's reason when it refuses", async () => {
-      const send = (clientSecret: string) => alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/client-credentials`).send({ provider: 'shopify', owner: 'me', shop: 'acme', clientId: 'acme-client-id', clientSecret });
-      const shop = (await send('mock_shopify_acme').expect(201)).body as Json;
-      expect(shop).toMatchObject({ provider: 'shopify', handle: 'acme.myshopify.com', via: 'cloud' });
-      expect((await send('mock_shopify_not_permitted').expect(400)).body.error).toMatchObject({ reason: 'shop_not_permitted', field: 'shop' });
-      expect((await send('shpss_not-a-mock-secret').expect(400)).body.error).toMatchObject({ reason: 'credentials_rejected', field: 'clientSecret' });
-      expect((await send('mock_shopify_unreachable').expect(503)).body.error.code).toBe('unavailable');
+    it('refuses a pasted key for a provider that signs in, and has no merchant-app connect any more', async () => {
+      // Notion's `authMethod` is `oauth2` only, as the cloud's providers list says.
+      const refused = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/key`).send({ provider: 'notion', owner: 'me', apiKey: 'mock_key_acme-notion-0001' }).expect(400)).body.error as Json;
+      expect(refused).toMatchObject({ field: 'provider', message: "Notion doesn't connect with a key." });
+      await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/client-credentials`).send({ provider: 'notion', owner: 'me', clientId: 'acme', clientSecret: 'mock-secret' }).expect(404);
     });
   });
 

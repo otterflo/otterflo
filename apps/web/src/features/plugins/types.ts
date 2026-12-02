@@ -51,7 +51,7 @@ export interface DatabaseDetail {
   runner: { id: string; name: string } | null;
 }
 
-export type AccountKind = "profile" | "page" | "channel" | "server" | "mailbox" | "store" | "ad_account" | "property" | "site";
+export type AccountKind = "profile" | "page" | "channel" | "server" | "workspace" | "mailbox" | "store" | "ad_account" | "property" | "site" | "organization" | "account";
 
 /** One row of `GET /v1/workspaces/:id/plugins` ("The plugin list"). */
 export interface Plugin {
@@ -78,7 +78,7 @@ export interface Plugin {
 
 // The catalog -----------------------------------------------------------------------------------
 
-export type AuthMethod = "oauth" | "api_key" | "credentials" | "client_credentials" | "install";
+export type AuthMethod = "oauth" | "api_key" | "credentials" | "install";
 
 /**
  * Why an entry can't connect now (contracts/plugins.md, "The catalog"): the server isn't linked to
@@ -172,16 +172,9 @@ export interface ConnectInput {
   usedBy?: UsedByInput[];
 }
 
-/** A pasted key (Stripe's restricted keys): it goes to Otterflo Cloud only. */
+/** A pasted key: it goes to Otterflo Cloud only. */
 export interface ApiKeyInput extends ConnectInput {
   apiKey: string;
-}
-
-/** A merchant's own app (Shopify): the store's address and the app's client ID and secret. */
-export interface ClientCredentialsInput extends ConnectInput {
-  shop?: string;
-  clientId: string;
-  clientSecret: string;
 }
 
 /**
@@ -194,7 +187,8 @@ export interface MailLookup {
   /** `imap`: the form, prefilled. `use_oauth`: connect `useProvider` instead. `unsupported`: nothing found, or no IMAP. */
   route: "imap" | "use_oauth" | "unsupported";
   provider: string | null;
-  useProvider: "gmail" | "microsoft" | null;
+  /** A provider the connect service connects here by its sign-in; null when none is offered. */
+  useProvider: string | null;
   source: "preset" | "ispdb" | "mx" | "srv" | "autoconfig" | "guess" | null;
   imap: { host: string; port: number; security: MailSecurity; username?: string } | null;
   smtp: { host: string; port: number; security: MailSecurity; username?: string } | null;
@@ -220,7 +214,7 @@ export interface ConnectFlow {
  * Why a flow failed (W151): `signedInAs` is the provider account the person signed in as
  * (`bound_in_workspace`, `wrong_account`), `expected` the one a reconnect is for, `account` the
  * account here that already holds it, when the person may open it, and `adminConsentUrl` the link
- * the organization's admin opens to approve Otterflo (`admin_consent_required`, Microsoft).
+ * the organization's admin opens to approve Otterflo (`admin_consent_required`).
  */
 export interface FlowError {
   code: string;

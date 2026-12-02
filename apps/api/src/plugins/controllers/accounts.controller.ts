@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { ApiBearerAuth, ApiCookieAuth, ApiCreatedResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
-import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithClientCredentialsDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
+import { ActionsQueryDto, ConnectAccountDto, ConnectMailboxDto, ConnectWithKeyDto, ListAccountsQueryDto, UpdateAccountDto } from '../dto/plugins.dto.js';
 import { ConnectFlowsService } from '../services/connect-flows.service.js';
 import { MailSettingsService } from '../services/mail-settings.service.js';
 import { PluginAccountsService } from '../services/plugin-accounts.service.js';
@@ -37,20 +37,10 @@ export class WorkspaceAccountsController {
   }
 
   @Post('key')
-  @ApiOperation({ summary: 'Connect an account with a pasted key', description: 'Providers the connect service connects with a key (Stripe). The key goes to Otterflo Cloud only.' })
+  @ApiOperation({ summary: 'Connect an account with a pasted key', description: 'Providers the connect service connects with a pasted key (the catalog lists `api_key` for them). The key goes to Otterflo Cloud only.' })
   @ApiCreatedResponse({ schema: { type: 'object' } })
   key(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectWithKeyDto) {
     return this.flows.connectWithKey(actor, id, body);
-  }
-
-  @Post('client-credentials')
-  @ApiOperation({
-    summary: "Connect a merchant's own app (Shopify)",
-    description: "The store's myshopify.com address and its app's client ID and secret, which go to Otterflo Cloud only. 400 with `reason` when the store or Shopify refuses them (contracts/plugins.md, \"A merchant's own app\").",
-  })
-  @ApiCreatedResponse({ schema: { type: 'object' } })
-  clientCredentials(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: ConnectWithClientCredentialsDto) {
-    return this.flows.connectWithClientCredentials(actor, id, body);
   }
 
   @Get('imap/settings')

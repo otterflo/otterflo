@@ -12,7 +12,6 @@ import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { type ConnectAccount, type RequestedBy, requestedByOf } from '../lib/connect-client.js';
-import { CLIENT_CREDENTIAL_REFUSALS, shopDomain } from '../lib/merchant-apps.js';
 import { hashState, newState, STATE_PATTERN } from '../lib/plugin-keys.js';
 import type { FlowStatus } from '../entities/plugin-connect-flow.entity.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
@@ -49,7 +48,7 @@ export interface FlowError {
   signedInAs?: string | null;
   expected?: string | null;
   account?: { id: string; handle: string; owner: { kind: 'workspace' } | { kind: 'person'; userId: string; name: string } } | null;
-  /** `admin_consent_required`: the link the organization's admin opens to approve Otterflo's app (Microsoft). */
+  /** `admin_consent_required`: the link the organization's admin opens to approve Otterflo's app. */
   adminConsentUrl?: string | null;
 }
 
@@ -175,7 +174,7 @@ export class ConnectFlowsService {
   }
 
   /** The connect service's providers this server can connect a given way (the catalog's rule). */
-  private async provider(workspaceId: string, provider: unknown, method: 'oauth2' | 'api_key' | 'client_credentials'): Promise<string> {
+  private async provider(workspaceId: string, provider: unknown, method: 'oauth2' | 'api_key'): Promise<string> {
     if (typeof provider !== 'string' || !/^[a-z0-9-]{1,40}$/.test(provider) || provider === 'github' || provider === 'imap') {
       throw invalid('Pick a provider the catalog offers.', { field: 'provider' });
     }
@@ -185,7 +184,7 @@ export class ConnectFlowsService {
     });
     const found = providers.find((candidate) => candidate.id === provider);
     if (!found || !found.available || !found.authMethods.includes(method)) {
-      const words = method === 'api_key' ? `${providerName(provider)} doesn't connect with a key.` : method === 'client_credentials' ? `${providerName(provider)} doesn't connect with an app's client credentials here.` : `${providerName(provider)} can't be connected here.`;
+      const words = method === 'api_key' ? `${providerName(provider)} doesn't connect with a key.` : `${providerName(provider)} can't be connected here.`;
       throw invalid(words, { field: 'provider' });
     }
     return provider;
@@ -511,35 +510,6 @@ export class ConnectFlowsService {
     });
   }
 
-  /**
-   * A further account from one consent (Meta's Pages and ad accounts): `account.connected` with
-   * `fromSession`, added with the session's flow's owner and `usedBy`, when it carries that owner's tag.
-   */
-  async addFromSession(sessionId: string, accountId: string): Promise<boolean> {
-    const flow = await this.flowBySession(sessionId);
-    if (!flow || !isUuid(accountId) || (await this.accounts.row(accountId))) return false;
-    const account = await this.connect.client.account(flow.workspace_id, accountId).catch(() => null);
-    if (!account || account.status === 'revoked') return false;
-    if (account.owner !== (await this.ownerTagOf(this.flowOwner(flow)))) {
-      await this.ownerMismatch('a consent', flow.workspace_id, accountId, false);
-      return false;
-    }
-    await this.db.transaction((manager) =>
-      this.insert(manager, {
-        id: accountId,
-        workspaceId: flow.workspace_id,
-        provider: account.provider,
-        via: 'cloud',
-        ownerKind: flow.owner_kind,
-        ownerUserId: flow.owner_kind === 'person' ? flow.user_id : null,
-        account,
-        createdBy: flow.user_id,
-        usedBy: flow.used_by,
-      }),
-    );
-    return true;
-  }
-
   private async refresh(manager: EntityManager, accountId: string, account: ConnectAccount): Promise<void> {
     await manager.query(
       `UPDATE "plugin_accounts" SET "status" = $2, "status_message" = NULL, "handle" = $3, "account_kind" = COALESCE($4, "account_kind"), "connected_at" = now(), "updated_at" = now() WHERE "id" = $1`,
@@ -612,7 +582,7 @@ export class ConnectFlowsService {
     return account.accountId;
   }
 
-  /** "With a key": providers the connect service connects with a pasted key (Stripe's restricted keys). */
+  /** "With a key": providers the connect service connects with a pasted key. */
   async connectWithKey(actor: Actor, workspaceId: string, input: { provider?: unknown; owner?: unknown; usedBy?: unknown; apiKey?: unknown }): Promise<AccountView> {
     const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
     const provider = await this.provider(workspaceId, input.provider, 'api_key');
@@ -623,44 +593,6 @@ export class ConnectFlowsService {
     try {
       account = await client.connectWithKey(workspaceId, { accountId, provider, owner: await this.connect.ownerTag(workspaceId, ownerKind, actor.userId), apiKey: input.apiKey.trim() });
     } catch (error) {
-      throw this.refusal(error);
-    }
-    const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, account);
-    return this.accounts.get(actor, id);
-  }
-
-  /**
-   * "A merchant's own app" (contracts/plugins.md): Shopify's client-credentials connect, with the
-   * store's address and its app's client id and secret. They go to the connect service at once
-   * and are never kept here; its refusals come back in the screen's words, with the field to fix.
-   */
-  async connectWithClientCredentials(
-    actor: Actor,
-    workspaceId: string,
-    input: { provider?: unknown; owner?: unknown; usedBy?: unknown; shop?: unknown; clientId?: unknown; clientSecret?: unknown },
-  ): Promise<AccountView> {
-    const { ownerKind, entries } = await this.adder(actor, workspaceId, input.owner, input.usedBy);
-    const provider = await this.provider(workspaceId, input.provider, 'client_credentials');
-    let shop: string | undefined;
-    if (provider === 'shopify') {
-      shop = shopDomain(input.shop) ?? undefined;
-      if (!shop) throw invalid(CLIENT_CREDENTIAL_REFUSALS.shop_invalid!.message, { field: 'shop', reason: 'shop_invalid' });
-    }
-    const clientId = typeof input.clientId === 'string' ? input.clientId.trim() : '';
-    if (!/^[\x21-\x7E]{1,512}$/.test(clientId)) throw invalid('Paste the app’s client ID: it has no spaces.', { field: 'clientId', reason: 'credentials_missing' });
-    const clientSecret = typeof input.clientSecret === 'string' ? input.clientSecret.trim() : '';
-    if (!/^[\x21-\x7E]{8,4096}$/.test(clientSecret)) throw invalid('Paste the whole client secret: it has no spaces.', { field: 'clientSecret', reason: 'credentials_missing' });
-    const client = await this.connect.require();
-    const accountId = randomUUID();
-    let account: ConnectAccount;
-    try {
-      account = await client.connectWithClientCredentials(workspaceId, { accountId, provider, owner: await this.connect.ownerTag(workspaceId, ownerKind, actor.userId), clientId, clientSecret, ...(shop ? { shop } : {}) });
-    } catch (error) {
-      if (error instanceof CloudError && error.status === 400) {
-        const reason = typeof error.details?.reason === 'string' ? error.details.reason : null;
-        const known = reason ? CLIENT_CREDENTIAL_REFUSALS[reason] : undefined;
-        if (known) throw invalid(known.message, { reason, field: known.field });
-      }
       throw this.refusal(error);
     }
     const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, account);
@@ -707,8 +639,13 @@ export class ConnectFlowsService {
       }
       if (result.dryRun) {
         if (dryRun) return { dryRun: true, ok: result.ok, checks: result.checks };
-        // `use_oauth`: the connect service names the provider to connect instead (`useProvider`).
-        const message = result.reason === 'use_oauth' ? `Connect ${result.useProvider === 'microsoft' ? 'Microsoft' : 'Gmail'} instead.` : (result.checks.find((check) => check.problem)?.problem ?? 'The mailbox check failed.');
+        // `use_oauth`: the mailbox takes no password here; the connect service may name the provider to connect instead (`useProvider`).
+        const message =
+          result.reason === 'use_oauth'
+            ? result.useProvider
+              ? `Connect ${providerName(result.useProvider)} instead.`
+              : 'This mailbox doesn’t connect with a password here.'
+            : (result.checks.find((check) => check.problem)?.problem ?? 'The mailbox check failed.');
         throw invalid(message, { reason: result.reason, checks: result.checks, ...(result.useProvider ? { useProvider: result.useProvider } : {}) });
       }
       const id = await this.saveNow(actor, workspaceId, ownerKind, accountId, entries, result.account);

@@ -175,9 +175,9 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 
 ## Plugins and Otterflo Cloud
 
-**Built 2026-11-28: `contracts/plugins.md`, `contracts/cloud-services.md`** (with a fake Otterflo Cloud and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a LinkedIn page, a Stripe account), GitHub and its repos, or a database. Settings › Plugins lists them in one grouped list.
+**Built 2026-11-28: `contracts/plugins.md`, `contracts/cloud-services.md`** (with a fake Otterflo Cloud and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a Notion workspace), GitHub and its repos, or a database. Settings › Plugins lists them in one grouped list.
 
-- **Otterflo Cloud's connect service holds app accounts:** their OAuth consent through Otterflo's own apps, their tokens and the calls to each provider. A self-hosted server reaches it with one key for the server, linked by a server admin (`apps/api/src/cloud`); hosted Otterflo with its service token. The same link carries Otterflo Cloud's models, GitHub App and storage, each optional.
+- **Otterflo Cloud's connect service holds app accounts:** their OAuth consent through Otterflo's own apps, their tokens and the calls to each provider. Notion is the first provider in its catalog, others as each comes back, and IMAP mailboxes; the server can't tell how an account is held. A self-hosted server reaches it with one key for the server, linked by a server admin (`apps/api/src/cloud`); hosted Otterflo with its service token. The same link carries Otterflo Cloud's models, GitHub App and storage, each optional.
 - **Otterflo is the gatekeeper.** Its rules and approval cards apply before any call leaves Otterflo. Agents never see the server's key: they use Otterflo's own tools, and the product API calls the connect service for them.
 - **The open-source core doesn't need Otterflo Cloud.** Without a link, GitHub (Otterflo's own GitHub App), databases and IMAP mailboxes on Otterflo's own mail client still work; IMAP stays on the server even when linked.
 - **Events come by an outbound long poll:** one API instance (an advisory lock) reads the cloud's queue for the server, so a private server needs no inbound route.

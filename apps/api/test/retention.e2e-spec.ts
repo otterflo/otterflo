@@ -89,7 +89,7 @@ describe('retention (e2e)', () => {
       (
         await t.db.query(
           `INSERT INTO plugin_calls (workspace_id, account_handle, provider, user_id, agent, api, ability, writes, summary, outcome, created_at)
-           VALUES ($1, 'hello@acme.example', 'gmail', $2, '{"id":"otterflo","name":"Otterflo"}', 'gmail.search', 'read', false, 'Read 14 new emails', 'ran', $3) RETURNING id`,
+           VALUES ($1, 'hello@acme.example', 'imap', $2, '{"id":"otterflo","name":"Otterflo"}', 'imap.search', 'read', false, 'Read 14 new emails', 'ran', $3) RETURNING id`,
           [workspaceId, alex.userId, createdAt],
         )
       ).rows[0].id as string;

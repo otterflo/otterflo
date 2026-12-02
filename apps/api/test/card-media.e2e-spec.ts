@@ -80,11 +80,6 @@ class Sites {
   }
 }
 
-const path = (url: string) => {
-  const parsed = new URL(url);
-  return `${parsed.pathname}${parsed.search}`;
-};
-
 describe('images on write cards, fetched by Otterflo (e2e)', () => {
   const sites = new Sites();
   let t: TestApp;
@@ -103,6 +98,8 @@ describe('images on write cards, fetched by Otterflo (e2e)', () => {
   /** The launch post's card, and another card's. */
   let card: Json;
   let other: Json;
+  /** The workspace's account of the fake's Sample App, which posts with media. */
+  let account: string;
   const clients: Client[] = [];
   const held: Array<Promise<unknown>> = [];
 
@@ -126,7 +123,7 @@ describe('images on write cards, fetched by Otterflo (e2e)', () => {
     held.push(
       client.callTool({
         name: 'run_plugin_api',
-        arguments: { api: 'linkedin.create_post', plugin: 'Acme', input: { text, media: urls.map((url) => ({ url, alt: url.split('/').pop() })) } },
+        arguments: { api: 'sample-app.create_post', plugin: account, input: { text, media: urls.map((url) => ({ url, alt: url.split('/').pop() })) } },
       }),
     );
     const found = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId));
@@ -180,10 +177,12 @@ describe('images on write cards, fetched by Otterflo (e2e)', () => {
 
     await resetCloud(t);
     await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY, { models: false });
-    const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id }] }).expect(201))
-      .body as Json;
-    const tab = await t.browser().get(`${path(flow.url)}?account=Acme`).expect(302);
-    await t.browser().get(path(tab.headers.location!)).expect(302);
+    account = (
+      await alex.agent
+        .post(`/v1/workspaces/${ws}/plugins/accounts/key`)
+        .send({ provider: 'sample-app', owner: 'workspace', usedBy: [{ teamId: general.id }], apiKey: 'sample-key-acme-launch-0001' })
+        .expect(201)
+    ).body.handle as string;
 
     chatId = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Launch posts' }).expect(201)).body.id;
     await sam.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: riley.userId, access: 'view' }] }).expect(200);

@@ -38,7 +38,7 @@ export class PluginAccount {
   @JoinColumn({ name: 'workspace_id' })
   workspace?: Relation<Workspace>;
 
-  /** The connect service's provider id (`gmail`, `linkedin`, `imap`, …). */
+  /** The connect service's provider id (`notion`, `imap`, …). */
   @Column({ type: 'text' })
   provider: string;
 

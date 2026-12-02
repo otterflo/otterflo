@@ -47,19 +47,13 @@ export interface WebhookTrigger {
   url: string;
 }
 
-/** What happens in a plugin account (contracts/routines.md, "Plugin"). */
-export type PluginEvent =
-  | "email.received"
-  | "email.reply"
-  | "chat.message.created"
-  | "chat.interaction.created"
-  | "social.comment.created"
-  | "social.message.received"
-  | "payments.payment.failed"
-  | "payments.dispute.created"
-  | "commerce.order.created";
+/**
+ * What happens in a plugin account (contracts/routines.md, "Plugin"): new mail in a mailbox. A
+ * routine saved before other providers' events were taken away may still name one of theirs.
+ */
+export type PluginEvent = "email.received" | "email.reply";
 
-export type ConditionField = "from" | "to" | "subject" | "text" | "channel" | "has_file";
+export type ConditionField = "from" | "to" | "subject" | "text" | "has_file";
 export type ConditionOp = "is" | "is_not" | "at" | "not_at" | "has_any" | "has_none" | "yes" | "no";
 
 /** One "Only if" line; all of a trigger's must hold. */
@@ -221,7 +215,6 @@ export interface PluginItem {
   from: string | null;
   to: string[];
   subject: string | null;
-  channel: string | null;
   text: string | null;
   /** Where to open it at the provider, when it gave one. */
   url?: string | null;
@@ -238,8 +231,6 @@ export interface FiringPluginEvent {
   matched: string[] | null;
   /** Held back from this reader: "sender and subject for Alex only". */
   hidden: boolean;
-  /** Discord's button or command, as the event carried it; the owner's only. */
-  interaction?: { name: string | null; userId: string | null; channelId: string | null; messageId: string | null; values: string[] } | null;
 }
 
 export interface FiringPlugin {
@@ -259,7 +250,7 @@ export interface PluginTriggerAccount {
   status: string;
   usable: boolean;
   why: string | null;
-  /** "Gmail · Acme’s · Sales can use it". */
+  /** "Email (IMAP) · Acme’s · Sales can use it". */
   line: string;
   events: Array<{ event: PluginEvent; label: string; hint: string }>;
 }

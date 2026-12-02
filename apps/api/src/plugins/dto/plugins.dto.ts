@@ -13,7 +13,7 @@ export class UsedByEntryDto {
 
 /** POST …/plugins/accounts/connect (W121a). */
 export class ConnectAccountDto {
-  @ApiProperty({ example: 'linkedin', description: "The connect service's provider id, as the catalog lists it." })
+  @ApiProperty({ example: 'notion', description: "The connect service's provider id, as the catalog lists it." })
   @IsString()
   @MaxLength(40)
   provider: string;
@@ -34,25 +34,6 @@ export class ConnectWithKeyDto extends ConnectAccountDto {
   @IsString()
   @MaxLength(512)
   apiKey: string;
-}
-
-/** POST …/plugins/accounts/client-credentials: a merchant's own app (Shopify), by its client id and secret. */
-export class ConnectWithClientCredentialsDto extends ConnectAccountDto {
-  @ApiPropertyOptional({ example: 'acme.myshopify.com', description: "Shopify: the store's myshopify.com address (its name alone, or its admin address, is read as that)." })
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  shop?: string;
-
-  @ApiProperty({ description: "The app's client ID." })
-  @IsString()
-  @MaxLength(512)
-  clientId: string;
-
-  @ApiProperty({ description: "The app's client secret: it goes to Otterflo Cloud only, never stored or logged here." })
-  @IsString()
-  @MaxLength(4096)
-  clientSecret: string;
 }
 
 /** POST …/plugins/accounts/imap (W123): the connect service's mail login, plus who owns it and who uses it. */
@@ -137,7 +118,7 @@ export class ActionsQueryDto {
 }
 
 export class ListAccountsQueryDto {
-  @ApiPropertyOptional({ example: 'gmail' })
+  @ApiPropertyOptional({ example: 'notion' })
   @IsOptional()
   @IsString()
   @MaxLength(40)

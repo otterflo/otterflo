@@ -33,7 +33,7 @@ describe("the Inbox at an Otterflo Cloud plan limit", () => {
     const [plugins] = parseCloudLimitNotices([item]);
     expect(cloudLimitTitle(plugins!)).toBe("Plugin calls are used up for November");
     expect(cloudLimitCrumb(plugins!)).toBe("Plan limit · resets December 1");
-    expect(cloudLimitEffects(plugins!)).toEqual({ stops: "Agents can’t use Gmail, Slack and the other app accounts until December 1", works: "IMAP mailboxes, GitHub and databases keep working" });
+    expect(cloudLimitEffects(plugins!)).toEqual({ stops: "Agents can’t use Notion and the other app accounts until December 1", works: "IMAP mailboxes, GitHub and databases keep working" });
     const models = { ...plugins!, service: "models" as const };
     expect(cloudLimitTitle(models)).toBe("Otterflo Cloud’s model allowance is used up for November");
     expect(cloudLimitEffects(models).works).toBe("Workspaces with a model provider of their own keep running");

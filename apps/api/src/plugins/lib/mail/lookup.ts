@@ -20,7 +20,8 @@ export interface MailDiscovery {
   route: 'imap' | 'use_oauth' | 'unsupported';
   /** The mail provider's name, when known ("Fastmail"). */
   provider: string | null;
-  useProvider: 'gmail' | 'microsoft' | null;
+  /** A provider id of the connect service, offered only where it connects here. */
+  useProvider: string | null;
   /** Where the settings came from. */
   source: 'preset' | 'ispdb' | 'mx' | 'srv' | 'autoconfig' | 'guess' | null;
   imap: DiscoveredServer | null;
@@ -61,7 +62,7 @@ const MICROSOFT: Preset = {
   route: 'use_oauth',
   imap: null,
   smtp: null,
-  auth: { kind: 'password', helpUrl: null, steps: ['Microsoft mailboxes no longer take passwords over IMAP: connect Microsoft with its own sign-in.'] },
+  auth: { kind: 'password', helpUrl: null, steps: ['Microsoft mailboxes no longer take passwords over IMAP: they connect only with Microsoft’s own sign-in.'] },
   instead: 'microsoft',
 };
 
@@ -162,8 +163,8 @@ export function mailDomain(email: string): string | null {
 }
 
 const fromPreset = (preset: Preset, source: MailDiscovery['source'], connectable: ReadonlySet<string>): MailDiscovery => {
-  // Microsoft's sign-in is the only way in; Gmail's is offered when the connect service has it.
-  const instead = preset.instead && (preset.route === 'use_oauth' || connectable.has(preset.instead)) ? preset.instead : null;
+  // A provider's own sign-in is offered only where the connect service has it (Microsoft's is the only way in at all).
+  const instead = preset.instead && connectable.has(preset.instead) ? preset.instead : null;
   return {
     route: preset.route ?? 'imap',
     provider: preset.provider,
@@ -192,7 +193,7 @@ const quietly = async <T>(read: () => Promise<T>, empty: T): Promise<T> => {
 
 /**
  * Where a mailbox's servers are. `connectable` names the providers the connect service connects
- * here (`gmail`, `microsoft`), so a Gmail address is offered Gmail's own sign-in only where it works.
+ * here by sign-in, so a Gmail address is offered Gmail's own sign-in only where it works.
  */
 export async function lookUpMailSettings(email: string, resolver: MailResolver, connectable: ReadonlySet<string> = new Set()): Promise<MailDiscovery> {
   const domain = mailDomain(email);

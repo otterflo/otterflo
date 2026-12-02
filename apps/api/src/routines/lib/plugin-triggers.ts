@@ -11,13 +11,12 @@ import {
   type FiringPluginEvent,
   type PluginCondition,
   type PluginEvent,
-  type PluginInteraction,
   type PluginItem,
   PLUGIN_EVENTS,
   type PluginTrigger,
 } from './routine-types.js';
 
-export type PluginFamily = 'email' | 'chat' | 'social' | 'payments' | 'commerce';
+export type PluginFamily = 'email';
 
 export interface PluginEventSpec {
   event: PluginEvent;
@@ -35,9 +34,8 @@ export interface PluginEventSpec {
   alwaysReads?: boolean;
 }
 
-const MAIL = ['gmail', 'microsoft', 'imap'] as const;
-const CHAT = ['slack', 'discord'] as const;
-const SOCIAL = ['linkedin', 'facebook', 'instagram', 'x', 'youtube', 'tiktok', 'reddit'] as const;
+/** Mailboxes whose new mail the connect service's watcher reports (`IMAP_PLUGIN=cloud`). */
+const MAIL = ['imap'] as const;
 
 export const PLUGIN_EVENT_SPECS: readonly PluginEventSpec[] = [
   { event: 'email.received', family: 'email', providers: MAIL, cloudType: 'email.received', label: 'An email arrives', hint: 'In the inbox, from anyone', noun: 'Email', nouns: 'emails' },
@@ -52,31 +50,14 @@ export const PLUGIN_EVENT_SPECS: readonly PluginEventSpec[] = [
     nouns: 'replies',
     alwaysReads: true,
   },
-  { event: 'chat.message.created', family: 'chat', providers: CHAT, cloudType: 'chat.message.created', label: 'A message is posted', hint: 'In a channel Otterflo’s app is in', noun: 'Message', nouns: 'messages' },
-  {
-    event: 'chat.interaction.created',
-    family: 'chat',
-    providers: ['discord'],
-    cloudType: 'chat.interaction.created',
-    label: 'Someone uses a button or command',
-    hint: 'On a message of Otterflo’s app',
-    noun: 'Interaction',
-    nouns: 'interactions',
-  },
-  { event: 'social.comment.created', family: 'social', providers: SOCIAL, cloudType: 'social.comment.created', label: 'Someone comments', hint: 'On a post of this account', noun: 'Comment', nouns: 'comments' },
-  { event: 'social.message.received', family: 'social', providers: SOCIAL, cloudType: 'social.dm.received', label: 'A direct message arrives', hint: 'To this account', noun: 'Message', nouns: 'messages' },
-  { event: 'payments.payment.failed', family: 'payments', providers: ['stripe'], cloudType: 'payments.charge.failed', label: 'A payment fails', hint: 'A charge or an invoice', noun: 'Failed payment', nouns: 'failed payments' },
-  { event: 'payments.dispute.created', family: 'payments', providers: ['stripe'], cloudType: 'payments.dispute.created', label: 'A payment is disputed', hint: 'A customer opens a dispute', noun: 'Dispute', nouns: 'disputes' },
-  { event: 'commerce.order.created', family: 'commerce', providers: ['shopify'], cloudType: 'commerce.order.created', label: 'An order is placed', hint: 'In this store', noun: 'Order', nouns: 'orders' },
 ];
 
 /** Which fields each family's conditions take, and their operators. */
 export const FIELD_SPECS: Record<ConditionField, { families: readonly PluginFamily[]; ops: readonly ConditionOp[] }> = {
-  from: { families: ['email', 'chat', 'social', 'payments', 'commerce'], ops: ['is', 'is_not', 'at', 'not_at'] },
+  from: { families: ['email'], ops: ['is', 'is_not', 'at', 'not_at'] },
   to: { families: ['email'], ops: ['is', 'is_not', 'at', 'not_at'] },
   subject: { families: ['email'], ops: ['has_any', 'has_none'] },
-  text: { families: ['email', 'chat', 'social', 'payments', 'commerce'], ops: ['has_any', 'has_none'] },
-  channel: { families: ['chat'], ops: ['is', 'is_not'] },
+  text: { families: ['email'], ops: ['has_any', 'has_none'] },
   has_file: { families: ['email'], ops: ['yes', 'no'] },
 };
 
@@ -99,35 +80,18 @@ export const hearsType = (trigger: Pick<PluginTrigger, 'event'>, type: string): 
 export const needsRead = (trigger: Pick<PluginTrigger, 'event' | 'conditions'>): boolean => trigger.conditions.length > 0 || specOf(trigger.event)?.alwaysReads === true;
 
 /**
- * The connect service's API that reads the item an event names, and its input, as Otterflo
- * Cloud's connectors built them (checked 2026-11-28, stream PINT): Gmail's and IMAP's `message`
- * by `id`, Outlook's by `messageId`, a Slack message (`<channel>/<ts>`) from its channel's
- * history, an Instagram comment by `commentId`, Stripe's charge and dispute by `id`, a Shopify
- * order by `order`. Null for an item the connect service has no API to read alone (a Facebook
- * comment, a direct message on Meta's apps), so conditions on it can't be checked.
+ * The connect service's API that reads the item an event names, and its input: IMAP's `message`
+ * by `id`. Null for an item it has no API to read alone, so conditions on it can't be checked.
  */
 export function readCallFor(provider: string, resourceKind: string, id: string): { api: string; input: Record<string, unknown> } | null {
-  const kind = resourceKind.toLowerCase();
-  if (kind === 'message' && (provider === 'gmail' || provider === 'imap')) return { api: `${provider}.message`, input: { id } };
-  if (kind === 'message' && provider === 'microsoft') return { api: 'outlook.message', input: { messageId: id } };
-  if (kind === 'message' && provider === 'slack') {
-    const at = id.lastIndexOf('/');
-    if (at <= 0) return null;
-    const ts = id.slice(at + 1);
-    return { api: 'slack.channel_history', input: { channel: id.slice(0, at), oldest: ts, latest: ts, inclusive: true, limit: 1 } };
-  }
-  if (kind === 'instagram_comment' && provider === 'instagram') return { api: 'instagram.comment', input: { commentId: id } };
-  if (provider === 'stripe' && (kind === 'charge' || kind === 'dispute')) return { api: `stripe.${kind}`, input: { id } };
-  if (provider === 'shopify' && kind === 'order') return { api: 'shopify.order', input: { order: id } };
+  if (resourceKind.toLowerCase() === 'message' && provider === 'imap') return { api: 'imap.message', input: { id } };
   return null;
 }
 
 /** The API that lists a mailbox's recent mail, for the preview, and its input for the last `days`. */
 export function searchFor(provider: string, days: number, now: Date): { api: string; input: Record<string, unknown> } | null {
   const since = new Date(now.getTime() - days * 86_400_000);
-  // The connect service's limits: Gmail's search takes at most 25, Outlook's list 50, IMAP's 100.
-  if (provider === 'gmail') return { api: 'gmail.search', input: { query: `in:inbox newer_than:${days}d`, limit: 25 } };
-  if (provider === 'microsoft') return { api: 'outlook.messages', input: { folder: 'inbox', receivedAfter: since.toISOString(), limit: 50 } };
+  // The connect service's limit: IMAP's search takes at most 100.
   if (provider === 'imap') return { api: 'imap.search', input: { folder: 'INBOX', since: since.toISOString().slice(0, 10), limit: 100 } };
   return null;
 }
@@ -165,7 +129,7 @@ export function normalizeConditions(input: unknown, event: PluginEvent, where: s
     if (!values.length || values.some((value) => !value)) throw new ConditionError(`${at}: give 1 to ${MAX_CONDITION_VALUES} values, none empty.`);
     if (values.length > MAX_CONDITION_VALUES) throw new ConditionError(`${at}: at most ${MAX_CONDITION_VALUES} values.`);
     if (values.some((value) => value.length > MAX_CONDITION_VALUE)) throw new ConditionError(`${at}: a value is at most ${MAX_CONDITION_VALUE} characters.`);
-    const tidy = field === 'channel' ? values.map((value) => value.replace(/^#/, '')) : op === 'at' || op === 'not_at' ? values.map((value) => value.replace(/^@/, '').toLowerCase()) : values;
+    const tidy = op === 'at' || op === 'not_at' ? values.map((value) => value.replace(/^@/, '').toLowerCase()) : values;
     return { field, op, values: [...new Set(tidy)] };
   });
 }
@@ -205,14 +169,12 @@ export function itemOf(data: unknown): (PluginItem & { hasFile: boolean; isReply
   if (Array.isArray(one)) one = one[0];
   if (!one || typeof one !== 'object') return null;
   const item = one as Json;
-  const channel = item.channel && typeof item.channel === 'object' ? str((item.channel as Json).name) : (str(item.channel) ?? str(item.channelName));
   const text = str(item.text) ?? str(item.body) ?? str(item.snippet) ?? str(item.message) ?? str(item.description) ?? str(item.content);
   const files = item.attachments ?? item.files;
   return {
     from: personOf(item.from ?? item.sender ?? item.author ?? item.user ?? item.customer) ?? str(item.customerEmail),
     to: peopleOf(item.to ?? item.recipients),
     subject: str(item.subject) ?? str(item.title),
-    channel: channel ? `#${channel.replace(/^#/, '')}` : null,
     text,
     url: str(item.url) ?? str(item.webLink) ?? str(item.permalink) ?? str(item.link),
     hasFile: (Array.isArray(files) && files.length > 0) || item.hasAttachments === true || (typeof files === 'number' && files > 0),
@@ -250,7 +212,7 @@ function personIs(person: string, value: string): boolean {
 }
 
 /** One condition against an item: whether it holds, and why in words when it does. */
-function holds(condition: PluginCondition, item: PluginItem & { hasFile: boolean }, family: PluginFamily): { ok: boolean; why: string } {
+function holds(condition: PluginCondition, item: PluginItem & { hasFile: boolean }): { ok: boolean; why: string } {
   const { field, op, values } = condition;
   if (field === 'has_file') return op === 'yes' ? { ok: item.hasFile, why: 'has a file' } : { ok: !item.hasFile, why: 'no file' };
   if (field === 'from' || field === 'to') {
@@ -269,15 +231,10 @@ function holds(condition: PluginCondition, item: PluginItem & { hasFile: boolean
     // not_at: every address is outside them, and there is one.
     return { ok: domains.length > 0 && domains.every((domain) => domain !== null && !values.some((value) => atDomain(domain, value))), why: `${word} outside ${values.join(', ')}` };
   }
-  if (field === 'channel') {
-    const channel = item.channel?.replace(/^#/, '').toLowerCase() ?? null;
-    const found = values.find((value) => value.toLowerCase() === channel);
-    return op === 'is' ? { ok: !!found, why: `#${found ?? ''}` } : { ok: !found, why: `not in #${values[0]}` };
-  }
   const text = (field === 'subject' ? item.subject : item.text)?.toLowerCase() ?? '';
   const found = values.find((value) => text.includes(value.toLowerCase()));
   if (op === 'has_any') {
-    const why = field === 'subject' ? `subject has ${quote(found ?? '')}` : family === 'chat' || family === 'social' ? `mentions ${found ?? ''}` : `text has ${quote(found ?? '')}`;
+    const why = field === 'subject' ? `subject has ${quote(found ?? '')}` : `text has ${quote(found ?? '')}`;
     return { ok: !!found, why };
   }
   return { ok: !found, why: `${field} without ${quote(values[0]!)}` };
@@ -292,7 +249,7 @@ export function checkItem(trigger: Pick<PluginTrigger, 'event' | 'conditions'>, 
     matched.push('a reply');
   }
   for (const condition of trigger.conditions) {
-    const result = holds(condition, item, spec.family);
+    const result = holds(condition, item);
     if (!result.ok) return { ok: false, matched: [] };
     matched.push(result.why);
   }
@@ -302,7 +259,7 @@ export function checkItem(trigger: Pick<PluginTrigger, 'event' | 'conditions'>, 
 /** What Otterflo keeps and gives the agent of an item: its text cut short. */
 export function keptItem(item: PluginItem): PluginItem {
   const text = item.text && item.text.length > ITEM_TEXT_MAX ? `${item.text.slice(0, ITEM_TEXT_MAX)}…` : item.text;
-  return { from: item.from, to: item.to.slice(0, 20), subject: item.subject, channel: item.channel, text, url: item.url && /^https:\/\//.test(item.url) ? item.url : null };
+  return { from: item.from, to: item.to.slice(0, 20), subject: item.subject, text, url: item.url && /^https:\/\//.test(item.url) ? item.url : null };
 }
 
 /** An email that its own mailbox sent (the loop guard's second half). */
@@ -321,7 +278,7 @@ export function madeIds(data: unknown): string[] {
 
 // --- words --------------------------------------------------------------------------------------
 
-/** A firing's one public line: "Email at sales@acme.example", "2 messages at acme.slack.com", never a sender. */
+/** A firing's one public line: "Email at sales@acme.example", "2 emails at hello@acme.example", never a sender. */
 export function pluginSummary(events: ReadonlyArray<Pick<FiringPluginEvent, 'event' | 'account'>>, total: number): string {
   const handles = [...new Set(events.map((event) => event.account.handle))];
   const kinds = [...new Set(events.map((event) => event.event))];
@@ -427,22 +384,3 @@ export function startedByOf(content: string): string | null {
   }
 }
 
-/** The interaction `provider.event` carries for Discord's `chat.interaction.created`, tidied; null for any other. */
-export function interactionOf(value: unknown): PluginInteraction | null {
-  if (!value || typeof value !== 'object') return null;
-  const one = value as Record<string, unknown>;
-  const text = (field: unknown) => (typeof field === 'string' && field.trim() ? field.trim().slice(0, 200) : null);
-  return {
-    name: text(one.name),
-    userId: text(one.userId),
-    channelId: text(one.channelId),
-    messageId: text(one.messageId),
-    values: Array.isArray(one.values) ? one.values.flatMap((entry) => (typeof entry === 'string' ? [entry.slice(0, 200)] : [])).slice(0, 25) : [],
-  };
-}
-
-/** An interaction as an item, so conditions check it without reading anything: who, where, and the command and its values. */
-export function interactionItem(interaction: PluginInteraction): PluginItem & { hasFile: boolean; isReply: boolean } {
-  const text = [interaction.name, ...interaction.values].filter(Boolean).join(' ');
-  return { from: interaction.userId, to: [], subject: null, channel: interaction.channelId ? `#${interaction.channelId.replace(/^#/, '')}` : null, text: text || null, url: null, hasFile: false, isReply: false };
-}

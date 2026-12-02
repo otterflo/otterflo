@@ -21,30 +21,12 @@ const STRICT: Record<PluginRule, number> = { allowed: 0, ask: 1, off: 2 };
 /** The stricter of two rules. */
 export const stricter = (a: PluginRule, b: PluginRule): PluginRule => (STRICT[a] >= STRICT[b] ? a : b);
 
-type Family = 'mail' | 'chat' | 'social' | 'ads' | 'analytics' | 'stripe' | 'shopify' | 'other';
+type Family = 'mail' | 'docs' | 'other';
 
+/** Providers whose abilities have their own words; any other has the generic ones, from its APIs. */
 const FAMILY: Record<string, Family> = {
-  gmail: 'mail',
-  microsoft: 'mail',
   imap: 'mail',
-  slack: 'chat',
-  discord: 'chat',
-  linkedin: 'social',
-  x: 'social',
-  instagram: 'social',
-  facebook: 'social',
-  tiktok: 'social',
-  'tiktok-business': 'social',
-  youtube: 'social',
-  reddit: 'social',
-  'meta-ads': 'ads',
-  'google-ads': 'ads',
-  'google-analytics': 'analytics',
-  'search-console': 'analytics',
-  'google-tag-manager': 'analytics',
-  bing: 'analytics',
-  stripe: 'stripe',
-  shopify: 'shopify',
+  notion: 'docs',
 };
 
 export const familyOf = (provider: string): Family => FAMILY[provider] ?? 'other';
@@ -54,8 +36,25 @@ export interface AbilityLabel {
   label: string;
 }
 
+/**
+ * Each ability's words for a provider without its own: what an API the connect service labels
+ * with it does. `change` is "Make changes" here and "Other changes" beside a provider's own list.
+ */
+export const GENERIC_ABILITY_LABELS: Record<AbilityId, string> = {
+  read: 'Read',
+  draft: 'Write drafts',
+  send: 'Send',
+  post: 'Post and reply',
+  message: 'Send direct messages',
+  organize: 'Organize',
+  delete: 'Delete',
+  refund: 'Refund payments',
+  spend: 'Change budgets and spend',
+  change: 'Make changes',
+};
+
 /** A provider's abilities with its labels, and its headline change: W120's "Reads run · sending asks". */
-export function abilitiesOf(provider: string, accountName: string): { abilities: AbilityLabel[]; headline: { ability: AbilityId; label: string } | null } {
+export function abilitiesOf(provider: string): { abilities: AbilityLabel[]; headline: { ability: AbilityId; label: string } | null } {
   switch (familyOf(provider)) {
     case 'mail':
       return {
@@ -68,65 +67,19 @@ export function abilitiesOf(provider: string, accountName: string): { abilities:
         ],
         headline: { ability: 'send', label: 'sending' },
       };
-    case 'chat':
+    case 'docs':
       return {
         abilities: [
-          { id: 'read', label: 'Read channels and threads' },
-          { id: 'post', label: 'Post and reply in channels' },
-          { id: 'message', label: 'Send direct messages' },
-          { id: 'delete', label: 'Delete messages' },
-        ],
-        headline: { ability: 'post', label: 'posting' },
-      };
-    case 'social':
-      return {
-        abilities: [
-          { id: 'read', label: 'Read posts, comments and stats' },
-          { id: 'post', label: `Post and reply as ${accountName}` },
-          { id: 'delete', label: 'Delete posts and comments' },
-          { id: 'message', label: 'Send direct messages' },
-        ],
-        headline: { ability: 'post', label: 'posting' },
-      };
-    case 'ads':
-      return {
-        abilities: [
-          { id: 'read', label: 'Read campaigns and reports' },
-          { id: 'spend', label: 'Change budgets, bids and campaigns' },
-        ],
-        headline: { ability: 'spend', label: 'spend changes' },
-      };
-    case 'analytics':
-      return {
-        abilities: [
-          { id: 'read', label: 'Read reports and settings' },
-          { id: 'change', label: provider === 'google-tag-manager' ? 'Change and publish tags' : 'Change settings' },
-        ],
-        headline: { ability: 'change', label: 'changes' },
-      };
-    case 'stripe':
-      return {
-        abilities: [
-          { id: 'read', label: 'Read customers, payments and invoices' },
-          { id: 'refund', label: 'Refund payments' },
-          { id: 'change', label: 'Change customers, invoices and subscriptions' },
-        ],
-        headline: { ability: 'refund', label: 'refunds' },
-      };
-    case 'shopify':
-      return {
-        abilities: [
-          { id: 'read', label: 'Read orders, products and customers' },
-          { id: 'refund', label: 'Refund orders' },
-          { id: 'change', label: 'Change orders, products and inventory' },
+          { id: 'read', label: 'Read pages and databases' },
+          { id: 'change', label: 'Create and edit pages' },
         ],
         headline: { ability: 'change', label: 'changes' },
       };
     default:
       return {
         abilities: [
-          { id: 'read', label: 'Read' },
-          { id: 'change', label: 'Make changes' },
+          { id: 'read', label: GENERIC_ABILITY_LABELS.read },
+          { id: 'change', label: GENERIC_ABILITY_LABELS.change },
         ],
         headline: { ability: 'change', label: 'changes' },
       };
@@ -135,6 +88,26 @@ export function abilitiesOf(provider: string, accountName: string): { abilities:
 
 /** The label of "Other changes", for a write the provider's own abilities don't cover. */
 export const OTHER_CHANGES: AbilityLabel = { id: 'change', label: 'Other changes' };
+
+/**
+ * The abilities an account shows: its provider's, then any other its APIs carry (a provider that
+ * comes back through the connect service with a `spend` or `post` API needs no change here), in
+ * ABILITY_IDS' order, with the generic words. A `change` beyond the provider's own list is
+ * "Other changes".
+ */
+export function abilitiesWithApis(provider: string, apiAbilities: Iterable<AbilityId>): AbilityLabel[] {
+  const { abilities } = abilitiesOf(provider);
+  const listed = new Set(abilities.map((ability) => ability.id));
+  const extra = [...new Set(apiAbilities)]
+    .filter((id) => !listed.has(id))
+    .sort((a, b) => ABILITY_IDS.indexOf(a) - ABILITY_IDS.indexOf(b))
+    .map((id) => (id === 'change' ? OTHER_CHANGES : { id, label: GENERIC_ABILITY_LABELS[id] }));
+  return [...abilities, ...extra];
+}
+
+/** An ability's words for a provider: its own, else the generic ones ("Other changes" for a change it doesn't list). */
+export const abilityLabel = (provider: string, ability: AbilityId): string =>
+  abilitiesOf(provider).abilities.find((candidate) => candidate.id === ability)?.label ?? (ability === 'change' ? OTHER_CHANGES.label : GENERIC_ABILITY_LABELS[ability]);
 
 /**
  * Which ability one call of an API is (contracts/plugins.md, "Rules"): the connect service names
@@ -163,29 +136,9 @@ export const PLUGIN_GROUPS = [
 export type PluginGroup = (typeof PLUGIN_GROUPS)[number]['id'];
 
 const GROUP: Record<string, PluginGroup> = {
-  gmail: 'email',
-  microsoft: 'email',
   imap: 'email',
   github: 'dev_and_chat',
-  slack: 'dev_and_chat',
-  discord: 'dev_and_chat',
-  linkedin: 'social',
-  x: 'social',
-  instagram: 'social',
-  facebook: 'social',
-  tiktok: 'social',
-  'tiktok-business': 'social',
-  youtube: 'social',
-  reddit: 'social',
-  'meta-ads': 'ads',
-  'google-ads': 'ads',
-  'google-analytics': 'analytics',
-  'search-console': 'analytics',
-  'google-tag-manager': 'analytics',
-  bing: 'analytics',
-  stripe: 'commerce',
-  shopify: 'commerce',
-  'google-drive': 'files_and_data',
+  notion: 'files_and_data',
   postgres: 'files_and_data',
 };
 

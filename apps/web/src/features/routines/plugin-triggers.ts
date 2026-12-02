@@ -3,57 +3,41 @@ import type { ConditionField, ConditionOp, Firing, FiringPluginEvent, PluginCond
 /*
  * Plugin triggers (W152–W155; contracts/routines.md, "Plugin"): the editor's draft, the
  * conditions each kind of event takes, and the words for a trigger, a firing and a run's "Started
- * by". Plain functions, tested on their own.
+ * by". Plain functions, tested on their own. The events are new mail in a mailbox; a routine saved
+ * before other providers' events were taken away may still name one, which reads as "an event no
+ * longer offered" and never breaks a screen.
  */
 
-export type PluginFamily = "email" | "chat" | "social" | "payments" | "commerce";
-
-const FAMILY: Record<PluginEvent, PluginFamily> = {
-  "email.received": "email",
-  "email.reply": "email",
-  "chat.message.created": "chat",
-  "chat.interaction.created": "chat",
-  "social.comment.created": "social",
-  "social.message.received": "social",
-  "payments.payment.failed": "payments",
-  "payments.dispute.created": "payments",
-  "commerce.order.created": "commerce",
-};
-
-export const familyOf = (event: PluginEvent): PluginFamily => FAMILY[event] ?? "email";
-
-/** "Email" / "emails", "Mention" for chat (W154's words). */
+/** "Email" / "emails" (W154's words). */
 const NOUN: Record<PluginEvent, [string, string]> = {
   "email.received": ["Email", "emails"],
   "email.reply": ["Reply", "replies"],
-  "chat.message.created": ["Message", "messages"],
-  "chat.interaction.created": ["Interaction", "interactions"],
-  "social.comment.created": ["Comment", "comments"],
-  "social.message.received": ["Message", "messages"],
-  "payments.payment.failed": ["Failed payment", "failed payments"],
-  "payments.dispute.created": ["Dispute", "disputes"],
-  "commerce.order.created": ["Order", "orders"],
 };
+
+/** An event Otterflo no longer offers, as a stored routine may still name it. */
+const GONE_NOUN: [string, string] = ["Event", "events"];
+
+/** "Email" / "emails" for an event, "Event" / "events" for one no longer offered. */
+export const nounOf = (event: string): [string, string] => NOUN[event as PluginEvent] ?? GONE_NOUN;
+
+/** Whether Otterflo still offers an event: one a stored trigger names may be gone. */
+export const isKnownEvent = (event: string): event is PluginEvent => event in NOUN;
 
 /** The event in a few words, for the "When" pill: "an email arrives". */
 export const EVENT_PHRASES: Record<PluginEvent, string> = {
   "email.received": "an email arrives",
   "email.reply": "a reply arrives",
-  "chat.message.created": "a message is posted",
-  "chat.interaction.created": "someone uses a button or command",
-  "social.comment.created": "someone comments",
-  "social.message.received": "a message arrives",
-  "payments.payment.failed": "a payment fails",
-  "payments.dispute.created": "a payment is disputed",
-  "commerce.order.created": "an order is placed",
 };
+
+/** The "When" pill's words for any event: "an event no longer offered" for one that's gone. */
+export const eventPhrase = (event: string): string => EVENT_PHRASES[event as PluginEvent] ?? "an event no longer offered";
 
 export interface FieldSpec {
   field: ConditionField;
   label: string;
   ops: ReadonlyArray<{ op: ConditionOp; label: string }>;
-  /** What its values are, for the input: addresses or domains (mono), words, channels. */
-  values: "people" | "words" | "channels" | "none";
+  /** What its values are, for the input: addresses or domains (mono), words. */
+  values: "people" | "words" | "none";
 }
 
 const PEOPLE_OPS = [
@@ -67,21 +51,11 @@ const WORD_OPS = [
   { op: "has_none", label: "has none of" },
 ] as const;
 
-export const FIELD_SPECS: Record<ConditionField, FieldSpec & { families: readonly PluginFamily[] }> = {
-  from: { field: "from", label: "From", ops: PEOPLE_OPS, values: "people", families: ["email", "chat", "social", "payments", "commerce"] },
-  to: { field: "to", label: "To", ops: PEOPLE_OPS, values: "people", families: ["email"] },
-  subject: { field: "subject", label: "Subject", ops: WORD_OPS, values: "words", families: ["email"] },
-  text: { field: "text", label: "Text", ops: WORD_OPS, values: "words", families: ["email", "chat", "social", "payments", "commerce"] },
-  channel: {
-    field: "channel",
-    label: "Channel",
-    ops: [
-      { op: "is", label: "is any of" },
-      { op: "is_not", label: "isn’t" },
-    ],
-    values: "channels",
-    families: ["chat"],
-  },
+export const FIELD_SPECS: Record<ConditionField, FieldSpec> = {
+  from: { field: "from", label: "From", ops: PEOPLE_OPS, values: "people" },
+  to: { field: "to", label: "To", ops: PEOPLE_OPS, values: "people" },
+  subject: { field: "subject", label: "Subject", ops: WORD_OPS, values: "words" },
+  text: { field: "text", label: "Text", ops: WORD_OPS, values: "words" },
   has_file: {
     field: "has_file",
     label: "Has a file",
@@ -90,15 +64,14 @@ export const FIELD_SPECS: Record<ConditionField, FieldSpec & { families: readonl
       { op: "no", label: "no" },
     ],
     values: "none",
-    families: ["email"],
   },
 };
 
-/** The fields an event's conditions take, in W153's order ("From · To · Subject · Has a file"). */
-export function fieldsFor(event: PluginEvent): FieldSpec[] {
-  const family = familyOf(event);
-  const order: ConditionField[] = family === "chat" ? ["channel", "from", "text"] : ["from", "to", "subject", "text", "has_file"];
-  return order.map((field) => FIELD_SPECS[field]).filter((spec) => spec.families.includes(family));
+/** The fields an event's conditions take, in W153's order ("From · To · Subject · Has a file"); none for an event no longer offered. */
+export function fieldsFor(event: string): FieldSpec[] {
+  if (!isKnownEvent(event)) return [];
+  const order: ConditionField[] = ["from", "to", "subject", "text", "has_file"];
+  return order.map((field) => FIELD_SPECS[field]);
 }
 
 export const MAX_CONDITIONS = 5;
@@ -126,7 +99,7 @@ let keys = 0;
 const newKey = () => `p${++keys}`;
 
 export function newCondition(event: PluginEvent, field?: ConditionField): ConditionDraft {
-  const spec = field ? FIELD_SPECS[field] : fieldsFor(event)[0]!;
+  const spec = field ? FIELD_SPECS[field] : (fieldsFor(event)[0] ?? FIELD_SPECS.from);
   return { key: newKey(), field: spec.field, op: spec.ops[0]!.op, values: [] };
 }
 
@@ -151,7 +124,8 @@ export function pluginDraft(trigger: PluginTrigger): PluginTriggerDraft {
     accountId: trigger.accountId,
     account: trigger.account ? { handle: trigger.account.handle, provider: trigger.account.provider, providerName: trigger.account.providerName } : null,
     event: trigger.event,
-    conditions: trigger.conditions.map((condition) => ({ key: newKey(), field: condition.field, op: condition.op, values: [...condition.values] })),
+    // A condition on a field Otterflo no longer offers (a chat channel) went with its event.
+    conditions: trigger.conditions.filter((condition) => condition.field in FIELD_SPECS).map((condition) => ({ key: newKey(), field: condition.field, op: condition.op, values: [...condition.values] })),
     open: false,
   };
 }
@@ -169,18 +143,19 @@ export function pluginInput(draft: PluginTriggerDraft): { id?: string; kind: "pl
 
 export function pluginProblem(draft: PluginTriggerDraft): string | null {
   if (!draft.account) return "Its account was removed. Pick another, or remove this trigger.";
+  if (!isKnownEvent(draft.event)) return "Otterflo no longer offers this event. Remove this trigger.";
   if (draft.conditions.length > MAX_CONDITIONS) return `At most ${MAX_CONDITIONS} conditions.`;
   const empty = draft.conditions.find((condition) => condition.field !== "has_file" && condition.values.length === 0);
   if (empty) return `Give ${FIELD_SPECS[empty.field].label.toLowerCase()} at least one value, or remove that condition.`;
   return null;
 }
 
-/** Values typed into a condition: split on commas, trimmed, each once; channels without their #. */
+/** Values typed into a condition: split on commas, trimmed, each once; domains without their @. */
 export function addValues(condition: ConditionDraft, typed: string): ConditionDraft {
   const fresh = typed
     .split(",")
     .map((value) => value.trim())
-    .map((value) => (condition.field === "channel" ? value.replace(/^#/, "") : condition.op === "at" || condition.op === "not_at" ? value.replace(/^@/, "").toLowerCase() : value))
+    .map((value) => (condition.op === "at" || condition.op === "not_at" ? value.replace(/^@/, "").toLowerCase() : value))
     .filter(Boolean);
   const values = [...condition.values];
   for (const value of fresh) if (!values.some((existing) => existing.toLowerCase() === value.toLowerCase())) values.push(value);
@@ -196,21 +171,13 @@ const list = (values: readonly string[], joiner = "or") => (values.length <= 1 ?
 
 /**
  * A plugin trigger in one line (W153's collapsed card, the routine's facts): "Email to sales@ from
- * outside acme.example, about pricing, quote or demo", "When someone mentions Acme in #sales or
- * #general".
+ * outside acme.example, about pricing, quote or demo".
  */
 export function describePlugin(trigger: { event: PluginEvent; conditions: readonly PluginCondition[] }, handle: string | null): string {
   const where = handle ?? "a removed account";
   const conditions = trigger.conditions;
   const of = (field: ConditionField) => conditions.filter((condition) => condition.field === field);
-  if (familyOf(trigger.event) === "chat") {
-    const text = of("text").find((condition) => condition.op === "has_any");
-    const channels = of("channel").find((condition) => condition.op === "is");
-    const lead = text ? `When someone mentions ${list(text.values)}` : "Message";
-    const place = channels ? ` in ${list(channels.values.map((value) => `#${value}`))}` : ` in ${where}`;
-    return `${lead}${place}`;
-  }
-  if (familyOf(trigger.event) !== "email") return `${NOUN[trigger.event][0]} at ${where}`;
+  if (!isKnownEvent(trigger.event)) return `An event no longer offered at ${where}`;
   const head = `${trigger.event === "email.reply" ? "Reply" : "Email"} to ${shortHandle(where)}`;
   const parts: string[] = [];
   for (const condition of of("from")) {
@@ -226,19 +193,18 @@ export function describePlugin(trigger: { event: PluginEvent; conditions: readon
   return `${head}${parts.join("")}`;
 }
 
-/** W154's facts: "Email to sales@", "Slack mentions". */
+/** W154's facts: "Email to sales@", "Replies to hello@". */
 export function triggerFact(trigger: PluginTrigger): string {
   const handle = trigger.account?.handle ?? null;
-  if (familyOf(trigger.event) === "chat") return `${trigger.account?.providerName ?? "Chat"} ${trigger.conditions.some((condition) => condition.field === "text") ? "mentions" : "messages"}`;
-  if (familyOf(trigger.event) === "email") return `${trigger.event === "email.reply" ? "Replies" : "Email"} to ${handle ? shortHandle(handle) : "a removed account"}`;
-  return `${NOUN[trigger.event][0]} at ${handle ?? "a removed account"}`;
+  if (isKnownEvent(trigger.event)) return `${trigger.event === "email.reply" ? "Replies" : "Email"} to ${handle ? shortHandle(handle) : "a removed account"}`;
+  return `An event no longer offered at ${handle ?? "a removed account"}`;
 }
 
-/** "Next email or mention": what the routine waits for, after its schedules. */
+/** "Next email or reply": what the routine waits for, after its schedules. Events no longer offered never come. */
 export function listeningLine(triggers: readonly Trigger[]): string | null {
-  const plugins = triggers.filter((trigger): trigger is PluginTrigger => trigger.kind === "plugin");
+  const plugins = triggers.filter((trigger): trigger is PluginTrigger => trigger.kind === "plugin" && isKnownEvent(trigger.event));
   if (!plugins.length) return null;
-  const words = [...new Set(plugins.map((trigger) => (familyOf(trigger.event) === "chat" ? (trigger.conditions.some((condition) => condition.field === "text") ? "mention" : "message") : NOUN[trigger.event][0].toLowerCase())))];
+  const words = [...new Set(plugins.map((trigger) => nounOf(trigger.event)[0].toLowerCase()))];
   return `Next ${list(words)}`;
 }
 
@@ -249,46 +215,31 @@ export function addressOf(person: string | null): string | null {
   return angled ? angled[1]! : person;
 }
 
-function nameOf(person: string | null): string | null {
-  if (!person) return null;
-  const angled = /^(.*?)\s*<[^>]+>$/.exec(person);
-  return angled?.[1]?.replace(/^"|"$/g, "").trim() || (person.includes("@") ? null : person);
-}
-
-/** One event as a firing's row says it: "Email from riley@globex.example", "Mention in #general by Dana Brooks", "Email at sales@acme.example". */
+/** One event as a firing's row says it: "Email from riley@globex.example", "Email at sales@acme.example". */
 export function eventLine(event: FiringPluginEvent): { text: string; subject: string | null } {
-  const family = familyOf(event.event);
-  if (event.item && family === "chat") {
-    const by = nameOf(event.item.from) ?? addressOf(event.item.from);
-    const noun = event.matched?.some((reason) => reason.startsWith("mentions")) ? "Mention" : "Message";
-    return { text: `${noun}${event.item.channel ? ` in ${event.item.channel}` : ""}${by ? ` by ${by}` : ""}`, subject: null };
-  }
+  const noun = nounOf(event.event)[0];
   if (event.item) {
     const from = addressOf(event.item.from);
-    return { text: `${NOUN[event.event][0]}${from ? ` from ${from}` : ""}`, subject: event.item.subject };
+    return { text: `${noun}${from ? ` from ${from}` : ""}`, subject: event.item.subject };
   }
-  return { text: `${NOUN[event.event][0]} at ${event.account.handle}`, subject: null };
+  return { text: `${noun} at ${event.account.handle}`, subject: null };
 }
 
-/** The runs table's "Fired by": "Email · riley@globex", "2 emails · a minute apart", "Mention in #sales · Sam Taylor". */
+/** The runs table's "Fired by": "Email · riley@globex", "2 emails · a minute apart". */
 export function firedByLine(firing: Pick<Firing, "plugin" | "summary">): string {
   const plugin = firing.plugin;
   if (!plugin?.events.length) return firing.summary;
   if (plugin.total > 1) {
     const kinds = new Set(plugin.events.map((event) => event.event));
-    const noun = kinds.size === 1 ? NOUN[plugin.events[0]!.event][1] : "events";
+    const noun = kinds.size === 1 ? nounOf(plugin.events[0]!.event)[1] : "events";
     const times = plugin.events.map((event) => Date.parse(event.at)).filter(Number.isFinite);
     const span = times.length > 1 ? Math.max(...times) - Math.min(...times) : 0;
     return `${plugin.total} ${noun} · ${span <= 90_000 ? "a minute apart" : "a few minutes apart"}`;
   }
   const event = plugin.events[0]!;
-  if (event.item && familyOf(event.event) === "chat") {
-    const line = eventLine(event).text;
-    const by = / by (.+)$/.exec(line);
-    return by ? `${line.slice(0, by.index)} · ${by[1]}` : line;
-  }
+  const noun = nounOf(event.event)[0];
   const from = addressOf(event.item?.from ?? null);
-  return from ? `${NOUN[event.event][0]} · ${from.replace(/\.[a-z]+$/i, "")}` : `${NOUN[event.event][0]} · ${shortHandle(event.account.handle)}`;
+  return from ? `${noun} · ${from.replace(/\.[a-z]+$/i, "")}` : `${noun} · ${shortHandle(event.account.handle)}`;
 }
 
 /** A plugin firing that failed before any run, in W154's chip words: "Failed to start · reconnect". */
@@ -309,35 +260,23 @@ export function problemWords(firing: Pick<Firing, "plugin">): string | null {
   }
 }
 
-/** W155's "An email arrived at sales@acme.example", "Someone mentioned Acme in #sales". */
+const ARRIVED: Record<PluginEvent, string> = {
+  "email.received": "An email arrived at",
+  "email.reply": "A reply arrived at",
+};
+
+/** W155's "An email arrived at sales@acme.example". */
 export function startedByTitle(event: Pick<FiringPluginEvent, "event" | "account" | "item" | "matched">): string {
-  const family = familyOf(event.event);
-  if (family === "chat") {
-    const mention = event.matched?.find((reason) => reason.startsWith("mentions "));
-    if (mention && event.item?.channel) return `Someone mentioned ${mention.slice("mentions ".length)} in ${event.item.channel}`;
-    return event.item?.channel ? `A message in ${event.item.channel}` : `A message at ${event.account.handle}`;
-  }
-  const arrived: Record<PluginEvent, string> = {
-    "email.received": "An email arrived at",
-    "email.reply": "A reply arrived at",
-    "chat.message.created": "A message at",
-    "chat.interaction.created": "A button or command was used at",
-    "social.comment.created": "Someone commented at",
-    "social.message.received": "A message arrived at",
-    "payments.payment.failed": "A payment failed at",
-    "payments.dispute.created": "A payment was disputed at",
-    "commerce.order.created": "An order was placed at",
-  };
-  return `${arrived[event.event]} ${event.account.handle}`;
+  return `${ARRIVED[event.event as PluginEvent] ?? "An event at"} ${event.account.handle}`;
 }
 
 /** W155's hidden line for a reader who couldn't use the account: "an email at sales@acme.example". */
-export function startedByShort(event: PluginEvent, handle: string): string {
-  const noun = NOUN[event][0].toLowerCase();
+export function startedByShort(event: string, handle: string): string {
+  const noun = nounOf(event)[0].toLowerCase();
   return `${/^[aeiou]/.test(noun) ? "an" : "a"} ${noun} at ${handle}`;
 }
 
-/** Where the person opens the item themselves: "Open in Gmail". */
-export function openInLabel(provider: string, providerName: string): string {
-  return `Open in ${provider === "microsoft" ? "Outlook" : providerName}`;
+/** Where the person opens the item themselves: "Open in Email (IMAP)". */
+export function openInLabel(providerName: string): string {
+  return `Open in ${providerName}`;
 }

@@ -38,9 +38,9 @@ import { isApiError } from "@/lib/http/errors";
 import { at, idFromSlug } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { timeAgo } from "@/features/chats/format";
-import { accountQuery, actionsQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
+import { accountQuery, actionsQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
-import { accountByline, accountFacts, actionOutcome, actionPlace, cantSeeLine, disconnectLine } from "./format";
+import { accountByline, accountFacts, actionOutcome, actionPlace, cantSeeLine, disconnectLine, reconnectBlock } from "./format";
 import { openBlankTab } from "./hand-off";
 import { verdict } from "./imap";
 import { OwnerChip, StatusWord } from "./plugin-bits";
@@ -112,6 +112,9 @@ export function AccountView({ account }: { account: Account }) {
   const [reconnecting, setReconnecting] = useState<ConnectStart | null>(null);
   const [testing, setTesting] = useState(false);
   const direct = account.via === "direct";
+  const catalog = useQuery({ ...catalogQuery(workspace.id), enabled: !direct && account.canManage });
+  // A provider that isn't in the catalog now (its connector removed, until it's back): no sign-in to send people to.
+  const blocked = direct ? null : reconnectBlock(account, catalog.data);
   // A mailbox on Otterflo's own client has no sign-in to redo: Test again checks what is saved.
   const testAgain = async () => {
     setTesting(true);
@@ -150,6 +153,8 @@ export function AccountView({ account }: { account: Account }) {
             ) : (
               <Button
                 variant="outline"
+                disabled={!!blocked}
+                title={blocked ?? undefined}
                 onClick={() =>
                   // The tab opens on the click; the dialog points it at the provider.
                   setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })
@@ -173,6 +178,7 @@ export function AccountView({ account }: { account: Account }) {
       {account.statusMessage && account.status !== "connected" ? (
         <p className="-mt-3 pl-0.5 text-xs text-warning">{account.statusMessage}</p>
       ) : null}
+      {blocked && account.canManage && account.status !== "connected" ? <p className="-mt-3 pl-0.5 text-xs text-muted-foreground">{blocked}</p> : null}
 
       <div className="flex items-start gap-5">
         <section aria-label="What agents may do" className="flex min-w-0 flex-1 basis-0 flex-col gap-2">

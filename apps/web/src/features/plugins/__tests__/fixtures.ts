@@ -1,4 +1,6 @@
-// Sample plugins for the tests (contracts/plugins.md), with Acme's sample people and teams.
+// Sample plugins for the tests (contracts/plugins.md), with Acme's sample people and teams. IMAP
+// mailboxes and Notion are real providers; `sample-*` ones are made up, standing in for any
+// provider the connect service adds (as the fake connect service's are).
 import type { Account, CatalogEntry, Plugin, PluginAction, PluginApproval, PluginCatalog } from "../types";
 
 export const ME = { id: "u-alex", name: "Alex Morgan" };
@@ -19,12 +21,12 @@ const base = {
   lastUsedAt: null,
 };
 
-export const ALEX_GMAIL: Plugin = {
+export const ALEX_MAIL: Plugin = {
   ...base,
   kind: "account",
   id: "acc-alex",
-  provider: "gmail",
-  providerName: "Gmail",
+  provider: "imap",
+  providerName: "Email (IMAP)",
   group: "email",
   name: "alex@acme.example",
   owner: { kind: "person", userId: ME.id, name: ME.name },
@@ -33,12 +35,12 @@ export const ALEX_GMAIL: Plugin = {
   detail: { accountKind: "mailbox" },
 };
 
-export const HELLO_GMAIL: Plugin = {
+export const HELLO_MAIL: Plugin = {
   ...base,
   kind: "account",
   id: "acc-hello",
-  provider: "gmail",
-  providerName: "Gmail",
+  provider: "imap",
+  providerName: "Email (IMAP)",
   group: "email",
   name: "hello@acme.example",
   owner: { kind: "workspace" },
@@ -65,18 +67,18 @@ export const GITHUB: Plugin = {
   via: "direct",
 };
 
-export const LINKEDIN: Plugin = {
+export const NOTION: Plugin = {
   ...base,
   kind: "account",
-  id: "acc-linkedin",
-  provider: "linkedin",
-  providerName: "LinkedIn",
-  group: "social",
+  id: "acc-notion",
+  provider: "notion",
+  providerName: "Notion",
+  group: "files_and_data",
   name: "Acme",
   owner: { kind: "workspace" },
   usedBy: [{ teamId: TEAMS.marketing.id, name: "Marketing", folder: null }],
-  rules: { reads: "allowed", changes: { ability: "post", label: "posting", rule: "ask" }, readOnly: false },
-  detail: { accountKind: "page" },
+  rules: { reads: "allowed", changes: { ability: "change", label: "changes", rule: "ask" }, readOnly: false },
+  detail: { accountKind: "workspace" },
 };
 
 export const POSTGRES: Plugin = {
@@ -95,7 +97,7 @@ export const POSTGRES: Plugin = {
   via: "direct",
 };
 
-export const PLUGINS: Plugin[] = [ALEX_GMAIL, HELLO_GMAIL, GITHUB, LINKEDIN, POSTGRES];
+export const PLUGINS: Plugin[] = [ALEX_MAIL, HELLO_MAIL, GITHUB, NOTION, POSTGRES];
 
 const entry = (provider: string, name: string, group: CatalogEntry["group"], extra: Partial<CatalogEntry> = {}): CatalogEntry => ({
   kind: "account",
@@ -113,23 +115,20 @@ const entry = (provider: string, name: string, group: CatalogEntry["group"], ext
 export const CATALOG: PluginCatalog = {
   cloud: { mode: "hosted", ready: true, canLink: false },
   entries: [
-    entry("gmail", "Gmail", "email", { connected: 2 }),
-    entry("microsoft", "Microsoft email", "email"),
-    entry("imap", "IMAP email", "email", { via: "direct", authMethods: ["credentials"] }),
+    entry("imap", "IMAP email", "email", { via: "direct", authMethods: ["credentials"], connected: 2 }),
     entry("github", "GitHub", "dev_and_chat", { kind: "github", via: "direct", authMethods: ["install"], connected: 1 }),
-    entry("discord", "Discord", "dev_and_chat"),
-    entry("linkedin", "LinkedIn", "social", { connected: 1 }),
-    entry("instagram", "Instagram", "social"),
-    entry("meta-ads", "Meta Ads", "ads"),
-    entry("google-ads", "Google Ads", "ads"),
-    entry("stripe-keys", "Stripe (key)", "commerce", { authMethods: ["api_key"] }),
+    entry("sample-chat", "Sample Chat", "dev_and_chat"),
+    entry("sample-social", "Sample Social", "social"),
+    entry("sample-ads", "Sample Ads", "ads"),
+    entry("sample-app", "Sample App", "commerce", { authMethods: ["api_key"] }),
+    entry("notion", "Notion", "files_and_data", { connected: 1 }),
     entry("postgres", "Postgres", "files_and_data", { kind: "database", via: "direct", authMethods: ["credentials"], connected: 1 }),
-    entry("google-calendar", "Google Calendar", "more"),
+    entry("sample-more", "Sample More", "more"),
   ],
 };
 
 export const HELLO_ACCOUNT: Account = {
-  ...(HELLO_GMAIL as Plugin & { kind: "account" }),
+  ...(HELLO_MAIL as Plugin & { kind: "account" }),
   kind: "account",
   handle: "hello@acme.example",
   accountKind: "mailbox",
@@ -158,7 +157,7 @@ export const ACTIONS: PluginAction[] = [
   {
     id: "x1",
     summary: "Sent a reply to riley@globex.example",
-    api: "gmail.reply",
+    api: "imap.reply",
     ability: "send",
     writes: true,
     agent: { id: "claude-code", name: "Claude Code" },
@@ -175,7 +174,7 @@ export const ACTIONS: PluginAction[] = [
   {
     id: "x2",
     summary: "Read 14 new emails",
-    api: "gmail.search",
+    api: "imap.search",
     ability: "read",
     writes: false,
     agent: { id: "otterflo", name: "Otterflo agent" },
@@ -194,8 +193,8 @@ export const ACTIONS: PluginAction[] = [
 const BODY = (name: string) => `Hi ${name}, thanks for trying Acme this week. Want 15 minutes on Thursday?\n\nDana Brooks, Acme`;
 
 export const EMAIL_CARD: PluginApproval = {
-  account: { id: "acc-hello", provider: "gmail", providerName: "Gmail", name: "hello@acme.example", owner: { kind: "workspace" } },
-  api: { sku: "gmail.send", title: "Send email" },
+  account: { id: "acc-hello", provider: "imap", providerName: "Email (IMAP)", name: "hello@acme.example", owner: { kind: "workspace" } },
+  api: { sku: "imap.send", title: "Send email" },
   ability: { id: "send", label: "Send email and replies" },
   items: 3,
   preview: {
@@ -216,7 +215,7 @@ export const EMAIL_CARD: PluginApproval = {
 };
 
 export const EMAIL_INPUT = {
-  api: "gmail.send",
+  api: "imap.send",
   inputs: [
     { to: ["riley@globex.example"], subject: "Your Acme trial: a quick setup call?", text: BODY("Riley") },
     { to: ["jamie@brightside.example"], subject: "Your Acme trial: a quick setup call?", text: BODY("Jamie") },
@@ -225,9 +224,9 @@ export const EMAIL_INPUT = {
 };
 
 export const POST_CARD: PluginApproval = {
-  account: { id: "acc-linkedin", provider: "linkedin", providerName: "LinkedIn", name: "Acme company page", owner: { kind: "workspace" } },
-  api: { sku: "linkedin.post", title: "Post" },
-  ability: { id: "post", label: "Post and reply as Acme" },
+  account: { id: "acc-sample", provider: "sample-app", providerName: "Sample App", name: "Acme", owner: { kind: "workspace" } },
+  api: { sku: "sample-app.create_post", title: "Post" },
+  ability: { id: "post", label: "Post and reply" },
   items: 1,
   preview: {
     kind: "post",

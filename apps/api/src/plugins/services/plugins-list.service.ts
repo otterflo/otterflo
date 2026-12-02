@@ -50,34 +50,14 @@ export interface CatalogEntry {
   connected: number;
 }
 
-/** The connect service's auth methods in Otterflo's words. */
-const METHOD: Record<string, string> = { oauth2: 'oauth', api_key: 'api_key', credentials: 'credentials', client_credentials: 'client_credentials' };
+/** The connect service's auth methods this server connects with, in Otterflo's words; any other is left out. */
+const METHOD: Record<string, string> = { oauth2: 'oauth', api_key: 'api_key', credentials: 'credentials' };
 
 /**
  * What W132 shows gray when the server can't ask the connect service (not linked, `plugins` off,
- * out of reach): the providers of W120's groups, as the connect service connects them.
+ * out of reach): the providers the connect service offers, as it connects them.
  */
-const KNOWN_PROVIDERS: Array<{ id: string; authMethods: string[] }> = [
-  { id: 'gmail', authMethods: ['oauth2'] },
-  { id: 'microsoft', authMethods: ['oauth2'] },
-  { id: 'slack', authMethods: ['oauth2'] },
-  { id: 'discord', authMethods: ['oauth2'] },
-  { id: 'linkedin', authMethods: ['oauth2'] },
-  { id: 'x', authMethods: ['oauth2'] },
-  { id: 'instagram', authMethods: ['oauth2'] },
-  { id: 'tiktok', authMethods: ['oauth2'] },
-  { id: 'facebook', authMethods: ['oauth2'] },
-  { id: 'youtube', authMethods: ['oauth2'] },
-  { id: 'reddit', authMethods: ['oauth2'] },
-  { id: 'meta-ads', authMethods: ['oauth2'] },
-  { id: 'google-ads', authMethods: ['oauth2'] },
-  { id: 'google-analytics', authMethods: ['oauth2'] },
-  { id: 'search-console', authMethods: ['oauth2'] },
-  { id: 'google-tag-manager', authMethods: ['oauth2'] },
-  { id: 'stripe', authMethods: ['oauth2', 'api_key'] },
-  { id: 'shopify', authMethods: ['oauth2', 'client_credentials'] },
-  { id: 'google-drive', authMethods: ['oauth2'] },
-];
+const KNOWN_PROVIDERS: Array<{ id: string; authMethods: string[] }> = [{ id: 'notion', authMethods: ['oauth2'] }];
 
 /** A provider's group: W120's table, else the one the connect service gives, else More. */
 const groupFor = (provider: string, given: string | null): PluginGroup => {
@@ -264,7 +244,7 @@ export class PluginsListService {
         via: 'cloud',
         available,
         reason,
-        authMethods: authMethods.map((method) => METHOD[method] ?? method),
+        authMethods: authMethods.flatMap((method) => (METHOD[method] ? [METHOD[method]] : [])),
         connected: count(id),
       });
       if (block) {
@@ -273,7 +253,8 @@ export class PluginsListService {
         for (const provider of providers) {
           // The cloud lists a provider in its review with no auth methods yet: shown gray, as the ones Otterflo knows say.
           const inReview = !provider.available && provider.reason === 'in_review';
-          const methods = provider.authMethods.length ? provider.authMethods : inReview ? (KNOWN_PROVIDERS.find((known) => known.id === provider.id)?.authMethods ?? ['oauth2']) : [];
+          const supported = provider.authMethods.filter((method) => METHOD[method]);
+          const methods = supported.length ? supported : inReview ? (KNOWN_PROVIDERS.find((known) => known.id === provider.id)?.authMethods ?? ['oauth2']) : [];
           if (!methods.length || provider.id === 'github') continue;
           if (provider.id === 'imap' && imapHere) continue;
           if (!provider.available && provider.reason !== 'in_review' && provider.reason !== 'plan_limit') continue;

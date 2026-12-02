@@ -120,7 +120,10 @@ export class RoutinePluginsService {
       if (!account || account.status === 'disconnected') {
         throw invalid("That account isn't connected in this workspace. Pick one in Settings › Plugins' list.", { details: { reason: 'account_not_found', accountId: trigger.accountId } });
       }
-      if (!specOf(trigger.event)!.providers.includes(account.provider)) {
+      const spec = specOf(trigger.event);
+      // A trigger kept from before its event was taken away (a provider's connector removed) never fires: kept as it is.
+      if (!spec) continue;
+      if (!spec.providers.includes(account.provider)) {
         const offered = eventsFor(account.provider).map((spec) => spec.event);
         throw invalid(
           offered.length
