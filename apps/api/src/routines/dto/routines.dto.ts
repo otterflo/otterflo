@@ -539,10 +539,10 @@ export class PluginTriggerAccountRefDto {
   @ApiProperty({ example: 'sales@acme.example' })
   handle: string;
 
-  @ApiProperty({ example: 'gmail' })
+  @ApiProperty({ example: 'imap' })
   provider: string;
 
-  @ApiProperty({ example: 'Gmail' })
+  @ApiProperty({ example: 'Email (IMAP)' })
   providerName: string;
 
   @ApiProperty({ example: 'connected', description: '`connected`, `needs_reconnect` or `disconnected`.' })
@@ -839,13 +839,13 @@ export class PluginTriggerAccountDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ example: 'gmail' })
+  @ApiProperty({ example: 'imap' })
   provider: string;
 
-  @ApiProperty({ example: 'Gmail' })
+  @ApiProperty({ example: 'Email (IMAP)' })
   providerName: string;
 
-  @ApiProperty({ example: 'email', description: "W120's group: `email`, `dev_and_chat`, `social`, `commerce`, …" })
+  @ApiProperty({ example: 'email', description: "W120's group: `email`, `dev_and_chat`, `files_and_data`, …" })
   group: string;
 
   @ApiProperty({ example: 'sales@acme.example' })
@@ -863,7 +863,7 @@ export class PluginTriggerAccountDto {
   @ApiProperty({ type: String, nullable: true, example: 'Support only · Sales can’t use it' })
   why: string | null;
 
-  @ApiProperty({ example: 'Gmail · Acme’s · Sales can use it' })
+  @ApiProperty({ example: 'Email (IMAP) · Acme’s · Sales can use it' })
   line: string;
 
   @ApiProperty({ type: PluginTriggerEventDto, isArray: true })

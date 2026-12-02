@@ -36,18 +36,19 @@ const path = (url: string) => {
 describe('app accounts in shared chats (e2e)', () => {
   let t: TestApp;
   let ws: string;
-  /** Owner: the workspace's LinkedIn page is his to connect. */
+  /** Owner: the workspace's Sample App account is his to connect. */
   let alex: Person;
-  /** Member, in Sales: his own Gmail. */
+  /** Member, in Sales: his own Notion. */
   let sam: Person;
-  /** Admin: sees Sam's mailbox as a row in Settings, never what it holds. */
+  /** Admin: sees Sam's Notion as a row in Settings, never what it holds. */
   let dana: Person;
   /** Member, General only. */
   let riley: Person;
   let general: Json;
   let sales: Json;
-  let samGmail: string;
-  let linkedin: string;
+  let samNotion: string;
+  /** The workspace's Sample App account, for General. */
+  let shared: { id: string; handle: string };
   let chatId: string;
   const clients: Client[] = [];
 
@@ -115,8 +116,12 @@ describe('app accounts in shared chats (e2e)', () => {
 
     await resetCloud(t);
     await linkWithKey(await signUpWith(t, 'Morgan Reed', ADMIN_EMAIL), KEY, { models: false });
-    samGmail = await connect(sam, { provider: 'gmail', owner: 'me' }, 'sam.taylor@acme.example');
-    linkedin = await connect(alex, { provider: 'linkedin', owner: 'workspace', usedBy: [{ teamId: general.id, folder: null }] }, 'Acme Sharing');
+    samNotion = await connect(sam, { provider: 'notion', owner: 'me' }, 'sam.taylor@acme.example');
+    const keyed = (await alex.agent
+      .post(`/v1/workspaces/${ws}/plugins/accounts/key`)
+      .send({ provider: 'sample-app', owner: 'workspace', usedBy: [{ teamId: general.id, folder: null }], apiKey: 'sample-key-acme-sharing-0001' })
+      .expect(201)).body as Json;
+    shared = { id: keyed.id, handle: keyed.handle };
 
     chatId = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Trial follow-ups' }).expect(201)).body.id;
     await sam.agent
@@ -132,20 +137,20 @@ describe('app accounts in shared chats (e2e)', () => {
 
   let mailRun: string;
 
-  it("hides what an agent read through someone's own mailbox from everyone else, owners and admins included", async () => {
+  it("hides what an agent read through someone's own account from everyone else, owners and admins included", async () => {
     mailRun = await ask(sam, 'Who replied to the trial emails?');
     const client = await started(mailRun);
-    await call(client, mailRun, 'g1', { api: 'gmail.search', plugin: 'sam.taylor@acme.example', input: { query: 'trial' } });
+    await call(client, mailRun, 'g1', { api: 'notion.search', plugin: 'sam.taylor@acme.example', input: { query: 'trial' } });
     // The call recorded its account before it ran: `plugin.used`, a step named `plugin`.
     await eventually(async () => ((await t.db.query(`SELECT 1 FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [mailRun])).rowCount ? true : undefined));
-    expect((await t.db.query(`SELECT plugins FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [mailRun])).rows[0].plugins).toEqual([samGmail]);
-    // A reply waits for Sam on a card that shows exactly what goes out; he says Not now.
+    expect((await t.db.query(`SELECT plugins FROM run_roots WHERE run_id = $1 AND ref = 'plugin'`, [mailRun])).rows[0].plugins).toEqual([samNotion]);
+    // A page waits for Sam on a card that shows exactly what goes out; he says Not now.
     const held = client.callTool({
       name: 'run_plugin_api',
-      arguments: { api: 'gmail.send', plugin: 'sam.taylor@acme.example', input: { to: ['riley@globex.example'], subject: 'Thursday', text: 'See you at 10.' } },
+      arguments: { api: 'notion.pages.create', plugin: 'sam.taylor@acme.example', input: { parent: { page_id: 'calls' }, properties: { title: 'Globex on Thursday: See you at 10.' } } },
     });
     const card = await eventually(async () => ((await sam.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === mailRun));
-    expect(card.plugin.preview).toMatchObject({ kind: 'email', to: ['riley@globex.example'], body: 'See you at 10.' });
+    expect(card.plugin.preview).toMatchObject({ kind: 'fields', rows: [{ label: 'parent' }, { label: 'properties', value: '{"title":"Globex on Thursday: See you at 10."}' }] });
     await sam.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     await held;
     await finish(mailRun, 'Riley at Globex replied: they want a call on Thursday.', 'Found 1 reply.');
@@ -169,14 +174,14 @@ describe('app accounts in shared chats (e2e)', () => {
       expect((await run(mailRun, reader)).summary).toBeNull();
     }
 
-    // Sam, whose mailbox it is, sees it all.
-    expect(await step(sam, mailRun, 'step.started', 'g1')).toMatchObject({ title: 'Run gmail.search', tool: RUN_TOOL });
+    // Sam, whose account it is, sees it all.
+    expect(await step(sam, mailRun, 'step.started', 'g1')).toMatchObject({ title: 'Run notion.search', tool: RUN_TOOL });
     expect((await messagesOf(sam, mailRun))[0]!.content).toBe('Riley at Globex replied: they want a call on Thursday.');
     expect((await run(mailRun)).summary).toBe('Found 1 reply.');
 
     const check = (await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body as Json;
     // Share-check counts what it would hide: the call's step, the card and the agent's message.
-    expect(check.people[0]).toMatchObject({ hidden: [], dataSources: [], plugins: [{ accountId: samGmail, name: 'sam.taylor@acme.example', items: 3 }] });
+    expect(check.people[0]).toMatchObject({ hidden: [], dataSources: [], plugins: [{ accountId: samNotion, name: 'sam.taylor@acme.example', items: 3 }] });
 
     // Search finds the message for Sam only.
     const found = async (person: Person) =>
@@ -189,22 +194,22 @@ describe('app accounts in shared chats (e2e)', () => {
     const runId = await ask(sam, "What did Acme post this week?");
     const client = await started(runId);
     // Named: the step shows to everyone General reaches.
-    await call(client, runId, 'l1', { api: 'linkedin.posts', plugin: 'Acme Sharing', input: {} });
-    // Not named (Sam has one LinkedIn account): the step counts every account Sam could use, his mailbox among them, and is unplaced.
-    await call(client, runId, 'l2', { api: 'linkedin.posts', input: {} });
+    await call(client, runId, 'l1', { api: 'sample-app.items', plugin: shared.handle, input: {} });
+    // Not named (Sam has one Sample App account): the step counts every account Sam could use, his own Notion among them, and is unplaced.
+    await call(client, runId, 'l2', { api: 'sample-app.items', input: {} });
     await finish(runId, 'Acme posted twice: the November release and a hiring note.', 'Read 2 posts.');
 
-    expect(await step(riley, runId, 'step.started', 'l1')).toMatchObject({ title: 'Run linkedin.posts', tool: RUN_TOOL });
-    expect(await step(riley, runId, 'step.finished', 'l1')).toMatchObject({ status: 'ok', summary: 'linkedin.posts: 1 result' });
+    expect(await step(riley, runId, 'step.started', 'l1')).toMatchObject({ title: 'Run sample-app.items', tool: RUN_TOOL });
+    expect(await step(riley, runId, 'step.finished', 'l1')).toMatchObject({ status: 'ok', summary: 'sample-app.items: 1 result' });
     expect(await step(riley, runId, 'step.started', 'l2')).toEqual({ stepId: 'l2', hidden: true, unplaced: true, seq: expect.any(Number) });
-    // What follows is hidden by the calls' own records, which named the LinkedIn page only.
+    // What follows is hidden by the calls' own records, which named the workspace's account only.
     expect((await messagesOf(riley, runId))[0]).toMatchObject({ content: 'Acme posted twice: the November release and a hiring note.' });
     expect((await messagesOf(riley, runId))[0]).not.toHaveProperty('hidden');
     expect((await run(runId, riley)).summary).toBe('Read 2 posts.');
     expect((await run(runId, dana)).summary).toBe('Read 2 posts.');
     expect((await sam.agent.post(`/v1/chats/${chatId}/share-check`).send({ userIds: [riley.userId] }).expect(200)).body.people[0].plugins).toEqual([
-      // The mailbox run's three parts, and the unplaced step of this one.
-      { accountId: samGmail, name: 'sam.taylor@acme.example', items: 4 },
+      // The first run's three parts, and the unplaced step of this one.
+      { accountId: samNotion, name: 'sam.taylor@acme.example', items: 4 },
     ]);
   });
 
@@ -219,16 +224,16 @@ describe('app accounts in shared chats (e2e)', () => {
   });
 
   it("follows the account's who-can-use-it as it is now, and a removed account hides from everyone", async () => {
-    // Taken off General and given to Sales: Riley can't use the page any more, so the LinkedIn run hides from her now.
-    await alex.agent.patch(`/v1/plugins/accounts/${linkedin}`).send({ usedBy: [{ teamId: sales.id }] }).expect(200);
-    const linkedinRun = ((await sam.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).find((m) => m.content.startsWith('Acme posted'))!.runId as string;
-    expect((await messagesOf(riley, linkedinRun))[0]).toMatchObject({ hidden: true, plugins: ['Acme Sharing'] });
-    expect(await step(riley, linkedinRun, 'step.started', 'l1')).toMatchObject({ hidden: true, plugin: 'Acme Sharing' });
+    // Taken off General and given to Sales: Riley can't use the account any more, so the run that read it hides from her now.
+    await alex.agent.patch(`/v1/plugins/accounts/${shared.id}`).send({ usedBy: [{ teamId: sales.id }] }).expect(200);
+    const itemsRun = ((await sam.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).find((m) => m.content.startsWith('Acme posted'))!.runId as string;
+    expect((await messagesOf(riley, itemsRun))[0]).toMatchObject({ hidden: true, plugins: [shared.handle] });
+    expect(await step(riley, itemsRun, 'step.started', 'l1')).toMatchObject({ hidden: true, plugin: shared.handle });
     // Dana is an admin: owners and admins count as in every team.
-    expect((await messagesOf(dana, linkedinRun))[0]).not.toHaveProperty('hidden');
+    expect((await messagesOf(dana, itemsRun))[0]).not.toHaveProperty('hidden');
 
-    // Sam disconnects his mailbox: what used it is "a removed account", hidden from everyone, Sam included.
-    await sam.agent.delete(`/v1/plugins/accounts/${samGmail}`).expect(200);
+    // Sam disconnects his own Notion: what used it is "a removed account", hidden from everyone, Sam included.
+    await sam.agent.delete(`/v1/plugins/accounts/${samNotion}`).expect(200);
     expect((await messagesOf(sam, mailRun))[0]).toMatchObject({ hidden: true, plugins: ['a removed account'] });
   });
 });

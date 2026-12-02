@@ -93,7 +93,6 @@ export function PluginsPage() {
     }
     switch (connectAction(entry, role)) {
       case "oauth":
-      case "merchant_app":
       case "api_key":
         setConnecting({ kind: "connect", entry });
         break;
@@ -151,7 +150,7 @@ export function PluginsPage() {
         onClose={() => setImap(false)}
         onConnected={markNew}
         connectInstead={(provider) => {
-          // W123's lookup: a Gmail or Microsoft mailbox connects with its own sign-in, where this server offers it.
+          // W123's lookup: a mailbox whose provider has its own sign-in connects with it, only where the catalog offers it.
           const entry = catalog.data?.entries.find((candidate) => candidate.provider === provider && candidate.available);
           return entry && connectAction(entry, role) === "oauth" ? () => setConnecting({ kind: "connect", entry }) : null;
         }}
@@ -171,7 +170,7 @@ function LinkLine({ canLink }: { canLink: boolean }) {
         <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-muted text-muted-foreground">
           <HugeiconsIcon icon={CloudIcon} strokeWidth={1.8} className="size-4" />
         </span>
-        <p className="min-w-0 flex-1 text-sm text-foreground">A server admin can link this server to Otterflo Cloud to connect Gmail, Slack and more.</p>
+        <p className="min-w-0 flex-1 text-sm text-foreground">A server admin can link this server to Otterflo Cloud to connect Notion and more.</p>
       </div>
     );
   }
@@ -180,7 +179,7 @@ function LinkLine({ canLink }: { canLink: boolean }) {
       <span aria-hidden className="flex size-7 shrink-0 items-center justify-center rounded-[7px] bg-primary text-primary-foreground">
         <HugeiconsIcon icon={CloudIcon} strokeWidth={1.8} className="size-4" />
       </span>
-      <p className="min-w-0 flex-1 text-sm font-medium text-foreground">Link this server to Otterflo Cloud to connect Gmail, Slack and more</p>
+      <p className="min-w-0 flex-1 text-sm font-medium text-foreground">Link this server to Otterflo Cloud to connect Notion and more</p>
       <Link {...at.settings("otterflo-cloud")} className={cn(buttonVariants(), "h-7.5 shrink-0 gap-1 pr-2 pl-3")}>
         Link this server
         <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} data-icon="inline-end" className="size-3.5" />

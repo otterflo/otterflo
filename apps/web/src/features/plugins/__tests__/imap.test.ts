@@ -107,6 +107,9 @@ describe("W123's settings lookup", () => {
     expect(fastmail).toEqual({ tone: "found", text: "Filled in Fastmail’s settings, from Otterflo’s list", help: "https://help.fastmail.example/app-passwords", appPassword: true });
     expect(lookupLine(found({ source: "guess" })).text).toBe("Filled in from a guess, so test it");
     expect(lookupLine(found({ route: "use_oauth", provider: "Gmail", useProvider: "gmail", imap: null }))).toMatchObject({ tone: "instead", text: "Gmail mailboxes connect with their own sign-in. Connect Gmail instead." });
+    // No sign-in offered here (the connect service doesn't have the provider): the lookup's own words, nothing to connect instead.
+    const steps = ["Microsoft mailboxes no longer take passwords over IMAP: they connect only with Microsoft’s own sign-in."];
+    expect(lookupLine(found({ route: "use_oauth", provider: "Microsoft", useProvider: null, imap: null, smtp: null, auth: { kind: "password", helpUrl: null, steps } }))).toEqual({ tone: "none", text: steps[0], help: null, appPassword: false });
     expect(lookupLine(found({ route: "unsupported", imap: null, smtp: null, source: null })).text).toBe("No settings found for acme.example. Your mail provider’s help pages list its IMAP server.");
     expect(lookupLine(found({ route: "unsupported", provider: "Proton Mail", imap: null, auth: { kind: "password", helpUrl: null, steps: ["Proton Mail needs Bridge."] } })).text).toBe("Proton Mail needs Bridge.");
   });

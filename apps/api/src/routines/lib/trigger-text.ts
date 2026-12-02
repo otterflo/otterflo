@@ -72,7 +72,6 @@ export function triggerData(ctx: FiringContext): Record<string, unknown> {
           at: event.at,
           ...(event.matched ? { matched: event.matched } : {}),
           ...(event.item ? { item: event.item } : {}),
-          ...(event.interaction ? { interaction: event.interaction } : {}),
           // How the agent reads the item itself, where the connect service can.
           ...(readCallFor(event.account.provider, event.resource.kind, event.resource.id) ? { readWith: readCallFor(event.account.provider, event.resource.kind, event.resource.id) } : {}),
         })),

@@ -133,17 +133,25 @@ const SOURCE_WORDS: Record<NonNullable<MailLookup["source"]>, string> = {
   guess: "a guess, so test it",
 };
 
-export const PROVIDER_NAMES: Record<"gmail" | "microsoft", string> = { gmail: "Gmail", microsoft: "Microsoft mail" };
+/** A provider's name from its id, for "Connect Gmail instead": `gmail` → Gmail. */
+export function insteadName(provider: string): string {
+  return provider
+    .split("-")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
 
 /**
  * The line under the address after a lookup: what it filled in and from where, or the provider
- * to connect instead, or that it found nothing. `help` is where to make an app password.
+ * to connect instead (only when the connect service offers its sign-in here: `useProvider`), or
+ * that it found nothing or takes no password (the lookup's own words). `help` is where to make an
+ * app password.
  */
 export function lookupLine(lookup: MailLookup): { tone: "found" | "instead" | "none"; text: string; help: string | null; appPassword: boolean } {
   const appPassword = lookup.auth.kind === "app_password";
   const help = appPassword ? lookup.auth.helpUrl : null;
   if (lookup.route === "use_oauth" && lookup.useProvider) {
-    const name = PROVIDER_NAMES[lookup.useProvider];
+    const name = insteadName(lookup.useProvider);
     return { tone: "instead", text: `${lookup.provider ?? name} mailboxes connect with their own sign-in. Connect ${name} instead.`, help: null, appPassword: false };
   }
   if (lookup.route === "imap" && lookup.imap) {

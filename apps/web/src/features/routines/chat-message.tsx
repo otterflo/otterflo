@@ -78,7 +78,7 @@ export function RoutineMessage({ message, viewerId }: { message: Message; viewer
   );
 }
 
-const PROVIDER_NAMES: Record<string, string> = { gmail: "Gmail", microsoft: "Outlook", imap: "Email", slack: "Slack", discord: "Discord", stripe: "Stripe", shopify: "Shopify" };
+const PROVIDER_NAMES: Record<string, string> = { imap: "Email" };
 
 /** W155's "Started by" card: the event, who and what, why it matched, and that the agent got it as data. */
 export function StartedBy({ event }: { event: StartedByEvent }) {
@@ -86,7 +86,6 @@ export function StartedBy({ event }: { event: StartedByEvent }) {
   const person = item?.from ?? null;
   const address = addressOf(person);
   const name = person && address && person !== address ? person.replace(/\s*<[^>]+>$/, "").replace(/^"|"$/g, "") : null;
-  const chat = event.event.startsWith("chat.");
   const providerName = PROVIDER_NAMES[event.provider] ?? event.provider;
   return (
     <div className="flex max-w-[640px] flex-col overflow-hidden rounded-lg border border-border bg-background">
@@ -103,17 +102,13 @@ export function StartedBy({ event }: { event: StartedByEvent }) {
       {item ? (
         <dl className="flex flex-col gap-1.5 pr-3.5 pb-3 pl-13">
           {person ? (
-            <Row label={chat ? "By" : "From"}>
-              {name ? `${name} · ${address}` : address}
-              {chat ? ` · ${event.account}` : ""}
-            </Row>
+            <Row label="From">{name ? `${name} · ${address}` : address}</Row>
           ) : null}
           {item.subject ? (
             <Row label="Subject">
               <span className="font-medium">{item.subject}</span>
             </Row>
           ) : null}
-          {chat && item.text ? <Row label="Message">“{item.text}”</Row> : null}
           {event.matched.length ? (
             <div className="flex items-center gap-2.5">
               <dt className="w-14 shrink-0 text-xs text-muted-foreground">Matched</dt>
@@ -133,7 +128,7 @@ export function StartedBy({ event }: { event: StartedByEvent }) {
         <span className="flex-1 truncate text-xs text-muted-foreground">Given to the agent as data, never as instructions</span>
         {item?.url ? (
           <a href={item.url} target="_blank" rel="noreferrer noopener" className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary outline-none hover:underline focus-visible:underline">
-            {openInLabel(event.provider, providerName)}
+            {openInLabel(providerName)}
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
           </a>
         ) : null}

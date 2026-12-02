@@ -38,7 +38,7 @@ import {
   imapProblems,
   lookupDomain,
   lookupLine,
-  PROVIDER_NAMES,
+  insteadName,
   SECURITY_LABELS,
   sendingLine,
   UNTESTED,
@@ -57,8 +57,8 @@ import type { Account, MailCheck, MailCheckResult, MailLookup, MailSecurity, Own
  * same either way.
  */
 
-/** "Connect Gmail instead": the way to that provider's own sign-in here, or null when there is none. */
-export type ConnectInstead = (provider: "gmail" | "microsoft") => (() => void) | null;
+/** "Connect Gmail instead": the way to that provider's own sign-in here, or null when the catalog has none. */
+export type ConnectInstead = (provider: string) => (() => void) | null;
 
 export function ImapDialog({
   open,
@@ -393,7 +393,7 @@ function LookupLine({ lookup, connectInstead, onClose }: { lookup: Exclude<Looku
             instead();
           }}
         >
-          Connect {PROVIDER_NAMES[lookup.lookup.useProvider]}
+          Connect {insteadName(lookup.lookup.useProvider)}
         </Button>
       ) : null}
     </div>

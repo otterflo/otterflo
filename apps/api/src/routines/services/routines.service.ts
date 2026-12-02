@@ -670,17 +670,16 @@ export class RoutinesService {
 
 /**
  * A plugin firing as one reader sees it (contracts/routines.md, "Plugin"): what Otterflo read of
- * each event (sender, subject, channel, text) and why it matched go to the owner only; everyone
+ * each event (sender, subject, text) and why it matched go to the owner only; everyone
  * else sees which account and which kind of event, with `hidden` when something was held back.
  */
 export function pluginFor(plugin: FiringPlugin, isOwner: boolean): Record<string, unknown> {
   return {
-    events: plugin.events.map(({ key: _key, item, matched, interaction, ...event }) => ({
+    events: plugin.events.map(({ key: _key, item, matched, ...event }) => ({
       ...event,
       item: isOwner ? item : null,
       matched: isOwner ? matched : null,
-      interaction: isOwner ? (interaction ?? null) : null,
-      hidden: !isOwner && (!!item || !!matched || !!interaction),
+      hidden: !isOwner && (!!item || !!matched),
     })),
     total: plugin.total,
     problem: plugin.problem,

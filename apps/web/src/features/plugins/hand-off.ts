@@ -61,5 +61,5 @@ export function announceReturn(flow: string, status: string): boolean {
   return true;
 }
 
-/** "Waiting for LinkedIn" turns to "Open again" advice after this long (W121b's foot). */
+/** "Waiting for Notion" turns to "Open again" advice after this long (W121b's foot). */
 export const STALE_AFTER_MS = 10 * 60_000;

@@ -5,7 +5,7 @@ import { type CloudEvent, CloudEventsService } from '../../cloud/services/cloud-
 import { CloudService } from '../../cloud/services/cloud.service.js';
 import { ConnectFlowsService } from './connect-flows.service.js';
 import { ConnectService } from './connect.service.js';
-import { PluginAccountsService } from './plugin-accounts.service.js';
+import { PluginAccountsService, providerName } from './plugin-accounts.service.js';
 import { PluginCallsService } from './plugin-calls.service.js';
 
 /** The hourly sweep: expired flows and cards, leavers' accounts. */
@@ -17,9 +17,23 @@ const RECONNECT_MESSAGES: Record<string, string> = {
   idle: 'It wasn’t used for 90 days, so Otterflo Cloud let it go. Reconnect it.',
   credentials_rejected: 'The mail server refused its password. Reconnect it.',
   app_replaced: 'Otterflo’s app for this provider changed. Reconnect it.',
-  deauthorized_at_meta: 'Otterflo’s app was removed in Meta’s settings, so its access and stored results are gone. Reconnect it.',
 };
 const RECONNECT_DEFAULT = 'The provider asks for the account to be connected again.';
+
+/**
+ * What an account that needs reconnecting says, by the connect service's `reason`. `engine_changed`
+ * (contracts/cloud-services.md): the connect service changed how it connects the provider and let
+ * the sign-in go; the provider comes back in the catalog one at a time.
+ */
+export function reconnectMessage(reason: string | null | undefined, provider: string): string {
+  if (reason === 'engine_changed') {
+    const name = providerName(provider);
+    return `Otterflo Cloud changed how it connects ${name}, so this sign-in ended. Reconnect ${name} when it’s back in Settings › Plugins.`;
+  }
+  // The provider refused to refresh the sign-in (`invalid_grant`, or its own revoked answer).
+  if (reason === 'revoked') return `${providerName(provider)} stopped this sign-in. Reconnect it.`;
+  return RECONNECT_MESSAGES[reason ?? ''] ?? RECONNECT_DEFAULT;
+}
 const DISCONNECTED = 'It was disconnected in Otterflo Cloud. Reconnect it, or remove it.';
 
 /**
@@ -45,9 +59,10 @@ export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap
   onModuleInit(): void {
     this.events.on('account.connected', (event) => this.connected(event));
     this.events.on('account.needs_reconnect', (event) => this.needsReconnect(event));
+    this.events.on('account.reconnected', (event) => this.reconnected(event));
     this.events.on('account.disconnected', (event) => this.disconnected(event));
     this.events.on('session.ended', (event) => this.sessionEnded(event));
-    // `provider.event` (new mail, chat messages, …) is received and ignored in v1.
+    // `provider.event` (new mail) is read by routines' plugin triggers, not here.
     this.events.onFloor(async () => {
       for (const workspaceId of await this.accounts.workspacesWithAccounts()) await this.syncWorkspace(workspaceId);
     });
@@ -79,10 +94,6 @@ export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap
   /** `account.connected`: completes the session's flow as its return would; otherwise the account is back. */
   private async connected(event: CloudEvent): Promise<void> {
     const sessionId = typeof event.data.sessionId === 'string' ? event.data.sessionId : '';
-    if (event.data.fromSession === true && sessionId && typeof event.data.accountId === 'string') {
-      await this.flows.addFromSession(sessionId, event.data.accountId);
-      return;
-    }
     const flow = sessionId ? await this.flows.flowBySession(sessionId) : null;
     if (flow?.status === 'pending') {
       await this.flows.settle(flow.id);
@@ -96,7 +107,13 @@ export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap
     const account = await this.accountOf(event);
     if (!account || account.status === 'disconnected') return;
     const reason = typeof event.data.reason === 'string' ? event.data.reason : '';
-    await this.accounts.setStatus(account.id, 'needs_reconnect', RECONNECT_MESSAGES[reason] ?? RECONNECT_DEFAULT);
+    await this.accounts.setStatus(account.id, 'needs_reconnect', reconnectMessage(reason, account.provider));
+  }
+
+  /** `account.reconnected` `{ accountId }`: the provider took the sign-in again (a refresh that worked): active, its reason gone. */
+  private async reconnected(event: CloudEvent): Promise<void> {
+    const account = await this.accountOf(event);
+    if (account && account.status === 'needs_reconnect') await this.accounts.setStatus(account.id, 'connected', null);
   }
 
   private async disconnected(event: CloudEvent): Promise<void> {
@@ -126,7 +143,7 @@ export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap
     for (const row of rows) {
       const account = byId.get(row.id);
       if (!account || account.status === 'revoked') await this.accounts.markDisconnected(row, DISCONNECTED);
-      else if (account.status === 'needs_reconnect') await this.accounts.setStatus(row.id, 'needs_reconnect', RECONNECT_MESSAGES[account.reason ?? ''] ?? RECONNECT_DEFAULT);
+      else if (account.status === 'needs_reconnect') await this.accounts.setStatus(row.id, 'needs_reconnect', reconnectMessage(account.reason, row.provider));
       else if (row.status === 'needs_reconnect') await this.accounts.setStatus(row.id, 'connected', null);
     }
   }

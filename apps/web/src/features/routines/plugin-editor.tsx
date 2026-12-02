@@ -29,11 +29,11 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { pluginAccountsQuery, pluginPreviewQuery } from "./api";
-import { EVENT_ICONS, PLUGIN_ICON } from "./bits";
+import { eventIcon, PLUGIN_ICON } from "./bits";
 import {
   addValues,
   describePlugin,
-  EVENT_PHRASES,
+  eventPhrase,
   FIELD_SPECS,
   fieldsFor,
   MAX_CONDITIONS,
@@ -143,7 +143,7 @@ export function PluginPicker({
           <p className="px-4 py-6 text-xs text-muted-foreground">Plugin events come through Otterflo Cloud. A server admin can link this server in Settings › Otterflo Cloud.</p>
         ) : list.length === 0 ? (
           <p className="px-4 py-6 text-xs text-muted-foreground">
-            {query ? "No plugin by that name." : "No plugin here sends events yet. Connect an email, Slack or Stripe account in Settings › Plugins."}
+            {query ? "No plugin by that name." : "No plugin here sends events yet. Connect an email account in Settings › Plugins."}
           </p>
         ) : (
           <div className="flex min-h-0">
@@ -204,7 +204,7 @@ export function PluginPicker({
                       className="group flex w-full items-center gap-2.5 rounded-md p-2 text-left outline-none hover:bg-accent focus-visible:bg-accent"
                     >
                       <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-border bg-background">
-                        <HugeiconsIcon icon={EVENT_ICONS[event.event]} strokeWidth={1.75} aria-hidden className="size-3.75 text-foreground" />
+                        <HugeiconsIcon icon={eventIcon(event.event)} strokeWidth={1.75} aria-hidden className="size-3.75 text-foreground" />
                       </span>
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate text-[13px] leading-4.5 text-foreground group-hover:font-medium group-focus-visible:font-medium">{event.label}</span>
@@ -323,13 +323,13 @@ export function PluginTriggerCard({
               </DropdownMenu>
               <DropdownMenu>
                 <DropdownMenuTrigger render={<button type="button" aria-label="What happens" className={cn(PILL, "pr-1.5 pl-2 font-medium text-primary")} />}>
-                  <HugeiconsIcon icon={EVENT_ICONS[draft.event]} strokeWidth={2} aria-hidden className="size-3.25 text-primary" />
-                  {EVENT_PHRASES[draft.event]}
+                  <HugeiconsIcon icon={eventIcon(draft.event)} strokeWidth={2} aria-hidden className="size-3.25 text-primary" />
+                  {eventPhrase(draft.event)}
                   <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className="w-60">
                   <DropdownMenuRadioGroup value={draft.event} onValueChange={(value) => onChange({ ...draft, event: value as PluginEvent, conditions: draft.conditions.filter((condition) => fieldsFor(value as PluginEvent).some((spec) => spec.field === condition.field)) })}>
-                    {(accounts.data?.accounts.find((account) => account.id === draft.accountId)?.events ?? [{ event: draft.event, label: EVENT_PHRASES[draft.event], hint: "" }]).map((event) => (
+                    {(accounts.data?.accounts.find((account) => account.id === draft.accountId)?.events ?? [{ event: draft.event, label: eventPhrase(draft.event), hint: "" }]).map((event) => (
                       <DropdownMenuRadioItem key={event.event} value={event.event} closeOnClick>
                         {event.label}
                       </DropdownMenuRadioItem>
@@ -454,7 +454,7 @@ function ConditionLine({
               </span>
             ) : (
               <span key={value} className="flex h-5 shrink-0 items-center gap-1 rounded-[4px] bg-muted px-1.5 text-xs text-foreground">
-                {spec.values === "channels" ? `#${value}` : value}
+                {value}
                 <button type="button" aria-label={`Remove ${value}`} onClick={() => onChange({ ...condition, values: condition.values.filter((item) => item !== value) })} className="text-muted-foreground hover:text-foreground">
                   <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-2.5" />
                 </button>
@@ -468,7 +468,7 @@ function ConditionLine({
             onKeyDown={onKey}
             onBlur={commit}
             spellCheck={false}
-            placeholder={condition.values.length ? "" : domain ? "acme.example" : spec.values === "people" ? "riley@acme.example" : spec.values === "channels" ? "#sales" : "pricing, quote"}
+            placeholder={condition.values.length ? "" : domain ? "acme.example" : spec.values === "people" ? "riley@acme.example" : "pricing, quote"}
             className={cn("h-5 min-w-16 flex-1 bg-transparent px-1 text-xs text-foreground outline-none placeholder:text-muted-foreground/70", domain && "font-mono")}
           />
         </div>

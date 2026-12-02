@@ -41,12 +41,12 @@ export function groupTitle(group: PluginGroup): string {
 // What a chip does -------------------------------------------------------------------------------
 
 /**
- * What connecting an entry opens: a sign-in at the provider (W121a), a merchant's own app's form
- * (Shopify) or a pasted key's (Stripe), both in the same dialog, the IMAP form (W123), Connect
- * Postgres (W37) or GitHub's section (W113a). Null when this person can't connect it here: not
- * available, or GitHub and databases for members (owners and admins add the workspace's).
+ * What connecting an entry opens: a sign-in at the provider (W121a) or a pasted key's form, both
+ * in the same dialog, the IMAP form (W123), Connect Postgres (W37) or GitHub's section (W113a).
+ * Null when this person can't connect it here: not available, or GitHub and databases for members
+ * (owners and admins add the workspace's).
  */
-export type ConnectAction = "oauth" | "merchant_app" | "api_key" | "imap" | "postgres" | "github";
+export type ConnectAction = "oauth" | "api_key" | "imap" | "postgres" | "github";
 
 export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | null {
   if (!entry.available) return null;
@@ -55,9 +55,7 @@ export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | 
   if (entry.kind === "database") return admin && entry.authMethods.includes("credentials") ? "postgres" : null;
   if (entry.provider === "imap" && entry.authMethods.includes("credentials")) return "imap";
   if (entry.authMethods.includes("oauth")) return "oauth";
-  // A merchant's own app (Shopify): the store and its app's client credentials, in the same dialog.
-  if (entry.authMethods.includes("client_credentials")) return "merchant_app";
-  // A pasted key (Stripe's restricted keys), in the same dialog.
+  // A pasted key, in the same dialog.
   if (entry.authMethods.includes("api_key")) return "api_key";
   return null;
 }
@@ -70,7 +68,7 @@ export function connectAction(entry: CatalogEntry, role: Role): ConnectAction | 
 export function isLockedEntry(entry: CatalogEntry): boolean {
   if (entry.available || entry.kind !== "account" || entry.via !== "cloud") return false;
   if (!entry.reason || !LOCKED_REASONS.includes(entry.reason)) return false;
-  return entry.authMethods.includes("oauth") || entry.authMethods.includes("client_credentials") || entry.authMethods.includes("api_key");
+  return entry.authMethods.includes("oauth") || entry.authMethods.includes("api_key");
 }
 
 const LOCKED_REASONS: ReadonlyArray<NonNullable<CatalogEntry["reason"]>> = ["not_linked", "service_off", "plan_limit", "cloud_unreachable"];
@@ -120,9 +118,9 @@ export function groupCount(rows: number): string {
   return rows === 0 ? "None yet" : `${rows} connected`;
 }
 
-const KIND_WORDS: Partial<Record<AccountKind, string>> = { page: "page", channel: "channel", server: "server", store: "store" };
+const KIND_WORDS: Partial<Record<AccountKind, string>> = { page: "page", channel: "channel", server: "server", store: "store", workspace: "workspace" };
 
-/** "LinkedIn page", "YouTube channel", "Gmail": the provider, and what kind of account when it says more. */
+/** "Notion workspace", "Email (IMAP)": the provider, and what kind of account when it says more. */
 export function providerLine(providerName: string, accountKind: AccountKind | null | undefined): string {
   const word = accountKind ? KIND_WORDS[accountKind] : undefined;
   return word ? `${providerName} ${word}` : providerName;
@@ -163,7 +161,7 @@ export function rowTitle(plugin: Pick<Plugin, "kind" | "name" | "providerName">)
 }
 
 /**
- * The row's gray line: "Gmail · only runs for Alex", "LinkedIn page · Marketing can use it",
+ * The row's gray line: "Email (IMAP) · only runs for Alex", "Notion workspace · Marketing can use it",
  * "GitHub · 4 repos, 3 in Files" ("GitHub · 3 repos in Files" in the list, which doesn't ask GitHub),
  * "prod database · in Customer data · through Alex's Mac".
  */
@@ -224,6 +222,20 @@ export function statusNote(plugin: Pick<Plugin, "kind" | "status">): { text: str
   }
 }
 
+/**
+ * Why an account can't be reconnected now, in a short line; null when it can. Its provider must be
+ * in the catalog, available, with a sign-in: an account whose provider went from the connect
+ * service (`needs_reconnect` with `engine_changed`) waits until the provider is back. Null while
+ * the catalog hasn't loaded, so the button never flickers away.
+ */
+export function reconnectBlock(account: Pick<Account, "provider" | "providerName">, catalog: PluginCatalog | undefined): string | null {
+  if (!catalog) return null;
+  const entry = catalog.entries.find((candidate) => candidate.kind === "account" && candidate.provider === account.provider);
+  if (entry?.available && entry.authMethods.includes("oauth")) return null;
+  if (entry?.available) return `${account.providerName} connects with a key: disconnect it, then connect it again.`;
+  return `${account.providerName} isn’t available to connect right now.`;
+}
+
 /** Whether the viewer can open a row: everyone but someone else's own account (its row only). */
 export function canOpen(plugin: Pick<Plugin, "owner">, viewerId: string): boolean {
   return plugin.owner.kind === "workspace" || plugin.owner.userId === viewerId;
@@ -231,7 +243,7 @@ export function canOpen(plugin: Pick<Plugin, "owner">, viewerId: string): boolea
 
 // The account page (W122) -----------------------------------------------------------------------
 
-/** "Gmail · Acme's · added by Dana Brooks on Nov 20". */
+/** "Notion workspace · Acme's · added by Dana Brooks on Nov 20". */
 export function accountByline(account: Account, workspaceName: string, viewerId: string): string {
   const owner = account.owner.kind === "workspace" ? `${workspaceName}’s` : account.owner.userId === viewerId ? "yours" : `${firstName(account.owner.name)}’s`;
   const added = account.createdBy
@@ -340,7 +352,7 @@ export function editLabel(plugin: PluginApproval): string | null {
   return null;
 }
 
-/** "Gmail · hello@acme.example": the account a card writes through. */
+/** "Email (IMAP) · hello@acme.example": the account a card writes through. */
 export function cardAccount(plugin: PluginApproval): string {
   return `${plugin.account.providerName} · ${plugin.account.name}`;
 }

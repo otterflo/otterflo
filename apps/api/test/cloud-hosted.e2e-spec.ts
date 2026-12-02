@@ -96,7 +96,7 @@ describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
     expect(catalog.cloud).toEqual({ mode: 'hosted', ready: true, canLink: false });
     expect(catalog.entries.find((entry: Json) => entry.provider === 'imap')).toMatchObject({ via: 'cloud', available: true, authMethods: ['credentials'] });
 
-    const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'gmail', owner: 'me' }).expect(201)).body;
+    const flow = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/connect`).send({ provider: 'notion', owner: 'me' }).expect(201)).body;
     const tab = await t.browser().get(`${path(flow.url)}?account=alex%40acme.example`).expect(302);
     await t.browser().get(path(tab.headers.location!)).expect(302);
     const done = (await alex.agent.get(`/v1/plugins/connect-flows/${flow.id}`).expect(200)).body;
@@ -108,15 +108,16 @@ describe('Otterflo Cloud on hosted Otterflo: the service token (e2e)', () => {
     const client = new Client({ name: 'claude-code', version: '1' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${key}` } } }));
     clients.push(client);
-    const result = (await client.callTool({ name: 'run_plugin_api', arguments: { api: 'gmail.search', input: { query: 'trial' } } })) as { content: Array<{ text: string }> };
+    const result = (await client.callTool({ name: 'run_plugin_api', arguments: { api: 'notion.search', input: { query: 'trial' } } })) as { content: Array<{ text: string }> };
     expect(JSON.parse(result.content[0]!.text)).toMatchObject({ status: 'done', results: [{ output: { found: true } }] });
   });
 
-  it('connects IMAP mailboxes through the connect service, and refuses Gmail over IMAP', async () => {
+  it('connects IMAP mailboxes through the connect service, and refuses Gmail over IMAP, with no other way to offer while Gmail is not in the catalog', async () => {
     const form = { owner: 'me', email: 'sales@acme.example', password: 'correct-app-password', imap: { host: 'imap.acme.example', port: 993, security: 'tls' } };
     expect((await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send({ ...form, dryRun: true }).expect(200)).body).toMatchObject({ dryRun: true, ok: true });
     const gmail = await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send({ ...form, email: 'alex@gmail.com', imap: { host: 'imap.gmail.com', port: 993, security: 'tls' } }).expect(400);
-    expect(gmail.body.error).toMatchObject({ reason: 'use_oauth', message: 'Connect Gmail instead.' });
+    expect(gmail.body.error).toMatchObject({ reason: 'use_oauth', message: 'This mailbox doesn’t connect with a password here.' });
+    expect(gmail.body.error).not.toHaveProperty('useProvider');
     const account = (await alex.agent.post(`/v1/workspaces/${ws}/plugins/accounts/imap`).send(form).expect(201)).body;
     expect(account).toMatchObject({ provider: 'imap', via: 'cloud', name: 'sales@acme.example', mail: null });
     expect(JSON.stringify(account)).not.toContain('correct-app-password');

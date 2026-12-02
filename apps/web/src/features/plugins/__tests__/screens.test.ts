@@ -52,11 +52,12 @@ describe("Settings › Plugins (W120)", () => {
     expect(html).toContain("Accounts Acme’s agents can use, each with its own access.");
     expect(html).toContain("Add plugin");
     for (const text of ["Reads run on their own", "Changes ask a person first", "Yours only run for you", "Shared ones pick their folders", "Agent rules"]) expect(html).toContain(text);
-    for (const text of ["Email", "2 connected", "alex@acme.example", "Gmail · only runs for Alex", "Yours", "Gmail · Support and Sales can use it", "Reads run · sending asks"]) expect(html).toContain(text);
+    for (const text of ["Email", "2 connected", "alex@acme.example", "Email (IMAP) · only runs for Alex", "Yours", "Email (IMAP) · Support and Sales can use it", "Reads run · sending asks"]) expect(html).toContain(text);
+    expect(html).toContain("Notion workspace · Marketing can use it");
     expect(html).toContain("GitHub · 4 repos, 3 in Files");
     expect(html).toContain("prod database · in Customer data · through Alex’s Mac");
     expect(html).toContain("Read-only");
-    expect(html).toContain('aria-label="Connect Microsoft email"');
+    expect(html).toContain('aria-label="Connect Sample Chat"');
     expect(html).toContain("Spend changes always ask");
     // Cloud never says PrimaryAPI (default 3).
     expect(html).not.toContain("PrimaryAPI");
@@ -66,7 +67,8 @@ describe("Settings › Plugins (W120)", () => {
   it("gives a member Connect chips only for their own accounts", () => {
     role = "member";
     const html = page(null, { ...CATALOG, entries: CATALOG.entries.map((entry) => ({ ...entry, connected: 0 })) });
-    expect(html).toContain('aria-label="Connect Discord"');
+    expect(html).toContain('aria-label="Connect Sample Chat"');
+    expect(html).toContain('aria-label="Connect Notion"');
     expect(html).not.toContain('aria-label="Connect GitHub"');
     expect(html).not.toContain('aria-label="Connect Postgres"');
     role = "owner";
@@ -79,9 +81,9 @@ describe("Settings › Plugins (W120)", () => {
       entries: CATALOG.entries.map((entry) => (entry.via === "cloud" ? { ...entry, available: false, reason: "not_linked" as const, connected: 0 } : { ...entry, connected: 0 })),
     });
     const html = page(null, notLinked(true), []);
-    expect(html).not.toContain('aria-label="Connect Microsoft email"');
-    expect(html).toContain('aria-label="Microsoft email: link this server to Otterflo Cloud to connect it"');
-    expect(html).toContain("Link this server to Otterflo Cloud to connect Gmail, Slack and more");
+    expect(html).not.toContain('aria-label="Connect Notion"');
+    expect(html).toContain('aria-label="Notion: link this server to Otterflo Cloud to connect it"');
+    expect(html).toContain("Link this server to Otterflo Cloud to connect Notion and more");
     expect(html).toContain(">Link this server<");
     expect(html).toContain('aria-label="Connect IMAP email"');
     expect(html).toContain('aria-label="Connect Postgres"');
@@ -89,9 +91,9 @@ describe("Settings › Plugins (W120)", () => {
     // A member sees who can link it, and the chips stay locked (default 3).
     role = "member";
     const member = page(null, notLinked(false), []);
-    expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Gmail, Slack and more.");
+    expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Notion and more.");
     expect(member).not.toContain(">Link this server<");
-    expect(member).toContain('aria-label="Gmail: link this server to Otterflo Cloud to connect it"');
+    expect(member).toContain('aria-label="Notion: link this server to Otterflo Cloud to connect it"');
     role = "owner";
   });
 
@@ -111,7 +113,7 @@ describe("An account (W122)", () => {
     });
     expect(html).toContain("hello@acme.example");
     expect(html).toContain("Connected");
-    expect(html).toContain("Gmail · Acme’s · added by Dana Brooks on Nov 20");
+    expect(html).toContain("Email (IMAP) · Acme’s · added by Dana Brooks on Nov 20");
     expect(html).toContain("Reconnect");
     for (const text of ["Reads run on their own", "Sending asks a person", "2 teams use it"]) expect(html).toContain(text);
     for (const text of ["Read email and attachments", "Write drafts", "Send email and replies", "Archive, label and move", "Delete email", "Runs", "Asks first", "Off"]) expect(html).toContain(text);
@@ -125,6 +127,27 @@ describe("An account (W122)", () => {
     expect(html).toContain("Routine · Sort the support inbox");
     expect(html).toContain("Disconnect hello@acme.example");
     expect(html).toContain("Agents stop using it now. 2 routines that need it will pause.");
+  });
+
+  it("says an account whose provider's connector went needs reconnecting once it's back, and holds Reconnect until then", () => {
+    role = "owner";
+    const message = "Otterflo Cloud changed how it connects Slack, so this sign-in ended. Reconnect Slack when it’s back in Settings › Plugins.";
+    const gone = { ...HELLO_ACCOUNT, provider: "slack", providerName: "Slack", status: "needs_reconnect" as const, statusMessage: message };
+    const html = render(createElement(AccountView, { account: gone }), (client) => {
+      client.setQueryData([...pluginKeys.actions(HELLO_ACCOUNT.id), 5], []);
+      client.setQueryData(pluginKeys.catalog("ws-1"), CATALOG);
+    });
+    expect(html).toContain("Needs reconnecting");
+    expect(html).toContain(message.replaceAll("’", "’"));
+    expect(html).toContain("Slack isn’t available to connect right now.");
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Reconnect/);
+    // Back in the catalog: Reconnect works again.
+    const back = render(createElement(AccountView, { account: gone }), (client) => {
+      client.setQueryData([...pluginKeys.actions(HELLO_ACCOUNT.id), 5], []);
+      client.setQueryData(pluginKeys.catalog("ws-1"), { ...CATALOG, entries: [...CATALOG.entries, { ...CATALOG.entries.find((entry) => entry.provider === "notion")!, provider: "slack", name: "Slack" }] });
+    });
+    expect(back).not.toContain("isn’t available to connect right now");
+    expect(back).not.toMatch(/<button[^>]*disabled=""[^>]*>Reconnect/);
   });
 
   it("shows the rules without menus, and no Reconnect or Disconnect, to someone who can't manage it", () => {
@@ -142,7 +165,7 @@ describe("Write cards (W125)", () => {
   const card = (plugin = EMAIL_CARD, viewer = ME.id, extra: Record<string, unknown> = {}) =>
     renderToStaticMarkup(
       createElement(PluginApprovalCard, {
-        approval: { id: "ap-1", title: plugin === EMAIL_CARD ? "Send this email to 3 people?" : "Post to LinkedIn as Acme?", input: plugin === EMAIL_CARD ? EMAIL_INPUT : { text: "x" }, requestedFor: { userId: ME.id, name: "Dana Brooks" }, plugin, ...extra },
+        approval: { id: "ap-1", title: plugin === EMAIL_CARD ? "Send this email to 3 people?" : "Post to Sample App as Acme?", input: plugin === EMAIL_CARD ? EMAIL_INPUT : { text: "x" }, requestedFor: { userId: ME.id, name: "Dana Brooks" }, plugin, ...extra },
         agentName: "Claude Code",
         viewerId: viewer,
         deciding: undefined,
@@ -153,7 +176,7 @@ describe("Write cards (W125)", () => {
   it("shows every address, the subject and the text of a batch, with Send to 3, Edit the draft and Not now", () => {
     const html = card();
     expect(html).toContain("Send this email to 3 people?");
-    expect(html).toContain("Gmail · hello@acme.example");
+    expect(html).toContain("Email (IMAP) · hello@acme.example");
     for (const address of ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"]) expect(html).toContain(address);
     expect(html).toContain("Your Acme trial: a quick setup call?");
     expect(html).toContain("Hi Riley, thanks for trying Acme this week.");
@@ -167,7 +190,7 @@ describe("Write cards (W125)", () => {
 
   it("shows a post's text and image, with Post now and Edit the post", () => {
     const html = card(POST_CARD);
-    expect(html).toContain("Post to LinkedIn as Acme?");
+    expect(html).toContain("Post to Sample App as Acme?");
     expect(html).toContain("Checkout is twice as fast this month.");
     // Through Otterflo's API, which fetches it for the people who see the card.
     expect(html).toContain(`src="${cardImageSrc("ap-1", "https://api.otterflo.example/media/1").replaceAll("&", "&amp;")}"`);
@@ -200,7 +223,7 @@ describe("Write cards in a chat and in the Inbox", () => {
       runId: "r1",
       tool: "otterflo:run_plugin_api",
       title: "Send this email to 3 people?",
-      details: "Claude Code would send it through Gmail · hello@acme.example.",
+      details: "Claude Code would send it through Email (IMAP) · hello@acme.example.",
       input: EMAIL_INPUT,
       requestedFor: { userId: ME.id, name: ME.name },
       status: "pending",

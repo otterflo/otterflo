@@ -5,16 +5,11 @@ import {
   Cancel01Icon,
   CheckmarkSquare02Icon,
   Clock01Icon,
-  Comment01Icon,
-  CreditCardIcon,
-  Cursor01Icon,
   FlashIcon,
   HugeiconsIcon,
   Mail01Icon,
   MailReply01Icon,
-  MessageMultiple01Icon,
   Plug01Icon,
-  ShoppingCart01Icon,
   PauseIcon,
   PlayIcon,
   RepeatIcon,
@@ -48,17 +43,13 @@ export const TRIGGER_ICONS: Record<Trigger["kind"] | FiringKind, IconSvgElement>
   plugin: PLUGIN_ICON,
 };
 
+/** An event's mark: a plug for one Otterflo no longer offers. */
+export const eventIcon = (event: string): IconSvgElement => EVENT_ICONS[event as PluginEvent] ?? PLUGIN_ICON;
+
 /** What happens in a plugin account, in W152's event column. */
 export const EVENT_ICONS: Record<PluginEvent, IconSvgElement> = {
   "email.received": Mail01Icon,
   "email.reply": MailReply01Icon,
-  "chat.message.created": MessageMultiple01Icon,
-  "chat.interaction.created": Cursor01Icon,
-  "social.comment.created": Comment01Icon,
-  "social.message.received": MessageMultiple01Icon,
-  "payments.payment.failed": CreditCardIcon,
-  "payments.dispute.created": CreditCardIcon,
-  "commerce.order.created": ShoppingCart01Icon,
 };
 
 export const TONE_TEXT: Record<Tone, string> = {

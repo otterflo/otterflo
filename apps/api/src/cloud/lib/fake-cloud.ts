@@ -128,28 +128,17 @@ export class FakeError extends Error {
 /**
  * The `provider.event` types a server may listen for (`PUT /v1/instance/provider-events`): the
  * connect service's PROVIDER_EVENT_TYPES, but `account.revoked_at_provider`, which the cloud turns
- * into `account.needs_reconnect` itself.
+ * into `account.needs_reconnect` itself. Other providers' events went with their connectors
+ * (contracts/cloud-services.md): only the IMAP watcher's `email.received`
+ * stays, beside GitHub's.
  */
 export const LISTENABLE_PROVIDER_EVENT_TYPES: readonly string[] = [
   'email.received',
-  'chat.message.created',
-  'chat.interaction.created',
-  'social.comment.created',
-  'social.mention.created',
-  'social.dm.received',
-  'social.post.published',
   'github.pull_request',
   'github.issue',
   'github.check_run.completed',
   'github.workflow_run.completed',
   'github.push',
-  'commerce.order.created',
-  'commerce.order.updated',
-  'payments.charge.succeeded',
-  'payments.charge.failed',
-  'payments.dispute.created',
-  'billing.subscription.updated',
-  'ads.lead.created',
 ];
 
 /** A pasted key the fake makes an instance for on first use: `ofck_test_<name>_<letters and digits>`. */

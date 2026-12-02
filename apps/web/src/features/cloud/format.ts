@@ -140,7 +140,7 @@ export const SERVICE_NAMES: Record<CloudServiceName, string> = { plugins: "Plugi
 /** W126's table: what each service is, what the server uses without it, and what goes to the cloud. */
 export const SERVICE_ABOUT: Record<CloudServiceName, { line: string; without: string; sends: Array<{ icon: "folder" | "arrows" | "chat" | "branch" | "lock"; text: string }>; neverStored: boolean }> = {
   plugins: {
-    line: "Gmail, Slack, Meta and more, through Otterflo’s own apps",
+    line: "Notion and more, through Otterflo’s own apps",
     without: "IMAP email, GitHub and databases",
     sends: [
       { icon: "folder", text: "Workspace names" },
@@ -208,7 +208,7 @@ export function serviceLine(
   }
   switch (service) {
     case "plugins":
-      return { text: "Gmail, Slack, Meta and more connect through Otterflo’s apps", tone: "muted" };
+      return { text: "Notion and more connect through Otterflo’s apps", tone: "muted" };
     case "models":
       return { text: "For workspaces with no model key of their own", tone: "muted" };
     case "github": {
@@ -465,7 +465,7 @@ export interface StopRow {
   line: string;
 }
 
-/** "Gmail, Slack and the rest", "Gmail and Slack", "Gmail". */
+/** "Notion, Email (IMAP) and the rest", "Notion and Email (IMAP)", "Notion". */
 function providerList(names: readonly string[], total: number): string {
   if (!names.length) return "each provider";
   if (names.length === 1) return total > 1 ? `${names[0]} and the rest` : names[0]!;

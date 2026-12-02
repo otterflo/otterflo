@@ -11,13 +11,13 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import {
   type AbilityId,
   abilitiesOf,
+  abilitiesWithApis,
   abilityOf,
   abilityTakes,
   defaultAbilityRule,
   groupOf,
   isAbility,
   isPluginRule,
-  OTHER_CHANGES,
   type PluginGroup,
   type PluginRule,
 } from '../lib/abilities.js';
@@ -112,30 +112,9 @@ export interface AccountView extends PluginView {
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
-  gmail: 'Gmail',
-  microsoft: 'Microsoft mail',
   imap: 'Email (IMAP)',
   github: 'GitHub',
-  slack: 'Slack',
-  discord: 'Discord',
-  linkedin: 'LinkedIn',
-  x: 'X',
-  instagram: 'Instagram',
-  facebook: 'Facebook',
-  tiktok: 'TikTok',
-  'tiktok-business': 'TikTok for Business',
-  youtube: 'YouTube',
-  reddit: 'Reddit',
-  'meta-ads': 'Meta Ads',
-  'google-ads': 'Google Ads',
-  'google-analytics': 'Google Analytics',
-  'search-console': 'Google Search Console',
-  'google-tag-manager': 'Google Tag Manager',
-  'google-drive': 'Google Drive',
-  bing: 'Bing Webmaster Tools',
-  stripe: 'Stripe',
-  shopify: 'Shopify',
-  cloudflare: 'Cloudflare',
+  notion: 'Notion',
 };
 
 export const providerName = (provider: string): string =>
@@ -285,14 +264,12 @@ export class PluginAccountsService {
   }
 
   abilities(account: AccountRow, apis: readonly ConnectApi[] | null): AbilityView[] {
-    const { abilities } = abilitiesOf(account.provider, account.handle);
     const counts = new Map<AbilityId, number>();
     for (const api of apis ?? []) {
       const ability = abilityOf(api);
       counts.set(ability, (counts.get(ability) ?? 0) + 1);
     }
-    const list = abilities.some((ability) => ability.id === 'change') || !counts.get('change') ? abilities : [...abilities, OTHER_CHANGES];
-    return list.map((ability) => ({
+    return abilitiesWithApis(account.provider, counts.keys()).map((ability) => ({
       id: ability.id,
       label: ability.label,
       effect: ability.id === 'read' ? 'read' : 'write',
@@ -304,7 +281,7 @@ export class PluginAccountsService {
   }
 
   private summary(account: AccountRow, abilities: readonly AbilityView[]): PluginView['rules'] {
-    const { headline } = abilitiesOf(account.provider, account.handle);
+    const { headline } = abilitiesOf(account.provider);
     const writes = abilities.filter((ability) => ability.effect === 'write');
     return {
       reads: this.ruleOf(account, 'read'),

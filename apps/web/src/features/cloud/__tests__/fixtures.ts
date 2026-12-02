@@ -42,7 +42,7 @@ export const NOT_LINKED: CloudLink = {
   links: null,
 };
 
-export const USES: CloudUses = { accounts: 12, providers: ["Gmail", "Slack", "LinkedIn"], routines: 3, workspacesOnCloudModels: 2, github: { workspaces: 1, logins: ["acme"] }, storage: { inUse: false } };
+export const USES: CloudUses = { accounts: 12, providers: ["Notion", "Email (IMAP)", "Sample App"], routines: 3, workspacesOnCloudModels: 2, github: { workspaces: 1, logins: ["acme"] }, storage: { inUse: false } };
 
 export const STORAGE_KEY: StorageKey = {
   encryption: "on",

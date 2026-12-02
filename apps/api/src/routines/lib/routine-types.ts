@@ -152,20 +152,11 @@ export interface FiringPayload {
 
 // --- plugin triggers (contracts/routines.md, "Plugin") ------------------------------------------
 
-export const PLUGIN_EVENTS = [
-  'email.received',
-  'email.reply',
-  'chat.message.created',
-  'chat.interaction.created',
-  'social.comment.created',
-  'social.message.received',
-  'payments.payment.failed',
-  'payments.dispute.created',
-  'commerce.order.created',
-] as const;
+/** The events a plugin trigger can start on: new mail, from the cloud's IMAP watcher (`provider.event` `email.received`). */
+export const PLUGIN_EVENTS = ['email.received', 'email.reply'] as const;
 export type PluginEvent = (typeof PLUGIN_EVENTS)[number];
 
-export const CONDITION_FIELDS = ['from', 'to', 'subject', 'text', 'channel', 'has_file'] as const;
+export const CONDITION_FIELDS = ['from', 'to', 'subject', 'text', 'has_file'] as const;
 export type ConditionField = (typeof CONDITION_FIELDS)[number];
 
 export const CONDITION_OPS = ['is', 'is_not', 'at', 'not_at', 'has_any', 'has_none', 'yes', 'no'] as const;
@@ -183,24 +174,14 @@ export interface PluginItem {
   from: string | null;
   to: string[];
   subject: string | null;
-  channel: string | null;
   text: string | null;
-  /** Where the person opens it at the provider, when the provider gives one ("Open in Gmail"). */
+  /** Where the person opens it at the provider, when the provider gives one. */
   url: string | null;
 }
 
 /** Why a plugin firing failed before any run. */
 export const PLUGIN_PROBLEMS = ['reconnect', 'read_off', 'not_usable', 'unreachable', 'unreadable'] as const;
 export type PluginProblemCode = (typeof PLUGIN_PROBLEMS)[number];
-
-/** Discord's button or command, as `provider.event` carries it for `chat.interaction.created`. */
-export interface PluginInteraction {
-  name: string | null;
-  userId: string | null;
-  channelId: string | null;
-  messageId: string | null;
-  values: string[];
-}
 
 /** One event a plugin firing lists, as stored (`routine_firings.plugin`). */
 export interface FiringPluginEvent {
@@ -215,8 +196,6 @@ export interface FiringPluginEvent {
   item: PluginItem | null;
   /** Why it matched, in words; the owner's only. */
   matched: string[] | null;
-  /** Discord's interaction, as the event carried it; the owner's only. */
-  interaction?: PluginInteraction | null;
 }
 
 export interface FiringPlugin {
@@ -234,6 +213,4 @@ export interface PendingPluginEvent {
   resource: { kind: string; id: string };
   occurredAt: string;
   receivedAt: string;
-  /** Only on Discord's `chat.interaction.created`: what was pressed or run. */
-  interaction?: PluginInteraction | null;
 }
