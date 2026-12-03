@@ -150,6 +150,12 @@ pub fn run() {
             // Updates (src/updates.rs): before the menu, which shows where they are.
             let key = updates::configured_key(app.handle());
             app.manage(updates::Updates::new(updates::source(cfg!(debug_assertions), &key, |name| std::env::var(name).ok())));
+            let notify = app.handle().clone();
+            app.state::<updates::Updates>().set_notifier(move || {
+                if let Some(state) = notify.try_state::<AppState>() {
+                    state.notify(Change::Updates);
+                }
+            });
             tray::create(app)?;
             updates::start(app.handle());
             #[cfg(debug_assertions)]

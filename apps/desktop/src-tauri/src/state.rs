@@ -42,6 +42,8 @@ pub enum Change {
     Agents,
     /// Show a page in the workbench window: `this-mac`, `drives`, `claude-code`, `conflict`.
     Navigate { page: String },
+    /// Where updates are moved on: checking, a download, ready to install (`updates`, src/updates.rs).
+    Updates,
 }
 
 /// An error for the person, as the bridge rejects with it.

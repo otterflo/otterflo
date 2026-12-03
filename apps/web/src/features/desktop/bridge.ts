@@ -395,6 +395,17 @@ export interface OtterfloDesktopShell {
   /** Fits the menu bar extra's window to its panel. */
   resize(height: number): Promise<void>;
   quit(): Promise<void>;
+  /** Where updates are, as the menu's item says it; null in a build that doesn't look. Missing in apps before 0.6. */
+  updates?(): Promise<DesktopUpdates | null>;
+  /** As the menu's item: installs a downloaded release and restarts, or looks now. Missing in apps before 0.6. */
+  checkForUpdates?(): Promise<void>;
+}
+
+/** The app's updates, for the menu bar panel: the native menu item's words, whether it can be chosen, this app's version. */
+export interface DesktopUpdates {
+  label: string;
+  enabled: boolean;
+  current: string;
 }
 
 /** Pages the app can ask the workbench window to show. */
@@ -408,6 +419,8 @@ export type DesktopChange =
   | { what: "sync" }
   /** D19's card changed: on, off, online, a run started or ended. */
   | { what: "mac-runs" }
+  /** Where updates are moved on: checking, a download, ready to install. */
+  | { what: "updates" }
   | { what: "navigate"; page: DesktopPage };
 
 export const DESKTOP_EVENT = "otterflo-desktop";
@@ -500,6 +513,7 @@ export function readChange(detail: unknown): DesktopChange | null {
     case "claude-code":
     case "sync":
     case "mac-runs":
+    case "updates":
       return { what };
     case "navigate": {
       const page = (detail as { page?: unknown }).page;
