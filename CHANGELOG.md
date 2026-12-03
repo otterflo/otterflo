@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.7.1](https://github.com/otterflo/otterflo/compare/v0.7.0...v0.7.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **desktop:** signing checks read their pipes to the end, so a release build can't die of SIGPIPE ([#33](https://github.com/otterflo/otterflo/issues/33)) ([18e1c39](https://github.com/otterflo/otterflo/commit/18e1c396da646c4bdffed7a2cb90cd964018f8c2))
+* **drive:** list the drive again after the upgrade, so repo folders give way to their links ([#35](https://github.com/otterflo/otterflo/issues/35)) ([5e1214f](https://github.com/otterflo/otterflo/commit/5e1214ffc2e8926cbbed2eb8893417e4f010d8ae))
+
 ## [0.7.0](https://github.com/otterflo/otterflo/compare/v0.6.0...v0.7.0) (2026-12-03)
 
 
