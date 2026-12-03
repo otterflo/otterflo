@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/otterflo/otterflo/compare/v0.5.0...v0.6.0) (2026-12-03)
+
+
+### Features
+
+* **desktop:** check for updates from the menu bar panel ([#29](https://github.com/otterflo/otterflo/issues/29)) ([8e96fce](https://github.com/otterflo/otterflo/commit/8e96fce8f9c57d4e4907751c7f54c2e91652e860))
+
 ## [0.5.0](https://github.com/otterflo/otterflo/compare/v0.4.0...v0.5.0) (2026-12-02)
 
 
