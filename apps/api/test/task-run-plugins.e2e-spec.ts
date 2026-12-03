@@ -144,7 +144,7 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     samNotion = await connect(sam, { provider: 'notion', owner: 'me' }, 'sam@acme.example');
     acme = await connectKey(alex, { owner: 'workspace', usedBy: [{ teamId: sales.id }] }, 'sample-key-acme-sales-0001');
     // The workspace's other Sample App account, for one folder of Sales only.
-    acmeLeads = await connectKey(alex, { owner: 'workspace', usedBy: [{ teamId: sales.id, folder: '/Sales/Leads' }] }, 'sample-key-acme-leads-0001');
+    acmeLeads = await connectKey(alex, { owner: 'workspace', usedBy: [{ teamId: sales.id, folder: '/Sales/projects/Leads' }] }, 'sample-key-acme-leads-0001');
   });
 
   afterAll(async () => {

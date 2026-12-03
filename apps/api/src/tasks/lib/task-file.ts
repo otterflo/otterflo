@@ -10,7 +10,7 @@
 //   started_by: user:<id>
 //   labels: [email, launch]
 //   due: 2026-12-04
-//   design: /Marketing/Spring launch/Social posts
+//   design: /Marketing/projects/Spring launch/Social posts
 //   rank: a0V
 //   ---
 //
@@ -108,7 +108,7 @@ const EXAMPLE: Record<TaskField, string> = {
   startedBy: 'started_by: user:<id>',
   labels: 'labels: [email, launch]',
   due: 'due: 2026-12-04',
-  design: 'design: /Marketing/Spring launch/Social posts',
+  design: 'design: /Marketing/projects/Spring launch/Social posts',
   rank: 'rank: a0',
 };
 
@@ -382,7 +382,7 @@ function readTask(text: string, fileName: string): TaskRead {
     if (!design) {
       cannot(
         'design',
-        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/Spring launch/Social posts, or remove the line.`,
+        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/projects/Spring launch/Social posts, or remove the line.`,
       );
     }
   } else {

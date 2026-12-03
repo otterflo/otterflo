@@ -301,7 +301,7 @@ const reviewer = z
   .describe('Who approves the task: "user:<id>", a person in the workspace');
 const design = z
   .string()
-  .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/Spring launch/Social posts')
+  .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/projects/Spring launch/Social posts')
   .describe('The design the task tracks: the path of its folder (it holds design.json)');
 
 function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {

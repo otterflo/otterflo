@@ -29,7 +29,7 @@ export class ProjectIndexRow {
   @Column({ type: 'uuid', nullable: true })
   folderNodeId: string | null;
 
-  /** The folder's path, "/Marketing/Spring launch". */
+  /** The folder's path, "/Marketing/projects/Spring launch". */
   @Column({ type: 'text' })
   path: string;
 

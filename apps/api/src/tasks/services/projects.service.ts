@@ -6,7 +6,18 @@ import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import { type ProjectRow, TaskIndexService } from './task-index.service.js';
 import { type RefResolver, TaskAccessService, type TaskScope } from './task-access.service.js';
-import { basename, dirname, joinPath, MAX_TASK_FILE_BYTES, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
+import {
+  basename,
+  dirname,
+  isReservedProjectName,
+  joinPath,
+  MAX_TASK_FILE_BYTES,
+  PROJECTS_FOLDER,
+  projectsFolderIsFileMessage,
+  reservedProjectNameMessage,
+  TASKS_FOLDER,
+  tooLargeMessage,
+} from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
 import {
   DEFAULT_PROJECT_STATUS,
@@ -22,16 +33,18 @@ const MARKDOWN = mediaTypeFor(PROJECT_FILE_NAME);
 /** Saves retried when someone else saves project.md at the same moment. */
 const SAVE_ATTEMPTS = 3;
 
-/** A team's tasks/ folder holds its tasks, so no project may take that name. */
+/**
+ * A team's tasks/ folder holds its tasks and its projects/ folder its projects, so no project may
+ * take either name (contracts/tasks-api.md, "The projects folder").
+ */
 function checkProjectName(name: string): void {
-  if (name.trim().toLowerCase() === TASKS_FOLDER) {
-    throw invalid(`"${name.trim()}" is the folder that holds a team's tasks, so it can't be a project's name. Pick another name.`);
-  }
+  if (isReservedProjectName(name)) throw invalid(reservedProjectNameMessage(name));
 }
 
 /**
- * Projects: a folder in a team folder, with its details in project.md and its tasks in tasks/.
- * Every change goes through the storage service as the person acting.
+ * Projects: a folder in the team folder's projects/ folder, with its details in project.md and its
+ * tasks in tasks/ (one elsewhere in the team folder counts too). Every change goes through the
+ * storage service as the person acting.
  */
 @Injectable()
 export class ProjectsService {
@@ -55,8 +68,9 @@ export class ProjectsService {
   }
 
   /**
-   * Creates /<Team>/<Project>/ with project.md and an empty tasks/ folder. A folder that
-   * already exists without a project.md becomes the project.
+   * Creates /<Team>/projects/<Project>/ with project.md and an empty tasks/ folder, and the team's
+   * projects/ folder when it isn't there yet (contracts/tasks-api.md, "The projects folder"). A
+   * folder in projects/ that already exists without a project.md becomes the project.
    */
   async create(actor: Actor, workspaceId: string, input: CreateProjectDto): Promise<ProjectDto> {
     checkProjectName(input.name);
@@ -68,7 +82,8 @@ export class ProjectsService {
     try {
       const root = await storage.node(team.rootId);
       if (!root) throw notFound(`The ${team.name} team folder was not found.`);
-      const folder = await this.projectFolder(storage, root, input.name);
+      const projects = await storage.folderIn(root, PROJECTS_FOLDER, projectsFolderIsFileMessage);
+      const folder = await this.projectFolder(storage, projects, input.name);
       if (await storage.files.resolve(joinPath(folder.path, PROJECT_FILE_NAME))) {
         throw conflict(`${folder.path} is already a project.`);
       }
@@ -98,7 +113,7 @@ export class ProjectsService {
     }
   }
 
-  /** Changes a project. Renaming renames its folder; the rest is saved in project.md. */
+  /** Changes a project. Renaming renames its folder, where it is; the rest is saved in project.md. */
   async update(actor: Actor, projectId: string, input: UpdateProjectDto): Promise<ProjectDto> {
     if (input.name !== undefined) checkProjectName(input.name);
     const { row, scope } = await this.find(actor, projectId);
@@ -176,14 +191,14 @@ export class ProjectsService {
     return { row, scope };
   }
 
-  /** The project folder in a team folder: an existing folder of that name, or a new one. */
-  private async projectFolder(storage: TaskStorage, root: StorageNode, name: string): Promise<StorageNode> {
-    const existing = await storage.files.resolve(joinPath(root.path, name));
+  /** The project folder in a team's projects/ folder: an existing folder of that name, or a new one. */
+  private async projectFolder(storage: TaskStorage, projects: StorageNode, name: string): Promise<StorageNode> {
+    const existing = await storage.files.resolve(joinPath(projects.path, name));
     if (existing) {
       if (existing.kind === 'file') throw conflict(`${existing.path} is a file. Pick another name for the project.`);
       return existing;
     }
-    return storage.folderIn(root, name);
+    return storage.folderIn(projects, name);
   }
 
   private async leadRef(scope: TaskScope, userId: string): Promise<string> {

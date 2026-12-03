@@ -168,10 +168,10 @@ describe('agents working on tasks (e2e)', () => {
     expect(ctx.instruction).toBe(
       'Work on the task MKT-1: Draft launch emails\n\n' +
         'Three emails: announcement, reminder, last call.\n\n' +
-        "The task's file is /Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/Spring launch, " +
+        "The task's file is /Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/projects/Spring launch, " +
         "and save what you make there. Don't change the task's status: it moves to In review when you finish.",
     );
-    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'ask_before_changes' }, folder: '/Marketing/Spring launch', rules: {} });
+    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'ask_before_changes' }, folder: '/Marketing/projects/Spring launch', rules: {} });
   });
 
   it('answers 409 while a run is on the task; other tasks can run at the same time', async () => {
@@ -231,7 +231,7 @@ describe('agents working on tasks (e2e)', () => {
       status: 'finished',
       summary: 'Drafted the three emails.',
       usage: { inputTokens: 900, outputTokens: 300, costCents: 0.5 },
-      changedFiles: ['/Marketing/Spring launch/Launch emails.md'],
+      changedFiles: ['/Marketing/projects/Spring launch/Launch emails.md'],
     });
     await waitForTask('MKT-1', 'in_review');
     const reviewed = await task('MKT-1');
@@ -267,7 +267,7 @@ describe('agents working on tasks (e2e)', () => {
           id: first.id,
           status: 'finished',
           summary: 'Drafted the three emails.',
-          changedFiles: ['/Marketing/Spring launch/Launch emails.md'],
+          changedFiles: ['/Marketing/projects/Spring launch/Launch emails.md'],
           usage: { inputTokens: 900, outputTokens: 300, costCents: 0.5 },
         }),
       },
@@ -347,7 +347,7 @@ describe('agents working on tasks (e2e)', () => {
     await emit(watched.id, 'run.started');
     const approvalId = randomUUID();
     await emit(watched.id, 'approval.requested', {
-      approval: { id: approvalId, tool: 'write_file', title: 'Save banner.md', details: 'Otterflo wants to save /Marketing/Spring launch/banner.md.', input: {} },
+      approval: { id: approvalId, tool: 'write_file', title: 'Save banner.md', details: 'Otterflo wants to save /Marketing/projects/Spring launch/banner.md.', input: {} },
     });
     await waitForRun(watched.id, 'waiting_approval');
 

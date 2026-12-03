@@ -214,11 +214,11 @@ MKT_TEAM=$(get '[t["id"] for t in d if t["name"] == "Marketing"][0]')
 
 api POST "/v1/workspaces/$WS/projects" "{\"teamId\":\"$MKT_TEAM\",\"name\":\"Spring launch\"}"
 [ "$STATUS" = 201 ] || fail "create project"; PROJECT=$(get 'd["id"]')
-st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/project.md')"
+st GET "/v1/resolve?path=$(urlpath '/Marketing/projects/Spring launch/project.md')"
 [ "$STATUS" = 200 ] || fail "project.md was written"
-st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/tasks')"
+st GET "/v1/resolve?path=$(urlpath '/Marketing/projects/Spring launch/tasks')"
 [ "$STATUS" = 200 ] && [ "$(get 'd["kind"]')" = folder ] || fail "tasks/ folder was created"
-ok "create project: /Marketing/Spring launch/ with project.md and tasks/"
+ok "create project: /Marketing/projects/Spring launch/ with project.md and tasks/"
 
 api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"projectId\":\"$PROJECT\",\"title\":\"Draft launch emails\"}"
 [ "$STATUS" = 201 ] || fail "create task"; TASK=$(get 'd["id"]'); TASK_PATH=$(get 'd["path"]')
@@ -370,7 +370,7 @@ if [ "${SMOKE_OPENCODE:-0}" != 1 ]; then
 elif [ "${SMOKE_SANDBOX:-docker}" = docker ] && ! docker image inspect "$OPENCODE_IMAGE" >/dev/null 2>&1; then
   echo "  skip  OpenCode in a sandbox: build its image first (make sandbox-image)"
 else
-  NOTES="/Marketing/Spring launch/notes-from-opencode.md"
+  NOTES="/Marketing/projects/Spring launch/notes-from-opencode.md"
   stop_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
   trap 'stop_model; rm -rf "$work"' EXIT
   stop_model
@@ -420,11 +420,11 @@ else
   [ "$(get 'd["status"]')" = finished ] || fail "OpenCode finishes the task (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
   [ "$asked" = " shell write_file" ] || fail "the approval cards were: $asked"
   ok "approve the cards:$asked (each expires if nobody answers); the sandbox had a network of its own"
-  [ "$(get '"/Marketing/Spring launch/hello.txt" in d["changedFiles"]')" = True ] || fail "the run changed hello.txt"
+  [ "$(get '"/Marketing/projects/Spring launch/hello.txt" in d["changedFiles"]')" = True ] || fail "the run changed hello.txt"
   [ "$(get 'd["usage"]["inputTokens"] > 0')" = True ] || fail "the model proxy counted tokens"
   ok "OpenCode finished: $(get 'd["summary"]') ($(get 'd["usage"]["inputTokens"]') tokens in, counted by the model proxy)"
 
-  st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/hello.txt')"
+  st GET "/v1/resolve?path=$(urlpath '/Marketing/projects/Spring launch/hello.txt')"
   [ "$STATUS" = 200 ] || fail "hello.txt was saved back"; st GET "/v1/nodes/$(get 'd["id"]')/content"
   grep -q 'hello from the sandbox' "$work/body" || fail "hello.txt holds what the agent wrote"
   st GET "/v1/resolve?path=$(urlpath "$NOTES")"
@@ -462,7 +462,7 @@ elif [ "$($compose exec -T runner printenv MODEL_PROXY_ANTHROPIC_URL 2>/dev/null
   echo "  skip  Claude Code in a sandbox: start the stack with MODEL_PROXY_ANTHROPIC_URL=$SCRIPTED_ANTHROPIC make up"
 else
   # A project of its own, so its hello.txt is new even after the OpenCode run.
-  CC_FOLDER="/Marketing/Claude Code check"
+  CC_FOLDER="/Marketing/projects/Claude Code check"
   CC_NOTES="$CC_FOLDER/notes-from-claude-code.md"
   stop_anthropic() { $compose exec -T app pkill -f scripted-anthropic.mjs >/dev/null 2>&1 || true; }
   trap 'stop_anthropic; rm -rf "$work"' EXIT

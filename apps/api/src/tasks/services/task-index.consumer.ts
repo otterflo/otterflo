@@ -29,8 +29,8 @@ export const failuresKey = (entryId: string) => `otterflo:tasks-index:failures:$
 /** Postgres and network errors that pass when the service comes back. */
 const TRANSIENT_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT', '57P01', '57P03', '08001', '08006']);
 
-/** Failures that say nothing about the event itself: the event is retried until they pass. */
-function isTransient(error: unknown): boolean {
+/** Failures that say nothing about the event itself (storage or Postgres being down): the event is retried until they pass. */
+export function isTransient(error: unknown): boolean {
   if (error instanceof StorageError) return error.unavailable || error.status === 401;
   const code = (error as { code?: unknown; driverError?: { code?: unknown } } | null)?.driverError?.code ?? (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' && TRANSIENT_CODES.has(code);

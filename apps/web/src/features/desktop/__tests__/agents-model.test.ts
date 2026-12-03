@@ -12,6 +12,7 @@ import {
   cantSyncOf,
   desktopAgents,
   isKeptAside,
+  lastUsedAgo,
   movedFilePath,
   pointerFileHint,
   readOnlyOf,
@@ -41,7 +42,7 @@ const AGENTS: DesktopAgent[] = [
   agent({}),
   agent({ id: "github-copilot", name: "VS Code with Copilot", found: true, version: null }),
   agent({ id: "grok-build", name: "Grok Build", found: false, version: null }),
-  agent({ id: "codex", name: "Codex", file: ".codex/config.toml", on: true, state: "waiting", firstSteps: "Trust ~/Code/acme in Codex, then run codex mcp login otterflo" }),
+  agent({ id: "codex", name: "Codex", file: ".codex/config.toml", on: true, state: "waiting", firstSteps: "Start codex in ~/Code/acme and trust the folder" }),
   agent({ id: "kiro", name: "Kiro", file: ".kiro/settings/mcp.json", found: false, version: null }),
 ];
 
@@ -68,10 +69,23 @@ describe("the Agents card", () => {
 
   it("words each state as the contract does", () => {
     expect(agentStateLine(agent({}))).toEqual({ text: "Not connected", tone: "off" });
-    expect(agentStateLine(agent({ on: true, state: "waiting" }))).toEqual({ text: "Connected · sign in from Claude Code", tone: "waiting" });
-    expect(agentStateLine(agent({ on: true, state: "signedIn" }))).toEqual({ text: "Signed in", tone: "ok" });
+    expect(agentStateLine(agent({ on: true, state: "waiting" }))).toEqual({ text: "Connected · not used yet", tone: "waiting" });
+    const now = new Date("2026-12-03T10:00:00Z");
+    expect(agentStateLine(agent({ on: true, state: "signedIn", lastUsedAt: "2026-12-03T09:58:00Z" }), now)).toEqual({ text: "Connected · last used 2 minutes ago", tone: "ok" });
+    // An app from before the helper says only that it is connected.
+    expect(agentStateLine(agent({ on: true, state: "signedIn" }), now)).toEqual({ text: "Connected", tone: "ok" });
     expect(agentStateLine(agent({ state: "failed", message: "The file couldn't be written: disk full" })).text).toBe("The file couldn't be written: disk full");
     expect(agentStateLine(agent({ state: "failed" })).tone).toBe("failed");
+  });
+
+  it("says when an agent last used its entry", () => {
+    const now = new Date("2026-12-03T10:00:00Z");
+    expect(lastUsedAgo(null, now)).toBeNull();
+    expect(lastUsedAgo("not a time", now)).toBeNull();
+    expect(lastUsedAgo("2026-12-03T09:59:30Z", now)).toBe("just now");
+    expect(lastUsedAgo("2026-12-03T09:59:00Z", now)).toBe("1 minute ago");
+    expect(lastUsedAgo("2026-12-03T07:00:00Z", now)).toBe("3 hours ago");
+    expect(lastUsedAgo("2026-11-28T10:00:00Z", now)).toBe("5 days ago");
   });
 
   it("says whether each agent is on this Mac", () => {
@@ -103,6 +117,7 @@ describe("the Agents card", () => {
   it("describes where the agents work", () => {
     const view = { target: "folder" } as AgentsView;
     expect(agentsDescription(view, "~/Code/acme")).toContain("work in ~/Code/acme");
+    expect(agentsDescription(view, "~/Code/acme")).not.toContain("sign in");
     expect(agentsDescription({ target: "drive" } as AgentsView, "~/Otterflo/Acme")).toContain("work in this drive");
   });
 

@@ -48,7 +48,7 @@ export class SessionDto {
   @ApiProperty({ type: SessionAgentDto, description: 'The agent of its last run.' })
   agent: SessionAgentDto;
 
-  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Spring launch', description: 'The folder its sandbox holds a copy of, or null.' })
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch', description: 'The folder its sandbox holds a copy of, or null.' })
   folder: string | null;
 
   @ApiProperty({ type: String, format: 'uuid', nullable: true })

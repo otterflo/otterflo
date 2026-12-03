@@ -107,7 +107,7 @@ const path = z
   .string()
   .min(1)
   .max(4096)
-  .describe("The workspace path of the design: a folder holding design.json, such as /Marketing/Spring launch/Social posts (an older design's may end in .design)");
+  .describe("The workspace path of the design: a folder holding design.json, such as /Marketing/projects/Spring launch/Social posts (an older design's may end in .design)");
 const artboard = z.string().min(1).max(200).describe("The artboard's id (8 characters), or its name when only one artboard has that name");
 const oid = z
   .string()
@@ -140,7 +140,7 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
         "workspace's brand kit: social-posts (Instagram, LinkedIn, Story), one-pager (letter, with a live data placeholder), slide-deck, ad-set, " +
         'email-header or blank. Missing folders are made; a name another folder or file has is refused. Then read design_get_info and change the copy and layout.',
       inputSchema: {
-        path: path.describe('Where the new design goes: the new folder, such as /Marketing/Spring launch/Social posts'),
+        path: path.describe('Where the new design goes: the new folder, such as /Marketing/projects/Spring launch/Social posts'),
         template: z.enum(templateIds).optional().describe('The template to start from. Without one the design has no artboards yet.'),
       },
       annotations: writes,

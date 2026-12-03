@@ -132,7 +132,7 @@ describe('MCP task tools (e2e)', () => {
       assignee: { id: 'agent:claude-code', name: 'Claude Code' },
       team: 'Marketing',
       project: 'Spring launch',
-      path: '/Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md',
+      path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md',
       version: 1,
       createdBy: 'Claude Code for Alex Morgan',
     });

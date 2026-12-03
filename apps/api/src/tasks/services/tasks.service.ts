@@ -135,7 +135,7 @@ function rowError(row: Pick<TaskRow, 'error' | 'task_id' | 'owns_id' | 'duplicat
 function designPath(value: string | null | undefined): string | null | undefined {
   if (value === undefined || value === null) return value;
   const path = readDesignPath(value);
-  if (!path) throw invalid(`design must be the path of a design's folder, such as /Marketing/Spring launch/Social posts.`);
+  if (!path) throw invalid(`design must be the path of a design's folder, such as /Marketing/projects/Spring launch/Social posts.`);
   return path;
 }
 

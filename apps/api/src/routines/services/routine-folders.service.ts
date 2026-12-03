@@ -20,7 +20,7 @@ export interface FolderRef {
   rootId: string;
   /** The folder's own name: the project's, else the team's. */
   name: string;
-  /** `/Marketing`, or `/Marketing/Spring launch`. */
+  /** `/Marketing`, or `/Marketing/projects/Spring launch`. */
   path: string;
   teamName: string;
 }
