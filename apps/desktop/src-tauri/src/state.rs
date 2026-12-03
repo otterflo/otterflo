@@ -831,6 +831,12 @@ impl AppState {
         }
     }
 
+    /// A signed-in person's workspace's name, for the sentences `otterflo-mcp` shows.
+    pub fn known_workspace_name(&self, user_id: &str, workspace_id: &str) -> Option<String> {
+        let accounts = self.accounts.lock().unwrap();
+        accounts.accounts.iter().filter(|account| account.user_id == user_id).flat_map(|account| account.workspaces.iter()).find(|ws| ws.id == workspace_id).map(|ws| ws.name.clone())
+    }
+
     /// `~/Library/Application Support/Otterflo`: the hook's socket and the drives' folders, where
     /// the helper, signed with no entitlements, can reach them. Made 0700.
     pub fn hook_dir(&self) -> anyhow::Result<PathBuf> {

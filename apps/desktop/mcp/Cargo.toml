@@ -1,0 +1,35 @@
+# `otterflo-mcp`: the stdio MCP server every pointer file starts on a Mac with the Otterflo app
+# (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac"), and the protocol the app
+# shares with it.
+#
+# A crate of its own, as `otterflo-hook` is: it ships in the app at Contents/Helpers/otterflo-mcp,
+# signed without the app's entitlements, and starts fast since it links no WebKit. It asks the app
+# for a short-lived access token over a local socket and bridges the agent's stdio to the
+# workspace's Streamable HTTP address with it. The app depends on its library half.
+[package]
+name = "otterflo-mcp"
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+license = "AGPL-3.0-only"
+# Its workspace is the app's (src-tauri), not the repository's.
+workspace = "../src-tauri"
+
+[lib]
+name = "otterflo_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "otterflo-mcp"
+path = "src/main.rs"
+
+# The versions the app already locks: the helper adds no crate.
+[dependencies]
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+tokio = { version = "=1.54.1", features = ["macros", "net", "io-util", "io-std", "process", "rt", "sync", "time"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["native-tls"] }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

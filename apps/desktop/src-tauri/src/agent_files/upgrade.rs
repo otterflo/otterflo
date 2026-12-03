@@ -3,7 +3,8 @@
 //! otterflo-<slug>` with a workspace API key) is removed with `claude mcp remove`, its key deleted,
 //! and Claude Code's switch turned on with OAuth instead. The person's own root files moved aside
 //! (generated.rs) can become their personal instructions ("Add to my instructions"). The same
-//! `claude mcp add` and `remove` keep a drive clone's URL-only entry (local_mcp.rs).
+//! `claude mcp add` and `remove` keep a drive clone's entry, which starts `otterflo-mcp`
+//! (local_mcp.rs).
 
 use std::path::Path;
 use std::time::Duration;
@@ -11,7 +12,7 @@ use std::time::Duration;
 use tokio::process::Command;
 
 /// What the Agents card says once the key connection is replaced.
-pub const UPGRADED: &str = "Claude Code now signs in to Otterflo: run /mcp in it once.";
+pub const UPGRADED: &str = "Claude Code now reaches Otterflo through this app: nothing to sign in to.";
 
 /// The person's instructions may be at most this long (contracts/agents-anywhere.md, "AGENTS.md").
 pub const PERSONAL_LIMIT: usize = 4_000;
@@ -37,10 +38,12 @@ pub fn redact(output: &str) -> String {
         .join("\n")
 }
 
-/// `claude mcp add --scope local --transport http <server> <url>`: the URL-only entry for one
-/// folder ("Also when started in a subfolder"; local_mcp.rs).
-pub fn add_args(name: &str, url: &str) -> Vec<String> {
-    ["mcp", "add", "--scope", "local", "--transport", "http", name, url].into_iter().map(str::to_string).collect()
+/// `claude mcp add --scope local <server> -- <otterflo-mcp> --user … --workspace … --agent …`: the
+/// entry for one folder, starting the helper over stdio (local_mcp.rs).
+pub fn add_args(name: &str, command: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = ["mcp", "add", "--scope", "local", name, "--"].into_iter().map(str::to_string).collect();
+    args.extend(command.iter().cloned());
+    args
 }
 
 /// Claude Code's answer when the server is there already: adding it again is fine.
@@ -72,8 +75,8 @@ pub async fn remove_key_connection(claude: &Path, folder: &Path, path_var: &str,
 }
 
 /// `claude mcp add --scope local …` in `folder`, the same way. Ok when it is there.
-pub async fn add_local_server(claude: &Path, folder: &Path, path_var: &str, name: &str, url: &str) -> anyhow::Result<()> {
-    let (ok, text) = run_claude(claude, folder, path_var, add_args(name, url)).await?;
+pub async fn add_local_server(claude: &Path, folder: &Path, path_var: &str, name: &str, command: &[String]) -> anyhow::Result<()> {
+    let (ok, text) = run_claude(claude, folder, path_var, add_args(name, command)).await?;
     if ok || says_exists(&text) {
         return Ok(());
     }
@@ -110,11 +113,10 @@ mod tests {
     }
 
     #[test]
-    fn adds_the_url_only_entry_for_one_folder() {
-        assert_eq!(
-            add_args("otterflo-acme", "http://api.otterflo.localhost:4300/mcp/w/w1"),
-            ["mcp", "add", "--scope", "local", "--transport", "http", "otterflo-acme", "http://api.otterflo.localhost:4300/mcp/w/w1"]
-        );
+    fn adds_the_helpers_entry_for_one_folder() {
+        let helper = "/Applications/Otterflo.app/Contents/Helpers/otterflo-mcp";
+        let command: Vec<String> = [helper, "--user", "u1", "--workspace", "w1", "--agent", "claude-code"].map(str::to_string).to_vec();
+        assert_eq!(add_args("otterflo", &command), ["mcp", "add", "--scope", "local", "otterflo", "--", helper, "--user", "u1", "--workspace", "w1", "--agent", "claude-code"]);
         assert!(says_exists("MCP server otterflo-acme already exists in local config"));
         assert!(!says_exists("Permission denied"));
     }

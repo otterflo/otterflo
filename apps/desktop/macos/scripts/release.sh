@@ -145,6 +145,7 @@ built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Co
 [[ "$built" == "$version" ]] || die "the app says version $built, not $version"
 [[ -d "$app/Contents/PlugIns/OtterfloDrive.appex" ]] || die "the app has no drive extension"
 [[ -x "$app/Contents/Helpers/otterflo-hook" ]] || die "the app has no hook helper"
+[[ -x "$app/Contents/Helpers/otterflo-mcp" ]] || die "the app has no MCP helper"
 
 notarize() {
   local file="$1" result id status
@@ -164,9 +165,9 @@ notarize() {
 
 if [[ -z "$unsigned" ]]; then
   # 1, again: the app's own signature, with its entitlements, the hardened runtime and a timestamp
-  # whatever Tauri passed; the extension and the helper are signed already, inside it.
+  # whatever Tauri passed; the extension and the helpers are signed already, inside it.
   otterflo_sign "$app" "$identity" "$here/build/Otterflo.entitlements"
-  for code in "$app/Contents/Helpers/otterflo-hook" "$app/Contents/PlugIns/OtterfloDrive.appex" "$app"; do
+  for code in "$app/Contents/Helpers/otterflo-hook" "$app/Contents/Helpers/otterflo-mcp" "$app/Contents/PlugIns/OtterfloDrive.appex" "$app"; do
     otterflo_check_signed "$code" "$team" || exit 1
   done
   codesign --verify --deep --strict --verbose=2 "$app"

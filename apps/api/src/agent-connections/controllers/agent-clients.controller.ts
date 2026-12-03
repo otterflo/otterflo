@@ -8,12 +8,13 @@ import {
   ApiOkResponse,
   ApiOperation,
   ApiTags,
+  ApiTooManyRequestsResponse,
 } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
-import { AgentClientDto, CreateAgentClientDto } from '../dto/agent-connections.dto.js';
+import { AgentClientDto, AgentClientTokenDto, CreateAgentClientDto } from '../dto/agent-connections.dto.js';
 import { AgentClientsService } from '../services/agent-clients.service.js';
 import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
@@ -50,6 +51,23 @@ export class AgentClientsController {
   @ApiOkResponse({ type: AgentClientDto, isArray: true })
   list(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<AgentClientDto[]> {
     return this.clients.list(actor, id);
+  }
+
+  @Post(':clientId/token')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'An access token for an agent, through the Otterflo app',
+    description:
+      'For the Otterflo app’s helper on this computer: a 10-minute access token for the workspace’s MCP address, as an OAuth sign-in gives, ' +
+      'for the caller’s own client. Makes or reuses the agent’s connection, listed under Connected agents. No refresh token: the app asks again. ' +
+      'The Otterflo app only, with its desktop session; 60 a minute per client.',
+  })
+  @ApiOkResponse({ type: AgentClientTokenDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'Not the Otterflo app’s desktop session.' })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'Not the caller’s client in this workspace.' })
+  @ApiTooManyRequestsResponse({ type: ErrorResponse, description: 'More than 60 this minute for this client.' })
+  token(@CurrentActor() actor: Actor, @Param('id') id: string, @Param('clientId') clientId: string): Promise<AgentClientTokenDto> {
+    return this.clients.token(actor, id, clientId);
   }
 
   @Delete(':clientId')

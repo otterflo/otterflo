@@ -1,12 +1,13 @@
 /**
  * The Agents card on Settings › This Mac (contracts/agents-anywhere.md, "Connect, per agent"):
  * the bridge's agents for one workspace on this Mac, and the card's words. Each agent the app
- * writes a pointer file for signs in to Otterflo itself (OAuth) with a client the app made for
- * this Mac; the switch writes or removes that file.
+ * writes a pointer file for starts the app's own helper, which gets the agent's tokens from the
+ * app ("Through the Otterflo app on this Mac"): nothing to sign in to. The switch writes or
+ * removes that file.
  */
 import { desktopBridge, type AccountOption, type OtterfloDesktop } from "./bridge";
 
-/** `off`; `waiting`: the pointer file is written, no sign-in yet; `signedIn`; `failed`: why is in `message`. */
+/** `off`; `waiting`: the pointer file is written, the agent hasn't used it yet; `signedIn`: it has; `failed`: why is in `message`. */
 export type AgentConnectState = "off" | "waiting" | "signedIn" | "failed";
 
 /** One agent the app writes a pointer file for. */
@@ -24,9 +25,11 @@ export interface DesktopAgent {
   /** Its switch. */
   on: boolean;
   state: AgentConnectState;
+  /** When the agent last got a token from the app, for `signedIn`. Apps from before the helper leave it out. */
+  lastUsedAt?: string | null;
   /** Why, for `failed`. */
   message: string | null;
-  /** What to do once, for `waiting`: "Start claude in ~/Code/acme, allow otterflo, then run /mcp". */
+  /** What to do once, for `waiting`: "Start claude in ~/Code/acme and allow otterflo". */
   firstSteps: string | null;
   /** The name its tools are under: `otterflo`, Gemini CLI's `otterflo-<slug>`. */
   server: string;
@@ -56,7 +59,7 @@ export interface AgentsView {
   /** "Something keeps changing AGENTS.md on this Mac.", or why the files couldn't be read. */
   problem: string | null;
   moved: MovedAgentFile[];
-  /** "Claude Code now signs in to Otterflo: run /mcp in it once." after the key connection's upgrade. */
+  /** "Claude Code now reaches Otterflo through this app: nothing to sign in to." after the key connection's upgrade. */
   notice: string | null;
 }
 
@@ -102,13 +105,29 @@ export function agentLogoName(id: string): string {
 
 export type AgentTone = "off" | "waiting" | "ok" | "failed";
 
+/** "just now", "2 minutes ago", "3 hours ago", "5 days ago": when an agent last used its entry. */
+export function lastUsedAgo(iso: string | null | undefined, now: Date = new Date()): string | null {
+  if (!iso) return null;
+  const seconds = Math.floor((now.getTime() - new Date(iso).getTime()) / 1000);
+  if (!Number.isFinite(seconds)) return null;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 1) return "just now";
+  const ago = (count: number, unit: string) => `${count} ${unit}${count === 1 ? "" : "s"} ago`;
+  if (minutes < 60) return ago(minutes, "minute");
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return ago(hours, "hour");
+  return ago(Math.floor(hours / 24), "day");
+}
+
 /** The row's state, as the contract's table words it. */
-export function agentStateLine(agent: DesktopAgent): { text: string; tone: AgentTone } {
+export function agentStateLine(agent: DesktopAgent, now: Date = new Date()): { text: string; tone: AgentTone } {
   switch (agent.state) {
-    case "signedIn":
-      return { text: "Signed in", tone: "ok" };
+    case "signedIn": {
+      const ago = lastUsedAgo(agent.lastUsedAt, now);
+      return { text: ago ? `Connected · last used ${ago}` : "Connected", tone: "ok" };
+    }
     case "waiting":
-      return { text: `Connected · sign in from ${agent.name}`, tone: "waiting" };
+      return { text: "Connected · not used yet", tone: "waiting" };
     case "failed":
       return { text: agent.message ?? "It couldn’t be connected. Try again.", tone: "failed" };
     default:
@@ -149,7 +168,7 @@ export function pointerFileHint(agent: DesktopAgent, agents: readonly DesktopAge
 /** The card's description line. */
 export function agentsDescription(view: AgentsView | null | undefined, displayRoot: string | null): string {
   const where = view?.target === "drive" ? "this drive" : displayRoot ? displayRoot : "this folder";
-  return `Your own agents sign in to Otterflo with your account and work in ${where}, with the same tools, rules and approvals as on the web.`;
+  return `Your own agents reach Otterflo through this app with your account and work in ${where}, with the same tools, rules and approvals as on the web.`;
 }
 
 /** `/Users/alex/Code/acme` + `.otterflo/your-files/AGENTS.md`. */

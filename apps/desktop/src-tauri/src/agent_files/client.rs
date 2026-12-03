@@ -48,6 +48,37 @@ pub struct AppClient {
     pub state: Option<String>,
 }
 
+/// An access token for an app-made client (`POST …/agent-clients/:clientId/token`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct IssuedToken {
+    pub access_token: String,
+    /// Unix seconds.
+    pub expires_at: u64,
+}
+
+/// Never prints the token.
+impl std::fmt::Debug for IssuedToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IssuedToken").field("expires_at", &self.expires_at).finish_non_exhaustive()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct IssuedBody {
+    access_token: String,
+    expires_at: serde_json::Value,
+}
+
+/// `expiresAt` as Unix seconds: a number of seconds (or milliseconds), or an RFC 3339 time.
+fn expiry_secs(value: &serde_json::Value) -> Option<u64> {
+    match value {
+        serde_json::Value::Number(number) => number.as_u64().map(|at| if at > 100_000_000_000 { at / 1000 } else { at }),
+        serde_json::Value::String(text) => chrono::DateTime::parse_from_rfc3339(text).ok().and_then(|at| u64::try_from(at.timestamp()).ok()),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 struct Layer {
     #[serde(default)]
@@ -149,6 +180,20 @@ impl FilesClient {
             204 | 200 | 404 => Ok(()),
             _ => Err(error_from(status, &body)),
         }
+    }
+
+    /// `POST /v1/workspaces/:id/agent-clients/:clientId/token`: a short-lived access token for the
+    /// app-made client, for `otterflo-mcp` (contracts/agents-anywhere.md, "The token route").
+    pub async fn agent_client_token(&self, token: &str, workspace_id: &str, client_id: &str) -> Result<IssuedToken, ApiError> {
+        let url = self.url(&["v1", "workspaces", workspace_id, "agent-clients", client_id, "token"]);
+        let (status, _, body) = self.call(self.http.post(url).bearer_auth(token).json(&json!({}))).await?;
+        let issued: IssuedBody = Self::json(status, &body)?;
+        let expires_at = expiry_secs(&issued.expires_at).ok_or_else(|| ApiError::Status {
+            status,
+            code: "invalid_response".into(),
+            message: "Otterflo answered a token without a valid expiry.".into(),
+        })?;
+        Ok(IssuedToken { access_token: issued.access_token, expires_at })
     }
 
     /// `GET /v1/me/events`, the open stream. `Last-Event-ID` when the app saw one.
@@ -272,6 +317,15 @@ mod tests {
         assert_eq!(events, [SseEvent { id: Some("13".into()), event: "agent-files".into(), data: "{\"workspaceId\":\"w1\",\"generation\":5}".into() }]);
         assert_eq!(parser.last_id.as_deref(), Some("13"));
         assert_eq!(parser.feed("event: approval\r\ndata: a\r\ndata: b\r\n\r\n")[0].data, "a\nb");
+    }
+
+    #[test]
+    fn reads_a_tokens_expiry_either_way() {
+        assert_eq!(expiry_secs(&json!(1_800_000_000)), Some(1_800_000_000));
+        assert_eq!(expiry_secs(&json!(1_800_000_000_123u64)), Some(1_800_000_000));
+        assert_eq!(expiry_secs(&json!("2027-01-15T08:00:00.000Z")), Some(1_800_000_000));
+        assert_eq!(expiry_secs(&json!("soon")), None);
+        assert!(!format!("{:?}", IssuedToken { access_token: "eyJ.secret".into(), expires_at: 1 }).contains("secret"));
     }
 
     #[test]
