@@ -181,6 +181,18 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
         return snapshot
     }
 
+    /// What the drive does with repo folders, in their fingerprint: when it changes, an anchor from
+    /// before counts as having seen other repo folders, so the system lists the drive again. `linked`
+    /// (0.7.0): left out of the drive for a link to a clone ("Repo folders on a drive"); before it,
+    /// read-only folders, whose anchors held the paths alone. Without it, a drive whose repos
+    /// didn't change kept the old empty folders after the upgrade, and the links never came.
+    static let repoFoldersMode = "linked"
+
+    /// The fingerprint of `repos` (sorted, lowercased) in this mode; empty for none.
+    static func repoFingerprint(_ repos: [String]) -> String {
+        repos.isEmpty ? "" : GeneratedFiles.digest(([repoFoldersMode] + repos).joined(separator: "\n"))
+    }
+
     /// Hands the app's repo folders to the engine when they changed; their fingerprint, empty for none.
     @discardableResult
     func applyRepoFolders() -> String {
@@ -191,7 +203,7 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
             return appliedRepos != repos
         }
         if changed { _ = inner.setRepoFolders(repos) }
-        return repos.isEmpty ? "" : GeneratedFiles.digest(repos.joined(separator: "\n"))
+        return Self.repoFingerprint(repos)
     }
 
     // MARK: Items

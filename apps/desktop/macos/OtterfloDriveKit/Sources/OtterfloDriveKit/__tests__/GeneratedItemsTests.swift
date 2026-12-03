@@ -190,6 +190,22 @@ final class GeneratedItemsTests: XCTestCase {
         XCTAssertFalse(free)
     }
 
+    /// 0.6.0's anchors held the repo paths alone. After the upgrade, the same repos must still
+    /// expire such an anchor, so the system lists the drive again and drops the old empty folders.
+    func testAnAnchorFromBeforeLinksExpiresWithTheSameRepos() async throws {
+        let repos = ["/development/web"]
+        try JSONEncoder().encode(RepoFoldersFile(repos: repos)).write(to: reposFile)
+        let current = GeneratedAnchor(decoding: try await engine.currentCursor())
+        let before = GeneratedAnchor(generated: current.generated, repos: GeneratedFiles.digest(repos.joined(separator: "\n")), inner: current.inner)
+        XCTAssertNotEqual(before.repos, current.repos)
+        do {
+            _ = try await engine.changes(since: before.encoded)
+            XCTFail("an anchor from before links stayed")
+        } catch EngineError.cursorExpired {}
+        // One from now stays.
+        _ = try await engine.changes(since: current.encoded)
+    }
+
     func testRepoPlacesFollowTheEngine() {
         let repos = ["/Development/web"]
         XCTAssertEqual(RepoPlace.of("/development/web", repos: repos), .inside)
