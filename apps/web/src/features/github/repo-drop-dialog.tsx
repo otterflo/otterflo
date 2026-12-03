@@ -13,7 +13,8 @@ import type { RepoMount } from "./types";
 /*
  * A document dropped on a repo folder (W114c). Git owns what is inside one, so nothing uploads
  * until the person picks: beside the repo (the approved default) or into the repo, which goes
- * through a task's branch, their OK to push, and a pull request.
+ * through a task's branch, a push (Allowed by default: contracts/github.md, "The push rule"), and
+ * a pull request.
  */
 
 export interface RepoDrop {
@@ -98,7 +99,7 @@ export function RepoDropForm({ drop, onDone }: { drop: RepoDrop; onDone: () => v
         const task = await tasksApi.createTask(drop.workspaceId, { teamId: drop.mount.teamId, title, description });
         const taskId = task.id;
         toast.success(`${taskId ?? "A task"} adds it to ${drop.mount.repo}`, {
-          description: "Start an agent on it: its push asks you first, then a pull request opens.",
+          description: "Start an agent on it: it pushes to the task's branch, and a pull request opens when the run ends.",
           action: taskId ? { label: "Open", onClick: () => void navigate(at.task({ id: taskId, title: task.title })) } : undefined,
         });
       }

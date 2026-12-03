@@ -1,4 +1,5 @@
-// GitHub in the web app (contracts/github.md, "REST", "Reads" and "Web app"). The reads' fields
+// GitHub in the web app (contracts/github.md, "REST", "Reads", "Web app" and "Repo work in every
+// conversation"). The reads' fields
 // are optional here: a server from before them leaves them out, and every reader copes.
 
 export interface GithubPerson {
@@ -96,6 +97,61 @@ export interface TaskBranch {
   commitsAhead?: number | null;
   /** On the branch's head; null without a head or when GitHub can't be read. */
   checks?: Check[] | null;
+  /** Whether its pull request is watched ("Watching a pull request"); servers before it leave it out. */
+  watch?: Watch | null;
+}
+
+/** Why watching a pull request stopped (contracts/github.md, "Watching a pull request"). */
+export type WatchStoppedReason = "merged" | "closed" | "no_progress" | "turned_off" | "no_access";
+
+/** A pull request's watch: failed checks and review comments come back to the conversation. */
+export interface Watch {
+  on: boolean;
+  stoppedReason: WatchStoppedReason | null;
+  /** Times it woke the conversation. */
+  wakes: number;
+}
+
+/** A chat's pull request, as its branch strip reads it: checks come as one word. */
+export interface ChatPullRequest {
+  number: number;
+  url: string;
+  title: string;
+  state: PullRequestState;
+  draft: boolean;
+  checks: "passing" | "failing" | "pending" | null;
+}
+
+/** A chat's branch in one repo (`GET /v1/chats/:chatId/branches`, "REST for repo work"). */
+export interface ChatBranch {
+  mountId: string;
+  repo: string;
+  path: string;
+  branch: string;
+  baseBranch: string;
+  /** Commits ahead of and behind `baseBranch`; null while GitHub can't be read. */
+  ahead: number | null;
+  behind: number | null;
+  pushedSha: string | null;
+  pushedAt: string | null;
+  pullRequest: ChatPullRequest | null;
+  watch: Watch;
+}
+
+/** `POST /v1/chats/:chatId/pull-requests`: 201 opened it, 200 with `alreadyOpen` when one was open. */
+export interface OpenedPullRequest {
+  number: number;
+  url: string;
+  alreadyOpen?: boolean;
+}
+
+/** The `github.branch.updated` change event: a branch's push, pull request or watch changed. */
+export interface GithubBranchUpdated {
+  workspaceId: string;
+  mountId: string;
+  taskId?: string | null;
+  chatId?: string | null;
+  branch: string;
 }
 
 /** Who made a branch or a pull request: "Claude Code for Alex", or a person. */

@@ -1,0 +1,225 @@
+import { createElement, type ReactElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "@/lib/http/errors";
+import { applyBranchUpdated, createGithubApi, githubKeys, withWatch } from "../api";
+import { ChatBranches, ChatBranchStrip } from "../chat-branches";
+import { aheadLine, chatChecksSummary, openedText, watchFinished, watchStopText } from "../format";
+import { CodeCard } from "../task-code";
+import type { ChatBranch, TaskBranch, Watch } from "../types";
+
+const watching: Watch = { on: true, stoppedReason: null, wakes: 0 };
+const pushedNoPull: ChatBranch = {
+  mountId: "m1",
+  repo: "acme/web",
+  path: "/Development/web",
+  branch: "otterflo/chat-3f9a12bc-csv-export",
+  baseBranch: "main",
+  ahead: 3,
+  behind: 0,
+  pushedSha: "d".repeat(40),
+  pushedAt: "2026-12-03T11:56:00Z",
+  pullRequest: null,
+  watch: { on: false, stoppedReason: null, wakes: 0 },
+};
+const withPull: ChatBranch = {
+  ...pushedNoPull,
+  pullRequest: { number: 482, url: "https://github.com/acme/web/pull/482", title: "Add CSV export to orders", state: "open", draft: false, checks: "failing" },
+  watch: watching,
+};
+
+function render(element: ReactElement, seed?: (client: QueryClient) => void): string {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false } } });
+  seed?.(client);
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
+}
+
+function buttons(html: string): string[] {
+  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, "").trim());
+}
+
+function switches(html: string): string[] {
+  return [...html.matchAll(/<(?:button|span)[^>]*role="switch"[^>]*>/g)].map(([tag]) => tag);
+}
+
+describe("repo work routes (contracts/github.md, \"REST for repo work\")", () => {
+  it("reads a chat's branches, opens its pull request and turns watching on and off", async () => {
+    const request = vi.fn(async () => ({}) as never);
+    const github = createGithubApi(request);
+    await github.chatBranches("c 1");
+    await github.openChatPullRequest("c1", { mountId: "m1" });
+    await github.watchChatBranch("c1", "m1", false);
+    await github.watchTaskBranch("ENG-12", "m1", true);
+    expect(request.mock.calls).toEqual([
+      ["GET", "/v1/chats/c%201/branches"],
+      ["POST", "/v1/chats/c1/pull-requests", { mountId: "m1" }],
+      ["PUT", "/v1/chats/c1/branches/m1/watch", { on: false }],
+      ["PUT", "/v1/tasks/ENG-12/branches/m1/watch", { on: true }],
+    ]);
+  });
+
+  it("reads github.branch.updated again for the chat or the task it names", () => {
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+    applyBranchUpdated(client, { workspaceId: "ws_1", chatId: "c1" });
+    applyBranchUpdated(client, { workspaceId: "ws_1", taskId: "ENG-12" });
+    applyBranchUpdated(client, { workspaceId: "ws_1" });
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([githubKeys.chatBranches("c1"), githubKeys.taskBranches("ws_1", "ENG-12")]);
+  });
+
+  it("swaps one branch's watch", () => {
+    const rows = withWatch([pushedNoPull, { ...pushedNoPull, mountId: "m2" }], "m2", watching);
+    expect(rows?.map((row) => row.watch.on)).toEqual([false, true]);
+  });
+});
+
+describe("the strip's words", () => {
+  it("says how far ahead of its base the branch is", () => {
+    expect(aheadLine(pushedNoPull)).toBe("3 commits ahead of main");
+    expect(aheadLine({ ...pushedNoPull, ahead: 1, behind: 2 })).toBe("1 commit ahead of main, 2 behind");
+    expect(aheadLine({ ...pushedNoPull, ahead: 0 })).toBe("Even with main");
+    expect(aheadLine({ ...pushedNoPull, ahead: null })).toBe("On GitHub");
+    expect(aheadLine({ ...pushedNoPull, ahead: null, pushedAt: null })).toBe("Not pushed yet");
+  });
+
+  it("says why watching stopped", () => {
+    expect(watchStopText(watching)).toBeNull();
+    expect(watchStopText({ on: false, stoppedReason: "merged" })).toBe("Stopped when it merged");
+    expect(watchStopText({ on: false, stoppedReason: "closed" })).toBe("Stopped when it closed");
+    expect(watchStopText({ on: false, stoppedReason: "no_progress" })).toBe("Stopped after 10 tries without new commits");
+    expect(watchStopText({ on: false, stoppedReason: "turned_off" })).toBe("Turned off");
+    expect(watchStopText({ on: false, stoppedReason: "no_access" })).toBe("Stopped: no access to the repo's folder");
+    expect(watchFinished({ stoppedReason: "merged" })).toBe(true);
+    expect(watchFinished({ stoppedReason: "no_progress" })).toBe(false);
+  });
+
+  it("reads one-word checks and what Open pull request answered", () => {
+    expect(chatChecksSummary("failing")).toEqual({ state: "failed", short: "Checks failed" });
+    expect(chatChecksSummary("passing").short).toBe("Checks passed");
+    expect(chatChecksSummary("pending").state).toBe("running");
+    expect(chatChecksSummary(null).state).toBe("none");
+    expect(openedText({ number: 482 })).toBe("Opened #482");
+    expect(openedText({ number: 482, alreadyOpen: true })).toBe("#482 is already open");
+  });
+});
+
+describe("the chat's branch strip (\"Chats\")", () => {
+  it("offers Open pull request to the chat's person once the branch is pushed", () => {
+    const html = render(createElement(ChatBranches, { branches: [pushedNoPull], canAct: true }));
+    expect(html).toContain("web");
+    expect(html).toContain("otterflo/chat-3f9a12bc-csv-export");
+    expect(html).toContain("3 commits ahead of main");
+    expect(buttons(html)).toEqual(["Open pull request"]);
+    expect(switches(html)).toHaveLength(0);
+  });
+
+  it("shows no buttons to someone who only reads the chat, or before the push", () => {
+    expect(buttons(render(createElement(ChatBranches, { branches: [pushedNoPull], canAct: false })))).toEqual([]);
+    const unpushed = render(createElement(ChatBranches, { branches: [{ ...pushedNoPull, pushedAt: null, pushedSha: null, ahead: null }], canAct: true }));
+    expect(buttons(unpushed)).toEqual([]);
+    expect(unpushed).toContain("Not pushed yet");
+  });
+
+  it("marks the branch whose pull request is opening", () => {
+    const html = render(createElement(ChatBranches, { branches: [pushedNoPull], canAct: true, opening: "m1" }));
+    expect(html).toContain('aria-busy="true"');
+  });
+
+  it("once opened: the pull request, its state and checks, and a watch switch", () => {
+    const html = render(createElement(ChatBranches, { branches: [withPull], canAct: true }));
+    expect(html).toContain("#482 Add CSV export to orders");
+    expect(html).toContain('href="https://github.com/acme/web/pull/482"');
+    expect(html).toContain("Open");
+    expect(html).toContain("Checks failed");
+    expect(html).toContain("Watching");
+    expect(switches(html)).toHaveLength(1);
+    expect(switches(html)[0]).toContain('aria-checked="true"');
+    expect(buttons(html)).not.toContain("Open pull request");
+  });
+
+  it("shows a draft as Draft and running checks as running", () => {
+    const html = render(createElement(ChatBranches, { branches: [{ ...withPull, pullRequest: { ...withPull.pullRequest!, draft: true, checks: "pending" } }], canAct: true }));
+    expect(html).toContain("Draft");
+    expect(html).toContain("Checks running");
+  });
+
+  it("reads the watch without a switch for everyone else", () => {
+    const html = render(createElement(ChatBranches, { branches: [withPull], canAct: false }));
+    expect(switches(html)).toHaveLength(0);
+    expect(html).toContain("Watching");
+  });
+
+  it("says why watching stopped, and keeps the switch off once it merged", () => {
+    const stuck = render(createElement(ChatBranches, { branches: [{ ...withPull, watch: { on: false, stoppedReason: "no_progress", wakes: 10 } }], canAct: true }));
+    expect(stuck).toContain("Not watching");
+    expect(stuck).toContain("Stopped after 10 tries without new commits");
+    expect(switches(stuck)[0]).not.toContain("data-disabled");
+
+    const merged = render(
+      createElement(ChatBranches, {
+        branches: [{ ...withPull, pullRequest: { ...withPull.pullRequest!, state: "merged", checks: "passing" }, watch: { on: false, stoppedReason: "merged", wakes: 1 } }],
+        canAct: true,
+      }),
+    );
+    expect(merged).toContain("Merged");
+    expect(merged).toContain("Stopped when it merged");
+    expect(switches(merged)[0]).toContain("data-disabled");
+  });
+
+  it("shows nothing while it loads, without branches, or on a server without the route", () => {
+    expect(render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }))).toBe("");
+    expect(render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) => client.setQueryData(githubKeys.chatBranches("c1"), []))).toBe("");
+    const notBuilt = render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) => {
+      const query = client.getQueryCache().build(client, { queryKey: githubKeys.chatBranches("c1") });
+      query.setState({ status: "error", error: new ApiError("api", 404, "not_found", "Not found"), fetchStatus: "idle" });
+    });
+    expect(notBuilt).toBe("");
+  });
+
+  it("renders the strip from the chat's branches", () => {
+    const html = render(createElement(ChatBranchStrip, { chatId: "c1", canAct: true }), (client) =>
+      client.setQueryData(githubKeys.chatBranches("c1"), [pushedNoPull, { ...withPull, mountId: "m2" }]),
+    );
+    expect(buttons(html)).toEqual(["Open pull request"]);
+    expect(html).toContain("#482 Add CSV export to orders");
+  });
+});
+
+describe("the task's Code card watch (\"Watching a pull request\")", () => {
+  const branch: TaskBranch = {
+    mountId: "m1",
+    repo: "acme/web",
+    path: "/Development/web",
+    branch: "otterflo/ENG-12-csv-export",
+    baseBranch: "main",
+    pushedSha: "d".repeat(40),
+    pushedAt: "2026-12-03T11:56:00Z",
+    pullRequest: { number: 482, url: "https://github.com/acme/web/pull/482", title: "Add CSV export to orders", state: "open", draft: false, headSha: null, mergedAt: null },
+    commitsAhead: 3,
+    checks: [],
+    watch: watching,
+  };
+  const now = new Date("2026-12-03T12:00:00Z");
+
+  it("adds a Watch row with the switch for the task's person", () => {
+    const html = render(createElement(CodeCard, { branches: [branch], live: null, now, watching: { canChange: true, pending: null, onChange: () => {} } }));
+    expect(html).toContain(">Watch</span>");
+    expect(html).toContain("Watching");
+    expect(switches(html)).toHaveLength(1);
+  });
+
+  it("reads it without a switch for others, and leaves it out without a pull request or a watch", () => {
+    const html = render(createElement(CodeCard, { branches: [{ ...branch, watch: { on: false, stoppedReason: "turned_off", wakes: 0 } }], live: null, now }));
+    expect(switches(html)).toHaveLength(0);
+    expect(html).toContain("Not watching");
+    expect(html).toContain("Turned off");
+    expect(render(createElement(CodeCard, { branches: [{ ...branch, watch: undefined }], live: null, now }))).not.toContain(">Watch</span>");
+    expect(render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null }], live: null, now }))).not.toContain(">Watch</span>");
+  });
+
+  it("with no push waiting, the pull request opens when the run ends (pushes are Allowed by default)", () => {
+    const html = render(createElement(CodeCard, { branches: [{ ...branch, pullRequest: null, pushedAt: null, pushedSha: null }], live: null, now }));
+    expect(html).toContain("Opens when the run ends");
+  });
+});

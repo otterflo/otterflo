@@ -289,6 +289,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/machines",
         component: lazyRouteComponent(() => import("@/features/machines/dev-gallery"), "MachinesGallery"),
       }),
+      // A chat's branch strip and the Code card's watch in every state (features/github/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/github",
+        component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
+      }),
     ]
   : [];
 

@@ -35,7 +35,9 @@ import { isPlaceWhere, ownPlan, settlePlace, startWhere, type PlacePick } from "
 import { usePlaceChoices } from "@/features/run-locations/use-place-choices";
 import { displayName, fileRole } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
+import { ChatBranchStrip } from "@/features/github/chat-branches";
 import { agentSettingsQuery, modelProvidersQuery, workspaceAgentsQuery } from "@/features/settings/api";
+import { canManageWorkspace } from "@/features/settings/permissions";
 import { ChatAskedMessages, ChatBudgetNote, noteBudgetRefusal, useChatAsks } from "@/features/spend/ask";
 import { toastIncludedSpent } from "@/features/spend/included";
 import { budgetNotes } from "@/features/spend/budget-notes";
@@ -437,6 +439,10 @@ export function ChatPanel({
                   />
                 );
               })}
+              {/* The branches its runs pushed to, with Open pull request (contracts/github.md, "Chats"). */}
+              {chatId && history.length > 0 ? (
+                <ChatBranchStrip chatId={chatId} canAct={!readOnly && ((chat.data?.access ?? "owner") === "owner" || canManageWorkspace(workspace.role))} />
+              ) : null}
               {queued && chatSharing.shared ? (
                 <QueuedPersonMessage
                   name={me.user.name}

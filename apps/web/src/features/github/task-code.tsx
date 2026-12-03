@@ -20,11 +20,11 @@ import { useAnswerApproval } from "@/features/tasks/queries";
 import { firstName, timeAgo } from "@/features/tasks/format";
 import type { RunApproval, RunView } from "@/features/tasks/run-events";
 import type { ApprovalDecision, Run } from "@/features/tasks/types";
-import { isNotBuilt, isUnavailable, taskBranchesQuery, useFixCheck } from "./api";
+import { isNotBuilt, isUnavailable, taskBranchesQuery, useFixCheck, useWatchTaskBranch } from "./api";
 import { checkFailed, checkPassed, fixClaim, pathParts, plural, pushedLine, pushQuestion, readGitPush, summarizeChecks } from "./format";
-import { BranchChip, ExternalMark, GithubTile } from "./github-bits";
+import { BranchChip, ExternalMark, GithubTile, PullChip, WatchToggle } from "./github-bits";
 import { GitPushBody, isGitPush } from "./push-body";
-import type { Check, GitPushInput, PullRequest, TaskBranch } from "./types";
+import type { Check, GitPushInput, TaskBranch } from "./types";
 
 /** The push waiting for the person in a live run, for one repo. */
 export function waitingPush(live: RunView | null | undefined, repo: string): GitPushInput | null {
@@ -101,8 +101,20 @@ export function GitPushApprovalCard({
 // --- the task's Code card (W115a, W115b) -------------------------------------------------------------
 
 /** The task's branches, their pull requests and checks, under its description. Nothing without code. */
-export function TaskCodeCard({ workspaceId, taskId, live }: { workspaceId: string; taskId: string; live: RunView | null }) {
+export function TaskCodeCard({
+  workspaceId,
+  taskId,
+  live,
+  canChangeWatch = false,
+}: {
+  workspaceId: string;
+  taskId: string;
+  live: RunView | null;
+  /** The person the task's runs act for, and owners and admins, turn watching on or off. */
+  canChangeWatch?: boolean;
+}) {
   const branches = useQuery(taskBranchesQuery(workspaceId, taskId));
+  const watch = useWatchTaskBranch(workspaceId, taskId);
   if (branches.isPending) return null;
   if (branches.isError) {
     if (isUnavailable(branches.error) || isNotBuilt(branches.error)) return null;
@@ -116,10 +128,38 @@ export function TaskCodeCard({ workspaceId, taskId, live }: { workspaceId: strin
     );
   }
   if (branches.data.length === 0) return null;
-  return <CodeCard branches={branches.data} live={live} />;
+  const onWatch = (mountId: string, on: boolean) =>
+    watch.mutate(
+      { mountId, on },
+      { onError: (error) => toast.error(on ? "Couldn't start watching" : "Couldn't stop watching", { description: error.message }) },
+    );
+  return (
+    <CodeCard
+      branches={branches.data}
+      live={live}
+      watching={{ canChange: canChangeWatch, pending: watch.isPending ? watch.variables.mountId : null, onChange: onWatch }}
+    />
+  );
 }
 
-export function CodeCard({ branches, live, now = new Date() }: { branches: readonly TaskBranch[]; live: RunView | null; now?: Date }) {
+/** The watch toggles' part of the Code card: who may flip them, the one flipping now, and the flip. */
+export interface CodeCardWatching {
+  canChange: boolean;
+  pending: string | null;
+  onChange: (mountId: string, on: boolean) => void;
+}
+
+export function CodeCard({
+  branches,
+  live,
+  now = new Date(),
+  watching,
+}: {
+  branches: readonly TaskBranch[];
+  live: RunView | null;
+  now?: Date;
+  watching?: CodeCardWatching;
+}) {
   return (
     <section aria-label="Code" className="flex max-w-[640px] flex-col overflow-hidden rounded-xl border border-border">
       <div className="flex h-10 items-center gap-2 border-b border-border bg-muted/50 px-3.5">
@@ -128,7 +168,7 @@ export function CodeCard({ branches, live, now = new Date() }: { branches: reado
         <span className="text-xs text-muted-foreground">Made by this task</span>
       </div>
       {branches.map((branch) => (
-        <BranchRows key={branch.mountId} branch={branch} waiting={waitingPush(live, branch.repo)} now={now} />
+        <BranchRows key={branch.mountId} branch={branch} waiting={waitingPush(live, branch.repo)} now={now} watching={watching} />
       ))}
     </section>
   );
@@ -143,7 +183,7 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
-function BranchRows({ branch, waiting, now }: { branch: TaskBranch; waiting: GitPushInput | null; now: Date }) {
+function BranchRows({ branch, waiting, now, watching }: { branch: TaskBranch; waiting: GitPushInput | null; now: Date; watching?: CodeCardWatching }) {
   const folder = pathParts(branch.path).pop() ?? branch.repo;
   const pull = branch.pullRequest;
   const status = waiting
@@ -167,41 +207,25 @@ function BranchRows({ branch, waiting, now }: { branch: TaskBranch; waiting: Git
         ) : (
           <span className="flex h-6 items-center gap-1.5 rounded-md border border-dashed border-border px-2 text-xs text-muted-foreground">
             <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className="size-3.5" />
-            Opens when you OK the push
+            {/* Pushes are Allowed unless a rule says Ask ("The push rule"): then the card waits for an OK. */}
+            {waiting ? "Opens when you OK the push" : "Opens when the run ends"}
           </span>
         )}
       </Row>
       <Row label="Checks">
         <ChecksRow branch={branch} />
       </Row>
+      {pull && branch.watch ? (
+        <Row label="Watch">
+          <WatchToggle
+            watch={branch.watch}
+            canChange={watching?.canChange ?? false}
+            pending={watching?.pending === branch.mountId}
+            onChange={(on) => watching?.onChange(branch.mountId, on)}
+          />
+        </Row>
+      ) : null}
     </>
-  );
-}
-
-const PULL_STATE: Record<PullRequest["state"], { label: string; tone: string }> = {
-  open: { label: "Open", tone: "text-success" },
-  closed: { label: "Closed", tone: "text-destructive" },
-  merged: { label: "Merged", tone: "text-[#8250df]" },
-};
-
-function PullChip({ pull }: { pull: PullRequest }) {
-  const state = pull.draft && pull.state === "open" ? { label: "Draft", tone: "text-muted-foreground" } : PULL_STATE[pull.state];
-  return (
-    <a
-      href={pull.url}
-      target="_blank"
-      rel="noreferrer"
-      className="flex h-6 min-w-0 items-center gap-1.5 rounded-md border border-border px-2 text-xs outline-none hover:bg-accent focus-visible:bg-accent"
-    >
-      <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className={cn("size-3.5 shrink-0", state.tone)} />
-      <span className="min-w-0 truncate font-medium text-foreground">
-        #{pull.number} {pull.title}
-      </span>
-      <span className={cn("shrink-0", state.tone)}>{state.label}</span>
-      <span className="text-muted-foreground">
-        <ExternalMark />
-      </span>
-    </a>
   );
 }
 
