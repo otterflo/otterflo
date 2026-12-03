@@ -19,10 +19,7 @@ import {
   Add01Icon,
   ArrowDown01Icon,
   ArrowRight01Icon,
-  CheckListIcon,
   CheckmarkSquare02Icon,
-  Folder01Icon,
-  Folder02Icon,
   HugeiconsIcon,
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -31,7 +28,8 @@ import { at } from "@/lib/links";
 import { OPEN_STATUSES } from "./board";
 import { useMyTasks } from "./my-tasks-data";
 import { projectsQuery, taskQuery, tasksQuery, useWorkspaceTasks } from "./queries";
-import { BoardViewIcon, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
+import { TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
+import { ProjectIcon, TasksIcon } from "./work-icons";
 import { parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { Project } from "./types";
@@ -114,14 +112,14 @@ export function TasksSidePanel() {
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton isActive={location.view === "all-tasks"} className="font-medium" render={<Link {...at.allTasks()} />}>
-                <HugeiconsIcon icon={CheckListIcon} strokeWidth={1.5} />
+                <TasksIcon />
                 <span>All tasks</span>
               </SidebarMenuButton>
               {allTasks.data ? <SidebarMenuBadge>{allOpen}</SidebarMenuBadge> : null}
             </SidebarMenuItem>
             <SidebarMenuItem>
               <SidebarMenuButton isActive={location.view === "all-projects"} className="font-medium" render={<Link {...at.allProjects()} />}>
-                <HugeiconsIcon icon={Folder02Icon} strokeWidth={1.5} />
+                <ProjectIcon />
                 <span>All projects</span>
               </SidebarMenuButton>
               {projects.data ? <SidebarMenuBadge>{activeProjects}</SidebarMenuBadge> : null}
@@ -139,7 +137,7 @@ export function TasksSidePanel() {
                       className="font-medium"
                       render={<Link {...at.project(project)} />}
                     >
-                      <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+                      <ProjectIcon />
                       <span>{project.name}</span>
                     </SidebarMenuButton>
                     <SidebarMenuBadge>
@@ -229,7 +227,7 @@ function TeamRows({
         <>
           <SidebarMenuItem>
             <SidebarMenuButton isActive={boardActive} className="pl-6.5 font-medium" render={<Link {...at.team(team)} />}>
-              <BoardViewIcon />
+              <TasksIcon />
               <span>Tasks</span>
             </SidebarMenuButton>
             {tasks.data ? <SidebarMenuBadge>{openCount}</SidebarMenuBadge> : null}
@@ -240,7 +238,7 @@ function TeamRows({
               className="pl-6.5 font-medium"
               render={<Link {...at.teamProjects(team)} />}
             >
-              <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+              <ProjectIcon />
               <span>Projects</span>
             </SidebarMenuButton>
             <SidebarMenuBadge>{projectCount}</SidebarMenuBadge>

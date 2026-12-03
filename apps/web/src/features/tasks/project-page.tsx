@@ -21,6 +21,7 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { ProjectIcon } from "./work-icons";
 import { Calendar03Icon, Folder01Icon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -71,7 +72,7 @@ export function ProjectPage() {
   if (!project) {
     return (
       <EmptyState
-        icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} className="size-[18px]" />}
+        icon={<ProjectIcon className="size-[18px]" />}
         title="This project isn't here"
         note={projects.isError ? errorMessage(projects.error) : "It may have been renamed into another team, or you aren't in its team."}
       />

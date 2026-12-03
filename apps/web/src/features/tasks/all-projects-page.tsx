@@ -2,13 +2,14 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Add01Icon, Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { errorMessage } from "./api";
 import { projectsQuery } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader } from "./task-bits";
 import { tasksUi } from "./tasks-ui";
 import { ProjectRows } from "./team-projects-page";
+import { ProjectIcon } from "./work-icons";
 
 const finished = (status: string | null | undefined) => status === "completed" || status === "canceled";
 
@@ -42,7 +43,7 @@ export function AllProjectsPage() {
         </div>
       ) : list.length === 0 ? (
         <EmptyState
-          icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} className="size-[18px]" />}
+          icon={<ProjectIcon className="size-[18px]" />}
           title="No projects yet"
           note="A project is a folder in a team's folder, with its tasks inside."
           action={

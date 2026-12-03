@@ -3,7 +3,8 @@ import { Fragment, useMemo, useState } from "react";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { ProjectIcon } from "./work-icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { at } from "@/lib/links";
 import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES, needsFixing, taskKey, unplacedTasks } from "./board";
@@ -116,7 +117,7 @@ export function ListRow({
     place = {
       name: project.name,
       teamColor: team?.color ?? "indigo",
-      icon: <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />,
+      icon: <ProjectIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />,
     };
   } else if (lane === "team" && (project || team)) {
     place = { name: project?.name ?? team!.name, teamColor: team?.color ?? "indigo", teamIcon: team ? teamIconFor(team) : undefined };

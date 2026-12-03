@@ -20,7 +20,8 @@ import { TaskAssigneePill, TaskPriorityPill, TaskStatusPill } from "@otterflo/ui
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { toast } from "@otterflo/ui/components/sonner";
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { File02Icon, Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { ProjectIcon, TasksIcon } from "./work-icons";
 import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
@@ -270,7 +271,7 @@ function QuickCreateDialog({
               <SelectValue>
                 {(value: string) => (
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
+                    <ProjectIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />
                     <span className="truncate">{value === "none" ? "No project" : (teamProjects.find((project) => project.id === value)?.name ?? "Project")}</span>
                   </span>
                 )}
@@ -501,7 +502,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
           <span className="text-xs font-medium text-foreground">Creates</span>
           <div className="flex flex-col gap-px rounded-lg border border-border bg-sidebar p-1.5">
             <div className="flex h-[26px] items-center gap-1.5 pr-1.5 pl-1">
-              <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 text-primary" />
+              <ProjectIcon className="text-primary" />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                 <span className="font-normal text-muted-foreground">{team?.name ?? "Team"} / </span>
                 {folderName}
@@ -514,8 +515,8 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
               <span className="text-xs text-muted-foreground">name, lead, target</span>
             </div>
             <div className="flex h-[26px] items-center gap-1.5 pr-1.5 pl-6">
-              <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
-              <span className="flex-1 text-sm text-foreground">tasks</span>
+              <TasksIcon className="text-muted-foreground" />
+              <span className="flex-1 text-sm text-foreground">Tasks</span>
               <span className="text-xs text-muted-foreground">one file per task</span>
             </div>
             {firstTasks.map((task, index) => (

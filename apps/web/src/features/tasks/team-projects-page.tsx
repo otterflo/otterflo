@@ -3,7 +3,7 @@ import { Link, useParams } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { Add01Icon, Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, idFromSlug, namedParam } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
@@ -12,6 +12,7 @@ import { formatDay } from "./format";
 import { projectsQuery } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
 import { tasksUi } from "./tasks-ui";
+import { ProjectIcon } from "./work-icons";
 import type { Project, ProjectStatus } from "./types";
 
 export const statusLabels: Record<ProjectStatus, string> = {
@@ -61,7 +62,7 @@ export function TeamProjectsPage() {
         </div>
       ) : list.length === 0 ? (
         <EmptyState
-          icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} className="size-[18px]" />}
+          icon={<ProjectIcon className="size-[18px]" />}
           title="No projects yet"
           note={`A project is a folder in ${team?.name ?? "the team"}'s folder, with its tasks inside.`}
           action={
@@ -91,7 +92,7 @@ export function ProjectRows({ projects, showTeam = false }: { projects: readonly
             {...at.project(project)}
             className="flex h-[38px] items-center gap-3 border-b border-border px-4 text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
           >
-            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <ProjectIcon className="text-muted-foreground" />
             <span className="min-w-0 flex-1 truncate font-medium text-foreground">{project.name}</span>
             {showTeam ? <TeamLane teamId={project.teamId} byId={byId} /> : null}
             <span className="w-24 shrink-0 text-xs text-muted-foreground">{project.status ? statusLabels[project.status] : ""}</span>

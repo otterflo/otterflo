@@ -564,6 +564,8 @@ export function FilesSidePanel() {
                           <TreeReadOnly />
                         ) : fileRole(row.node, state) === "project" ? (
                           <ProjectProgress progress={progressOf(row.node.parentId)} />
+                        ) : fileRole(row.node, state) === "projectFolder" && !files.expanded.has(row.node.id) ? (
+                          <ProjectProgress progress={progressOf(row.node.id)} />
                         ) : null
                       }
                       onActivate={() => activate(row.node)}
@@ -724,7 +726,7 @@ function ExplorerNodeRow({
     <MyFilesSquare />
   ) : isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
-  ) : node.kind === "folder" && role !== "design" ? (
+  ) : node.kind === "folder" && role === "folder" ? (
     <FolderIcon />
   ) : (
     <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
