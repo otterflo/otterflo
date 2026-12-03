@@ -21,6 +21,7 @@ pub mod folders;
 pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
 pub mod mac_runs;
+pub mod mcp_socket;
 pub mod power;
 pub mod random;
 pub mod state;
@@ -183,6 +184,14 @@ pub fn run() {
                 state.refresh_accounts(true).await;
                 // Workspace folders sync in the app itself.
                 state.start_folders().await;
+                // Agents' tokens for otterflo-mcp, once the drives and folders are known, so an
+                // agent that started the app is answered for its folder (src/mcp_socket.rs).
+                let tokens = background.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = mcp_socket::listen(tokens).await {
+                        tracing::warn!("mcp socket: {error}");
+                    }
+                });
                 // Key-based Claude Code connections become its switch (contracts/agents-anywhere.md, "Upgrading a folder").
                 state.upgrade_key_connections().await;
                 tray::keep_status(background.clone());

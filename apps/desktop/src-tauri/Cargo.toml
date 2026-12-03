@@ -12,9 +12,9 @@ rust-version = "1.100"
 publish = false
 license = "AGPL-3.0-only"
 
-# The hook helper is a crate of its own (../hook), built and bundled beside the app.
+# The helpers are crates of their own (../hook, ../mcp), built and bundled beside the app.
 [workspace]
-members = [".", "../hook"]
+members = [".", "../hook", "../mcp"]
 
 [lib]
 name = "otterflo_desktop"
@@ -34,6 +34,7 @@ tauri-plugin-deep-link = "=2.6.3"
 # public key in tauri.conf.json. native-tls, as the app's own reqwest; no zip (that's Windows').
 tauri-plugin-updater = { version = "=2.14.1", default-features = false, features = ["native-tls"] }
 otterflo-hook = { path = "../hook" }
+otterflo-mcp = { path = "../mcp" }
 # The sync engine (crates/otterflo-sync), for workspace folders: the app runs their mirrors itself.
 otterflo-sync = { path = "../../../crates/otterflo-sync" }
 anyhow = "=1.0.104"
@@ -73,6 +74,10 @@ opt-level = 1
 
 # The hook helper is small and starts on every Claude Code edit.
 [profile.release.package.otterflo-hook]
+opt-level = "s"
+
+# The MCP helper starts with every agent session.
+[profile.release.package.otterflo-mcp]
 opt-level = "s"
 
 [profile.release]

@@ -11,7 +11,8 @@
 #      makes the app's provisioning profile. The dev host is never built here
 #      (scripts/build-dev-host.sh).
 #
-# The Claude Code hook helper is apps/desktop/scripts/build-hook.sh's (Contents/Helpers).
+# The Claude Code hook helper is apps/desktop/scripts/build-hook.sh's, and the agents' MCP helper
+# build-mcp.sh's (both in Contents/Helpers).
 #
 # and leaves:
 #

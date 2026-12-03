@@ -40,9 +40,9 @@ import {
 /*
  * Settings › This Mac › Agents (contracts/agents-anywhere.md, "Connect, per agent"), in the
  * family of the Claude Code card: one row per agent Otterflo writes a pointer file for, whether
- * it is on this Mac, and its switch. On writes the agent's file (read only) with a client made
- * for this Mac; the agent then signs in to Otterflo itself. Off removes the file and ends the
- * client's connections. Files of the person's own that were in the way are kept in
+ * it is on this Mac, and its switch. On writes the agent's file (read only), which starts the
+ * app's helper with a client made for this Mac: nothing to sign in to. Off removes the file and
+ * ends the client's connections. Files of the person's own that were in the way are kept in
  * .otterflo/your-files, and the card offers what to do with them.
  */
 
@@ -60,7 +60,7 @@ export function useDesktopAgents(workspaceId: string, userId: string) {
   return useQuery<AgentsView | null>({
     queryKey: agentsKeys.one(userId, workspaceId),
     queryFn: () => (bridge ? bridge.agents(workspaceId, { userId }) : Promise.resolve(null)),
-    // A sign-in is the agent's own: the app says when, and while one is awaited the card looks again.
+    // An agent's first use is its own: the app says when, and while one is awaited the card looks again.
     refetchInterval: (query) => (query.state.data?.agents.some((agent) => agent.state === "waiting") ? 10_000 : 60_000),
   });
 }

@@ -11,6 +11,11 @@
 //! - `pointers`: each agent's pointer file.
 //! - `client`: the API's calls and the event stream's parser.
 //! - `upgrade`: the key-based Claude Code connection, and old files as personal instructions.
+//! - `local_mcp`: Claude Code's entry in a drive's clones.
+//!
+//! Every pointer file starts the app's own `otterflo-mcp` helper, which asks the app for the
+//! agent's tokens over `mcp.sock` (`mcp_token` here, src/mcp_socket.rs; contracts/agents-anywhere.md,
+//! "Through the Otterflo app on this Mac").
 //!
 //! A workspace folder's root is its folder; a drive's is `<domain id>/generated/` in the App Group
 //! container, which the drive's extension shows at the drive's top (stream 8).
@@ -30,7 +35,9 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use self::client::{ApiFile, AppClient, Fetched, FilesClient, SseEvent, SseParser};
+use otterflo_mcp::{Grant, TokenAnswer, TokenRequest};
+
+use self::client::{ApiFile, AppClient, Fetched, FilesClient, IssuedToken, SseEvent, SseParser};
 use self::generated::{Kind, Planned};
 use self::local_mcp::{ClaudeLocalMcp, LocalMcp};
 use self::pointers::Pointer;
@@ -142,6 +149,9 @@ pub struct ClientRef {
     /// `waiting` or `signedIn`, as the API last said.
     #[serde(default)]
     pub state: Option<String>,
+    /// When the helper last got a token for it (RFC 3339): the card's "last used".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used: Option<String>,
 }
 
 /// A file of the person's that went to `.otterflo/your-files/`.
@@ -178,6 +188,11 @@ pub struct Switches {
     /// folder, and the server's name there, so it can be removed again.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub local_mcp: BTreeMap<String, String>,
+    /// The command each of those entries starts (the helper and its arguments). An entry without
+    /// one is of the older form (`--transport http` with the address): it is replaced once, as is
+    /// one whose helper moved with the app.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub local_mcp_command: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -198,8 +213,11 @@ pub struct AgentRow {
     pub version: Option<String>,
     pub install_url: &'static str,
     pub on: bool,
-    /// `off`, `waiting` (the pointer is written, no sign-in yet), `signedIn`, `failed`.
+    /// `off`, `waiting` (the pointer is written, the agent hasn't used it yet), `signedIn` (it has),
+    /// `failed`.
     pub state: &'static str,
+    /// When its helper last got a token from the app (RFC 3339), for `signedIn`.
+    pub last_used_at: Option<String>,
     /// Why, for `failed`.
     pub message: Option<String>,
     /// What to do once, for `waiting`.
@@ -267,11 +285,46 @@ pub struct AgentFiles {
     /// A drive's clones, by the drive's id: each gets Claude Code's entry while its switch is on.
     clone_folders: Mutex<HashMap<String, Vec<PathBuf>>>,
     local_mcp: Mutex<Arc<dyn LocalMcp>>,
+    /// `otterflo-mcp` in the running app: what every pointer file starts.
+    mcp_helper: Mutex<PathBuf>,
+    /// Each app-made client's access token, by client id, until a minute before it ends.
+    tokens: Mutex<HashMap<String, Grant>>,
+    tokens_from: Mutex<Arc<dyn TokenSource>>,
     /// One change to the clones' entries at a time.
     mcp_gate: tokio::sync::Mutex<()>,
 }
 
 type DriveSignal = Arc<dyn Fn(&str) + Send + Sync>;
+
+/// Where the app gets an app-made client's access token: the API (`POST …/agent-clients/:clientId/token`),
+/// or a fake in tests.
+#[async_trait::async_trait]
+pub trait TokenSource: Send + Sync {
+    async fn token(&self, session: &str, workspace_id: &str, client_id: &str) -> Result<IssuedToken, ApiError>;
+}
+
+#[async_trait::async_trait]
+impl TokenSource for FilesClient {
+    async fn token(&self, session: &str, workspace_id: &str, client_id: &str) -> Result<IssuedToken, ApiError> {
+        self.agent_client_token(session, workspace_id, client_id).await
+    }
+}
+
+/// `otterflo-mcp` in the running app: `<…>.app/Contents/MacOS/<exe>` → `<…>.app/Contents/Helpers/otterflo-mcp`,
+/// or, running from a build folder, beside the app's binary (`cargo build --workspace`). Rewritten
+/// into the pointer files on their next write when the app moved.
+pub fn mcp_helper_path() -> PathBuf {
+    mcp_helper_for(&std::env::current_exe().unwrap_or_default())
+}
+
+fn mcp_helper_for(exe: &Path) -> PathBuf {
+    let folder = exe.parent().map(Path::to_path_buf).unwrap_or_default();
+    if folder.ends_with("Contents/MacOS") {
+        crate::hook_protocol::normalize(&folder.join("../Helpers/otterflo-mcp"))
+    } else {
+        folder.join("otterflo-mcp")
+    }
+}
 
 /// Beside a drive's `generated/` folder: the repo folders the extension makes read only
 /// (`{ "version": 1, "repos": ["/Development/web"] }`), read by `SharedFiles.swift`.
@@ -307,8 +360,9 @@ fn kind_of(path: &str) -> Kind {
     }
 }
 
-/// Every file a root has now: the API's, then each pointer file with a switch on.
-pub fn plan(files: &[ApiFile], switches: &Switches, api_url: &str, workspace_id: &str) -> Vec<Planned> {
+/// Every file a root has now: the API's, then each pointer file with a switch on and its client
+/// made, starting `helper` for the person, the workspace and the file's client agent.
+pub fn plan(files: &[ApiFile], switches: &Switches, helper: &Path, user_id: &str, workspace_id: &str) -> Vec<Planned> {
     let mut planned: Vec<Planned> = files.iter().map(|file| Planned { path: file.path.clone(), content: file.content.clone(), kind: kind_of(&file.path) }).collect();
     let mut files_on: Vec<&'static str> = Vec::new();
     for agent in switches.agents.keys() {
@@ -319,11 +373,16 @@ pub fn plan(files: &[ApiFile], switches: &Switches, api_url: &str, workspace_id:
         }
     }
     for file in files_on {
-        let Some(client) = switches.clients.get(file) else { continue };
+        // The helper's token is the client's: no client, no file.
+        if !switches.clients.contains_key(file) {
+            continue;
+        }
+        let Some(agent) = pointers::client_agent_of(file) else { continue };
         let pointer = Pointer {
-            server_url: pointers::server_url(api_url, workspace_id),
-            client_id: client.client_id.clone(),
-            callback_port: client.callback_port,
+            helper: helper.display().to_string(),
+            user_id: user_id.to_string(),
+            workspace_id: workspace_id.to_string(),
+            agent: agent.to_string(),
             slug: switches.slug.clone(),
         };
         if let Some(content) = pointers::content(file, &pointer) {
@@ -341,8 +400,10 @@ impl AgentFiles {
     pub fn new(api_url: &url::Url, user_agent: &str, device: &str, home: &Path, data_dir: &Path, secrets: Arc<dyn SecretStore>) -> anyhow::Result<Arc<Self>> {
         let switches_file = data_dir.join("agents.json");
         let switches = std::fs::read(&switches_file).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default();
+        let client = FilesClient::new(api_url.clone(), user_agent)?;
         Ok(Arc::new(Self {
-            client: FilesClient::new(api_url.clone(), user_agent)?,
+            tokens_from: Mutex::new(Arc::new(client.clone())),
+            client,
             api_url: api_url.as_str().trim_end_matches('/').to_string(),
             device: device.to_string(),
             home: home.to_path_buf(),
@@ -360,7 +421,24 @@ impl AgentFiles {
             clone_folders: Mutex::new(HashMap::new()),
             local_mcp: Mutex::new(Arc::new(ClaudeLocalMcp { home: home.to_path_buf() })),
             mcp_gate: tokio::sync::Mutex::new(()),
+            mcp_helper: Mutex::new(mcp_helper_path()),
+            tokens: Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// Where the pointer files' helper is (tests: a fixed path).
+    pub fn set_mcp_helper(&self, path: PathBuf) {
+        *self.mcp_helper.lock().unwrap() = path;
+    }
+
+    fn mcp_helper(&self) -> PathBuf {
+        self.mcp_helper.lock().unwrap().clone()
+    }
+
+    /// Tests: where the clients' access tokens come from.
+    #[cfg(test)]
+    pub fn set_token_source(&self, source: Arc<dyn TokenSource>) {
+        *self.tokens_from.lock().unwrap() = source;
     }
 
     /// Tests: how the clones' Claude Code entries are added and removed.
@@ -503,6 +581,12 @@ impl AgentFiles {
             let _ = std::fs::remove_file(dir.join(REPOS_FILE));
         }
         self.signal_drive(&spec);
+        {
+            let mut tokens = self.tokens.lock().unwrap();
+            for client_ref in switches.clients.values() {
+                tokens.remove(&client_ref.client_id);
+            }
+        }
         // The session may be ending: its token is read now, the calls made after.
         if let Some(token) = self.secrets.get(&spec.user_id).ok().flatten() {
             let client = self.client.clone();
@@ -611,7 +695,7 @@ impl AgentFiles {
         if files.is_empty() {
             return Ok(());
         }
-        let planned = plan(&files, &self.switches_of(id), &self.api_url, &spec.workspace_id);
+        let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id);
         self.write_clone_root(id, &planned).await;
         let root = spec.root.clone();
         let applied = tokio::task::spawn_blocking(move || generated::apply(&root, &planned)).await??;
@@ -837,11 +921,12 @@ impl AgentFiles {
                 let on = switches.agents.contains_key(entry.agent);
                 let client = switches.clients.get(entry.file);
                 let failed = switches.failed.get(entry.agent).cloned();
+                let last_used = client.and_then(|client| client.last_used.clone());
                 let state = if failed.is_some() {
                     "failed"
                 } else if !on {
                     "off"
-                } else if client.and_then(|client| client.state.as_deref()) == Some("signedIn") {
+                } else if last_used.is_some() || client.and_then(|client| client.state.as_deref()) == Some("signedIn") {
                     "signedIn"
                 } else {
                     "waiting"
@@ -857,6 +942,7 @@ impl AgentFiles {
                     install_url: entry.install_url,
                     on,
                     state,
+                    last_used_at: last_used.filter(|_| state == "signedIn"),
                     message: failed,
                     first_steps: (state == "waiting")
                         .then(|| entry.first_steps.replace("{root}", root.as_deref().map(|root| self.tilde(root)).as_deref().unwrap_or("the folder")).replace("{server}", &server)),
@@ -886,7 +972,7 @@ impl AgentFiles {
             server_url: pointers::server_url(&self.api_url, workspace_id),
             problem,
             moved,
-            // The upgrade's notice says to sign in once: it goes when Claude Code has.
+            // The upgrade's notice goes once Claude Code has used its entry.
             notice: switches.notice.clone().filter(|_| !agents.iter().any(|row| row.id == "claude-code" && row.state == "signedIn")),
             agents,
         }
@@ -926,7 +1012,7 @@ impl AgentFiles {
                     }
                 };
                 let _ = self.update_switches(&spec.id, |entry_switches| {
-                    entry_switches.clients.insert(entry.file.to_string(), ClientRef { client_id: made.client_id, callback_port: made.callback_port, state: made.state });
+                    entry_switches.clients.insert(entry.file.to_string(), ClientRef { client_id: made.client_id, callback_port: made.callback_port, state: made.state, last_used: None });
                 });
             }
             let _ = self.update_switches(&spec.id, |entry_switches| {
@@ -950,6 +1036,7 @@ impl AgentFiles {
             if !still_read
                 && let Some(client_ref) = switches.clients.get(entry.file)
             {
+                self.tokens.lock().unwrap().remove(&client_ref.client_id);
                 self.client.delete_client(&token, workspace_id, &client_ref.client_id).await?;
             }
             if agent == "claude-code" {
@@ -1003,7 +1090,7 @@ impl AgentFiles {
         if files.is_empty() {
             return;
         }
-        let planned = plan(&files, &self.switches_of(id), &self.api_url, &spec.workspace_id);
+        let planned = plan(&files, &self.switches_of(id), &self.mcp_helper(), &spec.user_id, &spec.workspace_id);
         self.write_clone_root(id, &planned).await;
     }
 
@@ -1036,12 +1123,18 @@ impl AgentFiles {
 
     /// Brings Claude Code's entries in a drive's clones to what its switch and clones say:
     /// `claude mcp add --scope local` in each clone while the switch is on, `remove` in each that
-    /// went, or in all once the switch is off. What was added is recorded in `agents.json`.
+    /// went, or in all once the switch is off. Each starts the helper, as the root's `.mcp.json`
+    /// does; one added in another form (the older `--transport http`, or a helper that moved) is
+    /// removed and added again. What was added is recorded in `agents.json`.
     async fn sync_local_mcp(&self, id: &str) {
         let _turn = self.mcp_gate.lock().await;
         let switches = self.switches_of(id);
-        let workspace_id = self.spec(id).map(|spec| spec.workspace_id);
-        let wanted: Vec<String> = match (&workspace_id, switches.agents.contains_key("claude-code")) {
+        let spec = self.spec(id);
+        let command = spec.as_ref().map(|spec| {
+            Pointer { helper: self.mcp_helper().display().to_string(), user_id: spec.user_id.clone(), workspace_id: spec.workspace_id.clone(), agent: "claude-code".into(), slug: switches.slug.clone() }
+                .command()
+        });
+        let wanted: Vec<String> = match (&command, switches.agents.contains_key("claude-code")) {
             (Some(_), true) => {
                 self.clone_folders.lock().unwrap().get(id).cloned().unwrap_or_default().iter().map(|folder| folder.display().to_string()).collect()
             }
@@ -1049,32 +1142,112 @@ impl AgentFiles {
         };
         let runner = self.local_mcp.lock().unwrap().clone();
         let mut recorded = switches.local_mcp.clone();
-        for (folder, name) in switches.local_mcp.iter().filter(|(folder, _)| !wanted.contains(folder)) {
-            let path = Path::new(folder);
+        let mut commands = switches.local_mcp_command.clone();
+        commands.retain(|folder, _| recorded.contains_key(folder));
+        let stale = |folder: &String| !wanted.contains(folder) || commands.get(folder) != command.as_ref();
+        let going: Vec<(String, String)> = switches.local_mcp.iter().filter(|(folder, _)| stale(folder)).map(|(folder, name)| (folder.clone(), name.clone())).collect();
+        for (folder, name) in going {
+            let path = Path::new(&folder);
             // A clone deleted by hand has nothing left to remove from.
-            let gone = !path.is_dir() || runner.remove(path, name).await.map_err(|error| tracing::warn!("Claude Code's entry in {folder}: {error}")).is_ok();
+            let gone = !path.is_dir() || runner.remove(path, &name).await.map_err(|error| tracing::warn!("Claude Code's entry in {folder}: {error}")).is_ok();
             if gone {
-                recorded.remove(folder);
+                recorded.remove(&folder);
+                commands.remove(&folder);
             }
         }
-        if let Some(workspace_id) = workspace_id {
+        if let Some(command) = command {
             // `otterflo`, as at the drive's root: the generated CLAUDE.md above the clones names
             // Otterflo's tools `mcp__otterflo__*`.
             let name = "otterflo".to_string();
-            let url = pointers::server_url(&self.api_url, &workspace_id);
             let missing: Vec<&String> = wanted.iter().filter(|folder| !recorded.contains_key(*folder)).collect();
             for folder in missing {
-                match runner.add(Path::new(folder), &name, &url).await {
+                match runner.add(Path::new(folder), &name, &command).await {
                     Ok(()) => {
                         recorded.insert(folder.clone(), name.clone());
+                        commands.insert(folder.clone(), command.clone());
                     }
                     Err(error) => tracing::warn!("Claude Code's entry in {folder}: {error}"),
                 }
             }
         }
-        if recorded != switches.local_mcp {
-            let _ = self.update_switches(id, |entry| entry.local_mcp = recorded);
+        if recorded != switches.local_mcp || commands != switches.local_mcp_command {
+            let _ = self.update_switches(id, |entry| {
+                entry.local_mcp = recorded;
+                entry.local_mcp_command = commands;
+            });
         }
+    }
+
+    // --- otterflo-mcp's tokens (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac") ---
+
+    /// The answer to one ask on `mcp.sock`: a token for the agent's app-made client, only for a
+    /// workspace folder or drive of that person and workspace on this Mac, and only while a switch
+    /// whose file's client agent is `agent` is on there (the switch is the person's yes). Each
+    /// client's token is kept until a minute before it ends, unless the helper says it was refused.
+    pub async fn mcp_token(&self, request: &TokenRequest, workspace_name: Option<&str>) -> TokenAnswer {
+        let agent_name = pointers::find(&request.agent)
+            .or_else(|| pointers::AGENTS.iter().find(|entry| entry.client_agent == request.agent))
+            .map(|entry| entry.name)
+            .unwrap_or(request.agent.as_str());
+        let not_connected = || TokenAnswer::refused(otterflo_mcp::NOT_CONNECTED, otterflo_mcp::not_connected_message(agent_name, workspace_name));
+        if request.v != otterflo_mcp::VERSION {
+            return TokenAnswer::refused(otterflo_mcp::FAILED, "This Otterflo helper and the app don't match. Update Otterflo.");
+        }
+        let Some(session) = self.secrets.get(&request.user_id).ok().flatten() else {
+            return TokenAnswer::refused(otterflo_mcp::SIGNED_OUT, otterflo_mcp::SIGNED_OUT_MESSAGE);
+        };
+        let Some(spec) = self.place_for(&request.user_id, &request.workspace_id) else { return not_connected() };
+        let switches = self.switches_of(&spec.id);
+        let file = switches.agents.keys().filter_map(|agent| pointers::find(agent)).find(|entry| entry.client_agent == request.agent).map(|entry| entry.file);
+        let Some(file) = file else { return not_connected() };
+        let Some(client_ref) = switches.clients.get(file) else { return not_connected() };
+        let client_id = client_ref.client_id.clone();
+        let url = pointers::server_url(&self.api_url, &spec.workspace_id);
+        let now = otterflo_mcp::now_secs();
+        let kept = self.tokens.lock().unwrap().get(&client_id).filter(|grant| grant.fresh_at(now) && grant.url == url).cloned();
+        if let Some(grant) = kept.filter(|_| !request.refresh) {
+            self.record_use(&spec.id, file);
+            return TokenAnswer::token(&grant);
+        }
+        let source = self.tokens_from.lock().unwrap().clone();
+        match source.token(&session, &spec.workspace_id, &client_id).await {
+            Ok(issued) => {
+                let grant = Grant { url, access_token: issued.access_token, expires_at: issued.expires_at };
+                self.tokens.lock().unwrap().insert(client_id, grant.clone());
+                self.record_use(&spec.id, file);
+                TokenAnswer::token(&grant)
+            }
+            Err(ApiError::Unauthorized) => TokenAnswer::refused(otterflo_mcp::SIGNED_OUT, otterflo_mcp::SIGNED_OUT_MESSAGE),
+            Err(ApiError::Status { status: 404, .. }) => {
+                self.tokens.lock().unwrap().remove(&client_id);
+                not_connected()
+            }
+            Err(error) => {
+                tracing::warn!("{agent_name}'s token for {}: {error}", spec.id);
+                TokenAnswer::refused(otterflo_mcp::FAILED, format!("Otterflo couldn't give {agent_name} access: {error}"))
+            }
+        }
+    }
+
+    /// The card's "last used" for a pointer file's client: written at most once a minute.
+    fn record_use(&self, id: &str, file: &str) {
+        let now = chrono::Utc::now();
+        let due = self.switches_of(id).clients.get(file).is_some_and(|client| {
+            client
+                .last_used
+                .as_deref()
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .is_none_or(|at| now.signed_duration_since(at) >= chrono::Duration::seconds(60))
+        });
+        if !due {
+            return;
+        }
+        let _ = self.update_switches(id, |entry| {
+            if let Some(client) = entry.clients.get_mut(file) {
+                client.last_used = Some(now_rfc3339());
+            }
+        });
+        self.changed();
     }
 
     /// A one-time line for the Agents card.
@@ -1109,28 +1282,55 @@ impl AgentFiles {
 mod tests {
     use super::*;
 
+    const HELPER: &str = "/Applications/Otterflo.app/Contents/Helpers/otterflo-mcp";
+
     fn file(path: &str, content: &str) -> ApiFile {
         ApiFile { path: path.into(), content: content.into() }
+    }
+
+    fn client(id: &str) -> ClientRef {
+        ClientRef { client_id: id.into(), callback_port: Some(47312), state: None, last_used: None }
     }
 
     #[test]
     fn plans_the_apis_files_and_one_pointer_file_per_file_with_a_switch_on() {
         let files = [file("AGENTS.md", "a"), file("CLAUDE.md", "c"), file(".otterflo/MAP.md", "m")];
         let mut switches = Switches { slug: "acme".into(), ..Switches::default() };
-        let planned = plan(&files, &switches, "http://api.otterflo.localhost:4300", "w1");
+        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1");
         assert_eq!(planned.iter().map(|file| (file.path.as_str(), file.kind)).collect::<Vec<_>>(), [("AGENTS.md", Kind::Agents), ("CLAUDE.md", Kind::Claude), (".otterflo/MAP.md", Kind::Map)]);
 
         // Claude Code and VS Code both on: one .mcp.json. Codex on but its client not made yet: no file.
         for agent in ["claude-code", "github-copilot", "codex"] {
             switches.agents.insert(agent.into(), "2026-11-28T10:00:00Z".into());
         }
-        switches.clients.insert(".mcp.json".into(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: None });
-        let planned = plan(&files, &switches, "http://api.otterflo.localhost:4300", "w1");
+        switches.clients.insert(".mcp.json".into(), client("c1"));
+        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1");
         let pointers: Vec<&Planned> = planned.iter().filter(|file| file.kind == Kind::Pointer).collect();
         assert_eq!(pointers.len(), 1);
         assert_eq!(pointers[0].path, ".mcp.json");
-        assert!(pointers[0].content.contains("\"url\": \"http://api.otterflo.localhost:4300/mcp/w/w1\""));
-        assert!(pointers[0].content.contains("\"clientId\": \"c1\""));
+        // The helper, for the person, the workspace and the file's client agent; no address or client id.
+        let entry: serde_json::Value = serde_json::from_str(&pointers[0].content).unwrap();
+        assert_eq!(
+            entry["mcpServers"]["otterflo"],
+            serde_json::json!({ "type": "stdio", "command": HELPER, "args": ["--user", "u1", "--workspace", "w1", "--agent", "claude-code"], "timeout": 600000 })
+        );
+        assert!(!pointers[0].content.contains("c1"));
+
+        // Codex's client made too: its own file, for its own agent.
+        switches.clients.insert(".codex/config.toml".into(), client("c2"));
+        let planned = plan(&files, &switches, Path::new(HELPER), "u1", "w1");
+        let codex = planned.iter().find(|file| file.path == ".codex/config.toml").unwrap();
+        assert!(codex.content.contains("\"--agent\", \"codex\"]"));
+    }
+
+    #[test]
+    fn finds_the_helper_in_the_running_app() {
+        assert_eq!(mcp_helper_for(Path::new("/Applications/Otterflo.app/Contents/MacOS/otterflo-desktop")), Path::new(HELPER));
+        assert_eq!(mcp_helper_for(Path::new("/Users/alex/My Apps/Otterflo.app/Contents/MacOS/Otterflo")), Path::new("/Users/alex/My Apps/Otterflo.app/Contents/Helpers/otterflo-mcp"));
+        // A build folder: beside the app's binary.
+        assert_eq!(mcp_helper_for(Path::new("/src/apps/desktop/src-tauri/target/debug/otterflo-desktop")), Path::new("/src/apps/desktop/src-tauri/target/debug/otterflo-mcp"));
+        // The socket is beside the hook's.
+        assert_eq!(otterflo_mcp::DIR, crate::hook_protocol::HOOK_DIR);
     }
 
     #[test]
@@ -1170,24 +1370,28 @@ mod tests {
         let switches = Switches {
             slug: "acme".into(),
             agents: [("claude-code".to_string(), "2026-11-28T10:00:00Z".to_string())].into(),
-            clients: [(".mcp.json".to_string(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: Some("waiting".into()) })].into(),
+            clients: [(".mcp.json".to_string(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: Some("waiting".into()), last_used: Some("2026-12-03T10:00:00Z".into()) })].into(),
             moved: vec![MovedFile { path: "AGENTS.md".into(), to: ".otterflo/your-files/AGENTS.md".into() }],
             notice: Some(upgrade::UPGRADED.into()),
             failed: BTreeMap::new(),
             local_mcp: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), "otterflo".to_string())].into(),
+            local_mcp_command: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), vec![HELPER.to_string(), "--user".into(), "u1".into()])].into(),
         };
         let file = SwitchFile { places: [("u1.w1".to_string(), switches.clone())].into() };
         let back: SwitchFile = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
         assert_eq!(back.places["u1.w1"], switches);
         // Files from before the clones' entries read as none.
-        let old: Switches = serde_json::from_str(r#"{"slug":"acme"}"#).unwrap();
+        let old: Switches = serde_json::from_str(r#"{"slug":"acme","clients":{".mcp.json":{"clientId":"c1","callbackPort":47312}}}"#).unwrap();
         assert!(old.local_mcp.is_empty());
+        assert!(old.local_mcp_command.is_empty());
+        assert_eq!(old.clients[".mcp.json"].last_used, None);
     }
 
     /// A drive's place with the API's files read, and Claude Code's switch as given.
     fn drive_files(dir: &Path, claude_code: bool) -> (Arc<AgentFiles>, Arc<local_mcp::Recorded>) {
         let api_url = url::Url::parse("http://api.otterflo.localhost:4300").unwrap();
         let files = AgentFiles::new(&api_url, "test", "Alex’s Mac", dir, dir, Arc::new(crate::accounts::keychain::MemoryStore::default())).unwrap();
+        files.set_mcp_helper(PathBuf::from(HELPER));
         let recorded = Arc::new(local_mcp::Recorded::default());
         files.set_local_mcp(recorded.clone());
         let root = dir.join("Drives/u1.w1/generated");
@@ -1201,7 +1405,7 @@ mod tests {
         files
             .update_switches("u1.w1", |switches| {
                 switches.slug = "acme".into();
-                switches.clients.insert(".mcp.json".into(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: None });
+                switches.clients.insert(".mcp.json".into(), client("c1"));
                 if claude_code {
                     switches.agents.insert("claude-code".into(), "2026-12-03T10:00:00Z".into());
                 }
@@ -1254,10 +1458,10 @@ mod tests {
         std::fs::create_dir_all(&web).unwrap();
         std::fs::create_dir_all(&api).unwrap();
         let calls = || recorded.calls.lock().unwrap().clone();
-        let url = "http://api.otterflo.localhost:4300/mcp/w/w1";
+        let entry = format!("otterflo {HELPER} --user u1 --workspace w1 --agent claude-code");
 
         files.set_clone_folders("u1.w1", vec![web.clone(), api.clone()]).await;
-        assert_eq!(calls(), [format!("add {} otterflo {url}", web.display()), format!("add {} otterflo {url}", api.display())]);
+        assert_eq!(calls(), [format!("add {} {entry}", web.display()), format!("add {} {entry}", api.display())]);
         files.set_clone_folders("u1.w1", vec![web.clone(), api.clone()]).await;
         assert_eq!(calls().len(), 2, "added once");
 
@@ -1281,7 +1485,7 @@ mod tests {
             })
             .unwrap();
         files.sync_local_mcp("u1.w1").await;
-        assert_eq!(calls().last().unwrap(), &format!("add {} otterflo {url}", web.display()));
+        assert_eq!(calls().last().unwrap(), &format!("add {} {entry}", web.display()));
 
         // The drive removed: its entries go too.
         files.forget("u1.w1");
@@ -1292,6 +1496,153 @@ mod tests {
             tokio::task::yield_now().await;
         }
         assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo", web.display()));
+    }
+
+    #[tokio::test]
+    async fn an_entry_of_the_older_form_is_replaced_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, recorded) = drive_files(dir.path(), true);
+        let web = dir.path().join("Otterflo/.repos/Acme/Development/web");
+        std::fs::create_dir_all(&web).unwrap();
+        // Recorded before the helper: a name and no command (`--transport http <url>`).
+        files.update_switches("u1.w1", |switches| switches.local_mcp = [(web.display().to_string(), "otterflo".to_string())].into()).unwrap();
+        let calls = || recorded.calls.lock().unwrap().clone();
+
+        files.set_clone_folders("u1.w1", vec![web.clone()]).await;
+        let entry = format!("otterflo {HELPER} --user u1 --workspace w1 --agent claude-code");
+        assert_eq!(calls(), [format!("remove {} otterflo", web.display()), format!("add {} {entry}", web.display())]);
+        assert_eq!(files.switches_of("u1.w1").local_mcp_command[&web.display().to_string()][0], HELPER);
+        files.set_clone_folders("u1.w1", vec![web.clone()]).await;
+        assert_eq!(calls().len(), 2, "once");
+
+        // The app moved: the entry follows its helper.
+        files.set_mcp_helper(PathBuf::from("/Users/alex/Applications/Otterflo.app/Contents/Helpers/otterflo-mcp"));
+        files.set_clone_folders("u1.w1", vec![web.clone()]).await;
+        assert_eq!(calls().len(), 4);
+        assert!(calls()[3].contains("/Users/alex/Applications/Otterflo.app/Contents/Helpers/otterflo-mcp --user u1"));
+    }
+
+    /// Tokens from a fake of the API's token route: `t<n>`, counting the calls.
+    #[derive(Default)]
+    struct FakeTokens {
+        calls: Mutex<Vec<String>>,
+        lasts: std::sync::atomic::AtomicU64,
+        answer: Mutex<Option<ApiError>>,
+    }
+
+    #[async_trait::async_trait]
+    impl TokenSource for FakeTokens {
+        async fn token(&self, session: &str, workspace_id: &str, client_id: &str) -> Result<IssuedToken, ApiError> {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(format!("{session} {workspace_id} {client_id}"));
+            if let Some(error) = self.answer.lock().unwrap().take() {
+                return Err(error);
+            }
+            let lasts = match self.lasts.load(Ordering::SeqCst) {
+                0 => 600,
+                lasts => lasts,
+            };
+            Ok(IssuedToken { access_token: format!("t{}", calls.len()), expires_at: otterflo_mcp::now_secs() + lasts })
+        }
+    }
+
+    fn ask(agent: &str) -> TokenRequest {
+        TokenRequest { v: 1, user_id: "u1".into(), workspace_id: "w1".into(), agent: agent.into(), cwd: "/Users/alex/Otterflo/Acme".into(), refresh: false }
+    }
+
+    /// A drive's place, signed in, with Claude Code's switch as given and the tokens from a fake.
+    fn token_place(dir: &Path, claude_code: bool) -> (Arc<AgentFiles>, Arc<FakeTokens>) {
+        let (files, _) = drive_files(dir, claude_code);
+        files.secrets.set("u1", "Alex Morgan", "session-1").unwrap();
+        let tokens = Arc::new(FakeTokens::default());
+        files.set_token_source(tokens.clone());
+        (files, tokens)
+    }
+
+    #[tokio::test]
+    async fn gives_a_token_only_to_a_connected_agent() {
+        let dir = tempfile::tempdir().unwrap();
+
+        // Signed out.
+        let (files, _) = drive_files(dir.path(), true);
+        let answer = files.mcp_token(&ask("claude-code"), Some("Acme")).await;
+        assert_eq!((answer.code.as_deref(), answer.message.as_deref()), (Some("signed_out"), Some(otterflo_mcp::SIGNED_OUT_MESSAGE)));
+
+        // Signed in, switch off.
+        let dir = tempfile::tempdir().unwrap();
+        let (files, tokens) = token_place(dir.path(), false);
+        let answer = files.mcp_token(&ask("claude-code"), Some("Acme")).await;
+        assert!(!answer.ok);
+        assert_eq!(answer.code.as_deref(), Some("not_connected"));
+        assert_eq!(answer.message.as_deref(), Some("Claude Code isn't connected to Acme in Otterflo. Turn it on in Settings › This Mac › Agents."));
+
+        // Claude Code on: Codex still isn't, nor another workspace or person.
+        files.update_switches("u1.w1", |switches| { switches.agents.insert("claude-code".into(), "2026-12-03T10:00:00Z".into()); }).unwrap();
+        let answer = files.mcp_token(&ask("codex"), None).await;
+        assert_eq!(answer.message.as_deref(), Some("Codex isn't connected to this workspace in Otterflo. Turn it on in Settings › This Mac › Agents."));
+        assert!(!files.mcp_token(&TokenRequest { workspace_id: "w2".into(), ..ask("claude-code") }, None).await.ok);
+        let other = files.mcp_token(&TokenRequest { user_id: "u2".into(), ..ask("claude-code") }, None).await;
+        assert_eq!(other.code.as_deref(), Some("signed_out"));
+        assert!(tokens.calls.lock().unwrap().is_empty(), "no token asked for any of them");
+
+        // The good answer: the workspace's address and the client's token.
+        let answer = files.mcp_token(&ask("claude-code"), Some("Acme")).await;
+        assert!(answer.ok);
+        assert_eq!(answer.url.as_deref(), Some("http://api.otterflo.localhost:4300/mcp/w/w1"));
+        assert_eq!(answer.access_token.as_deref(), Some("t1"));
+        assert_eq!(tokens.calls.lock().unwrap().clone(), ["session-1 w1 c1"]);
+
+        // VS Code's switch alone serves the same file's client.
+        files.update_switches("u1.w1", |switches| {
+            switches.agents.remove("claude-code");
+            switches.agents.insert("github-copilot".into(), "2026-12-03T10:00:00Z".into());
+        })
+        .unwrap();
+        assert!(files.mcp_token(&ask("claude-code"), None).await.ok);
+    }
+
+    #[tokio::test]
+    async fn keeps_each_clients_token_until_a_minute_before_it_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, tokens) = token_place(dir.path(), true);
+        let first = files.mcp_token(&ask("claude-code"), None).await;
+        let again = files.mcp_token(&ask("claude-code"), None).await;
+        assert_eq!((first.access_token.as_deref(), again.access_token.as_deref()), (Some("t1"), Some("t1")));
+        assert_eq!(tokens.calls.lock().unwrap().len(), 1, "kept");
+
+        // Refused by the server: a new one.
+        let refreshed = files.mcp_token(&TokenRequest { refresh: true, ..ask("claude-code") }, None).await;
+        assert_eq!(refreshed.access_token.as_deref(), Some("t2"));
+        assert_eq!(files.mcp_token(&ask("claude-code"), None).await.access_token.as_deref(), Some("t2"));
+
+        // One that ends within the minute is never kept.
+        tokens.lasts.store(30, Ordering::SeqCst);
+        files.tokens.lock().unwrap().clear();
+        assert_eq!(files.mcp_token(&ask("claude-code"), None).await.access_token.as_deref(), Some("t3"));
+        assert_eq!(files.mcp_token(&ask("claude-code"), None).await.access_token.as_deref(), Some("t4"));
+
+        // The card says it was used.
+        let view = files.agents("u1", "w1").await;
+        let row = view.agents.iter().find(|row| row.id == "claude-code").unwrap();
+        assert_eq!(row.state, "signedIn");
+        assert!(row.last_used_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn says_why_when_the_api_turns_the_token_down() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, tokens) = token_place(dir.path(), true);
+        *tokens.answer.lock().unwrap() = Some(ApiError::Unauthorized);
+        assert_eq!(files.mcp_token(&ask("claude-code"), None).await.code.as_deref(), Some("signed_out"));
+        *tokens.answer.lock().unwrap() = Some(ApiError::Status { status: 404, code: "not_found".into(), message: "No such client.".into() });
+        assert_eq!(files.mcp_token(&ask("claude-code"), Some("Acme")).await.code.as_deref(), Some("not_connected"));
+        *tokens.answer.lock().unwrap() = Some(ApiError::Network("timed out".into()));
+        let failed = files.mcp_token(&ask("claude-code"), None).await;
+        assert_eq!(failed.code.as_deref(), Some("failed"));
+        assert_eq!(failed.message.as_deref(), Some("Otterflo couldn't give Claude Code access: can't reach Otterflo: timed out"));
+        // The card shows it waiting: no token went out.
+        let view = files.agents("u1", "w1").await;
+        assert_eq!(view.agents.iter().find(|row| row.id == "claude-code").unwrap().state, "waiting");
     }
 
     #[tokio::test]
