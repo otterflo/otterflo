@@ -5,7 +5,7 @@ const MAX_PATH = 4096;
 const CONTROL = /[\u0000-\u001f\u007f]/;
 
 /**
- * The path in canonical form ("/Marketing/Spring launch/social-posts.design"), or null when the
+ * The path in canonical form ("/Marketing/projects/Spring launch/social-posts.design"), or null when the
  * value isn't the path of a design. Forgiven, as people write paths: a missing leading slash, and
  * repeated or trailing slashes. Not forgiven: "." or ".." segments, a path with no team folder,
  * and a last name that doesn't end in ".design" (any case).

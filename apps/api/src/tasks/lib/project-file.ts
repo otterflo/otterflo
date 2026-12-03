@@ -1,4 +1,4 @@
-// project.md: a project's details, in its folder (/Marketing/Spring launch/project.md).
+// project.md: a project's details, in its folder (/Marketing/projects/Spring launch/project.md).
 //
 //   ---
 //   name: Spring launch

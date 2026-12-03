@@ -6,7 +6,7 @@ import { Trim } from '../../common/dto/common.dto.js';
 const TEMPLATE_IDS = TEMPLATES.map((template) => template.id);
 
 export class CreateDesignDto {
-  @ApiProperty({ example: '/Marketing/Spring launch', description: 'The folder to make the design in. It must exist.' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch', description: 'The folder to make the design in. It must exist.' })
   @Trim()
   @IsString()
   @Length(1, 4096)
@@ -54,7 +54,7 @@ export class DesignCreatedDto {
   @ApiProperty({ description: "The .design folder's node id." })
   nodeId: string;
 
-  @ApiProperty({ example: '/Marketing/Spring launch/social-posts.design' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch/social-posts.design' })
   path: string;
 
   @ApiProperty({ type: DesignArtboardDto, isArray: true })

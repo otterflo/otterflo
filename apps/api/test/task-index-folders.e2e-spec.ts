@@ -49,7 +49,7 @@ describe('the task index and late folder deletes (e2e)', () => {
     const { taskId, folderId } = await projectWithTask('Plans');
     // Deleted at seq n+1 and restored straight after; the restore was applied first, and left the
     // rows as they were. Now the delete comes.
-    await lateDelete(folderId, '/General/Plans', (await seqOf(taskId)) + 1);
+    await lateDelete(folderId, '/General/projects/Plans', (await seqOf(taskId)) + 1);
     expect(await ids()).toContain(taskId);
   });
 
@@ -60,19 +60,19 @@ describe('the task index and late folder deletes (e2e)', () => {
     await eventually(async () => ((await ids()).includes(old.taskId) ? undefined : true));
     await storage('PATCH', `/v1/nodes/${moved.folderId}`, { name: 'Roadmap' });
     await eventually(async () =>
-      ((await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((task) => task.id === moved.taskId)?.path.startsWith('/General/Roadmap/')
+      ((await alex.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((task) => task.id === moved.taskId)?.path.startsWith('/General/projects/Roadmap/')
         ? true
         : undefined,
     );
     // A row left from the deleted folder's files, as if its file's own delete never came.
     await t.db.query(
       `INSERT INTO task_index SELECT (jsonb_populate_record(t, jsonb_build_object('node_id', gen_random_uuid(), 'task_id', 'GEN-999',
-         'path', '/General/Roadmap/tasks/GEN-999 Left behind.md', 'event_seq', 1))).* FROM task_index t WHERE t.workspace_id = $1 AND t.task_id = $2`,
+         'path', '/General/projects/Roadmap/tasks/GEN-999 Left behind.md', 'event_seq', 1))).* FROM task_index t WHERE t.workspace_id = $1 AND t.task_id = $2`,
       [ws, moved.taskId],
     );
     expect(await ids()).toContain('GEN-999');
     // The old folder's delete again, late, and newer than the moved rows' last event.
-    await lateDelete(old.folderId, '/General/Roadmap', (await seqOf(moved.taskId)) + 1);
+    await lateDelete(old.folderId, '/General/projects/Roadmap', (await seqOf(moved.taskId)) + 1);
     const after = await ids();
     expect(after).toContain(moved.taskId);
     expect(after).not.toContain('GEN-999');
