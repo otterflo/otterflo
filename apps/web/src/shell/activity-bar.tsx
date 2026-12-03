@@ -7,7 +7,7 @@ import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
  * The activity bar (W04): 68 wide on the sidebar gray. Each item is its 22px icon over its name
- * (11px), 56 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
+ * (10px), 56 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
  * indigo name. Clicking the open activity again hides or shows its side panel. At the bottom,
  * `footer`: help and the workspace square (W75), whose menu holds Settings, so bottom activities
  * don't get a button of their own.
@@ -71,7 +71,7 @@ function ActivityBarItem({
         <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-[22px]" />
         {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} onTint={active} /> : null}
       </span>
-      <span className={cn("max-w-full truncate text-[11px] leading-[14px] font-medium", active && "font-semibold")}>{activity.label}</span>
+      <span className={cn("max-w-full truncate text-[10px] leading-[13px] font-medium", active && "font-semibold")}>{activity.label}</span>
     </Link>
   );
 }
