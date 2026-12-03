@@ -3,11 +3,13 @@
 //! leaving team folders out, and Open in Terminal.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::Serialize;
 
 use super::{AppState, BridgeError, BridgeResult, Change, ConflictView};
 use crate::drive_host::{self, SyncState};
+use crate::drives::repos::DriveKeeper;
 use crate::folders::check::{self, Context, Place};
 use crate::folders::tree::{MapAnswer, MapFolder};
 use crate::folders::{FolderRecord, PlanRow, RowView, plan_rows};
@@ -319,8 +321,23 @@ impl AppState {
             .ok_or_else(|| BridgeError::new("invalid", "That isn't a repo folder in this workspace."))
     }
 
-    /// D18b's Pull: `git pull --ff-only`.
+    /// A drive's repo keeper and the repo at `path`, for a workspace that is a drive here.
+    fn drive_repo(&self, workspace_id: &str, path: &str, user_id: Option<&str>) -> BridgeResult<Option<(Arc<DriveKeeper>, String)>> {
+        let spec = self.spec_for(workspace_id, user_id)?;
+        let Some(keeper) = self.drive_repos.keeper(&spec.id) else { return Ok(None) };
+        let repo = keeper.repo_at(path).ok_or_else(|| BridgeError::new("invalid", "That isn't a repo folder in this workspace."))?;
+        Ok(Some((keeper, repo.mount.id)))
+    }
+
+    /// D18b's Pull: `git pull --ff-only`, in a workspace folder's repo or a drive's clone.
     pub async fn pull_repo(&self, workspace_id: &str, path: &str, user_id: Option<&str>) -> BridgeResult<()> {
+        if self.folders.record(&self.spec_for(workspace_id, user_id)?.id).is_none()
+            && let Some((keeper, id)) = self.drive_repo(workspace_id, path, user_id)?
+        {
+            keeper.pull(&id).await.map_err(|message| BridgeError::new("git_failed", message))?;
+            self.notify(Change::Sync);
+            return Ok(());
+        }
         let record = self.folder_of(workspace_id, user_id)?;
         let id = self.repo_id(&record, path)?;
         let folder = self.folders.running(&record.id).ok_or_else(|| BridgeError::new("not_a_folder", "Syncing is paused for this folder."))?;
@@ -331,10 +348,17 @@ impl AppState {
 
     /// D18b's Try again: clone a repo that was blocked or failed.
     pub async fn clone_repo(&self, workspace_id: &str, path: &str, user_id: Option<&str>) -> BridgeResult<()> {
-        let record = self.folder_of(workspace_id, user_id)?;
         if self.folders.shared().git().await.is_none() {
             return Err(BridgeError::new("git_not_found", "Git isn't installed on this Mac."));
         }
+        if self.folders.record(&self.spec_for(workspace_id, user_id)?.id).is_none()
+            && let Some((keeper, id)) = self.drive_repo(workspace_id, path, user_id)?
+        {
+            keeper.retry(&id);
+            self.notify(Change::Sync);
+            return Ok(());
+        }
+        let record = self.folder_of(workspace_id, user_id)?;
         let id = self.repo_id(&record, path)?;
         if let Some(folder) = self.folders.running(&record.id) {
             folder.retry(&id);

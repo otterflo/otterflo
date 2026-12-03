@@ -2,7 +2,8 @@
 //! Code connection the app made before agents signed in (`claude mcp add --scope local …
 //! otterflo-<slug>` with a workspace API key) is removed with `claude mcp remove`, its key deleted,
 //! and Claude Code's switch turned on with OAuth instead. The person's own root files moved aside
-//! (generated.rs) can become their personal instructions ("Add to my instructions").
+//! (generated.rs) can become their personal instructions ("Add to my instructions"). The same
+//! `claude mcp add` and `remove` keep a drive clone's URL-only entry (local_mcp.rs).
 
 use std::path::Path;
 use std::time::Duration;
@@ -36,20 +37,47 @@ pub fn redact(output: &str) -> String {
         .join("\n")
 }
 
-/// `claude mcp remove --scope local <server>` in `folder`, with the login shell's `PATH`, for at
-/// most 30 seconds. Ok when it went, or was gone already.
-pub async fn remove_key_connection(claude: &Path, folder: &Path, path_var: &str, server: &str) -> anyhow::Result<()> {
+/// `claude mcp add --scope local --transport http <server> <url>`: the URL-only entry for one
+/// folder ("Also when started in a subfolder"; local_mcp.rs).
+pub fn add_args(name: &str, url: &str) -> Vec<String> {
+    ["mcp", "add", "--scope", "local", "--transport", "http", name, url].into_iter().map(str::to_string).collect()
+}
+
+/// Claude Code's answer when the server is there already: adding it again is fine.
+pub fn says_exists(output: &str) -> bool {
+    output.to_lowercase().contains("already exists")
+}
+
+/// Runs `claude <args>` in `folder`, with the login shell's `PATH`, for at most 30 seconds: whether
+/// it succeeded, and what it printed.
+async fn run_claude(claude: &Path, folder: &Path, path_var: &str, args: Vec<String>) -> anyhow::Result<(bool, String)> {
     let mut command = Command::new(claude);
-    command.args(remove_args(server)).current_dir(folder).env("PATH", path_var).stdin(std::process::Stdio::null()).kill_on_drop(true);
+    command.args(args).current_dir(folder).env("PATH", path_var).stdin(std::process::Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(30), command.output())
         .await
         .map_err(|_| anyhow::anyhow!("Claude Code took too long to answer."))??;
     let mut text = String::from_utf8_lossy(&output.stdout).into_owned();
     text.push_str(&String::from_utf8_lossy(&output.stderr));
-    if output.status.success() || says_not_found(&text) {
+    Ok((output.status.success(), text))
+}
+
+/// `claude mcp remove --scope local <server>` in `folder`, with the login shell's `PATH`, for at
+/// most 30 seconds. Ok when it went, or was gone already.
+pub async fn remove_key_connection(claude: &Path, folder: &Path, path_var: &str, server: &str) -> anyhow::Result<()> {
+    let (ok, text) = run_claude(claude, folder, path_var, remove_args(server)).await?;
+    if ok || says_not_found(&text) {
         return Ok(());
     }
     anyhow::bail!("Claude Code couldn't remove the old connection: {}", redact(&text))
+}
+
+/// `claude mcp add --scope local …` in `folder`, the same way. Ok when it is there.
+pub async fn add_local_server(claude: &Path, folder: &Path, path_var: &str, name: &str, url: &str) -> anyhow::Result<()> {
+    let (ok, text) = run_claude(claude, folder, path_var, add_args(name, url)).await?;
+    if ok || says_exists(&text) {
+        return Ok(());
+    }
+    anyhow::bail!("Claude Code couldn't add Otterflo for {}: {}", folder.display(), redact(&text))
 }
 
 /// The person's instructions with their old root file's text added at the end, within the
@@ -79,6 +107,16 @@ mod tests {
         assert!(says_not_found("No MCP server found with name: otterflo-acme"));
         assert!(!says_not_found("Permission denied"));
         assert_eq!(redact("Failed with ofk_secret123 in it\n"), "Failed with ofk_… in it");
+    }
+
+    #[test]
+    fn adds_the_url_only_entry_for_one_folder() {
+        assert_eq!(
+            add_args("otterflo-acme", "http://api.otterflo.localhost:4300/mcp/w/w1"),
+            ["mcp", "add", "--scope", "local", "--transport", "http", "otterflo-acme", "http://api.otterflo.localhost:4300/mcp/w/w1"]
+        );
+        assert!(says_exists("MCP server otterflo-acme already exists in local config"));
+        assert!(!says_exists("Permission denied"));
     }
 
     #[test]

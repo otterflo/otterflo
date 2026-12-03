@@ -111,7 +111,7 @@ pub fn keep_status(app: AppHandle) {
         let mut shown = String::new();
         loop {
             if let Some(state) = app.try_state::<crate::state::AppState>()
-                && let Ok(statuses) = state.sync_status().await
+                && let Ok(statuses) = state.sync_status(None).await
             {
                 let text = tooltip(&statuses.iter().map(|status| (status.state, status.pending)).collect::<Vec<_>>());
                 if text != shown

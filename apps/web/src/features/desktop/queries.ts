@@ -16,11 +16,13 @@ import {
   type DesktopUpdates,
   type DriveSyncStatus,
   type FolderPlan,
+  type FolderRow,
   type FolderStatus,
   type MacRuns,
   type OtterfloDesktop,
   type OtterfloDesktopShell,
 } from "./bridge";
+import { driveRepos } from "./folder";
 import { macRunsBusy } from "./mac-runs";
 
 export const desktopKeys = {
@@ -107,6 +109,26 @@ export function useSyncStatus() {
     // Sync moves on its own; the app also says when.
     refetchInterval: 15_000,
   });
+}
+
+/**
+ * A drive's repos for its page, as D18b's repo rows. Opening the page asks the app to read the
+ * drive's repos and check each one and its link now. `repos` is null in apps from before drives
+ * had repos (the section then doesn't show).
+ */
+export function useDriveRepos(drive: DesktopDrive | undefined): { repos: FolderRow[] | null; isPending: boolean } {
+  const bridge = useBridge();
+  const queryClient = useQueryClient();
+  const sync = useSyncStatus();
+  const driveId = drive?.mode === "drive" ? drive.id : undefined;
+  useEffect(() => {
+    if (!driveId) return;
+    void bridge
+      .syncStatus({ refreshRepos: driveId })
+      .then((statuses) => queryClient.setQueryData(desktopKeys.sync, statuses))
+      .catch(() => undefined);
+  }, [bridge, driveId, queryClient]);
+  return { repos: driveId ? driveRepos(sync.data, driveId) : null, isPending: sync.isPending };
 }
 
 /**

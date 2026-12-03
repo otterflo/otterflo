@@ -50,6 +50,8 @@ struct Options {
     refresh: Option<bool>,
     /// `setLeftOut`: also move the team folder's files here to the Trash once it is left out.
     trash: Option<bool>,
+    /// `syncStatus`: read this drive's repo mounts and check its repos and links now (its page opened).
+    refresh_repos: Option<String>,
 }
 
 fn arg<T: DeserializeOwned>(args: &[Value], index: usize, name: &str) -> BridgeResult<T> {
@@ -228,7 +230,7 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
         }
 
         // This Mac
-        "syncStatus" => json(state.sync_status().await?),
+        "syncStatus" => json(state.sync_status(options(&args, 0)?.refresh_repos.as_deref()).await?),
         "pauseSync" => {
             state.pause_sync(arg(&args, 0, "on")?).await?;
             json(())

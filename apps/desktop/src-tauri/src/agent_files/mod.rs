@@ -17,6 +17,7 @@
 
 pub mod client;
 pub mod generated;
+pub mod local_mcp;
 pub mod lock;
 pub mod pointers;
 pub mod upgrade;
@@ -31,6 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use self::client::{ApiFile, AppClient, Fetched, FilesClient, SseEvent, SseParser};
 use self::generated::{Kind, Planned};
+use self::local_mcp::{ClaudeLocalMcp, LocalMcp};
 use self::pointers::Pointer;
 use crate::accounts::keychain::SecretStore;
 use crate::api::ApiError;
@@ -49,6 +51,8 @@ const DRIVE_EVERY: Duration = Duration::from_secs(30 * 60);
 const STREAM_IDLE: Duration = Duration::from_secs(60);
 /// The CLIs on this Mac are looked for again after this long.
 const DETECT_FOR: Duration = Duration::from_secs(60);
+/// Before a path in a drive's clones' folder, in the restore bookkeeping.
+const CLONES_TAG: &str = "~clones/";
 
 /// Where a root is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -170,6 +174,10 @@ pub struct Switches {
     /// Why the last switch failed.
     #[serde(default)]
     pub failed: BTreeMap<String, String>,
+    /// Claude Code's entry the app added for a folder below the root (a drive's clone): the
+    /// folder, and the server's name there, so it can be removed again.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub local_mcp: BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -253,6 +261,14 @@ pub struct AgentFiles {
     /// Tells a drive's extension its items changed (`signalEnumerator(for: .workingSet)`).
     drive_signal: Mutex<Option<DriveSignal>>,
     found: Mutex<Found>,
+    /// A drive's clones' parent folder (`~/Otterflo/.repos/<name>`), by the drive's id: it gets the
+    /// root's AGENTS.md, CLAUDE.md and map too (contracts/desktop.md, "Repo folders on a drive").
+    clone_roots: Mutex<HashMap<String, PathBuf>>,
+    /// A drive's clones, by the drive's id: each gets Claude Code's entry while its switch is on.
+    clone_folders: Mutex<HashMap<String, Vec<PathBuf>>>,
+    local_mcp: Mutex<Arc<dyn LocalMcp>>,
+    /// One change to the clones' entries at a time.
+    mcp_gate: tokio::sync::Mutex<()>,
 }
 
 type DriveSignal = Arc<dyn Fn(&str) + Send + Sync>;
@@ -340,7 +356,17 @@ impl AgentFiles {
             notifier: Mutex::new(None),
             drive_signal: Mutex::new(None),
             found: Mutex::new(Found::default()),
+            clone_roots: Mutex::new(HashMap::new()),
+            clone_folders: Mutex::new(HashMap::new()),
+            local_mcp: Mutex::new(Arc::new(ClaudeLocalMcp { home: home.to_path_buf() })),
+            mcp_gate: tokio::sync::Mutex::new(()),
         }))
+    }
+
+    /// Tests: how the clones' Claude Code entries are added and removed.
+    #[cfg(test)]
+    pub fn set_local_mcp(&self, runner: Arc<dyn LocalMcp>) {
+        *self.local_mcp.lock().unwrap() = runner;
     }
 
     pub fn set_notifier(&self, notifier: impl Fn() + Send + Sync + 'static) {
@@ -446,6 +472,27 @@ impl AgentFiles {
             }
             taken
         };
+        // A drive's clones stay, but its files above them and Claude Code's entries in them go.
+        self.clone_folders.lock().unwrap().remove(id);
+        if let Some(clone_root) = self.clone_roots.lock().unwrap().remove(id)
+            && let Err(error) = generated::remove_all(&clone_root)
+        {
+            tracing::warn!("agent files of {id}'s clones: {error}");
+        }
+        if !switches.local_mcp.is_empty() {
+            let runner = self.local_mcp.lock().unwrap().clone();
+            let entries = switches.local_mcp.clone();
+            tokio::spawn(async move {
+                for (folder, name) in entries {
+                    let folder = PathBuf::from(folder);
+                    if folder.is_dir()
+                        && let Err(error) = runner.remove(&folder, &name).await
+                    {
+                        tracing::warn!("Claude Code's entry in {}: {error}", folder.display());
+                    }
+                }
+            });
+        }
         let Some(spec) = spec else { return };
         if let Err(error) = generated::remove_all(&spec.root) {
             tracing::warn!("agent files of {id}: {error}");
@@ -565,6 +612,7 @@ impl AgentFiles {
             return Ok(());
         }
         let planned = plan(&files, &self.switches_of(id), &self.api_url, &spec.workspace_id);
+        self.write_clone_root(id, &planned).await;
         let root = spec.root.clone();
         let applied = tokio::task::spawn_blocking(move || generated::apply(&root, &planned)).await??;
         {
@@ -618,11 +666,23 @@ impl AgentFiles {
             return;
         }
         let root = spec.root.clone();
-        let Ok(drifted) = tokio::task::spawn_blocking(move || generated::drifted(&root)).await else { return };
+        let clone_root = self.clone_roots.lock().unwrap().get(id).cloned();
+        let Ok(drifted) = tokio::task::spawn_blocking(move || {
+            let mut drifted: Vec<String> = generated::drifted(&root).into_iter().map(|(path, _)| path).collect();
+            // The clones' copies are counted apart, so each file has its own restores.
+            if let Some(clone_root) = clone_root {
+                drifted.extend(generated::drifted(&clone_root).into_iter().map(|(path, _)| format!("{CLONES_TAG}{path}")));
+            }
+            drifted
+        })
+        .await
+        else {
+            return;
+        };
         if drifted.is_empty() {
             return;
         }
-        let paths: Vec<String> = drifted.into_iter().map(|(path, _)| path).collect();
+        let paths = drifted;
         let (restore, newly_stuck) = {
             let mut places = self.places.lock().unwrap();
             let Some(place) = places.get_mut(id) else { return };
@@ -892,8 +952,14 @@ impl AgentFiles {
             {
                 self.client.delete_client(&token, workspace_id, &client_ref.client_id).await?;
             }
+            if agent == "claude-code" {
+                self.sync_local_mcp(&spec.id).await;
+            }
             self.changed();
             return Ok(());
+        }
+        if agent == "claude-code" {
+            self.sync_local_mcp(&spec.id).await;
         }
         let result = self.refresh(&spec.id, true).await;
         if let Err(error) = result {
@@ -908,6 +974,105 @@ impl AgentFiles {
     /// Whether Claude Code's switch is on, and since when: the drives' `claudeCode` field.
     pub fn claude_code_since(&self, id: &str) -> Option<String> {
         self.switches_of(id).agents.get("claude-code").cloned()
+    }
+
+    // --- a drive's clones (contracts/desktop.md, "Repo folders on a drive") ----------------------
+
+    /// The folder holding a drive's clones (`~/Otterflo/.repos/<name>`), or none once it has none:
+    /// it gets the root's AGENTS.md, CLAUDE.md and map, read only, as the root does, since agents
+    /// started in a clone read those files from the folders above. Never inside a clone itself.
+    pub async fn set_clone_root(&self, id: &str, root: Option<PathBuf>) {
+        let old = {
+            let mut roots = self.clone_roots.lock().unwrap();
+            let old = roots.get(id).cloned();
+            if old == root {
+                return;
+            }
+            match &root {
+                Some(root) => roots.insert(id.to_string(), root.clone()),
+                None => roots.remove(id),
+            };
+            old
+        };
+        // A folder renamed with the drive has its files with it already; one that stays loses them.
+        if let Some(old) = old.filter(|old| old.is_dir()) {
+            let _ = tokio::task::spawn_blocking(move || generated::remove_all(&old)).await;
+        }
+        let Some(spec) = self.spec(id) else { return };
+        let files = self.places.lock().unwrap().get(id).map(|place| place.files.clone()).unwrap_or_default();
+        if files.is_empty() {
+            return;
+        }
+        let planned = plan(&files, &self.switches_of(id), &self.api_url, &spec.workspace_id);
+        self.write_clone_root(id, &planned).await;
+    }
+
+    /// The root's files, without the pointer files (the clones get Claude Code's entry instead),
+    /// at the drive's clones' folder.
+    async fn write_clone_root(&self, id: &str, planned: &[Planned]) {
+        let Some(root) = self.clone_roots.lock().unwrap().get(id).cloned() else { return };
+        let planned: Vec<Planned> = planned.iter().filter(|file| file.kind != Kind::Pointer).cloned().collect();
+        if planned.is_empty() {
+            return;
+        }
+        let written = tokio::task::spawn_blocking(move || {
+            std::fs::create_dir_all(&root)?;
+            generated::apply(&root, &planned)
+        })
+        .await;
+        match written {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::warn!("agent files of {id}'s clones: {error}"),
+            Err(error) => tracing::warn!("agent files of {id}'s clones: {error}"),
+        }
+    }
+
+    /// A drive's clones now (each a git checkout): while Claude Code's switch is on for the
+    /// workspace, each gets its entry; the ones that went lose it.
+    pub async fn set_clone_folders(&self, id: &str, folders: Vec<PathBuf>) {
+        self.clone_folders.lock().unwrap().insert(id.to_string(), folders);
+        self.sync_local_mcp(id).await;
+    }
+
+    /// Brings Claude Code's entries in a drive's clones to what its switch and clones say:
+    /// `claude mcp add --scope local` in each clone while the switch is on, `remove` in each that
+    /// went, or in all once the switch is off. What was added is recorded in `agents.json`.
+    async fn sync_local_mcp(&self, id: &str) {
+        let _turn = self.mcp_gate.lock().await;
+        let switches = self.switches_of(id);
+        let workspace_id = self.spec(id).map(|spec| spec.workspace_id);
+        let wanted: Vec<String> = match (&workspace_id, switches.agents.contains_key("claude-code")) {
+            (Some(_), true) => {
+                self.clone_folders.lock().unwrap().get(id).cloned().unwrap_or_default().iter().map(|folder| folder.display().to_string()).collect()
+            }
+            _ => Vec::new(),
+        };
+        let runner = self.local_mcp.lock().unwrap().clone();
+        let mut recorded = switches.local_mcp.clone();
+        for (folder, name) in switches.local_mcp.iter().filter(|(folder, _)| !wanted.contains(folder)) {
+            let path = Path::new(folder);
+            // A clone deleted by hand has nothing left to remove from.
+            let gone = !path.is_dir() || runner.remove(path, name).await.map_err(|error| tracing::warn!("Claude Code's entry in {folder}: {error}")).is_ok();
+            if gone {
+                recorded.remove(folder);
+            }
+        }
+        if let Some(workspace_id) = workspace_id {
+            let name = pointers::gemini_server(&switches.slug);
+            let url = pointers::server_url(&self.api_url, &workspace_id);
+            let missing: Vec<&String> = wanted.iter().filter(|folder| !recorded.contains_key(*folder)).collect();
+            for folder in missing {
+                match runner.add(Path::new(folder), &name, &url).await {
+                    Ok(()) => {
+                        recorded.insert(folder.clone(), name.clone());
+                    }
+                    Err(error) => tracing::warn!("Claude Code's entry in {folder}: {error}"),
+                }
+            }
+        }
+        if recorded != switches.local_mcp {
+            let _ = self.update_switches(id, |entry| entry.local_mcp = recorded);
+        }
     }
 
     /// A one-time line for the Agents card.
@@ -1007,9 +1172,133 @@ mod tests {
             moved: vec![MovedFile { path: "AGENTS.md".into(), to: ".otterflo/your-files/AGENTS.md".into() }],
             notice: Some(upgrade::UPGRADED.into()),
             failed: BTreeMap::new(),
+            local_mcp: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), "otterflo-acme".to_string())].into(),
         };
         let file = SwitchFile { places: [("u1.w1".to_string(), switches.clone())].into() };
         let back: SwitchFile = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
         assert_eq!(back.places["u1.w1"], switches);
+        // Files from before the clones' entries read as none.
+        let old: Switches = serde_json::from_str(r#"{"slug":"acme"}"#).unwrap();
+        assert!(old.local_mcp.is_empty());
+    }
+
+    /// A drive's place with the API's files read, and Claude Code's switch as given.
+    fn drive_files(dir: &Path, claude_code: bool) -> (Arc<AgentFiles>, Arc<local_mcp::Recorded>) {
+        let api_url = url::Url::parse("http://api.otterflo.localhost:4300").unwrap();
+        let files = AgentFiles::new(&api_url, "test", "Alex’s Mac", dir, dir, Arc::new(crate::accounts::keychain::MemoryStore::default())).unwrap();
+        let recorded = Arc::new(local_mcp::Recorded::default());
+        files.set_local_mcp(recorded.clone());
+        let root = dir.join("Drives/u1.w1/generated");
+        let spec = PlaceSpec { id: "u1.w1".into(), user_id: "u1".into(), workspace_id: "w1".into(), root, target: Target::Drive };
+        let api_files = vec![
+            file("AGENTS.md", &format!("{}\n# Acme Software\n", generated::MARKER)),
+            file("CLAUDE.md", &format!("{}\n@AGENTS.md\n", generated::MARKER)),
+            file(".otterflo/MAP.md", &format!("{}\n/Development\n", generated::MARKER)),
+        ];
+        files.places.lock().unwrap().insert("u1.w1".into(), Place { spec: Some(spec), files: api_files, ..Place::default() });
+        files
+            .update_switches("u1.w1", |switches| {
+                switches.slug = "acme".into();
+                switches.clients.insert(".mcp.json".into(), ClientRef { client_id: "c1".into(), callback_port: Some(47312), state: None });
+                if claude_code {
+                    switches.agents.insert("claude-code".into(), "2026-12-03T10:00:00Z".into());
+                }
+            })
+            .unwrap();
+        (files, recorded)
+    }
+
+    #[tokio::test]
+    async fn a_drives_clones_folder_gets_the_roots_instructions_never_inside_a_clone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, _) = drive_files(dir.path(), true);
+        let clones = dir.path().join("Otterflo/.repos/Acme Software");
+        std::fs::create_dir_all(clones.join("Development/web/.git")).unwrap();
+        files.set_clone_root("u1.w1", Some(clones.clone())).await;
+        for name in ["AGENTS.md", "CLAUDE.md", ".otterflo/MAP.md"] {
+            assert!(clones.join(name).is_file(), "{name}");
+            assert!(lock::is_locked(&clones.join(name)), "{name} is read only");
+        }
+        assert!(!clones.join(".mcp.json").exists(), "the clones get Claude Code's entry instead of a pointer file");
+        assert_eq!(std::fs::read_dir(clones.join("Development/web")).unwrap().count(), 1, "nothing inside a clone but its own .git");
+
+        // Something deletes one: the next check puts it back.
+        lock::unlock(&clones.join("AGENTS.md")).unwrap();
+        std::fs::remove_file(clones.join("AGENTS.md")).unwrap();
+        files.places.lock().unwrap().get_mut("u1.w1").unwrap().built = Some(Instant::now());
+        files.check("u1.w1").await;
+        assert!(clones.join("AGENTS.md").is_file(), "put back");
+
+        // The drive renamed: its folder moved with its files; nothing is left behind or written twice.
+        let renamed = dir.path().join("Otterflo/.repos/Acme");
+        std::fs::rename(&clones, &renamed).unwrap();
+        files.set_clone_root("u1.w1", Some(renamed.clone())).await;
+        assert!(renamed.join("AGENTS.md").is_file());
+        assert!(!clones.exists());
+
+        // The drive removed: the files go, the clone stays.
+        files.forget("u1.w1");
+        assert!(!renamed.join("AGENTS.md").exists());
+        assert!(!renamed.join(".otterflo-sync/generated.json").exists());
+        assert!(renamed.join("Development/web/.git").is_dir());
+    }
+
+    #[tokio::test]
+    async fn each_clone_gets_claude_codes_entry_while_its_switch_is_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, recorded) = drive_files(dir.path(), true);
+        let web = dir.path().join("Otterflo/.repos/Acme/Development/web");
+        let api = dir.path().join("Otterflo/.repos/Acme/Development/api");
+        std::fs::create_dir_all(&web).unwrap();
+        std::fs::create_dir_all(&api).unwrap();
+        let calls = || recorded.calls.lock().unwrap().clone();
+        let url = "http://api.otterflo.localhost:4300/mcp/w/w1";
+
+        files.set_clone_folders("u1.w1", vec![web.clone(), api.clone()]).await;
+        assert_eq!(calls(), [format!("add {} otterflo-acme {url}", web.display()), format!("add {} otterflo-acme {url}", api.display())]);
+        files.set_clone_folders("u1.w1", vec![web.clone(), api.clone()]).await;
+        assert_eq!(calls().len(), 2, "added once");
+
+        // A repo unmounted: its clone stays, its entry goes.
+        files.set_clone_folders("u1.w1", vec![web.clone()]).await;
+        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo-acme", api.display()));
+        assert_eq!(files.switches_of("u1.w1").local_mcp.keys().cloned().collect::<Vec<_>>(), [web.display().to_string()]);
+
+        // The switch turned off: every entry goes; on again: back.
+        files
+            .update_switches("u1.w1", |switches| {
+                switches.agents.remove("claude-code");
+            })
+            .unwrap();
+        files.sync_local_mcp("u1.w1").await;
+        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo-acme", web.display()));
+        assert!(files.switches_of("u1.w1").local_mcp.is_empty());
+        files
+            .update_switches("u1.w1", |switches| {
+                switches.agents.insert("claude-code".into(), "2026-12-03T11:00:00Z".into());
+            })
+            .unwrap();
+        files.sync_local_mcp("u1.w1").await;
+        assert_eq!(calls().last().unwrap(), &format!("add {} otterflo-acme {url}", web.display()));
+
+        // The drive removed: its entries go too.
+        files.forget("u1.w1");
+        for _ in 0..50 {
+            if calls().last().is_some_and(|call| call.starts_with("remove")) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo-acme", web.display()));
+    }
+
+    #[tokio::test]
+    async fn clones_get_no_entry_while_claude_code_is_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (files, recorded) = drive_files(dir.path(), false);
+        let web = dir.path().join("web");
+        std::fs::create_dir_all(&web).unwrap();
+        files.set_clone_folders("u1.w1", vec![web]).await;
+        assert!(recorded.calls.lock().unwrap().is_empty());
     }
 }
