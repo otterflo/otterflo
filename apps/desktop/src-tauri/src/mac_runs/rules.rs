@@ -50,6 +50,16 @@ impl Rules {
     fn get(&self, key: &str) -> Option<Rule> {
         self.0.get(key).copied()
     }
+
+    /// The rule `git_push`: its own when the run has one; else Allowed (decided 2026-12-03: the
+    /// pull request is where a person reviews), unless `*` turns every tool off.
+    pub fn git_push(&self) -> Rule {
+        match (self.get("git_push"), self.get("*")) {
+            (Some(rule), _) => rule,
+            (None, Some(Rule::Off)) => Rule::Off,
+            (None, _) => Rule::Allowed,
+        }
+    }
 }
 
 /// One tool, as rules and step events see it.
@@ -320,6 +330,7 @@ pub fn title(tool: &ToolRef, call: &Value, folder: &Path) -> String {
         ("sandbox", "glob") => input_text(&input, &["pattern"]).map(|pattern| format!("Find files matching {pattern}")),
         ("sandbox", "grep") => input_text(&input, &["pattern", "query"]).map(|pattern| format!("Search files for \"{pattern}\"")),
         ("sandbox", "webfetch") => input_text(&input, &["url"]).map(|url| format!("Fetch {}", host(&url))),
+        ("sandbox", "git_push") => input_text(&input, &["branch"]).map(|branch| format!("Push {branch}")),
         _ => None,
     };
     clip(&own.or_else(|| text(call, "title")).unwrap_or_else(|| tool.name.clone()), 80)
@@ -340,6 +351,7 @@ pub fn details(tool: &ToolRef, call: &Value, device: &str, agent: &str) -> Strin
         ("sandbox", "webfetch") => format!("It downloads {} from the internet.", input_text(&input, &["url"]).unwrap_or_else(|| "a page".into())),
         ("sandbox", "websearch") => "It sends the search to a web search service.".to_string(),
         ("sandbox", "skill") => "It loads the skill's instructions.".to_string(),
+        ("sandbox", "git_push") => format!("It pushes the conversation's branch to GitHub from {device}, with your own git."),
         ("agent", _) => format!("{agent} on {device} asks before it uses {}.", tool.name),
         (server, _) => format!("It uses {} on {server}, one of your {agent}'s MCP servers.", tool.name),
     };

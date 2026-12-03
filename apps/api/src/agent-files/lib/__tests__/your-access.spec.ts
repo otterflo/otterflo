@@ -97,10 +97,12 @@ describe('renderYourAccess', () => {
     );
     expect(text).toContain("This task's run reaches what everyone in Marketing can open, and changes files in /Marketing/Spring launch only.");
     expect(text).toContain('- Folders: /General (read only), /Marketing (can edit)');
-    expect(text).toContain('Pushes go through Otterflo (git_push asks first)');
+    // Pushes of the conversation's own branch run with no rule set (contracts/github.md, "The push rule").
+    expect(text).toContain('Pushes go through Otterflo (git_push runs)');
+    expect(text).toContain('pull requests through open_pull_request (runs for your own branch, asks first for others)');
     expect(text).toContain('- Secrets this run may get: SENTRY_DSN, STRIPE_TEST_KEY');
     expect(text).toContain('- Budgets: this run may spend up to $2.50; no monthly budgets');
-    expect(text).toMatch(/shell commands ask first, editing code asks first, pushing to GitHub asks first, fetching web pages is off\. Mode: Accept edits$/);
+    expect(text).toMatch(/shell commands ask first, editing code asks first, pushing to GitHub runs, fetching web pages is off\. Mode: Accept edits$/);
   });
 
   it("says a shared chat's run reaches only what every reader can open", () => {

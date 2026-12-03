@@ -218,7 +218,7 @@ pub struct RemoteGitRun {
     pub workspace_id: Option<String>,
     pub agent: RemoteGitAgent,
     pub person: RemoteGitPerson,
-    /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None asks.
+    /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None: no rule, so Allowed.
     #[serde(default)]
     pub git_push: Option<String>,
     #[serde(default)]

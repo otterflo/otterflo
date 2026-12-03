@@ -18,6 +18,7 @@ import type { Actor } from '../../../auth/lib/actor.js';
 import { ErrorResponse } from '../../../common/dto/common.dto.js';
 import { RunDto } from '../../../runs/dto/runs.dto.js';
 import { InboxRunPlaceDto, MoveRunDto } from '../../dto/run-locations.dto.js';
+import { MAX_BATCH_MOVES, MovedRunsDto, MoveRunsDto } from '../dto/run-moves.dto.js';
 import { RunMovesService } from '../services/run-moves.service.js';
 
 /** Moving a run to another place, and its Inbox card (contracts/run-locations.md, "While it works: moving"). */
@@ -42,6 +43,20 @@ export class RunMovesController {
   @ApiConflictResponse({ type: ErrorResponse, description: "The run isn't waiting for a place." })
   move(@CurrentActor() actor: Actor, @Param('runId') runId: string, @Body() body: MoveRunDto): Promise<RunDto> {
     return this.moves.move(actor, runId, body.where);
+  }
+
+  @Post('v1/workspaces/:id/runs/move')
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Move several runs to one place',
+    description:
+      `At most ${MAX_BATCH_MOVES} runs, each moved as POST /v1/runs/{runId}/move moves one, all at once: a place that can still answer ` +
+      'commits and pushes each run\'s branches first. A run that can\'t move now is skipped with that move\'s own words.',
+  })
+  @ApiOkResponse({ type: MovedRunsDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: 'An API key or an agent.' })
+  moveMany(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: MoveRunsDto): Promise<MovedRunsDto> {
+    return this.moves.moveMany(actor, id, body.runIds, body.where);
   }
 
   @Post('v1/runs/:runId/keep-waiting')

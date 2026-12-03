@@ -544,6 +544,8 @@ export class McpController {
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       signal,
+      // open_pull_request runs from the run's own task's or chat's branch (contracts/github.md, "The push rule").
+      ownBranch: (_tool, args) => this.githubTools.isOwnBranch(run, args),
     });
   }
 

@@ -1,17 +1,25 @@
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation, Unique, UpdateDateColumn } from 'typeorm';
+import { Chat } from '../../chats/entities/chat.entity.js';
 import { User } from '../../users/entities/user.entity.js';
-import { PR_STATES, type PullRequestState } from '../lib/github-types.js';
+import { PR_STATES, type PullRequestState, WATCH_STOPS, type WatchEvent, type WatchStop } from '../lib/github-types.js';
 import { RepoMount } from './repo-mount.entity.js';
 
 /**
- * A task's branch in one mounted repo, and the pull request linked to it (contracts/github.md,
- * "Branches and pull requests"). Made the first time a run works on the task with the repo; the
- * branch never changes after.
+ * A conversation's branch in one mounted repo, and the pull request linked to it: a task's
+ * (contracts/github.md, "Branches and pull requests") or a chat's ("Repo work in every
+ * conversation", "Chats"). Exactly one of `taskId` and `chatId` is set. Made the first time a run
+ * of the conversation works on the repo; the branch never changes after. The watch on its pull
+ * request ("Watching a pull request") is kept here too.
  */
 @Entity({ name: 'github_task_branches' })
 @Unique(['mountId', 'taskId'])
+@Unique(['mountId', 'chatId'])
 @Unique(['mountId', 'branch'])
+// The watch sweep's lookup (migration 1796110000000-ConversationBranches).
+@Index('idx_github_task_branches_watch_due_at', ['watchDueAt'], { where: '"watch_pending" IS NOT NULL' })
 @Check(`"pr_state" IS NULL OR "pr_state" IN (${PR_STATES.map((state) => `'${state}'`).join(', ')})`)
+@Check('chk_g_t_b_task_id_or_chat_id', `("task_id" IS NULL) <> ("chat_id" IS NULL)`)
+@Check('chk_g_t_b_watch_stopped_reason', `"watch_stopped_reason" IS NULL OR "watch_stopped_reason" IN (${WATCH_STOPS.map((stop) => `'${stop}'`).join(', ')})`)
 export class GithubTaskBranch {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -26,9 +34,17 @@ export class GithubTaskBranch {
   @JoinColumn({ name: 'mount_id' })
   mount?: Relation<RepoMount>;
 
-  /** The readable task ID, `DEV-12`. */
-  @Column({ type: 'text' })
-  taskId: string;
+  /** The readable task ID, `DEV-12`; null for a chat's branch. */
+  @Column({ type: 'text', nullable: true })
+  taskId: string | null;
+
+  /** The chat whose branch it is; null for a task's. */
+  @Index()
+  @Column({ type: 'uuid', nullable: true })
+  chatId: string | null;
+  @ManyToOne(() => Chat, { onDelete: 'CASCADE' })
+  @JoinColumn({ name: 'chat_id' })
+  chat?: Relation<Chat> | null;
 
   @Column({ type: 'text' })
   branch: string;
@@ -43,7 +59,7 @@ export class GithubTaskBranch {
   @JoinColumn({ name: 'started_by' })
   starter?: Relation<User> | null;
 
-  /** The newest run that worked on it: the run whose end opens the pull request. */
+  /** The newest run that worked on it: the run whose end opens a task's pull request. */
   @Column({ type: 'uuid', nullable: true })
   lastRunId: string | null;
 
@@ -73,6 +89,42 @@ export class GithubTaskBranch {
 
   @Column({ type: 'timestamptz', nullable: true })
   mergedAt: Date | null;
+
+  /** Its pull request is watched: on when Otterflo opened it (contracts/github.md, "Watching a pull request"). */
+  @Column({ type: 'boolean', default: false })
+  watch: boolean;
+
+  /** Why watching stopped; null while it is on, or before it was ever on. */
+  @Column({ type: 'text', nullable: true })
+  watchStoppedReason: WatchStop | null;
+
+  /** Wakes so far. */
+  @Column({ type: 'integer', default: 0 })
+  watchWakes: number;
+
+  /** Wakes in a row with no new commits pushed: at 10, watching stops. */
+  @Column({ type: 'integer', default: 0 })
+  watchIdleWakes: number;
+
+  /** GitHub's events waiting to wake the conversation, from outside Otterflo. */
+  @Column({ type: 'jsonb', nullable: true })
+  watchPending: WatchEvent[] | null;
+
+  /** When the waiting events wake it: 2 minutes after the first, so several wake it once. */
+  @Column({ type: 'timestamptz', nullable: true })
+  watchDueAt: Date | null;
+
+  /** The run the last wake started. */
+  @Column({ type: 'uuid', nullable: true })
+  watchRunId: string | null;
+
+  /** What the strip says about the last wake that didn't happen, such as a Mac that stayed offline. */
+  @Column({ type: 'text', nullable: true })
+  watchNote: string | null;
+
+  /** The head and base commits of the last conflict GitHub reported (`<head>:<base>`), so one conflict wakes it once. */
+  @Column({ type: 'text', nullable: true })
+  watchConflict: string | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

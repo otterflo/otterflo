@@ -1,4 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import type { DataSource, Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';
@@ -10,12 +12,21 @@ import { taskIdFromBranch } from '../lib/branch-names.js';
 import { isGitRef } from '../lib/git-reads.js';
 import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../lib/github-provider.js';
 import { type GithubToolset, type RepoTarget } from '../lib/mcp-tools.js';
+import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
+import { GithubBranchesService } from './github-branches.service.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { RepoReadsService } from './repo-reads.service.js';
 
 /** At most this many pull requests in a list. */
 const MAX_PULLS = 50;
+
+/** Whether a branch row is the run's own conversation's: its task's or its chat's. */
+function ownsRow(run: Pick<Run, 'kind' | 'taskId' | 'chatId' | 'workspaceId'>, row: Pick<GithubTaskBranch, 'taskId' | 'chatId' | 'workspaceId'>): boolean {
+  if (row.workspaceId !== run.workspaceId) return false;
+  if (run.kind === 'chat') return !!run.chatId && row.chatId === run.chatId;
+  return !!run.taskId && !!row.taskId && row.taskId.toUpperCase() === run.taskId.toUpperCase();
+}
 
 /** Who calls the GitHub tools, and what they reach: a task run its team's folder only. */
 export interface GithubCaller {
@@ -31,8 +42,10 @@ export interface GithubCaller {
 /**
  * The GitHub tools (contracts/agents-anywhere.md, "GitHub tools"), for every caller, through the
  * workspace's GitHub provider: pull requests and checks of the mounted repos whose folders the
- * caller can read; opening and commenting as the App, with a footer naming the agent and person.
- * The rules (Allowed reads, Ask for the two writes) are the MCP server's gate.
+ * caller can read; opening and commenting as the App, with a footer naming the agent and person;
+ * and watching a conversation's pull request (contracts/github.md, "Watching a pull request"). The
+ * rules (Allowed reads and watching, Ask for commenting, and for opening one from a branch that
+ * isn't the run's own conversation's) are the MCP server's gate.
  */
 @Injectable()
 export class GithubToolsService {
@@ -41,6 +54,9 @@ export class GithubToolsService {
     private readonly installations: GithubInstallationsService,
     private readonly mounts: RepoMountsService,
     private readonly reads: RepoReadsService,
+    private readonly conversationBranches: GithubBranchesService,
+    @InjectRepository(GithubTaskBranch) private readonly branches: Repository<GithubTaskBranch>,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
   for(caller: GithubCaller): GithubToolset {
@@ -99,7 +115,7 @@ export class GithubToolsService {
         if (branch === mount.defaultBranch) throw new ToolError(`${branch} is ${mount.repo}'s default branch: open a pull request from another branch.`);
         const run = caller.run ? await caller.run() : null;
         // A task run opens one only from its own task's branch.
-        if (run?.kind === 'task' && taskIdFromBranch(branch) !== run.taskId) {
+        if (run?.kind === 'task' && taskIdFromBranch(branch) !== run.taskId?.toUpperCase()) {
           throw new ToolError(`A run on ${run.taskId ?? 'a task'} opens pull requests from its own task's branch only (otterflo/${run.taskId ?? '<TASK-ID>'}-…).`);
         }
         const base = input.base?.trim() || mount.defaultBranch;
@@ -110,7 +126,11 @@ export class GithubToolsService {
             throw new ToolError(`${branch} isn't on GitHub yet: push it first, then open the pull request.`);
           }
           const open = await this.provider.openPullFrom(link, mount.repo, branch);
-          if (open) return { number: open.number, url: open.url, alreadyOpen: true };
+          if (open) {
+            // A conversation's branch keeps the link (contracts/github.md, "Repo work in every conversation").
+            await this.conversationBranches.linkOpenedByTool(mount.id, branch, open, false);
+            return { number: open.number, url: open.url, alreadyOpen: true };
+          }
           const pull = await this.provider.openPull(
             link,
             mount.repo,
@@ -123,8 +143,25 @@ export class GithubToolsService {
             },
             { userId: caller.actor.userId },
           );
+          // A conversation's branch links it, watched from now on (contracts/github.md, "Watching a pull request").
+          await this.conversationBranches.linkOpenedByTool(mount.id, branch, pull, true);
           return { number: pull.number, url: pull.url };
         });
+      },
+      watch: async (input) => {
+        const mount = await this.mountFor(caller, input);
+        const row = await this.branches.findOneBy({ mountId: mount.id, prNumber: input.number });
+        if (!row) throw new ToolError(`#${input.number} of ${mount.repo} isn't the pull request of an Otterflo task or chat, so there is nothing to watch.`);
+        const run = caller.run ? await caller.run() : null;
+        if (run ? !ownsRow(run, row) : !(await this.mayWatch(caller, row))) {
+          throw new ToolError(
+            run
+              ? `#${input.number} of ${mount.repo} isn't your conversation's pull request: you can watch your own only.`
+              : `#${input.number} of ${mount.repo} isn't yours to watch: its conversation's person, or an owner or admin, turns watching on or off.`,
+          );
+        }
+        const watch = await this.conversationBranches.setWatch(row, input.on);
+        return { repo: mount.repo, number: input.number, branch: row.branch, watch };
       },
       comment: async (input) => {
         const mount = await this.mountFor(caller, input);
@@ -137,6 +174,39 @@ export class GithubToolsService {
         });
       },
     };
+  }
+
+  /**
+   * Whether `open_pull_request` names the run's own conversation's branch: its task's or its
+   * chat's, in a repo it reaches. Then it runs with no rule set (contracts/github.md, "The push rule").
+   */
+  async isOwnBranch(run: Run, args: Record<string, unknown>): Promise<boolean> {
+    const branch = typeof args.branch === 'string' ? args.branch.trim() : '';
+    if (!branch || (run.kind === 'task' ? !run.taskId : !run.chatId)) return false;
+    // The conversation's branch has the same name in each of its repos: the one the call names.
+    const rows = (await this.branches.find({ where: { workspaceId: run.workspaceId, branch }, relations: { mount: true } })).filter((row) => row.mount && ownsRow(run, row));
+    if (!rows.length) return false;
+    const repo = typeof args.repo === 'string' ? args.repo.trim().toLowerCase() : null;
+    if (repo) return rows.some((row) => row.mount!.repo.toLowerCase() === repo);
+    const path = typeof args.path === 'string' ? `/${args.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()}` : null;
+    if (!path) return false;
+    const ids = new Set(rows.map((row) => row.mountId));
+    return (await this.mounts.forWorkspace(run.workspaceId)).some(
+      (mount) => ids.has(mount.id) && (path === mount.path.toLowerCase() || path.startsWith(`${mount.path.toLowerCase()}/`)),
+    );
+  }
+
+  /** A caller other than a run: the conversation's person (who started the branch, or the chat's), or an owner or admin. */
+  private async mayWatch(caller: GithubCaller, row: GithubTaskBranch): Promise<boolean> {
+    const rows: Array<{ role: string; chat_owner: string | null }> = await this.dataSource.query(
+      `SELECT m."role", (SELECT c."created_by" FROM "chats" c WHERE c."id" = $3) AS "chat_owner"
+       FROM "workspace_members" m WHERE m."workspace_id" = $1 AND m."user_id" = $2`,
+      [row.workspaceId, caller.actor.userId, row.chatId],
+    );
+    const found = rows[0];
+    if (!found) return false;
+    if (/owner|admin/.test(found.role)) return true;
+    return row.startedBy === caller.actor.userId || found.chat_owner === caller.actor.userId;
   }
 
   /** "Claude Code on Alex's Mac", or the agent alone. */

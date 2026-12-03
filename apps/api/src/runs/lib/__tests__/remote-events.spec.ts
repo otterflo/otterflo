@@ -53,6 +53,33 @@ describe("a remote runner's events", () => {
   });
 });
 
+describe("a moved run's report of its branches (contracts/github.md, \"Moving keeps the code\")", () => {
+  const MOUNT = '4c1f8f4e-1111-4000-8000-000000000001';
+  const mac = { kind: 'task' as const, folder: '/Engineering', mac: true };
+
+  it('keeps pushed and unpushed on a stopped run, well formed only', () => {
+    const data = remoteEventData(
+      'run.finished',
+      {
+        status: 'stopped',
+        summary: 'Stopped.',
+        pushed: [{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', sha: 'A'.repeat(40) }, { mountId: 'nope', branch: 'x', sha: 'b'.repeat(40) }],
+        unpushed: [{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', reason: 'git_push is off' }, { mountId: MOUNT, branch: 'has space', reason: 'x' }, 'junk'],
+      },
+      mac,
+    );
+    expect(data.pushed).toEqual([{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', sha: 'a'.repeat(40) }]);
+    expect(data.unpushed).toEqual([{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', reason: 'git_push is off' }]);
+  });
+
+  it('drops them from a run that finished, and when they are not lists', () => {
+    const finished = remoteEventData('run.finished', { status: 'finished', pushed: [{ mountId: MOUNT, branch: 'b', sha: 'a'.repeat(40) }] }, mac);
+    expect('pushed' in finished).toBe(false);
+    const odd = remoteEventData('run.finished', { status: 'stopped', pushed: 'all of it', unpushed: { a: 1 } }, mac);
+    expect('pushed' in odd || 'unpushed' in odd).toBe(false);
+  });
+});
+
 describe('where a run goes', () => {
   it('names a remote runner as runner:<id>', () => {
     expect(runnerIdOf(`runner:${RUNNER.toUpperCase()}`)).toBe(RUNNER);

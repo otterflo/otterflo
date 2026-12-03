@@ -49,6 +49,7 @@ import { latestRun } from "./task-display";
 import { TaskProperties } from "./task-properties";
 import { DesignReview, DesignReviewFooter } from "@/features/design/review/design-review";
 import { TaskCodeCard } from "@/features/github/task-code";
+import { canManageWorkspace } from "@/features/settings/permissions";
 import type { AgentSession, SessionTarget } from "@/features/sessions/api";
 import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
@@ -240,7 +241,12 @@ function TaskView({ task }: { task: Task }) {
             )}
 
             {/* Code the task changed (W115a, W115b): its branch, pull request and checks. */}
-            <TaskCodeCard workspaceId={workspace.id} taskId={task.id!} live={live} />
+            <TaskCodeCard
+              workspaceId={workspace.id}
+              taskId={task.id!}
+              live={live}
+              canChangeWatch={canManageWorkspace(workspace.role) || (task.startedBy?.type === "user" && task.startedBy.id === me.user.id)}
+            />
 
             {/* A design request (W109): its design and "Before you approve". */}
             <DesignReview task={task} />

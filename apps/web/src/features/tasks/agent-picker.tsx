@@ -43,6 +43,7 @@ import {
   type PickerContext,
   type PickerMemory,
 } from "./picker-state";
+import { capNote, MAX_TASK_RUNS, taskRunsInput, useStartTaskRuns, type TaskRunsResult } from "./batch-runs";
 import { pickerQueries, useStartRun, useUpdateTask } from "./queries";
 import type { RunMode, StartRunInput, Task } from "./types";
 
@@ -93,19 +94,86 @@ export function AgentPicker({
             context={pickerContext(agents.data, settings.data, providers.data, remote.runners, mine.macs, mine.servers)}
             onClose={() => onOpenChange(false)}
           />
-        ) : failed || agents.data === null ? (
-          <p className="px-2 py-6 text-center text-sm text-muted-foreground">
-            {failed ? errorMessage(failed, "Can't load the agents.") : "This server doesn't list its agents yet."}
-          </p>
         ) : (
-          <div className="flex flex-col gap-1.5 p-1" aria-busy="true" aria-label="Loading the agents">
-            {Array.from({ length: 5 }, (_, index) => (
-              <div key={index} className="h-[30px] animate-pulse rounded-md bg-muted" />
-            ))}
-          </div>
+          <PickerLoading failed={failed} unlisted={agents.data === null} />
         )}
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** Several tasks at once ("Running several at once"): what they run with. */
+export interface BatchTarget {
+  /** As the screen shows them; the first 20 run. */
+  taskIds: readonly string[];
+  onStarted: (result: TaskRunsResult) => void;
+}
+
+/**
+ * Run on several tasks (contracts/github.md, "Running several at once"): the same picker with one
+ * agent, mode and place for all of them, Automatic first. Assistants that work over MCP, a model
+ * and a budget aren't offered: each run starts as its task's own start would.
+ */
+export function BatchRunPicker({
+  batch,
+  place,
+  open,
+  onOpenChange,
+  trigger,
+}: {
+  batch: BatchTarget;
+  place: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  trigger: ReactElement;
+}) {
+  const { workspace } = useActiveWorkspace();
+  const queries = pickerQueries(workspace.id);
+  const agents = useQuery({ ...queries.agents, enabled: open, staleTime: 0 });
+  const settings = useQuery({ ...queries.settings, enabled: open, staleTime: 0 });
+  const providers = useQuery({ ...queries.providers, enabled: open });
+  const remote = useRunners(workspace.id, workspace.role, { enabled: open });
+  const mine = useMyMacs(workspace.id, { enabled: open });
+  const failed = agents.error ?? settings.error;
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger render={trigger} />
+      <PopoverContent align="center" side="top" className="w-[520px] max-w-[calc(100vw-24px)] p-1.5">
+        <PopoverTitle className="sr-only">Run on {batch.taskIds.length} tasks</PopoverTitle>
+        {agents.data && settings.data && remote.loaded && mine.loaded ? (
+          <PickerBody
+            task={null}
+            batch={batch}
+            place={place}
+            context={batchContext(pickerContext(agents.data, settings.data, providers.data, remote.runners, mine.macs, mine.servers))}
+            onClose={() => onOpenChange(false)}
+          />
+        ) : (
+          <PickerLoading failed={failed} unlisted={agents.data === null} />
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A batch runs agents only: assistants over MCP are assigned one task at a time. */
+export function batchContext(context: PickerContext): PickerContext {
+  const agents = context.agents.filter((agent) => agent.kind !== "mcp");
+  const defaultAgent = agents.some((agent) => agent.id === context.defaultAgent) ? context.defaultAgent : null;
+  return { ...context, agents, defaultAgent };
+}
+
+function PickerLoading({ failed, unlisted }: { failed: unknown; unlisted: boolean }) {
+  return failed || unlisted ? (
+    <p className="px-2 py-6 text-center text-sm text-muted-foreground">
+      {failed ? errorMessage(failed, "Can't load the agents.") : "This server doesn't list its agents yet."}
+    </p>
+  ) : (
+    <div className="flex flex-col gap-1.5 p-1" aria-busy="true" aria-label="Loading the agents">
+      {Array.from({ length: 5 }, (_, index) => (
+        <div key={index} className="h-[30px] animate-pulse rounded-md bg-muted" />
+      ))}
+    </div>
   );
 }
 
@@ -131,7 +199,20 @@ function pickerContext(
   };
 }
 
-function PickerBody({ task, place, context: base, onClose }: { task: Task; place: string; context: PickerContext; onClose: () => void }) {
+function PickerBody({
+  task,
+  batch,
+  place,
+  context: base,
+  onClose,
+}: {
+  /** Null for a batch. */
+  task: Task | null;
+  batch?: BatchTarget;
+  place: string;
+  context: PickerContext;
+  onClose: () => void;
+}) {
   const { workspace } = useActiveWorkspace();
   const memoryKey = `otterflo.tasks.${workspace.id}.picker`;
   // The reducer reads the context of the last render: the places come in after the state they depend on.
@@ -149,7 +230,8 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
   const context = useMemo<PickerContext>(() => ({ ...base, places: placeChoices.choices }), [base, placeChoices.choices]);
   latest.current = context;
   const placed = pickerPlace(state, context);
-  const start = useStartRun(workspace.id, task.id ?? "");
+  const start = useStartRun(workspace.id, task?.id ?? "");
+  const startMany = useStartTaskRuns(workspace.id);
   const assign = useUpdateTask(workspace.id);
   const [failed, setFailed] = useState<string | null>(null);
   // A monthly budget refused the start: the person can ask to go over it (features/spend, W44).
@@ -164,10 +246,14 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
   const moreAssistants = assistants.filter((agent) => agent.more);
   const action = primaryAction(state, context.agents);
   const asking = refused !== null && action.kind === "start";
-  const rows = pickerRows(state, context.agents, context.runners, context.macs, context.places);
+  const shownRows = pickerRows(state, context.agents, context.runners, context.macs, context.places);
+  // A batch sends the agent, mode and place only: each run takes its own model and budget defaults.
+  const rows = batch ? { ...shownRows, model: false, budget: false } : shownRows;
+  const count = batch ? Math.min(batch.taskIds.length, MAX_TASK_RUNS) : 1;
+  const cap = batch ? capNote(batch.taskIds.length) : null;
   const places = pickerWhereOptions(state, context);
   const selected = context.agents.find((agent) => agent.id === state.agentId);
-  const busy = start.isPending || assign.isPending;
+  const busy = start.isPending || assign.isPending || startMany.isPending;
   // Until the agent's places first load, the rows wait, so the model and budget don't come and go.
   const placesPending = !placeChoices.loaded;
 
@@ -184,7 +270,7 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
   function submit() {
     if (action.disabled || busy || !selected || (action.kind === "start" && placesPending)) return;
     setFailed(null);
-    if (action.kind === "assign") {
+    if (action.kind === "assign" && task) {
       const input = assignInput(selected);
       if (!input) return;
       assign.mutate(
@@ -201,6 +287,17 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
     }
     const input = startRunInput(state, context);
     if (!input) return;
+    if (batch) {
+      startMany.mutate(taskRunsInput(batch.taskIds, input), {
+        onSuccess: (result) => {
+          remember();
+          onClose();
+          batch.onStarted(result);
+        },
+        onError: (error) => setFailed(errorMessage(error, "The runs couldn't start. Try again.")),
+      });
+      return;
+    }
     start.mutate(input, {
       onSuccess: () => {
         remember();
@@ -236,7 +333,7 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
         />
       </div>
 
-      <GroupLabel title="Runs on this task" note="Starts now" />
+      <GroupLabel title={batch ? `Runs on ${count} ${count === 1 ? "task" : "tasks"}` : "Runs on this task"} note="Starts now" />
       {shownRunners.length > 0 ? (
         <div role="radiogroup" aria-label="Agents that run on the task" className="grid grid-cols-2 gap-1 pt-1 pb-0.5">
           {shownRunners.map((agent) => (
@@ -430,6 +527,9 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
       )}
 
       {refused && asking ? <BudgetRefusedPanel refusal={refused.refusal} className="-mx-1.5 mt-1.5" /> : null}
+      {cap ? (
+        <p className="mx-1 mt-1 rounded-md bg-muted px-2.5 py-2 text-xs text-muted-foreground">{cap}</p>
+      ) : null}
       {failed ? (
         <p role="alert" className="mx-1 mt-1 rounded-md bg-destructive/8 px-2.5 py-2 text-xs text-destructive">
           {failed}
@@ -446,9 +546,9 @@ function PickerBody({ task, place, context: base, onClose }: { task: Task; place
             Cancel
           </Button>
           <Button shortcut={asking ? undefined : "mod+enter"} disabled={action.disabled || asking || (action.kind === "start" && placesPending)} loading={busy} onClick={submit}>
-            {action.label}
+            {batch ? `Start ${count} ${count === 1 ? "run" : "runs"}` : action.label}
           </Button>
-          {refused && asking && task.id ? <AskToGoOverButton input={{ task: { taskId: task.id, ...refused.input } }} onAsked={onClose} /> : null}
+          {refused && asking && task?.id ? <AskToGoOverButton input={{ task: { taskId: task.id, ...refused.input } }} onAsked={onClose} /> : null}
         </span>
       </PopoverFooter>
     </>

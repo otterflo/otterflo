@@ -85,7 +85,8 @@ export const SANDBOX_TOOLS: readonly ToolInfo[] = [
   { tool: 'grep', title: 'Search in files', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
   { tool: 'skill', title: 'Use skills', source: 'sandbox', readOnly: true, follows: 'read', group: 'read' },
   { tool: 'webfetch', title: 'Fetch web pages', source: 'sandbox', readOnly: false, group: 'web' },
-  // A push from a task run's checkout through the runner's git proxy (contracts/agent-runs.md, "Git proxy"): Ask by default.
+  // A push of a conversation's own branch, through the runner's git proxy or a Mac's own git
+  // (contracts/agent-runs.md, "Git proxy"): Allowed by default (ALLOW_BY_DEFAULT).
   { tool: 'git_push', title: 'Push to GitHub', source: 'sandbox', readOnly: false, group: 'git' },
 ];
 
@@ -195,7 +196,8 @@ export const PLUGIN_TOOLS: readonly ToolInfo[] = [
 
 /**
  * The GitHub tools (src/github/lib/mcp-tools.ts, contracts/agents-anywhere.md, "GitHub tools"), for
- * every caller: three reads, allowed by default; opening a pull request and commenting on one ask.
+ * every caller: three reads, allowed by default; commenting on a pull request asks; opening one
+ * asks, except from the caller's own conversation's branch (OWN_BRANCH_TOOLS); watching one runs.
  */
 export const GITHUB_TOOLS: readonly ToolInfo[] = [
   { tool: 'list_pull_requests', title: 'List pull requests', source: 'otterflo', readOnly: true, group: 'read' },
@@ -203,6 +205,8 @@ export const GITHUB_TOOLS: readonly ToolInfo[] = [
   { tool: 'get_checks', title: 'Get checks', source: 'otterflo', readOnly: true, group: 'read' },
   { tool: 'open_pull_request', title: 'Open a pull request', source: 'otterflo', readOnly: false, group: 'git' },
   { tool: 'comment_on_pull_request', title: 'Comment on a pull request', source: 'otterflo', readOnly: false, group: 'git' },
+  // contracts/github.md, "Watching a pull request": an agent turns watching of its own pull request on or off.
+  { tool: 'watch_pull_request', title: 'Watch a pull request', source: 'otterflo', readOnly: false, group: 'git' },
 ];
 
 export const TOOL_CATALOG: readonly ToolInfo[] = [
@@ -231,7 +235,18 @@ export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
   'run_plugin_api',
   // Every tool in the design group: the comment tools that write, and the design tools.
   ...TOOL_CATALOG.filter((tool) => tool.group === 'design').map((tool) => tool.tool),
+  // A push goes to the conversation's own branch only; the person reviews it at the pull request
+  // (contracts/github.md, "The push rule", decided 2026-12-03). Watching only wakes its own conversation.
+  'git_push',
+  'watch_pull_request',
 ]);
+
+/**
+ * Tools that ask when no rule is set, except for the caller's own conversation's branch, where
+ * they run: opening a pull request from a task run's task branch or a chat run's chat branch
+ * (contracts/github.md, "The push rule"). The MCP server's gate decides per call (RunToolGate).
+ */
+export const OWN_BRANCH_TOOLS: ReadonlySet<string> = new Set(['open_pull_request']);
 
 /**
  * Tools that only read but ask when no rule is set: a query sends rows of the workspace's data to

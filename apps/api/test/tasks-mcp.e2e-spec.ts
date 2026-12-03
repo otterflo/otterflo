@@ -106,6 +106,8 @@ describe('MCP task tools (e2e)', () => {
       'get_checks',
       'open_pull_request',
       'comment_on_pull_request',
+      // contracts/github.md, "Watching a pull request".
+      'watch_pull_request',
       // contracts/plugins.md, "Agent tools": run_plugin_api comes last, outside the rules gate's wrapping.
       'list_plugins',
       'find_plugin_apis',

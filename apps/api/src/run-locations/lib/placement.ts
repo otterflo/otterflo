@@ -22,6 +22,18 @@ export interface RunFallback {
   billingChanged: boolean;
   allowedBy: AllowedBy;
   at: string;
+  /**
+   * On a moved run: the repos whose changes the old place couldn't push, which stay there
+   * (contracts/github.md, "Moving keeps the code"). Left out on other fallbacks.
+   */
+  notPushed?: NotPushed[];
+}
+
+/** A repo whose changes stayed where a moved run was, and why. */
+export interface NotPushed {
+  mountId: string;
+  repo: string;
+  reason: string;
 }
 
 /** A button on a waiting run: a place that could take it now. */

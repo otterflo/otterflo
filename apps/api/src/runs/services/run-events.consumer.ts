@@ -28,9 +28,11 @@ import {
   cleanError,
   cleanMessageText,
   cleanPerson,
+  cleanPushed,
   cleanStepFinished,
   cleanStepStarted,
   cleanSummary,
+  cleanUnpushed,
   cleanUsage,
   cleanViewRoots,
 } from '../lib/run-event-data.js';
@@ -647,9 +649,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const usage = planPaid(run, cleanUsage(data.usage));
         const changedFiles = cleanChangedFiles(data.changedFiles);
         const conflicts = cleanChangedFiles(data.conflicts);
+        // A moved run's place says what it pushed and what it couldn't (contracts/github.md, "Moving keeps the code").
+        const pushed = status === 'stopped' ? cleanPushed(data.pushed) : null;
+        const unpushed = status === 'stopped' ? cleanUnpushed(data.unpushed) : null;
         return {
           changes: { status, summary, usage, changed_files: changedFiles, conflicts, finished_at: NOW },
-          data: { status, summary, usage, changedFiles, conflicts },
+          data: { status, summary, usage, changedFiles, conflicts, ...(pushed ? { pushed } : {}), ...(unpushed ? { unpushed } : {}) },
           ended: true,
           // A chat run with posts that finished without posting: its final answer is its post.
           after: status === 'finished' && isChatRun(run) && run.posts ? () => this.postFinalAnswer(client, run, person) : undefined,

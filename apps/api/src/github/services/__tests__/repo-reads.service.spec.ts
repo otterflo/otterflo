@@ -100,7 +100,7 @@ function service(fake: FakeGithubProvider, options: Options = {}) {
       return mount;
     },
     taskBranches: async (): Promise<TaskBranchDto[]> => [
-      { mountId: mount.id, repo: 'acme/web', path: '/Development/web', branch: TASK_BRANCH, baseBranch: 'main', pushedSha: fake.repos.get('acme/web')!.branches.get(TASK_BRANCH)!.sha, pushedAt: new Date(), pullRequest: null },
+      { mountId: mount.id, repo: 'acme/web', path: '/Development/web', branch: TASK_BRANCH, baseBranch: 'main', pushedSha: fake.repos.get('acme/web')!.branches.get(TASK_BRANCH)!.sha, pushedAt: new Date(), pullRequest: null, watch: { on: false, stoppedReason: null, wakes: 0, note: null } },
     ],
   };
   const installation = { installationId: '9001', workspaceId: 'ws-1', suspendedAt: null };

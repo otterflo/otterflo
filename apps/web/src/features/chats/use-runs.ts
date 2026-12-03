@@ -6,6 +6,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
 import { agentDisplayName } from "@/lib/agents";
+import { applyBranchUpdated } from "@/features/github/api";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { taskKeys } from "@/features/tasks/queries";
 import { chatKeys, chatsApi } from "./api";
@@ -37,6 +38,8 @@ export function runsStore(workspaceId: string, queryClient: QueryClient): RunsSt
         }
         if (change.type === "ended") {
           if (change.chatId) void queryClient.invalidateQueries({ queryKey: queryKeys.messages(change.chatId) });
+          // Its end-of-run push may have moved the chat's branches (contracts/github.md, "Chats").
+          if (change.chatId) applyBranchUpdated(queryClient, { workspaceId, chatId: change.chatId });
           void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
           void queryClient.invalidateQueries({ queryKey: chatKeys.allApprovals(workspaceId) });
           // A run that changed files is a review now (the API counts its changes once it ends).

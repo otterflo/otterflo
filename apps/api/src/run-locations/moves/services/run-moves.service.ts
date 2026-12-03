@@ -4,7 +4,9 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { AgentSettingsService } from '../../../agent-settings/services/agent-settings.service.js';
 import type { Actor } from '../../../auth/lib/actor.js';
-import { conflict, forbidden, invalid, unavailable } from '../../../common/lib/errors.js';
+import { AppError, conflict, forbidden, invalid, notFound, unavailable } from '../../../common/lib/errors.js';
+import { cleanPushed, cleanUnpushed } from '../../../runs/lib/run-event-data.js';
+import { WorkspaceAccessService } from '../../../workspaces/services/workspace-access.service.js';
 import { isUuid } from '../../../common/lib/ids.js';
 import { cloudModel, noCloudModel } from '../../../mac-runs/lib/finish-in-cloud.js';
 import { NO_MACHINE, ROUTINES_NEVER_ON_A_PLAN } from '../../../machines/lib/machine-types.js';
@@ -16,9 +18,21 @@ import { isActiveStatus, type RunModel, type RunWhere } from '../../../runs/lib/
 import { RunsService } from '../../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../../runs/services/task-runs.service.js';
 import type { InboxRunPlaceDto } from '../../dto/run-locations.dto.js';
-import { type HandoffEvent, handoffNote, summarize } from '../../lib/handoff.js';
+import type { MovedRunsDto } from '../dto/run-moves.dto.js';
+import { type HandoffEvent, handoffNote, type MovedCode, summarize } from '../../lib/handoff.js';
 import { billingWords, parseWhere, type Place, placementCost, sameWhere } from '../../lib/places.js';
-import { type AllowedBy, askSentence, type FallbackReason, locationOf, movingAskSentence, refOf, type RunLocation, type RunWaiting, waitingSentence } from '../../lib/placement.js';
+import {
+  type AllowedBy,
+  askSentence,
+  type FallbackReason,
+  locationOf,
+  movingAskSentence,
+  type NotPushed,
+  refOf,
+  type RunLocation,
+  type RunWaiting,
+  waitingSentence,
+} from '../../lib/placement.js';
 import { presence, RUNNER_PLACE_COLUMNS, type RunnerPlaceRow } from '../../lib/runner-rows.js';
 import { PlacesService } from '../../services/places.service.js';
 import { RunLocationSettingsService } from '../../services/run-location-settings.service.js';
@@ -27,6 +41,11 @@ import { RunOrdersService } from '../../services/run-orders.service.js';
 
 /** How long the stop of the old run may take to be stored before the new one starts. */
 const STOP_WAIT_MS = 10_000;
+/**
+ * How long a place that answers has to commit, push and end the old run before the new one starts
+ * (contracts/github.md, "Moving keeps the code").
+ */
+export const MOVE_PUSH_WAIT_MS = 60_000;
 /** The events a handoff note reads, newest first. */
 const HANDOFF_EVENTS = 2_000;
 
@@ -48,6 +67,9 @@ export interface MoveOptions {
  */
 @Injectable()
 export class RunMovesService {
+  /** How long a move waits for the old place to save the code: MOVE_PUSH_WAIT_MS (tests shorten it). */
+  pushWaitMs = MOVE_PUSH_WAIT_MS;
+
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly runs: RunsService,
@@ -58,6 +80,7 @@ export class RunMovesService {
     private readonly locations: RunLocationsService,
     private readonly agentSettings: AgentSettingsService,
     private readonly providers: ModelProvidersService,
+    private readonly access: WorkspaceAccessService,
   ) {}
 
   async move(actor: Actor, runId: string, where: string, options: MoveOptions = {}): Promise<RunDto> {
@@ -82,9 +105,15 @@ export class RunMovesService {
     // Checked before anything changes: when the new place can't run it, the run keeps waiting.
     const model = await this.modelFor(run, place, from.location.name);
     const cost = placementCost(from.location.billing, place.billing, overage);
-    const note = handoffNote({ agentName: run.agent.name, fromName: from.location.name, reason: from.reason, summary: summarize(await this.handoffEvents(run.id)) });
-    await this.runs.stop(actor, run.id, { where: place.where, name: place.name });
+    const summary = summarize(await this.handoffEvents(run.id));
+    // A place that can still answer (a server, an awake Mac) saves the code first: it commits and
+    // pushes the conversation's branches, then ends the run (contracts/github.md, "Moving keeps
+    // the code"). An away place can't: its stop is a plain one.
+    const answers = from.reason === 'moved';
+    await this.runs.stop(actor, run.id, { where: place.where, name: place.name }, answers ? { from: from.location.name } : undefined);
     await this.stopped(run.id, from.location.name);
+    const code = answers ? await this.savedCode(run, from.location.name) : null;
+    const note = handoffNote({ agentName: run.agent.name, fromName: from.location.name, reason: from.reason, summary, code: code?.note ?? null });
     const startWhere = (place.kind === 'cloud' ? undefined : place.where) as RunWhere | undefined;
     let created: RunDto;
     if (run.kind === 'task' && run.taskId) {
@@ -115,7 +144,14 @@ export class RunMovesService {
       {
         auto: false,
         location: locationOf(place),
-        fallback: { from: refOf(from.location), reason: 'moved', billingChanged: cost.billingChanged, allowedBy, at: new Date().toISOString() },
+        fallback: {
+          from: refOf(from.location),
+          reason: 'moved',
+          billingChanged: cost.billingChanged,
+          allowedBy,
+          at: new Date().toISOString(),
+          ...(code ? { notPushed: code.notPushed } : {}),
+        },
         waiting: null,
         ask: false,
         movedFrom: run.id,
@@ -123,6 +159,36 @@ export class RunMovesService {
     );
     await this.dataSource.query(`UPDATE "run_placements" SET "waiting" = NULL, "ask" = false, "updated_at" = now() WHERE "run_id" = $1`, [run.id]);
     return created;
+  }
+
+  /**
+   * Moves several runs to one place (contracts/github.md, "Running several at once"), each by
+   * `move`, all at once: each may wait for its old place to save its code. A run that can't move
+   * now is skipped with the move's own words.
+   */
+  async moveMany(actor: Actor, workspaceId: string, runIds: readonly string[], where: string): Promise<MovedRunsDto> {
+    if (actor.apiKey || actor.run) throw forbidden(MOVE_FROM_OTTERFLO);
+    await this.access.membership(actor, workspaceId);
+    const ids = [...new Set(runIds.map((id) => id.toLowerCase()))];
+    const result: MovedRunsDto = { moved: [], skipped: [] };
+    await Promise.all(
+      ids.map(async (runId) => {
+        try {
+          const run = await this.runs.byId(runId);
+          // A run of another workspace reads as one that isn't there, as everywhere.
+          if (run && run.workspaceId !== workspaceId) throw notFound('Run not found.');
+          result.moved.push({ runId, run: await this.move(actor, runId, where) });
+        } catch (error) {
+          if (!(error instanceof AppError)) throw error;
+          result.skipped.push({ runId, reason: error.message });
+        }
+      }),
+    );
+    // In the order they were asked for.
+    const order = (runId: string) => ids.indexOf(runId);
+    result.moved.sort((a, b) => order(a.runId) - order(b.runId));
+    result.skipped.sort((a, b) => order(a.runId) - order(b.runId));
+    return result;
   }
 
   /** Keep waiting: the run's card leaves Needs you; the run waits on as before. Its person only. */
@@ -207,6 +273,52 @@ export class RunMovesService {
       [runId, HANDOFF_EVENTS],
     );
     return rows.reverse();
+  }
+
+  /**
+   * What the old place did with the run's code, once the run ended there or after `pushWaitMs`
+   * (contracts/github.md, "Moving keeps the code"): the branches it pushed and those it couldn't,
+   * from its `run.finished`. When it didn't answer in time, the branches the run worked on count as
+   * not pushed: what it did with them isn't known here.
+   */
+  private async savedCode(run: Run, placeName: string): Promise<{ note: MovedCode; notPushed: NotPushed[] }> {
+    const deadline = Date.now() + this.pushWaitMs;
+    let ended = false;
+    for (;;) {
+      const rows: Array<{ finished_at: Date | null }> = await this.dataSource.query(`SELECT "finished_at" FROM "runs" WHERE "id" = $1`, [run.id]);
+      if (!rows[0] || rows[0].finished_at) {
+        ended = true;
+        break;
+      }
+      if (Date.now() >= deadline) break;
+      await sleep(200);
+    }
+    const repos = new Map(
+      (
+        (await this.dataSource.query(`SELECT "id", "repo" FROM "repo_mounts" WHERE "workspace_id" = $1`, [run.workspaceId])) as Array<{ id: string; repo: string }>
+      ).map((row) => [row.id, row.repo]),
+    );
+    if (!ended) {
+      const worked: Array<{ mount_id: string }> = await this.dataSource.query(`SELECT "mount_id" FROM "github_task_branches" WHERE "last_run_id" = $1`, [run.id]);
+      const notPushed = worked.flatMap((row) => {
+        const repo = repos.get(row.mount_id);
+        return repo ? [{ mountId: row.mount_id, repo, reason: `${placeName} didn't say in time whether it pushed them.` }] : [];
+      });
+      return { note: { answered: false, pushed: [], notPushed: [] }, notPushed };
+    }
+    const finished: Array<{ data: { pushed?: unknown; unpushed?: unknown } }> = await this.dataSource.query(
+      `SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = 'run.finished' ORDER BY "seq" DESC LIMIT 1`,
+      [run.id],
+    );
+    const pushed = (cleanPushed(finished[0]?.data.pushed) ?? []).flatMap((push) => {
+      const repo = repos.get(push.mountId);
+      return repo ? [{ repo, branch: push.branch }] : [];
+    });
+    const notPushed = (cleanUnpushed(finished[0]?.data.unpushed) ?? []).flatMap((entry): NotPushed[] => {
+      const repo = repos.get(entry.mountId);
+      return repo ? [{ mountId: entry.mountId, repo, reason: entry.reason }] : [];
+    });
+    return { note: { answered: true, pushed, notPushed: notPushed.map(({ repo }) => ({ repo })) }, notPushed };
   }
 
   /** Waits for the old run's stop to be stored, so a new run may start on its task or chat. */

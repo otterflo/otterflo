@@ -62,12 +62,32 @@ const WENT: Record<FallbackReason, string> = {
  * to sleep. What it did there: … Carry on from what is in the folder now: changes it made there
  * after it slept aren't here yet." Extends finish-in-cloud's sentence (src/mac-runs/lib/finish-in-cloud.ts).
  */
-export function handoffNote(input: { agentName: string; fromName: string; reason: FallbackReason; summary: HandoffSummary }): string {
+export function handoffNote(input: { agentName: string; fromName: string; reason: FallbackReason; summary: HandoffSummary; code?: MovedCode | null }): string {
   const parts = [`${input.agentName} started this on ${input.fromName}${WENT[input.reason]}.`];
   const did: string[] = [];
   if (input.summary.steps.length) did.push(`Its last steps: ${input.summary.steps.join('; ')}.`);
   if (input.summary.lastMessage) did.push(`Its last message: "${input.summary.lastMessage}"`);
   if (did.length) parts.push(`What it did there: ${did.join(' ')}`);
+  if (input.code) parts.push(...codeLines(input.fromName, input.code));
   parts.push("Carry on from what is in the folder now: changes it made there after it stopped aren't here yet.");
   return parts.join(' ');
+}
+
+/**
+ * What a move did with the run's code (contracts/github.md, "Moving keeps the code"): the place
+ * answered with what it pushed and what it couldn't, or didn't answer in time.
+ */
+export interface MovedCode {
+  answered: boolean;
+  pushed: Array<{ repo: string; branch: string }>;
+  notPushed: Array<{ repo: string }>;
+}
+
+/** The note's lines about the code: each branch pushed, then each repo whose changes stayed behind. */
+export function codeLines(fromName: string, code: MovedCode): string[] {
+  if (!code.answered) return [`${fromName} didn't say in time whether it pushed its work, so changes there may not be here yet.`];
+  return [
+    ...code.pushed.map((push) => `Its work in ${push.repo} was pushed to ${push.branch} before the move: the checkout here starts from it.`),
+    ...code.notPushed.map((repo) => `Changes in ${repo.repo} on ${fromName} weren't pushed: they are still there.`),
+  ];
 }

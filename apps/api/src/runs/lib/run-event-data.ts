@@ -27,6 +27,55 @@ export function cleanChangedFiles(value: unknown): string[] {
   return [...new Set(paths)].slice(0, 500);
 }
 
+/** At most this many branches in a moved run's `pushed` or `unpushed`. */
+export const MAX_MOVED_BRANCHES = 50;
+
+/** A branch a moved run pushed before it stopped (contracts/github.md, "Moving keeps the code"). */
+export interface MovedPush {
+  mountId: string;
+  branch: string;
+  sha: string;
+}
+
+/** A branch a moved run couldn't push: its changes stay where the run was. */
+export interface MovedUnpushed {
+  mountId: string;
+  branch: string;
+  reason: string;
+}
+
+const BRANCH = (value: unknown): string | null => (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\0\s]/.test(value) ? value : null);
+
+/**
+ * `run.finished`'s `pushed: [{ mountId, branch, sha }]` after a move's stop: what the place pushed
+ * of its conversation's branches. Entries that aren't well formed are left out; null when there is
+ * no list.
+ */
+export function cleanPushed(value: unknown): MovedPush[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .flatMap((item): MovedPush[] => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const branch = BRANCH(entry.branch);
+      const sha = typeof entry.sha === 'string' && /^[0-9a-f]{40}$/i.test(entry.sha) ? entry.sha.toLowerCase() : null;
+      return isUuid(entry.mountId) && branch && sha ? [{ mountId: (entry.mountId as string).toLowerCase(), branch, sha }] : [];
+    })
+    .slice(0, MAX_MOVED_BRANCHES);
+}
+
+/** `run.finished`'s `unpushed: [{ mountId, branch, reason }]` after a move's stop: what stayed where the run was. */
+export function cleanUnpushed(value: unknown): MovedUnpushed[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .flatMap((item): MovedUnpushed[] => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const branch = BRANCH(entry.branch);
+      const reason = text(entry.reason, 300)?.trim() || 'It was not pushed.';
+      return isUuid(entry.mountId) && branch ? [{ mountId: (entry.mountId as string).toLowerCase(), branch, reason }] : [];
+    })
+    .slice(0, MAX_MOVED_BRANCHES);
+}
+
 /** At most this many share roots in one `view.roots`. */
 export const MAX_VIEW_ROOTS = 500;
 

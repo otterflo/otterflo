@@ -13,8 +13,11 @@ import { macIdOf, runnerIdOf } from '../lib/run-types.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
 import { CheckFixes } from './check-fixes.js';
-import { checkFixInstruction } from '../lib/check-fix.js';
-import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
+import { checkFixInstruction, type RunFixesCheck } from '../lib/check-fix.js';
+import type { StartedTaskRunsDto, StartTaskRunDto, StartTaskRunsDto } from '../dto/task-runs.dto.js';
+import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { BUILT_IN_AGENT_ID } from '../lib/agents-catalog.js';
 
 /**
  * Starts on one task take turns on a Postgres advisory lock, and a run-ended hook takes it to
@@ -55,7 +58,32 @@ export class TaskRunsService implements OnModuleInit {
     private readonly tasks: TasksService,
     private readonly availability: AgentAvailabilityService,
     private readonly checkFixes: CheckFixes,
+    private readonly agentSettings: AgentSettingsService,
+    private readonly access: WorkspaceAccessService,
   ) {}
+
+  /**
+   * Starts several tasks with one agent, mode and place (contracts/github.md, "Running several at
+   * once"): each exactly as `start` would, one after another, so each is placed on its own under
+   * the person's rules, budgets and order. A task that can't start now is skipped with the start's
+   * own words; nothing else stops the others.
+   */
+  async startMany(actor: Actor, workspaceId: string, input: StartTaskRunsDto): Promise<StartedTaskRunsDto> {
+    // Someone outside the workspace gets its answer once, not a skip per task.
+    await this.access.membership(actor, workspaceId);
+    const agent = input.agent ?? (await this.agentSettings.resolved(workspaceId)).defaultAgent ?? BUILT_IN_AGENT_ID;
+    const result: StartedTaskRunsDto = { started: [], skipped: [] };
+    for (const taskId of input.taskIds) {
+      try {
+        const run = await this.start(actor, taskId, { agent, mode: input.mode, where: input.where }, workspaceId);
+        result.started.push({ taskId: run.taskId ?? taskId, run });
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        result.skipped.push({ taskId, reason: error.message });
+      }
+    }
+    return result;
+  }
 
   onModuleInit(): void {
     this.runs.onRunEnded((event) => this.ended(event));
@@ -75,7 +103,16 @@ export class TaskRunsService implements OnModuleInit {
      * For a routine's run (contracts/routines.md): the routine and firing it records,
      * and what to tell the agent after the task's own instruction.
      */
-    options: { routine?: { routineId: string; firingId: string }; extraInstruction?: string } = {},
+    options: {
+      routine?: { routineId: string; firingId: string };
+      extraInstruction?: string;
+      /**
+       * A failed check the API read from GitHub itself (a watched pull request's wake,
+       * contracts/github.md, "Watching a pull request"): the run is a check fix, and
+       * `extraInstruction` says what to fix.
+       */
+      checkedFix?: RunFixesCheck;
+    } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
     const { task } = target;
@@ -93,12 +130,13 @@ export class TaskRunsService implements OnModuleInit {
       );
     }
     // "Fix the failing check": the pull request must be the task's, and the check must have failed.
-    const fix = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
+    const claimed = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
+    const fix = options.checkedFix ?? claimed;
     const prepared = await this.runs.prepare({
       workspaceId: target.workspaceId,
       kind: 'task',
       startedBy: actor,
-      instruction: [taskInstruction(task, target.folder), options.extraInstruction, fix ? checkFixInstruction(fix) : null].filter(Boolean).join('\n\n'),
+      instruction: [taskInstruction(task, target.folder), options.extraInstruction, claimed ? checkFixInstruction(claimed) : null].filter(Boolean).join('\n\n'),
       fixesCheck: fix,
       agent: agent.id,
       model: input.model ?? null,
