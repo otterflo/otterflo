@@ -1,9 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   ArrowRight01Icon,
@@ -274,12 +275,11 @@ export function ExpandedAccessRequest({
             <Button type="button" variant="ghost" shortcut="escape" disabled={busy !== null} onClick={() => setDenying(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" loading={busy === "deny"}>
-              Deny
-              <Kbd aria-hidden variant="quiet" size="sm">
-                ↵
-              </Kbd>
-            </Button>
+            <KeyTooltip keys="enter">
+              <Button type="submit" variant="destructive" loading={busy === "deny"}>
+                Deny
+              </Button>
+            </KeyTooltip>
           </form>
         ) : (
           <div className="flex items-center gap-2">

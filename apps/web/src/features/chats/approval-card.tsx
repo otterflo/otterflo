@@ -1,10 +1,11 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import {
   ArrowRight01Icon,
   CheckmarkSquare02Icon,
@@ -196,6 +197,7 @@ function ToolApprovalCard({
           ) : null}
           <Button
             shortcut={APPROVAL_SHORTCUTS.allow_once}
+                showShortcut
             loading={deciding === "allow_once"}
             disabled={!allowable || (busy && deciding !== "allow_once")}
             onClick={() => onDecide("allow_once")}
@@ -251,12 +253,11 @@ function DenyForm({
       <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
-      <Button type="submit" variant="destructive" loading={deciding === "deny"} disabled={busy && deciding !== "deny"}>
-        Deny
-        <Kbd aria-hidden variant="quiet" size="sm">
-          ↵
-        </Kbd>
-      </Button>
+      <KeyTooltip keys="enter">
+        <Button type="submit" variant="destructive" loading={deciding === "deny"} disabled={busy && deciding !== "deny"}>
+          Deny
+        </Button>
+      </KeyTooltip>
     </form>
   );
 }
@@ -346,14 +347,13 @@ export function HiddenApprovalCard({
           </Button>
           <span className="flex-1" />
           {onStop ? (
-            // ⌘. belongs to the chat's own Stop (in the composer), so the chip here is only a hint.
-            <Button variant="outline" loading={stopping} onClick={onStop} className="pr-1.5 pl-2.25">
-              <span aria-hidden className="size-[9px] shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
-              Stop
-              <Kbd aria-hidden variant="quiet" size="sm">
-                {formatShortcut(STOP_SHORTCUT, platform)}
-              </Kbd>
-            </Button>
+            // ⌘. belongs to the chat's own Stop (in the composer), so the tooltip here is only a hint.
+            <KeyTooltip keys={STOP_SHORTCUT}>
+              <Button variant="outline" loading={stopping} onClick={onStop} className="pl-2.25">
+                <span aria-hidden className="size-[9px] shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
+                Stop
+              </Button>
+            </KeyTooltip>
           ) : null}
           <Button variant="secondary" disabled aria-label="Allow once: you can't see what it asks">
             <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} data-icon="inline-start" className="size-3" />

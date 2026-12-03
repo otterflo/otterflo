@@ -1,5 +1,6 @@
 import type { DesignOp } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,7 +10,6 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { KeepBar } from "@otterflo/ui/components/keep-bar";
-import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
@@ -471,11 +471,12 @@ export function DesignView({ node }: { node: TreeNode }) {
           <>
             {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
             <span aria-hidden className="h-4 w-px bg-border" />
-            <label className="flex h-6 cursor-default items-center gap-1.5 rounded-sm pr-1.25 pl-1.5 text-xs font-medium text-foreground hover:bg-accent">
-              <Switch checked={htmlOpen} onCheckedChange={(checked) => setHtmlOpen(checked)} aria-label="HTML" />
-              HTML
-              <Kbd keys="shift+mod+m" size="xs" variant="quiet" />
-            </label>
+            <KeyTooltip keys="shift+mod+m">
+              <label className="flex h-6 cursor-default items-center gap-1.5 rounded-sm pr-1.5 pl-1.5 text-xs font-medium text-foreground hover:bg-accent">
+                <Switch checked={htmlOpen} onCheckedChange={(checked) => setHtmlOpen(checked)} aria-label="HTML" />
+                HTML
+              </label>
+            </KeyTooltip>
             <DropdownMenu>
               <Tooltip>
                 <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />} />}>
