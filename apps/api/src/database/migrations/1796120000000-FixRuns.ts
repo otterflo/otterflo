@@ -4,8 +4,8 @@ import { MigrationInterface, QueryRunner } from "typeorm";
  * Fix with agent (contracts/agent-runs.md, "Fix with agent"): a run of kind `fix`, the built-in
  * agent repairing one file that reads as broken, with no chat and no task.
  */
-export class FixRuns1796110000000 implements MigrationInterface {
-    name = 'FixRuns1796110000000'
+export class FixRuns1796120000000 implements MigrationInterface {
+    name = 'FixRuns1796120000000'
 
     public async up(queryRunner: QueryRunner): Promise<void> {
         await queryRunner.query(`ALTER TABLE "runs" DROP CONSTRAINT "chk_runs_kind_in_chat_task"`);
