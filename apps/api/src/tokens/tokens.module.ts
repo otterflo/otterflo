@@ -10,6 +10,7 @@ import { MoveTicketsController } from './controllers/move-tickets.controller.js'
 import { MoveTicketsService } from './services/move-tickets.service.js';
 import { SigningKeysService } from './services/signing-keys.service.js';
 import { StorageAccessService } from './services/storage-access.service.js';
+import { StorageTokenHooks } from './services/storage-token-hooks.js';
 import { SystemStorageService } from './services/system-storage.service.js';
 import { StorageTokenController } from './controllers/storage-token.controller.js';
 
@@ -17,7 +18,7 @@ import { StorageTokenController } from './controllers/storage-token.controller.j
 @Module({
   imports: [TypeOrmModule.forFeature([SigningKey]), WorkspacesModule, TeamsModule, MyFilesModule],
   controllers: [JwksController, StorageTokenController, MoveTicketsController],
-  providers: [SigningKeysService, AccessTokensService, StorageAccessService, MoveTicketsService, SystemStorageService],
-  exports: [SigningKeysService, StorageAccessService, SystemStorageService],
+  providers: [SigningKeysService, AccessTokensService, StorageAccessService, MoveTicketsService, SystemStorageService, StorageTokenHooks],
+  exports: [SigningKeysService, StorageAccessService, SystemStorageService, StorageTokenHooks],
 })
 export class TokensModule {}

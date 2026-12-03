@@ -2,12 +2,14 @@ import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SearchIndexModule } from '../search/search-index.module.js';
 import { User } from '../users/entities/user.entity.js';
+import { MyFilesDesignRename } from './entities/my-files-design-rename.entity.js';
 import { ProjectFolderMove } from './entities/project-folder-move.entity.js';
 import { ProjectIndexRow } from './entities/project-index-row.entity.js';
 import { ProjectsController } from './controllers/projects.controller.js';
 import { ProjectsService } from './services/projects.service.js';
 import { ProjectsFolderMoveService } from './services/projects-folder-move.service.js';
 import { FolderMovesService } from './services/folder-moves.service.js';
+import { MyFilesDesignsService } from './services/my-files-designs.service.js';
 import { TeamsModule } from '../teams/teams.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -27,10 +29,11 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
  * Projects and tasks: Markdown files in the workspace (project.md, tasks/*.md), an index of them
  * for boards (fed by storage change events on the consumer group `api-tasks`), comments, the
  * task tools of the MCP server, and the one-time move of projects made before the projects folder
- * into it (ProjectsFolderMoveService).
+ * into it (ProjectsFolderMoveService), which renames designs made before too, and the same rename
+ * of designs in a person's own My files, as them (MyFilesDesignsService).
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
   controllers: [ProjectsController, TasksController],
   providers: [
     TaskStorageService,
@@ -40,6 +43,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     ProjectsService,
     ProjectsFolderMoveService,
     FolderMovesService,
+    MyFilesDesignsService,
     TasksService,
     TaskToolsFactory,
     TaskChangeHooks,
