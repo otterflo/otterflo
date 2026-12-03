@@ -8,6 +8,7 @@
  * - `statusItems`: the status bar, left and right.
  */
 import { chatsActivity } from "@/features/chats/activity";
+import { designActivity } from "@/features/design/designs/activity";
 import { withChangesFromThisMac } from "@/features/desktop/changes-panel";
 import { DesktopOverlay } from "@/features/desktop/overlay";
 import { DesktopStatus } from "@/features/desktop/status-item";
@@ -35,10 +36,11 @@ import { AgentStatus, PresenceStatus, RunnerStatus, SyncStatus } from "./status-
 
 export const activities: readonly ActivityDefinition[] = [
   filesActivity,
-  chatsActivity,
-  tasksActivity,
   searchActivity,
   inboxActivity,
+  chatsActivity,
+  designActivity,
+  tasksActivity,
   routinesActivity,
   sourcesActivity,
   settingsActivity,

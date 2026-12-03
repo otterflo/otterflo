@@ -132,7 +132,7 @@ export function FilesWorkbench() {
     linkHandled.current = true;
     if (!linked || (!first && linked === files.tabs.active)) return;
     const node = state.nodes.get(linked);
-    if (node?.kind === "file" || isDesignNode(node)) actions.open(linked);
+    if (node?.kind === "file" || isDesignNode(node, state)) actions.open(linked);
     else if (isTableTab(linked) || isMapTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
@@ -152,10 +152,10 @@ export function FilesWorkbench() {
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
   // A design's selected layer rides along on its chip (W105).
-  const focus = useDesignFocus(active && isDesignNode(active) ? active.id : null);
+  const focus = useDesignFocus(active && isDesignNode(active, state) ? active.id : null);
   const activeFile = useMemo<ChatPanelFile | null>(
     () =>
-      active && (active.kind === "file" || isDesignNode(active))
+      active && (active.kind === "file" || isDesignNode(active, state))
         ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
         : null,
     [active, state, focus?.label],

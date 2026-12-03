@@ -82,7 +82,7 @@ export class TaskIndexRow {
   @Column({ type: 'text', nullable: true })
   due: string | null;
 
-  /** The workspace path of the `.design` folder the task tracks. */
+  /** The workspace path of the design's folder the task tracks. */
   @Column({ type: 'text', nullable: true })
   design: string | null;
 

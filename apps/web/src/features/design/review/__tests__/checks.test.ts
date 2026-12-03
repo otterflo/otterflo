@@ -57,13 +57,16 @@ describe("reviewerOf", () => {
 });
 
 describe("designPathOf", () => {
-  it("takes a .design path", () => {
+  it("takes a design folder's path, plain or legacy", () => {
+    expect(designPathOf({ design: "/Marketing/Spring launch/Social posts" })).toBe("/Marketing/Spring launch/Social posts");
     expect(designPathOf({ design: "/Marketing/Spring launch/social-posts.design" })).toBe("/Marketing/Spring launch/social-posts.design");
-    expect(designPathOf({ design: "/Marketing/posts.DESIGN/" })).toBe("/Marketing/posts.DESIGN");
+    expect(designPathOf({ design: " /Marketing//posts.DESIGN/ " })).toBe("/Marketing/posts.DESIGN");
   });
 
   it("ignores anything else", () => {
-    expect(designPathOf({ design: "/Marketing/plan.md" })).toBeNull();
+    expect(designPathOf({ design: "/Marketing" })).toBeNull();
+    expect(designPathOf({ design: "/Marketing/../Sales/deck" })).toBeNull();
+    expect(designPathOf({ design: "" })).toBeNull();
     expect(designPathOf({ design: null })).toBeNull();
     expect(designPathOf({})).toBeNull();
   });

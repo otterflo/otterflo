@@ -6,13 +6,13 @@ import { Trim } from '../../common/dto/common.dto.js';
 const TEMPLATE_IDS = TEMPLATES.map((template) => template.id);
 
 export class CreateDesignDto {
-  @ApiProperty({ example: '/Marketing/Spring launch', description: 'The folder to make the design in. It must exist.' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch', description: 'The folder to make the design in. It must exist.' })
   @Trim()
   @IsString()
   @Length(1, 4096)
   folder: string;
 
-  @ApiProperty({ example: 'social-posts', description: 'Its name; `.design` is added when missing.' })
+  @ApiProperty({ example: 'Social posts', description: "The new folder's name. design.json inside it makes it a design; a `.design` ending is dropped." })
   @Trim()
   @IsString()
   @Length(1, 240)
@@ -51,10 +51,10 @@ export class DesignArtboardDto {
 }
 
 export class DesignCreatedDto {
-  @ApiProperty({ description: "The .design folder's node id." })
+  @ApiProperty({ description: "The design folder's node id." })
   nodeId: string;
 
-  @ApiProperty({ example: '/Marketing/Spring launch/social-posts.design' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch/Social posts' })
   path: string;
 
   @ApiProperty({ type: DesignArtboardDto, isArray: true })

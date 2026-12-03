@@ -1,6 +1,7 @@
 // Builds a workspace's map from the storage tree (contracts/workspace-map.md, "What the map
 // holds"): folders in tree order with counts, sizes, last changes, key files and which file is
 // each folder's note. The notes' lines are read afterwards (WorkspaceMapCache). Framework-free.
+import { isDesignFolder as isDesignFolderNamed } from '@otterflo/design';
 import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
 import { isTaskPath } from '../../tasks/lib/task-paths.js';
 import { type CachedFolder, type CachedMap, emptyCounts, type FileType, type MapActivity, type MapCounts, type MapKeyFile } from './map-types.js';
@@ -57,8 +58,16 @@ const extensionOf = (name: string) => {
   return dot > 0 ? lower(name.slice(dot + 1)) : '';
 };
 
-/** Whether a folder is a design (`.design`, any case): it counts as one design, not as folders and files. */
-export const isDesignFolder = (name: string) => /^.+\.design$/i.test(name);
+/**
+ * Whether a folder is a design (contracts/design.md, "Marked by design.json"): it holds a file
+ * named design.json (any case), or it is a legacy `.design` folder. It counts as one design, not as
+ * folders and files.
+ */
+export const isDesignFolder = (name: string, children: readonly StorageNode[] = []) =>
+  isDesignFolderNamed(
+    name,
+    children.filter((child) => child.kind === 'file').map((child) => child.name),
+  );
 
 /** The type a file counts as (contracts/workspace-map.md, "Counts"): the first that fits. */
 export function fileTypeOf(file: { path: string; name: string; mediaType?: string | null }): FileType {
@@ -194,7 +203,7 @@ export function buildMap(input: { workspaceId: string; cursor: string; nodes: re
     let activity: MapActivity | null = null;
     const files: StorageNode[] = [];
     const childIds: string[] = [];
-    const design = inDesign || (depth > 1 && isDesignFolder(node.name));
+    const design = inDesign || (depth > 1 && isDesignFolder(node.name, children));
     for (const child of children) {
       activity = newer(activity, { at: child.updatedAt, by: authorName(child.updatedBy) });
       if (child.kind === 'file') {

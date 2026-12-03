@@ -54,7 +54,7 @@ async function call(open: () => DesignDataToolset, work: (tools: DesignDataTools
   }
 }
 
-const path = z.string().min(1).max(4096).describe('The workspace path of the .design folder, such as /Finance/Updates/q4-one-pager.design');
+const path = z.string().min(1).max(4096).describe('The workspace path of the design (a folder holding design.json), such as /Finance/Updates/Q4 one-pager');
 const artboard = z.string().min(1).max(200).describe("The artboard's id (8 characters), or its name when only one artboard has that name");
 const oid = z.string().regex(/^[a-z0-9]{6}$/, 'An oid is 6 letters or digits').describe("The element's data-oid (not the artboard's own)");
 const column = z.string().min(1).max(63);

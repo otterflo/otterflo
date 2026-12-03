@@ -51,7 +51,7 @@ import { DEFAULT_KIT_PATH } from "../brand-kit/kit-folder";
 import { useBrandKit } from "../brand-kit/kit-data";
 import { KitMark } from "../brand-kit/kit-mark";
 import { createDesign } from "./api";
-import { DESIGN_EXTENSION, designName, designNameProblem, designStem, suggestedDesignName } from "./names";
+import { designName, designNameProblem, suggestedDesignName } from "./names";
 import { fillInstruction, folderTrail, requestStatus, requestTaskInput, requestTitle, suggestedSources, type SourceFile } from "./request";
 import { closeNewDesign, NEW_DESIGN_SHORTCUT, openNewDesign, useNewDesign } from "./store";
 import { TemplateCard } from "./template-card";
@@ -130,14 +130,14 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   const templates: readonly Template[] = TEMPLATES;
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "blank");
   const template = templates.find((candidate) => candidate.id === templateId) ?? templates[0];
-  const [typed, setTyped] = useState(() => designStem(suggestedDesignName(templateId, isTaken)));
+  const [typed, setTyped] = useState(() => suggestedDesignName(templateId, isTaken));
   const [nameTouched, setNameTouched] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
 
   function pickTemplate(id: string) {
     setTemplateId(id);
-    if (!nameTouched) setTyped(designStem(suggestedDesignName(id, isTaken)));
+    if (!nameTouched) setTyped(suggestedDesignName(id, isTaken));
     setNameError(null);
   }
 
@@ -344,9 +344,8 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
                 setNameError(null);
               }}
               onFocus={(event) => event.currentTarget.select()}
-              className="max-w-full min-w-[1ch] bg-transparent text-sm text-foreground outline-none [field-sizing:content]"
+              className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none"
             />
-            <span className="text-sm text-muted-foreground select-none">{DESIGN_EXTENSION}</span>
           </div>
         </div>
         {nameError ? (
@@ -406,7 +405,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
           <>
             <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="shrink-0 text-xs text-muted-foreground">Also in Work</span>
-            <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || `${templateId}${DESIGN_EXTENSION}`)]} />
+            <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || templateId)]} />
           </>
         ) : filling ? (
           <>

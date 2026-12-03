@@ -252,7 +252,7 @@ function FolderRows({
   onNamed: () => void;
 }) {
   const repo = isRepo(node);
-  const children = childrenOf(state, node.id).filter((child) => child.kind === "folder" && !isDesignNode(child));
+  const children = childrenOf(state, node.id).filter((child) => child.kind === "folder" && !isDesignNode(child, state));
   const open = expanded.has(node.id) || node.id === parentId;
   const disabled = repo || !pickable(node);
   const indent = { paddingLeft: `${8 + depth * 22}px` };

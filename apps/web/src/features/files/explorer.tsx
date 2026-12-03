@@ -205,7 +205,7 @@ export function FilesSidePanel() {
   function activate(node: TreeNode) {
     setFocusId(node.id);
     // A design is a folder that opens as one file (contracts/design.md, "In Files").
-    if (node.kind === "folder" && !isDesignNode(node)) {
+    if (node.kind === "folder" && !isDesignNode(node, state)) {
       store.select(node.id);
       // A brand kit opens its Kit view too (W107), and stays open in the tree.
       // A repo folder opens its repo's tab too (W114a).
@@ -257,7 +257,7 @@ export function FilesSidePanel() {
         focusRow(nodeRows[nodeRows.length - 1]?.node.id);
         return;
       case "ArrowRight":
-        if (node.kind !== "folder" || isDesignNode(node)) return;
+        if (node.kind !== "folder" || isDesignNode(node, state)) return;
         event.preventDefault();
         if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
         else focusRow(childrenOf(state, node.id)[0]?.id);
@@ -296,7 +296,7 @@ export function FilesSidePanel() {
   }
 
   /** Where a drop on a row lands: the folder itself, else the row's folder (a design counts as a file). */
-  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node) ? node.id : node.parentId);
+  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node, state) ? node.id : node.parentId);
 
   function onRowDragOver(event: DragEvent, node: TreeNode) {
     const kind = dragKind(event);
@@ -546,7 +546,7 @@ export function FilesSidePanel() {
                       taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
                       depth={row.depth}
                       team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
-                      expanded={row.node.kind === "folder" && !isDesignNode(row.node) ? files.expanded.has(row.node.id) : undefined}
+                      expanded={row.node.kind === "folder" && !isDesignNode(row.node, state) ? files.expanded.has(row.node.id) : undefined}
                       selected={files.selectedId === row.node.id}
                       focusable={currentFocus === row.node.id}
                       renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
@@ -564,6 +564,8 @@ export function FilesSidePanel() {
                           <TreeReadOnly />
                         ) : fileRole(row.node, state) === "project" ? (
                           <ProjectProgress progress={progressOf(row.node.parentId)} />
+                        ) : fileRole(row.node, state) === "projectFolder" && !files.expanded.has(row.node.id) ? (
+                          <ProjectProgress progress={progressOf(row.node.id)} />
                         ) : null
                       }
                       onActivate={() => activate(row.node)}
@@ -724,7 +726,7 @@ function ExplorerNodeRow({
     <MyFilesSquare />
   ) : isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
-  ) : node.kind === "folder" && role !== "design" ? (
+  ) : node.kind === "folder" && role === "folder" ? (
     <FolderIcon />
   ) : (
     <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
@@ -891,7 +893,8 @@ function ExplorerMenu({
   onDelete: (node: TreeNode) => void;
 }) {
   // A design opens like a file; its files are downloaded and dated one by one, inside it.
-  const design = isDesignNode(node);
+  const state = useTreeState();
+  const design = isDesignNode(node, state);
   if (node && (node.kind === "file" || design)) {
     return (
       <>

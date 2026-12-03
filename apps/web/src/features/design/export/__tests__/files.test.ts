@@ -28,6 +28,7 @@ describe("export file names", () => {
   it("makes one PDF or deck named after the design", () => {
     expect(exportFileNames({ ...design, format: "pdf", scale: 2 })).toEqual(["social-posts.pdf"]);
     expect(exportFileNames({ ...design, format: "slides", scale: 1 })).toEqual(["social-posts.pptx"]);
+    expect(exportFileNames({ designName: "Social posts", artboardNames: ["Story"], format: "pdf", scale: 1 })).toEqual(["Social posts.pdf"]);
   });
 
   it('adds " 2" when a name is taken, in the folder or by the same export', () => {

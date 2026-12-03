@@ -9,7 +9,7 @@ export interface ChatPanelFile {
   version: number | null;
   /**
    * The part of the file in view, when there is one: a design's selected layer ("Headline"). The
-   * chip reads "social-posts.design › Headline".
+   * chip reads "Social posts › Headline".
    */
   detail?: string | null;
 }

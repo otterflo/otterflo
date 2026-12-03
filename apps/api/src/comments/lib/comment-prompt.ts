@@ -62,7 +62,7 @@ export function commentPrompt(input: CommentPromptInput): string {
   ].join('\n');
 }
 
-/** The new chat's title: "Comment on social-posts.design". */
+/** The new chat's title: "Comment on Social posts". */
 export function commentChatTitle(path: string): string {
   const name = path.split('/').filter(Boolean).pop() ?? path;
   const title = `Comment on ${name}`;

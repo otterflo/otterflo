@@ -85,7 +85,7 @@ export function HelpMenu() {
               />
             }
           >
-            <HugeiconsIcon icon={HelpCircleIcon} strokeWidth={1.5} aria-hidden className="size-[22px]" />
+            <HugeiconsIcon icon={HelpCircleIcon} strokeWidth={1.5} aria-hidden className="size-6" />
           </TooltipTrigger>
           <TooltipContent side="right">Help</TooltipContent>
         </Tooltip>

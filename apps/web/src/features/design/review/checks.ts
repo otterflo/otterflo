@@ -63,11 +63,16 @@ export function reviewerOf(task: object): ReviewerRef | null {
   return null;
 }
 
-/** The task's design: a workspace path ending in `.design`, or null. */
+/**
+ * The task's design: the workspace path of a folder inside a team folder, such as
+ * `/Marketing/Spring launch/Social posts` (a design is a plain folder marked by its design.json,
+ * contracts/design.md "Marked by design.json"; a legacy `.design` path reads the same), or null.
+ */
 export function designPathOf(task: object): string | null {
   const design = (task as { design?: unknown }).design;
-  const value = typeof design === "string" ? design.trim() : "";
-  return value && /\.design\/?$/i.test(value) ? value.replace(/\/+$/, "") : null;
+  const segments = (typeof design === "string" ? design.trim() : "").split("/").filter(Boolean);
+  if (segments.length < 2 || segments.some((segment) => segment === "." || segment === "..")) return null;
+  return `/${segments.join("/")}`;
 }
 
 /**

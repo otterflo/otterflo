@@ -34,7 +34,7 @@ export function registerScreenshotTool(server: McpServer, open: () => DesignScre
         'A PNG of an artboard, or of one element, as people see it: fonts, brand colors and images. Check your work with it after each change. ' +
         'Live data is drawn as placeholders, never values. scale is 0.25 to 2 (default 1); the longest side is at most 2,048 px.',
       inputSchema: {
-        path: z.string().min(1).max(4096).describe('The workspace path of the .design folder'),
+        path: z.string().min(1).max(4096).describe('The workspace path of the design: a folder holding design.json'),
         artboard: z.string().min(1).max(200).describe("The artboard's id (8 characters), or its name when only one artboard has that name"),
         oid: z.string().regex(/^[a-z0-9]{6}([a-z0-9]{2})?$/, 'An oid is 6 letters or digits').optional().describe('Only this element.'),
         scale: z.number().min(0.25).max(2).optional().describe('0.25 to 2. Default 1.'),
