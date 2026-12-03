@@ -149,7 +149,7 @@ describe('the agents registry over MCP, and run tokens (e2e)', () => {
     expect(tools.find((tool) => tool.tool === 'shell')).toMatchObject({ default: 'ask', takes: ['allowed', 'ask', 'off'] });
     expect(tools.find((tool) => tool.tool === 'read_file')).toMatchObject({ default: 'allowed' });
     expect((await alex.agent.get(path).expect(200)).body.defaults).toBe(
-      'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people and editing designs are allowed, and every other tool asks.',
+      'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people, editing designs and Fix with agent are allowed, and every other tool asks.',
     );
     expect(tools.filter((tool) => tool.group.id === 'read').map((tool) => tool.tool)).toEqual([
       'list_files', 'read_file', 'search_files', 'list_versions', 'search', 'grep_files', 'workspace_map', 'describe_folder', 'list_tasks', 'get_task', 'next_task', 'get_instructions', 'read', 'glob', 'grep', 'skill',

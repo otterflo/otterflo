@@ -35,6 +35,7 @@ import { errorMessage } from "./api";
 import { formatDay } from "./format";
 import { ListView } from "./list-view";
 import { bodyAfterBlurb, projectBlurb, ProjectFiles, splitFrontMatter } from "./project-files";
+import { ProjectProblemBanner } from "./project-problem";
 import { projectsQuery, tasksQuery, useUpdateProject } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
 import type { ProjectSearch, ProjectTab } from "./task-paths";
@@ -210,6 +211,13 @@ function ProjectView({ project }: { project: Project }) {
           <h1 className="text-xl leading-7 font-semibold tracking-[-0.01em] text-foreground">{project.name}</h1>
           {blurb ? <p className="text-sm text-muted-foreground">{blurb}</p> : null}
         </div>
+        {project.error ? (
+          <ProjectProblemBanner
+            project={project}
+            rootId={projectFile?.rootId ?? null}
+            onOpenFile={projectFile ? () => openInFiles(projectFile.id, "file") : undefined}
+          />
+        ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
           <LeadMenu project={project} onPick={(lead) => update.mutate({ projectId: project.id, input: { lead } })} />
           <TargetMenu project={project} onPick={(targetDate) => update.mutate({ projectId: project.id, input: { targetDate } })} />

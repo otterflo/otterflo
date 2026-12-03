@@ -63,7 +63,7 @@ import { toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
-import { settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
+import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
 import {
   ACTIVE_RUN_STATUSES,
@@ -83,6 +83,7 @@ import {
   macModelFor,
   isMachineWhere,
   runnerIdOf,
+  runShape,
 } from '../lib/run-types.js';
 import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { machineSecrets } from '../../machines/lib/machine-types.js';
@@ -134,6 +135,24 @@ export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   webfetch: 'off',
 };
 
+/**
+ * What a fix run never gets on top (contracts/agent-runs.md, "Fix with agent"): it has no chat to
+ * post in, and it repairs one file, so nothing that reaches past it: data sources, app accounts,
+ * comments, documents or GitHub.
+ */
+export const FIX_RUN_OFF: Record<string, ToolRuleValue> = {
+  post_message: 'off',
+  query_source: 'off',
+  run_plugin_api: 'off',
+  convert_document: 'off',
+  add_comment: 'off',
+  reply_comment: 'off',
+  resolve_comment: 'off',
+  update_instructions: 'off',
+  open_pull_request: 'off',
+  comment_on_pull_request: 'off',
+};
+
 /** How often a long event stream reads its reader's access again, so access changes apply. */
 const READER_REFRESH_MS = 15_000;
 
@@ -170,10 +189,12 @@ export interface StartRunInput {
   /** "Fix the failing check", checked (contracts/github.md, "Fixing a failed check"). */
   fixesCheck?: RunFixesCheck | null;
   /**
-   * The one folder the run may change (onboarding's company knowledge run): its storage token
-   * writes that share root only, and the MCP server keeps its writes in the folder.
+   * The one folder the run may change (onboarding's company knowledge run), or the one file (a fix
+   * run's): its storage token writes that share root only, and the MCP server keeps its writes there.
    */
   writeScope?: RunWriteScope | null;
+  /** The run uses the workspace's fast model as its model (a fix run: contracts/agent-runs.md, "Fast model"). */
+  fast?: boolean;
   /**
    * The team a task run will charge before its task exists: a routine checks a run can start
    * (prepare, saving nothing) before it makes the task. Ignored once `taskId` is given.
@@ -403,13 +424,13 @@ export class RunsService {
     // their own plan. An agent for chats they type only (Antigravity) refuses any other start
     // first, before any Mac is looked up.
     const macId = macIdOf(input.where);
-    if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: input.kind, routine: !!input.routine, startedBy: input.startedBy });
+    if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: runShape(input.kind), routine: !!input.routine, startedBy: input.startedBy });
     const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
     // The person's own server (contracts/run-locations.md, "Two kinds"): as a Mac, their own task and chat runs on their own plan.
     const serverId = serverIdOf(input.where);
     const server = serverId ? await this.runnerTargets.server(input.workspaceId, serverId, input.startedBy, { routine: !!input.routine }) : null;
     const agent = mac
-      ? await this.runnerTargets.requireMacAgent(mac, agentId, input.kind)
+      ? await this.runnerTargets.requireMacAgent(mac, agentId, runShape(input.kind))
       : server
         ? await this.runnerTargets.requireServerAgent(server, agentId)
         : runner
@@ -468,7 +489,9 @@ export class RunsService {
       : onCloud
         ? await this.providers.cloudFastModel(model, settings.fastModel)
         : fastModelFor(model, settings.fastModel);
-    const models = fast.id === model.id ? [model] : [model, fast];
+    // A fix run works on the fast model alone (contracts/agent-runs.md, "Fix with agent").
+    const runModel = input.fast ? { provider: fast.provider, id: fast.id } : model;
+    const models = fast.id === runModel.id ? [runModel] : [runModel, fast];
     await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : []);
     return {
       workspaceId: input.workspaceId,
@@ -477,7 +500,7 @@ export class RunsService {
       messageId: input.messageId ?? null,
       taskId: input.taskId ?? null,
       agent: { id: agent.id, name: agent.name, harness: agent.harness },
-      model,
+      model: runModel,
       budget,
       mode,
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
@@ -496,7 +519,8 @@ export class RunsService {
       firingId: input.routine?.firingId ?? null,
       fixesCheck: input.fixesCheck ?? null,
       // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
-      posts: settings.agentPosts,
+      // A fix run has nobody to post to.
+      posts: input.kind === 'fix' ? false : settings.agentPosts,
       writeScope: input.writeScope ?? null,
       myFiles: input.kind === 'chat' && input.myFiles === true,
       charge,
@@ -513,7 +537,8 @@ export class RunsService {
     if (input.kind === 'task' && input.taskId) {
       const folder = await this.tasks.folderOf(input.workspaceId, input.taskId);
       teamId = folder ? await this.ledger.teamOfRoot(input.workspaceId, folder.rootId) : null;
-    } else if (input.kind === 'task' && input.chargeTeamId) {
+    } else if ((input.kind === 'task' || input.kind === 'fix') && input.chargeTeamId) {
+      // A fix run charges the team whose folder holds the file it fixes.
       teamId = input.chargeTeamId;
     }
     return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included };
@@ -881,7 +906,7 @@ export class RunsService {
       workspaceName: workspace.name,
       userId: run.startedBy,
       personName,
-      kind: run.kind,
+      kind: runShape(run.kind),
       chatId: run.chatId ?? null,
       folder: folder ? { path: folder.path, rootId: folder.rootId } : null,
       // Every harness but the built-in agent's (`otterflo`) works on files in a sandbox.
@@ -952,8 +977,13 @@ export class RunsService {
     // webfetch is Allowed or Off, never Ask: settled after the mode, which can open it.
     const settled = settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
     const reach = egress ? settled : { ...settled, webfetch: 'off' as ToolRuleValue };
-    // A run kept to one folder can't write anything else or reach the web, whatever its rules say.
-    return run.writeScope ? { ...reach, ...SCOPED_RUN_OFF } : reach;
+    // A run kept to one folder can't write anything else or reach the web, whatever its rules say;
+    // a fix run, kept to one file, reaches nothing past it either.
+    if (!run.writeScope) return reach;
+    if (!run.writeScope.file) return { ...reach, ...SCOPED_RUN_OFF };
+    // A fix run's one save was the person's own ask (the button), so it never makes a card; Off still holds.
+    const save: Record<string, ToolRuleValue> = ruleForTool('write_file', reach, false) === 'off' ? {} : { write_file: 'allowed' };
+    return { ...reach, ...SCOPED_RUN_OFF, ...FIX_RUN_OFF, ...save };
   }
 
   /** The prices a run's context carries: the workspace's, the deployment's for included models, Otterflo Cloud's for its models. */

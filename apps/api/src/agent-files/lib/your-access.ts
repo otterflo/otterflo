@@ -5,7 +5,7 @@
 import { dollars } from '../../spend/lib/budget-math.js';
 import type { RunMode } from '../../runs/lib/run-types.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
+import { BUTTON_TOOLS, ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 
 export const ACCESS_CHARS = 3_000;
@@ -68,7 +68,9 @@ interface RulePhrase {
   sandbox?: boolean;
 }
 
-const groupTools = (group: string) => TOOL_CATALOG.filter((tool) => tool.group === group && tool.source === 'otterflo').map((tool) => tool.tool);
+/** A group's tools that agents call: a button a person presses (fix_file) isn't one. */
+const groupTools = (group: string) =>
+  TOOL_CATALOG.filter((tool) => tool.group === group && tool.source === 'otterflo' && !BUTTON_TOOLS.has(tool.tool)).map((tool) => tool.tool);
 
 /** The rule groups "Rules" names, in this order. */
 export const RULE_PHRASES: readonly RulePhrase[] = [

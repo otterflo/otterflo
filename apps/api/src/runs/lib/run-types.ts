@@ -2,8 +2,20 @@
 // Framework-free with relative imports only, so entity files can use it.
 import { macAgentOf } from '../../runners/lib/runner-types.js';
 
-export const RUN_KINDS = ['chat', 'task'] as const;
+/**
+ * `fix`: the built-in agent repairing one file that reads as broken, for the person who asked
+ * (contracts/agent-runs.md, "Fix with agent"). It has no chat and no task.
+ */
+export const RUN_KINDS = ['chat', 'task', 'fix'] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
+
+/**
+ * How a run reads the workspace: a task run in its task's folder, any other run as its person
+ * does, as a chat run. A fix run has no chat, so it reads as a chat run that nobody else reads.
+ */
+export function runShape(kind: RunKind): 'chat' | 'task' {
+  return kind === 'task' ? 'task' : 'chat';
+}
 
 export const RUN_STATUSES = ['queued', 'running', 'waiting_approval', 'finished', 'failed', 'stopped'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
