@@ -7,6 +7,8 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { parseArtboard, sanitizeArtboard } from '@otterflo/design';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { ProjectsFolderMoveService } from '../src/tasks/services/projects-folder-move.service.js';
+import { OTTERFLO_SYSTEM } from '../src/tokens/lib/access-token.js';
 import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -142,6 +144,16 @@ describe('designs (e2e)', () => {
       // Never an artboard.
       const files = (await alex.agent.get(`/v1/workspaces/${ws}/designs/${nodeAt(design)!.id}/checks`).expect(200)).body;
       expect(files.brand.byArtboard).toHaveLength(3);
+      // Otterflo's own file, written as Otterflo with a token for this team folder alone (and General's kit, to read).
+      expect(nodeAt(`${design}/index.html`)!.updatedBy).toMatchObject({ userId: OTTERFLO_SYSTEM.userId, name: 'Otterflo', agent: null });
+      const otterflo = t.storage.seenAccess.filter((access) => access.author.userId === OTTERFLO_SYSTEM.userId && access.workspaceId === ws);
+      expect(otterflo.length).toBeGreaterThan(0);
+      for (const access of otterflo) {
+        expect(Object.keys(access.roots)).toHaveLength(1);
+        const [root, actions] = Object.entries(access.roots)[0]!;
+        if (root === marketing.rootId) expect(actions).toEqual(['list', 'read', 'write']);
+        else expect(actions).toEqual(['list', 'read']);
+      }
     });
 
     it('answers 409 for a name in use, by a design or by a folder that isn’t one, 404 for a missing folder, 400 for an unknown template', async () => {
@@ -163,9 +175,14 @@ describe('designs (e2e)', () => {
     it("makes a design in the person's own My files, which only they reach", async () => {
       // Their storage token makes My files the first time (contracts/product-api.md, "My files and From chats").
       await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200);
-      const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/My files', name: 'mine' }).expect(201)).body;
-      expect(made).toMatchObject({ path: '/My files/mine', artboards: [] });
+      const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/My files', name: 'mine', template: 'blank' }).expect(201)).body;
+      expect(made).toMatchObject({ path: '/My files/mine', artboards: [{ name: 'Blank' }] });
       await alex.agent.get(`/v1/workspaces/${ws}/designs/${made.nodeId}/checks`).expect(200);
+      // Otterflo never reaches a private root: index.html there is written as the person.
+      const index = await eventually(async () => nodeAt('/My files/mine/index.html'));
+      expect(index.updatedBy).toMatchObject({ userId: alex.userId, name: 'Alex Morgan', agent: null });
+      const mine = nodeAt('/My files/mine')!.rootId;
+      expect(t.storage.seenAccess.some((access) => access.author.userId === OTTERFLO_SYSTEM.userId && (mine in access.roots || '*' in access.roots))).toBe(false);
       // A key acts for Alex but never reaches their My files.
       const viaKey = await request(t.url).post(`/v1/workspaces/${ws}/designs`).set('Authorization', `Bearer ${key}`).send({ folder: '/My files', name: 'theirs' });
       expect([403, 404]).toContain(viaKey.status);
@@ -400,8 +417,9 @@ describe('designs (e2e)', () => {
       expect(renamed.id).toBe(node.id);
       expect(renamed.updatedBy).toMatchObject({ name: 'Alex Morgan', agent: { id: 'claude-code' } });
       expect(manifestOf(path).files[instagram]).toBe('hero.html');
-      // index.html is Otterflo's, written for the person: never an artboard, never an agent's.
-      expect(nodeAt(`${path}/index.html`)!.updatedBy).toMatchObject({ name: 'Alex Morgan', agent: null });
+      // index.html and design.json's bookkeeping are Otterflo's own: never an artboard, never a person's or an agent's.
+      expect(nodeAt(`${path}/index.html`)!.updatedBy).toMatchObject({ userId: OTTERFLO_SYSTEM.userId, name: 'Otterflo', agent: null });
+      expect(nodeAt(`${path}/design.json`)!.updatedBy).toMatchObject({ userId: OTTERFLO_SYSTEM.userId, name: 'Otterflo', agent: null });
       expect(json(await call(client, 'design_get_info', { path })).artboards.map((a: Json) => a.name)).toEqual(['Hero', 'LinkedIn post', 'Story', 'Story, B']);
     });
 
@@ -587,6 +605,171 @@ describe('designs (e2e)', () => {
       expect(file.updatedBy).toMatchObject({ name: 'Alex Morgan', agent: { id: 'otterflo' }, runId: created.id });
       // Sales stayed out of reach.
       expect(sales.rootId).not.toBe(marketing.rootId);
+    });
+  });
+
+  describe('the one-time rename of designs made before (contracts/design.md, "The one-time rename")', () => {
+    let old: string;
+    let oldMarketing: { id: string; rootId: string };
+    let oldSales: { id: string; rootId: string };
+    let taskId: string;
+    let taskPath: string;
+    let runId: string;
+    const ids = { spring: '', banner: '', taken: '', deck: '', instagram: '', story: '' };
+
+    /** The live node at a path in this workspace. */
+    const at = (path: string) => [...t.storage.nodes.values()].find((node) => node.workspaceId === old && !node.deleted && t.storage.pathOf(node) === path);
+    const textOf = (path: string) => at(path)?.versions.at(-1)?.content.toString('utf8') ?? null;
+    /** Straight to the storage service, as Alex: designs made before were plain files. */
+    async function storage(method: string, path: string, body?: { json?: unknown; text?: string }): Promise<Json> {
+      const token = (await alex.agent.post(`/v1/workspaces/${old}/storage-token`).expect(200)).body.token as string;
+      const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, ...(body?.json ? { 'content-type': 'application/json' } : { 'content-type': 'text/html' }) },
+        body: body?.json ? JSON.stringify(body.json) : body?.text,
+      });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+      return (await res.json()) as Json;
+    }
+    const folder = async (parentId: string, name: string) => (await storage('POST', '/v1/nodes', { json: { parentId, name, kind: 'folder' } })).id as string;
+    const file = async (parentId: string, name: string, text: string) => (await storage('POST', `/v1/files?parentId=${parentId}&name=${encodeURIComponent(name)}`, { text })).node.id as string;
+    const board = (id: string, name: string, extra = '') =>
+      `<div data-artboard data-oid="${id}" data-name="${name}" style="width: 1080px; height: 1080px;"><img data-oid="a1b2c3" src="../assets/logo.svg" alt="Acme">${extra}</div>`;
+    const service = () => t.app.get(ProjectsFolderMoveService);
+
+    beforeAll(async () => {
+      old = (await t.createWorkspace(alex.agent, 'Acme Old')).id;
+      oldMarketing = (await alex.agent.post(`/v1/workspaces/${old}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+      oldSales = (await alex.agent.post(`/v1/workspaces/${old}/teams`).send({ name: 'Sales', color: 'red' }).expect(201)).body;
+
+      // Spring.design: a manifest with its order, <id>.html artboards and an asset.
+      ids.spring = await folder(oldMarketing.rootId, 'Spring.design');
+      ids.instagram = await file(await folder(ids.spring, 'artboards'), 'k3f9x2ab.html', board('k3f9x2ab', 'Instagram post', '<p data-oid="p1p1p1">Spring sale</p>'));
+      ids.story = await file(at('/Marketing/Spring.design/artboards')!.id, 'p0q1r2cd.html', board('p0q1r2cd', 'Story'));
+      await file(ids.spring, 'design.json', JSON.stringify({ format: 1, order: ['p0q1r2cd', 'k3f9x2ab'], bindings: {} }));
+      await file(await folder(ids.spring, 'assets'), 'logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"></svg>');
+      // Old banner.design, with no design.json at all.
+      ids.banner = await folder(oldMarketing.rootId, 'Old banner.design');
+      await file(await folder(ids.banner, 'artboards'), 'b1b2b3b4.html', board('b1b2b3b4', 'Banner'));
+      // Taken.design, whose name a folder has.
+      ids.taken = await folder(oldMarketing.rootId, 'Taken.design');
+      await folder(oldMarketing.rootId, 'Taken');
+      // Sales' Deck.design, where a run works.
+      ids.deck = await folder(oldSales.rootId, 'Deck.design');
+      await file(await folder(ids.deck, 'artboards'), 'd1d2d3d4.html', board('d1d2d3d4', 'Title slide'));
+
+      // A task that tracks Spring.design, by its path.
+      const made = (await alex.agent.post(`/v1/workspaces/${old}/tasks`).send({ teamId: oldMarketing.id, title: 'Review the spring posts', design: '/Marketing/Spring.design' }).expect(201)).body;
+      taskId = made.id;
+      taskPath = made.path;
+      // A run in Sales' design, queued, kept to it.
+      const salesTask = (await alex.agent.post(`/v1/workspaces/${old}/tasks`).send({ teamId: oldSales.id, title: 'Update the deck' }).expect(201)).body.id;
+      runId = (await alex.agent.post(`/v1/tasks/${salesTask}/runs?workspaceId=${old}`).send({ agent: 'otterflo' }).expect(201)).body.id;
+      await t.db.query(`UPDATE runs SET write_scope = $2::jsonb WHERE id = $1`, [runId, JSON.stringify({ rootId: oldSales.rootId, path: '/Sales/Deck.design' })]);
+
+      // This workspace was made before the release: it waits for the move.
+      await t.db.query(`INSERT INTO project_folder_moves (workspace_id) VALUES ($1)`, [old]);
+    });
+    afterAll(async () => {
+      await t.db.query(`UPDATE runs SET status = 'stopped' WHERE id = $1`, [runId]);
+    });
+
+    it('renames each design as Otterflo, names its artboard files after them, writes design.json’s files and index.html, and the task’s design: follows', async () => {
+      const before = textOf(taskPath)!;
+      const mark = t.storage.seenAccess.length;
+      const result = (await service().moveWorkspace(old))!;
+
+      // Sales waits for its run; Marketing's designs went, but Taken's name is taken.
+      expect(result).toMatchObject({ done: false, moved: [], kept: [], waiting: [{ path: '/Sales', runs: [runId] }] });
+      expect(result.designs.renamed.map(({ from, to }) => ({ from, to }))).toEqual([
+        { from: '/Marketing/Old banner.design', to: '/Marketing/Old banner' },
+        { from: '/Marketing/Spring.design', to: '/Marketing/Spring' },
+      ]);
+      expect(result.designs.kept).toEqual([{ path: '/Marketing/Taken.design', reason: '/Marketing/Taken is taken' }]);
+
+      // The same folder and files, by id, renamed as Otterflo.
+      expect(at('/Marketing/Spring')!.id).toBe(ids.spring);
+      expect(at('/Marketing/Spring')!.updatedBy).toMatchObject({ userId: OTTERFLO_SYSTEM.userId, name: 'Otterflo', agent: null });
+      expect(at('/Marketing/Spring.design')).toBeUndefined();
+      expect(at('/Marketing/Spring/artboards/instagram-post.html')!.id).toBe(ids.instagram);
+      expect(at('/Marketing/Spring/artboards/story.html')!.id).toBe(ids.story);
+      expect(at('/Marketing/Spring/artboards/k3f9x2ab.html')).toBeUndefined();
+      // design.json keeps its order and records the files; index.html shows them in that order, assets shared.
+      expect(JSON.parse(textOf('/Marketing/Spring/design.json')!)).toEqual({
+        format: 1,
+        order: ['p0q1r2cd', 'k3f9x2ab'],
+        files: { p0q1r2cd: 'story.html', k3f9x2ab: 'instagram-post.html' },
+        bindings: {},
+      });
+      const index = textOf('/Marketing/Spring/index.html')!;
+      expect(index).toContain('<title>Spring</title>');
+      expect(index.indexOf('id="artboard-p0q1r2cd"')).toBeLessThan(index.indexOf('id="artboard-k3f9x2ab"'));
+      expect(index).toContain('Spring sale');
+      expect(index).toContain('src="assets/logo.svg"');
+      for (const own of ['design.json', 'index.html']) {
+        expect(at(`/Marketing/Spring/${own}`)!.updatedBy).toMatchObject({ userId: OTTERFLO_SYSTEM.userId, name: 'Otterflo' });
+      }
+      // A design without design.json got one first, so it stayed a design at every step.
+      expect(JSON.parse(textOf('/Marketing/Old banner/design.json')!).files).toEqual({ b1b2b3b4: 'banner.html' });
+      expect(textOf('/Marketing/Old banner/index.html')).toContain('<figcaption>Banner');
+      // A taken name stays as it is, untouched.
+      expect(at('/Marketing/Taken.design')!.id).toBe(ids.taken);
+      expect(at('/Marketing/Taken.design/design.json')).toBeUndefined();
+
+      // The task's design: line follows, that line alone; the index with it.
+      expect(textOf(taskPath)).toBe(before.replace('design: /Marketing/Spring.design', 'design: /Marketing/Spring'));
+      expect((await alex.agent.get(`/v1/tasks/${taskId}?workspaceId=${old}`).expect(200)).body.design).toBe('/Marketing/Spring');
+      // It opens as a design, in design.json's order.
+      const checks = (await alex.agent.get(`/v1/workspaces/${old}/designs/${ids.spring}/checks`).expect(200)).body;
+      expect(checks.brand.byArtboard.map((row: Json) => row.name)).toEqual(['Story', 'Instagram post']);
+
+      // Otterflo reached one team folder per token: list and write to rename; list, read and write for design.json and index.html; never "*".
+      const otterflo = t.storage.seenAccess.slice(mark).filter((access) => access.author.userId === OTTERFLO_SYSTEM.userId);
+      const actions = new Set(otterflo.map((access) => JSON.stringify(Object.values(access.roots)[0])));
+      for (const access of otterflo) {
+        expect(Object.keys(access.roots)).toHaveLength(1);
+        expect(Object.keys(access.roots)[0]).not.toBe('*');
+      }
+      expect(actions).toContain(JSON.stringify(['list', 'write']));
+      expect(actions).toContain(JSON.stringify(['list', 'read', 'write']));
+      // Sales' design waits for its run, untouched.
+      expect(at('/Sales/Deck.design')!.id).toBe(ids.deck);
+      expect(at('/Sales/Deck.design/design.json')).toBeUndefined();
+    });
+
+    it('renames a team folder’s designs on a later pass, once no run works in them; then never again', async () => {
+      expect(await service().moveWorkspace(old)).toMatchObject({ done: false, waiting: [{ path: '/Sales', runs: [runId] }] });
+      await t.db.query(`UPDATE runs SET status = 'stopped' WHERE id = $1`, [runId]);
+      const result = (await service().moveWorkspace(old))!;
+      expect(result).toMatchObject({ done: true, waiting: [] });
+      expect(result.designs.renamed.map(({ from, to }) => ({ from, to }))).toEqual([{ from: '/Sales/Deck.design', to: '/Sales/Deck' }]);
+      expect(at('/Sales/Deck/artboards/title-slide.html')).toBeDefined();
+      expect(textOf('/Sales/Deck/index.html')).toContain('Title slide');
+
+      // A second run, or a pass over every workspace, changes nothing.
+      const nodes = JSON.stringify([...t.storage.nodes.values()].filter((node) => node.workspaceId === old).map((node) => [node.id, node.name, node.versions.length]));
+      expect(await service().moveWorkspace(old)).toBeNull();
+      expect(await service().movePending()).toEqual({ done: 0, waiting: 0, failed: 0 });
+      expect(JSON.stringify([...t.storage.nodes.values()].filter((node) => node.workspaceId === old).map((node) => [node.id, node.name, node.versions.length]))).toBe(nodes);
+      expect(at('/Marketing/Taken.design')!.id).toBe(ids.taken);
+    });
+
+    it('finishes a design renamed by a pass cut short: its files, design.json and index.html', async () => {
+      // The pass stopped right after renaming Half.design: its artboard is still <id>.html.
+      const half = await folder(oldMarketing.rootId, 'Half');
+      await file(half, 'design.json', JSON.stringify({ format: 1, order: ['h1h2h3h4'], bindings: {} }));
+      const artboard = await file(await folder(half, 'artboards'), 'h1h2h3h4.html', board('h1h2h3h4', 'Half way'));
+      await t.db.query(`UPDATE project_folder_moves SET done_at = NULL, following = $2::jsonb WHERE workspace_id = $1`, [
+        old,
+        JSON.stringify([{ kind: 'design', nodeId: half, rootId: oldMarketing.rootId, from: '/Marketing/Half.design', to: '/Marketing/Half' }]),
+      ]);
+      const result = (await service().moveWorkspace(old))!;
+      expect(result).toMatchObject({ done: true, moved: [] });
+      expect(result.designs.renamed.map(({ from, to }) => ({ from, to }))).toEqual([{ from: '/Marketing/Half.design', to: '/Marketing/Half' }]);
+      expect(at('/Marketing/Half/artboards/half-way.html')!.id).toBe(artboard);
+      expect(JSON.parse(textOf('/Marketing/Half/design.json')!).files).toEqual({ h1h2h3h4: 'half-way.html' });
+      expect(textOf('/Marketing/Half/index.html')).toContain('<figcaption>Half way');
+      expect((await t.db.query(`SELECT following FROM project_folder_moves WHERE workspace_id = $1`, [old])).rows[0].following).toEqual([]);
     });
   });
 });

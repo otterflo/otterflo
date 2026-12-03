@@ -1,5 +1,46 @@
 import { describe, expect, it } from 'vitest';
-import { designPathOfChange, relativeUrl } from '../design-index.js';
+import type { StorageSession } from '../../../storage/services/storage-public.client.js';
+import { designPathOfChange, legacyDesignFolders, relativeUrl, systemKitReader, type SystemTokens } from '../design-index.js';
+
+describe('the designs the one-time rename finds', () => {
+  it('are folders below a team folder still named .design, not inside another one, by path', () => {
+    const node = (path: string, kind = 'folder') => ({ kind, name: path.split('/').pop()!, path });
+    const found = legacyDesignFolders([
+      node('/Marketing/Spring.design'),
+      node('/Marketing/Spring.design/assets/old.design'),
+      node('/Marketing/notes.design', 'file'),
+      node('/Marketing/Archive/Deck.DESIGN'),
+      node('/Marketing/Social posts'),
+      node('/Sales.design'),
+    ]);
+    expect(found.map((each) => each.path)).toEqual(['/Marketing/Archive/Deck.DESIGN', '/Marketing/Spring.design']);
+  });
+});
+
+describe('the brand kit Otterflo reads for a design’s own files', () => {
+  const marketing = 'root-marketing';
+  const system = (asked: string[]): SystemTokens => ({
+    teamFolder: async () => null,
+    teamFolderNamed: async (_ws, name) =>
+      ({ general: { rootId: 'root-general', isGeneral: true }, marketing: { rootId: marketing, isGeneral: false }, finance: { rootId: 'root-finance', isGeneral: false } })[
+        name.toLowerCase()
+      ] ?? null,
+    forTeamFolder: async (_ws, rootId, actions) => {
+      asked.push(`${rootId}:${actions.join(',')}`);
+      return {} as StorageSession;
+    },
+  });
+
+  it("is read in General or the design's own team folder, listing and reading only; nowhere else", async () => {
+    const asked: string[] = [];
+    const reader = systemKitReader(system(asked), 'ws', marketing);
+    expect(await reader('/General/Company/brand')).not.toBeNull();
+    expect(await reader('/Marketing/Brand')).not.toBeNull();
+    expect(await reader('/Finance/Brand')).toBeNull();
+    expect(await reader('/Nowhere/brand')).toBeNull();
+    expect(asked).toEqual(['root-general:list,read', `${marketing}:list,read`]);
+  });
+});
 
 describe('the design a change may touch', () => {
   const file = (path: string, kind = 'update') => designPathOfChange({ path, nodeKind: 'file', kind });

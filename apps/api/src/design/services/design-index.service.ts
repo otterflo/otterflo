@@ -8,9 +8,10 @@ import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
 import { type StorageSession, StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
+import { SystemStorageService } from '../../tokens/services/system-storage.service.js';
 import { User } from '../../users/entities/user.entity.js';
-import { DesignError, DesignFiles, type Renamer } from '../lib/design-files.js';
-import { INDEX_DEBOUNCE_MS, type Refreshed, refreshDesign } from '../lib/design-index.js';
+import { DesignError, DesignFiles, type DesignRef, type Renamer } from '../lib/design-files.js';
+import { INDEX_DEBOUNCE_MS, type Refreshed, refreshDesign, systemKitReader } from '../lib/design-index.js';
 
 /** How long a write of this service's own is remembered, so its change event isn't heard as news. */
 const OWN_WRITES_MS = 60_000;
@@ -33,9 +34,13 @@ interface Pending {
  * DesignChangesConsumer), it names artboard files after their artboards, records them in
  * design.json, and rewrites index.html, at most once every 2 seconds per design.
  *
- * It acts as the person whose change it follows, with their own access: index.html and
- * design.json as the person, and a rename as the author of the artboard's last change (the
- * person, and the agent when one wrote it), so an agent's edit still shows for Keep and Rewind.
+ * The person whose change it follows must still see the design. Then index.html and design.json's
+ * bookkeeping are Otterflo's own writes, made as "Otterflo" (SystemStorageService) with a token
+ * that lists, reads and writes the design's team folder alone, and reads the brand kit only in
+ * that team folder or General. A design in a private root (My files) is written as the person:
+ * Otterflo never reaches private roots. A file renamed after its artboard is renamed as the author
+ * of the artboard's last change (the person, and the agent when one wrote it), so an agent's edit
+ * still shows for Keep and Rewind.
  */
 @Injectable()
 export class DesignIndexService implements BeforeApplicationShutdown {
@@ -47,6 +52,7 @@ export class DesignIndexService implements BeforeApplicationShutdown {
   constructor(
     @InjectRepository(User) private readonly users: Repository<User>,
     private readonly storageAccess: StorageAccessService,
+    private readonly system: SystemStorageService,
     private readonly storage: StoragePublicClient,
   ) {}
 
@@ -135,7 +141,14 @@ export class DesignIndexService implements BeforeApplicationShutdown {
       return (await found) ?? session;
     };
     try {
-      const refreshed = await refreshDesign(new DesignFiles(session), ref, { renamer });
+      // The person must see it: the refresh follows their change.
+      const design: DesignRef = await new DesignFiles(session).resolve(ref);
+      // Otterflo's own files are Otterflo's, in a team folder; a private root, which Otterflo never reaches, stays the person's.
+      const rootId = design.node.rootId;
+      const otterflo = await this.system.forTeamFolder(workspaceId, rootId, ['list', 'read', 'write']);
+      const refreshed = otterflo
+        ? await refreshDesign(new DesignFiles(otterflo), design.node.id, { renamer, kitReader: systemKitReader(this.system, workspaceId, rootId) })
+        : await refreshDesign(new DesignFiles(session), design.node.id, { renamer });
       this.remember([refreshed.manifest, refreshed.index], refreshed.renamed);
       return refreshed;
     } catch (error) {

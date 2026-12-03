@@ -1,12 +1,17 @@
 import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryColumn, type Relation, UpdateDateColumn } from 'typeorm';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
-/** A project folder's move whose path references are still to follow: the folder, its team folder, and where it was going. */
+/**
+ * A folder's move whose path references are still to follow: the folder, its team folder, and
+ * where it was going. `kind: 'design'` is a legacy design's rename (contracts/design.md, "The
+ * one-time rename"), whose artboard files, design.json and index.html are seen to after it.
+ */
 export interface PendingFollow {
   nodeId: string;
   rootId: string;
   from: string;
   to: string;
+  kind?: 'project' | 'design';
 }
 
 /**

@@ -296,7 +296,7 @@ export class DesignToolset {
     // A renamed artboard's file is renamed with it (contracts/design.md, "Marked by design.json").
     if (!write.unchanged && write.artboard.tree.name !== artboard.tree.name) {
       const all = (await this.files.readArtboards(listing, manifest)).map((each) => (each.id === write.artboard.id ? write.artboard : each));
-      const named = await this.files.nameArtboardFiles(listing, all, undefined, write.artboard.id);
+      const named = await this.files.nameArtboardFiles(listing, all, { only: write.artboard.id });
       changed.push(...named.renamed.map((node) => node.id), ...(named.manifestNode ? [named.manifestNode.id] : []));
       write.artboard.node = listing.artboards.get(write.artboard.id) ?? write.artboard.node;
     }

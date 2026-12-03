@@ -10,7 +10,7 @@ import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../.
 import { StorageError, storageJson } from '../../storage/lib/storage-http.js';
 import { StoragePublicClient, type StorageSession } from '../../storage/services/storage-public.client.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
-import { type ActingAgent, accessTokenClaims, type RootGrants, type StorageAction } from '../../tokens/lib/access-token.js';
+import { type ActingAgent, accessTokenClaims, OTTERFLO_SYSTEM, type RootGrants, type StorageAction } from '../../tokens/lib/access-token.js';
 import { signJwt } from '../../tokens/lib/jwt.js';
 import { SigningKeysService } from '../../tokens/services/signing-keys.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
@@ -23,7 +23,7 @@ const INDEX_ROOTS: RootGrants = { '*': ['list', 'read'] };
  * The one-time move of projects into their team's projects folder (contracts/tasks-api.md, "The
  * projects folder") changes files as "Otterflo", a system identity, and as nothing else.
  */
-export const PROJECTS_MOVER = { userId: 'otterflo-projects-mover', name: 'Otterflo' } as const;
+export const PROJECTS_MOVER = OTTERFLO_SYSTEM;
 /**
  * What the mover may do, in one team folder per token: see what is there, make the projects
  * folder and move folders into it. It reads no file: it moves folders whole, unopened.

@@ -168,6 +168,18 @@ interface Resolver {
 /** Who renames an artboard's file: by default the caller; Otterflo's upkeep renames as the author of the file's last change. */
 export type Renamer = (node: StorageNode) => Promise<{ rename(nodeId: string, name: string): Promise<StorageNode> }>;
 
+/** How DesignFiles.nameArtboardFiles names files. */
+export interface NamingOptions {
+  renamer?: Renamer;
+  /** Rename this artboard's file alone. */
+  only?: string;
+  /** Rename legacy `<id>.html` files too: the one-time rename (contracts/design.md, "The one-time rename"). */
+  renameLegacy?: boolean;
+}
+
+/** What reads the brand kit, when not the design's own storage session: null reads no kit. */
+export type KitReader = (folder: string) => Promise<Resolver & Pick<StorageSession, 'list' | 'readContent'> | null>;
+
 /**
  * Whether a folder is a design (contracts/design.md, "Marked by design.json"): it holds a file
  * named design.json (any case), or it is a legacy `<name>.design` folder. One lookup, by path.
@@ -483,6 +495,20 @@ export class DesignFiles {
   }
 
   /**
+   * Makes design.json when the design has none (a legacy `.design` folder from before may not), so
+   * the folder stays a design whatever its name. Needs to list and write, not to read. Answers the
+   * file made, or null when there was one already.
+   */
+  async ensureManifest(design: DesignRef): Promise<StorageNode | null> {
+    try {
+      return (await this.storage.createFile(design.node.id, MANIFEST_FILE, Buffer.from(serializeManifest(emptyManifest()), 'utf8'), JSON_TYPE)).node;
+    } catch (error) {
+      if (isConflict(error)) return null;
+      explainStorage(error, `${design.path}/${MANIFEST_FILE}`);
+    }
+  }
+
+  /**
    * Names each artboard's file after its artboard and records every file in design.json's `files`
    * (contracts/design.md, "Marked by design.json"): a file is renamed when its artboard is, a
    * hand-made file gets its id recorded, and a legacy `<id>.html` keeps its name. Writes only what
@@ -492,12 +518,13 @@ export class DesignFiles {
   async nameArtboardFiles(
     listing: DesignListing,
     artboards: LoadedArtboard[],
-    renamer?: Renamer,
-    only?: string,
+    options: NamingOptions = {},
   ): Promise<{ renamed: StorageNode[]; manifestNode: StorageNode | null }> {
+    const { renamer, only, renameLegacy } = options;
     const plan = planArtboardFiles(
       artboards.map((artboard) => ({ id: artboard.id, fileName: artboard.node.name, name: artboard.tree.name })),
       listing.otherNames ?? [],
+      { renameLegacy },
     );
     const renamed: StorageNode[] = [];
     for (const rename of plan.renames) {
@@ -593,15 +620,18 @@ export class DesignFiles {
   /**
    * The brand kit: its tokens.json and whether brand.md is there. A kit the caller can't reach (a
    * task run kept to another team's folder) or without tokens.json reads as no kit, with why.
+   * `reader` reads it instead of the caller (Otterflo's own files: DesignIndexService).
    */
-  async readKit(manifest: DesignManifest | null): Promise<BrandKitRead> {
+  async readKit(manifest: DesignManifest | null, reader?: KitReader): Promise<BrandKitRead> {
     const folder = DesignFiles.kitFolder(manifest);
     const out: BrandKitRead = { folder, kit: null, tokens: null, voice: false, problem: null };
+    const storage = reader ? await reader(folder) : this.storage;
+    if (!storage) return { ...out, problem: `The brand kit at ${folder} isn't read for this design's own files.` };
     let listing;
     try {
-      const node = await this.storage.resolve(folder);
+      const node = await storage.resolve(folder);
       if (!node || node.kind !== 'folder') return { ...out, problem: `No brand kit folder at ${folder} that you can see.` };
-      listing = await this.storage.list({ under: node.id, depth: 1, limit: 500 });
+      listing = await storage.list({ under: node.id, depth: 1, limit: 500 });
     } catch (error) {
       if (error instanceof StorageError && !error.unavailable) return { ...out, problem: `The brand kit at ${folder} can't be read here.` };
       explainStorage(error, folder);
@@ -610,7 +640,7 @@ export class DesignFiles {
     const tokens = listing.nodes.find((node) => node.kind === 'file' && node.name === TOKENS_FILE) ?? null;
     if (!tokens) return { ...out, problem: `${folder} has no ${TOKENS_FILE} yet.` };
     out.tokens = tokens;
-    const content = await this.storage.readContent(tokens.id, undefined, { maxBytes: MAX_MANIFEST_BYTES }).catch(() => null);
+    const content = await storage.readContent(tokens.id, undefined, { maxBytes: MAX_MANIFEST_BYTES }).catch(() => null);
     out.kit = content ? parseTokens(decoder.decode(content.bytes)) : null;
     if (!out.kit) out.problem = `${folder}/${TOKENS_FILE} isn't readable JSON.`;
     return out;

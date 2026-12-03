@@ -127,6 +127,21 @@ describe("planArtboardFiles", () => {
     expect(plan.files).toEqual({ aaaaaaa1: "aaaaaaa1.html", aaaaaaa2: "instagram-post.html", aaaaaaa3: "instagram-post-2.html" });
   });
 
+  it("renames legacy <id>.html files too in the one-time rename", () => {
+    const plan = planArtboardFiles(
+      [
+        { id: "aaaaaaa1", fileName: "aaaaaaa1.html", name: "Instagram post" },
+        { id: "aaaaaaa2", fileName: "aaaaaaa2.html", name: "Instagram post" },
+      ],
+      [],
+      { renameLegacy: true },
+    );
+    expect(plan.renames).toEqual([
+      { id: "aaaaaaa1", from: "aaaaaaa1.html", to: "instagram-post.html" },
+      { id: "aaaaaaa2", from: "aaaaaaa2.html", to: "instagram-post-2.html" },
+    ]);
+  });
+
   it("renames only the artboard that was renamed", () => {
     const plan = planArtboardFiles([
       { id: "aaaaaaa1", fileName: "instagram-post.html", name: "Hero" },

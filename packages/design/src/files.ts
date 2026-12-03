@@ -152,16 +152,18 @@ export interface ArtboardFilesPlan {
  * Artboards panel's order: the first "Instagram post" is `instagram-post.html`, the next
  * `instagram-post-2.html`. A file whose name already fits its artboard keeps it, so renaming one
  * artboard never renames another. A legacy `<id>.html` keeps its name until the one-time rename
- * names it (contracts/design.md, "The one-time rename"). `taken` lists other names in `artboards/`.
+ * names it (contracts/design.md, "The one-time rename"), which passes `renameLegacy`. `taken`
+ * lists other names in `artboards/`.
  */
-export function planArtboardFiles(artboards: readonly ArtboardNaming[], taken: Iterable<string> = []): ArtboardFilesPlan {
+export function planArtboardFiles(artboards: readonly ArtboardNaming[], taken: Iterable<string> = [], options: { renameLegacy?: boolean } = {}): ArtboardFilesPlan {
   const current = new Set([...artboards.map((artboard) => lower(artboard.fileName)), ...[...taken].map(lower)]);
   const claimed = new Set<string>();
   const files: Record<string, string> = {};
   const later: ArtboardNaming[] = [];
   for (const artboard of artboards) {
     const name = lower(artboard.fileName);
-    const keeps = artboard.fileName === legacyArtboardFileName(artboard.id) || fitsSlug(artboard.fileName, artboardSlug(artboard.name));
+    const legacy = artboard.fileName === legacyArtboardFileName(artboard.id);
+    const keeps = (legacy && !options.renameLegacy) || fitsSlug(artboard.fileName, artboardSlug(artboard.name));
     if (keeps && !claimed.has(name)) {
       claimed.add(name);
       files[artboard.id] = artboard.fileName;

@@ -2,10 +2,21 @@
 // files named after their artboards, design.json's `files`, and index.html, every artboard side by
 // side. Otterflo does it after every change it makes or hears of (DesignIndexService), at most once
 // every 2 seconds per design. Framework-free.
-import { ARTBOARDS_FOLDER, ASSETS_FOLDER, brandCss, designDisplayName, designIndexHtml, INDEX_FILE, isIndexName, isManifestName } from '@otterflo/design';
+import { ARTBOARDS_FOLDER, ASSETS_FOLDER, brandCss, designDisplayName, designIndexHtml, INDEX_FILE, isIndexName, isLegacyDesignName, isManifestName } from '@otterflo/design';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
-import { CONFLICT_RETRIES, type DesignFiles, type DesignListing, type DesignRef, explainStorage, HTML_TYPE, type LoadedArtboard, type Renamer } from './design-files.js';
+import type { StorageSession } from '../../storage/services/storage-public.client.js';
+import {
+  CONFLICT_RETRIES,
+  type DesignFiles,
+  type DesignListing,
+  type DesignRef,
+  explainStorage,
+  HTML_TYPE,
+  type KitReader,
+  type LoadedArtboard,
+  type Renamer,
+} from './design-files.js';
 
 /** At most one refresh of a design this often. */
 export const INDEX_DEBOUNCE_MS = 2_000;
@@ -21,6 +32,17 @@ export interface DesignChange {
 
 const segmentsOf = (path: string) => path.split('/').filter(Boolean);
 const join = (segments: string[]) => `/${segments.join('/')}`;
+
+/**
+ * The legacy designs among `nodes` (contracts/design.md, "The one-time rename"): folders below a
+ * team folder still named `<name>.design`, not inside another one, by path.
+ */
+export function legacyDesignFolders<T extends { kind: string; name: string; path: string }>(nodes: readonly T[]): T[] {
+  return nodes
+    .filter((node) => node.kind === 'folder' && isLegacyDesignName(node.name) && segmentsOf(node.path).length >= 2)
+    .filter((node) => !segmentsOf(node.path).slice(0, -1).some((segment) => isLegacyDesignName(segment)))
+    .sort((a, b) => (a.path.toLowerCase() < b.path.toLowerCase() ? -1 : a.path.toLowerCase() > b.path.toLowerCase() ? 1 : 0));
+}
 
 /**
  * The design folder a change may touch, by path (it is checked when the design is read), or null:
@@ -53,8 +75,8 @@ export function relativeUrl(from: string, to: string): string {
 }
 
 /** The design's index.html as it should be now: its artboards in order, with the brand kit's variables and fonts. */
-export async function indexPage(files: DesignFiles, listing: DesignListing, artboards: LoadedArtboard[]): Promise<string> {
-  const kit = await files.readKit(listing.manifest ?? null);
+export async function indexPage(files: DesignFiles, listing: DesignListing, artboards: LoadedArtboard[], kitReader?: KitReader): Promise<string> {
+  const kit = await files.readKit(listing.manifest ?? null, kitReader);
   const css = kit.kit ? brandCss(kit.kit, { fontUrl: (file) => relativeUrl(listing.design.path, `${kit.folder}/${file}`) }) : '';
   return designIndexHtml({
     title: designDisplayName(listing.design.name),
@@ -102,16 +124,46 @@ export interface Refreshed {
   index: StorageNode | null;
 }
 
+export interface RefreshOptions {
+  /** Who renames artboard files (default: `files`' own session). */
+  renamer?: Renamer;
+  /** Rename legacy `<id>.html` files too: the one-time rename. */
+  renameLegacy?: boolean;
+  /** Who reads the brand kit for index.html (default: `files`' own session). */
+  kitReader?: KitReader;
+}
+
 /**
  * Brings a design's own files up to date: artboard files named after their artboards (renamed by
  * `renamer`, so a rename keeps the author of the artboard's last change), design.json's `files`,
- * and index.html. Writes only what changed. Throws DesignError when `ref` isn't a design.
+ * and index.html, each with `files`' session. Writes only what changed. Throws DesignError when
+ * `ref` isn't a design.
  */
-export async function refreshDesign(files: DesignFiles, ref: string, options: { renamer?: Renamer } = {}): Promise<Refreshed> {
+export async function refreshDesign(files: DesignFiles, ref: string, options: RefreshOptions = {}): Promise<Refreshed> {
   const design = await files.resolve(ref);
   const listing = await files.list(design);
   const artboards = await files.readArtboards(listing, listing.manifest!);
-  const named = await files.nameArtboardFiles(listing, artboards, options.renamer);
-  const index = await writeIndex(files, listing, await indexPage(files, listing, artboards));
+  const named = await files.nameArtboardFiles(listing, artboards, { renamer: options.renamer, renameLegacy: options.renameLegacy });
+  const index = await writeIndex(files, listing, await indexPage(files, listing, artboards, options.kitReader));
   return { design, renamed: named.renamed, manifest: named.manifestNode, index };
+}
+
+/** Grants Otterflo's own tokens, one team folder each (SystemStorageService). */
+export interface SystemTokens {
+  teamFolder(workspaceId: string, rootId: string): Promise<{ rootId: string; isGeneral: boolean } | null>;
+  teamFolderNamed(workspaceId: string, name: string): Promise<{ rootId: string; isGeneral: boolean } | null>;
+  forTeamFolder(workspaceId: string, rootId: string, actions: Array<'list' | 'read' | 'write'>): Promise<StorageSession | null>;
+}
+
+/**
+ * The brand kit, read by Otterflo for a design's own files (index.html): only a kit in the
+ * design's own team folder or in General, which every member reads, so index.html never shows
+ * what the design's readers can't see. A token that lists and reads that one team folder.
+ */
+export function systemKitReader(system: SystemTokens, workspaceId: string, designRootId: string): KitReader {
+  return async (folder) => {
+    const team = await system.teamFolderNamed(workspaceId, folder.split('/').filter(Boolean)[0] ?? '');
+    if (!team || (team.rootId !== designRootId && !team.isGeneral)) return null;
+    return system.forTeamFolder(workspaceId, team.rootId, ['list', 'read']);
+  };
 }
