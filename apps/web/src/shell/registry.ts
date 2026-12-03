@@ -35,9 +35,9 @@ import { AgentStatus, PresenceStatus, RunnerStatus, SyncStatus } from "./status-
 
 export const activities: readonly ActivityDefinition[] = [
   filesActivity,
+  searchActivity,
   chatsActivity,
   tasksActivity,
-  searchActivity,
   inboxActivity,
   routinesActivity,
   sourcesActivity,
