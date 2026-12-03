@@ -1,7 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, ValidateNested } from 'class-validator';
 import { ModelRefDto } from '../../agent-settings/dto/agent-settings.dto.js';
+import { RunDto } from './runs.dto.js';
 import { AGENT_ID_PATTERN } from '../lib/agents-catalog.js';
 import { CHECK_NAME_MAX } from '../lib/check-fix.js';
 import { BUDGET_LIMITS, RUN_MODES, RUN_WHERE_PATTERN, SANDBOX_KINDS, type RunMode, type RunWhere } from '../lib/run-types.js';
@@ -94,4 +95,58 @@ export class StartTaskRunDto {
   @ValidateNested()
   @Type(() => FixesCheckInputDto)
   fixesCheck?: FixesCheckInputDto;
+}
+
+/** At most this many tasks in one `POST /v1/workspaces/:id/task-runs` (contracts/github.md, "Running several at once"). */
+export const MAX_BATCH_TASKS = 20;
+
+/** `POST /v1/workspaces/:id/task-runs`: one agent, mode and place for several tasks. */
+export class StartTaskRunsDto {
+  @ApiProperty({ type: String, isArray: true, example: ['ENG-12', 'ENG-14'], description: `The tasks to start, at most ${MAX_BATCH_TASKS}.` })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(MAX_BATCH_TASKS)
+  @IsString({ each: true })
+  @Length(1, 64, { each: true })
+  taskIds: string[];
+
+  @ApiPropertyOptional({ example: 'claude-code', description: "An enabled agent id. Default: the workspace's default agent." })
+  @IsOptional()
+  @IsString()
+  @Matches(AGENT_ID_PATTERN, { message: 'agent must be an agent id such as otterflo' })
+  agent?: string;
+
+  @ApiPropertyOptional({ enum: RUN_MODES, default: 'ask_before_changes' })
+  @IsOptional()
+  @IsIn(RUN_MODES)
+  mode?: RunMode;
+
+  @ApiPropertyOptional({ type: String, example: 'auto', description: 'Where each run goes, as for one task: each is placed on its own.' })
+  @IsOptional()
+  @Matches(RUN_WHERE_PATTERN, { message: 'where must be docker, runner, desktop, hosted, auto, cloud, runner:<runnerId>, mac:<runnerId>, server:<runnerId> or machine' })
+  where?: RunWhere;
+}
+
+export class StartedTaskRunDto {
+  @ApiProperty({ example: 'ENG-12' })
+  taskId: string;
+
+  @ApiProperty({ type: RunDto })
+  run: RunDto;
+}
+
+export class SkippedTaskRunDto {
+  @ApiProperty({ example: 'ENG-14' })
+  taskId: string;
+
+  @ApiProperty({ example: 'Claude Code is already working on ENG-14 for Alex Morgan. Wait for it to finish, or stop it.', description: "The single start's own words." })
+  reason: string;
+}
+
+export class StartedTaskRunsDto {
+  @ApiProperty({ type: StartedTaskRunDto, isArray: true })
+  started: StartedTaskRunDto[];
+
+  @ApiProperty({ type: SkippedTaskRunDto, isArray: true })
+  skipped: SkippedTaskRunDto[];
 }

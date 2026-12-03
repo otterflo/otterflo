@@ -1082,10 +1082,13 @@ impl Coding {
             Ended::Stopped => {
                 let summary = explained(&segment.stop_text());
                 tracing::info!("Run {}: stopped", ctx.run.id);
-                (
-                    "run.finished",
-                    json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }),
-                )
+                let mut data = json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts });
+                // A move's stop says what it pushed and what stays here (contracts/github.md, "Moving keeps the code").
+                if let Some(report) = crate::git_worktree::take_moved_report(&ctx.run.id) {
+                    data["pushed"] = json!(report.pushed);
+                    data["unpushed"] = json!(report.unpushed);
+                }
+                ("run.finished", data)
             }
             Ended::Finished(summary) => {
                 let base = if summary.trim().is_empty() {
@@ -1101,6 +1104,8 @@ impl Coding {
                 )
             }
         };
+        // A run that failed as it moved reports no branches: nothing of the move is kept.
+        crate::git_worktree::forget_moved(&ctx.run.id);
         // A machine run that ended at the plan's limit says which and when it resets.
         if kind == "run.failed"
             && let Some(limit) = crate::machines::take_plan_limit(&ctx.run.id)

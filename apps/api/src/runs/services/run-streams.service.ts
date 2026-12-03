@@ -52,8 +52,14 @@ export class RunStreamsService {
     );
   }
 
-  async stop(runId: string): Promise<void> {
-    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'stop');
+  /**
+   * Stops a run. `moved`: a move's stop to a place that can still answer: it commits and pushes its
+   * conversation's branches first, as "WIP: moved from <from>", and reports them on `run.finished`
+   * (contracts/github.md, "Moving keeps the code").
+   */
+  async stop(runId: string, moved?: { from: string }): Promise<void> {
+    const extra = moved ? ['reason', 'moved', 'from', moved.from] : [];
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'stop', ...extra);
   }
 
   /**

@@ -754,10 +754,10 @@ export class RunsService {
    * Asks a run to stop. The person is recorded right away (`run.stopped`); the runner ends the
    * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once.
    */
-  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }): Promise<void> {
+  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<void> {
     const { run } = await this.findForActor(actor, runId, 'stop');
     if (!isActiveStatus(run.status)) return;
-    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo);
+    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
   }
 
   /**
@@ -783,13 +783,17 @@ export class RunsService {
     return active.length;
   }
 
-  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }, suspended?: string): Promise<void> {
+  /**
+   * `saveFirst`: a move's stop to a place that can still answer, which commits and pushes the
+   * run's branches before it ends (contracts/github.md, "Moving keeps the code").
+   */
+  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }, suspended?: string, saveFirst?: { from: string }): Promise<void> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
     // (it may be starting it now), the stop goes to the runner, which ends the run.
     const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
     await this.streams.appendEvent(run.id, 'run.stopped', movedTo ? { by, reason: 'moved', movedTo } : suspended ? { by, reason: 'workspace_suspended' } : { by });
     if (!stoppedHere) {
-      await this.streams.stop(run.id);
+      await this.streams.stop(run.id, saveFirst);
       return;
     }
     await this.streams.appendEvent(run.id, 'run.finished', {

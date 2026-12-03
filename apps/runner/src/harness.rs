@@ -485,6 +485,22 @@ pub async fn run_in_sandbox(
     )
     .await;
     result.notes.extend(pushed);
+    // A move's stop saves the code first: what is uncommitted is committed as "WIP: moved from
+    // <place>", and the branches are pushed, so the next place starts from them
+    // (contracts/github.md, "Moving keeps the code"). The report goes on `run.finished`.
+    if stop.is_cancelled()
+        && let Some(from) = crate::git_worktree::moved_from(&run.run_id)
+    {
+        let report = crate::git_worktree::save_moved(
+            sandbox.as_ref(),
+            &run.run_id,
+            &run.workdir,
+            &from,
+            snapshot.as_ref(),
+        )
+        .await;
+        crate::git_worktree::keep_moved_report(&run.run_id, report);
+    }
 
     // A sandbox whose changed files could not be saved is kept for a while, not removed with them.
     let mut keep = false;

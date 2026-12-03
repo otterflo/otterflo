@@ -14,7 +14,10 @@ import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
 import { CheckFixes } from './check-fixes.js';
 import { checkFixInstruction, type RunFixesCheck } from '../lib/check-fix.js';
-import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
+import type { StartedTaskRunsDto, StartTaskRunDto, StartTaskRunsDto } from '../dto/task-runs.dto.js';
+import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
+import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { BUILT_IN_AGENT_ID } from '../lib/agents-catalog.js';
 
 /**
  * Starts on one task take turns on a Postgres advisory lock, and a run-ended hook takes it to
@@ -55,7 +58,32 @@ export class TaskRunsService implements OnModuleInit {
     private readonly tasks: TasksService,
     private readonly availability: AgentAvailabilityService,
     private readonly checkFixes: CheckFixes,
+    private readonly agentSettings: AgentSettingsService,
+    private readonly access: WorkspaceAccessService,
   ) {}
+
+  /**
+   * Starts several tasks with one agent, mode and place (contracts/github.md, "Running several at
+   * once"): each exactly as `start` would, one after another, so each is placed on its own under
+   * the person's rules, budgets and order. A task that can't start now is skipped with the start's
+   * own words; nothing else stops the others.
+   */
+  async startMany(actor: Actor, workspaceId: string, input: StartTaskRunsDto): Promise<StartedTaskRunsDto> {
+    // Someone outside the workspace gets its answer once, not a skip per task.
+    await this.access.membership(actor, workspaceId);
+    const agent = input.agent ?? (await this.agentSettings.resolved(workspaceId)).defaultAgent ?? BUILT_IN_AGENT_ID;
+    const result: StartedTaskRunsDto = { started: [], skipped: [] };
+    for (const taskId of input.taskIds) {
+      try {
+        const run = await this.start(actor, taskId, { agent, mode: input.mode, where: input.where }, workspaceId);
+        result.started.push({ taskId: run.taskId ?? taskId, run });
+      } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        result.skipped.push({ taskId, reason: error.message });
+      }
+    }
+    return result;
+  }
 
   onModuleInit(): void {
     this.runs.onRunEnded((event) => this.ended(event));

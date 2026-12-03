@@ -301,10 +301,17 @@ impl RunContext {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Control {
+    /// `reason: "moved"`: a move's stop. The run commits what is uncommitted in its checkouts as
+    /// "WIP: moved from <from>", pushes its branches under `git_push`, and reports them on its
+    /// `run.finished` (contracts/github.md, "Moving keeps the code").
     #[serde(rename = "stop")]
     Stop {
         #[serde(rename = "runId")]
         run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
     },
     #[serde(rename = "resume")]
     Resume {
@@ -335,10 +342,30 @@ pub enum Control {
 impl Control {
     pub fn run_id(&self) -> &str {
         match self {
-            Control::Stop { run_id }
+            Control::Stop { run_id, .. }
             | Control::Resume { run_id, .. }
             | Control::Hold { run_id, .. }
             | Control::Release { run_id, .. } => run_id,
+        }
+    }
+
+    /// A move's stop: the place it moves from, as people know it (None for any other control).
+    pub fn moved_from(&self) -> Option<String> {
+        match self {
+            Control::Stop {
+                reason: Some(reason),
+                from,
+                ..
+            } if reason == "moved" => Some(
+                from.as_deref()
+                    .map(str::trim)
+                    .filter(|from| !from.is_empty())
+                    .unwrap_or("this runner")
+                    .chars()
+                    .take(200)
+                    .collect(),
+            ),
+            _ => None,
         }
     }
 }
@@ -375,7 +402,11 @@ pub fn parse_control_entry(fields: &[(String, String)]) -> Option<Control> {
             .map(str::to_string)
     };
     match field(fields, "type")? {
-        "stop" => Some(Control::Stop { run_id }),
+        "stop" => Some(Control::Stop {
+            run_id,
+            reason: field(fields, "reason").map(str::to_string),
+            from: field(fields, "from").map(str::to_string),
+        }),
         "hold" => Some(Control::Hold {
             run_id,
             approval_id: approval()?,
@@ -426,8 +457,29 @@ mod tests {
         assert_eq!(parse_run_entry(&fields(&[("runId", "nope")])), None);
         assert_eq!(
             parse_control_entry(&fields(&[("runId", RUN), ("type", "stop")])),
-            Some(Control::Stop { run_id: RUN.into() })
+            Some(Control::Stop {
+                run_id: RUN.into(),
+                reason: None,
+                from: None
+            })
         );
+        // A move's stop names where it moves from (contracts/github.md, "Moving keeps the code").
+        let moved = parse_control_entry(&fields(&[
+            ("runId", RUN),
+            ("type", "stop"),
+            ("reason", "moved"),
+            ("from", "alex-server"),
+        ]))
+        .unwrap();
+        assert_eq!(moved.moved_from().as_deref(), Some("alex-server"));
+        let unnamed: Control = serde_json::from_str(&format!(
+            r#"{{"type":"stop","runId":"{RUN}","reason":"moved"}}"#
+        ))
+        .unwrap();
+        assert_eq!(unnamed.moved_from().as_deref(), Some("this runner"));
+        let plain: Control =
+            serde_json::from_str(&format!(r#"{{"type":"stop","runId":"{RUN}"}}"#)).unwrap();
+        assert_eq!(plain.moved_from(), None);
         assert_eq!(
             parse_control_entry(&fields(&[
                 ("runId", RUN),

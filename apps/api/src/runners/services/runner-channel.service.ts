@@ -296,6 +296,11 @@ export function parseControl(fields: Record<string, string>): RunnerControl | nu
   if (!isUuid(runId) || !type || !CONTROL_TYPES.has(type)) return null;
   const control: RunnerControl = { runId, type: type as RunnerControl['type'] };
   if (fields.approvalId) control.approvalId = fields.approvalId;
+  // A move's stop: commit and push the conversation's branches first (contracts/github.md, "Moving keeps the code").
+  if (type === 'stop' && fields.reason === 'moved') {
+    control.reason = 'moved';
+    control.from = fields.from || null;
+  }
   if (type === 'resume') {
     control.decision = fields.decision;
     control.message = fields.message || null;
