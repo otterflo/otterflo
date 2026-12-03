@@ -128,7 +128,19 @@ pub fn keep_link(link: &Path, clone: &Path, repos_root: &Path) -> Link {
         Ok(meta) if meta.is_dir() => {
             let empty = std::fs::read_dir(link)
                 .is_ok_and(|mut entries| entries.all(|entry| entry.is_ok_and(|entry| is_never_synced_name(&entry.file_name().to_string_lossy()))));
-            if empty { Link::Waiting } else { Link::Blocked }
+            if !empty {
+                return Link::Blocked;
+            }
+            // Finder's leftovers (`.DS_Store` and the like) never sync and stay on this Mac, so
+            // the system can't drop a folder that holds them: they go, so it can.
+            if let Ok(entries) = std::fs::read_dir(link) {
+                for entry in entries.flatten() {
+                    if entry.file_type().is_ok_and(|kind| kind.is_file()) && is_never_synced_name(&entry.file_name().to_string_lossy()) {
+                        let _ = std::fs::remove_file(entry.path());
+                    }
+                }
+            }
+            Link::Waiting
         }
         Ok(_) => Link::Blocked,
     }
@@ -559,11 +571,13 @@ mod tests {
         let drive = dir.path().join("drive");
         let link = drive.join("Development/web");
 
-        // The empty folder the system hasn't removed yet: wait, and leave it for the system.
+        // The empty folder the system hasn't removed yet: wait, and leave the folder for the
+        // system. Finder's leftovers in it go, so the system can drop it.
         std::fs::create_dir_all(&link).unwrap();
         std::fs::write(link.join(".DS_Store"), b"").unwrap();
         assert_eq!(keep_link(&link, &clone, &repos_root), Link::Waiting);
-        assert!(link.join(".DS_Store").exists());
+        assert!(link.is_dir());
+        assert!(!link.join(".DS_Store").exists());
         std::fs::remove_dir_all(&link).unwrap();
         assert_eq!(keep_link(&link, &clone, &repos_root), Link::Linked);
 

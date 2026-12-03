@@ -1,7 +1,8 @@
 //! Claude Code's `otterflo` entry for a folder below a root (contracts/agents-anywhere.md, "Start
 //! at the root", "Also when started in a subfolder"): `claude mcp add --scope local` run in that
-//! folder, URL only, named `otterflo-<slug>`, which Claude Code keeps in `~/.claude.json` for that
-//! folder. A drive's clones get it whenever Claude Code's switch is on for the workspace
+//! folder, URL only, which Claude Code keeps in `~/.claude.json` for that folder. A drive's clones
+//! get it, named `otterflo` as at the root (the generated CLAUDE.md above them names the tools
+//! `mcp__otterflo__*`), whenever Claude Code's switch is on for the workspace
 //! (contracts/desktop.md, "Repo folders on a drive"), since an agent started in a clone works in
 //! `~/Otterflo/.repos/…` and never sees the drive root's `.mcp.json`.
 

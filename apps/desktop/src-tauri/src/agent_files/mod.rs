@@ -1058,7 +1058,9 @@ impl AgentFiles {
             }
         }
         if let Some(workspace_id) = workspace_id {
-            let name = pointers::gemini_server(&switches.slug);
+            // `otterflo`, as at the drive's root: the generated CLAUDE.md above the clones names
+            // Otterflo's tools `mcp__otterflo__*`.
+            let name = "otterflo".to_string();
             let url = pointers::server_url(&self.api_url, &workspace_id);
             let missing: Vec<&String> = wanted.iter().filter(|folder| !recorded.contains_key(*folder)).collect();
             for folder in missing {
@@ -1172,7 +1174,7 @@ mod tests {
             moved: vec![MovedFile { path: "AGENTS.md".into(), to: ".otterflo/your-files/AGENTS.md".into() }],
             notice: Some(upgrade::UPGRADED.into()),
             failed: BTreeMap::new(),
-            local_mcp: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), "otterflo-acme".to_string())].into(),
+            local_mcp: [("/Users/alex/Otterflo/.repos/Acme/Development/web".to_string(), "otterflo".to_string())].into(),
         };
         let file = SwitchFile { places: [("u1.w1".to_string(), switches.clone())].into() };
         let back: SwitchFile = serde_json::from_slice(&serde_json::to_vec(&file).unwrap()).unwrap();
@@ -1255,13 +1257,13 @@ mod tests {
         let url = "http://api.otterflo.localhost:4300/mcp/w/w1";
 
         files.set_clone_folders("u1.w1", vec![web.clone(), api.clone()]).await;
-        assert_eq!(calls(), [format!("add {} otterflo-acme {url}", web.display()), format!("add {} otterflo-acme {url}", api.display())]);
+        assert_eq!(calls(), [format!("add {} otterflo {url}", web.display()), format!("add {} otterflo {url}", api.display())]);
         files.set_clone_folders("u1.w1", vec![web.clone(), api.clone()]).await;
         assert_eq!(calls().len(), 2, "added once");
 
         // A repo unmounted: its clone stays, its entry goes.
         files.set_clone_folders("u1.w1", vec![web.clone()]).await;
-        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo-acme", api.display()));
+        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo", api.display()));
         assert_eq!(files.switches_of("u1.w1").local_mcp.keys().cloned().collect::<Vec<_>>(), [web.display().to_string()]);
 
         // The switch turned off: every entry goes; on again: back.
@@ -1271,7 +1273,7 @@ mod tests {
             })
             .unwrap();
         files.sync_local_mcp("u1.w1").await;
-        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo-acme", web.display()));
+        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo", web.display()));
         assert!(files.switches_of("u1.w1").local_mcp.is_empty());
         files
             .update_switches("u1.w1", |switches| {
@@ -1279,7 +1281,7 @@ mod tests {
             })
             .unwrap();
         files.sync_local_mcp("u1.w1").await;
-        assert_eq!(calls().last().unwrap(), &format!("add {} otterflo-acme {url}", web.display()));
+        assert_eq!(calls().last().unwrap(), &format!("add {} otterflo {url}", web.display()));
 
         // The drive removed: its entries go too.
         files.forget("u1.w1");
@@ -1289,7 +1291,7 @@ mod tests {
             }
             tokio::task::yield_now().await;
         }
-        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo-acme", web.display()));
+        assert_eq!(calls().last().unwrap(), &format!("remove {} otterflo", web.display()));
     }
 
     #[tokio::test]
