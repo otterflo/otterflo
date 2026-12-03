@@ -14,6 +14,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { StorageAccessService, storageTokenLabels } from '../services/storage-access.service.js';
+import { StorageTokenHooks } from '../services/storage-token-hooks.js';
 import { StorageTokenDto, StorageTokenRequestDto } from '../dto/tokens.dto.js';
 import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
@@ -27,6 +28,7 @@ export class StorageTokenController {
   constructor(
     private readonly storageAccess: StorageAccessService,
     private readonly myFiles: MyFilesService,
+    private readonly hooks: StorageTokenHooks,
   ) {}
 
   @Post()
@@ -49,19 +51,21 @@ export class StorageTokenController {
     // A signed-in person's own files (contracts/product-api.md, "My files and From chats"); never an
     // API key's, a run's or a connected agent's.
     const session = !actor.apiKey && !actor.run && !actor.connection;
-    const myFilesRootId = session ? await this.ensureMyFiles(actor, id) : null;
+    const mine = session ? await this.ensureMyFiles(actor, id) : null;
     const { token, expiresAt, storageUrl } = await this.storageAccess.issue(actor, id, agent, { device, ...(session ? { myFiles: 'write' as const } : {}) });
-    return { token, expiresAt, storageUrl, ...(session ? { myFilesRootId } : {}) };
+    // Their own My files' designs from before lose their .design ending, as them, after this answer (contracts/design.md, "The one-time rename").
+    if (mine?.rootId) this.hooks.sessionToken(actor, mine.workspaceId);
+    return { token, expiresAt, storageUrl, ...(session ? { myFilesRootId: mine?.rootId ?? null } : {}) };
   }
 
   /** The person's My files, made the first time. Sync never waits on it: a failure leaves it out this time. */
-  private async ensureMyFiles(actor: Actor, id: string): Promise<string | null> {
+  private async ensureMyFiles(actor: Actor, id: string): Promise<{ workspaceId: string; rootId: string | null }> {
     const { workspace } = await this.storageAccess.membershipOf(actor, id);
     try {
-      return await this.myFiles.ensure(workspace.id, { userId: actor.userId, name: displayName(actor) });
+      return { workspaceId: workspace.id, rootId: await this.myFiles.ensure(workspace.id, { userId: actor.userId, name: displayName(actor) }) };
     } catch (error) {
       this.logger.warn(`Could not make the My files of ${actor.userId} in ${workspace.id}: ${String(error)}`);
-      return null;
+      return { workspaceId: workspace.id, rootId: null };
     }
   }
 }

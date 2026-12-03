@@ -1,10 +1,9 @@
 import { type BeforeApplicationShutdown, Injectable, Logger, type OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
-import { DESIGN_SUFFIX, designDisplayName } from '@otterflo/design';
 import { AppError } from '../../common/lib/errors.js';
-import { DesignError, DesignFiles, insideDesign } from '../../design/lib/design-files.js';
-import { legacyDesignFolders, refreshDesign, systemKitReader } from '../../design/lib/design-index.js';
+import { systemKitReader } from '../../design/lib/design-index.js';
+import { findLegacyDesigns, type LegacyRenameSteps, renameLegacyDesign, tidyRenamedDesign } from '../../design/lib/legacy-designs.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import { SystemStorageService } from '../../tokens/services/system-storage.service.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
@@ -310,7 +309,7 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
     const root = await mover.node(rootId);
     // Archived since the teams were read, or waiting for runs in its projects.
     if (!root || waits.has(root.path.toLowerCase())) return;
-    const found = legacyDesignFolders((await mover.list({ under: rootId, match: DESIGN_SUFFIX })).nodes);
+    const found = await findLegacyDesigns(mover, rootId);
     if (!found.length) return;
 
     const runs = await this.folderMoves.activeRunsIn(workspaceId, found.map((design) => design.path));
@@ -324,39 +323,16 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
       this.logger.warn(`Projects folder move of workspace ${workspaceId}: the design ${path} keeps its name: ${reason}`);
       result.designs.kept.push({ path, reason });
     };
+    const steps: LegacyRenameSteps<FollowedMove> = {
+      mover,
+      following: (rename) => this.following(workspaceId, rename),
+      followed: (nodeId) => this.followed(workspaceId, nodeId),
+      after: (rename) => this.follow(workspaceId, rename),
+      keep,
+    };
     for (const design of found) {
-      const name = designDisplayName(design.name);
-      const to = joinPath(design.path.slice(0, design.path.lastIndexOf('/')) || '/', name);
-      // Part of a design marked by design.json (in its assets, say): not a design of its own.
-      if (await insideDesign(mover, design.path.slice(0, design.path.lastIndexOf('/')))) {
-        keep(design.path, 'it is inside another design');
-        continue;
-      }
-      const taken = await mover.resolve(to);
-      if (taken && taken.id !== design.id) {
-        keep(design.path, `${to} is taken`);
-        continue;
-      }
-      // design.json first: a legacy design may have none, and it must stay a design at every step.
-      try {
-        await new DesignFiles(mover).ensureManifest({ node: design, path: design.path, name: design.name });
-      } catch (error) {
-        if (!(error instanceof DesignError) || error.status === 503) throw error;
-        keep(design.path, error.message);
-        continue;
-      }
-      const pending: PendingFollow = { kind: 'design', nodeId: design.id, rootId, from: design.path, to };
-      await this.following(workspaceId, pending);
-      let renamed: StorageNode;
-      try {
-        renamed = await mover.rename(design.id, name);
-      } catch (error) {
-        if (!isRefusal(error)) throw error;
-        await this.followed(workspaceId, design.id);
-        keep(design.path, error instanceof StorageError && error.status === 409 ? `${to} is taken` : (error as Error).message);
-        continue;
-      }
-      result.designs.renamed.push({ from: design.path, to: renamed.path, followed: await this.follow(workspaceId, { ...pending, to: renamed.path }) });
+      const renamed = await renameLegacyDesign(design, rootId, steps);
+      if (renamed) result.designs.renamed.push(renamed);
     }
   }
 
@@ -371,17 +347,9 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
       this.system.forTeamFolder(workspaceId, rootId, ['list', 'write']),
     ]);
     if (!files || !mover) return;
-    try {
-      await refreshDesign(new DesignFiles(files), nodeId, {
-        renamer: async () => mover,
-        renameLegacy: true,
-        kitReader: systemKitReader(this.system, workspaceId, rootId),
-      });
-    } catch (error) {
-      // Gone, or no longer a design: nothing of it to see to. Storage down: the pass waits.
-      if (!(error instanceof DesignError) || error.status === 503) throw error;
-      this.logger.warn(`Projects folder move of workspace ${workspaceId}: the design ${nodeId}'s files stay as they are: ${error.message}`);
-    }
+    // Gone, or no longer a design: nothing of it to see to. Storage down: the pass waits.
+    const stays = await tidyRenamedDesign(files, mover, nodeId, systemKitReader(this.system, workspaceId, rootId));
+    if (stays) this.logger.warn(`Projects folder move of workspace ${workspaceId}: the design ${nodeId}'s files stay as they are: ${stays}`);
   }
 
   /**

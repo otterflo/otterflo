@@ -772,4 +772,106 @@ describe('designs (e2e)', () => {
       expect((await t.db.query(`SELECT following FROM project_folder_moves WHERE workspace_id = $1`, [old])).rows[0].following).toEqual([]);
     });
   });
+
+  describe("the one-time rename in a person's own My files, as them", () => {
+    let mine: string;
+    let sam: Awaited<ReturnType<TestApp['signUp']>>;
+    let samKey: string;
+    let alexRoot: string;
+    let design: string;
+    let artboard: string;
+
+    const at = (path: string, rootId?: string) =>
+      [...t.storage.nodes.values()].find((node) => node.workspaceId === mine && !node.deleted && (!rootId || node.rootId === rootId) && t.storage.pathOf(node) === path);
+    const textOf = (path: string, rootId?: string) => at(path, rootId)?.versions.at(-1)?.content.toString('utf8') ?? null;
+    const rowOf = async (userId: string) =>
+      (await t.db.query(`SELECT done_at, lease_until, renamed, kept, following FROM my_files_design_renames WHERE workspace_id = $1 AND user_id = $2`, [mine, userId])).rows[0];
+    /** Straight to the storage service, with a token. */
+    async function storage(token: string, method: string, path: string, body?: { json?: unknown; text?: string }): Promise<Json> {
+      const res = await fetch(`${process.env.STORAGE_INTERNAL_URL}${path}`, {
+        method,
+        headers: { authorization: `Bearer ${token}`, ...(body?.json ? { 'content-type': 'application/json' } : { 'content-type': 'text/html' }) },
+        body: body?.json ? JSON.stringify(body.json) : body?.text,
+      });
+      expect(res.status, await res.clone().text()).toBeLessThan(300);
+      return (await res.json()) as Json;
+    }
+    /** A pause long enough for work after a token's answer to have started and finished. */
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 1_000));
+
+    beforeAll(async () => {
+      mine = (await t.createWorkspace(alex.agent, 'Acme Mine')).id;
+      sam = await t.signUp('Sam Taylor');
+      await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [mine, sam.userId]);
+      samKey = (await sam.agent.post(`/v1/workspaces/${mine}/api-keys`).send({ name: 'Sam’s tests' }).expect(201)).body.key;
+      // Alex's My files, made by his first token, holds a design from before: social-posts.design.
+      const first = (await alex.agent.post(`/v1/workspaces/${mine}/storage-token`).expect(200)).body;
+      alexRoot = first.myFilesRootId;
+      design = (await storage(first.token, 'POST', '/v1/nodes', { json: { parentId: alexRoot, name: 'social-posts.design', kind: 'folder' } })).id;
+      const artboards = (await storage(first.token, 'POST', '/v1/nodes', { json: { parentId: design, name: 'artboards', kind: 'folder' } })).id;
+      artboard = (
+        await storage(first.token, 'POST', `/v1/files?parentId=${artboards}&name=k3f9x2ab.html`, {
+          text: '<div data-artboard data-oid="k3f9x2ab" data-name="Instagram post" style="width: 1080px; height: 1080px;"><p data-oid="p1p1p1">Mine</p></div>',
+        })
+      ).node.id;
+      // Sam's own My files is made too.
+      await sam.agent.post(`/v1/workspaces/${mine}/storage-token`).expect(200);
+      // Both had My files when it was released: each waits for the rename.
+      await t.db.query(`INSERT INTO my_files_design_renames (workspace_id, user_id) VALUES ($1, $2), ($1, $3)`, [mine, alex.userId, sam.userId]);
+    });
+
+    it("an API key's token, or a run's, never starts it", async () => {
+      const key = (await alex.agent.post(`/v1/workspaces/${mine}/api-keys`).send({ name: 'Alex’s tests' }).expect(201)).body.key;
+      await request(t.url).post(`/v1/workspaces/${mine}/storage-token`).set('Authorization', `Bearer ${key}`).expect(200);
+      const team = (await alex.agent.post(`/v1/workspaces/${mine}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
+      const taskId = (await alex.agent.post(`/v1/workspaces/${mine}/tasks`).send({ teamId: team.id, title: 'Post the spring sale' }).expect(201)).body.id;
+      const run = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${mine}`).send({ agent: 'otterflo' }).expect(201)).body;
+      await t.redis.xadd('otterflo:run-events', '*', 'runId', run.id, 'type', 'run.started', 'data', JSON.stringify({ run }));
+      await eventually(async () => ((await alex.agent.get(`/v1/runs/${run.id}`).expect(200)).body.status === 'running' ? true : undefined));
+      const runToken = await fetch(`${t.url}/internal/runs/${run.id}/storage-token`, { method: 'POST', headers: { authorization: `Bearer ${AGENTS_TOKEN}` } });
+      expect(runToken.status).toBe(200);
+      await settle();
+      expect(await rowOf(alex.userId)).toMatchObject({ done_at: null, renamed: 0 });
+      expect(at('/My files/social-posts.design', alexRoot)!.id).toBe(design);
+      await t.db.query(`UPDATE runs SET status = 'stopped' WHERE id = $1`, [run.id]);
+    });
+
+    it("another person's token never touches it", async () => {
+      await request(t.url).post(`/v1/workspaces/${mine}/storage-token`).set('Authorization', `Bearer ${samKey}`).expect(200);
+      await sam.agent.post(`/v1/workspaces/${mine}/storage-token`).expect(200);
+      // Sam's own rename ran (he had nothing from before), and Alex's design is as it was.
+      expect(await eventually(async () => ((await rowOf(sam.userId)).done_at ? true : undefined))).toBe(true);
+      expect(at('/My files/social-posts.design', alexRoot)!.id).toBe(design);
+      expect(await rowOf(alex.userId)).toMatchObject({ done_at: null, renamed: 0 });
+    });
+
+    it('a signed-in session’s token renames its own My files designs from before, as the person, once', async () => {
+      const mark = t.storage.seenAccess.length;
+      const res = await alex.agent.post(`/v1/workspaces/${mine}/storage-token`).expect(200);
+      expect(res.body.myFilesRootId).toBe(alexRoot);
+      await eventually(async () => ((await rowOf(alex.userId)).done_at ? true : undefined));
+
+      // Renamed, files and all, by id; design.json records it, and index.html shows it.
+      expect(at('/My files/social-posts', alexRoot)!.id).toBe(design);
+      expect(at('/My files/social-posts.design', alexRoot)).toBeUndefined();
+      expect(at('/My files/social-posts/artboards/instagram-post.html', alexRoot)!.id).toBe(artboard);
+      expect(JSON.parse(textOf('/My files/social-posts/design.json', alexRoot)!)).toMatchObject({ files: { k3f9x2ab: 'instagram-post.html' } });
+      expect(textOf('/My files/social-posts/index.html', alexRoot)).toContain('Mine');
+      // Every change is Alex's own, with no agent.
+      for (const path of ['/My files/social-posts', '/My files/social-posts/design.json', '/My files/social-posts/index.html', '/My files/social-posts/artboards/instagram-post.html']) {
+        expect(at(path, alexRoot)!.updatedBy, path).toMatchObject({ userId: alex.userId, name: 'Alex Morgan', agent: null });
+      }
+      expect(await rowOf(alex.userId)).toMatchObject({ renamed: 1, kept: 0, lease_until: null, following: [] });
+      // Made with his own token for his My files alone (and General's, to read the brand kit); never Otterflo's.
+      const used = t.storage.seenAccess.slice(mark).filter((access) => access.author.userId === alex.userId && alexRoot in access.roots);
+      expect(used.some((access) => Object.keys(access.roots).length === 1 && access.roots[alexRoot]!.join() === 'list,read,write')).toBe(true);
+      expect(t.storage.seenAccess.some((access) => access.author.userId === OTTERFLO_SYSTEM.userId && alexRoot in access.roots)).toBe(false);
+
+      // Once: another token changes nothing.
+      const before = JSON.stringify([...t.storage.nodes.values()].filter((node) => node.rootId === alexRoot).map((node) => [node.id, node.name, node.versions.length]));
+      await alex.agent.post(`/v1/workspaces/${mine}/storage-token`).expect(200);
+      await settle();
+      expect(JSON.stringify([...t.storage.nodes.values()].filter((node) => node.rootId === alexRoot).map((node) => [node.id, node.name, node.versions.length]))).toBe(before);
+    });
+  });
 });
