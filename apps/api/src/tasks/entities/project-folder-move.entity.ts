@@ -1,6 +1,14 @@
 import { Column, CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryColumn, type Relation, UpdateDateColumn } from 'typeorm';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
+/** A project folder's move whose path references are still to follow: the folder, its team folder, and where it was going. */
+export interface PendingFollow {
+  nodeId: string;
+  rootId: string;
+  from: string;
+  to: string;
+}
+
 /**
  * A workspace whose projects move into their team's projects folder once (contracts/tasks-api.md,
  * "The projects folder"): every workspace from before that folder has a row, and none made since.
@@ -30,6 +38,14 @@ export class ProjectFolderMove {
   /** Project folders that stayed where they were (a name taken in projects/, or a folder the move couldn't reach). */
   @Column({ type: 'integer', default: 0 })
   kept: number;
+
+  /**
+   * Moves made, or about to be, whose path references aren't rewritten yet (FolderMovesService):
+   * recorded before each move and cleared once its references follow, so they still follow after
+   * a restart part way.
+   */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  following: PendingFollow[];
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

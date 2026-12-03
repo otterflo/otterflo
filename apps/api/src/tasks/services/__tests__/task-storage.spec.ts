@@ -47,6 +47,16 @@ describe("the projects mover's access (contracts/tasks-api.md, \"The projects fo
     expect((claims.exp as number) - (claims.iat as number)).toBe(600);
   });
 
+  it('reads too only when asked, to rewrite task files there, still in that one team folder', async () => {
+    const { service, claimsOf, queries } = setup();
+    const claims = claimsOf(await service.forProjectsMove(workspaceId, teamRoot, { readTaskFiles: true }));
+    expect(claims).toMatchObject({ sub: PROJECTS_MOVER.userId, name: 'Otterflo' });
+    expect(claims.roots).toEqual({ [teamRoot]: ['list', 'read', 'write'] });
+    // Checked against the workspace's team folders the same way.
+    expect(queries).toEqual([[workspaceId, teamRoot]]);
+    await expect(service.forProjectsMove(workspaceId, privateRootId(), { readTaskFiles: true })).rejects.toThrow(/team folders only/);
+  });
+
   it("never reaches a private root, nor a root that is not one of the workspace's team folders", async () => {
     const { service, queries } = setup();
     // A chat's files or a person's own: refused before anything is asked.

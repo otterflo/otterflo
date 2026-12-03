@@ -4,8 +4,10 @@ import type { DataSource } from 'typeorm';
 import { AppError } from '../../common/lib/errors.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
+import type { PendingFollow } from '../entities/project-folder-move.entity.js';
 import { PROJECT_FILE_NAME } from '../lib/project-file.js';
-import { joinPath, PROJECTS_FOLDER, projectsFolderIsFileMessage, type TopLevelProject, topLevelProjects } from '../lib/task-paths.js';
+import { folderKey, joinPath, PROJECTS_FOLDER, projectsFolderIsFileMessage, type TopLevelProject, topLevelProjects } from '../lib/task-paths.js';
+import { type FollowedMove, FolderMovesService } from './folder-moves.service.js';
 import { isTransient } from './task-index.consumer.js';
 import { TaskIndexService } from './task-index.service.js';
 import { TaskStorageService } from './task-storage.js';
@@ -15,10 +17,10 @@ const LEASE = "interval '10 minutes'";
 const RENEW_EVERY_MS = 60_000;
 /** The first pass waits this long, so the API is up before it changes anything. */
 const START_DELAY_MS = 5_000;
-/** A pass that left a workspace waiting (storage or Postgres down) is followed by another this much later. */
+/** A pass that left a workspace waiting is followed by another this much later. */
 const RETRY_MS = 60_000;
-/** Passes one API process makes at most; the next start tries again. */
-const MAX_PASSES = 10;
+/** Passes one API process makes at most after failures (storage or Postgres down); the next start tries again. Waiting for runs has no limit. */
+const MAX_FAILED_PASSES = 10;
 /** Postgres: relation does not exist (the migration hasn't run). */
 const UNDEFINED_TABLE = '42P01';
 
@@ -28,10 +30,14 @@ export interface KeptProject {
   reason: string;
 }
 
-/** What one workspace's move did. */
+/** What one pass over a workspace did. */
 export interface WorkspaceMove {
-  moved: Array<{ from: string; to: string }>;
+  /** The workspace's move ran to the end: it won't run again. False while a team folder waits for runs. */
+  done: boolean;
+  moved: Array<{ from: string; to: string; followed: FollowedMove }>;
   kept: KeptProject[];
+  /** Team folders left for the next pass, and the active runs working in their projects. */
+  waiting: Array<{ path: string; runs: string[] }>;
 }
 
 const codeOf = (error: unknown) => (error as { driverError?: { code?: string } } | null)?.driverError?.code;
@@ -47,20 +53,25 @@ const isRefusal = (error: unknown) => (error instanceof StorageError || error in
  * release), once: a workspace's row takes a lease while it moves, so API instances never move one
  * workspace at once, and is marked done after. A folder whose name is taken in `projects/`, or that
  * the storage service won't move (a repo folder, say), stays where it is, and the log says which;
- * storage or Postgres being down leaves the workspace waiting for a later pass instead.
+ * storage or Postgres being down leaves the workspace waiting for a later pass instead. A team
+ * folder with an active run working in one of the projects to move waits for a later pass whole,
+ * while the workspace's other team folders move.
  *
  * The move is made as PROJECTS_MOVER ("Otterflo"), with a token for one team folder at a time that
  * can list and write there and nothing else (TaskStorageService.forProjectsMove). A move only gives
  * the folder another parent in the same team folder (never another team folder: that would need a
  * move ticket, which the mover never gets): the folder keeps its id and name, and so does
  * everything in it. The index follows each move at once (the same reconcile as a folder's change
- * event), so project ids, task IDs and links stay as they were.
+ * event), so project ids, task IDs and links stay as they were; then what names a path in the
+ * folder by its path follows it too (FolderMovesService.followMove). Each move is recorded in the
+ * row's `following` before it is made and cleared once that is done, so a pass cut short still
+ * finishes it.
  */
 @Injectable()
 export class ProjectsFolderMoveService implements OnApplicationBootstrap, BeforeApplicationShutdown {
   private readonly logger = new Logger(ProjectsFolderMoveService.name);
   private running = true;
-  private passes = 0;
+  private failedPasses = 0;
   private pass: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
 
@@ -68,6 +79,7 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly files: TaskStorageService,
     private readonly index: TaskIndexService,
+    private readonly folderMoves: FolderMovesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -85,25 +97,30 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
   private passLater(delayMs: number): void {
     this.timer = setTimeout(() => {
       this.pass = this.movePending().then(
-        ({ waiting }) => {
-          if (waiting) this.again();
+        ({ failed, waiting }) => {
+          if (failed) this.failedPasses++;
+          if (waiting > failed || (failed && this.failedPasses < MAX_FAILED_PASSES)) this.again();
         },
         (error: unknown) => {
           this.logger.warn(`Projects folder move: ${error instanceof Error ? error.message : String(error)}`);
-          this.again();
+          if (++this.failedPasses < MAX_FAILED_PASSES) this.again();
         },
       );
     }, delayMs);
   }
 
   private again(): void {
-    if (this.running && ++this.passes < MAX_PASSES) this.passLater(RETRY_MS);
+    if (this.running) this.passLater(RETRY_MS);
   }
 
-  /** Moves every workspace that waits, one at a time. `waiting`: the ones left for a later pass. */
-  async movePending(): Promise<{ done: number; waiting: number }> {
+  /**
+   * Moves every workspace that waits, one at a time. `waiting`: the ones left for a later pass,
+   * `failed` of them because something failed (the others wait for runs).
+   */
+  async movePending(): Promise<{ done: number; waiting: number; failed: number }> {
     let done = 0;
     let waiting = 0;
+    let failed = 0;
     const tried = new Set<string>();
     while (this.running) {
       let workspaceId: string | null;
@@ -112,20 +129,21 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
       } catch (error) {
         if (codeOf(error) !== UNDEFINED_TABLE) throw error;
         this.logger.warn('Projects folder move: waiting for its table (run the migrations).');
-        return { done, waiting: waiting + 1 };
+        return { done, waiting: waiting + 1, failed: failed + 1 };
       }
       if (!workspaceId) break;
       tried.add(workspaceId);
       try {
-        await this.run(workspaceId);
-        done++;
+        if ((await this.run(workspaceId)).done) done++;
+        else waiting++;
       } catch (error) {
         waiting++;
+        failed++;
         this.logger.warn(`Projects folder move of workspace ${workspaceId} waits for another try: ${error instanceof Error ? error.message : String(error)}`);
         await this.release(workspaceId);
       }
     }
-    return { done, waiting };
+    return { done, waiting, failed };
   }
 
   /**
@@ -163,7 +181,7 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
     return rows[0]?.workspace_id ?? null;
   }
 
-  /** Lets go of a workspace whose move failed part way: the next pass, or the next start, goes on with it. */
+  /** Lets go of a workspace whose move failed or waits: the next pass, or the next start, goes on with it. */
   private async release(workspaceId: string): Promise<void> {
     await this.dataSource
       .query(`UPDATE project_folder_moves SET lease_until = NULL, updated_at = now() WHERE workspace_id = $1 AND done_at IS NULL`, [workspaceId])
@@ -178,25 +196,28 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
         .catch(() => undefined);
     }, RENEW_EVERY_MS);
     try {
+      const result: WorkspaceMove = { done: false, moved: [], kept: [], waiting: [] };
+      // Moves a pass before made but didn't see through.
+      await this.finishFollowing(workspaceId, result);
       const teams: Array<{ root_id: string }> = await this.dataSource.query(
         `SELECT root_id FROM teams WHERE workspace_id = $1 ORDER BY is_general DESC, lower(name), id`,
         [workspaceId],
       );
-      const result: WorkspaceMove = { moved: [], kept: [] };
       for (const team of teams) {
         // Stopped part way (the API is shutting down): the workspace isn't done, and goes on later.
         if (!this.running) throw new Error('The API stopped before the move finished.');
-        const done = await this.moveTeam(workspaceId, team.root_id);
-        result.moved.push(...done.moved);
-        result.kept.push(...done.kept);
+        await this.moveTeam(workspaceId, team.root_id, result);
       }
+      result.done = !result.waiting.length;
+      // Moves are counted as they are made; what stayed is what the last pass found.
       await this.dataSource.query(
-        `UPDATE project_folder_moves SET done_at = now(), lease_until = NULL, moved = $2, kept = $3, updated_at = now() WHERE workspace_id = $1`,
-        [workspaceId, result.moved.length, result.kept.length],
+        `UPDATE project_folder_moves SET done_at = CASE WHEN $3 THEN now() END, lease_until = NULL, kept = $2, updated_at = now() WHERE workspace_id = $1`,
+        [workspaceId, result.kept.length, result.done],
       );
-      if (result.moved.length || result.kept.length) {
+      if (result.moved.length || result.kept.length || result.waiting.length) {
         this.logger.log(
-          `Projects folder move of workspace ${workspaceId}: ${result.moved.length} moved into their team's ${PROJECTS_FOLDER} folder, ${result.kept.length} stayed where they were`,
+          `Projects folder move of workspace ${workspaceId}: ${result.moved.length} moved into their team's ${PROJECTS_FOLDER} folder, ` +
+            `${result.kept.length} stayed where they were${result.waiting.length ? `, ${result.waiting.length} team folders wait for runs` : ''}`,
         );
       }
       return result;
@@ -205,16 +226,23 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
     }
   }
 
-  /** Moves one team folder's top-level projects into its projects folder. */
-  private async moveTeam(workspaceId: string, rootId: string): Promise<WorkspaceMove> {
-    const result: WorkspaceMove = { moved: [], kept: [] };
+  /** Moves one team folder's top-level projects into its projects folder, unless a run works in one of them. */
+  private async moveTeam(workspaceId: string, rootId: string, result: WorkspaceMove): Promise<void> {
     const storage = await this.files.forProjectsMove(workspaceId, rootId);
     const root = await storage.node(rootId);
     // Archived since the teams were read: nothing of it to move.
-    if (!root) return result;
+    if (!root) return;
     const { nodes } = await storage.files.list({ under: rootId, depth: 2, match: PROJECT_FILE_NAME });
     const found = topLevelProjects(root.path, nodes);
-    if (!found.length) return result;
+    if (!found.length) return;
+
+    // A run working in a project folder would lose its place: the team folder waits for the next pass.
+    const runs = await this.folderMoves.activeRunsIn(workspaceId, found.map((project) => project.path));
+    if (runs.length) {
+      this.logger.log(`Projects folder move of workspace ${workspaceId}: ${root.path} waits for ${runs.length} active runs in its projects`);
+      result.waiting.push({ path: root.path, runs });
+      return;
+    }
 
     let projects: StorageNode;
     try {
@@ -222,7 +250,7 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
     } catch (error) {
       if (!isRefusal(error)) throw error;
       for (const project of found) result.kept.push(this.keep(workspaceId, project, (error as Error).message));
-      return result;
+      return;
     }
 
     for (const project of found) {
@@ -231,24 +259,83 @@ export class ProjectsFolderMoveService implements OnApplicationBootstrap, Before
         result.kept.push(this.keep(workspaceId, project, `it is the team's ${PROJECTS_FOLDER} folder itself`));
         continue;
       }
+      const pending: PendingFollow = { nodeId: project.folderId, rootId, from: project.path, to: joinPath(projects.path, project.name) };
+      await this.following(workspaceId, pending);
       let moved: StorageNode;
       try {
         moved = await storage.move(project.folderId, projects.id);
       } catch (error) {
         if (!isRefusal(error)) throw error;
+        await this.followed(workspaceId, project.folderId);
         const taken = error instanceof StorageError && error.status === 409 && error.code === 'name_taken';
         result.kept.push(this.keep(workspaceId, project, taken ? `${joinPath(projects.path, project.name)} is taken` : (error as Error).message));
         continue;
       }
-      result.moved.push({ from: project.path, to: moved.path });
-      // The index follows now, as it does a folder's change event; that event does the same again.
-      await this.index.reconcile(workspaceId, rootId, moved.id).catch((error: unknown) => {
-        this.logger.warn(
-          `Projects folder move of workspace ${workspaceId}: the index follows ${moved.path} from its change event instead (${error instanceof Error ? error.message : String(error)})`,
-        );
-      });
+      await this.dataSource.query(`UPDATE project_folder_moves SET moved = moved + 1, updated_at = now() WHERE workspace_id = $1`, [workspaceId]);
+      result.moved.push({ from: project.path, to: moved.path, followed: await this.follow(workspaceId, { ...pending, to: moved.path }) });
     }
-    return result;
+  }
+
+  /**
+   * After a folder moved: the index follows (the same reconcile as the folder's change event, which
+   * does it again), then what names a path in it by its path; then the move is no longer pending.
+   */
+  private async follow(workspaceId: string, move: PendingFollow): Promise<FollowedMove> {
+    const node = { id: move.nodeId, path: move.to };
+    await this.index.reconcile(workspaceId, move.rootId, node.id).catch((error: unknown) => {
+      this.logger.warn(
+        `Projects folder move of workspace ${workspaceId}: the index follows ${node.path} from its change event instead (${error instanceof Error ? error.message : String(error)})`,
+      );
+    });
+    const followed = await this.folderMoves.followMove(
+      { workspaceId, from: { rootId: move.rootId, path: move.from }, to: { rootId: move.rootId, path: move.to } },
+      // Reading a task file, to change its design line, is the one time the mover reads.
+      (taskRoot) => this.files.forProjectsMove(workspaceId, taskRoot, { readTaskFiles: true }),
+    );
+    await this.followed(workspaceId, move.nodeId);
+    return followed;
+  }
+
+  /**
+   * Moves recorded by a pass that stopped part way: one that was made follows now; one that never
+   * was (the folder is still where it was) is forgotten, and the scan moves it again.
+   */
+  private async finishFollowing(workspaceId: string, result: WorkspaceMove): Promise<void> {
+    const rows: Array<{ following: PendingFollow[] }> = await this.dataSource.query(`SELECT following FROM project_folder_moves WHERE workspace_id = $1`, [
+      workspaceId,
+    ]);
+    for (const pending of rows[0]?.following ?? []) {
+      let node: StorageNode | null;
+      try {
+        node = await (await this.files.forProjectsMove(workspaceId, pending.rootId)).node(pending.nodeId);
+      } catch (error) {
+        if (isTransient(error)) throw error;
+        // Its team folder is gone: nothing to follow.
+        node = null;
+      }
+      if (!node || node.rootId !== pending.rootId || folderKey(node.path) === folderKey(pending.from)) {
+        await this.followed(workspaceId, pending.nodeId);
+        continue;
+      }
+      result.moved.push({ from: pending.from, to: node.path, followed: await this.follow(workspaceId, { ...pending, to: node.path }) });
+    }
+  }
+
+  /** Records a move about to be made, before it is. */
+  private async following(workspaceId: string, pending: PendingFollow): Promise<void> {
+    await this.dataSource.query(`UPDATE project_folder_moves SET following = following || $2::jsonb, updated_at = now() WHERE workspace_id = $1`, [
+      workspaceId,
+      JSON.stringify([pending]),
+    ]);
+  }
+
+  /** A move whose references followed (or that never happened): no longer pending. */
+  private async followed(workspaceId: string, nodeId: string): Promise<void> {
+    await this.dataSource.query(
+      `UPDATE project_folder_moves SET following = COALESCE((SELECT jsonb_agg(e) FROM jsonb_array_elements(following) e WHERE e->>'nodeId' <> $2), '[]'::jsonb),
+         updated_at = now() WHERE workspace_id = $1`,
+      [workspaceId, nodeId],
+    );
   }
 
   /** A project folder that stays where it is, logged with its workspace and path. */

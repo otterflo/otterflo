@@ -26,9 +26,14 @@ const INDEX_ROOTS: RootGrants = { '*': ['list', 'read'] };
 export const PROJECTS_MOVER = { userId: 'otterflo-projects-mover', name: 'Otterflo' } as const;
 /**
  * What the mover may do, in one team folder per token: see what is there, make the projects
- * folder and move folders into it. Never read a file: it moves folders whole, unopened.
+ * folder and move folders into it. It reads no file: it moves folders whole, unopened.
  */
 const MOVER_ACTIONS: StorageAction[] = ['list', 'write'];
+/**
+ * Only to rewrite a task file whose `design:` names a path in a folder that moved, the mover also
+ * reads, in the team folder that holds that task file (FolderMovesService.followMove).
+ */
+const MOVER_TASK_FILE_ACTIONS: StorageAction[] = ['list', 'read', 'write'];
 /** Index tokens are reused until this long before they expire. */
 const TOKEN_REUSE_MS = 8 * 60_000;
 
@@ -140,11 +145,12 @@ export class TaskStorageService {
 
   /**
    * The projects mover's access, for the one-time move alone (ProjectsFolderMoveService): list and
-   * write in one team folder of the workspace (`rootId`), as PROJECTS_MOVER. Never a private root
-   * (a chat's files, a person's own), never every root, and never a root that isn't one of the
-   * workspace's team folders: those throw. Not cached: a token lives 10 minutes.
+   * write in one team folder of the workspace (`rootId`), as PROJECTS_MOVER; with `readTaskFiles`,
+   * read too, for rewriting the `design:` of task files there and nothing else. Never a private
+   * root (a chat's files, a person's own), never every root, and never a root that isn't one of
+   * the workspace's team folders: those throw. Not cached: a token lives 10 minutes.
    */
-  async forProjectsMove(workspaceId: string, rootId: string): Promise<TaskStorage> {
+  async forProjectsMove(workspaceId: string, rootId: string, options: { readTaskFiles?: boolean } = {}): Promise<TaskStorage> {
     if (!isUuid(workspaceId) || !isUuid(rootId) || isPrivateRootId(rootId)) {
       throw new Error(`The projects mover reaches team folders only, not ${rootId}.`);
     }
@@ -154,7 +160,7 @@ export class TaskStorageService {
       userId: PROJECTS_MOVER.userId,
       name: PROJECTS_MOVER.name,
       workspaceId,
-      roots: { [rootId]: [...MOVER_ACTIONS] },
+      roots: { [rootId]: [...(options.readTaskFiles ? MOVER_TASK_FILE_ACTIONS : MOVER_ACTIONS)] },
       jti: randomUUID(),
     });
     const token = signJwt({ ...claims }, await this.keys.signingKey());

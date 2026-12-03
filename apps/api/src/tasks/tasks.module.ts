@@ -7,6 +7,7 @@ import { ProjectIndexRow } from './entities/project-index-row.entity.js';
 import { ProjectsController } from './controllers/projects.controller.js';
 import { ProjectsService } from './services/projects.service.js';
 import { ProjectsFolderMoveService } from './services/projects-folder-move.service.js';
+import { FolderMovesService } from './services/folder-moves.service.js';
 import { TeamsModule } from '../teams/teams.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -38,6 +39,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskIndexConsumer,
     ProjectsService,
     ProjectsFolderMoveService,
+    FolderMovesService,
     TasksService,
     TaskToolsFactory,
     TaskChangeHooks,
