@@ -80,11 +80,13 @@ fn cut(text: &str, max: usize) -> &str {
 
 /// Gives the owner's write bit back to the existing folders on the way to `path` (under `root`,
 /// which is never changed), and to `path` itself when it is a folder, so the mirror can write,
-/// move or delete there.
+/// move or delete there. A design's own file the mirror locked is unlocked (`owned.rs`); the end
+/// of the pass locks it again.
 pub(super) fn open_for_writes(root: &Path, path: &Path) {
     let Ok(relative) = path.strip_prefix(root) else {
         return;
     };
+    super::owned::unlock_own(path);
     let mut dir = root.to_path_buf();
     for part in relative.components() {
         dir.push(part);

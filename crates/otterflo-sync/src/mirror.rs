@@ -38,6 +38,12 @@
 //! until a pass ends with nothing in it here waiting to upload, and only then is it left out
 //! ([`MirrorReport::left_out`]). A change that can't upload yet (offline, an error) keeps it
 //! syncing, so no change is ever stranded on this Mac.
+//!
+//! What is Otterflo's own keeps the drive's locks in a workspace folder (`contracts/desktop.md`,
+//! "Marks and locks on the drive"; `mirror/owned.rs`): a design's `design.json` and `index.html`
+//! are `0444` and `uchg`, unlocked only while the mirror writes them, and put back from Otterflo
+//! when changed or deleted here; a team's `tasks` or `projects` folder renamed or deleted here is
+//! put back.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -51,14 +57,23 @@ use crate::engine::Engine;
 use crate::error::{Result, SyncError};
 use crate::feed::{ChangeListener, FeedStatus, start_feed};
 use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
+use crate::marks;
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
 use crate::never_synced::{is_never_synced, is_never_synced_name};
 use crate::state::{Held, paths_of};
 
 mod modes;
+mod owned;
 
 /// The mirror's own folder, at the top of the mirrored folder.
 pub const WORK_DIR: &str = ".otterflo-sync";
+
+/// Unlocks the designs' own files a workspace folder's mirror locked under `root`, for a folder
+/// the app stops keeping: they are the person's files again (`contracts/desktop.md`, "Marks and
+/// locks on the drive"). Stop the mirror first.
+pub fn release_locks(root: &Path) {
+    owned::release(root);
+}
 
 /// What a pass did, by storage path.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -149,6 +164,9 @@ pub struct Mirror {
     /// The team folders this mirror made read only, by their path in lower case, so they open
     /// fully when `write` comes back.
     closed: std::sync::Mutex<HashSet<String>>,
+    /// A design's own files this mirror locked, by their path, so one that stops being
+    /// Otterflo's is the person's again (`mirror/owned.rs`).
+    locked: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Mirror {
@@ -162,6 +180,7 @@ impl Mirror {
             rules: std::sync::Mutex::new(None),
             nudge: std::sync::Mutex::new(None),
             closed: std::sync::Mutex::new(HashSet::new()),
+            locked: std::sync::Mutex::new(HashSet::new()),
         })
     }
 
@@ -294,9 +313,16 @@ impl Mirror {
         };
         report.read_only_teams = read_only.values().map(|team| format!("/{team}")).collect();
         report.read_only_teams.sort();
-        self.apply_moves_and_edits(&remote, &mut held, &mut report, &read_only)
+        // What is Otterflo's own in a workspace folder (`mirror/owned.rs`): the team's tasks and
+        // projects folders go back where they were before anything else reads this folder.
+        let owned = match &rules {
+            Some(_) => owned::Owned::of(&remote),
+            None => owned::Owned::default(),
+        };
+        let missing_fixed = self.put_back_fixed(&owned, &held);
+        self.apply_moves_and_edits(&remote, &mut held, &mut report, &read_only, &owned)
             .await?;
-        self.apply_deletes(&mut remote, &mut held, &mut report)
+        self.apply_deletes(&mut remote, &mut held, &mut report, &owned, &missing_fixed)
             .await?;
         self.bring_down_new(&remote, &mut held, &mut report).await?;
         self.send_up_new(
@@ -350,8 +376,117 @@ impl Mirror {
                 is_never_synced(path) || checker.skip(path, is_folder).is_some()
             };
             modes::apply(&self.root, &teams, &skip);
+            self.keep_owned(&owned, &held);
         }
         Ok(report)
+    }
+
+    /// The team's `tasks` and `projects` folders this folder had synced that aren't at their
+    /// path here any more: one renamed or moved inside this folder goes back (found by its
+    /// inode). Returns the paths of those still missing: deleted or moved out, they come back
+    /// from Otterflo, and nothing in them is deleted there.
+    fn put_back_fixed(&self, owned: &owned::Owned, held: &HashMap<String, Held>) -> Vec<String> {
+        let inodes: HashMap<String, (u64, u64)> = self
+            .engine
+            .state()
+            .meta(owned::FIXED_INODES)
+            .ok()
+            .flatten()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
+        let mut missing = Vec::new();
+        for (id, path) in &owned.fixed {
+            // Never synced here, or moved in Otterflo (the pass follows that).
+            if held.get(id).and_then(|row| row.local_path.as_deref()) != Some(path.as_str()) {
+                continue;
+            }
+            let to = self.local(path);
+            if to.symlink_metadata().is_ok() {
+                continue;
+            }
+            let found = inodes
+                .get(&path.to_lowercase())
+                .and_then(|inode| owned::find_folder(&self.root, *inode));
+            if let Some(from) = found
+                && to.parent().is_some_and(Path::is_dir)
+            {
+                modes::open_for_writes(&self.root, &from);
+                modes::open_for_writes(&self.root, &to);
+                match std::fs::rename(&from, &to) {
+                    Ok(()) => {
+                        tracing::info!(from = %from.display(), to = %path, "put a team's folder back");
+                        continue;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%path, %error, "couldn't put a team's folder back")
+                    }
+                }
+            }
+            missing.push(path.clone());
+        }
+        missing
+    }
+
+    /// The end of a workspace folder's pass: a design's own files locked (again), the ones that
+    /// stopped being Otterflo's unlocked, and the fixed folders' inodes kept for the next pass.
+    fn keep_owned(&self, owned: &owned::Owned, held: &HashMap<String, Held>) {
+        // By path in lower case.
+        let mut now: HashMap<String, String> = HashMap::new();
+        for id in &owned.files {
+            let Some(row) = held.get(id) else {
+                continue;
+            };
+            let Some(path) = row.local_path.as_deref() else {
+                continue;
+            };
+            let file = self.local(path);
+            // Only Otterflo's version is locked: a pass that couldn't put one back leaves it.
+            match stat(&file) {
+                Some(local) if local.kind == ItemKind::File && !changed(row, &local) => {}
+                _ => continue,
+            }
+            if !crate::lock::is_locked(&file)
+                && let Err(error) = crate::lock::lock(&file)
+            {
+                tracing::debug!(%path, %error, "couldn't lock");
+                continue;
+            }
+            now.insert(path.to_lowercase(), path.to_string());
+        }
+        let mut locked = self
+            .locked
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Locked before and not Otterflo's now (renamed, its folder no longer a design, left out),
+        // also from before the app started: the person's again.
+        let before: Vec<String> = locked
+            .iter()
+            .cloned()
+            .chain(held.values().filter_map(|row| {
+                let path = row.local_path.as_deref()?;
+                (row.kind == ItemKind::File && marks::is_design_file_name(split(path).1))
+                    .then(|| path.to_string())
+            }))
+            .filter(|path| !now.contains_key(&path.to_lowercase()))
+            .collect();
+        for path in before {
+            owned::unlock_own(&self.local(&path));
+        }
+        *locked = now.into_values().collect();
+        drop(locked);
+
+        let inodes: HashMap<String, (u64, u64)> = owned
+            .fixed
+            .values()
+            .filter_map(|path| Some((path.to_lowercase(), owned::inode(&self.local(path))?)))
+            .collect();
+        let state = self.engine.state();
+        let text = serde_json::to_string(&inodes).unwrap_or_default();
+        if state.meta(owned::FIXED_INODES).ok().flatten().as_deref() != Some(text.as_str())
+            && let Err(error) = state.set_meta(owned::FIXED_INODES, &text)
+        {
+            tracing::debug!(%error, "couldn't keep the fixed folders' inodes");
+        }
     }
 
     /// The team folders this person can't change, by their path in lower case, with their name.
@@ -582,13 +717,15 @@ impl Mirror {
         Ok(checker)
     }
 
-    /// Items both sides know: Otterflo's moves and renames, then content changes either way.
+    /// Items both sides know: Otterflo's moves and renames, then content changes either way. A
+    /// design's own file changed here is put back from Otterflo: it never uploads.
     async fn apply_moves_and_edits(
         &self,
         remote: &HashMap<String, Remote>,
         held: &mut HashMap<String, Held>,
         report: &mut MirrorReport,
         read_only: &HashMap<String, String>,
+        owned: &owned::Owned,
     ) -> Result<()> {
         let mut ids: Vec<(usize, String)> = held
             .values()
@@ -653,6 +790,12 @@ impl Mirror {
                     .download(item, &path, held)
                     .await
                     .map(|()| report.downloaded.push(path.clone())),
+                (true, _) if owned.files.contains(&id) => {
+                    tracing::info!(%path, "Otterflo writes this file: putting its version back");
+                    self.download(item, &path, held)
+                        .await
+                        .map(|()| report.downloaded.push(path.clone()))
+                }
                 (true, _) => match modes::team_of(read_only, &path) {
                     Some(team) => self.keep_aside(item, &path, team, held, report).await,
                     None => {
@@ -668,12 +811,16 @@ impl Mirror {
         Ok(())
     }
 
-    /// Items gone from one side, deepest first.
+    /// Items gone from one side, deepest first. What is Otterflo's own and gone here comes back
+    /// instead: a design's own file while its design is still here, and a team's `tasks` or
+    /// `projects` folder with everything in it (`missing_fixed`).
     async fn apply_deletes(
         &self,
         remote: &mut HashMap<String, Remote>,
         held: &mut HashMap<String, Held>,
         report: &mut MirrorReport,
+        owned: &owned::Owned,
+        missing_fixed: &[String],
     ) -> Result<()> {
         let mut ids: Vec<(usize, String)> = held
             .values()
@@ -721,8 +868,20 @@ impl Mirror {
                         && remote
                             .values()
                             .any(|r| r.parent_id.as_deref() == Some(id.as_str()));
-                    if team_folder || changed_there || unseen_children {
+                    let own_file = owned.files.contains(&id)
+                        && self
+                            .stat(split(&path).0)
+                            .is_some_and(|parent| parent.kind == ItemKind::Folder);
+                    let fixed = owned::Owned::within(missing_fixed, &path);
+                    if team_folder || changed_there || unseen_children || own_file || fixed {
                         // Otterflo has something this folder hasn't seen: bring it back.
+                        self.forget(held, &id)?;
+                        continue;
+                    }
+                    if owned.files.contains(&id) {
+                        // Its whole design went: the engine refuses to delete a design's own file
+                        // alone, and the design's delete (next, deepest first) takes it along.
+                        remote.remove(&id);
                         self.forget(held, &id)?;
                         continue;
                     }

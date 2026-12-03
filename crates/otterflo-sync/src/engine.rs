@@ -17,6 +17,7 @@ use crate::cache::{ChunkCache, DEFAULT_CACHE_MAX_BYTES};
 use crate::client::{Client, CommitRequest, CommitTarget, Failure};
 use crate::error::{Result, SyncError};
 use crate::labels::Labels;
+use crate::marks::{self, FolderMark, Holds, ItemLock};
 use crate::model::{
     ChangeSet, CommitResult, EngineStatus, FetchedContents, ItemCapabilities, ItemChanges,
     ItemKind, ItemPage, ItemVersion, Node, NodeKind, ROOT_ITEM_ID, SyncConflict, SyncItem,
@@ -314,7 +315,37 @@ impl Engine {
                 delete: false,
                 add_children: false,
             },
+            mark: None,
+            lock: None,
         }
+    }
+
+    /// What directly in a folder marks it, as the state knows it (the working set holds the
+    /// whole tree). Nothing when the state can't say.
+    fn holds(&self, folder_id: &str) -> Holds {
+        self.state.holds(folder_id).unwrap_or_default()
+    }
+
+    /// A folder's mark, and the lock of the item at `path` (`contracts/desktop.md`, "Marks and
+    /// locks on the drive"): a folder's from its path and what it holds, a file's from whether its
+    /// folder is a design.
+    fn marks_of(&self, stored: &StoredItem, path: &str) -> (Option<FolderMark>, Option<ItemLock>) {
+        if stored.kind == ItemKind::Folder {
+            let mark = marks::folder_mark(path, self.holds(&stored.id));
+            return (mark, marks::lock_of(path, true, false));
+        }
+        if !marks::is_design_file_name(&stored.name) {
+            return (None, None);
+        }
+        let Some(parent) = stored.parent_id.as_deref() else {
+            return (None, None);
+        };
+        let parent_path = path
+            .rsplit_once('/')
+            .map(|(parent, _)| parent)
+            .unwrap_or("");
+        let parent_is_design = marks::is_design(parent_path, self.holds(parent));
+        (None, marks::lock_of(path, false, parent_is_design))
     }
 
     fn to_item(&self, stored: &StoredItem, path: String) -> SyncItem {
@@ -324,6 +355,7 @@ impl Engine {
         let team = stored.is_team_folder();
         let folder = stored.kind == ItemKind::Folder;
         let repo = self.repo_place(&path);
+        let (mark, lock) = self.marks_of(stored, &path);
         // A drive leaves repo folders out; one handed out anyway (a write's answer) can't change.
         let capabilities = if repo == RepoPlace::Inside {
             ItemCapabilities {
@@ -344,10 +376,11 @@ impl Engine {
                 add_children: write,
             }
         } else {
-            let movable = write && repo == RepoPlace::Outside;
+            // Otterflo's own stay where they are; a design's own files can't change either.
+            let movable = write && repo == RepoPlace::Outside && lock.is_none();
             ItemCapabilities {
                 read,
-                write: write && !folder,
+                write: write && !folder && lock != Some(ItemLock::OtterflosFile),
                 rename: movable,
                 reparent: movable,
                 delete: movable,
@@ -373,7 +406,7 @@ impl Engine {
             server_version: if folder { None } else { stored.version },
             version: ItemVersion {
                 content,
-                metadata: stored.meta_rev.to_string(),
+                metadata: format!("{}{}", stored.meta_rev, marks::version_tag(mark, lock)),
             },
             content_hash: stored.content_hash.clone(),
             media_type: stored.media_type.clone(),
@@ -388,6 +421,8 @@ impl Engine {
             updated_on_device: author.and_then(|a| a.device.clone()),
             is_team_folder: team,
             capabilities,
+            mark,
+            lock,
         }
     }
 
@@ -586,12 +621,14 @@ impl Engine {
             // The cursor is ahead of the server's journal (a reset database, say).
             return Err(SyncError::AnchorExpired);
         }
+        let marked = self.folders_marks_may_change(&tree.nodes, &tree.removed)?;
         self.state.upsert(&tree.nodes)?;
         for id in &tree.removed {
             self.state.remove_subtree(id)?;
         }
         self.state.advance_cursor(&tree.cursor)?;
-        let (updated, deleted) = self.changed_items(&tree.nodes, tree.removed)?;
+        let (mut updated, deleted) = self.changed_items(&tree.nodes, tree.removed)?;
+        self.report_marked(&mut updated, &deleted, marked)?;
         Ok(ChangeSet {
             updated,
             deleted,
@@ -624,6 +661,83 @@ impl Engine {
             }
         }
         Ok((updated, deleted))
+    }
+
+    /// The folders whose mark (and whose design's own files' lock) these changes may change,
+    /// read before the state takes them: the folder a `design.json` or `project.md` comes into,
+    /// leaves or is renamed in, and a folder renamed or moved itself (its own files'
+    /// lock follows its name: `<name>.design`).
+    fn folders_marks_may_change(&self, nodes: &[Node], removed: &[String]) -> Result<Vec<String>> {
+        let mut folders = Vec::new();
+        for node in nodes {
+            let before = self.state.item(&node.id)?;
+            let renamed_or_moved = before
+                .as_ref()
+                .is_some_and(|old| old.name != node.name || old.parent_id != node.parent_id);
+            if marks::marks_its_folder(&node.name)
+                && (before.is_none() || renamed_or_moved)
+                && let Some(parent) = &node.parent_id
+            {
+                folders.push(parent.clone());
+            }
+            if let Some(old) = &before
+                && renamed_or_moved
+            {
+                if marks::marks_its_folder(&old.name)
+                    && let Some(parent) = &old.parent_id
+                {
+                    folders.push(parent.clone());
+                }
+                if node.kind == NodeKind::Folder {
+                    folders.push(node.id.clone());
+                }
+            }
+        }
+        for id in removed {
+            if let Some(old) = self.state.item(id)?
+                && marks::marks_its_folder(&old.name)
+                && let Some(parent) = old.parent_id
+            {
+                folders.push(parent);
+            }
+        }
+        folders.sort();
+        folders.dedup();
+        Ok(folders)
+    }
+
+    /// Reports the folders [`Self::folders_marks_may_change`] found, with a design's own files in
+    /// them, unless they are reported already or gone, so the system draws a new glyph and takes
+    /// the new locks.
+    fn report_marked(
+        &self,
+        updated: &mut Vec<SyncItem>,
+        deleted: &[String],
+        folders: Vec<String>,
+    ) -> Result<()> {
+        let mut reported: HashSet<String> = updated.iter().map(|item| item.id.clone()).collect();
+        reported.extend(deleted.iter().cloned());
+        for folder in folders {
+            let mut items = self.state.item(&folder)?.into_iter().collect::<Vec<_>>();
+            items.extend(
+                self.state
+                    .children_named(&folder, &[marks::DESIGN_FILE, marks::DESIGN_INDEX])?,
+            );
+            for stored in items {
+                if reported.contains(&stored.id) {
+                    continue;
+                }
+                let Some(path) = self.state.path_of(&stored.id)? else {
+                    continue;
+                };
+                if self.leaves_out(&path) {
+                    continue;
+                }
+                reported.insert(stored.id.clone());
+                updated.push(self.to_item(&stored, path));
+            }
+        }
+        Ok(())
     }
 
     /// Brings the state up to date: the whole tree the first time, then the changes since the
@@ -1151,6 +1265,24 @@ impl Engine {
             .parent_id
             .as_deref()
             .filter(|parent| Some(*parent) != node.parent_id.as_deref());
+        // Otterflo's own (`contracts/desktop.md`, "Marks and locks on the drive"): the drive gave
+        // the change no capability, so one that still arrives is put back. The item comes back as
+        // it is, with its content fetched again when that was what changed.
+        let current = self.node_item(&node)?;
+        let moves = rename.is_some() || new_parent.is_some();
+        let put_back = match current.lock {
+            Some(ItemLock::OtterflosFile) => moves || changes.contents_path.is_some(),
+            Some(ItemLock::FixedFolder) => moves,
+            None => false,
+        };
+        if put_back {
+            tracing::info!(path = %current.path, "Otterflo's own: putting it back");
+            return Ok(WriteOutcome {
+                should_fetch_content: changes.contents_path.is_some() && !current.is_folder(),
+                item: current,
+                conflict: None,
+            });
+        }
         if rename.is_some() || new_parent.is_some() {
             node = self
                 .rename_or_move(&node, rename, new_parent, agent)
@@ -1335,6 +1467,14 @@ impl Engine {
             return Err(SyncError::not_permitted(
                 "Team folders are removed in Otterflo, not in a drive",
             ));
+        }
+        let current = self.node_item(&node)?;
+        if current.lock.is_some() {
+            // Otterflo's own: the system puts it back. A design goes as a whole, with its own
+            // files (contracts/desktop.md, "Marks and locks on the drive").
+            return Err(SyncError::DeletionRejected {
+                message: format!("{} is Otterflo's own, so it stays", current.path),
+            });
         }
         if node.kind == NodeKind::File
             && let Ok(base) = base_version.content.parse::<u64>()
@@ -1712,6 +1852,179 @@ mod tests {
         let (updated, deleted) = engine.changed_items(&changed, Vec::new()).unwrap();
         assert_eq!(updated.len(), 5);
         assert!(deleted.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A team with its tasks and projects folders, a project and a design. Without a token yet,
+    /// the engine takes every team folder as writable.
+    fn marked_nodes() -> Vec<Node> {
+        let file = NodeKind::File;
+        let folder = NodeKind::Folder;
+        vec![
+            node("mkt", None, folder, "/Marketing"),
+            node("tasks", Some("mkt"), folder, "/Marketing/tasks"),
+            node(
+                "task",
+                Some("tasks"),
+                file,
+                "/Marketing/tasks/MKT-1 Draft.md",
+            ),
+            node("projects", Some("mkt"), folder, "/Marketing/projects"),
+            node(
+                "launch",
+                Some("projects"),
+                folder,
+                "/Marketing/projects/Launch",
+            ),
+            node(
+                "launch-md",
+                Some("launch"),
+                file,
+                "/Marketing/projects/Launch/project.md",
+            ),
+            node("social", Some("mkt"), folder, "/Marketing/Social posts"),
+            node(
+                "manifest",
+                Some("social"),
+                file,
+                "/Marketing/Social posts/design.json",
+            ),
+            node(
+                "index",
+                Some("social"),
+                file,
+                "/Marketing/Social posts/index.html",
+            ),
+            node(
+                "artboard",
+                Some("social"),
+                file,
+                "/Marketing/Social posts/instagram-post.html",
+            ),
+            node("site", Some("mkt"), folder, "/Marketing/site"),
+            node(
+                "site-index",
+                Some("site"),
+                file,
+                "/Marketing/site/index.html",
+            ),
+        ]
+    }
+
+    #[tokio::test]
+    async fn marks_folders_and_locks_otterflos_own() {
+        let (engine, dir) = offline_engine();
+        engine.state().replace_all(&marked_nodes()).unwrap();
+        let item = |id: &'static str| {
+            let engine = engine.clone();
+            async move { engine.item(id).await.unwrap() }
+        };
+
+        let tasks = item("tasks").await;
+        assert_eq!(tasks.mark, Some(FolderMark::Tasks));
+        assert_eq!(tasks.lock, Some(ItemLock::FixedFolder));
+        assert!(tasks.capabilities.add_children, "tasks still come and go");
+        assert!(!tasks.capabilities.rename && !tasks.capabilities.reparent);
+        assert!(!tasks.capabilities.delete);
+        let task = item("task").await;
+        assert!(task.capabilities.write && task.capabilities.rename && task.capabilities.delete);
+
+        let projects = item("projects").await;
+        assert_eq!(projects.mark, Some(FolderMark::Projects));
+        assert_eq!(projects.lock, Some(ItemLock::FixedFolder));
+        let launch = item("launch").await;
+        assert_eq!(launch.mark, Some(FolderMark::Project));
+        assert_eq!(launch.lock, None);
+        assert!(launch.capabilities.rename && launch.capabilities.delete);
+        assert!(
+            item("launch-md").await.capabilities.write,
+            "project.md is editable"
+        );
+
+        let social = item("social").await;
+        assert_eq!(social.mark, Some(FolderMark::Design));
+        assert!(social.capabilities.rename && social.capabilities.delete);
+        assert!(social.version.metadata.ends_with(".d"));
+        for id in ["manifest", "index"] {
+            let own = item(id).await;
+            assert_eq!(own.lock, Some(ItemLock::OtterflosFile), "{id}");
+            let caps = &own.capabilities;
+            assert!(caps.read, "{id}");
+            assert!(
+                !(caps.write || caps.rename || caps.reparent || caps.delete),
+                "{id}"
+            );
+        }
+        let artboard = item("artboard").await;
+        assert_eq!(artboard.lock, None);
+        assert!(artboard.capabilities.write && artboard.capabilities.delete);
+
+        let site = item("site").await;
+        assert_eq!(site.mark, None);
+        assert_eq!(site.version.metadata, "1");
+        let site_index = item("site-index").await;
+        assert_eq!(site_index.lock, None, "index.html outside a design");
+        assert!(site_index.capabilities.write);
+        assert_eq!(item("mkt").await.mark, None, "a team folder keeps its look");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_marker_file_arriving_or_leaving_reports_its_folder_again() {
+        let (engine, dir) = offline_engine();
+        let mut nodes = marked_nodes();
+        nodes.retain(|node| node.id != "manifest");
+        engine.state().replace_all(&nodes).unwrap();
+
+        // design.json arrives: the folder is a design now, and its index.html locked.
+        let arrived = vec![node(
+            "manifest",
+            Some("social"),
+            NodeKind::File,
+            "/Marketing/Social posts/design.json",
+        )];
+        let marked = engine.folders_marks_may_change(&arrived, &[]).unwrap();
+        assert_eq!(marked, ["social"]);
+        engine.state().upsert(&arrived).unwrap();
+        let (mut updated, deleted) = engine.changed_items(&arrived, Vec::new()).unwrap();
+        engine
+            .report_marked(&mut updated, &deleted, marked)
+            .unwrap();
+        let mut ids: Vec<&str> = updated.iter().map(|item| item.id.as_str()).collect();
+        ids.sort();
+        assert_eq!(ids, ["index", "manifest", "social"]);
+        let social = updated.iter().find(|item| item.id == "social").unwrap();
+        assert_eq!(social.mark, Some(FolderMark::Design));
+        let index = updated.iter().find(|item| item.id == "index").unwrap();
+        assert_eq!(index.lock, Some(ItemLock::OtterflosFile));
+
+        // project.md goes: its folder is reported without the mark.
+        let marked = engine
+            .folders_marks_may_change(&[], &["launch-md".to_string()])
+            .unwrap();
+        assert_eq!(marked, ["launch"]);
+        engine.state().remove_subtree("launch-md").unwrap();
+        let mut updated = Vec::new();
+        engine
+            .report_marked(&mut updated, &["launch-md".to_string()], marked)
+            .unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].mark, None);
+
+        // A plain edit marks nothing.
+        let mut edited = node(
+            "artboard",
+            Some("social"),
+            NodeKind::File,
+            "/Marketing/Social posts/instagram-post.html",
+        );
+        edited.version = Some(2);
+        assert!(
+            engine
+                .folders_marks_may_change(&[edited], &[])
+                .unwrap()
+                .is_empty()
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

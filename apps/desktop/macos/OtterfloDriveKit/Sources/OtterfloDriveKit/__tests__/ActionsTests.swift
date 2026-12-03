@@ -5,12 +5,16 @@ import XCTest
 /// The actions and badges the extension's Info.plist declares, read from the file itself, and what
 /// each action does.
 final class ActionsTests: XCTestCase {
-    /// `Config/Extension-Info.plist`, with the bundle id filled in as Xcode does.
-    func extensionInfo() throws -> [String: Any] {
-        let config = URL(fileURLWithPath: #filePath)
+    /// `apps/desktop/macos`.
+    var macos: URL {
+        URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Config/Extension-Info.plist")
+    }
+
+    /// `Config/Extension-Info.plist`, with the bundle id filled in as Xcode does.
+    func extensionInfo() throws -> [String: Any] {
+        let config = macos.appendingPathComponent("Config/Extension-Info.plist")
         let text = try String(contentsOf: config, encoding: .utf8).replacingOccurrences(of: "$(PRODUCT_BUNDLE_IDENTIFIER)", with: prefix)
         let plist = try PropertyListSerialization.propertyList(from: Data(text.utf8), format: nil)
         return try XCTUnwrap(plist as? [String: Any])
@@ -80,7 +84,7 @@ final class ActionsTests: XCTestCase {
         XCTAssertTrue(try rule(.copyLink).evaluate(with: selection([plain, downloaded])))
     }
 
-    func testEveryDecorationIsDeclaredWithASystemBadge() throws {
+    func testEveryDecorationIsDeclaredWithItsBadge() throws {
         let ext = try XCTUnwrap(try extensionInfo()["NSExtension"] as? [String: Any])
         let declared = try XCTUnwrap(ext["NSFileProviderDecorations"] as? [[String: Any]])
         var byId: [String: [String: Any]] = [:]
@@ -92,6 +96,9 @@ final class ActionsTests: XCTestCase {
             .syncing: ("Badge", "Syncing", "com.apple.icon-decoration.badge.syncing"),
             .onThisMac: ("Badge", "On this Mac", "com.apple.icon-decoration.badge.checkmark"),
             .keptLabel: ("Sharing", "Kept on this Mac", nil),
+            .tasksFolder: ("FolderBadge", "Tasks", "\(prefix).badge.tasks"),
+            .projectFolder: ("FolderBadge", "Project", "\(prefix).badge.project"),
+            .designFolder: ("FolderBadge", "Design", "\(prefix).badge.design"),
         ]
         for (decoration, (category, label, badge)) in expected {
             let entry = try XCTUnwrap(byId[decoration.identifier(prefix: prefix).rawValue])
@@ -101,12 +108,37 @@ final class ActionsTests: XCTestCase {
         }
     }
 
-    func testTheDesignTypeIsAPackage() throws {
+    // contracts/desktop.md, "Marks and locks on the drive".
+    func testEachFolderGlyphIsABadgeTypeWithItsIcon() throws {
         let types = try XCTUnwrap(try extensionInfo()["UTExportedTypeDeclarations"] as? [[String: Any]])
-        let design = try XCTUnwrap(types.first { $0["UTTypeIdentifier"] as? String == "com.otterflo.design" })
-        XCTAssertTrue((design["UTTypeConformsTo"] as? [String] ?? []).contains("com.apple.package"))
-        let tags = design["UTTypeTagSpecification"] as? [String: Any]
-        XCTAssertEqual(tags?["public.filename-extension"] as? [String], ["design"])
+        let glyphs = Decoration.allCases.compactMap(\.glyph)
+        XCTAssertEqual(glyphs, ["tasks", "project", "design"])
+        XCTAssertEqual(types.count, glyphs.count, "only the badges: a design is a plain folder, not a package")
+        for glyph in glyphs {
+            let type = try XCTUnwrap(types.first { $0["UTTypeIdentifier"] as? String == "\(prefix).badge.\(glyph)" }, glyph)
+            XCTAssertEqual(type["UTTypeConformsTo"] as? [String], ["com.apple.icon-decoration.badge"])
+            let icon = try XCTUnwrap(type["UTTypeIconFile"] as? String)
+            XCTAssertEqual(icon, "badge-\(glyph).icns")
+            // The extension's target copies every file in Extension/ into its resources.
+            XCTAssertTrue(FileManager.default.fileExists(atPath: macos.appendingPathComponent("Extension/\(icon)").path), icon)
+        }
+        XCTAssertFalse(types.contains { $0["UTTypeIdentifier"] as? String == "com.otterflo.design" })
+    }
+
+    func testTheSidebarSymbolIsInTheExtensionsAssetCatalog() throws {
+        let icons = try XCTUnwrap(try extensionInfo()["CFBundleIcons"] as? [String: Any])
+        let primary = try XCTUnwrap(icons["CFBundlePrimaryIcon"] as? [String: Any])
+        XCTAssertEqual(primary["CFBundleSymbolName"] as? String, "$(OTTERFLO_DRIVE_SYMBOL)")
+        // The build setting: the otter, or the stand-in SF Symbol (the later line wins).
+        let config = try String(contentsOf: macos.appendingPathComponent("Config/Extension.xcconfig"), encoding: .utf8)
+        let symbol = try XCTUnwrap(config.split(separator: "\n").last { $0.hasPrefix("OTTERFLO_DRIVE_SYMBOL = ") }?
+            .dropFirst("OTTERFLO_DRIVE_SYMBOL = ".count))
+        XCTAssertTrue(config.contains("// OTTERFLO_DRIVE_SYMBOL = water.waves") || symbol == "water.waves", "the stand-in is one line away")
+        if symbol != "water.waves" {
+            let set = macos.appendingPathComponent("Extension/Assets.xcassets/\(symbol).symbolset")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: set.appendingPathComponent("Contents.json").path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: set.appendingPathComponent("\(symbol).svg").path))
+        }
     }
 
     // MARK: Effects

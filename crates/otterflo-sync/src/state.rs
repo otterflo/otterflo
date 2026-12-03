@@ -13,6 +13,7 @@ use std::time::Duration;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::{Result, SyncError};
+use crate::marks::{DESIGN_FILE, Holds, PROJECT_FILE};
 use crate::model::{Author, ItemKind, Node, NodeKind, SyncConflict};
 use crate::token::now_ms;
 
@@ -321,6 +322,39 @@ impl State {
                 StoredItem::from_row,
             )?
             .collect::<rusqlite::Result<_>>()?;
+        Ok(rows)
+    }
+
+    /// What directly in a folder marks it (`design.json`, `project.md`, files in any case):
+    /// [`crate::marks`].
+    pub fn holds(&self, parent_id: &str) -> Result<Holds> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(
+            "SELECT lower(name) FROM items WHERE parent_id = ?1 AND kind = 'file' \
+             AND lower(name) IN (?2, ?3)",
+        )?;
+        let names = stmt
+            .query_map(params![parent_id, DESIGN_FILE, PROJECT_FILE], |row| {
+                row.get::<_, String>(0)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(Holds {
+            design: names.iter().any(|name| name == DESIGN_FILE),
+            project: names.iter().any(|name| name == PROJECT_FILE),
+        })
+    }
+
+    /// The files directly in a folder with one of `names` (lower case), in any case.
+    pub fn children_named(&self, parent_id: &str, names: &[&str]) -> Result<Vec<StoredItem>> {
+        let conn = self.conn();
+        let mut stmt = conn.prepare_cached(&format!(
+            "SELECT {ITEM_COLUMNS} FROM items WHERE parent_id = ?1"
+        ))?;
+        let rows = stmt
+            .query_map([parent_id], StoredItem::from_row)?
+            .filter_map(|row| row.ok())
+            .filter(|row| names.iter().any(|name| row.name.eq_ignore_ascii_case(name)))
+            .collect();
         Ok(rows)
     }
 

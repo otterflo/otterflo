@@ -45,12 +45,18 @@ public struct EngineItem: Equatable, Sendable {
     public var capabilities: EngineCapabilities?
     /// The display name of whoever changed it last, for Finder's "Last modified by".
     public var lastEditor: String?
+    /// The glyph Finder draws on a folder (contracts/desktop.md, "Marks and locks on the drive").
+    public var mark: FolderMark?
+    /// Otterflo's own: `capabilities` leave out what it can't do, and a change that reaches the
+    /// extension anyway is put back.
+    public var lock: ItemLock?
 
     public init(
         id: String, parentId: String?, name: String, kind: Kind, size: Int64? = nil,
         version: String, metadataVersion: String? = nil, created: Date? = nil, modified: Date? = nil,
         childCount: Int? = nil, syncState: SyncState = .upToDate, canWrite: Bool = true,
-        capabilities: EngineCapabilities? = nil, lastEditor: String? = nil
+        capabilities: EngineCapabilities? = nil, lastEditor: String? = nil, mark: FolderMark? = nil,
+        lock: ItemLock? = nil
     ) {
         self.id = id
         self.parentId = parentId
@@ -66,6 +72,8 @@ public struct EngineItem: Equatable, Sendable {
         self.canWrite = canWrite
         self.capabilities = capabilities
         self.lastEditor = lastEditor
+        self.mark = mark
+        self.lock = lock
     }
 
     public var fullVersion: EngineVersion { EngineVersion(content: version, metadata: metadataVersion) }

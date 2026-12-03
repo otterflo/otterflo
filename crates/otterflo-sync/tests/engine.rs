@@ -469,6 +469,105 @@ async fn renames_moves_and_deletes_go_through_the_node_endpoints() {
     assert!(!changes.updated.iter().any(|i| i.id == file.id));
 }
 
+/// `contracts/desktop.md`, "Marks and locks on the drive": a design's own files and the team's
+/// tasks folder carry their mark and lock, and a change that reaches the engine anyway is put
+/// back or refused. A design goes as a whole.
+#[tokio::test]
+async fn otterflos_own_items_are_put_back() {
+    use otterflo_sync::{FolderMark, ItemLock};
+    let account = account_or_skip!("own-items");
+    let storage = account.storage().await;
+    let dir = temp_dir("own-items");
+    let design = storage
+        .create_folder(&account.marketing, "Social posts")
+        .await;
+    let design_id = design["id"].as_str().unwrap().to_string();
+    storage.upload(&design_id, "design.json", b"{}").await;
+    storage
+        .upload(&design_id, "index.html", b"<html></html>")
+        .await;
+    if storage.resolve("/Marketing/tasks").await.is_none() {
+        storage.create_folder(&account.marketing, "tasks").await;
+    }
+    let engine = account.engine(&dir.join("state"), "Test Mac");
+    engine.enumerate_working_set(None).await.unwrap();
+    let id_at = |path: &'static str| {
+        let storage = &storage;
+        async move {
+            storage.resolve(path).await.unwrap()["id"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        }
+    };
+
+    let folder = engine.item(&design_id).await.unwrap();
+    assert_eq!(folder.mark, Some(FolderMark::Design));
+    let manifest = engine
+        .item(&id_at("/Marketing/Social posts/design.json").await)
+        .await
+        .unwrap();
+    assert_eq!(manifest.lock, Some(ItemLock::OtterflosFile));
+    assert!(!manifest.capabilities.write && !manifest.capabilities.delete);
+    let tasks = engine.item(&id_at("/Marketing/tasks").await).await.unwrap();
+    assert_eq!(tasks.mark, Some(FolderMark::Tasks));
+    assert_eq!(tasks.lock, Some(ItemLock::FixedFolder));
+
+    // A rename or new content is put back: the item as it is, its content fetched again.
+    let edit = write(&dir, "design.json", b"{\"broken\":");
+    let outcome = engine
+        .modify_item(
+            &manifest.id,
+            &manifest.version,
+            &ItemChanges {
+                name: Some("old.json".into()),
+                contents_path: Some(edit.to_string_lossy().into_owned()),
+                ..ItemChanges::default()
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(outcome.item.name, "design.json");
+    assert!(outcome.should_fetch_content);
+    assert_eq!(
+        storage.read(&manifest.id).await,
+        b"{}",
+        "nothing reached Otterflo"
+    );
+    let renamed = engine
+        .modify_item(
+            &tasks.id,
+            &tasks.version,
+            &ItemChanges {
+                name: Some("todo".into()),
+                ..ItemChanges::default()
+            },
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(renamed.item.name, "tasks");
+    assert!(storage.resolve("/Marketing/tasks").await.is_some());
+
+    // Deleting one alone is refused; the design goes as a whole.
+    assert!(matches!(
+        engine.delete_item(&manifest.id, &manifest.version).await,
+        Err(SyncError::DeletionRejected { .. })
+    ));
+    assert!(matches!(
+        engine.delete_item(&tasks.id, &tasks.version).await,
+        Err(SyncError::DeletionRejected { .. })
+    ));
+    engine
+        .delete_item(&folder.id, &folder.version)
+        .await
+        .unwrap();
+    assert!(storage.resolve("/Marketing/Social posts").await.is_none());
+}
+
 #[tokio::test]
 async fn two_writers_keep_both() {
     let account = account_or_skip!("conflicts");
