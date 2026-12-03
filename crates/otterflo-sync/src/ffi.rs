@@ -230,14 +230,17 @@ impl DriveEngine {
         on_runtime(async move { engine.resolve_conflict(id, choice).await }).await
     }
 
-    /// Whether a new item `name` in the folder `parent_id` is on the "Never synced" list. File
-    /// Provider items that are should fail with `.excludedFromSync`.
+    /// Whether a new item `name` in the folder `parent_id` is on the "Never synced" list, or at a
+    /// repo folder's path or in one, such as the app's link to the repo's clone
+    /// (contracts/desktop.md, "Repo folders on a drive"). File Provider items that are should fail
+    /// with `.excludedFromSync`.
     pub fn never_syncs(&self, parent_id: String, name: String) -> bool {
         self.engine.never_syncs(&parent_id, &name)
     }
 
     /// The workspace's repo folders (`/Development/web`), which the app shares with the
-    /// extension: read only on the drive from the next item the engine hands out. Returns
+    /// extension: the drive leaves them out, with everything in them, so the app's link to each
+    /// repo's clone can take its path (contracts/desktop.md, "Repo folders on a drive"). Returns
     /// whether they changed (the extension then lists the drive again).
     pub fn set_repo_folders(&self, paths: Vec<String>) -> bool {
         self.engine.set_repo_folders(paths)
