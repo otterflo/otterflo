@@ -249,15 +249,18 @@ async fn a_workspace_folder_in_the_app_syncs_with_the_dev_stack() {
     let (user, ws) = (person.user_id.as_str(), person.workspace_id.as_str());
     agent_files.set_agent(user, ws, "acme", "codex", true).await.unwrap();
     let codex = std::fs::read_to_string(root.join(".codex/config.toml")).unwrap();
-    assert!(codex.contains("[mcp_servers.otterflo]") && codex.contains(&format!("/mcp/w/{ws}")) && codex.contains("client_id = "), "{codex}");
+    // The entry starts the app's helper over stdio (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac").
+    assert!(codex.contains("[mcp_servers.otterflo]") && codex.contains("command = ") && codex.contains(ws), "{codex}");
     assert!(lock::is_locked(&root.join(".codex/config.toml")));
     agent_files.set_agent(user, ws, "acme", "claude-code", true).await.unwrap();
     agent_files.set_agent(user, ws, "acme", "github-copilot", true).await.unwrap();
     let mcp: Value = serde_json::from_str(&std::fs::read_to_string(root.join(".mcp.json")).unwrap()).unwrap();
-    let client_id = mcp["mcpServers"]["otterflo"]["oauth"]["clientId"].as_str().unwrap().to_string();
+    let entry = &mcp["mcpServers"]["otterflo"];
+    assert_eq!(entry["type"], json!("stdio"), "{mcp}");
+    assert!(entry["args"].as_array().unwrap().iter().any(|arg| arg == &json!(ws)), "{mcp}");
+    // The app still makes one client per pointer file: the helper's tokens are for it.
     let clients = person.agent_clients(&token).await;
     assert_eq!(clients.len(), 2, "one client per pointer file: {clients:?}");
-    assert!(clients.iter().any(|client| client["clientId"] == json!(client_id)));
     let view = serde_json::to_value(agent_files.agents(user, ws).await).unwrap();
     let row = |id: &str| view["agents"].as_array().unwrap().iter().find(|row| row["id"] == json!(id)).cloned().unwrap();
     assert_eq!((row("codex")["on"].clone(), row("codex")["state"].clone()), (json!(true), json!("waiting")));
