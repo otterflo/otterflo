@@ -121,26 +121,73 @@ final class GeneratedItemsTests: XCTestCase {
         XCTAssertTrue(old.updated.contains { $0.id == "generated:CLAUDE.md" })
     }
 
-    func testRepoFoldersAreReadOnlyAndTheirChangeListsTheDriveAgain() async throws {
+    func testRepoFoldersLeaveTheDriveAndComeBackWhenUnmounted() async throws {
+        try h.serverWrite("Development/apps/api/main.go", "package main")
+        let development = try h.id("Development"), apps = try h.id("Development/apps")
+        let web = try h.id("Development/web"), readme = try h.id("Development/web/README.md")
+        let notes = try h.id("Development/notes.md")
         let anchor = try await engine.currentCursor()
-        try JSONEncoder().encode(RepoFoldersFile(repos: ["/Development/web"])).write(to: reposFile)
+        try JSONEncoder().encode(RepoFoldersFile(repos: ["/Development/web", "/development/APPS/api"])).write(to: reposFile)
         do {
             _ = try await engine.changes(since: anchor)
             XCTFail("the anchor stayed")
         } catch EngineError.cursorExpired {}
 
-        let development = try await engine.children(of: engine.rootId, page: nil).items.first { $0.name == "Development" }!
-        let inside = try await engine.children(of: development.id, page: nil).items
-        let web = try XCTUnwrap(inside.first { $0.name == "web" })
-        let notes = try XCTUnwrap(inside.first { $0.name == "notes.md" })
-        XCTAssertEqual(h.core.driveItem(web).capabilities, [.allowsReading, .allowsContentEnumerating])
-        let readme = try await engine.children(of: web.id, page: nil).items.first!
-        XCTAssertEqual(h.core.driveItem(readme).capabilities, [.allowsReading])
-        XCTAssertTrue(h.core.driveItem(notes).capabilities.contains(.allowsDeleting), "a file beside the repo is the person's")
+        // The system lists the drive again: the repo folders and what is in them are gone.
+        let inside = try await engine.children(of: development, page: nil).items
+        XCTAssertEqual(inside.map(\.name), ["apps", "notes.md"])
+        let all = try await engine.workingSet(page: nil).items.map(\.name)
+        XCTAssertTrue(all.contains("notes.md") && all.contains("apps"))
+        XCTAssertFalse(["web", "README.md", "api", "main.go"].contains { all.contains($0) }, "\(all)")
+        for id in [web, readme] {
+            do {
+                _ = try await engine.item(id: id)
+                XCTFail("found \(id)")
+            } catch EngineError.notFound {}
+        }
+        do {
+            _ = try await engine.children(of: web, page: nil)
+            XCTFail("listed")
+        } catch EngineError.notFound {}
 
+        // A folder holding one stays, and its path can't change.
+        let holder = h.core.driveItem(try XCTUnwrap(inside.first { $0.name == "apps" })).capabilities
+        XCTAssertFalse(holder.contains(.allowsRenaming) || holder.contains(.allowsReparenting) || holder.contains(.allowsDeleting))
+        XCTAssertTrue(holder.contains(.allowsAddingSubItems))
+        let beside = h.core.driveItem(try XCTUnwrap(inside.first { $0.name == "notes.md" })).capabilities
+        XCTAssertTrue(beside.contains(.allowsDeleting), "a file beside the repo is the person's")
+
+        // The app's link at a repo folder's path, or anything else made there, stays on this Mac.
+        let linkAtWeb = await engine.isNeverSynced(parentId: development, name: "web")
+        let linkAtApi = await engine.isNeverSynced(parentId: apps, name: "API")
+        let website = await engine.isNeverSynced(parentId: development, name: "website")
+        let plan = await engine.isNeverSynced(parentId: development, name: "plan.md")
+        XCTAssertTrue(linkAtWeb && linkAtApi)
+        XCTAssertFalse(website || plan)
+
+        // Changes in a repo folder report it gone, never updated.
         let fresh = try await engine.currentCursor()
-        let quiet = try await engine.changes(since: fresh)
-        XCTAssertEqual(quiet.deleted, [])
+        try h.serverWrite("Development/web/README.md", "# web, edited")
+        try h.serverWrite("Development/notes.md", "notes, edited")
+        let changed = try await engine.changes(since: fresh)
+        XCTAssertEqual(changed.updated.map(\.id), [notes])
+        XCTAssertTrue(changed.deleted.contains(readme))
+
+        // Unmounted: the anchor expires again and the folder is back as an ordinary one.
+        try JSONEncoder().encode(RepoFoldersFile(repos: [])).write(to: reposFile)
+        do {
+            _ = try await engine.changes(since: changed.cursor)
+            XCTFail("the anchor stayed")
+        } catch EngineError.cursorExpired {}
+        let back = try await engine.children(of: development, page: nil).items
+        XCTAssertEqual(back.map(\.name), ["apps", "notes.md", "web"])
+        XCTAssertTrue(h.core.driveItem(try XCTUnwrap(back.first { $0.name == "web" })).capabilities.contains(.allowsDeleting))
+        let again = try await engine.workingSet(page: nil).items.map(\.name)
+        XCTAssertTrue(again.contains("README.md") && again.contains("main.go"))
+        let item = try await engine.item(id: readme)
+        XCTAssertEqual(item.name, "README.md")
+        let free = await engine.isNeverSynced(parentId: development, name: "web")
+        XCTAssertFalse(free)
     }
 
     func testRepoPlacesFollowTheEngine() {

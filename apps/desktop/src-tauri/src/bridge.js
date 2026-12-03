@@ -53,7 +53,7 @@
     dismissMovedFile: (workspaceId, path, options) => call("dismissMovedFile", workspaceId, path, options ?? null),
     openIn: (workspaceId, app, options) => call("openIn", workspaceId, app ?? null, options ?? null),
     // This Mac
-    syncStatus: () => call("syncStatus"),
+    syncStatus: (options) => call("syncStatus", options ?? null),
     pauseSync: (on) => call("pauseSync", on),
     // Run my tasks on this Mac (D19)
     macRuns: (workspaceId, options) => call("macRuns", workspaceId, options ?? null),

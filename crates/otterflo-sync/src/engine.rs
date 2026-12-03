@@ -132,7 +132,7 @@ pub struct Engine {
     cache: ChunkCache,
     client: Client,
     tokens: Arc<Tokens>,
-    /// The workspace's repo folders (`/Development/web`), in lower case: read only on a drive
+    /// The workspace's repo folders (`/Development/web`), in lower case: a drive leaves them out
     /// ([`Engine::set_repo_folders`]).
     repo_folders: std::sync::RwLock<Vec<String>>,
 }
@@ -140,13 +140,15 @@ pub struct Engine {
 /// Where an item is against the repo folders: git owns what is inside one, and the storage
 /// service refuses every change there, and to the folder itself or a folder holding one
 /// (`409 repo_folder`, `holds_repo_folder`; contracts/agents-anywhere.md, "Read only on the
-/// computer").
+/// computer"). On a drive a repo folder is left out, so the app's link to a clone outside the
+/// drive can take its path (contracts/desktop.md, "Repo folders on a drive").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RepoPlace {
     Outside,
-    /// A folder with a repo folder somewhere inside it: it can't be renamed, moved or deleted.
+    /// A folder with a repo folder somewhere inside it: it can't be renamed, moved or deleted,
+    /// so the repo folder's path, where the link is, stays put.
     Holds,
-    /// A repo folder, or in one: nothing can change.
+    /// A repo folder, or in one: left out of the drive.
     Inside,
 }
 
@@ -214,8 +216,12 @@ impl Engine {
     }
 
     /// The workspace's repo folders (`/Development/web`), as the app learned them from the
-    /// product API: on a drive they are read only, and so is everything in them; a folder
-    /// holding one can't be renamed, moved or deleted. Returns whether they changed.
+    /// product API (contracts/desktop.md, "Repo folders on a drive"). A drive leaves them out,
+    /// with everything in them: they leave listings, the working set and changes, and a new
+    /// local item at one's path never syncs ([`Self::never_syncs`]), so the app's link to a clone
+    /// outside the drive can take the path. A folder holding one can't be renamed, moved or
+    /// deleted. Returns whether they changed: the caller then has the drive listed again, which
+    /// drops new repo folders and brings back ones that are no longer repos.
     pub fn set_repo_folders(&self, paths: Vec<String>) -> bool {
         let mut paths: Vec<String> = paths
             .iter()
@@ -253,6 +259,27 @@ impl Engine {
     /// token says: the mirror's read-only modes (contracts/agents-anywhere.md).
     pub(crate) fn writes_root(&self, root_id: &str) -> bool {
         self.tokens.roots().allows(root_id, "write")
+    }
+
+    fn repo_place(&self, path: &str) -> RepoPlace {
+        repo_place(
+            &self
+                .repo_folders
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+            path,
+        )
+    }
+
+    /// Whether `path` is a repo folder or in one: a drive leaves it out.
+    fn in_repo_folder(&self, path: &str) -> bool {
+        self.repo_place(path) == RepoPlace::Inside
+    }
+
+    /// Whether the drive leaves out the item at `path`: on the "Never synced" list, or a repo
+    /// folder or in one (contracts/desktop.md, "Repo folders on a drive").
+    fn leaves_out(&self, path: &str) -> bool {
+        is_never_synced(path) || self.in_repo_folder(path)
     }
 
     // ---- items ----
@@ -296,13 +323,8 @@ impl Engine {
         let write = roots.allows(&stored.root_id, "write");
         let team = stored.is_team_folder();
         let folder = stored.kind == ItemKind::Folder;
-        let repo = repo_place(
-            &self
-                .repo_folders
-                .read()
-                .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            &path,
-        );
+        let repo = self.repo_place(&path);
+        // A drive leaves repo folders out; one handed out anyway (a write's answer) can't change.
         let capabilities = if repo == RepoPlace::Inside {
             ItemCapabilities {
                 read,
@@ -416,6 +438,14 @@ impl Engine {
         if is_never_synced(&item.path) {
             return Err(SyncError::not_found(format!("{} never syncs", item.path)));
         }
+        if self.in_repo_folder(&item.path) {
+            // The system drops it, so the app's link can take its path. It stays in the state,
+            // and comes back once it is no longer a repo folder.
+            return Err(SyncError::not_found(format!(
+                "{} is a repo folder, which a drive leaves out",
+                item.path
+            )));
+        }
         Ok(item)
     }
 
@@ -435,7 +465,8 @@ impl Engine {
 
     /// What is in a folder ([`ROOT_ITEM_ID`] for the team folders), a page at a time. The
     /// first page (`page = None`) reads the folder from the server; later pages come from the
-    /// state it stored. While offline, the folder as last listed.
+    /// state it stored. While offline, the folder as last listed. What never syncs and repo
+    /// folders are left out, and a repo folder itself is not found.
     pub async fn enumerate_items(
         &self,
         container_id: &str,
@@ -475,13 +506,18 @@ impl Engine {
                 .path_of(id)?
                 .ok_or_else(|| SyncError::not_found(format!("folder {id} is not in Otterflo")))?,
         };
+        if self.in_repo_folder(&parent_path) {
+            return Err(SyncError::not_found(format!(
+                "{parent_path} is a repo folder, which a drive leaves out"
+            )));
+        }
         let rows = self.state.children(parent, offset, PAGE_SIZE + 1)?;
         let more = rows.len() > PAGE_SIZE;
         let items = rows
             .iter()
             .take(PAGE_SIZE)
             .map(|row| (row, join(&parent_path, &row.name)))
-            .filter(|(_, path)| !is_never_synced(path))
+            .filter(|(_, path)| !self.leaves_out(path))
             .map(|(row, path)| self.to_item(row, path))
             .collect();
         Ok(ItemPage {
@@ -490,9 +526,9 @@ impl Engine {
         })
     }
 
-    /// The working set: every item of the drive. The first page reads the whole tree and
-    /// sets the cursor to match it, so [`Self::current_anchor`] after it reports exactly the
-    /// changes after this snapshot.
+    /// The working set: every item of the drive, but what never syncs and repo folders. The
+    /// first page reads the whole tree and sets the cursor to match it, so
+    /// [`Self::current_anchor`] after it reports exactly the changes after this snapshot.
     pub async fn enumerate_working_set(&self, page: Option<&str>) -> Result<ItemPage> {
         let offset = parse_page(page)?;
         if offset == 0 {
@@ -516,7 +552,7 @@ impl Engine {
             .iter()
             .take(PAGE_SIZE)
             .filter_map(|row| paths.get(&row.id).map(|path| (row, path.clone())))
-            .filter(|(_, path)| !is_never_synced(path))
+            .filter(|(_, path)| !self.leaves_out(path))
             .map(|(row, path)| self.to_item(row, path))
             .collect();
         Ok(ItemPage {
@@ -538,6 +574,7 @@ impl Engine {
     /// What changed in the drive after `anchor`, from `GET /v1/tree?since=`. The state is
     /// updated and its cursor moves forward. [`SyncError::AnchorExpired`] means the anchor
     /// can't be used (malformed, or from another server): enumerate the working set again.
+    /// A change to a repo folder, or to anything in one, is reported as deleted.
     pub async fn enumerate_changes(&self, anchor: &str) -> Result<ChangeSet> {
         let cursor = parse_anchor(anchor).ok_or(SyncError::AnchorExpired)?;
         let tree = match self.client.tree_since(&cursor).await {
@@ -554,21 +591,39 @@ impl Engine {
             self.state.remove_subtree(id)?;
         }
         self.state.advance_cursor(&tree.cursor)?;
-        let mut updated = Vec::with_capacity(tree.nodes.len());
-        for node in &tree.nodes {
+        let (updated, deleted) = self.changed_items(&tree.nodes, tree.removed)?;
+        Ok(ChangeSet {
+            updated,
+            deleted,
+            anchor: anchor_for(&tree.cursor),
+            more_coming: false,
+        })
+    }
+
+    /// The items of changed nodes (already in the state), and the ids gone. What never syncs is
+    /// left out; a repo folder, or anything in one, joins the ids gone, so the system drops it
+    /// if it still has it (contracts/desktop.md, "Repo folders on a drive").
+    fn changed_items(
+        &self,
+        nodes: &[Node],
+        mut deleted: Vec<String>,
+    ) -> Result<(Vec<SyncItem>, Vec<String>)> {
+        let mut updated = Vec::with_capacity(nodes.len());
+        for node in nodes {
             if is_never_synced(&node.path) {
+                continue;
+            }
+            if self.in_repo_folder(&node.path) {
+                if !deleted.contains(&node.id) {
+                    deleted.push(node.id.clone());
+                }
                 continue;
             }
             if let Some(stored) = self.state.item(&node.id)? {
                 updated.push(self.to_item(&stored, node.path.clone()));
             }
         }
-        Ok(ChangeSet {
-            updated,
-            deleted: tree.removed,
-            anchor: anchor_for(&tree.cursor),
-            more_coming: false,
-        })
+        Ok((updated, deleted))
     }
 
     /// Brings the state up to date: the whole tree the first time, then the changes since the
@@ -586,7 +641,7 @@ impl Engine {
         let updated = tree
             .nodes
             .iter()
-            .filter(|node| !is_never_synced(&node.path))
+            .filter(|node| !self.leaves_out(&node.path))
             .filter_map(|node| {
                 self.state
                     .item(&node.id)
@@ -987,7 +1042,7 @@ impl Engine {
         }
         let parent_path = self.path_of(parent_id).await?;
         let path = join(&parent_path, name);
-        if is_never_synced(&path) {
+        if self.leaves_out(&path) {
             return Err(SyncError::NeverSynced {
                 name: name.to_string(),
             });
@@ -1218,7 +1273,7 @@ impl Engine {
         }
         let parent_id = new_parent.or(node.parent_id.as_deref()).unwrap_or_default();
         let parent_path = self.path_of(parent_id).await?;
-        if is_never_synced(&join(&parent_path, name)) {
+        if self.leaves_out(&join(&parent_path, name)) {
             return Err(SyncError::NeverSynced {
                 name: name.to_string(),
             });
@@ -1313,8 +1368,10 @@ impl Engine {
         self.state.dismiss_conflict(id)
     }
 
-    /// Whether a new item named `name` in the folder `parent_id` would never sync. In a folder
-    /// the engine hasn't seen, the name alone decides.
+    /// Whether a new item named `name` in the folder `parent_id` would never sync: on the
+    /// "Never synced" list, or at a repo folder's path or in one (case-insensitive), such as the
+    /// app's link to the repo's clone (contracts/desktop.md, "Repo folders on a drive"). In a
+    /// folder the engine hasn't seen, the name alone decides.
     pub fn never_syncs(&self, parent_id: &str, name: &str) -> bool {
         let parent_path = if parent_id == ROOT_ITEM_ID {
             Some("/".to_string())
@@ -1322,7 +1379,7 @@ impl Engine {
             self.state.path_of(parent_id).ok().flatten()
         };
         match parent_path {
-            Some(parent_path) => is_never_synced(&join(&parent_path, name)),
+            Some(parent_path) => self.leaves_out(&join(&parent_path, name)),
             None => is_never_synced_name(name),
         }
     }
@@ -1467,7 +1524,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repo_folders_and_what_holds_them_are_read_only_on_a_drive() {
+    fn where_items_are_against_repo_folders() {
         let repos = vec!["/development/web".to_string()];
         assert_eq!(repo_place(&repos, "/Development/web"), RepoPlace::Inside);
         assert_eq!(
@@ -1482,6 +1539,180 @@ mod tests {
         assert_eq!(repo_place(&repos, "/Marketing/plan.md"), RepoPlace::Outside);
         assert_eq!(repo_place(&repos, "/"), RepoPlace::Outside);
         assert_eq!(repo_place(&[], "/Development/web"), RepoPlace::Outside);
+    }
+
+    /// Credentials that never answer: every server call is offline, so the engine answers from
+    /// its state.
+    struct Offline;
+
+    #[async_trait::async_trait]
+    impl Credentials for Offline {
+        async fn storage_token(
+            &self,
+            _: crate::token::TokenRequest,
+        ) -> std::result::Result<crate::token::StorageToken, crate::token::CredentialsError>
+        {
+            Err(crate::token::CredentialsError::Failed {
+                message: "offline".into(),
+            })
+        }
+
+        async fn move_ticket(
+            &self,
+            _: String,
+            _: String,
+        ) -> std::result::Result<String, crate::token::CredentialsError> {
+            Err(crate::token::CredentialsError::Failed {
+                message: "offline".into(),
+            })
+        }
+    }
+
+    fn node(id: &str, parent: Option<&str>, kind: NodeKind, path: &str) -> Node {
+        Node {
+            id: id.into(),
+            parent_id: parent.map(str::to_string),
+            root_id: "dev".into(),
+            kind,
+            name: path.rsplit('/').next().unwrap_or_default().into(),
+            path: path.into(),
+            size: (kind == NodeKind::File).then_some(1),
+            version: (kind == NodeKind::File).then_some(1),
+            media_type: None,
+            content_hash: None,
+            created_at: None,
+            updated_at: None,
+            updated_by: None,
+        }
+    }
+
+    /// `/Development/apps/web` (a repo folder, with its README) beside `/Development/apps/notes.md`.
+    fn nodes() -> Vec<Node> {
+        vec![
+            node("dev", None, NodeKind::Folder, "/Development"),
+            node("apps", Some("dev"), NodeKind::Folder, "/Development/apps"),
+            node(
+                "web",
+                Some("apps"),
+                NodeKind::Folder,
+                "/Development/apps/web",
+            ),
+            node(
+                "readme",
+                Some("web"),
+                NodeKind::File,
+                "/Development/apps/web/README.md",
+            ),
+            node(
+                "notes",
+                Some("apps"),
+                NodeKind::File,
+                "/Development/apps/notes.md",
+            ),
+        ]
+    }
+
+    fn offline_engine() -> (Arc<Engine>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "otterflo-sync-repos-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let engine = Engine::open(
+            EngineConfig {
+                workspace_id: "ws-1".into(),
+                state_dir: dir.to_string_lossy().into_owned(),
+                temp_dir: None,
+                device_name: Some("Alex's Mac".into()),
+                cache_max_bytes: None,
+                display_name: Some("Acme".into()),
+            },
+            Arc::new(Offline),
+        )
+        .unwrap();
+        engine.state().replace_all(&nodes()).unwrap();
+        engine.state().set_cursor("7").unwrap();
+        (engine, dir)
+    }
+
+    fn ids(page: &ItemPage) -> Vec<&str> {
+        let mut ids: Vec<&str> = page.items.iter().map(|item| item.id.as_str()).collect();
+        ids.sort();
+        ids
+    }
+
+    #[tokio::test]
+    async fn a_drive_leaves_repo_folders_out_until_they_are_no_longer_repos() {
+        let (engine, dir) = offline_engine();
+        assert!(engine.set_repo_folders(vec!["development/APPS/web/".into()]));
+        assert!(!engine.set_repo_folders(vec!["/Development/apps/web".into()]));
+
+        // Gone from its folder's listing, the working set and item lookups.
+        let apps = engine.enumerate_items("apps", None).await.unwrap();
+        assert_eq!(ids(&apps), ["notes"]);
+        let all = engine.enumerate_working_set(None).await.unwrap();
+        assert_eq!(ids(&all), ["apps", "dev", "notes"]);
+        for id in ["web", "readme"] {
+            assert!(
+                matches!(engine.item(id).await, Err(SyncError::NotFound { .. })),
+                "{id}"
+            );
+        }
+        assert!(matches!(
+            engine.enumerate_items("web", None).await,
+            Err(SyncError::NotFound { .. })
+        ));
+
+        // The folder holding it stays, and still can't be renamed, moved or deleted.
+        let holder = engine.item("apps").await.unwrap();
+        assert!(!holder.capabilities.rename);
+        assert!(!holder.capabilities.reparent);
+        assert!(!holder.capabilities.delete);
+        assert!(holder.capabilities.add_children);
+        let notes = engine.item("notes").await.unwrap();
+        assert!(
+            notes.capabilities.delete,
+            "a file beside the repo is the person's"
+        );
+
+        // A local item at its path (the app's link) never syncs, whatever its case.
+        assert!(engine.never_syncs("apps", "web"));
+        assert!(engine.never_syncs("apps", "WEB"));
+        assert!(engine.never_syncs("web", "src"));
+        assert!(!engine.never_syncs("apps", "website"));
+        assert!(!engine.never_syncs("dev", "web"));
+        assert!(engine.never_syncs("apps", ".DS_Store"));
+
+        // Unmounted: it comes back on the next listing.
+        assert!(engine.set_repo_folders(Vec::new()));
+        let apps = engine.enumerate_items("apps", None).await.unwrap();
+        assert_eq!(ids(&apps), ["notes", "web"]);
+        let all = engine.enumerate_working_set(None).await.unwrap();
+        assert_eq!(ids(&all), ["apps", "dev", "notes", "readme", "web"]);
+        let web = engine.item("web").await.unwrap();
+        assert!(web.capabilities.rename && web.capabilities.add_children);
+        assert!(engine.item("apps").await.unwrap().capabilities.rename);
+        assert!(!engine.never_syncs("apps", "web"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn changes_to_a_repo_folder_or_in_it_report_it_gone() {
+        let (engine, dir) = offline_engine();
+        engine.set_repo_folders(vec!["/Development/apps/web".into()]);
+        let changed = nodes();
+        let (updated, deleted) = engine
+            .changed_items(&changed, vec!["gone".into(), "readme".into()])
+            .unwrap();
+        let mut updated: Vec<&str> = updated.iter().map(|item| item.id.as_str()).collect();
+        updated.sort();
+        assert_eq!(updated, ["apps", "dev", "notes"]);
+        assert_eq!(deleted, ["gone", "readme", "web"]);
+
+        engine.set_repo_folders(Vec::new());
+        let (updated, deleted) = engine.changed_items(&changed, Vec::new()).unwrap();
+        assert_eq!(updated.len(), 5);
+        assert!(deleted.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

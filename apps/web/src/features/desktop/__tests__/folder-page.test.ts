@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { FolderRow } from "../bridge";
-import { RowStatus } from "../folder-page";
+import { DriveRepoRows, RowStatus } from "../folder-page";
 
 const team = (overrides: Partial<FolderRow>): FolderRow => ({
   name: "Marketing",
@@ -37,5 +37,47 @@ describe("a team folder being left out (D27, D28)", () => {
   it("has no Cancel once it syncs or is left out", () => {
     expect(render(team({ state: "syncing", pending: 2 }))).not.toContain(">Cancel<");
     expect(render(team({ state: "leftOut" }))).not.toContain(">Cancel<");
+  });
+});
+
+describe("a drive's repos (Repo folders on a drive)", () => {
+  const repo = (overrides: Partial<FolderRow>): FolderRow =>
+    team({
+      name: "web",
+      path: "/Development/web",
+      kind: "repo",
+      keptBy: "git",
+      branch: "main",
+      localPath: "/Users/alex/Otterflo/.repos/Acme Software/Development/web",
+      linked: true,
+      ...overrides,
+    });
+  const rows = (list: FolderRow[]) =>
+    renderToStaticMarkup(
+      createElement(DriveRepoRows, { rows: list, displayPath: "~/Otterflo/Acme Software", working: null, onPull: vi.fn(), onRetry: vi.fn(), onReveal: vi.fn() }),
+    );
+
+  it("shows D18b's repo rows: git and the branch, the state, and Show in Finder for the clone", () => {
+    const html = rows([repo({ branch: "alex/rate-limits" }), repo({ name: "api", path: "/Development/api", state: "behind", behind: 2 })]);
+    expect(html).toContain("Repos in ~/Otterflo/Acme Software");
+    expect(html).toContain("git · alex/rate-limits");
+    expect(html).toContain("Up to date");
+    expect(html).toContain("2 new commits on GitHub");
+    expect(html).toContain(">Pull<");
+    expect(html).toContain('aria-label="Show web in Finder"');
+    expect(html).toContain("~/Otterflo/.repos");
+  });
+
+  it("offers Try again for a blocked repo, and one Show in Finder", () => {
+    const html = rows([repo({ state: "blocked", message: "~/Otterflo/Acme Software/Development/web isn’t empty. Move what’s there, then try again." })]);
+    expect(html).toContain("Folder isn’t empty");
+    expect(html).toContain(">Try again<");
+    expect(html).toContain('aria-label="Show in Finder"');
+    expect(html).not.toContain('aria-label="Show web in Finder"');
+  });
+
+  it("says so while the clone isn't in the drive yet", () => {
+    expect(rows([repo({ linked: false })])).toContain("Not in the drive yet");
+    expect(rows([repo({ linked: false, state: "cloning", progress: 0.4 })])).not.toContain("Not in the drive yet");
   });
 });

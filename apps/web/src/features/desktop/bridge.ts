@@ -94,6 +94,18 @@ export interface DriveSyncStatus {
   spaceUsed: number | null;
   /** Today's edits by Claude Code on this Mac (D14). */
   claudeCodeEdits: ClaudeCodeFileEdits[];
+  /**
+   * A drive's repos, as D18b's repo rows: each cloned outside the drive and linked in at its path
+   * (contracts/desktop.md, "Repo folders on a drive"). Left out for a workspace folder, and by
+   * apps from before drives had repos.
+   */
+  repos?: FolderRow[];
+}
+
+/** `syncStatus()`'s options. Apps from before drives had repos ignore them. */
+export interface SyncStatusOptions {
+  /** A drive's id: read its repos and check each one and its link now (the drive's page opened). */
+  refreshRepos?: string;
 }
 
 /** Which account's workspace, when two signed-in accounts share one. */
@@ -173,6 +185,10 @@ export interface FolderRow {
   bytes?: number | null;
   /** A team folder holds a repo folder or a git checkout: its files never go to the Trash. */
   repoInside?: boolean;
+  /** A drive's repo: where Show in Finder goes, the clone (or what is in the way of its link, when that is blocked). */
+  localPath?: string | null;
+  /** A drive's repo: its link is in the drive (false while the path there isn't free yet). */
+  linked?: boolean;
 }
 
 /** D18b: a workspace folder on this Mac. */
@@ -228,7 +244,7 @@ export interface OtterfloDesktop {
   disconnect(workspaceId: string, options?: AccountOption): Promise<void>;
   /** `app` left out: the one used last. */
   openIn(workspaceId: string, app?: OpenApp | null, options?: AccountOption): Promise<void>;
-  syncStatus(): Promise<DriveSyncStatus[]>;
+  syncStatus(options?: SyncStatusOptions): Promise<DriveSyncStatus[]>;
   pauseSync(on: boolean): Promise<void>;
 }
 

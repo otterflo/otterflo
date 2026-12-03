@@ -74,6 +74,23 @@ final class DriveCoreTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: h.files.appendingPathComponent("Marketing/.DS_Store").path))
     }
 
+    func testTheLinkAtARepoFoldersPathStaysOnThisMac() async throws {
+        _ = h.engine.setRepoFolders(["/Sales/app"])
+        for (name, type) in [("app", UTType.folder), ("App", UTType.symbolicLink), ("APP", UTType.plainText)] {
+            do {
+                _ = try await h.core.create(template: Template(parent: try identifier("Sales"), name: name, type: type), fields: [],
+                                            contents: type == .plainText ? try h.localFile("x") : nil, options: [])
+                XCTFail("\(name) should stay on this Mac")
+            } catch {
+                XCTAssertEqual(FileProviderErrors.map(error).code, NSFileProviderError.Code.excludedFromSync.rawValue, name)
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: h.files.appendingPathComponent("Sales/app").path))
+        let beside = try await h.core.create(template: Template(parent: try identifier("Sales"), name: "apps.md"), fields: [.contents],
+                                             contents: try h.localFile("x"), options: [])
+        XCTAssertEqual(beside.item?.filename, "apps.md")
+    }
+
     func testEditsUpload() async throws {
         let plan = try await h.core.item(for: try identifier("Marketing/launch-plan.md"))
         let outcome = try await h.core.modify(item: plan, baseVersion: plan.itemVersion, changedFields: [.contents],

@@ -3,7 +3,7 @@
  * preview tree, the folder's summary line, each row's state, This Mac's strip of team folders
  * and repos, and leaving a team folder out. Framework-free.
  */
-import type { FolderPlanRow, FolderRow, FolderStatus } from "./bridge";
+import type { DriveSyncStatus, FolderPlanRow, FolderRow, FolderStatus } from "./bridge";
 import { formatBytes } from "./format";
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
@@ -175,6 +175,21 @@ export function canTrash(team: Pick<FolderRow, "path" | "repoInside">, rows: rea
   if (team.repoInside) return false;
   const prefix = `${team.path.toLowerCase()}/`;
   return !rows.some((row) => row.kind === "repo" && row.path.toLowerCase().startsWith(prefix));
+}
+
+/** Where a drive's clones are, as the person knows it (contracts/desktop.md, "Repo folders on a drive"). */
+export const DRIVE_CLONES = "~/Otterflo/.repos";
+
+/** A drive's repos from `syncStatus()`, or null when the app is older than drives with repos (the section then doesn't show). */
+export function driveRepos(statuses: readonly DriveSyncStatus[] | undefined, driveId: string): FolderRow[] | null {
+  const status = statuses?.find((item) => item.driveId === driveId);
+  return status?.repos ?? null;
+}
+
+/** The remove warning's line for a drive's clones, which stay: "2 repos stay in ~/Otterflo/.repos: they may hold work that isn't pushed." */
+export function reposStay(count: number): string | null {
+  if (count === 0) return null;
+  return `${plural(count, "repo stays", "repos stay")} in ${DRIVE_CLONES}: ${count === 1 ? "it" : "they"} may hold work that isn’t pushed.`;
 }
 
 /** The settings page of a drive's or folder's workspace on this Mac (D18a, D18b). */

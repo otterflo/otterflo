@@ -11,9 +11,10 @@ import Foundation
 // the item as it is and its content fetched again, a delete is rejected (the system puts the item
 // back). They never reach the sync engine or Otterflo.
 //
-// The repo folders the app shares beside them (`repos.json`) go to the engine, which makes them
-// read only; when they change, the working set's anchor expires, so the system lists the drive
-// again with the new capabilities.
+// The repo folders the app shares beside them (`repos.json`) go to the engine, which leaves them
+// out of the drive so the app's link to each repo's clone can take its path (contracts/desktop.md,
+// "Repo folders on a drive"); when they change, the working set's anchor expires, so the system
+// lists the drive again: new repo folders go, and ones no longer repos come back.
 
 /// Generated items' ids: `generated:<path>` (`generated:.codex/config.toml`), never a node id.
 public enum GeneratedIds {
@@ -233,7 +234,7 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
     public func changes(since cursor: String) async throws -> EngineChanges {
         let anchor = GeneratedAnchor(decoding: cursor)
         let repos = applyRepoFolders()
-        // New repo folders change what many items may do: the system lists the drive again.
+        // New repo folders change what the drive holds: the system lists it again.
         guard anchor.repos == repos else { throw EngineError.cursorExpired }
         var changes = try await inner.changes(since: anchor.inner)
         let snapshot = snapshot()
@@ -293,7 +294,9 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
     }
 
     public func isNeverSynced(parentId: String, name: String) async -> Bool {
-        await inner.isNeverSynced(parentId: parentId, name: name)
+        // The app may have just listed a repo folder, and makes its link next.
+        applyRepoFolders()
+        return await inner.isNeverSynced(parentId: parentId, name: name)
     }
 
     public func startFeed(listener: EngineFeedListener) { inner.startFeed(listener: listener) }

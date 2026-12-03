@@ -159,11 +159,12 @@ impl Shared {
     }
 
     pub fn tilde(&self, path: &Path) -> String {
-        match path.strip_prefix(&self.home) {
-            Ok(rest) if rest.as_os_str().is_empty() => "~".into(),
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => path.display().to_string(),
-        }
+        repos::tilde(&self.home, path)
+    }
+
+    /// The person's home folder.
+    pub fn home(&self) -> &Path {
+        &self.home
     }
 
     pub fn save_repos(&self, id: &str, mounts: Vec<RepoMount>) {
@@ -411,6 +412,8 @@ impl Folders {
                     repo_inside: false,
                     read_only: false,
                     cant_sync: Vec::new(),
+                    local_path: None,
+                    linked: None,
                 };
                 if row.kind == RowKind::Team {
                     let team = space.as_ref().and_then(|space| space.get(&row.path.to_lowercase()));
@@ -548,6 +551,40 @@ pub struct RowView {
     pub read_only: bool,
     /// A team folder's "Can't sync" rows: what stays here because it is read only, with Show in Finder.
     pub cant_sync: Vec<CantSync>,
+    /// A drive's repo (contracts/desktop.md, "Repo folders on a drive"): where Show in Finder
+    /// goes, the clone (or what is in the way of its link, when that is what's blocked).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub local_path: Option<String>,
+    /// A drive's repo: its link is in the drive (false while the path there isn't free yet).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linked: Option<bool>,
+}
+
+impl RowView {
+    /// A repo row from a repo's state, as D18b shows it: "git · <branch>" and its state.
+    pub fn for_repo(name: String, path: String, depth: u32, repo: &repos::Repo) -> Self {
+        Self {
+            name,
+            path,
+            depth,
+            kind: RowKind::Repo,
+            kept_by: Some("git"),
+            state: serde_json::to_value(repo.state).ok().and_then(|value| value.as_str().map(str::to_string)).unwrap_or_default(),
+            pending: 0,
+            branch: repo.branch.clone().or_else(|| Some(repo.mount.default_branch.clone())),
+            changed: repo.changed,
+            ahead: repo.ahead,
+            behind: repo.behind,
+            progress: repo.progress,
+            message: repo.message.clone(),
+            bytes: None,
+            repo_inside: false,
+            read_only: false,
+            cant_sync: Vec::new(),
+            local_path: None,
+            linked: None,
+        }
+    }
 }
 
 /// One "Can't sync" row: a new file, or a changed one kept as `<name> (changed on Alex's Mac).<ext>`.

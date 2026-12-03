@@ -1,6 +1,19 @@
 import { describe, expect, it, vi } from "vitest";
-import { desktopFolders, type FolderPlanRow, type FolderRow, type OtterfloDesktop } from "../bridge";
-import { canTrash, folderName, folderStrip, folderSummary, folderTarget, keptBy, leaveOutNeighbors, rowState, treeLines, uploadFirst } from "../folder";
+import { desktopFolders, type DriveSyncStatus, type FolderPlanRow, type FolderRow, type OtterfloDesktop } from "../bridge";
+import {
+  canTrash,
+  driveRepos,
+  folderName,
+  folderStrip,
+  folderSummary,
+  folderTarget,
+  keptBy,
+  leaveOutNeighbors,
+  reposStay,
+  rowState,
+  treeLines,
+  uploadFirst,
+} from "../folder";
 import { staleKeys } from "../queries";
 
 const BASE = ["accounts", "activeAccount", "switchAccount", "addAccount", "signOut", "authHeader", "drives", "setDrive", "keepOnThisMac", "revealInFinder", "claudeCode", "connect", "disconnect", "openIn", "syncStatus", "pauseSync"];
@@ -179,5 +192,42 @@ describe("the bridge's workspace folders", () => {
   it("read again when sync or drives change", () => {
     expect(staleKeys({ what: "sync" })).toContainEqual(["desktop", "folder"]);
     expect(staleKeys({ what: "drives" })).toContainEqual(["desktop", "folder-plan"]);
+  });
+});
+
+describe("a drive's repos (Repo folders on a drive)", () => {
+  const status = (repos?: FolderRow[]): DriveSyncStatus => ({
+    driveId: "u1.w1",
+    state: "synced",
+    pending: 0,
+    conflicts: [],
+    spaceUsed: null,
+    claudeCodeEdits: [],
+    ...(repos ? { repos } : {}),
+  });
+
+  it("are the drive's repo rows, or null from an app before drives had repos", () => {
+    const web = row({ depth: 0, localPath: "/Users/alex/Otterflo/.repos/Acme Software/Development/web", linked: true });
+    expect(driveRepos([status([web])], "u1.w1")).toEqual([web]);
+    expect(driveRepos([status([])], "u1.w1")).toEqual([]);
+    expect(driveRepos([status()], "u1.w1")).toBeNull();
+    expect(driveRepos(undefined, "u1.w1")).toBeNull();
+    expect(driveRepos([status([web])], "u1.w2")).toBeNull();
+  });
+
+  it("show as D18b's repo rows: git and the branch, Pull, and Try again", () => {
+    expect(keptBy(row({ branch: "alex/rate-limits" }))).toBe("git · alex/rate-limits");
+    expect(rowState(row({ state: "behind", behind: 2 }))).toMatchObject({ kind: "pull", action: "pull" });
+    expect(rowState(row({ state: "blocked", message: "~/Otterflo/Acme Software/Development/web isn’t empty." }))).toMatchObject({
+      kind: "problem",
+      action: "retry",
+      reveal: true,
+    });
+  });
+
+  it("are named in the remove warning, since their clones stay", () => {
+    expect(reposStay(0)).toBeNull();
+    expect(reposStay(1)).toBe("1 repo stays in ~/Otterflo/.repos: it may hold work that isn’t pushed.");
+    expect(reposStay(2)).toBe("2 repos stay in ~/Otterflo/.repos: they may hold work that isn’t pushed.");
   });
 });

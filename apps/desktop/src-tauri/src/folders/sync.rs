@@ -16,16 +16,12 @@ use std::time::{Duration, Instant};
 use otterflo_sync::{ApiCredentials, Engine, EngineConfig, FeedStatus, FolderRules, Mirror, MirrorListener, MirrorReport, SyncError};
 use tokio::sync::{Notify, watch};
 
-use super::git::Git;
-use super::repos::{self, CloneError, Repo, RepoState};
+use super::repos::{self, Layout, Repo, RepoSet};
 use super::tree::{MapAnswer, MapFolder};
 use super::{FolderRecord, Shared};
 use crate::api::RepoMount;
 
 const MOUNTS_EVERY: Duration = Duration::from_secs(5 * 60);
-const STATUS_EVERY: Duration = Duration::from_secs(2 * 60);
-const FETCH_EVERY: Duration = Duration::from_secs(10 * 60);
-const FETCH_AT_MOST: Duration = Duration::from_secs(60);
 const MAP_AT_MOST: Duration = Duration::from_secs(60);
 const MAP_EVERY: Duration = Duration::from_secs(30 * 60);
 const SPACE_FOR: Duration = Duration::from_secs(5 * 60);
@@ -210,7 +206,9 @@ pub struct FolderSync {
     shared: Arc<Shared>,
     mirror: Arc<Mirror>,
     pub live: Arc<Mutex<Live>>,
-    repos: Mutex<BTreeMap<String, Repo>>,
+    repos: RepoSet,
+    /// Where the repos are: at their paths in the folder.
+    layout: Layout,
     /// The map as JSON, for D18b's rows, and when it was read.
     map: Mutex<Option<MapFolder>>,
     stop: watch::Sender<bool>,
@@ -272,7 +270,8 @@ impl FolderSync {
             shared: shared.clone(),
             mirror: mirror.clone(),
             live: live.clone(),
-            repos: Mutex::new(record.repos.iter().cloned().map(|mount| (mount.id.clone(), Repo::new(mount))).collect()),
+            repos: RepoSet::new(record.repos.iter().cloned()),
+            layout: Layout::for_folder(&record.path, shared.home()),
             map: Mutex::new(None),
             stop,
             poke: Notify::new(),
@@ -329,7 +328,7 @@ impl FolderSync {
     }
 
     fn mounts(&self) -> Vec<RepoMount> {
-        self.repos.lock().unwrap().values().map(|repo| repo.mount.clone()).collect()
+        self.repos.mounts()
     }
 
     /// The repo mounts changed: the rules follow (the team folders left out stay as they are).
@@ -349,16 +348,13 @@ impl FolderSync {
 
     /// "Try again" on a repo that is blocked or failed.
     pub fn retry(&self, mount_id: &str) {
-        if let Some(repo) = self.repos.lock().unwrap().get_mut(mount_id) {
-            repo.state = RepoState::Waiting;
-            repo.message = None;
-        }
+        self.repos.retry(mount_id);
         self.asked.lock().unwrap().retry.push(mount_id.to_string());
         self.poke.notify_one();
     }
 
     pub fn repos(&self) -> Vec<Repo> {
-        self.repos.lock().unwrap().values().cloned().collect()
+        self.repos.list()
     }
 
     pub fn map(&self) -> Option<MapFolder> {
@@ -387,12 +383,8 @@ impl FolderSync {
     /// `git pull --ff-only` in a repo folder, then its state again.
     pub async fn pull(&self, mount_id: &str) -> Result<(), String> {
         let git = self.shared.git().await.ok_or_else(|| "Git isn't installed on this Mac.".to_string())?;
-        let mount = self.repos.lock().unwrap().get(mount_id).map(|repo| repo.mount.clone()).ok_or("That repo isn't in this folder.")?;
-        let dest = repos::local_path(&self.root, &mount.path).ok_or("That repo folder's path can't be used here.")?;
-        let result = git.pull(&dest).await;
-        self.check_repo(&git, &mount).await;
-        self.shared.changed();
-        result
+        let shared = self.shared.clone();
+        self.repos.pull(&git, &self.layout, mount_id, &move || shared.changed()).await
     }
 
     async fn housekeeping(self: Arc<Self>, mut stopped: watch::Receiver<bool>) {
@@ -410,7 +402,12 @@ impl FolderSync {
                 mounts_read = Some(Instant::now());
             }
             if let Some(git) = self.shared.git().await {
-                self.keep_repos(&git, asked.refresh, &asked.retry, &stopped).await;
+                let shared = self.shared.clone();
+                let watch = stopped.clone();
+                let cloned = self.repos.keep(&git, &self.layout, asked.refresh, &asked.retry, &move || *watch.borrow(), &move || shared.changed()).await;
+                if cloned {
+                    self.live.lock().unwrap().map_due = true;
+                }
             }
             let map_due = self.live.lock().unwrap().map_due;
             let map_ready = map_written.is_none_or(|at| at.elapsed() > MAP_AT_MOST);
@@ -433,124 +430,13 @@ impl FolderSync {
         let Some(token) = self.shared.token(&self.user_id) else { return false };
         let Ok(mounts) = self.shared.api.repos(&token, &self.workspace_id).await else { return false };
         let mounts: Vec<RepoMount> = mounts.into_iter().filter(|mount| repos::local_path(&self.root, &mount.path).is_some()).collect();
-        let changed = {
-            let mut repos = self.repos.lock().unwrap();
-            let before: Vec<RepoMount> = repos.values().map(|repo| repo.mount.clone()).collect();
-            repos.retain(|id, _| mounts.iter().any(|mount| &mount.id == id));
-            for mount in &mounts {
-                match repos.get_mut(&mount.id) {
-                    Some(repo) => repo.mount = mount.clone(),
-                    None => {
-                        repos.insert(mount.id.clone(), Repo::new(mount.clone()));
-                    }
-                }
-            }
-            let after: Vec<RepoMount> = repos.values().map(|repo| repo.mount.clone()).collect();
-            before != after
-        };
+        let (changed, _) = self.repos.set_mounts(&mounts);
         if changed {
             self.apply_rules();
             self.shared.save_repos(&self.id, self.mounts());
             self.shared.changed();
         }
         changed
-    }
-
-    /// Clones what isn't cloned (one at a time, in path order), and checks each repo's state.
-    async fn keep_repos(&self, git: &Git, now: bool, retry: &[String], stopped: &watch::Receiver<bool>) {
-        let mut mounts = self.mounts();
-        mounts.sort_by(|a, b| a.path.cmp(&b.path));
-        for mount in mounts {
-            if *stopped.borrow() {
-                return;
-            }
-            let Some(dest) = repos::local_path(&self.root, &mount.path) else { continue };
-            let (state, checked, fetched) = match self.repos.lock().unwrap().get(&mount.id) {
-                Some(repo) => (repo.state, repo.checked, repo.fetched),
-                None => continue,
-            };
-            let stuck = matches!(state, RepoState::Blocked | RepoState::Failed) && !retry.contains(&mount.id);
-            if stuck {
-                continue;
-            }
-            if !dest.join(".git").exists() {
-                self.clone_repo(git, &mount).await;
-                continue;
-            }
-            let fetch_due = fetched.is_none_or(|at| at.elapsed() > FETCH_EVERY) || (now && fetched.is_none_or(|at| at.elapsed() > FETCH_AT_MOST));
-            if fetch_due {
-                let _ = git.fetch(&dest).await;
-                if let Some(repo) = self.repos.lock().unwrap().get_mut(&mount.id) {
-                    repo.fetched = Some(Instant::now());
-                }
-            }
-            if now || fetch_due || checked.is_none_or(|at| at.elapsed() > STATUS_EVERY) {
-                self.check_repo(git, &mount).await;
-            }
-        }
-    }
-
-    async fn check_repo(&self, git: &Git, mount: &RepoMount) {
-        let Some(dest) = repos::local_path(&self.root, &mount.path) else { return };
-        let status = git.status(&dest).await;
-        let changed = {
-            let mut repos = self.repos.lock().unwrap();
-            let Some(repo) = repos.get_mut(&mount.id) else { return };
-            let before = (repo.state, repo.branch.clone(), repo.changed, repo.ahead, repo.behind);
-            match status {
-                Ok(status) => repo.apply(&status),
-                Err(message) => {
-                    repo.state = RepoState::Failed;
-                    repo.message = Some(message);
-                }
-            }
-            before != (repo.state, repo.branch.clone(), repo.changed, repo.ahead, repo.behind)
-        };
-        if changed {
-            self.shared.changed();
-        }
-    }
-
-    async fn clone_repo(&self, git: &Git, mount: &RepoMount) {
-        self.set_repo(&mount.id, |repo| {
-            repo.state = RepoState::Cloning;
-            repo.progress = Some(0.0);
-            repo.message = None;
-        });
-        let shown = self.shared.tilde(&repos::local_path(&self.root, &mount.path).unwrap_or_default());
-        let last = Mutex::new(0.0f32);
-        let result = repos::clone_into(git, &self.root, mount, &shown, |done| {
-            let mut last = last.lock().unwrap();
-            if done - *last >= 0.02 || done >= 1.0 {
-                *last = done;
-                self.set_repo(&mount.id, |repo| repo.progress = Some(done));
-                self.shared.changed();
-            }
-        })
-        .await;
-        match result {
-            Ok(()) => {
-                self.check_repo(git, mount).await;
-                self.live.lock().unwrap().map_due = true;
-            }
-            Err(CloneError::Blocked(message)) => self.set_repo(&mount.id, |repo| {
-                repo.state = RepoState::Blocked;
-                repo.progress = None;
-                repo.message = Some(message);
-            }),
-            Err(CloneError::Failed(message)) => self.set_repo(&mount.id, |repo| {
-                repo.state = RepoState::Failed;
-                repo.progress = None;
-                repo.message = Some(message);
-            }),
-        }
-        self.shared.changed();
-    }
-
-    fn set_repo(&self, id: &str, change: impl FnOnce(&mut Repo)) {
-        if let Some(repo) = self.repos.lock().unwrap().get_mut(id) {
-            change(repo);
-        }
     }
 
     /// Reads the map (JSON, for D18b's rows), then the root's generated files: AGENTS.md and the

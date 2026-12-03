@@ -8,7 +8,8 @@ import Foundation
 /// `drives.json` says `"engine": "dev"`. Its folder (`<engine dir>/server`) holds `files/` (the
 /// workspace: top-level folders are team folders), `index.json` (ids, versions and the change
 /// sequence) and `trash/`. Editing a file under `files/` from outside acts as a change in
-/// Otterflo: the next scan gives it a new version and the feed fires.
+/// Otterflo: the next scan gives it a new version and the feed fires. Like the real engine, it
+/// leaves repo folders out (contracts/desktop.md, "Repo folders on a drive").
 public final class DevEngine: SyncEngine, @unchecked Sendable {
     public let rootId = "root"
     public let serverDirectory: URL
@@ -149,19 +150,35 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
     }
 
     private func children(of path: String, in index: Index) -> [String] {
-        index.nodes.filter { !$0.value.deleted && ($0.value.path as NSString).deletingLastPathComponent == path }
-            .sorted { $0.value.path < $1.value.path }.map(\.key)
+        let repos = reposLock.withLock { repoFolders }
+        return index.nodes.filter {
+            !$0.value.deleted && ($0.value.path as NSString).deletingLastPathComponent == path
+                && RepoPlace.of($0.value.path, repos: repos) != .inside
+        }
+        .sorted { $0.value.path < $1.value.path }.map(\.key)
+    }
+
+    /// Whether the drive leaves the item at `path` out: a repo folder, or in one.
+    private func leftOut(_ path: String) -> Bool {
+        let repos = reposLock.withLock { repoFolders }
+        return RepoPlace.of(path, repos: repos) == .inside
     }
 
     // MARK: SyncEngine
 
     public func item(id: String) async throws -> EngineItem {
-        try withIndex { try item(id: id, in: $0) }
+        try withIndex { index in
+            // A repo folder is not found, so the system drops it and the app's link takes its path.
+            if id != rootId, let node = index.nodes[id], leftOut(node.path) { throw EngineError.notFound }
+            return try item(id: id, in: index)
+        }
     }
 
     public func children(of parentId: String, page: String?) async throws -> EnginePage {
         try withIndex { index in
-            let ids = children(of: try path(of: parentId, in: index), in: index)
+            let parentPath = try path(of: parentId, in: index)
+            if leftOut(parentPath) { throw EngineError.notFound }
+            let ids = children(of: parentPath, in: index)
             let start = Int(page ?? "0") ?? 0
             let end = min(start + 200, ids.count)
             let items = try ids[min(start, ids.count)..<end].map { try item(id: $0, in: index) }
@@ -171,7 +188,8 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
 
     public func workingSet(page: String?) async throws -> EnginePage {
         try withIndex { index in
-            let ids = index.nodes.filter { !$0.value.deleted }.sorted { $0.value.path < $1.value.path }.map(\.key)
+            let ids = index.nodes.filter { !$0.value.deleted && !leftOut($0.value.path) }
+                .sorted { $0.value.path < $1.value.path }.map(\.key)
             let start = Int(page ?? "0") ?? 0
             let end = min(start + 500, ids.count)
             let items = try ids[min(start, ids.count)..<end].map { try item(id: $0, in: index) }
@@ -189,7 +207,12 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
             var updated: [EngineItem] = []
             var deleted: [String] = []
             for (id, node) in index.nodes where node.changedSeq > since {
-                if node.deleted { deleted.append(id) } else if let item = try? item(id: id, in: index) { updated.append(item) }
+                // A repo folder, or anything in one, is reported gone.
+                if node.deleted || leftOut(node.path) {
+                    deleted.append(id)
+                } else if let item = try? item(id: id, in: index) {
+                    updated.append(item)
+                }
             }
             // Parents before children.
             updated.sort { (index.nodes[$0.id]?.path.count ?? 0) < (index.nodes[$1.id]?.path.count ?? 0) }
@@ -290,9 +313,11 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         }
     }
 
+    /// On the list, or at a repo folder's path or in one (contracts/desktop.md, "Repo folders on a drive").
     public func isNeverSynced(parentId: String, name: String) async -> Bool {
-        let parentName = (try? withIndex { index in (try path(of: parentId, in: index) as NSString).lastPathComponent }) ?? ""
-        return Self.neverSynced(parentName: parentName, name: name)
+        let parentPath = try? withIndex { index in try path(of: parentId, in: index) }
+        if let parentPath, leftOut(parentPath.isEmpty ? name : "\(parentPath)/\(name)") { return true }
+        return Self.neverSynced(parentName: ((parentPath ?? "") as NSString).lastPathComponent, name: name)
     }
 
     /// The contract's list (contracts/desktop.md, "Never synced"). The real engine keeps its own.
