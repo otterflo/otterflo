@@ -16,6 +16,7 @@ use std::time::Duration;
 
 use tauri::menu::MenuItem;
 use tauri::{AppHandle, Manager, Runtime, Wry};
+use serde::Serialize;
 use tauri_plugin_updater::{Update, UpdaterExt};
 use url::Url;
 
@@ -97,17 +98,44 @@ pub fn label(phase: &Phase) -> (String, bool) {
     }
 }
 
+/// What the menu bar panel shows (`window.otterfloDesktopShell.updates()`, src/bridge.js): the
+/// native menu item's words, whether it can be chosen, and this app's version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub label: String,
+    pub enabled: bool,
+    pub current: String,
+}
+
 /// The app's updates: where it looks, what the menu says, and a downloaded release.
 pub struct Updates {
     source: Option<Source>,
     phase: Mutex<Phase>,
     ready: Mutex<Option<(Update, Vec<u8>)>>,
     item: Mutex<Option<MenuItem<Wry>>>,
+    /// Told each time the phase moves, so the menu bar panel reads it again (src/lib.rs).
+    notifier: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
 impl Updates {
     pub fn new(source: Option<Source>) -> Self {
-        Self { source, phase: Mutex::new(Phase::Idle), ready: Mutex::new(None), item: Mutex::new(None) }
+        Self { source, phase: Mutex::new(Phase::Idle), ready: Mutex::new(None), item: Mutex::new(None), notifier: Mutex::new(None) }
+    }
+
+    /// Called each time the phase moves (src/lib.rs: the pages' `updates` change).
+    pub fn set_notifier(&self, notifier: impl Fn() + Send + Sync + 'static) {
+        *self.notifier.lock().unwrap() = Some(Box::new(notifier));
+    }
+
+    /// What the menu bar panel shows, for an app at version `current`; `None` in a build that
+    /// doesn't look for updates (the panel then shows no row, as the menu shows no item).
+    pub fn status(&self, current: &str) -> Option<Status> {
+        if !self.enabled() {
+            return None;
+        }
+        let (label, enabled) = label(&self.phase());
+        Some(Status { label, enabled, current: current.to_string() })
     }
 
     /// Whether this build looks for updates (the menu shows the item only then).
@@ -137,6 +165,9 @@ impl Updates {
         if let Some(item) = self.item.lock().unwrap().as_ref() {
             let _ = item.set_text(text);
             let _ = item.set_enabled(enabled);
+        }
+        if let Some(notifier) = self.notifier.lock().unwrap().as_ref() {
+            notifier();
         }
     }
 
@@ -312,5 +343,21 @@ mod tests {
         assert!(updates.begin());
         updates.set_phase(Phase::UpToDate);
         assert!(updates.begin());
+    }
+
+    #[test]
+    fn the_panel_reads_what_the_menu_says_and_hears_each_move() {
+        assert_eq!(Updates::new(None).status("0.5.0"), None);
+        let updates = Updates::new(Some(Source { endpoints: None, pubkey: None }));
+        assert_eq!(updates.status("0.5.0"), Some(Status { label: "Check for updates…".into(), enabled: true, current: "0.5.0".into() }));
+        let heard = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = heard.clone();
+        updates.set_notifier(move || {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        assert!(updates.begin());
+        updates.set_phase(Phase::Ready("0.6.0".into()));
+        assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert_eq!(updates.status("0.5.0"), Some(Status { label: "Restart to update to 0.6.0".into(), enabled: true, current: "0.5.0".into() }));
     }
 }

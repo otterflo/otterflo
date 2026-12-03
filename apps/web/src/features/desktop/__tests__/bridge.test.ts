@@ -53,6 +53,7 @@ describe("change events", () => {
     expect(readChange({ what: "accounts", active: "u2" })).toEqual({ what: "accounts", active: "u2" });
     expect(readChange({ what: "accounts" })).toEqual({ what: "accounts", active: null });
     expect(readChange({ what: "sync" })).toEqual({ what: "sync" });
+    expect(readChange({ what: "updates" })).toEqual({ what: "updates" });
     expect(readChange({ what: "navigate", page: "drives" })).toEqual({ what: "navigate", page: "drives" });
     expect(readChange({ what: "navigate", page: "/w/evil" })).toBeNull();
     expect(readChange({ what: "other" })).toBeNull();

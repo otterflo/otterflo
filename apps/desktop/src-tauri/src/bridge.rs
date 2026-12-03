@@ -314,6 +314,16 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             tracing::warn!(window = %app_label(&app), "page: {}", message.chars().take(2000).collect::<String>());
             json(())
         }
+        // Where updates are, as the menu's item says it; null in a build that doesn't look.
+        "shell.updates" => {
+            let current = app.package_info().version.to_string();
+            json(app.try_state::<crate::updates::Updates>().and_then(|updates| updates.status(&current)))
+        }
+        // As the menu's item: installs a downloaded release and restarts, or looks now.
+        "shell.checkForUpdates" => {
+            crate::updates::chosen(&app);
+            json(())
+        }
         // As the menu's Quit: a downloaded update goes in place first (src/updates.rs).
         "shell.quit" => {
             crate::updates::quit(&app);

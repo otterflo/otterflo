@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { DesktopDrive, DriveSyncStatus } from "../bridge";
 import { menuBarSummary } from "../menu-bar";
+import { staleKeys } from "../queries";
 
 const drive = (id: string, on = true): DesktopDrive => ({
   id,
@@ -46,5 +47,12 @@ describe("the menu bar extra's first line (D12)", () => {
     expect(menuBarSummary([drive("d1"), drive("d2")], [status("d1", { conflicts: [conflict] }), status("d2", { conflicts: [conflict, conflict] })]).detail).toBe(
       "3 conflicts in 2 drives",
     );
+  });
+});
+
+describe("the panel's update row", () => {
+  it("reads where updates are again when the app says they moved, and nothing else", () => {
+    expect(staleKeys({ what: "updates" })).toEqual([["desktop", "updates"]]);
+    expect(staleKeys({ what: "sync" })).not.toContainEqual(["desktop", "updates"]);
   });
 });

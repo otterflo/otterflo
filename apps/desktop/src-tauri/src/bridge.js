@@ -77,6 +77,8 @@
     hideMenuBar: () => call("shell.hideMenuBar"),
     resize: (height) => call("shell.resize", height),
     quit: () => call("shell.quit"),
+    updates: () => call("shell.updates"),
+    checkForUpdates: () => call("shell.checkForUpdates"),
   });
 
   Object.defineProperty(window, "otterfloDesktop", { value: bridge, enumerable: false });
