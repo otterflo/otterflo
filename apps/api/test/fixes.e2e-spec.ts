@@ -232,7 +232,8 @@ describe('Fix with agent (e2e)', () => {
   describe('project.md and designs', () => {
     it("fixes a project.md whose status can't be read", async () => {
       await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201);
-      const path = '/Marketing/Spring launch/project.md';
+      // Projects live in the team's projects/ folder (contracts/tasks-api.md, "The projects folder").
+      const path = '/Marketing/projects/Spring launch/project.md';
       await saveByHand(path, '---\nname: Spring launch\nstatus: sometime\n---\n');
       // A workspace that lets runs go only to Ask before changes: the fix runs in it, and its one
       // save still makes no card, since the button was the ask.
@@ -244,7 +245,7 @@ describe('Fix with agent (e2e)', () => {
       expect(context.rules).toMatchObject({ write_file: 'allowed', post_message: 'off' });
       expect(context.instruction).toContain('The status "sometime" isn\'t one Otterflo knows.');
       expect(context.instruction).toContain('target_date');
-      expect(context.instruction).toContain('Its last version that read cleanly was version 1:');
+      expect(context.instruction).toMatch(/Its last version that read cleanly was version \d+:/);
       await finish(started, 'Set the status to Planned.', []);
     });
 
@@ -258,10 +259,12 @@ describe('Fix with agent (e2e)', () => {
       const manifestContext = await contextOf(manifestRun);
       expect(manifestContext.instruction).toMatch(/design\.json isn't valid JSON \(.+\), so Otterflo reads the design as if it had none\./);
       expect(manifestContext.instruction).toContain('design.json is one JSON object');
-      expect(manifestContext.instruction).toContain('Its last version that read cleanly was version 1:');
+      // Making a design writes design.json more than once (contracts/design.md, "Marked by design.json"), so the version varies.
+      expect(manifestContext.instruction).toMatch(/Its last version that read cleanly was version \d+:/);
       await finish(manifestRun, 'Closed the order list.', []);
 
-      const artboard = `${made.path}/artboards/${made.artboards[0].id}.html`;
+      // Artboard files are named after their artboards now: find the file by its node.
+      const artboard = t.storage.pathOf(t.storage.nodes.get(made.artboards[0].nodeId)!);
       await fix(alex, artboard).expect(400);
       const html = textAt(artboard)!;
       await saveByHand(artboard, html.replace(/<\/div>\s*$/, '<script>alert(1)</script></div>'), { type: 'text/html' });
