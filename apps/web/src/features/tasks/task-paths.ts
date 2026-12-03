@@ -9,6 +9,8 @@ import { idFromSlug, workspaceRelativePath } from "@/lib/links";
 
 export type TasksLocation =
   | { view: "my-tasks" }
+  | { view: "all-tasks" }
+  | { view: "all-projects" }
   | { view: "team"; teamId: string }
   | { view: "team-projects"; teamId: string }
   | { view: "project"; projectId: string }
@@ -28,6 +30,9 @@ export function parseTasksPath(pathname: string): TasksLocation {
   }
   if (parts[0] !== "tasks") return { view: "elsewhere" };
   if (parts.length === 1) return { view: "my-tasks" };
+  // Across the workspace: `/tasks/all` and `/tasks/projects` (no task ID is "all" or "projects").
+  if (parts.length === 2 && parts[1] === "all") return { view: "all-tasks" };
+  if (parts.length === 2 && parts[1] === "projects") return { view: "all-projects" };
   if (parts[1] === "teams") {
     const teamId = idFromSlug(parts[2]);
     if (!teamId || parts.length > 4 || (parts[3] !== undefined && parts[3] !== "projects")) return { view: "elsewhere" };

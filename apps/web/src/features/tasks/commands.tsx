@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
-import { CheckmarkSquare02Icon, FolderAddIcon, HugeiconsIcon, TaskAdd01Icon } from "@otterflo/ui/lib/icons";
+import { CheckListIcon, CheckmarkSquare02Icon, Folder02Icon, FolderAddIcon, HugeiconsIcon, TaskAdd01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
 import { at } from "@/lib/links";
@@ -62,6 +62,18 @@ export const taskCommands: CommandSource = {
         label: "My tasks",
         icon: <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.5} />,
         run: () => void navigate(at.tasks()),
+      },
+      {
+        id: "task:all",
+        label: "All tasks",
+        icon: <HugeiconsIcon icon={CheckListIcon} strokeWidth={1.5} />,
+        run: () => void navigate(at.allTasks()),
+      },
+      {
+        id: "task:all-projects",
+        label: "All projects",
+        icon: <HugeiconsIcon icon={Folder02Icon} strokeWidth={1.5} />,
+        run: () => void navigate(at.allProjects()),
       },
     ];
     const matchedActions = rankByMatch(actions, trimmed, (action) => action.label).map(({ item, match }) => ({

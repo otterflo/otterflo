@@ -10,11 +10,11 @@ import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { errorMessage } from "./api";
 import { formatDay } from "./format";
 import { projectsQuery } from "./queries";
-import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
+import { Breadcrumb, EmptyState, PageHeader, PersonMark, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
 import { tasksUi } from "./tasks-ui";
-import type { ProjectStatus } from "./types";
+import type { Project, ProjectStatus } from "./types";
 
-const statusLabels: Record<ProjectStatus, string> = {
+export const statusLabels: Record<ProjectStatus, string> = {
   backlog: "Backlog",
   planned: "Planned",
   in_progress: "In progress",
@@ -71,41 +71,65 @@ export function TeamProjectsPage() {
           }
         />
       ) : (
-        <div role="list" className="min-h-0 flex-1 overflow-y-auto">
-          {list.map((project) => {
-            const pct = project.progress.total ? Math.round((project.progress.done / project.progress.total) * 100) : 0;
-            return (
-              <Link
-                key={project.id}
-                role="listitem"
-                {...at.project(project)}
-                className="flex h-[38px] items-center gap-3 border-b border-border px-4 text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
-              >
-                <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
-                <span className="min-w-0 flex-1 truncate font-medium text-foreground">{project.name}</span>
-                <span className="w-24 shrink-0 text-xs text-muted-foreground">{project.status ? statusLabels[project.status] : ""}</span>
-                <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
-                  {project.lead ? (
-                    <>
-                      <PersonMark name={project.lead.name} />
-                      <span className="truncate">{project.lead.name}</span>
-                    </>
-                  ) : null}
-                </span>
-                <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{formatDay(project.targetDate) ?? ""}</span>
-                <span className="flex w-28 shrink-0 items-center gap-2">
-                  <span className="h-1.5 w-16 overflow-hidden rounded-[3px] bg-border" aria-hidden>
-                    <span className="block h-full rounded-[3px] bg-success" style={{ width: `${pct}%` }} />
-                  </span>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {project.progress.done}/{project.progress.total}
-                  </span>
-                </span>
-              </Link>
-            );
-          })}
-        </div>
+        <ProjectRows projects={list} />
       )}
     </div>
+  );
+}
+
+/** Projects as rows: status, lead, target date and progress; with `showTeam`, each one's team too. */
+export function ProjectRows({ projects, showTeam = false }: { projects: readonly Project[]; showTeam?: boolean }) {
+  const { byId } = useTaskTeams();
+  return (
+    <div role="list" className="min-h-0 flex-1 overflow-y-auto">
+      {projects.map((project) => {
+        const pct = project.progress.total ? Math.round((project.progress.done / project.progress.total) * 100) : 0;
+        return (
+          <Link
+            key={project.id}
+            role="listitem"
+            {...at.project(project)}
+            className="flex h-[38px] items-center gap-3 border-b border-border px-4 text-sm outline-none transition-colors hover:bg-accent focus-visible:bg-accent"
+          >
+            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+            <span className="min-w-0 flex-1 truncate font-medium text-foreground">{project.name}</span>
+            {showTeam ? <TeamLane teamId={project.teamId} byId={byId} /> : null}
+            <span className="w-24 shrink-0 text-xs text-muted-foreground">{project.status ? statusLabels[project.status] : ""}</span>
+            <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+              {project.lead ? (
+                <>
+                  <PersonMark name={project.lead.name} />
+                  <span className="truncate">{project.lead.name}</span>
+                </>
+              ) : null}
+            </span>
+            <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{formatDay(project.targetDate) ?? ""}</span>
+            <span className="flex w-28 shrink-0 items-center gap-2">
+              <span className="h-1.5 w-16 overflow-hidden rounded-[3px] bg-border" aria-hidden>
+                <span className="block h-full rounded-[3px] bg-success" style={{ width: `${pct}%` }} />
+              </span>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {project.progress.done}/{project.progress.total}
+              </span>
+            </span>
+          </Link>
+        );
+      })}
+    </div>
+  );
+}
+
+/** A project's team: its square and name. */
+function TeamLane({ teamId, byId }: { teamId: string | null | undefined; byId: ReadonlyMap<string, TaskTeam> }) {
+  const team = teamId ? byId.get(teamId) : undefined;
+  return (
+    <span className="flex w-36 shrink-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
+      {team ? (
+        <>
+          <TaskTeamSquare team={team} size={14} />
+          <span className="truncate">{team.name}</span>
+        </>
+      ) : null}
+    </span>
   );
 }
