@@ -103,6 +103,8 @@ describe("Work's folders in Files", () => {
       node({ id: "pm", name: "project.md", parentId: "p", rootId: "g", path: "/General/Test/project.md" }),
       node({ id: "pt", name: "tasks", kind: "folder", parentId: "p", rootId: "g", path: "/General/Test/tasks" }),
       node({ id: "f", name: "Notes", kind: "folder", parentId: "g", rootId: "g", path: "/General/Notes" }),
+      node({ id: "ps", name: "projects", kind: "folder", parentId: "g", rootId: "g", path: "/General/projects" }),
+      node({ id: "deep", name: "projects", kind: "folder", parentId: "f", rootId: "g", path: "/General/Notes/projects" }),
     ]),
   );
   const at = (id: string) => tree.nodes.get(id)!;
@@ -121,5 +123,12 @@ describe("Work's folders in Files", () => {
     expect(displayName(at("p"), tree)).toBe("Test");
     expect(fileRole(at("f"), tree)).toBe("folder");
     expect(fileRole(at("g"), tree)).toBe("folder");
+  });
+
+  it("shows a team's projects folder as Projects; a projects folder deeper down is an ordinary folder", () => {
+    expect(fileRole(at("ps"), tree)).toBe("projects");
+    expect(displayName(at("ps"), tree)).toBe("Projects");
+    expect(fileRole(at("deep"), tree)).toBe("folder");
+    expect(displayName(at("deep"), tree)).toBe("projects");
   });
 });

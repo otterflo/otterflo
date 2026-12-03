@@ -28,7 +28,7 @@ export function NodeIcon({
 }) {
   if (role === "folder") return <FolderIcon strokeWidth={strokeWidth} className={className} />;
   if (role === "tasks") return <TasksIcon strokeWidth={strokeWidth} className={className} />;
-  if (role === "projectFolder") return <ProjectIcon strokeWidth={strokeWidth} className={className} />;
+  if (role === "projectFolder" || role === "projects") return <ProjectIcon strokeWidth={strokeWidth} className={className} />;
   if (role === "design") return <DesignIcon strokeWidth={strokeWidth} className={className} />;
   if (role === "task" && status) return <TaskStatusIcon status={status} className={cn("size-4", className)} />;
   if (role === "project") return <ProjectIcon strokeWidth={strokeWidth} className={cn("text-primary", className)} />;

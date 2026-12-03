@@ -504,7 +504,7 @@ function CreateProjectDialog({ open, teamId: askedTeam, onClose }: { open: boole
             <div className="flex h-[26px] items-center gap-1.5 pr-1.5 pl-1">
               <ProjectIcon className="text-primary" />
               <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
-                <span className="font-normal text-muted-foreground">{team?.name ?? "Team"} / </span>
+                <span className="font-normal text-muted-foreground">{team?.name ?? "Team"} / Projects / </span>
                 {folderName}
               </span>
               <span className="flex h-[18px] items-center rounded-sm bg-tint px-1.5 text-2xs font-medium text-tint-foreground">New folder</span>

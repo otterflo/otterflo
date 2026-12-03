@@ -70,7 +70,7 @@ export function isDesignNode(node: Pick<TreeNode, "kind" | "name"> | null | unde
  * How a node shows in lists: a file's role, a design, a folder, or one of Work's folders, drawn
  * as Work draws them: a `tasks` folder as Tasks, a project's folder (it holds project.md) as a project.
  */
-export type NodeRole = FileRole | "folder" | "design" | "tasks" | "projectFolder";
+export type NodeRole = FileRole | "folder" | "design" | "tasks" | "projects" | "projectFolder";
 
 /** A folder of task files: one named `tasks`, below a team folder (or a project's), as the API reads them. */
 export function isTasksFolderPath(path: string): boolean {
@@ -80,6 +80,17 @@ export function isTasksFolderPath(path: string): boolean {
 
 /** What Files calls a `tasks` folder, as Work does. On disk it stays `tasks`. */
 export const TASKS_FOLDER_LABEL = "Tasks";
+
+const PROJECTS_FOLDER = "projects";
+
+/** A team's projects folder: `projects` directly in a team folder (contracts/tasks-api.md, "The projects folder"). */
+export function isProjectsFolderPath(path: string): boolean {
+  const segments = segmentsOf(path);
+  return segments.length === 2 && segments[1]!.toLowerCase() === PROJECTS_FOLDER;
+}
+
+/** What Files calls a team's `projects` folder, as Work does. On disk it stays `projects`. */
+export const PROJECTS_FOLDER_LABEL = "Projects";
 
 /** The name to show for a file at `path`: its real name, as on disk. */
 export function displayNameAt(name: string, _path?: string | null, _kind: "file" | "folder" = "file"): string {
@@ -95,6 +106,7 @@ export function currentPath(node: Pick<TreeNode, "id" | "path">, state?: TreeSta
 export function displayName(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, state?: TreeState | null): string {
   const path = currentPath(node, state);
   if (node.kind === "folder" && isTasksFolderPath(path)) return TASKS_FOLDER_LABEL;
+  if (node.kind === "folder" && isProjectsFolderPath(path)) return PROJECTS_FOLDER_LABEL;
   return displayNameAt(node.name, path, node.kind);
 }
 
@@ -103,6 +115,7 @@ export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, 
     if (isDesignName(node.name)) return "design";
     const path = currentPath(node, state);
     if (isTasksFolderPath(path)) return "tasks";
+    if (isProjectsFolderPath(path)) return "projects";
     if (state && segmentsOf(path).length >= 2 && childrenOf(state, node.id).some((child) => child.kind === "file" && child.name.toLowerCase() === PROJECT_FILE)) {
       return "projectFolder";
     }
