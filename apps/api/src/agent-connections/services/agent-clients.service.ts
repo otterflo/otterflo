@@ -8,15 +8,17 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { fromAuthError } from '../../auth/lib/auth-call.js';
 import type { Auth } from '../../auth/lib/auth.options.js';
 import { AUTH } from '../../auth/lib/auth.tokens.js';
-import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { forbidden, invalid, notFound, rateLimited } from '../../common/lib/errors.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { normalizeDevice } from '../../desktop/lib/desktop-sign-in.js';
+import { RedisService } from '../../redis/services/redis.service.js';
 import { isUniqueViolation } from '../../workspaces/services/workspaces.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import type { AgentClientDto, CreateAgentClientDto } from '../dto/agent-connections.dto.js';
+import type { AgentClientDto, AgentClientTokenDto, CreateAgentClientDto } from '../dto/agent-connections.dto.js';
 import { appClientRedirects, callbackPortFor, isAppClientAgent } from '../lib/app-clients.js';
-import { OAUTH_SCOPES } from '../lib/connection-types.js';
+import { APP_TOKENS_PER_MINUTE, appAccessTokenClaims, appTokenRateKey } from '../lib/app-tokens.js';
+import { OAUTH_SCOPES, WORKSPACE_SCOPE } from '../lib/connection-types.js';
 import { workspaceResource } from '../lib/mcp-resources.js';
 
 interface AgentClientRow {
@@ -60,6 +62,7 @@ export class AgentClientsService {
     @Inject(AUTH) private readonly auth: Auth,
     @InjectEnv() private readonly env: Env,
     private readonly access: WorkspaceAccessService,
+    private readonly redis: RedisService,
   ) {}
 
   /** The client for this agent on this device, made the first time: `created` says which. */
@@ -144,6 +147,70 @@ export class AgentClientsService {
     const row = await this.find(workspace.id, actor.userId, { clientId });
     if (!row) throw notFound('Agent client not found.');
     await this.dataSource.query(`DELETE FROM "oauth_clients" WHERE "client_id" = $1`, [row.client_id]);
+  }
+
+  /**
+   * A short-lived access token for the person's own app-made client, for the Otterflo app's helper
+   * (contracts/agents-anywhere.md, "Through the Otterflo app on this Mac"): it makes or reuses the
+   * connection for the person, client and workspace and records the consent as Allow would (the
+   * switch is the person's yes), then signs the token an OAuth sign-in gives. No refresh token.
+   */
+  async token(actor: Actor, workspaceId: string, clientId: string): Promise<AgentClientTokenDto> {
+    desktopOnly(actor);
+    const { workspace } = await this.access.membership(actor, workspaceId);
+    const client = await this.find(workspace.id, actor.userId, { clientId });
+    if (!client) throw notFound('Agent client not found.');
+    await this.countToken(client.client_id);
+
+    const resource = workspaceResource(this.env.API_PUBLIC_URL, workspace.id);
+    const agentName = findAgent(client.agent)?.name ?? client.agent;
+    const connection = await this.dataSource.transaction(async (tx) => {
+      // A connection an OAuth sign-in made is the same one: its mode, history and any sign-in
+      // waiting on it stay. The no-op update locks it, so two calls at once record one consent.
+      const rows: Array<{ id: string; agent: string | null }> = await tx.query(
+        `INSERT INTO "agent_connections" ("workspace_id", "user_id", "client_id", "agent", "agent_name", "device", "client_kind", "client_host")
+         VALUES ($1, $2, $3, $4, $5, $6, 'app', NULL)
+         ON CONFLICT ("user_id", "workspace_id", "client_id") DO UPDATE SET "client_kind" = "agent_connections"."client_kind"
+         RETURNING "id", "agent"`,
+        [workspace.id, actor.userId, client.client_id, client.agent, agentName, client.device],
+      );
+      const row = rows[0]!;
+      await tx.query(
+        `INSERT INTO "oauth_consents" ("client_id", "user_id", "reference_id", "resources", "scopes", "created_at", "updated_at")
+         SELECT $1, $2, $3, $4::jsonb, $5::jsonb, now(), now()
+         WHERE NOT EXISTS (SELECT 1 FROM "oauth_consents" WHERE "reference_id" = $3)`,
+        [client.client_id, actor.userId, row.id, JSON.stringify([resource]), JSON.stringify([WORKSPACE_SCOPE])],
+      );
+      return row;
+    });
+
+    const payload = appAccessTokenClaims({
+      apiPublicUrl: this.env.API_PUBLIC_URL,
+      userId: actor.userId,
+      workspaceId: workspace.id,
+      clientId: client.client_id,
+      connectionId: connection.id,
+      agent: connection.agent,
+    });
+    try {
+      const { token } = await this.auth.api.signJWT({ body: { payload: { ...payload } } });
+      return { accessToken: token, expiresAt: payload.exp };
+    } catch (error) {
+      throw fromAuthError(error);
+    }
+  }
+
+  /** 60 tokens a minute per client; Redis being down lets them through. */
+  private async countToken(clientId: string): Promise<void> {
+    const key = appTokenRateKey(clientId);
+    const count = await this.redis.client
+      .multi()
+      .incr(key)
+      .expire(key, 70)
+      .exec()
+      .then((results) => Number(results?.[0]?.[1] ?? 0))
+      .catch(() => 0);
+    if (count > APP_TOKENS_PER_MINUTE) throw rateLimited(`This agent asked for more than ${APP_TOKENS_PER_MINUTE} tokens this minute. Wait a moment.`);
   }
 
   private async find(
