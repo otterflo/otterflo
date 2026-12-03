@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">
+<!--Otterflo's otter, from the menu bar's template mark (brands/otterflo/mark-v2), for the drive's icon in Finder's sidebar.-->
+<svg version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="3300" height="2200">
+ <g id="Notes">
+  <rect height="2200" id="artboard" style="fill:white;opacity:1" width="3300" x="0" y="0"/>
+  <line style="fill:none;stroke:black;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="292" y2="292"/>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;font-weight:bold;" transform="matrix(1 0 0 1 263 322)">Weight/Scale Variations</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:middle;" transform="matrix(1 0 0 1 1446.58 322)">Regular</text>
+  <line style="fill:none;stroke:black;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1933" y2="1933"/>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;font-weight:bold;" transform="matrix(1 0 0 1 263 1953)">Design Variations</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;" transform="matrix(1 0 0 1 263 1971)">Symbols are supported in up to nine weights and three scales.</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;" transform="matrix(1 0 0 1 263 1989)">For optimal layout with text and other symbols, vertically align</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;" transform="matrix(1 0 0 1 263 2007)">symbols with the adjacent text.</text>
+  <text id="template-version" style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1933)">Template v.3.0</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1951)">Requires Xcode 13 or greater</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1969)">Generated from otterflo-mark-menubar-template.svg</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;text-anchor:end;" transform="matrix(1 0 0 1 3036 1987)">Typeset at 100 points</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;" transform="matrix(1 0 0 1 263 726)">Small</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;" transform="matrix(1 0 0 1 263 1156)">Medium</text>
+  <text style="stroke:none;fill:black;font-family:sans-serif;font-size:13;" transform="matrix(1 0 0 1 263 1586)">Large</text>
+ </g>
+ <g id="Guides">
+  <line id="Baseline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="696" y2="696"/>
+  <line id="Capline-S" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="625.541" y2="625.541"/>
+  <line id="Baseline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1126" y2="1126"/>
+  <line id="Capline-M" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1055.54" y2="1055.54"/>
+  <line id="Baseline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1556" y2="1556"/>
+  <line id="Capline-L" style="fill:none;stroke:#27AAE1;opacity:1;stroke-width:0.5;" x1="263" x2="3036" y1="1485.54" y2="1485.54"/>
+  <line id="left-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="1391" x2="1391" y1="1030" y2="1150"/>
+  <line id="right-margin-Regular-M" style="fill:none;stroke:#00AEEF;stroke-width:0.5;opacity:1.0;" x1="1520.732" x2="1520.732" y1="1030" y2="1150"/>
+ </g>
+ <g id="Symbols">
+  <g id="Regular-M" transform="matrix(1 0 0 1 1391 1126)">
+   <path d="M17.826 -62.52L17.826 -62.52C22.0013 -62.52 25.386 -59.1353 25.386 -54.96L25.386 -54.96C25.386 -50.7847 22.0013 -47.4 17.826 -47.4L17.826 -47.4C13.6507 -47.4 10.266 -50.7847 10.266 -54.96L10.266 -54.96C10.266 -59.1353 13.6507 -62.52 17.826 -62.52ZM111.906 -62.52L111.906 -62.52C116.0813 -62.52 119.466 -59.1353 119.466 -54.96L119.466 -54.96C119.466 -50.7847 116.0813 -47.4 111.906 -47.4L111.906 -47.4C107.7307 -47.4 104.346 -50.7847 104.346 -54.96L104.346 -54.96C104.346 -59.1353 107.7307 -62.52 111.906 -62.52ZM43.026 -69.24L86.706 -69.24C101.5514 -69.24 113.586 -57.2054 113.586 -42.36L113.586 -28.08C113.586 -13.2346 101.5514 -1.2 86.706 -1.2L43.026 -1.2C28.1806 -1.2 16.146 -13.2346 16.146 -28.08L16.146 -42.36C16.146 -57.2054 28.1806 -69.24 43.026 -69.24ZM5.4192 -17.2734L15.7596 -15.4506C16.7869 -15.2693 17.4731 -14.2899 17.2926 -13.2624L17.2926 -13.2624C17.1113 -12.2351 16.1319 -11.5489 15.1044 -11.7294L4.764 -13.5522C3.7367 -13.7335 3.0505 -14.7129 3.231 -15.7404L3.231 -15.7404C3.4123 -16.7677 4.3917 -17.4539 5.4192 -17.2734ZM4.806 -6.156L15.2682 -7.0716C16.3071 -7.1613 17.2225 -6.3926 17.3136 -5.3538L17.3136 -5.3538C17.4033 -4.3149 16.6346 -3.3995 15.5958 -3.3084L5.1378 -2.3928C4.6382 -2.3485 4.1414 -2.5047 3.757 -2.8269C3.3725 -3.1491 3.1319 -3.6109 3.0882 -4.1106L3.0882 -4.1106C2.9985 -5.1495 3.7672 -6.0649 4.806 -6.156ZM113.9724 -15.4506L124.3128 -17.2734C125.3403 -17.4539 126.3197 -16.7677 126.501 -15.7404L126.501 -15.7404C126.6815 -14.7129 125.9953 -13.7335 124.968 -13.5522L114.6276 -11.7294C113.6001 -11.5489 112.6207 -12.2351 112.4394 -13.2624L112.4394 -13.2624C112.2589 -14.2899 112.9451 -15.2693 113.9724 -15.4506ZM114.4638 -7.0716L124.926 -6.156C125.9648 -6.0649 126.7335 -5.1495 126.6438 -4.1106L126.6438 -4.1106C126.6001 -3.6109 126.3595 -3.1491 125.975 -2.8269C125.5906 -2.5047 125.0938 -2.3485 124.5942 -2.3928L114.1362 -3.3084C113.0974 -3.3995 112.3287 -4.3149 112.4184 -5.3538L112.4184 -5.3538C112.5095 -6.3926 113.4249 -7.1613 114.4638 -7.0716ZM40.506 -50.76C39.1142 -50.76 37.986 -49.6318 37.986 -48.24L37.986 -43.2C37.986 -41.8082 39.1142 -40.68 40.506 -40.68L45.546 -40.68C46.9378 -40.68 48.066 -41.8082 48.066 -43.2L48.066 -48.24C48.066 -49.6318 46.9378 -50.76 45.546 -50.76ZM84.186 -50.76C82.7942 -50.76 81.666 -49.6318 81.666 -48.24L81.666 -43.2C81.666 -41.8082 82.7942 -40.68 84.186 -40.68L89.226 -40.68C90.6178 -40.68 91.746 -41.8082 91.746 -43.2L91.746 -48.24C91.746 -49.6318 90.6178 -50.76 89.226 -50.76ZM56.046 -33.12C53.0305 -33.12 50.586 -30.6755 50.586 -27.66C50.5863 -24.8077 52.7821 -22.4362 55.626 -22.2168L55.626 -22.2C55.626 -19.8804 57.5064 -18 59.826 -18L69.906 -18C72.2256 -18 74.106 -19.8804 74.106 -22.2L74.106 -22.2168C76.9499 -22.4362 79.1457 -24.8077 79.146 -27.66C79.146 -30.6755 76.7015 -33.12 73.686 -33.12ZM59.406 -12.96C58.2462 -12.96 57.306 -12.0198 57.306 -10.86L57.306 -10.86C57.306 -9.7002 58.2462 -8.76 59.406 -8.76L70.326 -8.76C71.4858 -8.76 72.426 -9.7002 72.426 -10.86L72.426 -10.86C72.426 -12.0198 71.4858 -12.96 70.326 -12.96Z"/>
+  </g>
+ </g>
+</svg>

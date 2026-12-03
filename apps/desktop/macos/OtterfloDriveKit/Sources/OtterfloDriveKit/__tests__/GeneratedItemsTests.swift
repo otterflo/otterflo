@@ -95,7 +95,7 @@ final class GeneratedItemsTests: XCTestCase {
         let all = try await engine.workingSet(page: nil)
         XCTAssertTrue(all.items.contains { $0.id == "generated:.codex/config.toml" })
         let anchor = try await engine.currentCursor()
-        XCTAssertTrue(anchor.hasPrefix("g1."), anchor)
+        XCTAssertTrue(anchor.hasPrefix("g2."), anchor)
 
         let quiet = try await engine.changes(since: anchor)
         XCTAssertFalse(quiet.updated.contains { $0.id.hasPrefix(GeneratedIds.prefix) })
@@ -117,7 +117,9 @@ final class GeneratedItemsTests: XCTestCase {
         XCTAssertFalse(after.updated.contains { $0.id.hasPrefix(GeneratedIds.prefix) })
 
         // An anchor from before the generated files lists them once.
-        let old = try await engine.changes(since: GeneratedAnchor(decoding: changed.cursor).inner)
+        var unseen = GeneratedAnchor(decoding: changed.cursor)
+        unseen.generated = nil
+        let old = try await engine.changes(since: unseen.encoded)
         XCTAssertTrue(old.updated.contains { $0.id == "generated:CLAUDE.md" })
     }
 
@@ -220,9 +222,24 @@ final class GeneratedItemsTests: XCTestCase {
 
     func testAnchorsCarryWhatTheyHaveSeen() {
         let anchor = GeneratedAnchor(generated: "0a1b", repos: "", inner: "t1.42")
-        XCTAssertEqual(anchor.encoded, "g1.0a1b..t1.42")
+        XCTAssertEqual(anchor.encoded, "g2.0a1b..t1.42")
         XCTAssertEqual(GeneratedAnchor(decoding: anchor.encoded), anchor)
-        XCTAssertEqual(GeneratedAnchor(decoding: "t1:42"), GeneratedAnchor(generated: nil, repos: "", inner: "t1:42"))
+        XCTAssertEqual(GeneratedAnchor(decoding: "t1:42"), GeneratedAnchor(generated: nil, repos: "", inner: "t1:42", marked: false))
+        XCTAssertEqual(GeneratedAnchor(decoding: "g1.0a1b..t1.42"), GeneratedAnchor(generated: "0a1b", repos: "", inner: "t1.42", marked: false))
+    }
+
+    /// 0.9's anchors were handed out before marks and locks: the system lists the drive again once.
+    func testAnAnchorFromBeforeMarksExpires() async throws {
+        let current = GeneratedAnchor(decoding: try await engine.currentCursor())
+        XCTAssertTrue(current.marked)
+        var before = current
+        before.marked = false
+        XCTAssertTrue(before.encoded.hasPrefix("g1."))
+        do {
+            _ = try await engine.changes(since: before.encoded)
+            XCTFail("an anchor from before marks stayed")
+        } catch EngineError.cursorExpired {}
+        _ = try await engine.changes(since: current.encoded)
     }
 
     func testTheSharedFilesLiveBesideTheDrives() {

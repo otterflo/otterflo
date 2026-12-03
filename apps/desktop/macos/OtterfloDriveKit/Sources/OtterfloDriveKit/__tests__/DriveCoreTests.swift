@@ -184,6 +184,89 @@ final class DriveCoreTests: XCTestCase {
         }
     }
 
+    // contracts/desktop.md, "Marks and locks on the drive".
+    func testFoldersAreMarkedByWhatTheyHold() async throws {
+        try h.serverWrite("Marketing/Social posts/design.json", "{}")
+        try h.serverWrite("Marketing/tasks/MKT-1 Draft.md", "---\ntitle: Draft\n---\n")
+        try h.serverWrite("Marketing/projects/Launch/project.md", "---\nname: Launch\n---\n")
+        try h.serverWrite("Marketing/projects/Launch/tasks/MKT-2 Plan.md", "---\ntitle: Plan\n---\n")
+        let expected: [String: FolderMark?] = [
+            "Marketing/Social posts": .design, "Marketing/spring-campaign.design": .design, "Marketing/tasks": .tasks,
+            "Marketing/projects": .projects, "Marketing/projects/Launch": .project,
+            "Marketing/projects/Launch/tasks": .tasks, "Marketing": nil,
+        ]
+        for (path, mark) in expected {
+            let folder = try await h.core.item(for: try identifier(path))
+            XCTAssertEqual(folder.item.mark, mark, path)
+        }
+        let social = try await h.core.item(for: try identifier("Marketing/Social posts"))
+        XCTAssertEqual(social.decorations?.map(\.rawValue), ["\(prefix).designFolder"])
+        XCTAssertTrue(social.capabilities.contains(.allowsDeleting), "a design goes as a whole")
+
+        // A design.json that arrives reports its folder again, with the glyph.
+        try h.serverWrite("Sales/Deck/notes.md", "notes")
+        let cursor = try await h.engine.currentCursor()
+        try h.serverWrite("Sales/Deck/design.json", "{}")
+        let changes = try await h.engine.changes(since: cursor)
+        let deckId = try h.id("Sales/Deck")
+        let deck = try XCTUnwrap(changes.updated.first { $0.id == deckId })
+        XCTAssertEqual(deck.mark, .design)
+    }
+
+    func testOtterflosOwnItemsArePutBack() async throws {
+        try h.serverWrite("Marketing/Social posts/design.json", "{}")
+        try h.serverWrite("Marketing/Social posts/index.html", "<html></html>")
+        try h.serverWrite("Marketing/Social posts/artboards/post.html", "<div></div>")
+        try h.serverWrite("Marketing/tasks/MKT-1 Draft.md", "---\ntitle: Draft\n---\n")
+
+        let manifest = try await h.core.item(for: try identifier("Marketing/Social posts/design.json"))
+        XCTAssertEqual(manifest.item.lock, .otterflosFile)
+        XCTAssertEqual(manifest.capabilities, [.allowsReading])
+        let index = try await h.core.item(for: try identifier("Marketing/Social posts/index.html"))
+        XCTAssertEqual(index.capabilities, [.allowsReading])
+        let artboard = try await h.core.item(for: try identifier("Marketing/Social posts/artboards/post.html"))
+        XCTAssertNil(artboard.item.lock)
+        XCTAssertTrue(artboard.capabilities.contains(.allowsWriting), "artboards stay editable")
+
+        // A change that still reaches the extension is put back; nothing reaches Otterflo.
+        let edited = try await h.core.modify(item: manifest, baseVersion: manifest.itemVersion, changedFields: [.contents],
+                                             contents: try h.localFile("{\"broken\":"))
+        XCTAssertTrue(edited.shouldFetchContent, "the system fetches Otterflo's version again")
+        XCTAssertEqual(try h.serverRead("Marketing/Social posts/design.json"), "{}")
+        let renamed = Template(id: manifest.item.id, parent: manifest.parentItemIdentifier, name: "old.json")
+        let outcome = try await h.core.modify(item: renamed, baseVersion: manifest.itemVersion, changedFields: [.filename], contents: nil)
+        XCTAssertEqual(outcome.item?.filename, "design.json")
+        do {
+            try await h.core.delete(identifier: manifest.itemIdentifier, baseVersion: manifest.itemVersion)
+            XCTFail("a design's own file stays")
+        } catch {
+            XCTAssertEqual(FileProviderErrors.map(error).code, NSFileProviderError.Code.deletionRejected.rawValue)
+        }
+
+        // The team's tasks folder takes new files, and stays where it is.
+        let tasks = try await h.core.item(for: try identifier("Marketing/tasks"))
+        XCTAssertEqual(tasks.item.lock, .fixedFolder)
+        XCTAssertEqual(tasks.capabilities, [.allowsReading, .allowsContentEnumerating, .allowsWriting])
+        let moved = Template(id: tasks.item.id, parent: try identifier("Sales"), name: "todo")
+        let back = try await h.core.modify(item: moved, baseVersion: tasks.itemVersion, changedFields: [.filename, .parentItemIdentifier],
+                                           contents: nil)
+        XCTAssertEqual(back.item?.filename, "tasks")
+        XCTAssertEqual(back.item?.parentItemIdentifier, try identifier("Marketing"))
+        do {
+            try await h.core.delete(identifier: tasks.itemIdentifier, baseVersion: tasks.itemVersion)
+            XCTFail("the team's tasks folder stays")
+        } catch {
+            XCTAssertEqual(FileProviderErrors.map(error).code, NSFileProviderError.Code.deletionRejected.rawValue)
+        }
+        let task = try await h.core.item(for: try identifier("Marketing/tasks/MKT-1 Draft.md"))
+        XCTAssertTrue(task.capabilities.contains(.allowsDeleting), "a task is the person's")
+
+        // A design goes as a whole, its own files with it.
+        let social = try await h.core.item(for: try identifier("Marketing/Social posts"))
+        try await h.core.delete(identifier: social.itemIdentifier, baseVersion: social.itemVersion)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: h.files.appendingPathComponent("Marketing/Social posts").path))
+    }
+
     func testKeepOnThisMacThenRemoveDownload() async throws {
         let marketing = try identifier("Marketing")
         try await h.core.perform(action: .keepOnThisMac, on: [marketing])

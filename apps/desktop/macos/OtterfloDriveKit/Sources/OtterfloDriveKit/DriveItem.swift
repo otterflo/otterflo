@@ -1,10 +1,6 @@
 import FileProvider
 import UniformTypeIdentifiers
 
-/// `.design` folders are packages, so Finder shows a design as one item (contracts/desktop.md,
-/// "Drives"). The type is declared in the app's and the extension's Info.plist.
-public let designPackageType = UTType(exportedAs: "com.otterflo.design", conformingTo: .package)
-
 /// Engine ids ↔ File Provider identifiers. The root's node id is the system's root container.
 public struct ItemIdentifiers: Sendable {
     public let rootId: String
@@ -35,7 +31,8 @@ public final class DriveItem: NSObject, NSFileProviderItemProtocol, NSFileProvid
         self.item = item
         self.ids = ids
         self.decorationPrefix = decorationPrefix
-        badges = BadgeState(syncState: item.syncState, isKept: isKept, isOnThisMac: isOnThisMac)
+        badges = BadgeState(syncState: item.syncState, isKept: isKept, isOnThisMac: isOnThisMac,
+                            mark: item.kind == .folder ? item.mark : nil)
     }
 
     public var isRoot: Bool { item.id == ids.rootId }
@@ -54,11 +51,13 @@ public final class DriveItem: NSObject, NSFileProviderItemProtocol, NSFileProvid
 
     public var contentType: UTType { Self.contentType(name: item.name, kind: isRoot ? .folder : item.kind) }
 
+    /// Every folder is a plain folder: a design is one too, marked by its `design.json` and drawn
+    /// with the design glyph (contracts/desktop.md, "Marks and locks on the drive").
     public static func contentType(name: String, kind: EngineItem.Kind) -> UTType {
         let ext = (name as NSString).pathExtension.lowercased()
         switch kind {
         case .folder:
-            return ext == "design" ? designPackageType : .folder
+            return .folder
         case .file:
             if ext.isEmpty { return .data }
             return UTType(filenameExtension: ext) ?? .data

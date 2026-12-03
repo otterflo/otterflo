@@ -477,3 +477,103 @@ async fn a_running_folder_tells_its_listener() {
         "{started} started, {ended} ended"
     );
 }
+
+/// `contracts/desktop.md`, "Marks and locks on the drive": a workspace folder keeps a design's
+/// own files locked and the team's tasks folder where it is.
+#[tokio::test]
+async fn otterflos_own_files_and_folders_stay_put_in_a_workspace_folder() {
+    use otterflo_sync::lock::{is_locked, unlock};
+    let account = account_or_skip!("folder-own");
+    let storage = account.storage().await;
+    let root = temp_dir("folder-own").join("acme");
+    // A design, and the team's tasks folder (made unless the API made it with the team).
+    let design = storage
+        .create_folder(&account.marketing, "Social posts")
+        .await;
+    let design = design["id"].as_str().unwrap().to_string();
+    let manifest = storage.upload(&design, "design.json", b"{}").await;
+    let manifest = manifest["id"].as_str().unwrap().to_string();
+    storage
+        .upload(&design, "index.html", b"<html></html>")
+        .await;
+    storage.upload(&design, "notes.md", b"mine").await;
+    let tasks = match storage.resolve("/Marketing/tasks").await {
+        Some(node) => node,
+        None => storage.create_folder(&account.marketing, "tasks").await,
+    };
+    let tasks = tasks["id"].as_str().unwrap().to_string();
+    storage
+        .upload(&tasks, "MKT-1 Draft.md", b"---\ntitle: Draft\n---\n")
+        .await;
+    let a = folder(&account, &root, "Alex's Mac", FolderRules::default());
+    pass(&a).await;
+    let own = |name: &str| root.join("Marketing/Social posts").join(name);
+    assert!(is_locked(&own("design.json")));
+    assert!(is_locked(&own("index.html")));
+    assert!(!is_locked(&own("notes.md")), "the person's");
+
+    // Otterflo changes it: the mirror unlocks, writes and locks it again.
+    assert_eq!(storage.save(&manifest, 1, b"{\"order\":[]}").await, 200);
+    pass(&a).await;
+    let saved = b"{\"order\":[]}".to_vec();
+    assert_eq!(
+        read(&root, "Marketing/Social posts/design.json"),
+        Some(saved.clone())
+    );
+    assert!(is_locked(&own("design.json")));
+
+    // Changed here anyway (unlocked first): put back, never uploaded.
+    unlock(&own("design.json")).unwrap();
+    std::fs::write(own("design.json"), b"{\"broken\":").unwrap();
+    pass(&a).await;
+    assert_eq!(
+        read(&root, "Marketing/Social posts/design.json"),
+        Some(saved.clone())
+    );
+    assert_eq!(storage.read(&manifest).await, saved);
+    assert!(is_locked(&own("design.json")));
+
+    // Deleted here: it comes back.
+    unlock(&own("index.html")).unwrap();
+    std::fs::remove_file(own("index.html")).unwrap();
+    pass(&a).await;
+    pass(&a).await;
+    assert!(is_locked(&own("index.html")));
+    assert!(
+        storage
+            .resolve("/Marketing/Social posts/index.html")
+            .await
+            .is_some()
+    );
+
+    // The team's tasks folder renamed here goes back; deleted here, it comes back with its tasks.
+    std::fs::rename(root.join("Marketing/tasks"), root.join("Marketing/todo")).unwrap();
+    pass(&a).await;
+    assert!(root.join("Marketing/tasks/MKT-1 Draft.md").is_file());
+    assert!(!root.join("Marketing/todo").exists());
+    assert!(storage.resolve("/Marketing/todo").await.is_none());
+    std::fs::remove_dir_all(root.join("Marketing/tasks")).unwrap();
+    pass(&a).await;
+    pass(&a).await;
+    assert!(root.join("Marketing/tasks/MKT-1 Draft.md").is_file());
+    assert!(
+        storage
+            .resolve("/Marketing/tasks/MKT-1 Draft.md")
+            .await
+            .is_some()
+    );
+
+    // A whole design moved to the Trash here goes, its own files with it (a locked file doesn't
+    // keep its folder from moving).
+    let trash = root.parent().unwrap().join("Trash");
+    std::fs::create_dir_all(&trash).unwrap();
+    std::fs::rename(
+        root.join("Marketing/Social posts"),
+        trash.join("Social posts"),
+    )
+    .unwrap();
+    pass(&a).await;
+    assert!(storage.resolve("/Marketing/Social posts").await.is_none());
+    otterflo_sync::mirror::release_locks(&trash);
+    otterflo_sync::mirror::release_locks(&root);
+}
