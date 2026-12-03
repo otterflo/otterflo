@@ -6,6 +6,7 @@ import {
   Calendar03Icon,
   HistoryIcon,
   HugeiconsIcon,
+  MagicWand01Icon,
   PencilEdit02Icon,
   Tag01Icon,
   Tick02Icon,
@@ -135,6 +136,11 @@ function isRunStart(item: ActivityItem, runs: readonly ActivityItem[]): boolean 
   return runs.some((run) => run.run?.agent.id === item.by.agent?.id && Math.abs(new Date(run.at).getTime() - at) < 60_000);
 }
 
+/** A fix run's version: "Fixed by Otterflo for Alex Morgan". */
+export function fixedByLine(by: AuthorRef): string {
+  return by.agent ? `Fixed by ${agentDisplayName(by.agent)} for ${by.name}` : `Fixed by ${by.name}`;
+}
+
 function actor(by: AuthorRef): string {
   return by.agent ? agentDisplayName(by.agent) : firstName(by.name);
 }
@@ -242,6 +248,18 @@ export function ActivityPanel({
             }
             if (item.type === "version") {
               if (isRunStart(item, runs)) return null;
+              // A Fix with agent run's edit (contracts/agent-runs.md): "Fixed by Otterflo for Alex Morgan".
+              if (item.fixed && item.by.agent) {
+                return (
+                  <EventLine
+                    key={`version-${item.version ?? index}-${index}`}
+                    mark={<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />}
+                    who={fixedByLine(item.by)}
+                    text=""
+                    at={timeAgo(item.at, now)}
+                  />
+                );
+              }
               // A fix may list no changes (it rewrote only what didn't read): it isn't the first version.
               const fixed = wasFixed(workspaceId, taskId, item.version) ? { note: fixNote(workspaceId, taskId, item.version) } : null;
               const unchanged = item.changes !== null && item.changes !== undefined && item.changes.length === 0 && !item.restoredFrom;

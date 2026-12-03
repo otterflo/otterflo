@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASK_ONLY_TOOLS, defaultRule, NO_ASK_TOOLS, OWN_BRANCH_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
+import { ASK_ONLY_TOOLS, BUTTON_TOOLS, defaultRule, NO_ASK_TOOLS, OWN_BRANCH_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
 
 describe('tool groups for the agent rules page', () => {
   it('lists every tool once, by group, in the page order, leaving out empty groups', () => {
@@ -36,6 +36,7 @@ describe('tool groups for the agent rules page', () => {
       ['get_pull_request', 'Read files and tasks'],
       ['get_checks', 'Read files and tasks'],
       ['write_file', 'Write files'],
+      ['fix_file', 'Write files'],
       ['convert_document', 'Write files'],
       ['add_comment', 'Edit designs'],
       ['reply_comment', 'Edit designs'],
@@ -144,6 +145,18 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('design_write_html', {}, false)).toBe('allowed');
     expect(ruleForTool('design_write_html', { design_write_html: 'ask' }, false)).toBe('ask');
     expect(ruleForTool('design_write_html', { '*': 'off' }, false)).toBe('off');
+  });
+
+  it('takes only Allowed or Off for fix_file, Allowed when nothing is set, and Ask reads as Allowed', () => {
+    // contracts/agent-runs.md, "Fix with agent": the button is the person's ask, so it never makes a card.
+    expect([...BUTTON_TOOLS]).toEqual(['fix_file']);
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
+    expect(shown.fix_file).toEqual(['write', 'allowed', 'allowed/off']);
+    expect(ruleForTool('fix_file', {}, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { '*': 'ask' }, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { fix_file: 'ask' }, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { fix_file: 'off' }, false)).toBe('off');
+    expect(ruleForTool('fix_file', { '*': 'off' }, false)).toBe('off');
   });
 
   it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {

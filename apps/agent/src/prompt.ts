@@ -38,10 +38,19 @@ function mapSection(map: string): string {
 
 /** How a run without posts answers: its text is the chat's message. */
 function answerLine(file: RunFile): string {
+  if (file.run.kind === 'fix') return FIX_LINE;
   return file.run.kind === 'task'
     ? `You are working on a task (${file.run.taskId ?? 'no ID'}). Do the work, then say briefly what you did.`
     : 'Answer in the chat. Keep answers short and plain, and say which files you changed.';
 }
+
+/**
+ * A fix run (contracts/agent-runs.md, "Fix with agent"): one file that Otterflo can't read, no chat,
+ * nobody to ask. Its last text is the one sentence people see where the button was.
+ */
+export const FIX_LINE =
+  "You are fixing one file that Otterflo can't read; the instruction says which and what's wrong. There is no chat and nobody answers questions, so don't ask any. " +
+  "Change only that file, and only what's broken. End with one short, plain sentence: what you fixed, or why it can't be fixed.";
 
 /**
  * How a run with posts talks to people: only what it posts reaches them; its own text is its

@@ -294,6 +294,8 @@ export class TasksService {
       const hidden = await taskRunsHiddenFrom((sql, params) => this.comments.manager.query(sql, params), actor.userId, ran);
       // Where each run is, why it isn't where it was sent, and what it waits for (contracts/run-locations.md).
       const placed = await this.runLocations.fieldsFor(ran);
+      // Versions a fix run saved say so (contracts/agent-runs.md, "Fix with agent").
+      const fixes = await this.fixRunsAmong(versions.map((v) => v.createdBy.runId));
       const items: ActivityItemDto[] = [
         ...versions.map((v) => ({
           type: 'version' as const,
@@ -301,6 +303,7 @@ export class TasksService {
           by: toAuthorDto(v.createdBy)!,
           version: v.version,
           restoredFrom: v.restoredFrom ?? null,
+          ...(v.createdBy.runId && fixes.has(v.createdBy.runId) ? { fixed: true } : {}),
           changes: null as ChangeDto[] | null,
         })),
         ...comments.map((c) => ({ type: 'comment' as const, at: c.createdAt, by: toCommentDto(c).author, comment: toCommentDto(c) })),
@@ -325,6 +328,14 @@ export class TasksService {
     } catch (error) {
       throw storageProblem(error, row.task_id!);
     }
+  }
+
+  /** Which of these runs are fix runs (contracts/agent-runs.md, "Fix with agent"). */
+  private async fixRunsAmong(runIds: Array<string | null | undefined>): Promise<Set<string>> {
+    const ids = [...new Set(runIds.filter((id): id is string => !!id && isUuid(id)))];
+    if (!ids.length) return new Set();
+    const rows: Array<{ id: string }> = await this.comments.manager.query(`SELECT "id" FROM "runs" WHERE "id" = ANY($1::uuid[]) AND "kind" = 'fix'`, [ids]);
+    return new Set(rows.map((row) => row.id));
   }
 
   /**

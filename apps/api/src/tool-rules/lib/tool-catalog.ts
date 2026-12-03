@@ -209,8 +209,17 @@ export const GITHUB_TOOLS: readonly ToolInfo[] = [
   { tool: 'watch_pull_request', title: 'Watch a pull request', source: 'otterflo', readOnly: false, group: 'git' },
 ];
 
+/**
+ * Fix with agent (contracts/agent-runs.md, "Fix with agent"): the button that asks the built-in agent
+ * to repair a file that reads as broken. Not a tool a run calls: the button is the person's ask, so
+ * it never makes a card. Allowed unless a workspace turns it Off, which hides the button
+ * (BUTTON_TOOLS).
+ */
+export const FIX_TOOLS: readonly ToolInfo[] = [{ tool: 'fix_file', title: 'Fix a broken file with an agent', source: 'otterflo', readOnly: false, group: 'write' }];
+
 export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...OTTERFLO_TOOLS,
+  ...FIX_TOOLS,
   ...SOURCE_TOOLS,
   ...PLUGIN_TOOLS,
   ...ROUTINE_TOOLS,
@@ -231,6 +240,8 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
  */
 export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
   'post_message',
+  // The button is the person's own ask (contracts/agent-runs.md, "Fix with agent").
+  'fix_file',
   // Each account's own rules decide (contracts/plugins.md, "Rules").
   'run_plugin_api',
   // Every tool in the design group: the comment tools that write, and the design tools.
@@ -268,12 +279,19 @@ export const NO_ASK_TOOLS: ReadonlySet<string> = new Set(['webfetch']);
  */
 export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret']);
 
+/**
+ * Buttons a person presses, with a rule of their own: Allowed or Off only. Pressing the button is
+ * the ask, so a rule that would make them ask (a `*` of Ask, or an old stored Ask) leaves them
+ * Allowed; Off, the workspace's included, hides the button.
+ */
+export const BUTTON_TOOLS: ReadonlySet<string> = new Set(['fix_file']);
+
 const ALL_RULES: readonly ToolRuleValue[] = ['allowed', 'ask', 'off'];
 
 /** The rules a tool can be set to. */
 export function rulesTaken(tool: string): ToolRuleValue[] {
   if (ASK_ONLY_TOOLS.has(tool)) return ['ask', 'off'];
-  return NO_ASK_TOOLS.has(tool) ? ['allowed', 'off'] : [...ALL_RULES];
+  return NO_ASK_TOOLS.has(tool) || BUTTON_TOOLS.has(tool) ? ['allowed', 'off'] : [...ALL_RULES];
 }
 
 /** The rule a tool follows with no rule of its own and no `*` rule. */
@@ -330,5 +348,7 @@ export function ruleForTool(tool: string, rules: Record<string, ToolRuleValue>, 
   const rule = rules[tool] ?? rules['*'] ?? defaultRule(tool, readOnly);
   // webfetch never asks: Ask means Off for it. use_secret is never Allowed: Allowed means Ask for it.
   if (ASK_ONLY_TOOLS.has(tool) && rule === 'allowed') return 'ask';
+  // A button is the person's ask already: Ask means Allowed for it.
+  if (BUTTON_TOOLS.has(tool) && rule === 'ask') return 'allowed';
   return NO_ASK_TOOLS.has(tool) && rule === 'ask' ? 'off' : rule;
 }

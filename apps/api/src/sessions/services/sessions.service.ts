@@ -80,6 +80,9 @@ export class SessionsService {
    * differs from the live session's, or a session unused for SESSION_TTL_HOURS, starts over.
    */
   async attach(run: Run, manager: EntityManager = this.dataSource.manager): Promise<string | null> {
+    // A fix run repairs one file and keeps nothing for later (contracts/agent-runs.md, "Fix with agent").
+    const kind = run.kind;
+    if (kind === 'fix') return null;
     const runnerId = run.runnerId && (await this.runnerKeepsSessions(run.runnerId, manager)) ? run.runnerId : null;
     if (run.runnerId && !runnerId) {
       if (run.sessionId) {
@@ -88,7 +91,7 @@ export class SessionsService {
       }
       return null;
     }
-    const key = sessionKey({ ...run, machineId: runnerId ? null : machineIdOf(run.sandbox), runnerId });
+    const key = sessionKey({ ...run, kind, machineId: runnerId ? null : machineIdOf(run.sandbox), runnerId });
     if (!key) return null;
     const found = run.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
     const folder = found ? { path: found.path, rootId: found.rootId } : null;
@@ -104,7 +107,7 @@ export class SessionsService {
       const created = await manager.save(
         manager.create(AgentSession, {
           workspaceId: run.workspaceId,
-          kind: run.kind,
+          kind,
           key,
           chatId: run.kind === 'chat' ? run.chatId : null,
           taskId: run.kind === 'task' ? run.taskId : null,

@@ -90,7 +90,8 @@ export interface ModelUsage extends UsageCounts {
 
 export interface UsageRun {
   runId: string;
-  kind: "chat" | "task";
+  /** `fix`: Fix with agent's run on one file (contracts/agent-runs.md, "Fix with agent"). */
+  kind: "chat" | "task" | "fix";
   /** Null for someone else's chat run (`contentHidden`). */
   chatId: string | null;
   taskId: string | null;
@@ -239,7 +240,7 @@ export function parseUsage(value: unknown): Usage {
       const model = obj(run.model);
       return {
         runId,
-        kind: run.kind === "task" ? "task" : "chat",
+        kind: run.kind === "task" || run.kind === "fix" ? run.kind : "chat",
         chatId: str(run.chatId),
         taskId: str(run.taskId),
         agent: idName(run.agent) ?? { id: "", name: "Agent" },

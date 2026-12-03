@@ -590,7 +590,9 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
             ? `${run.person.name}'s chat`
             : run.kind === "task"
               ? (task?.title ?? "Task")
-              : ((run.chatId ? chatTitles.get(run.chatId) : null) ?? "New chat");
+              : run.kind === "fix"
+                ? "Fix with agent"
+                : ((run.chatId ? chatTitles.get(run.chatId) : null) ?? "New chat");
           return (
             <div
               key={run.runId}

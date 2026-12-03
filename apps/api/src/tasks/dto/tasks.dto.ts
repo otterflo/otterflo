@@ -505,6 +505,11 @@ export class ActivityItemDto {
   restoredFrom?: number | null;
 
   @ApiPropertyOptional({
+    description: 'For versions a Fix with agent run saved (contracts/agent-runs.md, "Fix with agent"): the activity says "Fixed by Otterflo for Alex Morgan".',
+  })
+  fixed?: boolean;
+
+  @ApiPropertyOptional({
     type: ChangeDto,
     isArray: true,
     nullable: true,

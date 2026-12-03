@@ -6,11 +6,11 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { invalid, notFound } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { ToolRule, type ToolRuleValue } from '../entities/tool-rule.entity.js';
-import { ASK_ONLY_TOOLS, NO_ASK_TOOLS, toolsByGroup } from '../lib/tool-catalog.js';
+import { ASK_ONLY_TOOLS, BUTTON_TOOLS, NO_ASK_TOOLS, toolsByGroup } from '../lib/tool-catalog.js';
 import { RuleChangesService } from './rule-changes.service.js';
 import type { ToolRuleDto, ToolRuleOverrideDto, ToolRulesDto } from '../dto/tool-rules.dto.js';
 
-export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people and editing designs are allowed, and every other tool asks.';
+export const DEFAULT_RULES_TEXT = 'Read-only tools are allowed (querying data sources asks), fetching web pages is off, posting to people, editing designs and Fix with agent are allowed, and every other tool asks.';
 
 const toDto = (rule: ToolRule): ToolRuleDto => ({
   tool: rule.tool,
@@ -107,6 +107,10 @@ export class ToolRulesService {
     // webfetch decides whether the sandbox gets the internet at all (contracts/agent-runs.md, "Rule keys").
     if (NO_ASK_TOOLS.has(input.tool) && input.rule === 'ask') {
       throw invalid(`${input.tool} can only be Allowed or Off: a sandbox can't ask before each connection.`);
+    }
+    // A button is the person's ask (contracts/agent-runs.md, "Fix with agent").
+    if (BUTTON_TOOLS.has(input.tool) && input.rule === 'ask') {
+      throw invalid(`${input.tool} can only be Allowed or Off: pressing its button is the ask.`);
     }
     // Secrets in chats ask each time (contracts/secrets.md, "Chats").
     if (ASK_ONLY_TOOLS.has(input.tool) && input.rule === 'allowed') {

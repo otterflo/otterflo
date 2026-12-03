@@ -131,6 +131,8 @@ export interface ActivityItem {
   restoredFrom?: number | null;
   /** Empty for the first version; null for versions too old to compare. */
   changes?: Change[] | null;
+  /** For versions a Fix with agent run saved (contracts/agent-runs.md, "Fix with agent"). */
+  fixed?: boolean;
   run?: Run;
 }
 
@@ -144,7 +146,8 @@ export interface RunAgent {
 export interface Run extends RunLocationFields {
   id: string;
   workspaceId: string;
-  kind: "chat" | "task";
+  /** `fix`: the built-in agent repairing one file that reads as broken (contracts/agent-runs.md, "Fix with agent"). */
+  kind: "chat" | "task" | "fix";
   chatId: string | null;
   taskId: string | null;
   agent: RunAgent;
