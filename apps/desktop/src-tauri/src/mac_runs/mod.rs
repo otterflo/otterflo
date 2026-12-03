@@ -18,12 +18,15 @@
 //! - [`agents`]: the agents a Mac runs, and what differs between them.
 //! - [`run`]: one run, from its context to its last event.
 //! - [`limits`]: the person's plan limits, as the agents report them.
+//! - [`repos`]: the conversation's worktrees of the repos cloned here, its pushes, and their cleanup.
 
 pub mod acp;
 pub mod agents;
 pub mod client;
 pub mod events;
+pub mod git_push;
 pub mod limits;
+pub mod repos;
 pub mod rules;
 pub mod run;
 pub mod signal;
@@ -68,6 +71,8 @@ const CARD_PROBE_EVERY: Duration = Duration::from_secs(60);
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 /// How long a quitting app waits for its runs to end.
 const QUIT_WAIT: Duration = Duration::from_secs(5);
+/// How often the conversations' worktrees are looked at for cleanup.
+const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// What the app says when the API refuses a Mac's token.
 pub const REFUSED_MESSAGE: &str =
@@ -93,6 +98,14 @@ pub trait Host: Send + Sync {
     async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo;
     /// Opens a link in the person's browser (Google's sign-in page for Antigravity).
     fn open_link(&self, url: &str);
+    /// Where the workspace's repos are on this Mac: its drive's clones, or its workspace folder's.
+    async fn repo_home(&self, _user_id: &str, _workspace_id: &str) -> Option<repos::RepoHome> {
+        None
+    }
+    /// The person's own git, found on the login shell's `PATH`.
+    async fn git(&self) -> Option<crate::folders::git::Git> {
+        None
+    }
 }
 
 // Views -------------------------------------------------------------------------------------------
@@ -286,6 +299,8 @@ pub struct MacRuns {
     probing: AtomicBool,
     /// Keeps this Mac awake while its runs go, as each Mac's `keepAwake` says (src/power.rs).
     power: Arc<Awake>,
+    /// The conversations' worktrees (`worktrees.json`), for cleanup and the folder's page.
+    worktrees: Arc<repos::WorktreeStore>,
 }
 
 impl MacRuns {
@@ -316,6 +331,7 @@ impl MacRuns {
             last_probe: Mutex::new(None),
             probing: AtomicBool::new(false),
             power: Awake::mac(),
+            worktrees: Arc::new(repos::WorktreeStore::load(&data_dir.join(repos::WORKTREES_FILE))),
         }))
     }
 
@@ -374,6 +390,30 @@ impl MacRuns {
                 me.reconcile().await;
             }
         });
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(RECONCILE_EVERY).await;
+                me.sweep_worktrees().await;
+                tokio::time::sleep(SWEEP_EVERY.saturating_sub(RECONCILE_EVERY)).await;
+            }
+        });
+    }
+
+    /// The conversations' worktrees that are done with go (`repos::WorktreeStore::sweep`).
+    async fn sweep_worktrees(&self) {
+        let Some(host) = self.host().cloned() else { return };
+        if self.worktrees.records().is_empty() {
+            return;
+        }
+        let Some(git) = host.git().await else { return };
+        let sweep = self.worktrees.sweep(&git, unix_now()).await;
+        if !sweep.removed.is_empty() {
+            tracing::info!("Removed {} worktrees whose work is done.", sweep.removed.len());
+        }
+        if !sweep.removed.is_empty() || !sweep.with_changes.is_empty() {
+            host.changed();
+        }
     }
 
     /// Every agent, looked for again; with `probe`, Codex is asked about its account and limits.
@@ -1275,8 +1315,20 @@ impl MacRuns {
             }
             _ => agent.command(),
         };
+        // The repos of the run's context that are cloned here get the conversation's worktrees.
+        let setup = match &record {
+            Some(record) if !spec.repos.is_empty() => match host.repo_home(&record.user_id, &record.workspace_id).await {
+                Some(home) => Some(repos::RepoSetup { git: host.git().await, home, store: self.worktrees.clone(), place_id: record.key() }),
+                None => None,
+            },
+            _ => None,
+        };
+        let had_repos = setup.is_some();
         let io: Arc<dyn RunIo> = Arc::new(LeaseIo { client: self.client.clone(), lease, run_id, host, macs: self.clone(), harness, profile, user });
-        run::execute(spec, root, command, outbox, handle, io).await;
+        run::execute(spec, root, command, outbox, handle, io, setup).await;
+        if had_repos {
+            self.sweep_worktrees().await;
+        }
     }
 
     /// A window a run's adapter reported (Claude Code's `usage_update`, or the error of a prompt
@@ -1361,6 +1413,19 @@ impl RunIo for LeaseIo {
             self.macs.antigravity_signed_out(&self.user);
         }
     }
+
+    async fn pushed(&self, push: &Value) {
+        for delay in [1u64, 2, 4, 8] {
+            match self.client.pushed(&self.lease, &self.run_id, push).await {
+                Ok(()) => return,
+                Err(error) if error.transient() => tokio::time::sleep(Duration::from_secs(delay)).await,
+                Err(error) => {
+                    tracing::warn!("The API didn't take a push of the run's branch: {}", error.message);
+                    return;
+                }
+            }
+        }
+    }
 }
 
 /// The account of a Mac's key, `<userId>.<workspaceId>` (workspace ids have no dots).
@@ -1431,6 +1496,16 @@ impl Host for AppHost {
 
     async fn shell_path(&self) -> String {
         crate::claude_code::detect::shell_path_or_default().await
+    }
+
+    async fn repo_home(&self, user_id: &str, workspace_id: &str) -> Option<repos::RepoHome> {
+        use tauri::Manager;
+        self.0.state::<crate::state::AppState>().repo_home(&crate::drive_host::domain_id(user_id, workspace_id)).await
+    }
+
+    async fn git(&self) -> Option<crate::folders::git::Git> {
+        use tauri::Manager;
+        self.0.state::<crate::state::AppState>().person_git().await
     }
 
     async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo {

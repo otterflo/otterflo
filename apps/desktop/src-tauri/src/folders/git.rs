@@ -1,8 +1,10 @@
 //! The person's own git, for a workspace folder's repo folders (contracts/desktop.md, "Repo
-//! folders"). The app runs only `git ls-remote`, `clone`, `status`, `fetch` and `pull
-//! --ff-only`, never with a terminal or input and with `GIT_TERMINAL_PROMPT=0`, so git never
-//! asks: it uses the person's SSH keys, ssh-agent or credential helper as their terminal would.
-//! The app never reads, stores, passes or configures credentials.
+//! folders"). For repo folders the app runs only `git ls-remote`, `clone`, `status`, `fetch` and
+//! `pull --ff-only`; a run on this Mac also makes and removes worktrees, commits a task's leftovers
+//! and pushes the conversation's own branch from its worktree (`mac_runs::repos`). Never with a
+//! terminal or input and with `GIT_TERMINAL_PROMPT=0`, so git never asks: it uses the person's SSH
+//! keys, ssh-agent or credential helper as their terminal would. The app never reads, stores,
+//! passes or configures credentials.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -11,9 +13,9 @@ use std::time::Duration;
 use tokio::io::AsyncReadExt;
 
 /// How long a quick question to a remote may take (`ls-remote`, `fetch`).
-const REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
+pub const REMOTE_TIMEOUT: Duration = Duration::from_secs(60);
 /// How long a local command may take (`status`).
-const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
+pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a clone may take before it is given up.
 const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
@@ -44,7 +46,7 @@ impl Git {
     }
 
     /// Tests: git with its own global config, such as `url.<base>.insteadOf` for a local GitHub.
-    #[cfg(test)]
+    #[doc(hidden)]
     pub fn with_global_config(mut self, path: &Path) -> Self {
         self.global_config = Some(path.to_path_buf());
         self
@@ -86,7 +88,13 @@ impl Git {
         command
     }
 
-    async fn run(&self, dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    /// git in `dir`, set up as every command here is, for callers that read its exit code.
+    pub fn command_in(&self, dir: &Path) -> tokio::process::Command {
+        self.command(dir)
+    }
+
+    /// `git <args>` in `dir`: its output, or git's last line when it fails.
+    pub async fn run(&self, dir: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
         let output = tokio::time::timeout(timeout, self.command(dir).args(args).output())
             .await
             .map_err(|_| "git took too long.".to_string())?

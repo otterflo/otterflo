@@ -679,6 +679,9 @@ mod tests {
             "/Marketing/site/node_modules/x/index.js",
             "/Marketing/notes/.git/index",
             "/.otterflo/MAP.md",
+            // A run's worktrees on this Mac (contracts/github.md, "On a Mac").
+            "/.otterflo/worktrees/task-DEV-12/Engineering/app/src/app.ts",
+            "/.otterflo/worktrees",
             "/CLAUDE.md",
             "/agents.md",
         ] {

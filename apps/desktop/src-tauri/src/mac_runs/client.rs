@@ -249,6 +249,13 @@ impl Client {
         let url = self.url(&["v1", "runner", "runs", run_id, "approvals", approval_id, "expire"]);
         self.send(self.http.post(url).bearer_auth(lease)).await
     }
+
+    /// `POST /v1/runner/runs/:id/github/pushes` with `{ mountId, branch, before, after, commits,
+    /// forced }`: the run's branch moved on GitHub, pushed from this Mac's worktree.
+    pub async fn pushed(&self, lease: &str, run_id: &str, push: &Value) -> Result<(), ClientError> {
+        let url = self.url(&["v1", "runner", "runs", run_id, "github", "pushes"]);
+        self.send(self.http.post(url).bearer_auth(lease).json(push)).await.map(|_| ())
+    }
 }
 
 #[cfg(test)]
