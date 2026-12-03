@@ -98,10 +98,10 @@ export function TeamTasksPage() {
       {tasks.isError ? (
         <EmptyState title="Can't show these tasks" note={errorMessage(tasks.error)} />
       ) : view === "board" ? (
-        <BoardView tasks={shown} loading={tasks.isPending} onAdd={(status) => add(status)} />
+        <BoardView tasks={shown} loading={tasks.isPending} onAdd={(status) => add(status)} scopeName={team?.name} />
       ) : (
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <ListView tasks={shown} projects={projectsById} loading={tasks.isPending} onAdd={(status) => add(status)} lane="folder" />
+          <ListView tasks={shown} projects={projectsById} loading={tasks.isPending} onAdd={(status) => add(status)} lane="folder" scopeName={team?.name} />
         </div>
       )}
     </div>

@@ -33,6 +33,8 @@ type BoardColumnHeaderProps = React.ComponentProps<"div"> & {
   count?: number
   /** Shows the "+" that adds a task in this status. */
   onAdd?: () => void
+  /** Before the "+": a column's own menu, such as Run all. */
+  actions?: React.ReactNode
   /** On its own, outside a lane: a 34px bar with its own line and radius 10. */
   standalone?: boolean
 }
@@ -43,6 +45,7 @@ function BoardColumnHeader({
   title,
   count,
   onAdd,
+  actions,
   standalone = false,
   className,
   ...props
@@ -63,6 +66,7 @@ function BoardColumnHeader({
       <TaskStatusIcon status={status} className="size-3.5" />
       <span className="text-sm font-semibold whitespace-nowrap text-foreground">{name}</span>
       <span className="min-w-0 flex-1 text-sm text-muted-foreground tabular-nums">{count}</span>
+      {actions}
       {onAdd ? (
         <TaskAddButton
           label={`New task in ${typeof name === "string" ? name : taskStatusLabels[status]}`}
@@ -82,12 +86,13 @@ function BoardColumn({
   title,
   count,
   onAdd,
+  actions,
   footer,
   className,
   children,
   ...props
 }: Omit<React.ComponentProps<"section">, "title"> &
-  Pick<BoardColumnHeaderProps, "status" | "title" | "count" | "onAdd"> & {
+  Pick<BoardColumnHeaderProps, "status" | "title" | "count" | "onAdd" | "actions"> & {
     /** Under the cards, such as "6 more this week". */
     footer?: React.ReactNode
   }) {
@@ -102,7 +107,7 @@ function BoardColumn({
       )}
       {...props}
     >
-      <BoardColumnHeader status={status} title={title} count={count} onAdd={onAdd} />
+      <BoardColumnHeader status={status} title={title} count={count} onAdd={onAdd} actions={actions} />
       {children}
       {footer ? (
         <div className="flex h-7 items-center justify-center text-xs font-medium text-muted-foreground">{footer}</div>

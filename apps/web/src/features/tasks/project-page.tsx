@@ -260,6 +260,7 @@ function ProjectView({ project }: { project: Project }) {
               projects={projectsById}
               loading={tasks.isPending}
               lane="none"
+              scopeName={project.name}
               onAdd={(status) => tasksUi.openQuickCreate({ teamId: project.teamId ?? undefined, projectId: project.id, status })}
             />
           )}

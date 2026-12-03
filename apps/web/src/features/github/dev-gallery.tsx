@@ -1,13 +1,15 @@
 import { useState, type ReactNode } from "react";
+import { RunGroupGallery } from "@/features/tasks/dev-run-groups";
 import { ChatBranches } from "./chat-branches";
 import { withWatch } from "./api";
 import { CodeCard } from "./task-code";
 import type { ChatBranch, TaskBranch, Watch } from "./types";
 
 /*
- * Development only (`/dev/github`): a chat's branch strip and the task's Code card with its watch
- * row, in every state, with made-up data, for review and screenshots. The screens themselves read
- * the API (contracts/github.md, "Repo work in every conversation").
+ * Development only (`/dev/github`, registered only in dev builds): a chat's branch strip, the
+ * task's Code card with its watch row, and running several tasks at once, in every state, with
+ * made-up data, for review and screenshots. The screens themselves read the API (contracts/github.md,
+ * "Repo work in every conversation").
  */
 
 const NOW = new Date();
@@ -106,6 +108,7 @@ export function GithubGallery() {
             }}
           />
         </Section>
+        <RunGroupGallery />
       </div>
     </div>
   );
