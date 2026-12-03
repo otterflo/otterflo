@@ -48,6 +48,7 @@
 //! `repos`: each drive's repo folders, cloned by the person's git outside the drive and linked in
 //! at their paths (`DriveRepos`, kept by `AppState` for every drive, real or stand-in).
 
+pub mod folder_files;
 pub mod links;
 pub mod provider;
 pub mod repos;

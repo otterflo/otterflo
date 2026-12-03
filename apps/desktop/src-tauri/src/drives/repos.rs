@@ -17,7 +17,8 @@
 //!   stay. The drive's link renamed: `~/Otterflo/.repos/<old>` moves to the new name between passes.
 //! - Agents started in a clone work in `~/Otterflo/.repos/…`: the clones' folder gets the drive's
 //!   generated AGENTS.md and CLAUDE.md, and each clone Claude Code's entry while its switch is on
-//!   (`agent_files`, "a drive's clones").
+//!   (`agent_files`, "a drive's clones"); the folders between the root and a repo get a copy of
+//!   their own AGENTS.md and CLAUDE.md from the drive, a team's instructions (`folder_files`).
 //! - Pausing sync pauses all of it.
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ use std::time::{Duration, Instant};
 use otterflo_sync::never_synced::is_never_synced_name;
 use tokio::sync::{Notify, watch};
 
+use super::folder_files;
 use crate::api::RepoMount;
 use crate::drive_host::DomainState;
 use crate::folders::RowView;
@@ -44,6 +46,8 @@ pub const REPOS_DIR: &str = ".repos";
 pub const CLONES_DIR: &str = ".clones";
 
 const MOUNTS_EVERY: Duration = Duration::from_secs(5 * 60);
+/// How often the folders' instructions above the clones are read from the drive again.
+const FOLDER_FILES_EVERY: Duration = Duration::from_secs(30);
 /// How often the keeper wakes with nothing asked of it.
 const TICK: Duration = Duration::from_secs(5);
 
@@ -172,6 +176,8 @@ pub struct DriveKeeper {
     links: Mutex<HashMap<String, Link>>,
     /// The clones Claude Code's entries were last asked for.
     clone_folders: Mutex<Option<Vec<PathBuf>>>,
+    /// When the folders' instructions were last copied above the clones.
+    folder_files_at: Mutex<Option<Instant>>,
     asked: Mutex<Asked>,
     poke: Notify,
     stop: watch::Sender<bool>,
@@ -192,6 +198,7 @@ impl DriveKeeper {
             set: RepoSet::default(),
             links: Mutex::new(HashMap::new()),
             clone_folders: Mutex::new(None),
+            folder_files_at: Mutex::new(None),
             asked: Mutex::new(Asked { refresh: true, retry: Vec::new() }),
             poke: Notify::new(),
             stop,
@@ -320,6 +327,8 @@ impl DriveKeeper {
         let layout = self.layout(&spec);
         let shared = self.shared.clone();
         let changed = move || shared.changed();
+        // Before the clones are kept: a copy never sits where a clone is about to go.
+        self.keep_folder_files(&spec, &layout, full || now).await;
         if let Some(git) = git {
             let stop = self.stop.subscribe();
             full |= self.set.keep(git, &layout, now, retry, &move || *stop.borrow(), &changed).await;
@@ -337,6 +346,26 @@ impl DriveKeeper {
         if !asked_before || full {
             self.shared.agent_files.set_clone_folders(&self.id, folders.clone()).await;
             *self.clone_folders.lock().unwrap() = Some(folders);
+        }
+    }
+
+    /// The folders' own AGENTS.md and CLAUDE.md, copied from the drive above the clones
+    /// (`folder_files`): every 30 seconds, and on a full pass.
+    async fn keep_folder_files(&self, spec: &DriveSpec, layout: &Layout, full: bool) {
+        let due = full || self.folder_files_at.lock().unwrap().is_none_or(|at| at.elapsed() > FOLDER_FILES_EVERY);
+        if !due {
+            return;
+        }
+        *self.folder_files_at.lock().unwrap() = Some(Instant::now());
+        let paths: Vec<String> = self.set.mounts().iter().map(|mount| mount.path.clone()).collect();
+        let (drive, root) = (spec.folder.clone(), layout.root.clone());
+        let id = self.id.clone();
+        // Reading the drive can wait on the system to download a file.
+        let kept = tokio::task::spawn_blocking(move || folder_files::keep(&drive, &root, &paths)).await;
+        match kept {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => tracing::warn!("drive {id}: the folders' instructions above the clones: {error}"),
+            Err(error) => tracing::warn!("drive {id}: the folders' instructions above the clones: {error}"),
         }
     }
 
@@ -504,6 +533,10 @@ impl DriveRepos {
         if let Some(keeper) = self.keepers.lock().unwrap().remove(id) {
             keeper.stop();
             keeper.remove_links();
+            // The clones stay; the copies of the folders' instructions above them go.
+            if let Err(error) = folder_files::remove_all(&keeper.clones_root()) {
+                tracing::warn!("drive {id}: the folders' instructions above the clones: {error}");
+            }
         }
     }
 
@@ -689,6 +722,26 @@ mod tests {
         assert_eq!(std::fs::read_link(&link).unwrap(), clone);
         assert!(drive.keeper.in_repo("/development/web/src/app.ts"));
         assert!(!drive.keeper.in_repo("/Development/website/a.md"));
+    }
+
+    #[tokio::test]
+    async fn a_teams_instructions_go_above_its_clones_never_inside() {
+        let Some(drive) = Drive::new() else { return };
+        std::fs::write(drive.path("CloudStorage/Otterflo-u1.w1/Development/AGENTS.md"), "Development: tests first.\n").unwrap();
+        drive.keeper.apply_mounts(&[mount("m1", "/Development/web", "acme/web")]);
+        drive.pass(true).await;
+        let root = drive.path("Otterflo/.repos/Acme Software");
+        let clone = root.join("Development/web");
+        assert!(clone.join("README.md").is_file());
+        assert!(std::fs::read_to_string(root.join("Development/AGENTS.md")).unwrap().ends_with("Development: tests first.\n"));
+        assert!(std::fs::read_to_string(root.join("Development/CLAUDE.md")).unwrap().ends_with("@AGENTS.md\n"));
+        assert!(!clone.join("AGENTS.md").exists() && !clone.join("CLAUDE.md").exists());
+
+        // Unmounted: no repo below the team folder, so its copies go.
+        drive.keeper.apply_mounts(&[]);
+        drive.pass(true).await;
+        assert!(!root.join("Development/AGENTS.md").exists());
+        assert!(!root.join("Development/CLAUDE.md").exists());
     }
 
     #[tokio::test]
