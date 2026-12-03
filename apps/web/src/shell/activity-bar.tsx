@@ -6,7 +6,7 @@ import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 60 wide on the sidebar gray. Each item is its 22px icon over its name
+ * The activity bar (W04): 60 wide on the sidebar gray. Each item is its 24px icon over its name
  * (10px), 52 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
  * indigo name. Clicking the open activity again hides or shows its side panel. At the bottom,
  * `footer`: help and the workspace square (W75), whose menu holds Settings, so bottom activities
@@ -68,7 +68,7 @@ function ActivityBarItem({
       )}
     >
       <span className="relative flex">
-        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-[22px]" />
+        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-6" />
         {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} onTint={active} /> : null}
       </span>
       <span className={cn("max-w-full truncate text-[10px] leading-[13px] font-medium", active && "font-semibold")}>{activity.label}</span>
@@ -84,7 +84,7 @@ function ActivityBadge({ useBadge, onTint }: { useBadge: () => number | null | u
     <span
       aria-label={`${count} new`}
       className={cn(
-        "absolute -top-1.5 left-3.5 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums",
+        "absolute -top-1.5 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums",
         onTint ? "border-tint" : "border-sidebar",
       )}
     >
