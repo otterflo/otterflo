@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { parseArtboard, sanitizeArtboard } from '@otterflo/design';
+import request from 'supertest';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
@@ -119,6 +120,17 @@ describe('designs (e2e)', () => {
       // Without a template: a manifest and no artboards.
       const empty = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Marketing', name: 'Empty' }).expect(201)).body;
       expect(empty).toMatchObject({ path: '/Marketing/Empty.design', artboards: [] });
+    });
+
+    it("makes a design in the person's own My files, which only they reach", async () => {
+      // Their storage token makes My files the first time (contracts/product-api.md, "My files and From chats").
+      await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200);
+      const made = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/My files', name: 'mine' }).expect(201)).body;
+      expect(made).toMatchObject({ path: '/My files/mine.design', artboards: [] });
+      await alex.agent.get(`/v1/workspaces/${ws}/designs/${made.nodeId}/checks`).expect(200);
+      // A key acts for Alex but never reaches their My files.
+      const viaKey = await request(t.url).post(`/v1/workspaces/${ws}/designs`).set('Authorization', `Bearer ${key}`).send({ folder: '/My files', name: 'theirs' });
+      expect([403, 404]).toContain(viaKey.status);
     });
 
     it('is for members only', async () => {
