@@ -123,7 +123,7 @@ export function runPlaceNote(
     const agent = options.agentName ?? "The agent";
     return {
       title: `${fallback.from.name} went away while ${agent} was working, so it carried on ${location.where === "cloud" ? "in" : "at"} ${location.name}.`,
-      detail: `Changes made on ${fallback.from.name} after it went away aren't here yet.`,
+      detail: movedDetail(fallback.from.name, fallback.notPushed),
       billingChanged: fallback.billingChanged,
       tone: "moved",
     };
@@ -136,6 +136,17 @@ export function runPlaceNote(
     billingChanged: fallback.billingChanged,
     tone: "moved",
   };
+}
+
+/**
+ * What a moved run carried: by default, that edits after the place went away aren't here; when it
+ * says which repos didn't push, those by name (contracts/github.md, "Moving keeps the code").
+ */
+function movedDetail(from: string, notPushed: ReadonlyArray<{ repo: string }> | undefined): string {
+  if (!notPushed?.length) return `Changes made on ${from} after it went away aren't here yet.`;
+  const repos = [...new Set(notPushed.map((item) => item.repo))];
+  const named = repos.length === 1 ? repos[0] : `${repos.slice(0, -1).join(", ")} and ${repos.at(-1)}`;
+  return `Changes in ${named} on ${from} weren't pushed: they are still there.`;
 }
 
 // --- the run order's settings -----------------------------------------------------------------

@@ -75,6 +75,14 @@ describe("a run's note about its place", () => {
       title: "Alex's MacBook Pro went away while Claude Code was working, so it carried on at alex-server.",
       detail: "Changes made on Alex's MacBook Pro after it went away aren't here yet.",
     });
+    // Repos the old place couldn't push are named (contracts/github.md, "Moving keeps the code").
+    const unpushed = { ...moved, fallback: { ...moved.fallback, notPushed: [
+      { mountId: "m1", repo: "acme/app", reason: "git_push is off" },
+      { mountId: "m2", repo: "acme/lib", reason: "There wasn't time" },
+    ] } };
+    expect(runPlaceNote(unpushed, { mine: true, ...ws, agentName: "Claude Code" })?.detail).toBe(
+      "Changes in acme/app and acme/lib on Alex's MacBook Pro weren't pushed: they are still there.",
+    );
   });
 
   it("says what a waiting run waits for, and what could take it", () => {
