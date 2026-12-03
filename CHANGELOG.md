@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/otterflo/otterflo/compare/v0.7.1...v0.8.0) (2026-12-03)
+
+
+### Features
+
+* **drive:** copy a team folder's AGENTS.md and CLAUDE.md above its repos' clones ([#36](https://github.com/otterflo/otterflo/issues/36)) ([d3c519f](https://github.com/otterflo/otterflo/commit/d3c519f5991c1244a01acd58922ee29ee7fb2961))
+
 ## [0.7.1](https://github.com/otterflo/otterflo/compare/v0.7.0...v0.7.1) (2026-12-03)
 
 
