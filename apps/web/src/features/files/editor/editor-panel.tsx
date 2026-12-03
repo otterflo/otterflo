@@ -151,7 +151,7 @@ export function EditorPanel({
           if (isCodeTab(id)) return <CodeFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           const tab = getNode(state, id);
           if (!tab) return null;
-          const working = agents.nodes.has(id) || (isDesignNode(tab) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
+          const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
           const signal = working ? (
             <Spinner className="size-3" aria-label="An agent is working on this" />
           ) : files.drafts[id] ? (
@@ -201,10 +201,10 @@ export function EditorPanel({
           ) : node && session && repoMount ? (
             // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
             <RepoFolderView key={node.id} node={node} mount={repoMount} />
-          ) : node && session && isDesignNode(node) ? (
+          ) : node && session && isDesignNode(node, state) ? (
             // A design opens on its canvas, full width (contracts/design.md, "In Files").
             <DesignView key={node.id} node={node} />
-          ) : node && session && node.kind === "folder" && !isDesignNode(node) ? (
+          ) : node && session && node.kind === "folder" && !isDesignNode(node, state) ? (
             // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
             <KitFolderView key={node.id} node={node} />
           ) : node && session ? (

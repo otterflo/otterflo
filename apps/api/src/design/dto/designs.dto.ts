@@ -12,7 +12,7 @@ export class CreateDesignDto {
   @Length(1, 4096)
   folder: string;
 
-  @ApiProperty({ example: 'social-posts', description: 'Its name; `.design` is added when missing.' })
+  @ApiProperty({ example: 'Social posts', description: "The new folder's name. design.json inside it makes it a design; a `.design` ending is dropped." })
   @Trim()
   @IsString()
   @Length(1, 240)
@@ -51,10 +51,10 @@ export class DesignArtboardDto {
 }
 
 export class DesignCreatedDto {
-  @ApiProperty({ description: "The .design folder's node id." })
+  @ApiProperty({ description: "The design folder's node id." })
   nodeId: string;
 
-  @ApiProperty({ example: '/Marketing/Spring launch/social-posts.design' })
+  @ApiProperty({ example: '/Marketing/Spring launch/Social posts' })
   path: string;
 
   @ApiProperty({ type: DesignArtboardDto, isArray: true })

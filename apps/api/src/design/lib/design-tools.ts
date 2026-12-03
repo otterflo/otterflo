@@ -103,7 +103,11 @@ async function run(open: () => Promise<DesignToolContext>, call: Call, work: (to
   }
 }
 
-const path = z.string().min(1).max(4096).describe('The workspace path of the .design folder, such as /Marketing/Spring launch/social-posts.design');
+const path = z
+  .string()
+  .min(1)
+  .max(4096)
+  .describe("The workspace path of the design: a folder holding design.json, such as /Marketing/Spring launch/Social posts (an older design's may end in .design)");
 const artboard = z.string().min(1).max(200).describe("The artboard's id (8 characters), or its name when only one artboard has that name");
 const oid = z
   .string()
@@ -131,11 +135,12 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
     {
       title: 'Create a design',
       description:
-        'Makes a design: a .design folder of HTML artboards (one per file) and a manifest, in Files. Start from a template, styled with the ' +
+        'Makes a design: a folder holding design.json (Otterflo\'s), artboards/ with one HTML file per artboard named after it, and index.html ' +
+        'showing them all, in Files. Start from a template, styled with the ' +
         "workspace's brand kit: social-posts (Instagram, LinkedIn, Story), one-pager (letter, with a live data placeholder), slide-deck, ad-set, " +
-        'email-header or blank. Missing folders are made. Then read design_get_info and change the copy and layout.',
+        'email-header or blank. Missing folders are made; a name another folder or file has is refused. Then read design_get_info and change the copy and layout.',
       inputSchema: {
-        path: path.describe('Where the new design goes, ending in .design, such as /Marketing/Spring launch/social-posts.design'),
+        path: path.describe('Where the new design goes: the new folder, such as /Marketing/Spring launch/Social posts'),
         template: z.enum(templateIds).optional().describe('The template to start from. Without one the design has no artboards yet.'),
       },
       annotations: writes,
@@ -342,7 +347,7 @@ export function registerDesignTools(server: McpServer, open: () => Promise<Desig
     'design_rename_nodes',
     {
       title: 'Rename layers',
-      description: 'Names layers in the Layers panel: { [oid]: name }. The artboard’s own id renames the artboard.',
+      description: 'Names layers in the Layers panel: { [oid]: name }. The artboard’s own id renames the artboard, and its file in artboards/ with it.',
       inputSchema: { path, artboard, names: z.record(oid, z.string().trim().min(1).max(200)) },
       annotations: writes,
     },

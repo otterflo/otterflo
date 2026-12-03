@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 /*
  * The layer selected in each open design, for the chat beside it: the composer's chip for the
- * design reads "social-posts.design › Headline" while a layer is selected (W105).
+ * design reads "Social posts › Headline" while a layer is selected (W105).
  */
 
 export interface DesignFocus {

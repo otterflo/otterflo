@@ -1,10 +1,11 @@
+import { designDisplayName } from "@otterflo/design";
 import { getNode, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
-import { isDesignName, designStem } from "../new-design/names";
+import { isDesignNode } from "@/features/files/display-name";
 
 /** A design as the Designs page lists it. */
 export interface DesignEntry {
   node: TreeNode;
-  /** Its name without `.design`: "social-posts". */
+  /** Its name, without a legacy `.design` ending: "Social posts". */
   stem: string;
   /** The folder it's in: "/Marketing/Spring launch". */
   folderPath: string;
@@ -19,22 +20,25 @@ function insideDesign(state: TreeState, node: TreeNode): boolean {
   while (parentId) {
     const parent = getNode(state, parentId);
     if (!parent) return false;
-    if (parent.kind === "folder" && isDesignName(parent.name)) return true;
+    if (isDesignNode(parent, state)) return true;
     parentId = parent.parentId;
   }
   return false;
 }
 
-/** Every design the tree holds (folders named `*.design`), newest change first. */
+/**
+ * Every design the tree holds, newest change first: folders holding design.json, and legacy
+ * folders still named `*.design` (contracts/design.md, "Marked by design.json").
+ */
 export function listDesigns(state: TreeState): DesignEntry[] {
   const cached = listCache.get(state);
   if (cached) return cached;
   const designs: DesignEntry[] = [];
   for (const node of state.nodes.values()) {
-    if (node.kind !== "folder" || !isDesignName(node.name) || insideDesign(state, node)) continue;
+    if (!isDesignNode(node, state) || insideDesign(state, node)) continue;
     const path = pathOf(state, node.id) ?? node.path;
     const folderPath = path.slice(0, path.lastIndexOf("/")) || "/";
-    designs.push({ node, stem: designStem(node.name), folderPath, updatedAt: node.updatedAt });
+    designs.push({ node, stem: designDisplayName(node.name), folderPath, updatedAt: node.updatedAt });
   }
   designs.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.stem.localeCompare(b.stem));
   listCache.set(state, designs);

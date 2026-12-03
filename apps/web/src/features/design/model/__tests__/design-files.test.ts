@@ -32,6 +32,37 @@ describe("a design's files", () => {
     expect(files.assets.map((asset) => asset.name)).toEqual(["logo.svg"]);
   });
 
+  it("reads ids from design.json's files, keeps them across a rename, and never takes index.html for an artboard", () => {
+    const marked = loadTree(
+      emptyTree,
+      fullTree([
+        node({ id: "m", name: "Marketing", kind: "folder" }),
+        node({ id: "p", name: "Social posts", kind: "folder", parentId: "m", rootId: "m" }),
+        node({ id: "pm", name: "design.json", parentId: "p", rootId: "m" }),
+        node({ id: "pi", name: "index.html", parentId: "p", rootId: "m" }),
+        node({ id: "pab", name: "artboards", kind: "folder", parentId: "p", rootId: "m" }),
+        node({ id: "b1", name: "instagram-post.html", parentId: "pab", rootId: "m" }),
+        node({ id: "b2", name: "hero.html", parentId: "pab", rootId: "m" }),
+        node({ id: "b3", name: "a1b2c3d4.html", parentId: "pab", rootId: "m" }),
+        node({ id: "b4", name: "Notes.TXT", parentId: "pab", rootId: "m" }),
+      ]),
+    );
+    const manifest = { files: { k3f9x2ab: "instagram-post.html", p0q1r2cd: "linkedin-post.html" } };
+    const ids = (files: ReturnType<typeof designFiles>) => Object.fromEntries(files.artboards.map((file) => [file.node.id, file.id]));
+
+    const read = ids(designFiles(marked, "p", { manifest }));
+    expect(Object.keys(read).sort()).toEqual(["b1", "b2", "b3"]);
+    expect(read.b1).toBe("k3f9x2ab");
+    // A legacy <id>.html still reads by its name; a hand-made file gets an id from its node.
+    expect(read.b3).toBe("a1b2c3d4");
+    expect(read.b2).toMatch(/^[a-z0-9]{8}$/);
+    expect(ids(designFiles(marked, "p", { manifest })).b2).toBe(read.b2);
+
+    // linkedin-post.html was renamed to hero.html, and design.json hasn't caught up: the page that
+    // knew the file keeps its id.
+    expect(ids(designFiles(marked, "p", { manifest, known: new Map([["b2", "p0q1r2cd"]]) })).b2).toBe("p0q1r2cd");
+  });
+
   it("opens a design without design.json or folders as an empty one", () => {
     const files = designFiles(tree, "m");
     expect(files.manifest).toBeNull();

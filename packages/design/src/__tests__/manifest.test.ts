@@ -69,3 +69,24 @@ describe("mergeManifest", () => {
     expect(merged.theirs).toBe(1);
   });
 });
+
+describe("files: each artboard's file by its id", () => {
+  it("reads the entries it can, and writes them after order", () => {
+    const manifest = parseManifest(
+      JSON.stringify({ order: ["k3f9x2ab"], files: { k3f9x2ab: "instagram-post.html", BAD: "x.html", p0q1r2cd: "../escape.html", zzzzzzzz: "notes.md" } }),
+    );
+    expect(manifest.files).toEqual({ k3f9x2ab: "instagram-post.html" });
+    const text = serializeManifest(manifest);
+    expect(text.startsWith('{\n  "format": 1,\n  "order": [\n    "k3f9x2ab"\n  ],\n  "files": {\n    "k3f9x2ab": "instagram-post.html"\n  },')).toBe(true);
+    expect(parseManifest(text)).toEqual(manifest);
+    // Legacy manifests have none, and write none.
+    expect(serializeManifest(emptyManifest())).not.toContain('"files"');
+  });
+
+  it("merges by id, so a rename recorded since the writer read it isn't undone", () => {
+    const ancestor: DesignManifest = { format: 1, order: ["aaaaaaaa", "bbbbbbbb"], files: { aaaaaaaa: "one.html", bbbbbbbb: "two.html" }, bindings: {} };
+    const base: DesignManifest = { ...ancestor, files: { aaaaaaaa: "hero.html", bbbbbbbb: "two.html" } };
+    const mine: DesignManifest = { format: 1, order: ["aaaaaaaa", "cccccccc"], files: { aaaaaaaa: "one.html", cccccccc: "three.html" }, bindings: {} };
+    expect(mergeManifest(base, mine, ancestor).files).toEqual({ aaaaaaaa: "hero.html", cccccccc: "three.html" });
+  });
+});

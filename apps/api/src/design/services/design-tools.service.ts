@@ -7,6 +7,7 @@ import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { DesignFiles } from '../lib/design-files.js';
 import type { DesignToolContext } from '../lib/design-toolset.js';
 import { DesignEventsService } from './design-events.service.js';
+import { DesignIndexService } from './design-index.service.js';
 
 /** Who the design tools act for, and how they reach the workspace's files in this MCP request. */
 export interface DesignToolsOptions {
@@ -24,6 +25,7 @@ export interface DesignToolsOptions {
 export class DesignToolsService {
   constructor(
     private readonly events: DesignEventsService,
+    private readonly index: DesignIndexService,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
@@ -37,7 +39,11 @@ export class DesignToolsService {
         person: { id: options.actor.userId, name: displayName(options.actor) },
         runId: options.actor.run?.id ?? null,
         writeScope: (await options.writeScope?.()) ?? null,
-        publish: (designNodeId, event) => this.events.publish(options.workspaceId, designNodeId, event),
+        publish: (designNodeId, event) => {
+          // A change the design tools made: index.html and the artboard files' names follow (contracts/design.md, "Marked by design.json").
+          if (event.type === 'design.changed') this.index.schedule(options.workspaceId, designNodeId, options.actor.userId);
+          return this.events.publish(options.workspaceId, designNodeId, event);
+        },
         sourceName: async (sourceId) => {
           if (!/^[0-9a-f-]{36}$/i.test(sourceId)) return null;
           const rows: Array<{ name: string }> = await this.dataSource.query(`SELECT "name" FROM "sources" WHERE "id" = $1 AND "workspace_id" = $2`, [

@@ -5,6 +5,7 @@
 import {
   applyOps,
   ARTBOARD_GAP,
+  ARTBOARDS_FOLDER,
   assetSrc,
   type BrandKit,
   type BrandWarning,
@@ -103,6 +104,7 @@ function artboardInfo(artboard: LoadedArtboard) {
   return {
     id: artboard.id,
     name: tree.name ?? tree.root.label,
+    file: `${ARTBOARDS_FOLDER}/${artboard.node.name}`,
     preset: tree.preset,
     x: tree.x,
     y: tree.y,
@@ -183,7 +185,7 @@ export class DesignToolset {
     const path = cleanPath(input.path);
     this.canWrite(path);
     const segments = path.split('/').filter(Boolean);
-    if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/Spring launch/social-posts.design.');
+    if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/Spring launch/Social posts.');
     const name = segments.pop()!;
     const made = await this.files.createDesign({ folder: `/${segments.join('/')}`, name, template: input.template ?? null, createFolders: true });
     return {
@@ -290,12 +292,20 @@ export class DesignToolset {
     const { design, listing, manifest } = await this.open(input.path);
     const artboard = await this.files.findArtboard(listing, input.artboard);
     const write = await this.files.writeArtboard(artboard.id, artboard.node, ops);
+    const changed = write.unchanged ? [] : [write.artboard.node.id];
+    // A renamed artboard's file is renamed with it (contracts/design.md, "Marked by design.json").
+    if (!write.unchanged && write.artboard.tree.name !== artboard.tree.name) {
+      const all = (await this.files.readArtboards(listing, manifest)).map((each) => (each.id === write.artboard.id ? write.artboard : each));
+      const named = await this.files.nameArtboardFiles(listing, all, undefined, write.artboard.id);
+      changed.push(...named.renamed.map((node) => node.id), ...(named.manifestNode ? [named.manifestNode.id] : []));
+      write.artboard.node = listing.artboards.get(write.artboard.id) ?? write.artboard.node;
+    }
     const kit = await this.kit(manifest);
     return {
       design,
       artboard: write.artboard,
       write,
-      changed: write.unchanged ? [] : [write.artboard.node.id],
+      changed,
       brand: brandFor(write.artboard.tree, kit.kit, touched(write)),
     };
   }
@@ -331,8 +341,12 @@ export class DesignToolset {
       `style="width: ${width}px; height: ${height === 'auto' ? 'auto' : `${height}px`}; position: relative; overflow: hidden; background: var(--brand-background, #FFFFFF);"></div>`;
     const base = sanitizeArtboard(shell, { id, ids: 'fresh' }).html;
     const filled = input.html ? applyOps(base, [{ op: 'insert', parent: id, html: input.html }], { id }) : { html: base, created: [], missing: [], removed: [] as Removal[] };
-    const { artboard } = await this.files.createArtboard(listing, id, filled.html);
-    const saved = await this.files.updateManifest(design, (current) => ({ ...current, order: [...current.order.filter((o) => o !== id), id] }));
+    const { artboard, fileName } = await this.files.createArtboard(listing, id, filled.html);
+    const saved = await this.files.updateManifest(design, (current) => ({
+      ...current,
+      order: [...current.order.filter((o) => o !== id), id],
+      files: { ...current.files, [id]: fileName },
+    }));
     const kit = await this.kit(manifest);
     return {
       design,
@@ -357,12 +371,12 @@ export class DesignToolset {
     const renamed = applyOps(source.html, [{ op: 'attrs', oid: source.id, attrs: { name: `${source.tree.name ?? 'Artboard'} copy`, x: place.x, y: place.y } }], { id: source.id });
     // The copy's own id; element ids stay as they are (they're per artboard).
     const html = renamed.html.replace(`data-oid="${source.id}"`, `data-oid="${id}"`);
-    const { artboard } = await this.files.createArtboard(listing, id, html);
+    const { artboard, fileName } = await this.files.createArtboard(listing, id, html);
     const saved = await this.files.updateManifest(design, (current) => {
       const order = current.order.filter((o) => o !== id);
       const at = order.indexOf(source.id);
       order.splice(at >= 0 ? at + 1 : order.length, 0, id);
-      return { ...current, order };
+      return { ...current, order, files: { ...current.files, [id]: fileName } };
     });
     return { design, artboard, changed: [artboard.node.id, saved.node.id] };
   }
@@ -373,7 +387,10 @@ export class DesignToolset {
     const { design, listing } = await this.open(input.path);
     const artboard = await this.files.findArtboard(listing, input.artboard);
     const node = await this.files.deleteArtboard(listing, artboard.id);
-    const saved = await this.files.updateManifest(design, (current) => ({ ...current, order: current.order.filter((o) => o !== artboard.id) }));
+    const saved = await this.files.updateManifest(design, (current) => {
+      const { [artboard.id]: _gone, ...files } = current.files ?? {};
+      return { ...current, order: current.order.filter((o) => o !== artboard.id), ...(current.files ? { files } : {}) };
+    });
     return { design, artboard, changed: [node.id, saved.node.id] };
   }
 

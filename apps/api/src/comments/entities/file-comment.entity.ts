@@ -22,7 +22,7 @@ export interface CommentMention {
 }
 
 /**
- * A comment on a file in Files, or on a design (a `.design` folder). A root comment starts a
+ * A comment on a file in Files, or on a design (a folder holding design.json). A root comment starts a
  * thread, and may be pinned (`anchor`); replies have a `parentId` and no pin. The file itself
  * lives in the storage service.
  */

@@ -23,8 +23,9 @@ export function orderedRoots(state: TreeState, teamRootOrder: readonly string[])
 
 /**
  * The rows the explorer shows: team folders, and the contents of each open folder, depth
- * first. A new file or folder being named appears at the top of its folder. A design (a `.design`
- * folder) is one row: its files stay out of the tree (contracts/design.md, "In Files").
+ * first. A new file or folder being named appears at the top of its folder. A design (a folder
+ * holding design.json, or a legacy `.design` one) is one row: its files stay out of the tree
+ * (contracts/design.md, "In Files").
  */
 export function explorerRows(
   state: TreeState,
@@ -37,7 +38,7 @@ export function explorerRows(
 
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
-    if (node.kind !== "folder" || isDesignNode(node) || !expanded.has(node.id)) return;
+    if (node.kind !== "folder" || isDesignNode(node, state) || !expanded.has(node.id)) return;
     if (creating && creating.parentId === node.id) {
       rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth: depth + 1 });
     }

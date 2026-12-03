@@ -1,9 +1,14 @@
 // Limits and fixed names from contracts/design.md.
 
-/** A design is a folder whose name ends in `.design` (any case). */
+/**
+ * The ending designs had before 2026-12-03: a folder named `<name>.design` without `design.json`
+ * still reads as a design until the one-time rename (contracts/design.md, "Marked by design.json").
+ */
 export const DESIGN_SUFFIX = ".design";
-/** The manifest, at the design folder's top. */
+/** The manifest, at the design folder's top: the file that makes a folder a design. */
 export const MANIFEST_FILE = "design.json";
+/** Every artboard side by side, at the design folder's top, kept current by Otterflo. Never an artboard. */
+export const INDEX_FILE = "index.html";
 export const ARTBOARDS_FOLDER = "artboards";
 export const ASSETS_FOLDER = "assets";
 /** The brand kit when a design names none. */
@@ -22,15 +27,42 @@ export const MAX_ASSET_BYTES = 20 * 1024 * 1024;
 /** Gap between artboards placed side by side, in canvas px. */
 export const ARTBOARD_GAP = 120;
 
-/** Whether a name (or path) is a design folder's. */
-export function isDesignName(name: string): boolean {
+const lower = (name: string) => name.normalize("NFC").toLowerCase();
+
+/** Whether a file name is the manifest's: `design.json`, in any case. */
+export function isManifestName(name: string): boolean {
+  return lower(name) === MANIFEST_FILE;
+}
+
+/** Whether a file name is the design's `index.html`, in any case. */
+export function isIndexName(name: string): boolean {
+  return lower(name) === INDEX_FILE;
+}
+
+/** Whether a folder's name ends in `.design` (any case): a design made before 2026-12-03. */
+export function isLegacyDesignName(name: string): boolean {
   return name.toLowerCase().endsWith(DESIGN_SUFFIX) && name.length > DESIGN_SUFFIX.length;
 }
 
-/** `artboards/<id>.html`'s file name. */
-export const artboardFileName = (id: string) => `${id}.html`;
+/**
+ * Whether a folder is a design (contracts/design.md, "Marked by design.json"): it holds a file
+ * named `design.json` (any case), or it is still named `<name>.design`.
+ */
+export function isDesignFolder(name: string, childFileNames: Iterable<string>): boolean {
+  for (const child of childFileNames) if (isManifestName(child)) return true;
+  return isLegacyDesignName(name);
+}
 
-/** The artboard id in a file name (`k3f9x2ab.html`), or null for any other file. */
+/** A design's name as people read it: the folder's name, without a `.design` ending it may still have. */
+export function designDisplayName(name: string): string {
+  const trimmed = name.trim();
+  return isLegacyDesignName(trimmed) ? trimmed.slice(0, -DESIGN_SUFFIX.length).trimEnd() : trimmed;
+}
+
+/** A legacy artboard file's name, `<id>.html`: what artboards were called before they were named after themselves. */
+export const legacyArtboardFileName = (id: string) => `${id}.html`;
+
+/** The artboard id in a legacy file name (`k3f9x2ab.html`), or null for any other file. */
 export function artboardIdOf(fileName: string): string | null {
   const match = /^([a-z0-9]{8})\.html$/.exec(fileName);
   return match ? match[1]! : null;

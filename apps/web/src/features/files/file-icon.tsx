@@ -65,7 +65,7 @@ export function FileIcon({
   return <HugeiconsIcon icon={fileIcon(name, mediaType)} strokeWidth={strokeWidth} aria-hidden className={className} />;
 }
 
-/** A design (contracts/design.md, "In Files"): a `.design` folder shown as one item. */
+/** A design (contracts/design.md, "In Files"): a folder holding design.json, shown as one item. */
 export function DesignIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
   return <HugeiconsIcon icon={ShapesIcon} strokeWidth={strokeWidth} aria-hidden className={className} />;
 }

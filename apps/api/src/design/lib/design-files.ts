@@ -1,21 +1,25 @@
-// A design's files in storage (contracts/design.md, "The format"), read and written as one person
-// (and agent) with one storage token: the MCP design tools use the run's or key's token, REST the
-// caller's own. Framework-free.
+// A design's files in storage (contracts/design.md, "The format", "Marked by design.json"), read
+// and written as one person (and agent) with one storage token: the MCP design tools use the run's
+// or key's token, REST the caller's own. Framework-free.
 import {
   applyOps,
   ARTBOARDS_FOLDER,
-  artboardFileName,
   artboardIdOf,
   ASSETS_FOLDER,
   assetMediaType,
   type BrandKit,
   DEFAULT_BRAND_KIT,
+  DESIGN_SUFFIX,
   type DesignManifest,
   type DesignOp,
   DesignOpError,
   emptyManifest,
+  freeArtboardFileName,
+  isArtboardFileName,
   isAssetName,
-  isDesignName,
+  isIndexName,
+  isLegacyDesignName,
+  isManifestName,
   MANIFEST_FILE,
   makeTemplate,
   MAX_ARTBOARD_BYTES,
@@ -27,7 +31,10 @@ import {
   parseManifest,
   parseTokens,
   type ParsedArtboard,
+  planArtboardFiles,
   type Removal,
+  resolveArtboardFiles,
+  rootIdOf,
   sanitizeArtboard,
   serializeManifest,
   TEMPLATES,
@@ -59,22 +66,29 @@ const LIST_LIMIT = 2000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** A `.design` folder. */
+/** A design: a folder holding design.json, or a legacy `<name>.design` folder. */
 export interface DesignRef {
   node: StorageNode;
   path: string;
-  /** Its name, with `.design`. */
+  /** The folder's name (a legacy design's still ends in `.design`). */
   name: string;
 }
 
-/** What a design folder holds, from one listing. */
+/** What a design folder holds, from one listing, with its manifest. */
 export interface DesignListing {
   design: DesignRef;
   manifestNode: StorageNode | null;
+  /** design.json as read with the listing (an empty one without it). */
+  manifest?: DesignManifest;
+  manifestVersion?: number | null;
+  /** index.html at the design's top, kept by Otterflo: never an artboard. */
+  indexNode?: StorageNode | null;
   artboardsFolder: StorageNode | null;
   assetsFolder: StorageNode | null;
-  /** Artboard files by id (`artboards/<id>.html`). */
+  /** Artboard files by id: each `.html` in `artboards/`, its id from design.json's `files` (or its legacy `<id>.html` name). */
   artboards: Map<string, StorageNode>;
+  /** Names in `artboards/` that aren't artboards (folders, other files): new artboard files avoid them. */
+  otherNames?: string[];
   /** Asset files by name. */
   assets: Map<string, StorageNode>;
 }
@@ -115,7 +129,7 @@ export interface BrandKitRead {
 
 const decoder = new TextDecoder('utf-8', { fatal: false });
 
-/** "/General/a/b.design" → its parent and name. */
+/** "/General/a/Social posts" → its parent and name. */
 function split(path: string): { parent: string; name: string } {
   const segments = path.split('/').filter(Boolean);
   const name = segments.pop() ?? '';
@@ -128,18 +142,50 @@ export function cleanPath(input: string): string {
   if (raw.includes('\0')) throw new DesignError(400, 'Paths cannot contain NUL characters.');
   const segments = raw.split('/').filter((segment) => segment.length > 0);
   for (const segment of segments) {
-    if (segment === '.' || segment === '..') throw new DesignError(400, `Paths cannot contain "${segment}". Use full paths such as /Marketing/launch.design.`);
+    if (segment === '.' || segment === '..') throw new DesignError(400, `Paths cannot contain "${segment}". Use full paths such as /Marketing/Launch posts.`);
     if (Buffer.byteLength(segment) > 255) throw new DesignError(400, `"${segment.slice(0, 40)}…" is longer than 255 bytes.`);
   }
   return `/${segments.join('/')}`;
 }
 
-/** `name` with `.design` added when it is missing. */
+/**
+ * A new design's folder name: the name as given (contracts/design.md, "Marked by design.json":
+ * design.json makes a folder a design, not its name). A `.design` ending, from before, is dropped.
+ */
 export function designName(name: string): string {
-  const trimmed = name.trim();
+  const given = name.trim();
+  const trimmed = isLegacyDesignName(given) ? given.slice(0, -DESIGN_SUFFIX.length).trimEnd() : given;
   if (!trimmed || trimmed.includes('/') || trimmed === '.' || trimmed === '..') throw new DesignError(400, 'Give the design a name, without "/".');
   if (Buffer.byteLength(trimmed) > 240) throw new DesignError(400, 'That name is too long.');
-  return isDesignName(trimmed) ? trimmed : `${trimmed}.design`;
+  return trimmed;
+}
+
+/** What `isDesignAt` needs of a storage session. */
+interface Resolver {
+  resolve(path: string): Promise<StorageNode | null>;
+}
+
+/** Who renames an artboard's file: by default the caller; Otterflo's upkeep renames as the author of the file's last change. */
+export type Renamer = (node: StorageNode) => Promise<{ rename(nodeId: string, name: string): Promise<StorageNode> }>;
+
+/**
+ * Whether a folder is a design (contracts/design.md, "Marked by design.json"): it holds a file
+ * named design.json (any case), or it is a legacy `<name>.design` folder. One lookup, by path.
+ */
+export async function isDesignAt(storage: Resolver, node: Pick<StorageNode, 'kind' | 'name' | 'path'>): Promise<boolean> {
+  if (node.kind !== 'folder') return false;
+  if (isLegacyDesignName(node.name)) return true;
+  const manifest = await storage.resolve(`${node.path === '/' ? '' : node.path}/${MANIFEST_FILE}`);
+  return manifest?.kind === 'file';
+}
+
+/** Whether a path is a design or inside one: the folder itself or any folder above it below the team folder. */
+export async function insideDesign(storage: Resolver, path: string): Promise<boolean> {
+  const segments = path.split('/').filter(Boolean);
+  if (segments.some((segment) => isLegacyDesignName(segment))) return true;
+  const prefixes = segments.slice(1).map((_, index) => `/${segments.slice(0, index + 2).join('/')}`);
+  const found = await Promise.all(prefixes.map((prefix) => storage.resolve(`${prefix}/${MANIFEST_FILE}`).catch(() => null)));
+  return found.some((node) => node?.kind === 'file');
 }
 
 /** "logo.png" taken → "logo 2.png", then "logo 3.png". */
@@ -191,39 +237,76 @@ export class DesignFiles {
     if (!node) {
       throw new DesignError(404, byId ? 'Design not found.' : `No design at ${path}. Use list_files or search_files to find it, or design_create to make one.`);
     }
-    if (node.kind !== 'folder' || !isDesignName(node.name)) {
-      throw new DesignError(400, `${node.path} isn't a design: a design is a folder whose name ends in .design.`);
+    if (!(await isDesignAt(this.storage, node).catch((error) => explainStorage(error, node.path)))) {
+      throw new DesignError(400, `${node.path} isn't a design: a design is a folder holding design.json.`);
     }
     return { node, path: node.path, name: node.name };
   }
 
-  /** What the design folder holds. */
+  /**
+   * What the design folder holds, and its manifest: each `.html` in `artboards/` is an artboard,
+   * its id the one design.json's `files` records for it (else its legacy `<id>.html` name, the id
+   * its root claims when design.json lost track of it in a rename, or one made from its node id).
+   */
   async list(design: DesignRef): Promise<DesignListing> {
     const listing = await this.storage
       .list({ under: design.node.id, depth: 2, limit: LIST_LIMIT })
       .catch((error) => explainStorage(error, design.path));
-    const out: DesignListing = { design, manifestNode: null, artboardsFolder: null, assetsFolder: null, artboards: new Map(), assets: new Map() };
+    const out: DesignListing = { design, manifestNode: null, indexNode: null, artboardsFolder: null, assetsFolder: null, artboards: new Map(), assets: new Map() };
     const top = listing.nodes.filter((node) => node.parentId === design.node.id);
-    out.manifestNode = top.find((node) => node.kind === 'file' && node.name === MANIFEST_FILE) ?? null;
-    out.artboardsFolder = top.find((node) => node.kind === 'folder' && node.name === ARTBOARDS_FOLDER) ?? null;
-    out.assetsFolder = top.find((node) => node.kind === 'folder' && node.name === ASSETS_FOLDER) ?? null;
+    out.manifestNode = top.find((node) => node.kind === 'file' && isManifestName(node.name)) ?? null;
+    out.indexNode = top.find((node) => node.kind === 'file' && isIndexName(node.name)) ?? null;
+    out.artboardsFolder = top.find((node) => node.kind === 'folder' && node.name.toLowerCase() === ARTBOARDS_FOLDER) ?? null;
+    out.assetsFolder = top.find((node) => node.kind === 'folder' && node.name.toLowerCase() === ASSETS_FOLDER) ?? null;
+    const files: StorageNode[] = [];
+    out.otherNames = [];
     for (const node of listing.nodes) {
-      if (node.kind !== 'file') continue;
       if (out.artboardsFolder && node.parentId === out.artboardsFolder.id) {
-        const id = artboardIdOf(node.name);
-        if (id) out.artboards.set(id, node);
-      } else if (out.assetsFolder && node.parentId === out.assetsFolder.id) {
+        if (node.kind === 'file' && isArtboardFileName(node.name)) files.push(node);
+        else out.otherNames.push(node.name);
+      } else if (node.kind === 'file' && out.assetsFolder && node.parentId === out.assetsFolder.id) {
         out.assets.set(node.name, node);
       }
     }
+    const { manifest, version } = await this.readManifest(out);
+    out.manifest = manifest;
+    out.manifestVersion = version;
+    this.resolveIds(out, files, await this.rootIds(files, manifest));
     return out;
+  }
+
+  /** Fills `listing.artboards` from its files and manifest. */
+  private resolveIds(listing: DesignListing, files: StorageNode[], rootIds?: Map<string, string | null>): void {
+    const byNode = new Map(files.map((node) => [node.id, node]));
+    const resolved = resolveArtboardFiles(
+      files.map((node) => ({ nodeId: node.id, name: node.name })),
+      listing.manifest ?? emptyManifest(),
+      { rootIds },
+    );
+    listing.artboards = new Map(resolved.map((file) => [file.id, byNode.get(file.nodeId)!]));
+  }
+
+  /**
+   * The ids the roots of files design.json doesn't name claim: read only for those (hand-made
+   * files, or a rename design.json hasn't caught up with), never for legacy `<id>.html` files.
+   */
+  private async rootIds(files: StorageNode[], manifest: DesignManifest): Promise<Map<string, string | null> | undefined> {
+    const named = new Set(Object.values(manifest.files ?? {}).map((name) => name.toLowerCase()));
+    const strays = files.filter((node) => !named.has(node.name.toLowerCase()) && !artboardIdOf(node.name));
+    if (!strays.length) return undefined;
+    const claims = await inBatches(strays, async (node) => {
+      const content = await this.storage.readContent(node.id, undefined, { maxBytes: MAX_ARTBOARD_BYTES }).catch(() => null);
+      return [node.id, content ? rootIdOf(decoder.decode(content.bytes)) : null] as const;
+    });
+    return new Map(claims);
   }
 
   // --- The manifest ----------------------------------------------------------------------
 
-  /** The manifest, read forgivingly; an empty one when there is no design.json. */
+  /** The manifest, read forgivingly (the one read with the listing, when it was); an empty one when there is no design.json. */
   async readManifest(listing: DesignListing): Promise<{ manifest: DesignManifest; node: StorageNode | null; version: number | null }> {
     const node = listing.manifestNode;
+    if (listing.manifest) return { manifest: listing.manifest, node, version: listing.manifestVersion ?? node?.version ?? null };
     if (!node) return { manifest: emptyManifest(), node: null, version: null };
     const content = await this.storage
       .readContent(node.id, undefined, { maxBytes: MAX_MANIFEST_BYTES })
@@ -354,8 +437,17 @@ export class DesignFiles {
     }
   }
 
-  /** A new artboard file, with sanitized HTML whose root has its id. */
-  async createArtboard(listing: DesignListing, id: string, html: string): Promise<{ artboard: LoadedArtboard; removed: Removal[] }> {
+  /** Names in `artboards/` now: artboard files and anything else there. */
+  private namesIn(listing: DesignListing): string[] {
+    return [...[...listing.artboards.values()].map((node) => node.name), ...(listing.otherNames ?? [])];
+  }
+
+  /**
+   * A new artboard file, with sanitized HTML whose root has its id, named after the artboard
+   * (`instagram-post.html`, then `instagram-post-2.html`). Record `fileName` in design.json's
+   * `files` with the artboard's place in `order`.
+   */
+  async createArtboard(listing: DesignListing, id: string, html: string): Promise<{ artboard: LoadedArtboard; removed: Removal[]; fileName: string }> {
     if (listing.artboards.size >= MAX_ARTBOARDS) throw new DesignError(413, `A design holds at most ${MAX_ARTBOARDS} artboards.`);
     const { html: clean, removed } = sanitizeArtboard(html, { id, ids: 'fresh' });
     const tree = parseArtboard(clean, { id });
@@ -363,11 +455,22 @@ export class DesignFiles {
     const bytes = Buffer.from(clean, 'utf8');
     if (bytes.length > MAX_ARTBOARD_BYTES) throw new DesignError(413, 'An artboard is at most 1 MiB.');
     const folder = await this.artboardsFolder(listing);
-    const created = await this.storage
-      .createFile(folder.id, artboardFileName(id), bytes, HTML_TYPE)
-      .catch((error) => explainStorage(error, `${listing.design.path}/${ARTBOARDS_FOLDER}/${artboardFileName(id)}`));
-    listing.artboards.set(id, created.node);
-    return { artboard: { id, node: created.node, version: created.version.version, html: clean, tree, removed: [], unclean: false }, removed };
+    const taken = this.namesIn(listing);
+    for (let attempt = 0; ; attempt++) {
+      const fileName = freeArtboardFileName(tree.name, taken);
+      try {
+        const created = await this.storage.createFile(folder.id, fileName, bytes, HTML_TYPE);
+        listing.artboards.set(id, created.node);
+        return { artboard: { id, node: created.node, version: created.version.version, html: clean, tree, removed: [], unclean: false }, removed, fileName };
+      } catch (error) {
+        // Someone made a file of that name a moment ago: the next number.
+        if (isConflict(error) && attempt < 20) {
+          taken.push(fileName);
+          continue;
+        }
+        explainStorage(error, `${listing.design.path}/${ARTBOARDS_FOLDER}/${fileName}`);
+      }
+    }
   }
 
   /** Deletes (softly) an artboard's file. */
@@ -377,6 +480,55 @@ export class DesignFiles {
     await this.storage.remove(node.id).catch((error) => explainStorage(error, node.path));
     listing.artboards.delete(id);
     return node;
+  }
+
+  /**
+   * Names each artboard's file after its artboard and records every file in design.json's `files`
+   * (contracts/design.md, "Marked by design.json"): a file is renamed when its artboard is, a
+   * hand-made file gets its id recorded, and a legacy `<id>.html` keeps its name. Writes only what
+   * changed; with `only`, renames that artboard's file alone. Answers the files renamed and
+   * design.json's node when it was written.
+   */
+  async nameArtboardFiles(
+    listing: DesignListing,
+    artboards: LoadedArtboard[],
+    renamer?: Renamer,
+    only?: string,
+  ): Promise<{ renamed: StorageNode[]; manifestNode: StorageNode | null }> {
+    const plan = planArtboardFiles(
+      artboards.map((artboard) => ({ id: artboard.id, fileName: artboard.node.name, name: artboard.tree.name })),
+      listing.otherNames ?? [],
+    );
+    const renamed: StorageNode[] = [];
+    for (const rename of plan.renames) {
+      const node = listing.artboards.get(rename.id);
+      if (!node) continue;
+      if (only && rename.id !== only) {
+        plan.files[rename.id] = node.name;
+        continue;
+      }
+      try {
+        const moved = await (renamer ? await renamer(node) : this.storage).rename(node.id, rename.to);
+        listing.artboards.set(rename.id, moved);
+        renamed.push(moved);
+      } catch (error) {
+        // Taken a moment ago, or the file is gone: the next change tries again.
+        if (error instanceof StorageError && (error.status === 409 || error.status === 404)) {
+          plan.files[rename.id] = node.name;
+          continue;
+        }
+        explainStorage(error, node.path);
+      }
+    }
+    const recorded = listing.manifest?.files ?? {};
+    // A legacy design whose files are all `<id>.html` needs no `files` until the one-time rename.
+    const stale = Object.entries(plan.files).some(([id, name]) => recorded[id] !== name && !(recorded[id] === undefined && artboardIdOf(name) === id));
+    if (!stale) return { renamed, manifestNode: null };
+    const saved = await this.updateManifest(listing.design, (current) => ({ ...current, files: { ...current.files, ...plan.files } }));
+    listing.manifest = saved.manifest;
+    listing.manifestNode = saved.node;
+    listing.manifestVersion = saved.node.version ?? null;
+    return { renamed, manifestNode: saved.node };
   }
 
   // --- Assets ----------------------------------------------------------------------------
@@ -480,9 +632,10 @@ export class DesignFiles {
   // --- Making a design -------------------------------------------------------------------
 
   /**
-   * Makes `<name>.design` in `folder` with its manifest and the template's artboards (none without
-   * a template). `createFolders` makes missing folders below the team folder, as write_file does;
-   * otherwise the folder must exist. A name in use is 409.
+   * Makes the folder `<name>` in `folder` with its manifest (which makes it a design) and the
+   * template's artboards, named after them (none without a template). `createFolders` makes
+   * missing folders below the team folder, as write_file does; otherwise the folder must exist. A
+   * name in use, by a design or by any other folder or file, is 409.
    */
   async createDesign(input: { folder: string; name: string; template?: string | null; createFolders?: boolean }): Promise<{
     design: DesignRef;
@@ -499,7 +652,10 @@ export class DesignFiles {
     const parent = await this.folder(folderPath, input.createFolders ?? false);
     const path = `${parent.path}/${name}`;
     const existing = await this.storage.resolve(path).catch((error) => explainStorage(error, path));
-    if (existing) throw new DesignError(409, `${existing.path} already exists. Pick another name.`);
+    if (existing) {
+      const what = existing.kind === 'file' ? 'a file' : (await isDesignAt(this.storage, existing).catch(() => false)) ? 'a design' : 'a folder';
+      throw new DesignError(409, `${existing.path} already exists (${what}). Pick another name.`);
+    }
 
     const kit = await this.readKit(null);
     let node: StorageNode;
@@ -510,8 +666,13 @@ export class DesignFiles {
       explainStorage(error, path);
     }
     const design: DesignRef = { node, path: node.path, name: node.name };
-    const listing: DesignListing = { design, manifestNode: null, artboardsFolder: null, assetsFolder: null, artboards: new Map(), assets: new Map() };
+    const listing: DesignListing = { design, manifestNode: null, artboardsFolder: null, assetsFolder: null, artboards: new Map(), assets: new Map(), otherNames: [] };
 
+    // The manifest first: it is what makes the folder a design, for anyone listing it meanwhile.
+    const template = input.template ? { template: input.template } : {};
+    const first = await this.storage
+      .createFile(node.id, MANIFEST_FILE, Buffer.from(serializeManifest({ ...emptyManifest(), ...template }), 'utf8'), JSON_TYPE)
+      .catch((error) => explainStorage(error, `${path}/${MANIFEST_FILE}`));
     const made = input.template ? makeTemplate(input.template, kit.kit) : { artboards: [], assets: [] };
     // The kit's logo first, so the artboards that show it find it.
     for (const asset of made.assets) {
@@ -519,12 +680,18 @@ export class DesignFiles {
       if (bytes) await this.addAsset(listing, asset.name, bytes).catch(() => undefined);
     }
     const artboards: LoadedArtboard[] = [];
-    for (const artboard of made.artboards) artboards.push((await this.createArtboard(listing, artboard.id, artboard.html)).artboard);
-    const manifest: DesignManifest = { ...emptyManifest(), order: artboards.map((a) => a.id), ...(input.template ? { template: input.template } : {}) };
-    const created = await this.storage
-      .createFile(node.id, MANIFEST_FILE, Buffer.from(serializeManifest(manifest), 'utf8'), JSON_TYPE)
+    const files: Record<string, string> = {};
+    for (const artboard of made.artboards) {
+      const created = await this.createArtboard(listing, artboard.id, artboard.html);
+      artboards.push(created.artboard);
+      files[artboard.id] = created.fileName;
+    }
+    if (!artboards.length) return { design, artboards, manifestNode: first.node, kit };
+    const manifest: DesignManifest = { ...emptyManifest(), order: artboards.map((a) => a.id), files, ...template };
+    const saved = await this.storage
+      .saveContent(first.node.id, first.version.version, Buffer.from(serializeManifest(manifest), 'utf8'), JSON_TYPE)
       .catch((error) => explainStorage(error, `${path}/${MANIFEST_FILE}`));
-    return { design, artboards, manifestNode: created.node, kit };
+    return { design, artboards, manifestNode: saved.node, kit };
   }
 
   /** The folder at `path`; with `create`, missing folders below the team folder are made. */
@@ -532,7 +699,7 @@ export class DesignFiles {
     const node = await this.storage.resolve(path).catch((error) => explainStorage(error, path));
     if (node) {
       if (node.kind !== 'folder') throw new DesignError(400, `${node.path} is a file, not a folder.`);
-      if (isDesignName(node.name)) throw new DesignError(400, `${node.path} is a design: make the new one beside it.`);
+      if (await insideDesign(this.storage, node.path).catch(() => false)) throw new DesignError(400, `${node.path} is a design or inside one: make the new one beside it.`);
       return node;
     }
     const { parent, name } = split(path);

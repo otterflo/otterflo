@@ -42,7 +42,7 @@ export const MCP_INSTRUCTIONS = [
   "Plugins are the accounts your person connected (email, chat, social, ads, analytics, commerce): list_plugins, find_plugin_apis, describe_plugin_api, then run_plugin_api; reads run, changes ask your person first.",
   'Routines start runs by themselves on a schedule, a change or a webhook, acting for their owner: list_routines, create_routine, update_routine.',
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
-  'Designs are .design folders of HTML artboards: design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
+  'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
 ].join(' ');
 
@@ -301,8 +301,8 @@ const reviewer = z
   .describe('Who approves the task: "user:<id>", a person in the workspace');
 const design = z
   .string()
-  .refine((value) => readDesignPath(value) !== null, 'Use the path of a .design folder, such as /Marketing/Spring launch/social-posts.design')
-  .describe('The design the task tracks: the path of a .design folder');
+  .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/Spring launch/Social posts')
+  .describe('The design the task tracks: the path of its folder (it holds design.json)');
 
 function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {
   tools.list_tasks = server.registerTool(
@@ -380,7 +380,7 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
         labels: labels.optional().describe('Replaces the labels.'),
         due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
         reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
-        design: design.nullable().optional().describe('The path of a .design folder; null clears it.'),
+        design: design.nullable().optional().describe('The path of a design folder; null clears it.'),
         comment: z.string().trim().min(1).max(20_000).optional().describe('A comment to add, such as what you did.'),
         baseVersion: version.optional().describe('The version you based the change on.'),
       },

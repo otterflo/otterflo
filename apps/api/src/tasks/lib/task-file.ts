@@ -10,7 +10,7 @@
 //   started_by: user:<id>
 //   labels: [email, launch]
 //   due: 2026-12-04
-//   design: /Marketing/Spring launch/social-posts.design
+//   design: /Marketing/Spring launch/Social posts
 //   rank: a0V
 //   ---
 //
@@ -108,7 +108,7 @@ const EXAMPLE: Record<TaskField, string> = {
   startedBy: 'started_by: user:<id>',
   labels: 'labels: [email, launch]',
   due: 'due: 2026-12-04',
-  design: 'design: /Marketing/Spring launch/social-posts.design',
+  design: 'design: /Marketing/Spring launch/Social posts',
   rank: 'rank: a0',
 };
 
@@ -174,7 +174,7 @@ export interface TaskFields {
   labels: string[];
   /** YYYY-MM-DD. */
   due: string | null;
-  /** The workspace path of the `.design` folder the task tracks. */
+  /** The workspace path of the design's folder the task tracks. */
   design: string | null;
   rank: string | null;
 }
@@ -382,7 +382,7 @@ function readTask(text: string, fileName: string): TaskRead {
     if (!design) {
       cannot(
         'design',
-        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/Spring launch/social-posts.design, or remove the line.`,
+        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/Spring launch/Social posts, or remove the line.`,
       );
     }
   } else {
