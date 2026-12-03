@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/otterflo/otterflo/compare/v0.8.0...v0.9.0) (2026-12-03)
+
+
+### Features
+
+* agents on a Mac reach Otterflo through the app, with no sign-in ([#38](https://github.com/otterflo/otterflo/issues/38)) ([ff9ca03](https://github.com/otterflo/otterflo/commit/ff9ca03e9cd005f1f6a31c40b5b61339246cf2bd))
+
 ## [0.8.0](https://github.com/otterflo/otterflo/compare/v0.7.1...v0.8.0) (2026-12-03)
 
 
