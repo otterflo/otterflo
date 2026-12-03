@@ -14,15 +14,19 @@
 //! - **Pushes** (`git_push`): a command that pushes the conversation's branch from its worktree
 //!   follows that rule; any other push is refused. What is committed and not pushed is pushed when
 //!   the run ends, and each push is told to the API.
+//! - **Moving keeps the code**: a move's stop commits what is uncommitted as "WIP: moved from
+//!   <device>" and pushes what is ahead of GitHub, within the move's time (`run::save_for_move`);
+//!   a reused worktree whose branch moved on elsewhere fast-forwards when it has no work of its own.
 //! - **Cleanup** (`WorktreeStore::sweep`): a worktree with nothing uncommitted goes once its pull
-//!   request is merged or closed, or 14 days after its conversation's last run. `worktrees.json`
-//!   in the app's data folder keeps the record.
+//!   request is merged or closed (as the API says, else as git can tell), or 14 days after its
+//!   conversation's last run. `worktrees.json` in the app's data folder keeps the record.
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -222,6 +226,60 @@ pub struct WorktreeRecord {
     /// It held uncommitted work at the last look.
     #[serde(default)]
     pub changed: bool,
+    /// The conversation's task or chat (`run.taskId`, `run.chatId`), to ask the API about its
+    /// pull requests.
+    #[serde(default)]
+    pub task_id: Option<String>,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+}
+
+impl WorktreeRecord {
+    /// The account and workspace of its place (`<userId>.<workspaceId>`).
+    pub fn account(&self) -> Option<(&str, &str)> {
+        self.place_id.rsplit_once('.')
+    }
+}
+
+/// A conversation's pull request for a branch, as the API knows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequest {
+    /// The branch has none.
+    None,
+    Open,
+    Closed,
+    Merged,
+}
+
+/// Where a sweep learns of pull requests: the API (`GET /v1/tasks/:taskId/pull-requests`,
+/// `GET /v1/chats/:chatId/branches`). None: it couldn't tell, and git's guess stands.
+#[async_trait]
+pub trait PullRequests: Send + Sync {
+    async fn state(&self, record: &WorktreeRecord) -> Option<PullRequest>;
+}
+
+/// No API to ask: git's guess alone.
+pub struct GitOnly;
+
+#[async_trait]
+impl PullRequests for GitOnly {
+    async fn state(&self, _record: &WorktreeRecord) -> Option<PullRequest> {
+        None
+    }
+}
+
+/// A branch's pull request in the API's answer for a task or a chat (`[{ mountId, branch,
+/// pullRequest: { state } | null }]`), or None when the answer doesn't list the branch.
+pub fn pull_request_in(branches: &Value, mount_id: &str, branch: &str) -> Option<PullRequest> {
+    let row = branches.as_array()?.iter().find(|row| {
+        row.get("mountId").and_then(Value::as_str) == Some(mount_id) && row.get("branch").and_then(Value::as_str) == Some(branch)
+    })?;
+    Some(match row.get("pullRequest").and_then(|pull| pull.get("state")).and_then(Value::as_str) {
+        None => PullRequest::None,
+        Some("merged") => PullRequest::Merged,
+        Some("closed") => PullRequest::Closed,
+        Some(_) => PullRequest::Open,
+    })
 }
 
 /// What a sweep did.
@@ -285,10 +343,10 @@ impl WorktreeStore {
         });
     }
 
-    /// Removes each worktree with nothing uncommitted whose pull request is merged or closed, or
-    /// whose conversation last ran over 14 days before `now`; keeps those with uncommitted work.
-    /// The branch stays in the clone, with its commits.
-    pub async fn sweep(&self, git: &Git, now: i64) -> Sweep {
+    /// Removes each worktree with nothing uncommitted whose pull request is merged or closed (as
+    /// `pulls` says, else as git can tell), or whose conversation last ran over 14 days before
+    /// `now`; keeps those with uncommitted work. The branch stays in the clone, with its commits.
+    pub async fn sweep(&self, git: &Git, now: i64, pulls: &dyn PullRequests) -> Sweep {
         let _one = self.sweeping.lock().await;
         let mut sweep = Sweep::default();
         for record in self.records() {
@@ -308,7 +366,13 @@ impl WorktreeStore {
                 continue;
             }
             let old = now - record.last_run_at >= KEEP_SECONDS;
-            if !old && !pull_request_done(git, &record).await {
+            let done = old
+                || match pulls.state(&record).await {
+                    Some(PullRequest::Merged | PullRequest::Closed) => true,
+                    Some(PullRequest::Open | PullRequest::None) => false,
+                    None => pull_request_done(git, &record).await,
+                };
+            if !done {
                 continue;
             }
             let Some(path) = record.path.to_str() else { continue };
@@ -326,9 +390,9 @@ impl WorktreeStore {
     }
 }
 
-/// Whether a worktree's pull request is merged or closed, as far as git can tell: its branch was
-/// on GitHub and is gone (GitHub deletes a merged or closed one when the repo says so), or the
-/// branch's commits are all on the base branch.
+/// Whether a worktree's pull request is merged or closed, as far as git can tell (when the API
+/// can't say): its branch was on GitHub and is gone (GitHub deletes a merged or closed one when
+/// the repo says so), or the branch's commits are all on the base branch.
 async fn pull_request_done(git: &Git, record: &WorktreeRecord) -> bool {
     if !record.pushed {
         return false;
@@ -447,6 +511,36 @@ pub async fn make_worktree(git: &Git, clone: &Path, worktree: &Path, branch: &st
     made.map(|_| false)
 }
 
+/// What a reused worktree's branch did on GitHub since its last run here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaughtUp {
+    /// Nothing new on GitHub (or the worktree is ahead).
+    Same,
+    /// GitHub had new commits and the worktree had no work of its own: fast-forwarded.
+    FastForwarded,
+    /// GitHub had new commits and the worktree has work of its own: kept as it is.
+    Kept,
+}
+
+/// Brings a reused worktree up to its branch on GitHub (fetched already): fast-forwarded when it
+/// has nothing uncommitted and no commits GitHub lacks, else kept.
+pub async fn catch_up(git: &Git, worktree: &Path, branch: &str) -> CaughtUp {
+    let remote_ref = format!("refs/remotes/origin/{branch}");
+    let (Some(remote), Some(local)) = (rev_parse(git, worktree, &remote_ref).await, rev_parse(git, worktree, &format!("refs/heads/{branch}")).await) else {
+        return CaughtUp::Same;
+    };
+    if remote == local || is_ancestor(git, worktree, &remote, &local).await == Some(true) {
+        return CaughtUp::Same;
+    }
+    let clean = git.run(worktree, &["status", "--porcelain"], LOCAL_TIMEOUT).await.is_ok_and(|status| status.trim().is_empty());
+    let on_branch = git.run(worktree, &["symbolic-ref", "--quiet", "--short", "HEAD"], LOCAL_TIMEOUT).await.is_ok_and(|head| head.trim() == branch);
+    let behind_only = is_ancestor(git, worktree, &local, &remote).await == Some(true);
+    if clean && on_branch && behind_only && git.run(worktree, &["merge", "--ff-only", "--quiet", &remote_ref], LOCAL_TIMEOUT).await.is_ok() {
+        return CaughtUp::FastForwarded;
+    }
+    CaughtUp::Kept
+}
+
 // A run's repos -----------------------------------------------------------------------------------
 
 /// What `prepare` needs: the person's git, where the workspace's repos are, and the record.
@@ -456,6 +550,9 @@ pub struct RepoSetup {
     pub store: Arc<WorktreeStore>,
     /// The drive or workspace folder: `<userId>.<workspaceId>`.
     pub place_id: String,
+    /// The run's task or chat, kept with each worktree for its cleanup.
+    pub task_id: Option<String>,
+    pub chat_id: Option<String>,
 }
 
 /// One repo of the run with its worktree.
@@ -470,6 +567,8 @@ pub struct Worktree {
     pub own: PathBuf,
     /// The branch on GitHub when the run started.
     pub start: Option<String>,
+    /// What its branch did on GitHub since its last run here.
+    pub caught_up: CaughtUp,
 }
 
 /// A repo of the run that has no worktree, and why.
@@ -510,6 +609,8 @@ pub struct Pending {
     pub base_branch: String,
     pub commits: u32,
     pub forced: bool,
+    /// The branch here, what the push sends.
+    pub local: String,
     /// The branch on GitHub now, when it is there.
     remote: Option<String>,
 }
@@ -553,11 +654,16 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
             skipped.push(skip("it isn't cloned on this Mac yet"));
             continue;
         }
-        if let Err(error) = make_worktree(git, &clone, &worktree, &repo.branch, &repo.base_branch).await {
-            tracing::warn!("No worktree for {}: {error}", repo.path);
-            skipped.push(skip(&format!("its worktree couldn't be made ({error})")));
-            continue;
-        }
+        let reused = match make_worktree(git, &clone, &worktree, &repo.branch, &repo.base_branch).await {
+            Ok(reused) => reused,
+            Err(error) => {
+                tracing::warn!("No worktree for {}: {error}", repo.path);
+                skipped.push(skip(&format!("its worktree couldn't be made ({error})")));
+                continue;
+            }
+        };
+        // Its branch may have moved on elsewhere (a move, another place's run) since.
+        let caught_up = if reused { catch_up(git, &worktree, &repo.branch).await } else { CaughtUp::Same };
         let start = ls_remote(git, &worktree, &repo.branch).await.ok().flatten();
         let (path, clone) = (resolve(&worktree, &worktree), resolve(&clone, &clone));
         setup.store.note(WorktreeRecord {
@@ -573,8 +679,10 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
             last_run_at: now,
             pushed: start.is_some(),
             changed: false,
+            task_id: setup.task_id.clone(),
+            chat_id: setup.chat_id.clone(),
         });
-        worktrees.push(Worktree { repo: repo.clone(), path, clone, own, start });
+        worktrees.push(Worktree { repo: repo.clone(), path, clone, own, start, caught_up });
     }
     let told = worktrees.iter().map(|worktree| (worktree.repo.mount_id.clone(), worktree.start.clone())).collect();
     RunRepos { git: setup.git, conversation: conversation.to_string(), worktrees, skipped, store: setup.store, told: Mutex::new(told) }
@@ -603,6 +711,12 @@ impl RunRepos {
                 ));
             }
             lines.push("What is committed and not pushed when you finish is pushed for you.".into());
+            for worktree in self.worktrees.iter().filter(|worktree| worktree.caught_up == CaughtUp::Kept) {
+                let branch = &worktree.repo.branch;
+                lines.push(format!(
+                    "- {branch} moved on GitHub since this worktree's last run, and the work here was kept as it was: bring in origin/{branch} (merge or rebase) before you push.",
+                ));
+            }
         }
         for skipped in &self.skipped {
             lines.push(format!("- {} ({}) is left out: {}.", skipped.repo.path, skipped.repo.repo, skipped.why));
@@ -704,67 +818,81 @@ impl RunRepos {
     /// as the context's author with its commit message (contracts/github.md, "Checkouts", step
     /// 4). `author` and `message` stand in when the context names none.
     pub async fn commit_leftovers(&self, author: &str, message: &str) {
-        let Some(git) = &self.git else { return };
         for worktree in &self.worktrees {
-            let Ok(status) = git.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await else { continue };
-            if status.trim().is_empty() {
-                continue;
-            }
-            let (name, email) = worktree.repo.author.clone().unwrap_or_else(|| (author.to_string(), AGENT_EMAIL.to_string()));
-            let message = worktree.repo.commit_message.clone().unwrap_or_else(|| message.to_string());
-            if let Err(error) = git.run(&worktree.path, &["add", "-A"], LOCAL_TIMEOUT).await {
-                tracing::warn!("{}: the leftovers weren't added: {error}", worktree.repo.path);
-                continue;
-            }
-            let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
-            let args = ["-c", &user, "-c", &mail, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &message];
-            if let Err(error) = git.run(&worktree.path, &args, LOCAL_TIMEOUT).await {
+            if let Err(error) = self.commit(worktree, author, message, true).await {
                 tracing::warn!("{}: the leftovers weren't committed: {error}", worktree.repo.path);
             }
         }
     }
 
+    /// Commits everything uncommitted in one worktree (`git add -A`, `--no-verify`), as the
+    /// context's author, else `author` for the person at the agents' address. The message is the
+    /// context's commit message when `context_message` says so and it has one, else `message`.
+    /// Returns whether there was anything to commit.
+    pub async fn commit(&self, worktree: &Worktree, author: &str, message: &str, context_message: bool) -> Result<bool, String> {
+        let git = self.git.as_ref().ok_or("Git isn't installed on this Mac.")?;
+        let status = git.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await?;
+        if status.trim().is_empty() {
+            return Ok(false);
+        }
+        let (name, email) = worktree.repo.author.clone().unwrap_or_else(|| (author.to_string(), AGENT_EMAIL.to_string()));
+        let message = worktree.repo.commit_message.clone().filter(|_| context_message).unwrap_or_else(|| message.to_string());
+        git.run(&worktree.path, &["add", "-A"], LOCAL_TIMEOUT).await?;
+        let (user, mail) = (format!("user.name={name}"), format!("user.email={email}"));
+        let args = ["-c", &user, "-c", &mail, "-c", "commit.gpgsign=false", "commit", "--quiet", "--no-verify", "-m", &message];
+        git.run(&worktree.path, &args, LOCAL_TIMEOUT).await.map(|_| true)
+    }
+
     /// What each worktree has committed and not on GitHub: the pushes the run's end makes.
     pub async fn pending(&self) -> Vec<Pending> {
-        let Some(git) = &self.git else { return Vec::new() };
         let mut pending = Vec::new();
         for worktree in &self.worktrees {
-            let branch = &worktree.repo.branch;
-            let Some(local) = rev_parse(git, &worktree.clone, &format!("refs/heads/{branch}")).await else { continue };
-            let Ok(remote) = ls_remote(git, &worktree.path, branch).await else { continue };
-            if remote.as_deref() == Some(local.as_str()) {
-                continue;
+            if let Ok(Some(one)) = self.pending_in(worktree).await {
+                pending.push(one);
             }
-            let base = format!("refs/remotes/origin/{}", worktree.repo.base_branch);
-            let (commits, forced) = match &remote {
-                None => (count(git, &worktree.clone, &[&local, &format!("^{base}")]).await, false),
-                Some(remote) => {
-                    if rev_parse(git, &worktree.clone, remote).await.is_none() {
-                        let _ = git.run(&worktree.clone, &["fetch", "--quiet", "origin", branch], REMOTE_TIMEOUT).await;
-                    }
-                    // Behind GitHub, with nothing of its own: nothing to push.
-                    if is_ancestor(git, &worktree.clone, &local, remote).await == Some(true) {
-                        continue;
-                    }
-                    let forced = is_ancestor(git, &worktree.clone, remote, &local).await != Some(true);
-                    (count(git, &worktree.clone, &[&local, &format!("^{remote}")]).await, forced)
-                }
-            };
-            // A new branch with no commits of its own isn't worth one on GitHub.
-            if remote.is_none() && commits == 0 {
-                continue;
-            }
-            pending.push(Pending {
-                mount_id: worktree.repo.mount_id.clone(),
-                repo: worktree.repo.repo.clone(),
-                branch: branch.clone(),
-                base_branch: worktree.repo.base_branch.clone(),
-                commits,
-                forced,
-                remote,
-            });
         }
         pending
+    }
+
+    /// What one worktree has committed and not on GitHub: None when GitHub has it all already.
+    /// An error when GitHub couldn't be asked.
+    pub async fn pending_in(&self, worktree: &Worktree) -> Result<Option<Pending>, String> {
+        let git = self.git.as_ref().ok_or("Git isn't installed on this Mac.")?;
+        let branch = &worktree.repo.branch;
+        let Some(local) = rev_parse(git, &worktree.clone, &format!("refs/heads/{branch}")).await else { return Ok(None) };
+        let remote = ls_remote(git, &worktree.path, branch).await?;
+        if remote.as_deref() == Some(local.as_str()) {
+            return Ok(None);
+        }
+        let base = format!("refs/remotes/origin/{}", worktree.repo.base_branch);
+        let (commits, forced) = match &remote {
+            None => (count(git, &worktree.clone, &[&local, &format!("^{base}")]).await, false),
+            Some(remote) => {
+                if rev_parse(git, &worktree.clone, remote).await.is_none() {
+                    let _ = git.run(&worktree.clone, &["fetch", "--quiet", "origin", branch], REMOTE_TIMEOUT).await;
+                }
+                // Behind GitHub, with nothing of its own: nothing to push.
+                if is_ancestor(git, &worktree.clone, &local, remote).await == Some(true) {
+                    return Ok(None);
+                }
+                let forced = is_ancestor(git, &worktree.clone, remote, &local).await != Some(true);
+                (count(git, &worktree.clone, &[&local, &format!("^{remote}")]).await, forced)
+            }
+        };
+        // A new branch with no commits of its own isn't worth one on GitHub.
+        if remote.is_none() && commits == 0 {
+            return Ok(None);
+        }
+        Ok(Some(Pending {
+            mount_id: worktree.repo.mount_id.clone(),
+            repo: worktree.repo.repo.clone(),
+            branch: branch.clone(),
+            base_branch: worktree.repo.base_branch.clone(),
+            commits,
+            forced,
+            local,
+            remote,
+        }))
     }
 
     /// Pushes one pending branch with the person's git: `git push origin <branch>`, with a lease on
@@ -960,6 +1088,40 @@ mod tests {
         assert_eq!(command_of(&json!({ "CommandLine": "git status", "Cwd": "/x" })).as_deref(), Some("git status"));
         assert_eq!(shell_word("/Users/alex/Otterflo/.repos/.worktrees/task-DEV-12/app"), "/Users/alex/Otterflo/.repos/.worktrees/task-DEV-12/app");
         assert_eq!(shell_word("/Users/alex/Acme Software/app"), "'/Users/alex/Acme Software/app'");
+    }
+
+    #[test]
+    fn reads_a_branchs_pull_request_from_the_apis_answer() {
+        let answer = json!([
+            { "mountId": "m1", "branch": "otterflo/DEV-12-fix", "pullRequest": { "number": 14, "state": "merged" } },
+            { "mountId": "m2", "branch": "otterflo/DEV-12-fix", "pullRequest": null },
+            { "mountId": "m3", "branch": "otterflo/DEV-12-fix", "pullRequest": { "number": 15, "state": "open" } },
+            { "mountId": "m4", "branch": "otterflo/DEV-12-fix", "pullRequest": { "number": 16, "state": "closed" } },
+        ]);
+        assert_eq!(pull_request_in(&answer, "m1", "otterflo/DEV-12-fix"), Some(PullRequest::Merged));
+        assert_eq!(pull_request_in(&answer, "m2", "otterflo/DEV-12-fix"), Some(PullRequest::None));
+        assert_eq!(pull_request_in(&answer, "m3", "otterflo/DEV-12-fix"), Some(PullRequest::Open));
+        assert_eq!(pull_request_in(&answer, "m4", "otterflo/DEV-12-fix"), Some(PullRequest::Closed));
+        assert_eq!(pull_request_in(&answer, "m1", "otterflo/DEV-13-other"), None, "another branch: unknown");
+        assert_eq!(pull_request_in(&json!({ "error": {} }), "m1", "otterflo/DEV-12-fix"), None);
+        let record = |place: &str| WorktreeRecord {
+            path: "/w".into(),
+            clone: "/c".into(),
+            root: "/".into(),
+            place_id: place.into(),
+            mount_id: "m1".into(),
+            repo: "acme/app".into(),
+            branch: "b".into(),
+            base_branch: "main".into(),
+            conversation: "task-DEV-12".into(),
+            last_run_at: 0,
+            pushed: false,
+            changed: false,
+            task_id: None,
+            chat_id: None,
+        };
+        assert_eq!(record("u1.w1").account(), Some(("u1", "w1")));
+        assert_eq!(record("nothing").account(), None);
     }
 
     #[test]

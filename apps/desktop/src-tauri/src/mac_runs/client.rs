@@ -250,6 +250,21 @@ impl Client {
         self.send(self.http.post(url).bearer_auth(lease)).await
     }
 
+    /// `GET /v1/tasks/:taskId/pull-requests?workspaceId=`, with the account's session: the task's
+    /// branches, each with its pull request (`[{ mountId, branch, pullRequest: { state } | null }]`).
+    pub async fn task_branches(&self, session: &str, workspace_id: &str, task_id: &str) -> Result<Value, ClientError> {
+        let mut url = self.url(&["v1", "tasks", task_id, "pull-requests"]);
+        url.query_pairs_mut().append_pair("workspaceId", workspace_id);
+        self.send(self.http.get(url).bearer_auth(session)).await
+    }
+
+    /// `GET /v1/chats/:chatId/branches`, with the account's session: the chat's branches, each with
+    /// its pull request.
+    pub async fn chat_branches(&self, session: &str, chat_id: &str) -> Result<Value, ClientError> {
+        let url = self.url(&["v1", "chats", chat_id, "branches"]);
+        self.send(self.http.get(url).bearer_auth(session)).await
+    }
+
     /// `POST /v1/runner/runs/:id/github/pushes` with `{ mountId, branch, before, after, commits,
     /// forced }`: the run's branch moved on GitHub, pushed from this Mac's worktree.
     pub async fn pushed(&self, lease: &str, run_id: &str, push: &Value) -> Result<(), ClientError> {

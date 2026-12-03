@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 
 use otterflo_desktop::folders::git::Git;
 use otterflo_desktop::mac_runs::client::Client;
-use otterflo_desktop::mac_runs::repos::{self, RepoHome, RepoSetup, RunRepo, Verdict, WorktreeStore};
+use otterflo_desktop::mac_runs::repos::{self, CaughtUp, GitOnly, PullRequest, PullRequests, RepoHome, RepoSetup, RunRepo, Verdict, WorktreeRecord, WorktreeStore};
 use otterflo_desktop::mac_runs::rules::tool_ref;
 use serde_json::{Value, json};
 
@@ -98,7 +98,7 @@ fn repo(path: &str, name: &str, branch: &str) -> RunRepo {
 }
 
 fn setup(place: &Place, home: RepoHome, store: &Arc<WorktreeStore>) -> RepoSetup {
-    RepoSetup { git: Some(Clone::clone(&place.git)), home, store: store.clone(), place_id: "u1.w1".into() }
+    RepoSetup { git: Some(Clone::clone(&place.git)), home, store: store.clone(), place_id: "u1.w1".into(), task_id: None, chat_id: None }
 }
 
 #[tokio::test]
@@ -365,7 +365,7 @@ async fn cleans_up_worktrees_that_are_done_and_keeps_those_with_changes() {
     assert!(pushed.worktrees[0].start.is_some());
     place.run(&merged, &["push", "-q", "origin", "--delete", "otterflo/DEV-4-merged"]);
 
-    let sweep = store.sweep(&place.git, 15 * day).await;
+    let sweep = store.sweep(&place.git, 15 * day, &GitOnly).await;
     assert_eq!(sweep.removed.len(), 2, "{sweep:?}");
     assert!(sweep.removed.contains(&old_clean) && sweep.removed.contains(&merged));
     assert_eq!(sweep.with_changes, vec![old_dirty.clone()]);
@@ -382,8 +382,105 @@ async fn cleans_up_worktrees_that_are_done_and_keeps_those_with_changes() {
     place.run(&old_dirty, &["add", "-A"]);
     place.run(&old_dirty, &["commit", "-q", "-m", "Draft"]);
     std::fs::remove_dir_all(&fresh).unwrap();
-    let sweep = store.sweep(&place.git, 15 * day).await;
+    let sweep = store.sweep(&place.git, 15 * day, &GitOnly).await;
     assert_eq!(sweep.removed, vec![old_dirty]);
     assert!(store.records().is_empty());
     assert_eq!(store.with_changes("u1.w1"), 0);
+}
+
+/// The API's word on pull requests, by branch.
+struct Says(Vec<(&'static str, PullRequest)>);
+
+#[async_trait::async_trait]
+impl PullRequests for Says {
+    async fn state(&self, record: &WorktreeRecord) -> Option<PullRequest> {
+        self.0.iter().find(|(branch, _)| *branch == record.branch).map(|(_, state)| *state)
+    }
+}
+
+#[tokio::test]
+async fn cleanup_takes_the_apis_word_on_pull_requests_over_gits_guess() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    place.checkout(&folder.join("Engineering/app"));
+    let store = place.store();
+    let day = 24 * 60 * 60;
+    let make = |conversation: &'static str, branch: &'static str| {
+        let setup = RepoSetup { task_id: Some("8c5f3b1e-0000-4000-8000-000000000001".into()), ..setup(&place, RepoHome::for_folder(&folder), &store) };
+        async move { repos::prepare(setup, conversation, &[repo("/Engineering/app", "acme/app", branch)], 10 * day).await.worktrees[0].path.clone() }
+    };
+    // Merged, as the API says (squash-merged: nothing git could tell).
+    let merged = make("task-DEV-5", "otterflo/DEV-5-merged").await;
+    // Its branch is gone from GitHub, but the API says its pull request is still open.
+    let open = make("task-DEV-6", "otterflo/DEV-6-open").await;
+    place.run(&open, &["push", "-q", "origin", "otterflo/DEV-6-open"]);
+    repos::prepare(setup(&place, RepoHome::for_folder(&folder), &store), "task-DEV-6", &[repo("/Engineering/app", "acme/app", "otterflo/DEV-6-open")], 10 * day).await;
+    place.run(&open, &["push", "-q", "origin", "--delete", "otterflo/DEV-6-open"]);
+    // Closed as the API says, but with uncommitted work: kept.
+    let closed = make("task-DEV-7", "otterflo/DEV-7-closed").await;
+    std::fs::write(closed.join("draft.md"), "mine\n").unwrap();
+    assert_eq!(store.records()[0].task_id.as_deref(), Some("8c5f3b1e-0000-4000-8000-000000000001"));
+
+    let says = Says(vec![("otterflo/DEV-5-merged", PullRequest::Merged), ("otterflo/DEV-6-open", PullRequest::Open), ("otterflo/DEV-7-closed", PullRequest::Closed)]);
+    let sweep = store.sweep(&place.git, 11 * day, &says).await;
+    assert_eq!(sweep.removed, vec![merged]);
+    assert_eq!(sweep.with_changes, vec![closed]);
+    assert!(open.is_dir());
+    // Without the API's word, git's guess (the branch is gone from GitHub) removes it.
+    let sweep = store.sweep(&place.git, 11 * day, &GitOnly).await;
+    assert_eq!(sweep.removed, vec![open]);
+}
+
+#[tokio::test]
+async fn a_reused_worktree_catches_up_with_its_branch_or_keeps_its_own_work() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    place.checkout(&folder.join("Engineering/app"));
+    let store = place.store();
+    let prepare = |conversation: &'static str, branch: &'static str| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, conversation, &[repo("/Engineering/app", "acme/app", branch)], 1).await }
+    };
+    let push_from = |branch: &str, file: &str| {
+        // The run moved: another place pushed the branch on from where this worktree left it.
+        let other = place.root.join(format!("elsewhere-{file}"));
+        place.checkout(&other);
+        place.run(&other, &["checkout", "-q", branch]);
+        std::fs::write(other.join(file), "from elsewhere\n").unwrap();
+        place.run(&other, &["add", "-A"]);
+        place.run(&other, &["commit", "-q", "-m", "Elsewhere"]);
+        place.run(&other, &["push", "-q", "origin", branch]);
+    };
+
+    // Nothing of its own here: fast-forwarded to what was pushed.
+    let first = prepare("chat-3f2a9c41", "otterflo/chat-3f2a9c41-limits").await;
+    let worktree = first.worktrees[0].path.clone();
+    std::fs::write(worktree.join("limits.ts"), "export {}\n").unwrap();
+    place.run(&worktree, &["add", "-A"]);
+    place.run(&worktree, &["commit", "-q", "-m", "Limits"]);
+    place.run(&worktree, &["push", "-q", "origin", "otterflo/chat-3f2a9c41-limits"]);
+    push_from("otterflo/chat-3f2a9c41-limits", "later.ts");
+    let second = prepare("chat-3f2a9c41", "otterflo/chat-3f2a9c41-limits").await;
+    assert_eq!(second.worktrees[0].caught_up, CaughtUp::FastForwarded);
+    assert!(worktree.join("later.ts").is_file());
+    assert!(!second.instructions().unwrap().contains("moved on GitHub"));
+
+    // Work of its own here: kept as it is, and the agent is told.
+    push_from("otterflo/chat-3f2a9c41-limits", "again.ts");
+    std::fs::write(worktree.join("limits.ts"), "export const mine = 1\n").unwrap();
+    let third = prepare("chat-3f2a9c41", "otterflo/chat-3f2a9c41-limits").await;
+    assert_eq!(third.worktrees[0].caught_up, CaughtUp::Kept);
+    assert!(!worktree.join("again.ts").exists());
+    assert_eq!(std::fs::read_to_string(worktree.join("limits.ts")).unwrap(), "export const mine = 1\n");
+    let told = third.instructions().unwrap();
+    assert!(told.contains("otterflo/chat-3f2a9c41-limits moved on GitHub since this worktree's last run, and the work here was kept as it was"), "{told}");
+
+    // Nothing new on GitHub: the same.
+    std::fs::remove_file(worktree.join("limits.ts")).unwrap();
+    place.run(&worktree, &["checkout", "-q", "--", "limits.ts"]);
+    place.run(&worktree, &["merge", "-q", "--ff-only", "origin/otterflo/chat-3f2a9c41-limits"]);
+    let fourth = prepare("chat-3f2a9c41", "otterflo/chat-3f2a9c41-limits").await;
+    assert_eq!(fourth.worktrees[0].caught_up, CaughtUp::Same);
 }
