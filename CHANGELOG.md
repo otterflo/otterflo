@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/otterflo/otterflo/compare/v0.6.0...v0.7.0) (2026-12-03)
+
+
+### Features
+
+* **desktop:** GitHub repos in the Finder drive, cloned locally and linked at their paths ([#31](https://github.com/otterflo/otterflo/issues/31)) ([bd00047](https://github.com/otterflo/otterflo/commit/bd0004745d0d79373e75939f180e9dec3736e398))
+
 ## [0.6.0](https://github.com/otterflo/otterflo/compare/v0.5.0...v0.6.0) (2026-12-03)
 
 
