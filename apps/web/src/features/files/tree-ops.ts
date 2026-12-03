@@ -48,7 +48,6 @@ export function checkMove(state: TreeState, nodeId: string, targetId: string): T
   if (targetId === nodeId || ancestorsOf(state, targetId).some((ancestor) => ancestor.id === nodeId)) {
     return "A folder can't go inside itself.";
   }
-  if (target.rootId !== node.rootId) return "Moving between team folders isn't available yet.";
   if (findChild(state, targetId, node.name)) return `“${target.name}” already has something named “${node.name}”.`;
   return null;
 }
