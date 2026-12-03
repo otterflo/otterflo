@@ -51,9 +51,11 @@ export function PresentAction({ api }: { api: DesignApi }) {
         >
           <HugeiconsIcon icon={PlayIcon} strokeWidth={1.5} data-icon="inline-start" />
           Present
-          <Kbd keys={PRESENT_SHORTCUT} variant="quiet" size="xs" aria-hidden />
         </TooltipTrigger>
-        <TooltipContent>Present the artboards full screen</TooltipContent>
+        <TooltipContent>
+          Present the artboards full screen
+          <Kbd keys={PRESENT_SHORTCUT} />
+        </TooltipContent>
       </Tooltip>
       {on ? createPortal(<Presenter api={api} from={presenting.from} />, document.body) : null}
     </>

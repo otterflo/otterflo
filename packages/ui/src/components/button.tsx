@@ -8,6 +8,7 @@ import { cn } from "cn"
 import { useShortcut } from "@otterflo/ui/hooks/use-shortcut"
 import { Kbd, useKbdPlatform } from "@otterflo/ui/components/kbd"
 import { Spinner } from "@otterflo/ui/components/spinner"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip"
 import { ariaKeyShortcut, formatShortcut } from "@otterflo/ui/lib/shortcuts"
 
 /*
@@ -75,12 +76,18 @@ type ButtonProps = ButtonPrimitive.Props &
   VariantProps<typeof buttonVariants> & {
     /**
      * A shortcut such as `mod+enter`, `escape`, `mod+backspace`, `alt+mod+enter` or `mod+.`.
-     * It shows as a key chip after the label (`⌘↵` on Mac, `Ctrl ↵` elsewhere) and clicks the
-     * button while focus is inside the button's surface: the dialog, sheet, card or
-     * `ShortcutScope` around it. With no scope around it the key does nothing; a page opts in
-     * with `<ShortcutScope page>`.
+     * It clicks the button while focus is inside the button's surface: the dialog, sheet, card
+     * or `ShortcutScope` around it. With no scope around it the key does nothing; a page opts
+     * in with `<ShortcutScope page>`. The key shows in a tooltip on hover (none for `escape`,
+     * which everyone knows); `showShortcut` draws it as a chip after the label instead.
      */
     shortcut?: string
+    /**
+     * Draw the shortcut as a key chip after the label (`⌘↵` on Mac, `Ctrl ↵` elsewhere). Only a
+     * few strategic places do (the founder, 2026-12-03): ⌘K's bar, New task's C, and Allow in
+     * approvals. Everywhere else the key waits in the tooltip, menus and the shortcuts sheet.
+     */
+    showShortcut?: boolean
     /** Busy: a spinner replaces the leading icon and clicks are ignored. */
     loading?: boolean
   }
@@ -90,6 +97,7 @@ function Button({
   variant = "default",
   size = "default",
   shortcut,
+  showShortcut = false,
   loading = false,
   disabled,
   focusableWhenDisabled,
@@ -113,9 +121,11 @@ function Button({
 
   const platform = useKbdPlatform()
   const isIcon = size === "icon" || size === "icon-sm" || size === "icon-lg"
-  const showChip = Boolean(shortcut) && !isIcon
+  const showChip = Boolean(shortcut) && showShortcut && !isIcon
+  // The key in a tooltip, after a pause, for a labeled button that doesn't draw its chip.
+  const showHint = Boolean(shortcut) && !showChip && !isIcon && shortcut !== "escape" && !disabled && !loading
 
-  return (
+  const button = (
     <ButtonPrimitive
       ref={setRef}
       data-slot="button"
@@ -145,6 +155,15 @@ function Button({
         </Kbd>
       ) : null}
     </ButtonPrimitive>
+  )
+  if (!showHint) return button
+  return (
+    <Tooltip>
+      <TooltipTrigger delay={500} render={button} />
+      <TooltipContent>
+        <Kbd>{formatShortcut(shortcut as string, platform)}</Kbd>
+      </TooltipContent>
+    </Tooltip>
   )
 }
 

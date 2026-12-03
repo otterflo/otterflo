@@ -2,8 +2,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   ArrowRight01Icon,
@@ -391,12 +392,11 @@ function CollapsedRow({
       <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{handled ? (isToday(item.at) ? clockTime(item.at) : timeAgo(item.at)) : timeAgo(item.at)}</span>
       {selected && item.kind === "review" && !handled ? (
         // W30: the selected review says where ↵ goes. The page's ↵ opens it; this is the same, by pointer.
-        <Button variant="outline" onClick={onOpen} className="absolute top-3.25 right-4 pr-1.5">
-          {item.review.kind === "chat" ? "Open chat" : "Open task"}
-          <Kbd aria-hidden variant="quiet" size="sm">
-            ↵
-          </Kbd>
-        </Button>
+        <KeyTooltip keys="enter">
+          <Button variant="outline" onClick={onOpen} className="absolute top-3.25 right-4">
+            {item.review.kind === "chat" ? "Open chat" : "Open task"}
+          </Button>
+        </KeyTooltip>
       ) : null}
     </div>
   );
@@ -490,12 +490,11 @@ function ExpandedApproval({
             <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={() => onDenyingChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" loading={deciding === "deny"}>
-              Deny
-              <Kbd aria-hidden variant="quiet" size="sm">
-                ↵
-              </Kbd>
-            </Button>
+            <KeyTooltip keys="enter">
+              <Button type="submit" variant="destructive" loading={deciding === "deny"}>
+                Deny
+              </Button>
+            </KeyTooltip>
           </form>
         ) : (
           <div className="flex items-center gap-2">
@@ -526,6 +525,7 @@ function ExpandedApproval({
                 ) : null}
                 <Button
                   shortcut={APPROVAL_SHORTCUTS.allow_once}
+                showShortcut
                   loading={deciding === "allow_once"}
                   disabled={!allowable || (busy && deciding !== "allow_once")}
                   onClick={() => onDecide("allow_once")}

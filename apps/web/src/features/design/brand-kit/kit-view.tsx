@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { checkBrand, fontStack, type BrandKit, type BrandWarning } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
-import { Kbd } from "@otterflo/ui/components/kbd";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -80,11 +80,12 @@ export function KitFolderView({ node }: { node: TreeNode }) {
         node={node}
         className="border-b border-border pr-2 pl-4"
         trailing={
-          <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-[5px] pl-1.5 hover:bg-accent">
-            <Switch checked={kitView} onCheckedChange={(checked) => setKitView(Boolean(checked))} aria-label="Kit view" />
-            <span className="text-xs font-medium text-foreground">Kit view</span>
-            <Kbd keys={KIT_VIEW_SHORTCUT} variant="quiet" size="xs" />
-          </label>
+          <KeyTooltip keys={KIT_VIEW_SHORTCUT}>
+            <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-1.5 pl-1.5 hover:bg-accent">
+              <Switch checked={kitView} onCheckedChange={(checked) => setKitView(Boolean(checked))} aria-label="Kit view" />
+              <span className="text-xs font-medium text-foreground">Kit view</span>
+            </label>
+          </KeyTooltip>
         }
       />
       {kitView ? <KitView kitPath={path} /> : <FolderFiles folder={node} />}

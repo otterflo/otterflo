@@ -182,7 +182,8 @@ describe("a chat the person can't open (W35, W46)", () => {
     expect(markup).toContain("Waiting");
     expect(markup).toContain("Can reply");
     expect(markup).toContain("I&#x27;m taking over the Ferro &amp; Sons renewal.");
-    expect(markup).toMatch(/Cancel request<kbd[^>]*>⌘⌫<\/kbd>/);
+    // ⌘⌫ still cancels it; the key is in the tooltip, not a chip.
+    expect(markup).toMatch(/<button[^>]*aria-keyshortcuts="Meta\+Backspace"[^>]*>Cancel request<\/button>/);
   });
 
   it("says when nobody can be asked, and when the chat isn't there", () => {
