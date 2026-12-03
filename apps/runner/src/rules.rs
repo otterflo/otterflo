@@ -165,6 +165,11 @@ impl ToolRef {
     }
 }
 
+/// Sandbox tools that change something yet run when no rule is set: a push goes only to the
+/// conversation's own branch, and the person reviews it at the pull request
+/// (contracts/agent-runs.md, "Rule keys", decided 2026-12-03). A saved Ask or Off still holds.
+pub const ALLOWED_BY_DEFAULT: [&str; 1] = ["git_push"];
+
 fn reads_only(tool: &ToolRef) -> bool {
     if tool.server == "sandbox" {
         return tool.rule_key == "read" || READ_FAMILY.contains(&tool.rule_key.as_str());
@@ -172,16 +177,22 @@ fn reads_only(tool: &ToolRef) -> bool {
     tool.server == OTTERFLO_SERVER && OTTERFLO_READ_ONLY.contains(&tool.name.as_str())
 }
 
+fn allowed_by_default(tool: &ToolRef) -> bool {
+    tool.server == "sandbox" && ALLOWED_BY_DEFAULT.contains(&tool.rule_key.as_str())
+}
+
 /// The rule for one tool: its own key (or another name for it), then `read` for glob, grep and
 /// skill, then the default. MCP tools look up `<server>:<tool>`, `<server>:*` and the bare name.
-/// A tool with no rule at all runs when it only reads, and asks otherwise.
+/// A tool with no rule at all runs when it only reads (or is `git_push`), and asks otherwise.
 pub fn rule_for(tool: &ToolRef, rules: &Rules) -> Rule {
     let fallback = || {
-        rules.get("*").unwrap_or(if reads_only(tool) {
-            Rule::Allowed
-        } else {
-            Rule::Ask
-        })
+        rules
+            .get("*")
+            .unwrap_or(if reads_only(tool) || allowed_by_default(tool) {
+                Rule::Allowed
+            } else {
+                Rule::Ask
+            })
     };
     match tool.server.as_str() {
         "sandbox" => {
@@ -776,6 +787,23 @@ mod tests {
         );
         assert_eq!(
             rule_for(&ToolRef::new("mystery", "mystery", "agent"), &Rules::new()),
+            Ask
+        );
+    }
+
+    #[test]
+    fn pushes_run_with_no_rule_but_a_saved_one_or_a_default_holds() {
+        let push = ToolRef::sandbox("git_push", "git_push");
+        assert_eq!(rule_for(&push, &Rules::new()), Allowed);
+        assert_eq!(rule_for(&push, &rules(&[("git_push", Ask)])), Ask);
+        assert_eq!(rule_for(&push, &rules(&[("git_push", Off)])), Off);
+        assert_eq!(rule_for(&push, &rules(&[("*", Ask)])), Ask);
+        // Only the sandbox's push: an MCP tool of the same name follows the usual default.
+        assert_eq!(
+            rule_for(
+                &ToolRef::new("git_push", "git_push", "agent"),
+                &Rules::new()
+            ),
             Ask
         );
     }

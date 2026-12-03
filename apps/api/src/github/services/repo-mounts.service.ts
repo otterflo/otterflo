@@ -15,7 +15,8 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import type { Run } from '../../runs/entities/run.entity.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { CreateRepoMountDto, RepoMountDto, TaskBranchDto, UpdateRepoMountDto } from '../dto/github.dto.js';
-import type { PullRequestState } from '../lib/github-types.js';
+import type { PullRequestState, WatchStop } from '../lib/github-types.js';
+import { watchView } from '../lib/watch.js';
 import { GithubInstallation } from '../entities/github-installation.entity.js';
 import { RepoMount } from '../entities/repo-mount.entity.js';
 import { GITHUB_PROVIDER, type GithubProvider } from '../lib/github-provider.js';
@@ -111,7 +112,15 @@ export class RepoMountsService {
    * (its `run.started` says `workspaceView`) the mount's own workspace path under the view's mount
    * (contracts/github.md, "Repo mounts"); anyone else to a git checkout of their own.
    */
-  async refusalFor(workspaceId: string, path: string, run: Pick<Run, 'id' | 'kind' | 'taskId' | 'workspaceId'> | null): Promise<string | null> {
+  async refusalFor(workspaceId: string, path: string, run: (Pick<Run, 'id' | 'kind' | 'taskId' | 'workspaceId'> & { chatId?: string | null }) | null): Promise<string | null> {
+    // A chat run's checkouts are at each repo's own path under /workspace: its folder is the
+    // workspace's top (contracts/github.md, "Chats"), copied in or with the view alike.
+    if (run?.kind === 'chat' && run.chatId && isUuid(run.chatId)) {
+      const rows: Array<{ mount_id: string }> = await this.dataSource.query(`SELECT "mount_id" FROM "github_task_branches" WHERE "chat_id" = $1`, [run.chatId]);
+      const ids = new Set(rows.map((row) => row.mount_id));
+      const paths = new Set((await this.forWorkspace(workspaceId)).filter((mount) => ids.has(mount.id)).map((mount) => mount.path));
+      return this.refusal(workspaceId, path, (mountPath) => (paths.has(mountPath) ? `/workspace${mountPath}` : null));
+    }
     const folder = run?.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
     const view = folder && run ? await this.mountsView(run.id) : false;
     return this.refusal(workspaceId, path, (mountPath) => {
@@ -351,9 +360,14 @@ export class RepoMountsService {
       pr_draft: boolean;
       head_sha: string | null;
       merged_at: Date | null;
+      watch: boolean;
+      watch_stopped_reason: WatchStop | null;
+      watch_wakes: number;
+      watch_note: string | null;
     }> = await this.dataSource.query(
       `SELECT b."mount_id", m."repo", m."subpath", t."name" AS "team_name", b."branch", b."base_branch", b."pushed_sha", b."pushed_at",
-              b."pr_number", b."pr_url", b."pr_title", b."pr_state", b."pr_draft", b."head_sha", b."merged_at"
+              b."pr_number", b."pr_url", b."pr_title", b."pr_state", b."pr_draft", b."head_sha", b."merged_at",
+              b."watch", b."watch_stopped_reason", b."watch_wakes", b."watch_note"
        FROM "github_task_branches" b JOIN "repo_mounts" m ON m."id" = b."mount_id" JOIN "teams" t ON t."id" = m."team_id"
        WHERE m."team_id" = $1 AND upper(b."task_id") = upper($2)
        ORDER BY m."repo"`,
@@ -371,6 +385,8 @@ export class RepoMountsService {
         row.pr_number !== null && row.pr_state
           ? { number: row.pr_number, url: row.pr_url ?? '', title: row.pr_title ?? '', state: row.pr_state, draft: row.pr_draft, headSha: row.head_sha, mergedAt: row.merged_at }
           : null,
+      // contracts/github.md, "REST for repo work": each branch's watch.
+      watch: watchView({ watch: row.watch, watchStoppedReason: row.watch_stopped_reason, watchWakes: row.watch_wakes, watchNote: row.watch_note }),
     }));
   }
 

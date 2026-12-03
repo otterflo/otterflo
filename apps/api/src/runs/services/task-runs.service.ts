@@ -13,7 +13,7 @@ import { macIdOf, runnerIdOf } from '../lib/run-types.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
 import { CheckFixes } from './check-fixes.js';
-import { checkFixInstruction } from '../lib/check-fix.js';
+import { checkFixInstruction, type RunFixesCheck } from '../lib/check-fix.js';
 import type { StartTaskRunDto } from '../dto/task-runs.dto.js';
 
 /**
@@ -75,7 +75,16 @@ export class TaskRunsService implements OnModuleInit {
      * For a routine's run (contracts/routines.md): the routine and firing it records,
      * and what to tell the agent after the task's own instruction.
      */
-    options: { routine?: { routineId: string; firingId: string }; extraInstruction?: string } = {},
+    options: {
+      routine?: { routineId: string; firingId: string };
+      extraInstruction?: string;
+      /**
+       * A failed check the API read from GitHub itself (a watched pull request's wake,
+       * contracts/github.md, "Watching a pull request"): the run is a check fix, and
+       * `extraInstruction` says what to fix.
+       */
+      checkedFix?: RunFixesCheck;
+    } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
     const { task } = target;
@@ -93,12 +102,13 @@ export class TaskRunsService implements OnModuleInit {
       );
     }
     // "Fix the failing check": the pull request must be the task's, and the check must have failed.
-    const fix = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
+    const claimed = input.fixesCheck ? await this.checkFixes.verify({ workspaceId: target.workspaceId, taskId: task.id }, input.fixesCheck) : null;
+    const fix = options.checkedFix ?? claimed;
     const prepared = await this.runs.prepare({
       workspaceId: target.workspaceId,
       kind: 'task',
       startedBy: actor,
-      instruction: [taskInstruction(task, target.folder), options.extraInstruction, fix ? checkFixInstruction(fix) : null].filter(Boolean).join('\n\n'),
+      instruction: [taskInstruction(task, target.folder), options.extraInstruction, claimed ? checkFixInstruction(claimed) : null].filter(Boolean).join('\n\n'),
       fixesCheck: fix,
       agent: agent.id,
       model: input.model ?? null,

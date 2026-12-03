@@ -444,12 +444,47 @@ pub async fn finish(
     notes
 }
 
+/// What the run is, for what its agent is told about its repos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepoRun<'a> {
+    /// The person the run works for.
+    pub person: &'a str,
+    /// A chat's run: nothing opens a pull request when it ends (contracts/github.md, "Chats").
+    pub chat: bool,
+    /// The run's rule for `git_push`.
+    pub push: crate::rules::Rule,
+}
+
+impl<'a> RepoRun<'a> {
+    /// The run's own facts from its context.
+    pub fn of(ctx: &'a RunContext) -> Self {
+        Self {
+            person: &ctx.person.name,
+            chat: ctx.run.kind == "chat",
+            push: crate::rules::rule_for(
+                &crate::rules::ToolRef::sandbox(
+                    crate::git_proxy::GIT_PUSH,
+                    crate::git_proxy::GIT_PUSH,
+                ),
+                &ctx.rules,
+            ),
+        }
+    }
+}
+
 /// What the agent is told about its checkouts, after its instruction.
-pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], person: &str) -> String {
+pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], run: RepoRun) -> String {
+    use crate::rules::Rule;
     if checkouts.is_empty() {
         return instruction.to_string();
     }
-    let mut lines = vec![String::new(), "GitHub repos in this folder:".to_string()];
+    let person = run.person;
+    let heading = if run.chat {
+        "GitHub repos for this chat:"
+    } else {
+        "GitHub repos in this folder:"
+    };
+    let mut lines = vec![String::new(), heading.to_string()];
     for checkout in checkouts {
         let at = if checkout.relative.is_empty() {
             "the folder itself".to_string()
@@ -468,9 +503,30 @@ pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], person: &str
             }
         ));
     }
-    lines.push(format!(
-        "When you finish, Otterflo commits what you left uncommitted, pushes the branch (asking {person} first) and opens a pull request. You may push sooner with git push: pushes go to that branch only, and each one asks {person} first, so it may wait a few minutes."
-    ));
+    let pushes = match run.push {
+        Rule::Ask => format!(" (asking {person} first)"),
+        _ => String::new(),
+    };
+    let end = if run.chat {
+        format!(
+            "When you finish, Otterflo commits what you left uncommitted and pushes the branch{pushes}. Nothing opens a pull request on its own: when the work is ready, or when asked, open one with open_pull_request."
+        )
+    } else {
+        format!(
+            "When you finish, Otterflo commits what you left uncommitted, pushes the branch{pushes} and opens a pull request."
+        )
+    };
+    lines.push(match run.push {
+        Rule::Allowed => format!(
+            "{end} You may push sooner with git push: pushes go to that branch only, and {person} reviews them at the pull request."
+        ),
+        Rule::Ask => format!(
+            "{end} You may push sooner with git push: pushes go to that branch only, and each one asks {person} first, so it may wait a few minutes."
+        ),
+        Rule::Off => format!(
+            "Pushes are turned off for you: commit your work on the branch, and {person} pushes it."
+        ),
+    });
     format!("{}\n{}", instruction.trim_end(), lines.join("\n"))
 }
 
@@ -596,14 +652,23 @@ mod tests {
         );
     }
 
+    fn task_run(push: crate::rules::Rule) -> RepoRun<'static> {
+        RepoRun {
+            person: "Alex Morgan",
+            chat: false,
+            push,
+        }
+    }
+
     #[test]
     fn tells_the_agent_where_each_repo_is_and_that_pushes_ask() {
+        use crate::rules::Rule;
         let mut sparse = checkout("");
         sparse.sparse = true;
         let text = instruction_notes(
             "Work on DEV-12.",
             &[checkout("projects/app"), sparse],
-            "Alex Morgan",
+            task_run(Rule::Ask),
         );
         assert!(
             text.starts_with("Work on DEV-12.\n\nGitHub repos in this folder:"),
@@ -613,7 +678,69 @@ mod tests {
         assert!(text.contains("checked out at the folder itself"));
         assert!(text.contains("git sparse-checkout add"));
         assert!(text.contains("asking Alex Morgan first"));
-        assert_eq!(instruction_notes("Same.", &[], "Alex Morgan"), "Same.");
+        assert!(text.contains("and opens a pull request."));
+        assert_eq!(
+            instruction_notes("Same.", &[], task_run(Rule::Ask)),
+            "Same."
+        );
+    }
+
+    #[test]
+    fn says_pushes_go_without_asking_by_default_and_a_chat_opens_its_own_pull_request() {
+        use crate::rules::Rule;
+        let task = instruction_notes(
+            "Work on DEV-12.",
+            &[checkout("projects/app")],
+            task_run(Rule::Allowed),
+        );
+        assert!(!task.contains("asking"), "{task}");
+        assert!(task.contains("pushes the branch and opens a pull request."));
+        assert!(task.contains("Alex Morgan reviews them at the pull request."));
+
+        let chat = instruction_notes(
+            "Tidy the styles.",
+            &[checkout("Engineering/app")],
+            RepoRun {
+                person: "Alex Morgan",
+                chat: true,
+                push: Rule::Allowed,
+            },
+        );
+        assert!(
+            chat.starts_with("Tidy the styles.\n\nGitHub repos for this chat:"),
+            "{chat}"
+        );
+        assert!(chat.contains("pushes the branch. Nothing opens a pull request on its own"));
+        assert!(chat.contains("open_pull_request"));
+        assert!(!chat.contains("and opens a pull request"), "{chat}");
+
+        let off = instruction_notes("Go.", &[checkout("x")], task_run(Rule::Off));
+        assert!(off.contains("Pushes are turned off for you"), "{off}");
+    }
+
+    #[test]
+    fn reads_the_run_kind_and_push_rule_from_the_context() {
+        use crate::rules::Rule;
+        let mut ctx: RunContext = RunContext::parse(
+            serde_json::json!({
+                "run": { "id": "r", "workspaceId": "w", "kind": "chat", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+                "instruction": "Go.",
+                "model": { "provider": "anthropic", "id": "m", "apiKey": "k" },
+                "mcp": { "url": "http://mcp", "token": "ofr_x" },
+                "rules": {},
+                "budget": { "maxCostCents": 100, "maxMinutes": 30 },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "workspace": { "id": "w", "name": "Acme" },
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        let run = RepoRun::of(&ctx);
+        assert!(run.chat);
+        assert_eq!(run.push, Rule::Allowed);
+        ctx.rules = crate::rules::rules(&[("git_push", Rule::Ask)]);
+        assert_eq!(RepoRun::of(&ctx).push, Rule::Ask);
     }
 
     #[test]

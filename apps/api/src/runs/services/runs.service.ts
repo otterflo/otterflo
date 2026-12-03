@@ -906,6 +906,8 @@ export class RunsService {
     // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
     if (run.myFiles && run.kind === 'chat') parts.notes.push(MY_FILES_NOTE);
     const extras = await this.contextParts.for(run, { remote });
+    // Other modules' lines: the repos a chat run didn't get (contracts/github.md, "Chats").
+    parts.notes.push(...(await this.contextParts.notes(run, { remote })));
     return {
       run: toRunDto(run, personName),
       instruction: instructionOf(parts),

@@ -80,6 +80,10 @@ pub struct RunInfo {
     pub id: String,
     #[serde(default)]
     pub workspace_id: String,
+    /// `task` or `chat`: a chat's repos open no pull request when it ends (contracts/github.md,
+    /// "Chats"). Empty when the API didn't say.
+    #[serde(default)]
+    pub kind: String,
     pub agent: AgentRef,
     pub status: String,
     #[serde(default)]

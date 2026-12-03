@@ -769,30 +769,35 @@ impl Coding {
             self.networks,
             Networks::PerRun { egress: true } | Networks::EgressOnly
         );
-        // A task run's repos: mirrors refreshed and its tokens let in, before anything starts
-        // (contracts/github.md, "Checkouts"). A server's go through the deployment's git proxy.
-        let mut checkouts = match (&self.git, built_in || ctx.repos.is_empty()) {
-            (_, true) => Vec::new(),
-            (None, false) if self.server_repos => {
-                match crate::git_worktree::server_checkouts(&ctx) {
-                    Ok(checkouts) => checkouts,
-                    Err(message) => return Ended::Failed(message),
-                }
+        // A task's or a chat's repos: mirrors refreshed and its tokens let in, before anything
+        // starts (contracts/github.md, "Checkouts" and "Chats"). A server's go through the
+        // deployment's git proxy. A task needs its repos; a chat goes on without them, as it
+        // may not need them at all.
+        let chat = ctx.run.kind == "chat";
+        let opened = match (&self.git, built_in || ctx.repos.is_empty()) {
+            (_, true) => Ok(Vec::new()),
+            (None, false) if self.server_repos => crate::git_worktree::server_checkouts(&ctx),
+            (None, false) => Err(format!(
+                "This {} works on {}, and this runner can't check repos out (its git proxy is off).",
+                if chat { "chat" } else { "task" },
+                ctx.repos
+                    .iter()
+                    .map(|repo| repo.repo.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            (Some(git), false) => git.open(&ctx, segment.clone(), self.api.clone()).await,
+        };
+        let mut checkouts = match opened {
+            Ok(checkouts) => checkouts,
+            Err(message) if chat => {
+                tracing::warn!(
+                    "Run {}: its chat's repos aren't checked out: {message}",
+                    ctx.run.id
+                );
+                Vec::new()
             }
-            (None, false) => {
-                return Ended::Failed(format!(
-                    "This task works on {}, and this runner can't check repos out (its git proxy is off).",
-                    ctx.repos
-                        .iter()
-                        .map(|repo| repo.repo.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
-            }
-            (Some(git), false) => match git.open(&ctx, segment.clone(), self.api.clone()).await {
-                Ok(checkouts) => checkouts,
-                Err(message) => return Ended::Failed(message),
-            },
+            Err(message) => return Ended::Failed(message),
         };
         let view_on = self.mounts_view(&ctx);
         // A sandbox without the internet reaches the package registries through the registry
@@ -894,7 +899,7 @@ impl Coding {
                 &crate::git_worktree::instruction_notes(
                     &ctx.instruction,
                     &checkouts,
-                    &ctx.person.name,
+                    crate::git_worktree::RepoRun::of(&ctx),
                 ),
                 &secrets,
             ),

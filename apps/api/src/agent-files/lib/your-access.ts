@@ -154,9 +154,12 @@ function reposLine(facts: AccessFacts): string | null {
     MAX_REPOS,
     (n) => `… and ${n} more (workspace_map)`,
   );
+  // A run opens one from its own conversation's branch without asking when no rule is set
+  // (contracts/github.md, "The push rule"); from any other branch it asks.
+  const ownBranch = facts.sandbox && facts.rules.open_pull_request === undefined && facts.rules['*'] === undefined;
   const prs =
     facts.github === 'connected'
-      ? `pull requests through open_pull_request (${ruleWord(ruleOf('open_pull_request', facts.rules))})`
+      ? `pull requests through open_pull_request (${ownBranch ? 'runs for your own branch, asks first for others' : ruleWord(ruleOf('open_pull_request', facts.rules))})`
       : `GitHub isn't connected to ${facts.workspaceName} right now, so pull requests can't open`;
   const push = facts.sandbox ? `Pushes go through Otterflo (git_push ${ruleWord(ruleOf('git_push', facts.rules))})` : 'Push with your own git';
   return `- Repos: ${repos}. ${push}; ${prs}`;
