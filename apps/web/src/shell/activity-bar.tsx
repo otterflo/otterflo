@@ -6,8 +6,8 @@ import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 68 wide on the sidebar gray. Each item is its 22px icon over its name
- * (10px), 56 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
+ * The activity bar (W04): 60 wide on the sidebar gray. Each item is its 22px icon over its name
+ * (10px), 52 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
  * indigo name. Clicking the open activity again hides or shows its side panel. At the bottom,
  * `footer`: help and the workspace square (W75), whose menu holds Settings, so bottom activities
  * don't get a button of their own.
@@ -35,7 +35,7 @@ export function ActivityBar({
   return (
     <nav
       aria-label="Activities"
-      className="flex w-[68px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
+      className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
     >
       <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
       <div className="flex flex-col items-center gap-2">{footer}</div>
@@ -63,7 +63,7 @@ function ActivityBarItem({
         onToggleSidePanel();
       }}
       className={cn(
-        "flex w-14 flex-col items-center gap-1 rounded-lg px-1 pt-2 pb-1.5 text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
+        "flex w-[52px] flex-col items-center gap-1 rounded-lg px-0.5 pt-2 pb-1.5 text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
         "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
       )}
     >
