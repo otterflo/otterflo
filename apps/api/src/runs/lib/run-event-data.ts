@@ -105,6 +105,60 @@ export function cleanMessageText(value: unknown): string | null {
   return text(value, 200 * 1024);
 }
 
+/** At most this many items in a `plan.updated`. */
+export const MAX_PLAN_ENTRIES = 100;
+/** The longest plan item kept, in characters. */
+export const MAX_PLAN_ENTRY_CHARS = 2000;
+
+export type PlanEntryStatus = 'pending' | 'in_progress' | 'completed';
+
+/** One item of the agent's plan (`plan.updated`). */
+export interface PlanEntry {
+  content: string;
+  status: PlanEntryStatus;
+}
+
+/**
+ * `plan.updated`'s `entries`, the agent's whole plan (contracts/agent-runs.md, "Events"): each
+ * `{ content, status }`, without empty ones; a status other than `in_progress` or `completed`
+ * counts as `pending`. At most MAX_PLAN_ENTRIES. Null when it isn't a list; an empty list is a
+ * plan with nothing on it.
+ */
+export function cleanPlanEntries(value: unknown): PlanEntry[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .flatMap((item): PlanEntry[] => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const content = text(entry.content, MAX_PLAN_ENTRY_CHARS)?.trim();
+      if (!content) return [];
+      const status: PlanEntryStatus = entry.status === 'in_progress' || entry.status === 'completed' ? entry.status : 'pending';
+      return [{ content, status }];
+    })
+    .slice(0, MAX_PLAN_ENTRIES);
+}
+
+/** At most this many paths on a step. */
+export const MAX_STEP_PATHS = 64;
+const MAX_PATH_CHARS = 4096;
+
+/**
+ * A step's `paths`: the workspace paths it acts on, for the run view to open. Each absolute,
+ * without `.` or `..` parts, at most 4096 characters; distinct; at most MAX_STEP_PATHS. Others
+ * are left out. Null when the runner sent no list (a runner from before them).
+ */
+export function cleanStepPaths(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const paths = value.filter(
+    (path): path is string =>
+      typeof path === 'string' &&
+      path.startsWith('/') &&
+      Array.from(path).length <= MAX_PATH_CHARS &&
+      !/[\0\n\r]/.test(path) &&
+      !path.split('/').some((part) => part === '.' || part === '..'),
+  );
+  return [...new Set(paths.map((path) => safeText(path)))].slice(0, MAX_STEP_PATHS);
+}
+
 /** A person named in an event (`by`): `{ userId, name }`, or null. */
 export function cleanPerson(value: unknown): PersonRef | null {
   const person = (value && typeof value === 'object' ? value : null) as Record<string, unknown> | null;
@@ -117,27 +171,37 @@ export interface StepStarted {
   stepId: string;
   tool: { name: string; server: string };
   title: string;
+  /** The workspace paths it acts on (`cleanStepPaths`); left out when the runner sent none. */
+  paths?: string[];
 }
+
+/** `{ paths }` when the event has a list of them, else nothing. */
+const withPaths = (data: Record<string, unknown>): { paths?: string[] } => {
+  const paths = cleanStepPaths(data.paths);
+  return paths ? { paths } : {};
+};
 
 export function cleanStepStarted(data: Record<string, unknown>): StepStarted | null {
   const stepId = text(data.stepId, 200);
   const tool = (data.tool && typeof data.tool === 'object' ? data.tool : {}) as Record<string, unknown>;
   const name = text(tool.name, 100);
   if (!stepId || !name) return null;
-  return { stepId, tool: { name, server: text(tool.server, 100) ?? 'otterflo' }, title: text(data.title, 200) ?? name };
+  return { stepId, tool: { name, server: text(tool.server, 100) ?? 'otterflo' }, title: text(data.title, 200) ?? name, ...withPaths(data) };
 }
 
 export interface StepFinished {
   stepId: string;
   status: 'ok' | 'error' | 'denied';
   summary: string;
+  /** The workspace paths it acted on, as known when it ended; left out when the runner sent none. */
+  paths?: string[];
 }
 
 export function cleanStepFinished(data: Record<string, unknown>): StepFinished | null {
   const stepId = text(data.stepId, 200);
   const status = data.status === 'error' || data.status === 'denied' ? data.status : data.status === 'ok' ? 'ok' : null;
   if (!stepId || !status) return null;
-  return { stepId, status, summary: text(data.summary, 500) ?? '' };
+  return { stepId, status, summary: text(data.summary, 500) ?? '', ...withPaths(data) };
 }
 
 export interface RequestedApproval {

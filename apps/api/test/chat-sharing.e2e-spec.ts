@@ -392,6 +392,54 @@ describe('chat sharing (e2e)', () => {
     expect([...recorded.roots].sort()).toEqual([general.rootId, finance.rootId].sort());
   });
 
+  it("hides the agent's thinking and plan where its words are hidden, and the paths a reader can't open", async () => {
+    const chat = await newChat('Thinking');
+    await share(chat.id, [[sam, 'view']]).expect(200);
+    const runId = await ask(alex, chat.id, 'Compare the plan and Q4');
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'thought.delta', { text: 'The plan first.' });
+    await emit(runId, 'plan.updated', { entries: [{ content: 'Read the plan', status: 'in_progress' }, { content: 'Read Q4', status: 'pending' }] });
+    // A step in General whose paths name a Finance file too: Sam sees the step, with the General file only.
+    await emit(runId, 'step.started', {
+      stepId: 'g1',
+      tool: { name: 'read', server: 'sandbox' },
+      title: 'Read plan.md',
+      input: { file_path: '/General/plan.md' },
+      paths: ['/General/plan.md', '/Finance/q4.md'],
+    });
+    await emit(runId, 'step.finished', { stepId: 'g1', status: 'ok', summary: 'Done', paths: ['/General/plan.md', '/Finance/q4.md'] });
+    await emit(runId, 'step.started', { stepId: 'q4', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', input: { path: '/Finance/q4.md' }, paths: ['/Finance/q4.md'] });
+    await emit(runId, 'step.finished', { stepId: 'q4', status: 'ok', summary: 'Version 1', paths: ['/Finance/q4.md'] });
+    await emit(runId, 'thought.delta', { text: 'Revenue was twelve.' });
+    await emit(runId, 'plan.updated', { entries: [{ content: 'Read the plan', status: 'completed' }, { content: 'Explain revenue of twelve', status: 'in_progress' }] });
+    await finish(runId);
+    const forSam = await events(sam, runId);
+    expect(forSam.map((e) => [e.event, e.data.hidden ?? false])).toEqual([
+      ['run.started', false],
+      ['thought.delta', false],
+      ['plan.updated', false],
+      ['step.started', false],
+      ['step.finished', false],
+      ['step.started', true],
+      ['step.finished', true],
+      ['thought.delta', true],
+      ['plan.updated', true],
+      ['run.finished', true],
+    ]);
+    expect(forSam[1]!.data).toEqual({ seq: forSam[1]!.id, text: 'The plan first.' });
+    expect(forSam[3]!.data).toMatchObject({ stepId: 'g1', paths: ['/General/plan.md'] });
+    expect(forSam[4]!.data).toMatchObject({ stepId: 'g1', paths: ['/General/plan.md'] });
+    expect(forSam[5]!.data).toEqual({ seq: forSam[5]!.id, stepId: 'q4', hidden: true, source: 'Finance' });
+    expect(forSam[7]!.data).toEqual({ seq: forSam[7]!.id, hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(forSam[8]!.data).toEqual({ seq: forSam[8]!.id, hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(JSON.stringify(forSam)).not.toMatch(/twelve|q4\.md/);
+    // Alex opens both folders: she sees it all.
+    const forAlex = await events(alex, runId);
+    expect(forAlex[7]!.data).toEqual({ seq: forAlex[7]!.id, text: 'Revenue was twelve.' });
+    expect(forAlex[3]!.data).toMatchObject({ paths: ['/General/plan.md', '/Finance/q4.md'] });
+    expect(forAlex[8]!.data).toMatchObject({ entries: [{ content: 'Read the plan', status: 'completed' }, { content: 'Explain revenue of twelve', status: 'in_progress' }] });
+  });
+
   it("reads where a coding agent's steps work from their input, and counts the shell as every folder", async () => {
     const chat = await newChat('Coding');
     await share(chat.id, [[sam, 'view']]).expect(200);

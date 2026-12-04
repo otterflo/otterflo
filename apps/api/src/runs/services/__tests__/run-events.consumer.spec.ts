@@ -235,6 +235,41 @@ describe('run events of a chat run', () => {
     expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [], []]]);
   });
 
+  it("stores the agent's thinking, its whole plan and the paths a step works on, and sends them on", async () => {
+    const { client, stored } = chatClient();
+    const { handle, hub } = consumerWith();
+    // A step that ended looks for its source tool's answer: an edit has none.
+    const query = (client as unknown as { query: ReturnType<typeof vi.fn> }).query;
+    const original = query.getMockImplementation() as (sql: string, params: unknown[]) => Promise<unknown>;
+    query.mockImplementation(async (sql: string, params: unknown[] = []) =>
+      sql.includes(`"type" = 'step.started'`) ? { rows: [], rowCount: 0 } : original(sql, params),
+    );
+    await handle(client, entry('1-1', 'thought.delta', { text: `Two tests\u0000 fail.` }));
+    await handle(client, entry('1-2', 'plan.updated', { entries: [{ content: 'Fix the dates', priority: 'high', status: 'in_progress' }, { content: '' }] }));
+    await handle(client, entry('1-3', 'plan.updated', { entries: [] }));
+    const step = { stepId: 's1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit dates.ts' };
+    await handle(client, entry('1-4', 'step.started', { ...step, paths: ['/Development/app/dates.ts', 'dates.ts'] }));
+    await handle(client, entry('1-5', 'step.finished', { stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Development/app/dates.ts'] }));
+    // Not a plan, and no text: nothing stored.
+    await handle(client, entry('1-6', 'plan.updated', { entries: 'Fix the dates' }));
+    await handle(client, entry('1-7', 'thought.delta', { text: '' }));
+    expect(stored).toEqual([
+      { type: 'thought.delta', data: { text: 'Two tests fail.' } },
+      { type: 'plan.updated', data: { entries: [{ content: 'Fix the dates', status: 'in_progress' }] } },
+      { type: 'plan.updated', data: { entries: [] } },
+      { type: 'step.started', data: { ...step, paths: ['/Development/app/dates.ts'], roots: [] } },
+      { type: 'step.finished', data: { stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Development/app/dates.ts'] } },
+    ]);
+    // Each goes out to the streams as stored, in order.
+    expect(hub.publish.mock.calls.map(([event]) => (event as { type: string }).type)).toEqual([
+      'thought.delta',
+      'plan.updated',
+      'plan.updated',
+      'step.started',
+      'step.finished',
+    ]);
+  });
+
   it('records the data source a source tool looked at, as which audience and with which levels', async () => {
     const { client, stored, roots } = chatClient();
     const { handle, shareRoots } = consumerWith();

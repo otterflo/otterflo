@@ -12,6 +12,8 @@ export const REMOTE_EVENT_TYPES = [
   'run.started',
   'message.delta',
   'message.completed',
+  'thought.delta',
+  'plan.updated',
   'step.started',
   'step.finished',
   'approval.requested',

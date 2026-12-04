@@ -28,6 +28,7 @@ import {
   cleanError,
   cleanMessageText,
   cleanPerson,
+  cleanPlanEntries,
   cleanPushed,
   cleanStepFinished,
   cleanStepStarted,
@@ -466,6 +467,16 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'message.delta': {
         const text = cleanDelta(data.text);
         return text ? { data: { text } } : null;
+      }
+      case 'thought.delta': {
+        // The agent's thinking: shown in the run view, never saved as a message or a summary.
+        const text = cleanDelta(data.text);
+        return text ? { data: { text } } : null;
+      }
+      case 'plan.updated': {
+        // The agent's whole plan, each time it changes.
+        const entries = cleanPlanEntries(data.entries);
+        return entries ? { data: { entries } } : null;
       }
       case 'message.completed': {
         const text = cleanMessageText(data.text);

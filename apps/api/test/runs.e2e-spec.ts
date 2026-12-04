@@ -528,6 +528,52 @@ describe('agent runs (e2e)', () => {
   const storedEvents = async (runId: string) =>
     (await t.db.query('SELECT type, data FROM run_events WHERE run_id = $1 ORDER BY seq', [runId])).rows as Array<{ type: string; data: Record<string, unknown> }>;
 
+  it("stores and streams the agent's thinking, its whole plan and the paths its steps work on", async () => {
+    const runId = await chatRun();
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'thought.delta', { text: 'The date test ' });
+    await emit(runId, 'thought.delta', { text: 'fails.' });
+    await emit(runId, 'plan.updated', { entries: [{ content: 'Run the tests', priority: 'high', status: 'in_progress' }, { content: 'Fix the dates', status: 'pending' }] });
+    await emit(runId, 'step.started', { stepId: 's1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit dates.ts', paths: ['/General/app/dates.ts', '/tmp/x', 'rel.md'] });
+    await emit(runId, 'step.finished', { stepId: 's1', status: 'ok', summary: 'Done', paths: ['/General/app/dates.ts'] });
+    await emit(runId, 'plan.updated', { entries: [{ content: 'Run the tests', status: 'completed' }, { content: 'Fix the dates', status: 'completed' }] });
+    // Not a plan: skipped, as any event whose data isn't valid.
+    await emit(runId, 'plan.updated', { entries: 'Fix the dates' });
+    await emit(runId, 'message.completed', { text: 'Fixed the dates.' });
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Fixed the dates.', usage: ZERO, changedFiles: [] });
+    await waitForStatus(runId, 'finished');
+    const events = await readEvents(runId);
+    expect(events.map((e) => e.event)).toEqual([
+      'run.started',
+      'thought.delta',
+      'thought.delta',
+      'plan.updated',
+      'step.started',
+      'step.finished',
+      'plan.updated',
+      'message.completed',
+      'run.finished',
+    ]);
+    expect(events[1]!.data).toEqual({ seq: 2, text: 'The date test ' });
+    expect(events[3]!.data).toEqual({
+      seq: 4,
+      entries: [
+        { content: 'Run the tests', status: 'in_progress' },
+        { content: 'Fix the dates', status: 'pending' },
+      ],
+    });
+    // A relative path isn't stored; `/tmp/x` is, but names no team folder, so no reader opens it.
+    const stored = await storedEvents(runId);
+    expect(stored[4]!.data).toMatchObject({ paths: ['/General/app/dates.ts', '/tmp/x'] });
+    expect(events[4]!.data).toEqual({ seq: 5, stepId: 's1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit dates.ts', paths: ['/General/app/dates.ts'] });
+    expect(events[5]!.data).toMatchObject({ stepId: 's1', status: 'ok', paths: ['/General/app/dates.ts'] });
+    expect(events[6]!.data).toMatchObject({ entries: [{ status: 'completed' }, { status: 'completed' }] });
+    // Thinking is never the run's message or summary.
+    expect(await run(runId)).toMatchObject({ summary: 'Fixed the dates.' });
+    const { rows } = await t.db.query(`SELECT content FROM chat_messages WHERE run_id = $1 AND role = 'assistant'`, [runId]);
+    expect(rows.map((row: { content: string }) => row.content)).toEqual(['Fixed the dates.']);
+  });
+
   it('stores an event with NUL and half an emoji, cleaned, and every event after it', async () => {
     const runId = await chatRun();
     await emit(runId, 'run.started', {});
