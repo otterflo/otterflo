@@ -325,6 +325,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-view",
         component: lazyRouteComponent(() => import("@/features/chats/run-view-gallery"), "RunViewGallery"),
       }),
+      // Each color theme on the same file tree, light and dark (routes/dev/themes-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/themes",
+        component: lazyRouteComponent(() => import("./routes/dev/themes-gallery"), "ThemesGallery"),
+      }),
       // Every place the halftone sea says an agent is working, working and waiting (routes/dev/halftone-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

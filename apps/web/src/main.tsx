@@ -11,6 +11,10 @@ import { App } from "./app";
 import { env } from "./env";
 import { installDesktopAuth } from "./features/desktop/auth-fetch";
 import { desktopBridge } from "./features/desktop/bridge";
+import { startColorTheme } from "./lib/theme/color-theme";
+
+// The color theme saved on this device, before the first paint (docs/design.md, "Themes").
+startColorTheme();
 
 // In development, say so when a button's shortcut has no ShortcutScope around it.
 configureShortcuts({ warnUnscoped: import.meta.env.DEV });

@@ -1,7 +1,8 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useTheme } from "next-themes";
-import { HugeiconsIcon, Logout01Icon, Moon02Icon, Sun03Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, Logout01Icon, Moon02Icon, PaintBoardIcon, Sun03Icon } from "@otterflo/ui/lib/icons";
 import { useSignOut } from "@/lib/api/queries";
+import { COLOR_THEMES, useColorTheme } from "@/lib/theme/color-theme";
 import { at } from "@/lib/links";
 import type { ActivityDefinition } from "./activity";
 import { rankByMatch, type CommandEntry, type CommandSource } from "./commands";
@@ -27,23 +28,32 @@ export function navigationCommands(activities: readonly ActivityDefinition[]): C
   };
 }
 
-/** Theme and sign out. Only while typing, so an empty palette stays about files. */
+/** Light or dark, the color themes and sign out. Only while typing, so an empty palette stays about files. */
 export const accountCommands: CommandSource = {
   id: "account",
   order: 60,
   useGroups(query) {
     const navigate = useNavigate();
     const { resolvedTheme, setTheme } = useTheme();
+    const [colorTheme, setColorTheme] = useColorTheme();
     const signOut = useSignOut();
     if (!query.trim()) return [];
     const dark = resolvedTheme === "dark";
     const actions: CommandEntry[] = [
       {
         id: "theme",
-        label: dark ? "Switch to light theme" : "Switch to dark theme",
+        label: dark ? "Switch to light mode" : "Switch to dark mode",
         icon: <HugeiconsIcon icon={dark ? Sun03Icon : Moon02Icon} strokeWidth={1.5} />,
         run: () => setTheme(dark ? "light" : "dark"),
       },
+      ...COLOR_THEMES.filter((item) => item.id !== colorTheme).map(
+        (item): CommandEntry => ({
+          id: `color-theme:${item.id}`,
+          label: `Use the ${item.name} theme`,
+          icon: <HugeiconsIcon icon={PaintBoardIcon} strokeWidth={1.5} />,
+          run: () => setColorTheme(item.id),
+        }),
+      ),
       {
         id: "sign-out",
         label: "Sign out",

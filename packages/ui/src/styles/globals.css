@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "./themes.css";
 
 /*
  * Dark mode follows the nearest theme class. A `.light` island inside `.dark` stays light,
