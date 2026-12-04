@@ -28,6 +28,14 @@ import type { WorkspaceFiles } from './workspace-files.js';
 
 const logger = new Logger('McpTools');
 
+/**
+ * How agents point people at what they found: the tools give each task, file, folder, design,
+ * project, chat and routine a `url`, and Otterflo's chat shows a link to one as a card.
+ */
+export const LINK_ITEMS =
+  'When you mention a task, project, design, file, folder, chat or routine to a person, link it with the url its tool gave, ' +
+  'such as [MKT-1 Find 10 social media videos](url). A link on a line of its own shows as a card.';
+
 export const MCP_INSTRUCTIONS = [
   'Files in an Otterflo workspace, shared by a team and its agents.',
   'Paths start with a team folder: /General/notes.md. Use list_files with path "/" to see the team folders.',
@@ -44,6 +52,7 @@ export const MCP_INSTRUCTIONS = [
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
+  LINK_ITEMS,
 ].join(' ');
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });

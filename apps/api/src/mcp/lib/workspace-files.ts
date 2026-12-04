@@ -1,3 +1,4 @@
+import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
@@ -22,6 +23,8 @@ export interface FileEntry {
   mediaType?: string | null;
   updatedAt: string;
   updatedBy: string;
+  /** Its page in the app, when the server knows its address: agents link what they mention with it. */
+  url?: string;
 }
 
 /** What write_file (and convert_document) saves: text, or bytes with their media type. */
@@ -38,14 +41,20 @@ export function describeAuthor(author: Author | undefined): string {
   return author.agent ? `${author.agent.name} for ${author.name}` : author.name;
 }
 
-function entry(node: StorageNode): FileEntry {
+function entry(node: StorageNode, links: WorkspaceLinks | null): FileEntry {
   return {
     path: node.path,
     kind: node.kind,
     ...(node.kind === 'file' ? { size: node.size ?? null, version: node.version ?? null, mediaType: node.mediaType ?? null } : {}),
     updatedAt: node.updatedAt,
     updatedBy: describeAuthor(node.updatedBy),
+    ...urlOf(node, links),
   };
+}
+
+/** `url`: a file's or a folder's page in the app (a design's and a project's folder too), or nothing. */
+function urlOf(node: Pick<StorageNode, 'id' | 'name'>, links: WorkspaceLinks | null): { url?: string } {
+  return links ? { url: links.file(node) } : {};
 }
 
 const depthOf = (path: string) => pathSegments(path).length;
@@ -93,30 +102,49 @@ export class WorkspaceFiles {
    */
   seesImages = true;
 
+  /**
+   * Where items' links in the app come from: listings, reads and writes then give each file and
+   * folder its `url`. Set by the MCP controller; without it, answers have no `url`.
+   */
+  links: WorkspaceLinksSource | null = null;
+
   constructor(private readonly storage: StorageSession) {}
 
   /** Up to MAX_ENTRIES nodes `depth` levels below a folder, from the storage service's listing. */
   async listFiles(input: { path?: string; depth?: number }) {
     const path = normalizePath(input.path);
     const depth = Math.min(Math.max(input.depth ?? 2, 1), 5);
+    const links = await linksFrom(this.links);
     let base: StorageNode | null = null;
     if (path !== '/') {
       base = await this.storage.resolve(path).catch((error) => explain(error, path));
       if (!base) throw new ToolError(`Nothing at ${path}. Use list_files with path "/" to see the team folders.`);
-      if (base.kind === 'file') return { path: base.path, entries: [entry(base)], truncated: false };
+      if (base.kind === 'file') return { path: base.path, entries: [entry(base, links)], truncated: false };
     }
     const listing = await this.storage
       .list({ ...(base ? { under: base.id } : {}), depth, limit: MAX_ENTRIES })
       .catch((error) => explain(error, path));
     // The service lists the shallowest first, so a cut keeps the top levels; shown as a tree reads.
-    return { path: base?.path ?? '/', depth, entries: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
+    return {
+      path: base?.path ?? '/',
+      depth,
+      ...(base ? urlOf(base, links) : {}),
+      entries: listing.nodes.map((node) => entry(node, links)).sort(byPath),
+      truncated: listing.truncated,
+    };
   }
 
   async readFile(input: { path: string; version?: number }) {
     const path = normalizePath(input.path);
-    const node = await this.file(path);
+    const [node, links] = await Promise.all([this.file(path), linksFrom(this.links)]);
+    const read = await this.read(node, path, input.version);
+    return links ? { ...read, meta: { ...read.meta, ...urlOf(node, links) } } : read;
+  }
+
+  /** read_file's answer for a file: its details, and its text, its image or a note. */
+  private async read(node: StorageNode, path: string, version: number | undefined) {
     // Read a version by its number, so the content is the one whose size is checked here.
-    const wanted = await this.versionOf(node, input.version);
+    const wanted = await this.versionOf(node, version);
     // An image comes back as an image (contracts/agent-runs.md, "Images in a run"); a file that
     // isn't one after all reads on as below.
     if (maybeImage(node.path, wanted.mediaType)) {
@@ -183,7 +211,7 @@ export class WorkspaceFiles {
     const text = typeof input.content === 'string' ? input.content : null;
     const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
     const { parent, name } = splitPath(path);
-    const existing = await this.storage.resolve(path).catch((error) => explain(error, path));
+    const [existing, links] = await Promise.all([this.storage.resolve(path).catch((error) => explain(error, path)), linksFrom(this.links)]);
 
     if (existing) {
       if (existing.kind === 'folder') throw new ToolError(`${existing.path} is a folder.`);
@@ -201,6 +229,7 @@ export class WorkspaceFiles {
           size: saved.version.size,
           created: false,
           ...taskProblem(saved.node.path, text),
+          ...urlOf(saved.node, links),
         };
       } catch (error) {
         if (error instanceof StorageError && error.status === 409) throw this.conflict(existing.path, baseVersion, error.current);
@@ -220,6 +249,7 @@ export class WorkspaceFiles {
         size: created.version.size,
         created: true,
         ...taskProblem(created.node.path, text),
+        ...urlOf(created.node, links),
       };
     } catch (error) {
       if (error instanceof StorageError && error.status === 409) {
@@ -233,8 +263,8 @@ export class WorkspaceFiles {
   async searchFiles(input: { query: string }) {
     const query = input.query.trim();
     if (!query) throw new ToolError('Search for part of a file or folder name.');
-    const listing = await this.storage.list({ match: query, limit: MAX_MATCHES }).catch((error) => explain(error, '/'));
-    return { query: input.query, matches: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
+    const [listing, links] = await Promise.all([this.storage.list({ match: query, limit: MAX_MATCHES }).catch((error) => explain(error, '/')), linksFrom(this.links)]);
+    return { query: input.query, matches: listing.nodes.map((node) => entry(node, links)).sort(byPath), truncated: listing.truncated };
   }
 
   /**

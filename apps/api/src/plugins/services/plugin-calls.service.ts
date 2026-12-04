@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { AppError, conflict, invalid } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { PluginDecisions, type PluginDecision } from '../../approvals/services/plugin-decisions.service.js';
@@ -54,6 +55,8 @@ export interface PluginCaller {
   /** Progress while a local session's call is held (a client that sent a `progressToken`). */
   progress?: (elapsedSeconds: number) => Promise<void>;
   signal: AbortSignal;
+  /** Each account's and database's page in the app (`url` in list_plugins), so an agent can link them. */
+  links?: WorkspaceLinksSource;
 }
 
 /** The tools' operations (src/plugins/lib/plugin-tools.ts registers them). */
@@ -236,7 +239,7 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   private async list(caller: PluginCaller, input: { kind?: string; provider?: string }): Promise<unknown> {
-    const { list, reach } = await this.usable(caller);
+    const [{ list, reach }, links] = await Promise.all([this.usable(caller), linksFrom(caller.links)]);
     const plugins: Json[] = [];
     if (!input.kind || input.kind === 'account') {
       for (const { account } of list) {
@@ -252,6 +255,7 @@ export class PluginCallsService implements OnModuleInit {
           status: account.status,
           abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: ability.rule })),
           use: 'run_plugin_api',
+          ...(links ? { url: links.pluginAccount(account) } : {}),
         });
       }
     }
@@ -263,7 +267,19 @@ export class PluginCallsService implements OnModuleInit {
       for (const row of rows) {
         if (input.provider && row.kind !== input.provider) continue;
         const reaches = reach.kind === 'task' ? reach.folder?.rootId === row.root_id : reach.role !== 'member' || reach.teamIds.has(row.team_id);
-        if (reaches) plugins.push({ id: row.id, kind: 'database', provider: row.kind, providerName: 'Postgres', name: row.name, owner: 'workspace', status: row.status, use: 'query_source' });
+        if (reaches) {
+          plugins.push({
+            id: row.id,
+            kind: 'database',
+            provider: row.kind,
+            providerName: 'Postgres',
+            name: row.name,
+            owner: 'workspace',
+            status: row.status,
+            use: 'query_source',
+            ...(links ? { url: links.database(row) } : {}),
+          });
+        }
       }
     }
     if ((!input.kind || input.kind === 'github') && reach.kind === 'task' && reach.folder) {

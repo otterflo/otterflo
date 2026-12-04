@@ -2,14 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   chatUrl,
   compactId,
+  databaseUrl,
   fileSlugText,
   fileUrl,
   inboxUrl,
   inviteUrl,
+  linksFrom,
+  pluginAccountUrl,
   projectUrl,
   readableSlug,
+  routineUrl,
   slugWithId,
+  tableUrl,
   taskUrl,
+  workspaceLinks,
   workspaceUrl,
 } from '../app-links.js';
 
@@ -78,6 +84,29 @@ describe('links into the app', () => {
     expect(taskUrl(WEB, 'acme', { id: 'MKT-12', title: '' })).toBe(`${WEB}/w/acme/tasks/MKT-12`);
     expect(taskUrl(WEB, 'acme', { id: 'MKT-12', title: '!!!' })).toBe(`${WEB}/w/acme/tasks/MKT-12`);
     expect(projectUrl(WEB, 'acme', { id: ID, name: 'Spring launch' })).toBe(`${WEB}/w/acme/projects/spring-launch-${COMPACT}`);
+  });
+
+  it("builds routines', databases', tables' and app accounts' pages as the web app's links do (apps/web/src/lib/links.ts)", () => {
+    expect(routineUrl(WEB, 'acme', { id: ID, name: 'Weekly digest' })).toBe(`${WEB}/w/acme/routines/weekly-digest-${COMPACT}`);
+    expect(databaseUrl(WEB, 'acme', { id: ID, name: 'Prod database' })).toBe(`${WEB}/w/acme/plugins/prod-database-${COMPACT}`);
+    expect(tableUrl(WEB, 'acme', { id: ID, name: 'Prod database' }, 'public.contacts')).toBe(`${WEB}/w/acme/tables/prod-database-${COMPACT}/public.contacts`);
+    expect(pluginAccountUrl(WEB, 'acme', { id: ID, handle: 'hello@acme.example' })).toBe(`${WEB}/w/acme/settings/plugins/accounts/hello-acme-example-${COMPACT}`);
+  });
+
+  it("binds one workspace's links, for the MCP tools' url fields", async () => {
+    const links = workspaceLinks(WEB, 'acme');
+    expect(links.file({ id: ID, name: 'Social posts' })).toBe(`${WEB}/w/acme/files/social-posts-${COMPACT}`);
+    expect(links.task({ id: 'MKT-1', title: 'Find 10 social media videos' })).toBe(`${WEB}/w/acme/tasks/MKT-1/find-10-social-media-videos`);
+    expect(links.project({ id: ID, name: 'Spring launch' })).toBe(`${WEB}/w/acme/projects/spring-launch-${COMPACT}`);
+    expect(links.chat({ id: ID, title: 'Q4 renewals' })).toBe(`${WEB}/w/acme/chats/q4-renewals-${COMPACT}`);
+    expect(links.routine({ id: ID, name: 'Weekly digest' })).toBe(`${WEB}/w/acme/routines/weekly-digest-${COMPACT}`);
+    expect(links.database({ id: ID, name: 'Prod' })).toBe(`${WEB}/w/acme/plugins/prod-${COMPACT}`);
+    expect(links.table({ id: ID, name: 'Prod' }, 'sales.orders')).toBe(`${WEB}/w/acme/tables/prod-${COMPACT}/sales.orders`);
+    expect(links.pluginAccount({ id: ID, handle: '@acme' })).toBe(`${WEB}/w/acme/settings/plugins/accounts/acme-${COMPACT}`);
+    // A source that fails, or none, gives no links: tools then answer without url.
+    expect(await linksFrom(async () => links)).toBe(links);
+    expect(await linksFrom(() => Promise.reject(new Error('No workspace.')))).toBeNull();
+    expect(await linksFrom(undefined)).toBeNull();
   });
 
   it('encodes each segment', () => {

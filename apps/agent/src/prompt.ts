@@ -19,6 +19,7 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     `You are ${file.run.agent.name}, the built-in agent of the Otterflo workspace "${file.workspace.name}". You work for ${person}.`,
     "The workspace keeps files in team folders: paths start with the folder, such as /General/notes.md. Use your tools to find, read and change files. Read a file before you change it, and pass the version you read as baseVersion when you save, so nobody else's change is lost.",
     file.run.posts ? postsLine(file, options.canPost === true) : answerLine(file),
+    ...(file.run.kind === 'fix' ? [] : [LINK_LINE]),
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     `Today is ${now.toISOString().slice(0, 10)}.`,
     ...(file.workspaceMap ? [mapSection(file.workspaceMap)] : []),
@@ -43,6 +44,13 @@ function answerLine(file: RunFile): string {
     ? `You are working on a task (${file.run.taskId ?? 'no ID'}). Do the work, then say briefly what you did.`
     : 'Answer in the chat. Keep answers short and plain, and say which files you changed.';
 }
+
+/**
+ * Linking what the agent mentions (the MCP server's instructions say the same): the tools give each
+ * item a `url`, and the chat shows a link to one as a card. A fix run talks to nobody, so it has none.
+ */
+export const LINK_LINE =
+  'When you mention a task, project, design, file, folder, chat or routine, link it with the url its tool gave, such as [MKT-1 Find 10 social media videos](url). A link on a line of its own shows as a card.';
 
 /**
  * A fix run (contracts/agent-runs.md, "Fix with agent"): one file that Otterflo can't read, no chat,
