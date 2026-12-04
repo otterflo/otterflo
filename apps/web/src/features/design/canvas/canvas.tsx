@@ -1,7 +1,9 @@
 import type { DesignOp, ParsedArtboard, ParsedNode } from "@otterflo/design";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { cn } from "@otterflo/ui/lib/utils";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { BuildPhase } from "../activity/build-state";
+import type { FrameLoaderPhase } from "../activity/frame-loaders";
 import type { ArtboardOverlay, CanvasClick, DesignApi, DesignSelection, DesignTool } from "../extensions";
 import { elementChildren, isAbsolute } from "../layers/layer-tree";
 import { ArtboardHost, type TextEditing } from "./artboard-host";
@@ -15,7 +17,9 @@ import { drawnRect, frameHtml, insertOps, textHtml } from "./insert";
  * The canvas (W105, W106): artboards on an endless surface, zoomed and panned; their labels with
  * sizes; hover and selection outlines; handles to resize with a size label; dragging to move
  * (artboards and absolute layers) or reorder (layers in the flow); the drawing tools; double-click
- * into frames and text. Agents' cursors and outlines draw on top, in orange.
+ * into frames and text. Agents' cursors and outlines draw on top, in orange. While an agent writes
+ * an artboard, the halftone sea moves beside its name (the frame loader), then lies flat and
+ * fades; the layers it writes build in as a dot screen (activity/build-state.ts).
  */
 
 export interface CanvasArtboardView {
@@ -77,6 +81,12 @@ export interface CanvasProps {
   overlays: readonly ArtboardOverlay[];
   agents: readonly AgentMark[];
   badges: ReadonlyMap<string, ArtboardBadge>;
+  /** The frame loader beside each artboard's name while an agent writes it (activity/frame-loaders.ts). */
+  frameLoaders?: ReadonlyMap<string, FrameLoaderPhase>;
+  /** Each artboard's layers being built and their phases (activity/build-state.ts). */
+  buildOf?: (artboard: string) => ReadonlyMap<string, BuildPhase>;
+  /** An artboard was drawn again, holding these oids. */
+  onArtboardDrawn?: (artboard: string, has: (oid: string) => boolean) => void;
   /** The frame tool on empty canvas makes an artboard. */
   createArtboard: (rect: Rect) => void;
   /** Bumped when something outside the canvas changes what is drawn (fonts loading). */
@@ -490,6 +500,7 @@ export function Canvas(props: CanvasProps) {
     },
     [],
   );
+  const drawn = useCallback((artboard: string, has: (oid: string) => boolean) => latest.current.onArtboardDrawn?.(artboard, has), []);
 
   // What the overlays draw, measured from the drawn DOM after each render.
   const screenBox = (artboard: string, oid: string): Rect | null => {
@@ -542,6 +553,8 @@ export function Canvas(props: CanvasProps) {
               editing={editing?.artboard === artboard.id ? editing.oid : null}
               controller={controller}
               onCommitText={commitText}
+              build={props.buildOf?.(artboard.id)}
+              onDrawn={drawn}
             />
           );
         })}
@@ -573,31 +586,22 @@ export function Canvas(props: CanvasProps) {
           const screen = rectToScreen(view, { ...rect, x: rect.x + (moving?.dx ?? 0), y: rect.y + (moving?.dy ?? 0) });
           const selected = selection.artboard === artboard.id && selection.oids.includes(artboard.tree.root.oid);
           const badge = props.badges.get(artboard.id);
+          const loader = props.frameLoaders?.get(artboard.id) ?? null;
           // Too small to read at this zoom: the outline still shows where it is.
           const labeled = screen.width >= 28;
           return (
             <Fragment key={artboard.id}>
-              <div
-                data-label-artboard={artboard.id}
-                className={cn("pointer-events-auto absolute flex h-4 cursor-default items-center gap-1.5 overflow-hidden text-2xs leading-3.5 whitespace-nowrap", !labeled && "invisible")}
-                style={{ left: screen.x, top: screen.y - 20, maxWidth: screen.width }}
-              >
-                <span className={cn("min-w-0 truncate font-medium", selected ? "text-primary dark:text-link" : "text-foreground", badge?.kind === "designing" && "text-agent-foreground")}>
-                  {artboard.tree.name ?? "Artboard"}
-                </span>
-                {badge?.kind === "designing" ? (
-                  <span className="flex shrink-0 items-center gap-1 text-agent-foreground">
-                    <Spinner className="size-2.5" aria-hidden />
-                    Designing
-                  </span>
-                ) : badge?.kind === "new" ? (
-                  <span className="shrink-0 font-medium text-agent-foreground">New</span>
-                ) : screen.width >= 140 ? (
-                  <span className="shrink-0 text-muted-foreground tabular-nums">
-                    {Math.round(rect.width)}×{Math.round(rect.height)}
-                  </span>
-                ) : null}
-              </div>
+              <ArtboardLabel
+                artboard={artboard.id}
+                name={artboard.tree.name ?? "Artboard"}
+                selected={selected}
+                loader={loader}
+                isNew={badge?.kind === "new"}
+                size={screen.width >= 140 ? rect : null}
+                className={cn(!labeled && "invisible")}
+                // Its bottom sits 4px over the artboard; it grows upward when the sea shows.
+                style={{ left: screen.x, top: screen.y - 4, maxWidth: screen.width, transform: "translateY(-100%)" }}
+              />
               {badge ? <div className="absolute border-[1.5px] border-agent" style={{ left: screen.x - 1, top: screen.y - 1, width: screen.width + 2, height: screen.height + 2 }} /> : null}
             </Fragment>
           );
@@ -710,5 +714,55 @@ function AgentOutline({
         <span className="mt-3 -ml-1 flex h-4 items-center rounded-[4px] bg-agent px-1.25 text-[10px] leading-3 font-medium whitespace-nowrap text-white">{mark.name}</span>
       </div>
     </>
+  );
+}
+
+/**
+ * An artboard's name over its corner, in the viewport's pixels so it is one size at any zoom:
+ * the name, then the frame loader while an agent writes it (the halftone sea, moving, with
+ * "Designing"; then flat and gray; then fading), else "New" for one an agent made, else its size.
+ */
+export function ArtboardLabel({
+  artboard,
+  name,
+  selected,
+  loader,
+  isNew = false,
+  size,
+  className,
+  style,
+}: {
+  artboard: string;
+  name: string;
+  selected: boolean;
+  loader: FrameLoaderPhase | null;
+  isNew?: boolean;
+  size: { width: number; height: number } | null;
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  return (
+    <div
+      data-label-artboard={artboard}
+      className={cn("pointer-events-auto absolute flex min-h-4 cursor-default items-end gap-1.5 overflow-hidden text-2xs leading-4 whitespace-nowrap", className)}
+      style={style}
+    >
+      <span className={cn("min-w-0 truncate font-medium", selected ? "text-primary dark:text-link" : "text-foreground")}>{name}</span>
+      {loader ? (
+        <span
+          data-frame-loader={loader}
+          className={cn("flex shrink-0 items-end gap-1.5 transition-opacity duration-[600ms] motion-reduce:transition-none", loader === "fading" && "opacity-0")}
+        >
+          <HalftoneSea state={loader === "working" ? "working" : "done"} size="frame" />
+          {loader === "working" ? <span className="font-medium text-tint-foreground">Designing</span> : null}
+        </span>
+      ) : isNew ? (
+        <span className="shrink-0 font-medium text-agent-foreground">New</span>
+      ) : size ? (
+        <span className="shrink-0 text-muted-foreground tabular-nums">
+          {Math.round(size.width)}×{Math.round(size.height)}
+        </span>
+      ) : null}
+    </div>
   );
 }

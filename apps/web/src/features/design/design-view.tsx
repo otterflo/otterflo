@@ -21,6 +21,8 @@ import type { TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
 import { AgentBanner } from "./activity/agent-banner";
 import { useDesignActivity } from "./activity/use-activity";
+import { useDesignBuild } from "./activity/use-build";
+import { useFrameLoaders } from "./activity/use-frame-loaders";
 import { useDesignReview } from "./activity/use-review";
 import type { TextEditing } from "./canvas/artboard-host";
 import { withAssetUrls } from "./canvas/artboard-html";
@@ -47,8 +49,9 @@ import.meta.glob("./*/register.ts", { eager: true });
 /*
  * A design open in Files (W105–W112, contracts/design.md): the file bar, the toolbar, the
  * Artboards and Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom
- * the Keep and Rewind bar and the plug-ins' bars. While an agent designs, an orange banner sits
- * over the canvas with Stop.
+ * the Keep and Rewind bar and the plug-ins' bars. While an agent designs, a banner with the
+ * halftone sea sits over the canvas with Stop, the sea moves beside the name of the artboard it
+ * writes, and the layers it writes build in as a dot screen.
  */
 
 const EMPTY: DesignSelection = { artboard: null, oids: [] };
@@ -426,6 +429,9 @@ export function DesignView({ node }: { node: TreeNode }) {
     () => new Set(activity.runs.flatMap((each) => ((each.current ?? each.last)?.artboard ? [(each.current ?? each.last)!.artboard!] : []))),
     [activity.runs],
   );
+  const frameLoaders = useFrameLoaders(designing);
+  // Only what an agent writes while the person watches builds: it starts once the design has drawn.
+  const build = useDesignBuild(node.id, state.loaded);
   const badges = useMemo(() => {
     const map = new Map<string, ArtboardBadge>();
     for (const id of review?.created ?? []) map.set(id, { kind: "new" });
@@ -574,6 +580,9 @@ export function DesignView({ node }: { node: TreeNode }) {
               overlays={extensions.overlays}
               agents={activity.targets.map((target) => ({ artboard: target.artboard, oids: target.oids, name: target.run.agent.name }))}
               badges={badges}
+              frameLoaders={frameLoaders}
+              buildOf={build.phasesOf}
+              onArtboardDrawn={build.drawn}
               createArtboard={(rect) => void addArtboard(rect)}
               layoutKey={fontsLoaded}
               onPointerDownCapture={() => rootRef.current?.focus({ preventScroll: true })}
