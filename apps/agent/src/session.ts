@@ -104,6 +104,15 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
           update({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: safeText(text) } });
           break;
         }
+        case 'reasoning-delta': {
+          // What the model streams as its reasoning, when it does (no call asks for it): the
+          // agent's thinking, apart from its answer.
+          const text = str(payload.text);
+          if (!text) break;
+          messageId ??= options.nextMessageId();
+          update({ sessionUpdate: 'agent_thought_chunk', messageId, content: { type: 'text', text: safeText(text) } });
+          break;
+        }
         case 'tool-call': {
           const id = str(payload.toolCallId);
           const name = str(payload.toolName);
