@@ -2566,6 +2566,7 @@ pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationTok
             server: STEP_SERVER.into(),
             title: format!("Install dependencies for {}", repo.plan.repo),
             input: None,
+            paths: Vec::new(),
         });
         let (status, summary) = prepare_repo(&deps, repo, sandbox, run_id, stop).await;
         tracing::info!(
@@ -2576,6 +2577,7 @@ pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationTok
             step_id,
             status,
             summary,
+            paths: Vec::new(),
         });
     }
 }
@@ -4245,6 +4247,8 @@ mod tests {
             repo: "acme/app".into(),
             base_branch: "main".into(),
             branch: "otterflo/DEV-1-fix".into(),
+            branch_made: true,
+            report: Default::default(),
             url: "http://models.otterflo.internal:4311/acme/app.git".into(),
             token: "ofg_test".into(),
             author_name: "OpenCode for Alex Morgan".into(),

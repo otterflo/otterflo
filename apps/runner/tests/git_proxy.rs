@@ -13,7 +13,11 @@ use otterflo_runner::git_proxy::{GitProxy, GitProxyOptions};
 use otterflo_runner::git_worktree::{self, CHECK_OUT, Checkout, FINISH};
 use otterflo_runner::harness::{ApprovalDecision, ApprovalRequest, Callbacks, HarnessEvent};
 use otterflo_runner::protocol::{Decision, RunContext};
+use otterflo_runner::sandbox::{
+    ErrorCode, ExecOptions, ExecResult, Sandbox, SandboxError, SandboxFile, SandboxProcess,
+};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -70,10 +74,14 @@ async fn ok(dir: &Path, script: &str) -> String {
 }
 
 /// The API, as far as the git proxy needs it: the upstream (the bare repo, with a header that
-/// the file transport ignores), and the pushes it hears of.
+/// the file transport ignores), and the pushes and made branches it hears of.
 struct FakeApi {
+    /// The run it serves.
+    run: String,
     upstream: PathBuf,
     pushes: Mutex<Vec<Value>>,
+    /// `POST …/github/branches`: (run, mount, branch).
+    branches: Mutex<Vec<(String, String, String)>>,
     upstream_calls: Mutex<u32>,
     /// `GET …/github/remote`: a server's run, or the status it answers.
     remote: Mutex<Result<Value, u16>>,
@@ -85,9 +93,15 @@ struct FakeApi {
 
 impl FakeApi {
     fn new(upstream: PathBuf) -> FakeApi {
+        FakeApi::for_run(upstream, RUN)
+    }
+
+    fn for_run(upstream: PathBuf, run: &str) -> FakeApi {
         FakeApi {
+            run: run.to_string(),
             upstream,
             pushes: Mutex::new(Vec::new()),
+            branches: Mutex::new(Vec::new()),
             upstream_calls: Mutex::new(0),
             remote: Mutex::new(Err(404)),
             remote_calls: Mutex::new(Vec::new()),
@@ -113,7 +127,7 @@ impl Api for FakeApi {
         unreachable!()
     }
     async fn git_upstream(&self, run_id: &str, mount_id: &str) -> Result<GitUpstream, ApiError> {
-        assert_eq!((run_id, mount_id), (RUN, MOUNT));
+        assert_eq!((run_id, mount_id), (self.run.as_str(), MOUNT));
         *self.upstream_calls.lock().unwrap() += 1;
         Ok(GitUpstream {
             repo: "acme/app".into(),
@@ -124,6 +138,18 @@ impl Api for FakeApi {
     }
     async fn git_pushed(&self, _run_id: &str, push: &Value) -> Result<(), ApiError> {
         self.pushes.lock().unwrap().push(push.clone());
+        Ok(())
+    }
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        self.branches
+            .lock()
+            .unwrap()
+            .push((run_id.into(), mount_id.into(), branch.into()));
         Ok(())
     }
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
@@ -145,7 +171,7 @@ impl Api for FakeApi {
         run_id: &str,
         request: &ApprovalRequest,
     ) -> Result<ApprovalDecision, ApiError> {
-        assert_eq!(run_id, RUN);
+        assert_eq!(run_id, self.run);
         self.held.lock().unwrap().push(request.clone());
         Ok(self.held_answer.lock().unwrap().clone().expect("an answer"))
     }
@@ -175,8 +201,14 @@ fn answer(decision: Decision, message: Option<&str>) -> Option<ApprovalDecision>
 }
 
 fn context(proxy: &GitProxy, rules: Value) -> RunContext {
-    let body = json!({
-        "run": { "id": RUN, "workspaceId": "ws-1", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
+    context_for(proxy, rules, RUN, None)
+}
+
+/// The run's context, with its repo's `branchMade` as given (None: left out, as an older API
+/// sends it).
+fn context_for(proxy: &GitProxy, rules: Value, run: &str, made: Option<bool>) -> RunContext {
+    let mut body = json!({
+        "run": { "id": run, "workspaceId": "ws-1", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" }, "status": "queued" },
         "instruction": "Work on the task DEV-12: Fix the login page",
         "model": { "provider": "anthropic", "id": "m", "apiKey": "k" },
         "mcp": { "url": "http://mcp", "token": "ofr_x" },
@@ -193,10 +225,73 @@ fn context(proxy: &GitProxy, rules: Value) -> RunContext {
             "commitMessage": "DEV-12 Fix the login page",
         }],
     });
+    if let Some(made) = made {
+        body["repos"][0]["branchMade"] = json!(made);
+    }
     RunContext::parse(body.to_string().as_bytes()).unwrap()
 }
 
+/// The sandbox, as far as the run's end needs it (`git_worktree::finish`): its commands run here,
+/// as the sandbox's git would.
+struct HostSandbox;
+
+#[async_trait]
+impl Sandbox for HostSandbox {
+    fn id(&self) -> &str {
+        "host"
+    }
+    fn workdir(&self) -> &str {
+        "/"
+    }
+    async fn exec(
+        &self,
+        command: &[String],
+        options: ExecOptions,
+    ) -> Result<ExecResult, SandboxError> {
+        let out = tokio::process::Command::new(&command[0])
+            .args(&command[1..])
+            .current_dir(options.cwd.as_deref().unwrap_or("/"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .await
+            .unwrap();
+        Ok(ExecResult {
+            exit_code: out.status.code().unwrap_or(-1) as i64,
+            stdout: out.stdout,
+            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            truncated: false,
+        })
+    }
+    async fn spawn(
+        &self,
+        _command: &[String],
+        _cwd: Option<&str>,
+        _env: &BTreeMap<String, String>,
+    ) -> Result<SandboxProcess, SandboxError> {
+        Err(SandboxError::new(ErrorCode::Invalid, "No processes here."))
+    }
+    async fn write_files(&self, _files: Vec<SandboxFile>) -> Result<(), SandboxError> {
+        Err(SandboxError::new(ErrorCode::Invalid, "No files here."))
+    }
+    async fn read_file(&self, _path: &str, _max: u64) -> Result<Vec<u8>, SandboxError> {
+        Err(SandboxError::new(ErrorCode::Invalid, "No files here."))
+    }
+    async fn keep_until(&self, _until_ms: i64) -> Result<(), SandboxError> {
+        Ok(())
+    }
+    async fn stop(&self) -> Result<(), SandboxError> {
+        Ok(())
+    }
+    async fn pause(&self) -> Result<(), SandboxError> {
+        Ok(())
+    }
+}
+
 struct Setup {
+    /// The run, and the API's id for it.
+    run: String,
     dir: TempDir,
     upstream: PathBuf,
     proxy: GitProxy,
@@ -227,6 +322,7 @@ impl Setup {
                 self.settings.to_str().unwrap(),
                 if self.checkout.sparse { "1" } else { "0" },
                 "",
+                if self.checkout.branch_made { "1" } else { "0" },
             ],
         )
         .await
@@ -243,9 +339,30 @@ impl Setup {
                 "main",
                 &self.checkout.commit_message,
                 "",
+                if self.checkout.branch_made { "1" } else { "0" },
             ],
         )
         .await
+    }
+
+    /// The run's end as the runner has it (`git_worktree::finish`): `FINISH` in the sandbox, and
+    /// the API told of a branch the run made.
+    async fn end_of_run(&self) -> Vec<String> {
+        git_worktree::register(&self.run, vec![self.checkout.clone()]);
+        let notes = git_worktree::finish(
+            &HostSandbox,
+            &self.run,
+            self.workdir.to_str().unwrap(),
+            true,
+            None,
+        )
+        .await;
+        git_worktree::forget(&self.run);
+        notes
+    }
+
+    fn branches_heard(&self) -> Vec<(String, String, String)> {
+        self.api.branches.lock().unwrap().clone()
     }
 
     async fn upstream_tip(&self, branch: &str) -> Option<String> {
@@ -260,6 +377,11 @@ impl Setup {
 }
 
 async fn setup(rules: Value) -> Setup {
+    setup_for(rules, RUN, None).await
+}
+
+/// `setup` for a run of its own (the runner keeps checkouts by run) and its repo's `branchMade`.
+async fn setup_for(rules: Value, run: &str, made: Option<bool>) -> Setup {
     let dir = TempDir::new();
     ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && mkdir -p src && printf 'login\\n' > src/login.ts && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
     let upstream = dir.0.join("upstream.git");
@@ -272,12 +394,12 @@ async fn setup(rules: Value) -> Setup {
     })
     .await
     .unwrap();
-    let api = Arc::new(FakeApi::new(upstream.clone()));
+    let api = Arc::new(FakeApi::for_run(upstream.clone(), run));
     let person = Arc::new(Person {
         answer: Mutex::new(answer(Decision::AllowOnce, None)),
         asked: Mutex::new(Vec::new()),
     });
-    let ctx = context(&proxy, rules);
+    let ctx = context_for(&proxy, rules, run, made);
     let mut checkouts = proxy.open(&ctx, person.clone(), api.clone()).await.unwrap();
     assert_eq!(checkouts.len(), 1);
     let checkout = checkouts.remove(0);
@@ -286,6 +408,7 @@ async fn setup(rules: Value) -> Setup {
     let settings = dir.0.join("run-settings.config");
     std::fs::write(&settings, git_worktree::settings_file(&checkout).content).unwrap();
     Setup {
+        run: run.to_string(),
         dir,
         upstream,
         proxy,
@@ -392,6 +515,175 @@ async fn checks_out_the_tasks_branch_through_the_proxy_and_pushes_it_after_the_p
     let (_, out, _) = s.finish().await;
     assert_eq!(out, "nothing to push");
     assert_eq!(s.person.asked.lock().unwrap().len(), 1);
+    // A context without `branchMade` (an older API): the branch was made, so nothing says so.
+    assert!(s.checkout.branch_made);
+    assert!(s.branches_heard().is_empty());
+}
+
+/// A fresh run id: the runner keeps checkouts by run.
+fn new_run() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
+/// contracts/github.md, "Checkouts": without its branch made, the repo starts detached at the
+/// base's tip with no branch of its own, and a run that only reads ends with nothing to commit,
+/// push or tell.
+#[tokio::test]
+async fn without_its_branch_made_a_checkout_starts_detached_and_a_run_that_only_reads_makes_none() {
+    let s = setup_for(json!({}), &new_run(), Some(false)).await;
+    assert!(!s.checkout.branch_made);
+    let (code, out, err) = s.check_out().await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(out, "detached at origin/main");
+    let repo = s.repo();
+    assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, "HEAD");
+    assert_eq!(ok(&repo, "git for-each-ref refs/heads").await, "");
+    assert_eq!(
+        ok(&repo, "git rev-parse HEAD").await,
+        s.upstream_tip("main").await.unwrap()
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("src/login.ts")).unwrap(),
+        "login\n"
+    );
+
+    assert!(s.end_of_run().await.is_empty());
+    assert_eq!(ok(&repo, "git for-each-ref refs/heads").await, "");
+    assert_eq!(s.upstream_tip(BRANCH).await, None);
+    assert!(s.api.pushes.lock().unwrap().is_empty());
+    assert!(s.branches_heard().is_empty());
+    assert!(s.person.asked.lock().unwrap().is_empty());
+}
+
+/// contracts/github.md, "Checkouts": the run's end makes the branch where there is work, keeping
+/// it, then commits and pushes as always; the API hears the branch was made once (the push
+/// through the proxy tells it, and the run's end, sharing its report, doesn't again).
+#[tokio::test]
+async fn the_runs_end_makes_the_branch_where_there_is_work_commits_pushes_and_tells_the_api_once() {
+    let s = setup_for(json!({}), &new_run(), Some(false)).await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    std::fs::write(repo.join("src/login.ts"), "login, fixed\n").unwrap();
+
+    assert!(s.end_of_run().await.is_empty());
+    assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
+    let tip = s
+        .upstream_tip(BRANCH)
+        .await
+        .expect("the branch is on GitHub");
+    assert_eq!(
+        ok(
+            &s.upstream,
+            &format!("git log -1 --format='%an <%ae>|%s' {tip}")
+        )
+        .await,
+        "Claude Code for Alex Morgan <agents@otterflo.invalid>|DEV-12 Fix the login page"
+    );
+    let pushes = s.api.pushes.lock().unwrap().clone();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(
+        pushes[0]["before"],
+        "0000000000000000000000000000000000000000"
+    );
+    assert_eq!(
+        s.branches_heard(),
+        [(s.run.clone(), MOUNT.to_string(), BRANCH.to_string())]
+    );
+
+    // More work and another end in the run: pushed, and not told again.
+    std::fs::write(repo.join("src/login.ts"), "login, fixed twice\n").unwrap();
+    assert!(s.end_of_run().await.is_empty());
+    assert_eq!(s.api.pushes.lock().unwrap().len(), 2);
+    assert_eq!(s.branches_heard().len(), 1);
+}
+
+/// A branch the run made but couldn't push (pushes Off): the run's end still tells the API it
+/// was made, so the conversation shows it as not pushed yet.
+#[tokio::test]
+async fn a_branch_the_run_made_and_could_not_push_is_told_at_the_runs_end() {
+    let s = setup_for(json!({ "git_push": "off" }), &new_run(), Some(false)).await;
+    assert_eq!(s.check_out().await.0, 0);
+    std::fs::write(s.repo().join("README.md"), "# App, fixed\n").unwrap();
+    let notes = s.end_of_run().await;
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(notes[0].contains("was not pushed"), "{notes:?}");
+    assert_eq!(s.upstream_tip(BRANCH).await, None);
+    assert_eq!(
+        s.branches_heard(),
+        [(s.run.clone(), MOUNT.to_string(), BRANCH.to_string())]
+    );
+}
+
+/// contracts/github.md, "Checkouts": the agent pushes the conversation's branch mid-run from the
+/// detached HEAD (`git push origin HEAD:refs/heads/<branch>`). The proxy takes it as a new
+/// branch (its lease: it must not exist yet), and the API hears it was made, once; the run's end
+/// makes the local branch there and tells it nothing new.
+#[tokio::test]
+async fn a_push_from_the_detached_head_makes_the_branch_on_github_and_tells_the_api_once() {
+    let s = setup_for(json!({}), &new_run(), Some(false)).await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    ok(
+        &repo,
+        "printf 'login, fixed\\n' > src/login.ts && git commit -qam 'Fix the login page'",
+    )
+    .await;
+    assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, "HEAD");
+    let (code, out, err) = sh(
+        &repo,
+        &format!("git push origin HEAD:refs/heads/{BRANCH}"),
+        &[],
+    )
+    .await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    let head = ok(&repo, "git rev-parse HEAD").await;
+    assert_eq!(s.upstream_tip(BRANCH).await.as_deref(), Some(head.as_str()));
+    let pushes = s.api.pushes.lock().unwrap().clone();
+    assert_eq!(pushes.len(), 1);
+    assert_eq!(
+        pushes[0]["before"],
+        "0000000000000000000000000000000000000000"
+    );
+    assert_eq!(
+        s.branches_heard(),
+        [(s.run.clone(), MOUNT.to_string(), BRANCH.to_string())]
+    );
+    // Still no local branch: the run's end makes it at that commit, with nothing more to push.
+    assert_eq!(ok(&repo, "git for-each-ref refs/heads").await, "");
+    assert!(s.end_of_run().await.is_empty());
+    assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
+    assert_eq!(ok(&repo, "git rev-parse HEAD").await, head);
+    assert_eq!(s.api.pushes.lock().unwrap().len(), 1);
+    assert_eq!(s.branches_heard().len(), 1);
+    // A later push of it, now from the branch: a push as any, and not told again.
+    ok(
+        &repo,
+        "printf 'more\\n' >> README.md && git commit -qam 'More' && git push -q origin HEAD",
+    )
+    .await;
+    assert_eq!(s.api.pushes.lock().unwrap().len(), 2);
+    assert_eq!(s.branches_heard().len(), 1);
+}
+
+/// `branchMade: true`: the checkout is on the branch and the run ends as before; nothing tells
+/// the API the branch was made.
+#[tokio::test]
+async fn with_its_branch_made_the_checkout_is_on_it_and_ends_as_before() {
+    let s = setup_for(json!({}), &new_run(), Some(true)).await;
+    assert!(s.checkout.branch_made);
+    let (code, out, err) = s.check_out().await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(out, "checked-out origin/main");
+    let repo = s.repo();
+    assert_eq!(ok(&repo, "git symbolic-ref --short HEAD").await, BRANCH);
+    std::fs::write(repo.join("src/login.ts"), "login, fixed\n").unwrap();
+    let (code, out, err) = s.finish().await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(out, "committed\npushed 1");
+    assert!(s.upstream_tip(BRANCH).await.is_some());
+    assert_eq!(s.api.pushes.lock().unwrap().len(), 1);
+    assert!(s.end_of_run().await.is_empty());
+    assert!(s.branches_heard().is_empty());
 }
 
 #[tokio::test]
@@ -625,6 +917,26 @@ async fn a_huge_repo_is_checked_out_sparse_with_its_top_level_files_only() {
     );
 }
 
+/// A huge repo whose branch isn't made yet: sparse and detached alike, and the run's end makes
+/// the branch from there.
+#[tokio::test]
+async fn a_huge_repo_without_its_branch_made_is_checked_out_sparse_and_detached() {
+    let mut s = setup_for(json!({}), &new_run(), Some(false)).await;
+    s.checkout.sparse = true;
+    let (code, out, err) = s.check_out().await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(out, "detached at origin/main");
+    let repo = s.repo();
+    assert!(repo.join("README.md").exists());
+    assert!(!repo.join("src/login.ts").exists());
+    assert_eq!(ok(&repo, "git for-each-ref refs/heads").await, "");
+    ok(&repo, "git sparse-checkout add src").await;
+    std::fs::write(repo.join("src/login.ts"), "login, fixed\n").unwrap();
+    assert!(s.end_of_run().await.is_empty());
+    assert!(s.upstream_tip(BRANCH).await.is_some());
+    assert_eq!(s.branches_heard().len(), 1);
+}
+
 /// A run on a person's or a team's own server (contracts/run-locations.md, "Repos on a server"):
 /// its runner opened nothing here, so the deployment's proxy asks the API about the run its
 /// token comes with, keeps the answer a while, holds its pushes for the API's card, and stops
@@ -793,4 +1105,91 @@ async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the
         std::fs::read_dir(&pushes).map(|d| d.count()).unwrap_or(0) == 0,
         "the run's push repo is gone"
     );
+}
+
+/// A server's run whose branch isn't made yet (contracts/run-locations.md, "Repos on a server"):
+/// its checkout through the deployment's proxy starts detached, its end makes the branch and
+/// pushes it, and the API hears it was made once, from the server's runner (here, its report with
+/// the API), never from the deployment's proxy, which only sees the push.
+#[tokio::test]
+async fn a_servers_run_without_its_branch_made_starts_detached_and_its_runner_tells_the_api() {
+    let dir = TempDir::new();
+    ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
+    let upstream = dir.0.join("upstream.git");
+    let proxy = GitProxy::start(GitProxyOptions {
+        host: "127.0.0.1".into(),
+        port: 0,
+        public_url: None,
+        mirror_dir: dir.0.join("mirrors"),
+        fresh: Duration::from_millis(0),
+    })
+    .await
+    .unwrap();
+    let run = new_run();
+    let api = Arc::new(FakeApi::for_run(upstream.clone(), &run));
+    proxy.take_servers_runs_for(api.clone(), Duration::from_secs(30));
+    let ctx = context_for(&proxy, json!({}), &run, Some(false));
+    *api.remote.lock().unwrap() = Ok(json!({
+        "runId": run,
+        "runnerId": "9c0d1e2f-0000-4000-8000-000000000003",
+        "agent": { "id": "claude-code", "name": "Claude Code" },
+        "person": { "userId": "u1", "name": "Alex Morgan" },
+        "gitPush": "allowed",
+        "repos": [{
+            "mountId": MOUNT, "path": "/Engineering/projects/app", "repo": "acme/app",
+            "baseBranch": "main", "branch": BRANCH, "branchMade": false,
+            "gitProxyUrl": ctx.repos[0].git_proxy_url, "gitToken": TOKEN,
+            "author": { "name": "Claude Code for Alex Morgan", "email": "agents@otterflo.invalid" },
+            "commitMessage": "DEV-12 Fix the login page",
+        }],
+    }));
+    let mut checkout = git_worktree::server_checkouts(&ctx).unwrap().remove(0);
+    assert!(!checkout.branch_made);
+    // As `Coding` sets it on a server: the run's own API.
+    checkout.report = git_worktree::BranchReport::new(api.clone());
+    let settings = dir.0.join("run-settings.config");
+    std::fs::write(&settings, git_worktree::settings_file(&checkout).content).unwrap();
+    let workdir = dir.0.join("workspace");
+    std::fs::create_dir_all(&workdir).unwrap();
+    let repo = workdir.join(&checkout.relative);
+    let (code, out, err) = sh(
+        &workdir,
+        CHECK_OUT,
+        &[
+            repo.to_str().unwrap(),
+            &checkout.url,
+            "main",
+            BRANCH,
+            settings.to_str().unwrap(),
+            "0",
+            "",
+            "0",
+        ],
+    )
+    .await;
+    assert_eq!(code, 0, "{out}\n{err}");
+    assert_eq!(out, "detached at origin/main");
+    assert_eq!(ok(&repo, "git for-each-ref refs/heads").await, "");
+
+    std::fs::write(repo.join("README.md"), "# App, fixed\n").unwrap();
+    git_worktree::register(&run, vec![checkout]);
+    let notes =
+        git_worktree::finish(&HostSandbox, &run, workdir.to_str().unwrap(), true, None).await;
+    git_worktree::forget(&run);
+    assert!(notes.is_empty(), "{notes:?}");
+    assert_eq!(ok(&repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
+    assert_eq!(
+        ok(
+            &upstream,
+            &format!("git log -1 --format=%s refs/heads/{BRANCH}")
+        )
+        .await,
+        "DEV-12 Fix the login page"
+    );
+    assert_eq!(api.pushes.lock().unwrap().len(), 1);
+    assert_eq!(
+        *api.branches.lock().unwrap(),
+        [(run.clone(), MOUNT.to_string(), BRANCH.to_string())]
+    );
+    proxy.stop();
 }

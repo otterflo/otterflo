@@ -776,7 +776,15 @@ impl Coding {
         let chat = ctx.run.kind == "chat";
         let opened = match (&self.git, built_in || ctx.repos.is_empty()) {
             (_, true) => Ok(Vec::new()),
-            (None, false) if self.server_repos => crate::git_worktree::server_checkouts(&ctx),
+            // This server's runner tells the API itself of the branches its run makes.
+            (None, false) if self.server_repos => {
+                crate::git_worktree::server_checkouts(&ctx).map(|mut checkouts| {
+                    for checkout in &mut checkouts {
+                        checkout.report = crate::git_worktree::BranchReport::new(self.api.clone());
+                    }
+                    checkouts
+                })
+            }
             (None, false) => Err(format!(
                 "This {} works on {}, and this runner can't check repos out (its git proxy is off).",
                 if chat { "chat" } else { "task" },
@@ -2036,6 +2044,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     input: Some(
                         json!({ "command": "npm test", "cwd": "/Marketing/Spring launch" }),
                     ),
+                    paths: Vec::new(),
                 });
                 let request = ApprovalRequest {
                     tool: "shell".into(),
@@ -2049,6 +2058,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     step_id: "s1".into(),
                     status: StepStatus::Ok,
                     summary: "Done".into(),
+                    paths: Vec::new(),
                 });
                 callbacks.event(HarnessEvent::Delta("Drafted the three emails.".into()));
                 HarnessResult {
@@ -2914,11 +2924,13 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     server: "sandbox".into(),
                     title: format!("echo {SECRET_VALUE}"),
                     input: Some(json!({ "command": format!("curl -u {SECRET_VALUE}: https://api.stripe.example") })),
+                    paths: Vec::new(),
                 });
                 callbacks.event(HarnessEvent::StepFinished {
                     step_id: "s1".into(),
                     status: StepStatus::Ok,
                     summary: format!("Printed {SECRET_VALUE}"),
+                    paths: Vec::new(),
                 });
                 HarnessResult::new(
                     Status::Finished,

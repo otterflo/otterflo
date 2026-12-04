@@ -324,7 +324,20 @@ fn opencode_files(run: &HarnessRun) -> Result<Vec<SandboxFile>, String> {
     ])
 }
 
+/// What every run of Claude Code's gets in its environment, on a person's cloud machine too:
+/// its to-do tools (`TodoWrite`, or the Task tools), which it offers by default only on some
+/// models, so its plan reaches the run as ACP `plan` updates (`plan.updated`).
+const CLAUDE_RUN_ENV: [(&str, &str); 1] = [("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1")];
+
 fn claude_env(run: &HarnessRun) -> BTreeMap<String, String> {
+    let mut env = claude_model_env(run);
+    for (name, value) in CLAUDE_RUN_ENV {
+        env.insert(name.into(), value.into());
+    }
+    env
+}
+
+fn claude_model_env(run: &HarnessRun) -> BTreeMap<String, String> {
     // On a person's cloud machine: their own sign-in, nothing about a model or a key
     // (contracts/agent-runs.md, "A run on the machine").
     if let Some(env) = crate::machines::agent_env(&run.run_id) {
@@ -360,8 +373,17 @@ fn claude_env(run: &HarnessRun) -> BTreeMap<String, String> {
     env
 }
 
+/// Claude Code's settings for a run: its rules (`claude_managed_settings`), and its thinking
+/// summarized (`showThinkingSummaries`) rather than left out, so the run passes it on as
+/// `thought.delta`.
+fn claude_run_settings(rules: &Rules, servers: &[&str]) -> Value {
+    let mut settings = claude_managed_settings(rules, servers);
+    settings["showThinkingSummaries"] = json!(true);
+    settings
+}
+
 fn claude_files(run: &HarnessRun) -> Result<Vec<SandboxFile>, String> {
-    let mut settings = claude_managed_settings(&run.rules, &servers(run));
+    let mut settings = claude_run_settings(&run.rules, &servers(run));
     // On a person's cloud machine the instructions are managed too, so nothing is written in the
     // person's Claude Code folder, and the settings keep the folder and other boxes out.
     if crate::machines::is_machine_run(&run.run_id) {
@@ -752,6 +774,8 @@ pub(crate) mod tests {
         // Its calls fit the proxy's allowlist: no experimental betas, no tool search.
         assert_eq!(env["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"], "1");
         assert_eq!(env["ENABLE_TOOL_SEARCH"], "false");
+        // Its to-do tools on every model, for the run's plan.
+        assert_eq!(env["CLAUDE_CODE_ENABLE_TODO_TOOLS"], "1");
     }
 
     #[test]

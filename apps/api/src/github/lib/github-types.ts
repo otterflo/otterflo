@@ -50,7 +50,14 @@ export interface RunRepo {
   path: string;
   repo: string;
   baseBranch: string;
+  /** The conversation's branch in the repo: its name once made, else the name it gets when the run first changes the repo. */
   branch: string;
+  /**
+   * The conversation has its branch in the repo already. Else the run starts on `baseBranch`, and
+   * the runner (or the Mac app) makes `branch` the first time the agent changes the repo, then says
+   * so (`POST …/runs/:runId/github/branches`).
+   */
+  branchMade: boolean;
   gitProxyUrl: string | null;
   gitToken: string | null;
   author: { name: string; email: string };

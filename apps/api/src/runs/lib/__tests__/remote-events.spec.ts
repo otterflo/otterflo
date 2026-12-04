@@ -15,6 +15,12 @@ describe("a remote runner's events", () => {
     expect(() => parseRemoteEvents([])).toThrow(AppError);
     expect(() => parseRemoteEvents([{ seq: 1, type: 'step.started', data: [] }])).toThrow(AppError);
     expect(() => parseRemoteEvents(Array.from({ length: 101 }, (_, i) => ({ seq: i + 1, type: 'message.delta', data: { text: 'x' } })))).toThrow(AppError);
+    // The agent's thinking and plan, from a server's runner or a Mac.
+    const progress = parseRemoteEvents([
+      { seq: 1, type: 'thought.delta', data: { text: 'Checking the tests.' } },
+      { seq: 2, type: 'plan.updated', data: { entries: [{ content: 'Fix the date format', status: 'in_progress' }] } },
+    ]);
+    expect(progress.map((event) => event.type)).toEqual(['thought.delta', 'plan.updated']);
     // Every event has its number, whole, from 1, going up.
     for (const seqs of [[undefined], [0], [1.5], ['2'], [2, 2], [3, 1]]) {
       expect(() => parseRemoteEvents(seqs.map((seq) => ({ seq, type: 'message.delta', data: { text: 'x' } }))), JSON.stringify(seqs)).toThrow(AppError);
@@ -30,9 +36,11 @@ describe("a remote runner's events", () => {
 
   it("can't narrow a shared chat's hidden parts, stand in for the MCP server's cards, or claim files outside its folder", () => {
     const task = { kind: 'task' as const, folder: '/Marketing/Spring launch' };
-    expect(remoteEventData('step.started', { stepId: 's1', tool: { name: 'read' }, input: { path: '/General/a.md' } }, task)).toEqual({
+    // Its input goes; the paths it shows stay, as they hide nothing (a reader sees only those they open).
+    expect(remoteEventData('step.started', { stepId: 's1', tool: { name: 'read' }, input: { path: '/General/a.md' }, paths: ['/General/a.md'] }, task)).toEqual({
       stepId: 's1',
       tool: { name: 'read' },
+      paths: ['/General/a.md'],
     });
     expect(remoteEventData('approval.requested', { approval: { id: 'a', tool: 'shell', source: 'mcp' } }, task)).toEqual({
       approval: { id: 'a', tool: 'shell', source: 'worker' },

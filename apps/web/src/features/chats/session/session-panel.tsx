@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Alert02Icon,
@@ -40,6 +40,9 @@ import { isRunActive, type RunState, type StepView } from "../run-state";
 import type { Approval } from "../run-types";
 import { useNow } from "../use-now";
 import { useRun } from "../use-runs";
+import { ChatItemsProvider } from "../chat-markdown";
+import { NameText } from "../work-line";
+import { stepNameOf, thoughtLabel } from "../work-lines";
 import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
 
 /*
@@ -132,7 +135,6 @@ export function SessionPanelBody({
   onCopy: () => void;
   openPath: (path: string) => void;
 }) {
-  const active = isRunActive(run);
   const steps = runSteps(run);
   const person = run.run?.startedBy;
   const meta = [model, person ? `with ${person.userId === viewerId ? "your" : `${firstName(person.name)}'s`} access` : null, runCostLine(run, now)].filter(Boolean);
@@ -166,7 +168,14 @@ export function SessionPanelBody({
             <AgentLogo agent={agent} size={20} builtInMark="wand" />
             <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
             {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
-            <span className={cn("ml-auto shrink-0 text-xs", active ? "text-agent-foreground" : "text-muted-foreground")}>{statusWord(run)}</span>
+            <span
+              className={cn(
+                "ml-auto shrink-0 text-xs",
+                run.status === "waiting_approval" ? "font-medium text-warning" : run.status === "running" ? "text-tint-foreground" : "text-muted-foreground",
+              )}
+            >
+              {statusWord(run)}
+            </span>
           </div>
           {meta.length ? <span className="text-xs text-muted-foreground">{meta.join(" · ")}</span> : null}
         </div>
@@ -225,8 +234,19 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
     return <p className="px-1 text-xs text-muted-foreground">{isRunActive(run) ? "No steps yet" : "It took no steps."}</p>;
   }
   return (
+    <ChatItemsProvider>
     <div className="flex flex-col gap-2">
       {run.blocks.map((block) => {
+        if (block.kind === "thought") {
+          // "Thought for 4s", and what it thought, unless that is hidden from the reader.
+          if (block.hidden) return <HiddenNote key={block.key} sources={block.hidden} />;
+          return (
+            <p key={block.key} className="flex flex-col gap-0.5 py-0.5 pl-1 text-xs leading-4 text-muted-foreground">
+              <span className="font-medium">{thoughtLabel(block)}</span>
+              {block.text.trim() ? <span className="line-clamp-4 break-words whitespace-pre-wrap italic">{block.text.trim()}</span> : null}
+            </p>
+          );
+        }
         if (block.kind === "text") {
           if (block.hidden) return <HiddenNote key={block.key} sources={block.hidden} />;
           return block.text.trim() ? (
@@ -253,6 +273,7 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
         return approval ? <ApprovalRow key={block.key} approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} /> : null;
       })}
     </div>
+    </ChatItemsProvider>
   );
 }
 
@@ -271,8 +292,8 @@ function StatusIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
   switch (step.status) {
     case "running":
       return (
-        <span className="flex w-3.5 shrink-0 justify-center" aria-label="Running">
-          <Spinner className="size-3" />
+        <span className="flex w-3.5 shrink-0 justify-center">
+          <HalftoneSea state="working" size="glyph" label="Running" />
         </span>
       );
     case "ok":
@@ -311,8 +332,8 @@ function StepRow({ step, waiting, forWho }: { step: StepView; waiting: boolean; 
     <>
       <StatusIcon step={step} waiting={waiting} />
       <HugeiconsIcon icon={KIND_ICONS[kind]} strokeWidth={2} aria-hidden className={cn("size-3.25 shrink-0", kind === "edit" ? "text-agent" : "text-muted-foreground")} />
-      <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={step.title}>
-        {step.title}
+      <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={`${step.tool.server ? `${step.tool.server} · ` : ""}${step.tool.name}: ${step.title}`}>
+        <NameText parts={stepNameOf(step)} />
       </span>
       {summary ? (
         <span

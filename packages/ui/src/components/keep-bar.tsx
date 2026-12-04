@@ -31,6 +31,7 @@ function KeepBar({
   onKeep,
   rewinding = false,
   keeping = false,
+  extra,
   ...props
 }: Omit<React.ComponentProps<"div">, "children"> & {
   /** How many changes are waiting: "12 changes". */
@@ -43,6 +44,8 @@ function KeepBar({
   onKeep: () => void
   rewinding?: boolean
   keeping?: boolean
+  /** After Keep, past a hairline: "Keep all 4" when the same agent's changes wait in other files. */
+  extra?: React.ReactNode
 }) {
   const busy = rewinding || keeping
   return (
@@ -99,6 +102,12 @@ function KeepBar({
       <Button size="sm" shortcut="mod+enter" onClick={onKeep} loading={keeping} disabled={busy && !keeping}>
         Keep
       </Button>
+      {extra ? (
+        <>
+          <span aria-hidden className="h-4 w-px shrink-0 bg-border" />
+          {extra}
+        </>
+      ) : null}
     </div>
   )
 }

@@ -295,11 +295,41 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/machines",
         component: lazyRouteComponent(() => import("@/features/machines/dev-gallery"), "MachinesGallery"),
       }),
+      // The activity bar's Running item, its popover, the run sheet, end-of-run toasts and Keep all (features/runs/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/running",
+        component: lazyRouteComponent(() => import("@/features/runs/dev-gallery"), "RunningGallery"),
+      }),
       // A chat's branch strip and the Code card's watch in every state (features/github/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/github",
         component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
+      }),
+      // Items in chat answers as cards and chips, every kind and state (features/chats/item-cards/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/chat-items",
+        component: lazyRouteComponent(() => import("@/features/chats/item-cards/dev-gallery"), "ChatItemsGallery"),
+      }),
+      // An agent designing: the banner, the frame loader and the halftone build (features/design/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/design-build",
+        component: lazyRouteComponent(() => import("@/features/design/dev-gallery"), "DesignBuildGallery"),
+      }),
+      // A run replayed from made-up events through the real run view, from send to Keep (features/chats/run-view-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/run-view",
+        component: lazyRouteComponent(() => import("@/features/chats/run-view-gallery"), "RunViewGallery"),
+      }),
+      // Every place the halftone sea says an agent is working, working and waiting (routes/dev/halftone-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/halftone",
+        component: lazyRouteComponent(() => import("./routes/dev/halftone-gallery"), "HalftoneGallery"),
       }),
     ]
   : [];

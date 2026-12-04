@@ -2,13 +2,14 @@ import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { parseArtboard } from '@otterflo/design';
 import { describe, expect, it } from 'vitest';
+import { workspaceLinks } from '../../../common/lib/app-links.js';
 import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { DESIGN_TOOLS, ruleForTool } from '../../../tool-rules/lib/tool-catalog.js';
 import type { DesignEvent } from '../design-events.js';
 import { DesignError, type DesignFiles } from '../design-files.js';
 import { DESIGN_TOOL_NAMES } from '../design-tools.js';
-import { checkImageBytes, cssValue, type DesignToolContext, layerOutline, splitRoot } from '../design-toolset.js';
+import { checkImageBytes, cssValue, type DesignToolContext, DesignToolset, layerOutline, splitRoot } from '../design-toolset.js';
 
 const published: DesignEvent[] = [];
 const design = { node: { id: 'n1', path: '/Marketing/a.design' }, path: '/Marketing/a.design', name: 'a.design' };
@@ -107,5 +108,38 @@ describe('design tool helpers', () => {
 
   it("tell the artboard's own id from its elements'", () => {
     expect(splitRoot(['k3f9x2ab', 'abc123', 'abc123'], 'k3f9x2ab')).toEqual({ root: true, elements: ['abc123'] });
+  });
+});
+
+describe("the design tools give the design its page in the app (url)", () => {
+  const WEB = 'https://app.acme.example';
+  const links = workspaceLinks(WEB, 'acme');
+  const node = { id: '4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b', name: 'Social posts', path: '/Marketing/Social posts' };
+  const social = { node, path: node.path, name: node.name };
+  /** A design with no artboards and no brand kit, read and made through fakes. */
+  const toolset = (withLinks: boolean) =>
+    new DesignToolset({
+      ...context(),
+      files: {
+        resolve: async () => social,
+        list: async () => ({ design: social, assets: new Map() }),
+        readManifest: async () => ({ manifest: { bindings: {}, template: 'blank' }, node: null, version: null }),
+        readArtboards: async () => [],
+        readKit: async () => ({ kit: null, folder: '/General/Company/brand', problem: 'No brand kit yet.', voice: null }),
+        createDesign: async () => ({ design: social, manifestNode: { id: 'm1' }, artboards: [], kit: { kit: null, folder: '/General/Company/brand', problem: 'No brand kit yet.' } }),
+      } as unknown as DesignFiles,
+      ...(withLinks ? { links: async () => links } : {}),
+    });
+
+  it('design_get_info and design_create answer with url', async () => {
+    const url = `${WEB}/w/acme/files/social-posts-4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b`;
+    const info = await toolset(true).getInfo({ path: node.path });
+    expect(info.result).toMatchObject({ path: node.path, url, template: 'blank', artboards: [] });
+    const made = await toolset(true).create({ path: node.path });
+    expect(made.result).toMatchObject({ path: node.path, url });
+  });
+
+  it('answers without url when the server has no links', async () => {
+    expect((await toolset(false).getInfo({ path: node.path })).result).not.toHaveProperty('url');
   });
 });

@@ -4,9 +4,10 @@ import { elapsed, firstName, plural } from "./format";
 import type { ActivityItem, Run, TaskSummary } from "./types";
 
 /*
- * How a task reads on cards and rows: its assignee, the orange strip of a running agent and the
- * indigo strip of a task waiting for review. Everything comes from the task list itself
- * (`running`, `lastRun`), so a board makes one request however many cards it shows.
+ * How a task reads on cards and rows: its assignee, the strip of a running agent (the halftone
+ * sea; amber words while it waits for a person) and the indigo strip of a task waiting for
+ * review. Everything comes from the task list itself (`running`, `lastRun`), so a board makes one
+ * request however many cards it shows.
  */
 
 /** The assignee, with agents named as the picker names them. */
@@ -16,11 +17,15 @@ export function assigneeOf(task: Pick<TaskSummary, "assignee">): TaskAssignee | 
   return assignee.type === "agent" ? { ...assignee, name: agentDisplayName(assignee) } : assignee;
 }
 
-/** "Claude Code for Alex", with how long it has run. Null when no agent is on the task. */
-export function runningOf(task: Pick<TaskSummary, "running">, now: Date): { agentName: string; startedFor: string; elapsed: string } | null {
+/** "Claude Code for Alex", with how long it has run, and whether it waits for a person. Null when no agent is on the task. */
+export function runningOf(
+  task: Pick<TaskSummary, "running"> & Partial<Pick<TaskSummary, "lastRun">>,
+  now: Date,
+): { agentName: string; startedFor: string; elapsed: string; waiting?: boolean } | null {
   const running = task.running;
   if (!running) return null;
-  return { agentName: running.agentName, startedFor: firstName(running.startedFor), elapsed: elapsed(running.startedAt, now) };
+  const waiting = runWaiting({ running, lastRun: task.lastRun ?? null });
+  return { agentName: running.agentName, startedFor: firstName(running.startedFor), elapsed: elapsed(running.startedAt, now), ...(waiting ? { waiting } : {}) };
 }
 
 /** Who reviews a task in review: the person it went back to, by first name. */
@@ -50,7 +55,7 @@ export function changedFilesLabel(task: Pick<TaskSummary, "status" | "running" |
   return plural(run.changedFiles, "file", "files");
 }
 
-/** The agent on the task waits for a person to answer an approval: a still dot, not the spinner. */
+/** The agent on the task waits for a person to answer an approval: it keeps its sea, in amber words. */
 export function runWaiting(task: Pick<TaskSummary, "running" | "lastRun">): boolean {
   return Boolean(task.running) && task.lastRun?.status === "waiting_approval";
 }

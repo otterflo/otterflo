@@ -3,7 +3,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { RunStatusIcon } from "@otterflo/ui/components/run-row";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import {
   Alert02Icon,
   AlertCircleIcon,
@@ -40,7 +40,10 @@ import { runPlaceNote } from "@/features/run-locations/words";
 import { BudgetStopNotice } from "@/features/spend/ask";
 import { dollars, duration, firstName, plural, timeAgo } from "./format";
 import { useAnswerApproval } from "./queries";
-import { furthestStatus, type RunApproval, type RunView } from "./run-events";
+import { isPlanTool, stepName, type NamePart } from "@otterflo/agent-registry/step-names";
+import { ChatItemsProvider } from "@/features/chats/chat-markdown";
+import { NameText, PlanLine } from "@/features/chats/work-line";
+import { furthestStatus, type RunApproval, type RunStep, type RunView } from "./run-events";
 import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
@@ -87,6 +90,12 @@ function lowerFirst(text: string): string {
   return text.charAt(0).toLowerCase() + text.slice(1);
 }
 
+/** A step as the chat's work line names it ("Reading brand.md", "Read brand.md"); a hidden one by its place only. */
+function cardStepName(step: RunStep, tense: "live" | "done"): NamePart[] {
+  if (step.hidden || !step.tool) return [step.title];
+  return stepName({ tool: step.tool, title: step.title, paths: step.paths, summary: step.summary, status: step.status }, tense);
+}
+
 export function RunCard({
   run,
   live,
@@ -119,7 +128,8 @@ export function RunCard({
   const forMe = run.startedBy.userId === me;
   const name = agentDisplayName(run.agent);
   const who = firstName(run.startedBy.name);
-  const steps = live?.steps ?? [];
+  // A plan step (TodoWrite, update_plan) has no line: the plan line moves instead.
+  const steps = (live?.steps ?? []).filter((step) => step.hidden || !step.tool || !isPlanTool(step.tool));
   const done = steps.filter((step) => step.status !== "running");
   const current = [...steps].reverse().find((step) => step.status === "running");
   const asking = (live?.approvals ?? []).filter((approval) => !approval.resolved);
@@ -138,13 +148,14 @@ export function RunCard({
 
   const right =
     state.status === "waiting_approval" ? (
-      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-agent-foreground">
-        <span className="size-1.5 rounded-full bg-agent" aria-hidden />
+      // It keeps its sea while it waits; the words turn amber.
+      <span className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-warning">
+        <HalftoneSea state="working" size="row" />
         {forMe ? "Waiting for you" : `Waiting for ${who}`}
       </span>
     ) : state.status === "running" ? (
-      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-agent-foreground">
-        <Spinner className="size-3" aria-hidden />
+      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-tint-foreground">
+        <HalftoneSea state="working" size="row" />
         {duration(run.startedAt ?? run.createdAt, null, now)}
       </span>
     ) : state.status === "queued" ? (
@@ -192,6 +203,8 @@ export function RunCard({
       <div className="flex flex-col px-3 pb-1.5">
         {/* Where it ran when that isn't where it was sent, and who pays now (contracts/run-locations.md). */}
         {place.waiting ? null : <RunPlaceNoteView fields={place} mine={forMe} workspaceName={workspace.name} agentName={name} harness={run.agent.harness} className="mb-1" />}
+        {/* The agent's plan, as the chat shows it: how far along, what it is on, the checklist. */}
+        {live?.plan?.length ? <PlanLine entries={live.plan} /> : null}
         {done.length > 0 ? (
           <button
             type="button"
@@ -212,7 +225,9 @@ export function RunCard({
         {open
           ? done.map((step) => (
               <div key={step.stepId} className="flex min-h-6 items-center gap-2 pl-7 text-xs text-muted-foreground">
-                <span className="min-w-0 flex-1 truncate">{step.title}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <NameText parts={cardStepName(step, "done")} />
+                </span>
                 {step.status === "error" ? <span className="text-destructive">Error</span> : null}
                 {step.status === "denied" ? <span>Not allowed</span> : null}
               </div>
@@ -220,13 +235,13 @@ export function RunCard({
           : null}
 
         {current && state.status === "running" ? (
-          <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
-            {current.title}
+          <Line icon={<HalftoneSea state="working" size="glyph" />} className="text-tint-foreground">
+            <NameText parts={cardStepName(current, "live")} />
           </Line>
         ) : null}
 
         {asking.map((approval) => (
-          <Line key={approval.id} icon={<span className="size-1.5 rounded-full bg-agent" />} className="text-agent-foreground">
+          <Line key={approval.id} icon={<span className="size-1.5 rounded-full bg-warning" />} className="font-medium text-warning">
             Asks to {lowerFirst(approval.title)}
           </Line>
         ))}
@@ -252,8 +267,8 @@ export function RunCard({
         ) : null}
 
         {state.status === "running" && !current && asking.length === 0 && !wait && !onMac.wait ? (
-          <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
-            {live?.streaming ? "Writing" : "Working"}
+          <Line icon={<HalftoneSea state="working" size="glyph" />} className="text-tint-foreground">
+            {live?.thinking ? "Thinking" : live?.streaming ? "Writing" : "Working"}
           </Line>
         ) : null}
 
@@ -360,12 +375,17 @@ export function RunCard({
   );
 
   // A run its runner ended is a card of its own: ⌘↵ starts it again while focus is in it.
-  return ending ? (
-    <ShortcutScope aria-label={`${name} on ${runnerName}, ended`} className="flex w-full flex-col rounded-xl border border-destructive/25 bg-background">
-      {content}
-    </ShortcutScope>
-  ) : (
-    <div className="flex w-full flex-col rounded-xl border border-border bg-background">{content}</div>
+  // Files and tasks its steps name open as a chat's do.
+  return (
+    <ChatItemsProvider>
+      {ending ? (
+        <ShortcutScope aria-label={`${name} on ${runnerName}, ended`} className="flex w-full flex-col rounded-xl border border-destructive/25 bg-background">
+          {content}
+        </ShortcutScope>
+      ) : (
+        <div className="flex w-full flex-col rounded-xl border border-border bg-background">{content}</div>
+      )}
+    </ChatItemsProvider>
   );
 }
 

@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import { folderKey } from '../../sharing/lib/hidden-parts.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
@@ -20,10 +21,23 @@ export interface SearchToolContext {
   reach: () => Promise<RunReach | null>;
   /** A storage token as the person and agent: a task run's reaches its team's folder only. */
   storageToken: () => Promise<string>;
+  /** Each result's page in the app (`url`), so an agent can link what it found. */
+  links?: WorkspaceLinksSource;
 }
 
-/** A result for agents: plain-text snippet, the team by name, and no empty fields. */
-function forAgent(hit: SearchHit): Record<string, unknown> {
+/** A result's page in the app: its task's, its chat's, or its file's. Null without links or an id. */
+export function resultUrl(hit: Pick<SearchHit, 'kind' | 'title' | 'path' | 'nodeId' | 'taskId' | 'chatId'>, links: WorkspaceLinks | null): string | null {
+  if (!links) return null;
+  if (hit.kind === 'chat') return hit.chatId ? links.chat({ id: hit.chatId, title: hit.title }) : null;
+  if (hit.kind === 'task' && hit.taskId) return links.task({ id: hit.taskId, title: hit.title });
+  if (!hit.nodeId) return null;
+  // A file's address is made from its name: the last part of its path.
+  const name = hit.path?.split('/').filter(Boolean).pop() ?? hit.title ?? '';
+  return links.file({ id: hit.nodeId, name });
+}
+
+/** A result for agents: plain-text snippet, the team by name, its page in the app, and no empty fields. */
+export function forAgent(hit: SearchHit, links: WorkspaceLinks | null = null): Record<string, unknown> {
   const shown: Record<string, unknown> = {
     kind: hit.kind,
     title: hit.title,
@@ -36,6 +50,7 @@ function forAgent(hit: SearchHit): Record<string, unknown> {
     matchedIn: hit.matchedIn,
     snippet: snippetText(hit.snippet),
     updatedAt: hit.updatedAt,
+    url: resultUrl(hit, links),
   };
   return Object.fromEntries(Object.entries(shown).filter(([, value]) => value !== null && value !== ''));
 }
@@ -100,8 +115,8 @@ export class SearchToolsFactory {
       if (error instanceof ScopeError) throw new ToolError(error.message);
       throw error;
     }
-    const page = await this.queries.search(workspaceId, scope, query, { limit: input.limit, cursor });
-    return { results: page.results.map(forAgent), nextCursor: page.nextCursor };
+    const [page, links] = await Promise.all([this.queries.search(workspaceId, scope, query, { limit: input.limit, cursor }), linksFrom(context.links)]);
+    return { results: page.results.map((hit) => forAgent(hit, links)), nextCursor: page.nextCursor };
   }
 
   private async grep(context: SearchToolContext, input: GrepToolInput): Promise<unknown> {

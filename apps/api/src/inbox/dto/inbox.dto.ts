@@ -84,6 +84,14 @@ export class InboxReviewDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   chatId: string | null;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '/Marketing/tasks/MKT-1 Draft launch emails.md',
+    description: 'A fix run\'s file (`kind: "fix"`), which it has instead of a chat or a task. Null for other runs.',
+  })
+  path: string | null;
+
   @ApiProperty({ type: ReviewAgentDto })
   agent: ReviewAgentDto;
 

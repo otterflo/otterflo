@@ -405,8 +405,17 @@ function RunLine({ run, workspaceId, now }: { run: Run; workspaceId: string; now
     failed: "Failed",
     stopped: "Stopped",
   };
+  // Beside the halftone sea: indigo while it works, amber while it asks the person.
   const tone =
-    status === "failed" ? "text-destructive" : status === "finished" ? "text-success" : isActive(status) ? "text-agent-foreground" : "text-muted-foreground";
+    status === "failed"
+      ? "text-destructive"
+      : status === "finished"
+        ? "text-success"
+        : status === "waiting_approval"
+          ? "text-warning"
+          : status === "running"
+            ? "text-tint-foreground"
+            : "text-muted-foreground";
   const body = (
     <>
       <span className="flex w-4 shrink-0 justify-center">

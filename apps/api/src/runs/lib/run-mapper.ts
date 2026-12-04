@@ -32,6 +32,7 @@ export function toRunDto(run: Run, startedByName: string, options: { contentHidd
     changedFiles: hidden ? [] : (run.changedFiles ?? []),
     conflicts: hidden ? [] : (run.conflicts ?? []),
     contentHidden: hidden,
+    path: !hidden && run.kind === 'fix' ? (run.writeScope?.path ?? null) : null,
     routineId: run.routineId ?? null,
     firingId: run.firingId ?? null,
     posts: run.posts === true,

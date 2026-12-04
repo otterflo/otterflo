@@ -101,6 +101,7 @@ describe('the Inbox reviews (e2e)', () => {
       kind: 'chat',
       taskId: null,
       chatId,
+      path: null,
       agent: { id: 'otterflo', name: 'Otterflo' },
       status: 'finished',
       finishedAt: expect.any(String),

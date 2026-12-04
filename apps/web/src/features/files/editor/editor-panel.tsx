@@ -17,6 +17,7 @@ import { KeepBar } from "@otterflo/ui/components/keep-bar";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -50,6 +51,7 @@ import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { NodeIcon } from "../node-icon";
+import { recordFileReviews } from "../file-reviews";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
@@ -63,6 +65,8 @@ import { SheetView } from "./sheet-view";
 import { TaskFileBody } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
+import { KeepAllFiles } from "@/features/runs/keep-all-files";
+import { useReviewActions, useToReview } from "@/features/runs/use-review";
 import { retryDelay } from "./autosave";
 import { Breadcrumb, SaveStatus } from "./file-bar";
 import { ViewingVersion } from "./viewing-version";
@@ -153,7 +157,7 @@ export function EditorPanel({
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
           const signal = working ? (
-            <Spinner className="size-3" aria-label="An agent is working on this" />
+            <HalftoneSea state="working" size="row" label="An agent is working on this" />
           ) : files.drafts[id] ? (
             <FileTabDot variant="unsaved" />
           ) : showsAgentEdit(tab, files.kept[id] ?? null) ? (
@@ -456,6 +460,8 @@ function FileEditor({
     setKeeping(true);
     store.keep(node.id, review.changes.latestVersion);
     setKeeping(false);
+    // On the server too, so the Keep follows the person and the Inbox counts it.
+    void recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "kept", agent: review.changes.agent }]);
   }
 
   async function rewind() {
@@ -469,11 +475,26 @@ function FileEditor({
     const ok = await actions.restore(node.id, baseVersion);
     setRewinding(false);
     if (ok) {
+      void recordFileReviews(workspaceId, [{ nodeId: node.id, version: latestVersion, decision: "rewound", agent, rewoundTo: baseVersion }]);
       toast(`Rewound ${agent.name}'s changes`, {
         action: { label: "Undo", onClick: () => void actions.restore(node.id, latestVersion) },
       });
     }
   }
+
+  // The same agent's changes waiting in other files: Keep all of them from here.
+  const toReview = useToReview();
+  const reviewActions = useReviewActions();
+  const group = review ? toReview.groupOf(node.id) : null;
+  const keepAllExtra =
+    group && group.files.length > 1 ? (
+      <KeepAllFiles
+        group={group}
+        currentId={node.id}
+        onKeepAll={() => reviewActions.keepAll(group.files)}
+        onOpenFile={(file) => actions.open(file.nodeId)}
+      />
+    ) : undefined;
 
   const saveState = conflict || failures > 0 || hold ? "unsaved" : draft || saving ? "saving" : "saved";
   const textValue = draft?.text ?? text.data?.text ?? "";
@@ -607,6 +628,7 @@ function FileEditor({
           onKeep={() => void keep()}
           rewinding={rewinding}
           keeping={keeping}
+          extra={keepAllExtra}
         />
       ) : null}
       <AlertDialog open={confirmDiscardNew} onOpenChange={setConfirmDiscardNew}>
@@ -625,6 +647,8 @@ function FileEditor({
               shortcut="mod+backspace"
               onClick={async () => {
                 setConfirmDiscardNew(false);
+                // Recorded first: once the file is gone, it can't be.
+                if (review) await recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "rewound", agent: review.changes.agent }]);
                 await actions.remove(node.id);
               }}
             >

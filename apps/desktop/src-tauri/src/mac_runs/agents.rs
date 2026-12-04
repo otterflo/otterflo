@@ -125,6 +125,19 @@ pub const CLAUDE_TAKEN_OUT: [&str; 19] = [
 /// `codex-acp` passes to the app-server's `initialize`.
 pub const ENTRYPOINT: &str = "otterflo";
 
+/// Claude Code's to-do tools (`TodoWrite`, or the Task tools) in the runs Otterflo starts: it
+/// offers them by default only on some models, and its plan reaches the run through them, as ACP
+/// `plan` updates. An environment variable of the run's process, never the person's settings.
+pub const ENABLE_TODO_TOOLS: (&str, &str) = ("CLAUDE_CODE_ENABLE_TODO_TOOLS", "1");
+
+/// Claude Code's settings for a run, passed with the run's session (the adapter's
+/// `_meta.claudeCode.options.settings`, Claude Code's `--settings`), never written to the
+/// person's own settings files: its thinking summarized rather than left out
+/// (`showThinkingSummaries`), so the run passes it on as `thought.delta`.
+pub fn claude_run_settings() -> serde_json::Value {
+    serde_json::json!({ "showThinkingSummaries": true })
+}
+
 impl Harness {
     /// Every agent a Mac runs, in D19's order.
     pub const ALL: [Harness; 3] = [Harness::ClaudeCode, Harness::Codex, Harness::Antigravity];
@@ -294,6 +307,7 @@ impl AgentInfo {
             Harness::ClaudeCode => vec![
                 ("CLAUDE_CODE_EXECUTABLE".to_string(), cli.display().to_string()),
                 ("CLAUDE_CODE_ENTRYPOINT".to_string(), ENTRYPOINT.to_string()),
+                (ENABLE_TODO_TOOLS.0.to_string(), ENABLE_TODO_TOOLS.1.to_string()),
             ],
             Harness::Codex => vec![("CODEX_PATH".to_string(), cli.display().to_string())],
             Harness::Antigravity => Vec::new(),

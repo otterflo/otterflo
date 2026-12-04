@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
-import { Spinner } from "@otterflo/ui/components/spinner";
-import { StatusDot, StatusItem } from "@otterflo/ui/components/status-bar";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { StatusItem } from "@otterflo/ui/components/status-bar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   AlertCircleIcon,
@@ -13,6 +13,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authorLabel, firstName } from "@/lib/storage/authors";
 import { useTreeSyncStatus } from "@/lib/storage/workspace-storage";
 import { at } from "@/lib/links";
+import type { AgentActivityEntry } from "./runtime/agent-activity";
 import { useAgentActivity, useSyncActivity } from "./runtime/workspace-runtime";
 
 /*
@@ -100,22 +101,33 @@ export function RunnerStatus() {
 }
 
 /**
- * Agents at work (W04, W24): the orange spinner and "Claude Code for Alex", or "2 agents for
- * Alex". A run waiting for the person's answer comes first (W06): an orange dot and "Claude Code
- * is waiting for you", which opens the Inbox.
+ * Agents at work (W04, W24): the halftone sea and "Claude Code for Alex", or "2 agents for Alex",
+ * in indigo. A run waiting for the person's answer comes first (W06): it keeps its sea, and
+ * "Claude Code is waiting for you" is amber, as in the Running list; it opens the Inbox.
  */
 export function AgentStatus() {
   const { agents } = useAgentActivity();
   const { me } = useActiveWorkspace();
   const navigate = useNavigate();
-  const waiting = agents.find((entry) => entry.waiting && entry.userId === me.user.id);
+  return <AgentStatusView agents={agents} viewerId={me.user.id} onOpenInbox={() => void navigate(at.inbox())} />;
+}
+
+/** What AgentStatus shows, from the agents at work: no data of its own, so the dev gallery can draw it. */
+export function AgentStatusView({
+  agents,
+  viewerId,
+  onOpenInbox,
+}: {
+  agents: readonly Pick<AgentActivityEntry, "agent" | "userId" | "userName" | "waiting">[];
+  viewerId: string;
+  onOpenInbox: () => void;
+}) {
+  const waiting = agents.find((entry) => entry.waiting && entry.userId === viewerId);
   if (waiting) {
     return (
       <Tooltip>
-        <TooltipTrigger
-          render={<StatusItem tone="agent" render={<button type="button" />} onClick={() => void navigate(at.inbox())} />}
-        >
-          <StatusDot tone="agent" />
+        <TooltipTrigger render={<StatusItem tone="warning" render={<button type="button" />} onClick={onOpenInbox} />}>
+          <HalftoneSea state="working" size="row" />
           {waiting.agent.name} is waiting for you
         </TooltipTrigger>
         <TooltipContent side="top">Open the Inbox</TooltipContent>
@@ -129,8 +141,8 @@ export function AgentStatus() {
     ? `${agents.length} agents for ${firstName(first.userName)}`
     : authorLabel({ name: first.userName, agent: first.agent });
   return (
-    <StatusItem tone="agent">
-      <Spinner className="size-3" aria-label="Working" />
+    <StatusItem tone="working">
+      <HalftoneSea state="working" size="row" label="Working" />
       {label}
       {agents.length > 1 && !onePerson ? <span className="text-muted-foreground">+{agents.length - 1}</span> : null}
     </StatusItem>

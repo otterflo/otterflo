@@ -36,7 +36,7 @@ interface DropTarget {
 /**
  * The team board (W13): a column per status. Cards drag between and within columns; a drop sends
  * the new rank (and status) with the version the card was based on. A running agent shows the
- * orange strip, a task waiting for review the indigo one. A task file that doesn't read cleanly
+ * strip with the halftone sea, a task waiting for review the indigo one. A task file that doesn't read cleanly
  * never leaves the board (W72a): it keeps its last good column with a "Needs fixing" chip, or
  * waits in the "Needs fixing" column first when it never read as a task.
  */

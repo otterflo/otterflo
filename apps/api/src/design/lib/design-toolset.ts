@@ -22,6 +22,7 @@ import {
   sanitizeArtboard,
   serializeNode,
 } from '@otterflo/design';
+import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { DesignEvent, Who } from './design-events.js';
 import { type BrandKitRead, cleanPath, DesignError, type DesignFiles, type DesignListing, type DesignRef, type LoadedArtboard } from './design-files.js';
@@ -38,6 +39,8 @@ export interface DesignToolContext {
   publish(designNodeId: string, event: DesignEvent): Promise<void>;
   /** A data source's name, for bindings (never its values). */
   sourceName?(sourceId: string): Promise<string | null>;
+  /** The design's page in the app (`url` in design_create and design_get_info), so an agent can link it. */
+  links?: WorkspaceLinksSource;
 }
 
 /** Properties a bare number means as it is; for every other property a number is px. */
@@ -156,6 +159,12 @@ export class DesignToolset {
     return this.context.files;
   }
 
+  /** `url`: the design's page in the app, or nothing without links. */
+  private async urlOf(design: DesignRef): Promise<{ url?: string }> {
+    const links = await linksFrom(this.context.links);
+    return links ? { url: links.file(design.node) } : {};
+  }
+
   /** The kit a manifest names, read once per request. */
   kit(manifest: DesignManifest | null): Promise<BrandKitRead> {
     const folder = typeof manifest?.brandKit === 'string' ? manifest.brandKit : '';
@@ -193,6 +202,7 @@ export class DesignToolset {
       changed: [made.design.node.id, made.manifestNode.id, ...made.artboards.map((a) => a.node.id)],
       result: {
         path: made.design.path,
+        ...(await this.urlOf(made.design)),
         artboards: made.artboards.map(artboardInfo),
         brandKit: made.kit.kit ? { folder: made.kit.folder, found: true } : { folder: made.kit.folder, found: false, problem: made.kit.problem },
         next: 'Read design_get_info for the kit, then change the text and layout with design_write_html, design_update_styles and design_set_text.',
@@ -220,6 +230,7 @@ export class DesignToolset {
       design,
       result: {
         path: design.path,
+        ...(await this.urlOf(design)),
         template: manifest.template ?? null,
         artboards: artboards.map(artboardInfo),
         brandKit: kitInfo(kit),

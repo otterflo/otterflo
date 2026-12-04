@@ -17,6 +17,7 @@ import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
 import { DesktopAccountMenu } from "@/features/desktop/account-menu";
 import { isDesktop } from "@/features/desktop/bridge";
+import { RunningActivityItem } from "@/features/runs/running-popover";
 import { AccountMenu } from "./account-menu";
 import { activeActivityId } from "./activity";
 import { ActivityBar } from "./activity-bar";
@@ -169,6 +170,8 @@ export function ShellLayout() {
           onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
           footer={
             <>
+              {/* Every agent at work and every change waiting for Keep (features/runs). */}
+              <RunningActivityItem />
               <HelpMenu />
               {/* In the Otterflo app: every signed-in account (D11). */}
               {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}

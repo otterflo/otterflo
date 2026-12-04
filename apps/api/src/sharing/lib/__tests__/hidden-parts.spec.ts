@@ -146,6 +146,54 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(view.usedRoots()).toEqual([GENERAL, FINANCE, DESIGN]);
   });
 
+  it("hides the agent's thinking and plan where its words would be, and a shown step's paths the reader can't open", () => {
+    const view = new RunEventsView(member, [GENERAL, FINANCE, DESIGN]);
+    const shown = (e: StoredRunEvent) => view.view(e).data;
+    const plan = { entries: [{ content: 'Read the plan', status: 'in_progress' }] };
+
+    // Before the run used anything hidden, both show as they are.
+    expect(shown(event('thought.delta', { text: 'The plan first.' }))).toEqual({ text: 'The plan first.' });
+    expect(shown(event('plan.updated', plan))).toEqual(plan);
+    // A step the reader sees keeps the paths in folders they open, before and after it ends.
+    const paths = ['/General/plan.md', '/Finance/q4.md', '/Design/brief.md'];
+    expect(shown(event('step.started', { stepId: 's1', tool: { name: 'grep', server: 'sandbox' }, title: 'Search files', roots: [GENERAL, DESIGN], paths }))).toEqual({
+      stepId: 's1',
+      tool: { name: 'grep', server: 'sandbox' },
+      title: 'Search files',
+      paths: ['/General/plan.md', '/Design/brief.md'],
+    });
+    expect(shown(event('step.finished', { stepId: 's1', status: 'ok', summary: 'Done', paths }))).toEqual({
+      stepId: 's1',
+      status: 'ok',
+      summary: 'Done',
+      paths: ['/General/plan.md', '/Design/brief.md'],
+    });
+    // A hidden step names no paths at all.
+    expect(shown(event('step.started', { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE], paths: ['/Finance/q4.md'] }))).toEqual({
+      stepId: 's2',
+      hidden: true,
+      source: 'Finance',
+    });
+    expect(shown(event('step.finished', { stepId: 's2', status: 'ok', summary: 'Version 7', paths: ['/Finance/q4.md'] }))).toEqual({
+      stepId: 's2',
+      status: 'ok',
+      hidden: true,
+      source: 'Finance',
+    });
+    // After it, the thinking and the plan may carry what the agent read: hidden, with the folder's name.
+    expect(shown(event('thought.delta', { text: 'Revenue was up 12%.' }))).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(shown(event('plan.updated', { entries: [{ content: 'Explain the 12% rise', status: 'pending' }] }))).toEqual({
+      hidden: true,
+      sources: ['Finance'],
+      dataSources: [],
+    });
+    // A reader who opens every folder sees them all.
+    const all = new RunEventsView(owner, []);
+    all.view(event('step.started', { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE], paths: ['/Finance/q4.md'] }));
+    expect(all.view(event('thought.delta', { text: 'Revenue was up 12%.' })).data).toEqual({ text: 'Revenue was up 12%.' });
+    expect(all.view(event('step.finished', { stepId: 's2', status: 'ok', summary: 'Version 7', paths: ['/Finance/q4.md'] })).data).toMatchObject({ paths: ['/Finance/q4.md'] });
+  });
+
   it('shows everything to a reader who can open every folder the run used, without `roots`', () => {
     const view = new RunEventsView(owner, []);
     const step = event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] });

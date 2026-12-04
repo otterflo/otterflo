@@ -72,7 +72,7 @@ function FileTab({
   /** The file's 14px icon. */
   icon?: React.ReactNode
   label: React.ReactNode
-  /** A 6px dot or a 12px spinner after the name (agent changed it, unsaved, agent writing). */
+  /** A 6px dot or the 12px-high halftone sea after the name (agent changed it, unsaved, agent writing). */
   signal?: React.ReactNode
   onSelect?: () => void
   onClose?: () => void

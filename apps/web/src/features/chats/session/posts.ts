@@ -3,6 +3,7 @@ import { duration, firstName } from "../format";
 import { hiddenNames } from "../hidden-text";
 import type { RunState, StepView } from "../run-state";
 import type { Approval, Run } from "../run-types";
+import { stepTextOf, thoughtLabel } from "../work-lines";
 
 /*
  * Posts and the session (contracts/agent-runs.md, "Posts and the session"; W47). In a run with
@@ -152,30 +153,21 @@ export function statusLine(state: RunState, agentName: string, viewerId: string)
   return `${agentName} is working${doing ? `: ${doing}` : ""}${count}`;
 }
 
-/** "Read plan.md" → "reading plan.md"; the step's title, lower-cased at its start, otherwise. */
+/**
+ * How the live line looks: `queued` (a flat, gray sea), `working` (the moving sea, indigo words)
+ * or `waiting` for someone's approval (it keeps its sea; the words turn amber). Null once it ended.
+ */
+export function statusTone(state: RunState): "queued" | "working" | "waiting" | null {
+  if (state.ended || state.status === null || !["queued", "running", "waiting_approval"].includes(state.status)) return null;
+  if (state.status === "queued") return "queued";
+  return pendingApproval(state) ? "waiting" : "working";
+}
+
+/** What a running step does, as the run view names it, lower-cased at its start: "reading plan.md". */
 function stepVerb(step: StepView): string {
   if (stepKind(step) === "post") return "posting";
-  const title = step.title.trim();
-  const match = /^(Read|Save|List|Search|Query|Queried|Restore|Create|Update|Find|Grep|Run|Edit|Write|Fetch)\b\s*(.*)$/.exec(title);
-  if (!match) return title ? title[0]!.toLowerCase() + title.slice(1) : "working";
-  const verbs: Record<string, string> = {
-    Read: "reading",
-    Save: "saving",
-    List: "listing",
-    Search: "searching",
-    Query: "querying",
-    Queried: "querying",
-    Restore: "restoring",
-    Create: "creating",
-    Update: "updating",
-    Find: "finding",
-    Grep: "searching",
-    Run: "running",
-    Edit: "editing",
-    Write: "writing",
-    Fetch: "fetching",
-  };
-  return `${verbs[match[1]!]}${match[2] ? ` ${match[2]}` : ""}`;
+  const name = stepTextOf(step, "live");
+  return name ? name[0]!.toLowerCase() + name.slice(1) : "working";
 }
 
 /**
@@ -236,10 +228,12 @@ export function sessionLog(state: RunState, agentName: string): string {
     if (block.kind === "text") {
       if (block.hidden) lines.push(`(hidden: used ${hiddenNames(block.hidden, block.hiddenDataSources, block.hiddenPlugins) || "a folder you can't open"})`);
       else if (block.text.trim()) lines.push(...block.text.trim().split("\n").map((line) => `> ${line}`));
+    } else if (block.kind === "thought") {
+      lines.push(block.hidden ? "- thinking (hidden)" : `- ${thoughtLabel(block).toLowerCase()}`);
     } else if (block.kind === "steps") {
       for (const step of block.steps) {
         if (step.hidden !== undefined) lines.push(`- hidden step (used ${step.hidden})`);
-        else lines.push(`- [${step.status}] ${step.title}${step.summary ? ` — ${step.summary}` : ""}`);
+        else lines.push(`- [${step.status}] ${stepTextOf(step)}${step.summary ? ` — ${step.summary}` : ""}`);
       }
     } else {
       const approval = state.approvals[block.approvalId];

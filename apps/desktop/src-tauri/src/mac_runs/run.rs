@@ -227,6 +227,9 @@ pub trait RunIo: Send + Sync {
     /// A repo's branch moved on GitHub (`POST /v1/runner/runs/:runId/github/pushes`, with
     /// `{ mountId, branch, before, after, commits, forced }`).
     async fn pushed(&self, _push: &Value) {}
+    /// The conversation's branch was made in a repo's worktree, the first time the agent changed
+    /// it (`POST /v1/runner/runs/:runId/github/branches`, with `{ mountId, branch }`).
+    async fn branch_made(&self, _branch: &Value) {}
 }
 
 /// How to start an agent's ACP adapter here (`AgentInfo::command`).
@@ -381,6 +384,76 @@ pub fn workspace_path(path: &Path, roots: &[PathBuf]) -> Option<String> {
     })
 }
 
+/// The arguments a step's `paths` reads, ACP `locations` aside, as the runner's do: Claude Code's
+/// `file_path` and `notebook_path`, OpenCode's `filePath`, and Otterflo's tools' `path` and `paths`.
+const STEP_PATH_ARGS: [&str; 5] = ["path", "file_path", "filePath", "notebook_path", "paths"];
+/// The most paths a step's `paths` names.
+pub const MAX_STEP_PATHS: usize = 64;
+/// The longest path a step's `paths` keeps; a longer one is left out.
+const MAX_PATH_CHARS: usize = 4096;
+/// The longest plan entry kept, in characters.
+const PLAN_ENTRY_CHARS: usize = 2000;
+/// The most entries a plan keeps.
+pub const MAX_PLAN_ENTRIES: usize = 100;
+
+/// What is below `folder` in `path`, part by part, when `path` is the folder or inside it (in any
+/// letter case, as `repos::inside` compares).
+fn below(path: &Path, folder: &Path) -> Option<Vec<String>> {
+    if !repo_work::inside(path, folder) {
+        return None;
+    }
+    let parts = |path: &Path| -> Vec<String> {
+        path.components().filter(|part| !matches!(part, Component::CurDir)).map(|part| part.as_os_str().to_string_lossy().into_owned()).collect()
+    };
+    Some(parts(path).split_off(parts(folder).len()))
+}
+
+/// The workspace path of `rest` inside the workspace folder `base` (`/Engineering/app`).
+fn under(base: &str, rest: &[String]) -> String {
+    let base = base.trim_end_matches('/');
+    match (base.is_empty(), rest.is_empty()) {
+        (true, true) => "/".into(),
+        (true, false) => format!("/{}", rest.join("/")),
+        (false, true) => base.into(),
+        (false, false) => format!("{base}/{}", rest.join("/")),
+    }
+}
+
+/// A path an Otterflo tool took: a workspace path already, kept when it is absolute, without `..`.
+fn otterflo_path(value: &str) -> Option<String> {
+    let value = value.trim();
+    if !value.starts_with('/') || value.contains(['\0', '\n', '\r']) {
+        return None;
+    }
+    let parts: Vec<&str> = value.split('/').filter(|part| !part.is_empty() && *part != ".").collect();
+    (!parts.contains(&"..")).then(|| format!("/{}", parts.join("/")))
+}
+
+/// An ACP `plan` update's entries, as `plan.updated` sends them: `{ content, status }`, the status
+/// `pending`, `in_progress` or `completed` (another counts as pending), without empty ones, at
+/// most `MAX_PLAN_ENTRIES`.
+pub fn plan_entries(update: &Value) -> Vec<Value> {
+    update
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let content = entry.get("content").and_then(Value::as_str)?.trim();
+            if content.is_empty() {
+                return None;
+            }
+            let status = match entry.get("status").and_then(Value::as_str) {
+                Some("in_progress") => "in_progress",
+                Some("completed") => "completed",
+                _ => "pending",
+            };
+            Some(json!({ "content": rules::clip(content, PLAN_ENTRY_CHARS), "status": status }))
+        })
+        .take(MAX_PLAN_ENTRIES)
+        .collect()
+}
+
 // The session: Claude Code's side of the run -------------------------------------------------------
 
 struct Step {
@@ -424,6 +497,8 @@ struct SessionState {
     /// Steps that push a conversation's branch, by step id, with the repo's mount id: once one
     /// completes, the API hears of the push.
     push_steps: HashMap<String, String>,
+    /// The plan sent last (`plan.updated`'s entries): the same plan again sends nothing.
+    plan: Option<Value>,
 }
 
 pub struct Session {
@@ -556,6 +631,7 @@ impl Session {
             "stepId": id,
             "tool": { "name": step.tool.name, "server": step.tool.server },
             "title": rules::title(&step.tool, &step.call, &self.folder),
+            "paths": self.step_paths(step),
         });
         self.outbox.push("step.started", data);
     }
@@ -567,7 +643,85 @@ impl Session {
             return;
         }
         step.finished = true;
-        self.outbox.push("step.finished", json!({ "stepId": id, "status": status, "summary": rules::clip(summary, 200) }));
+        let paths = self.step_paths(step);
+        self.outbox.push("step.finished", json!({ "stepId": id, "status": status, "summary": rules::clip(summary, 200), "paths": paths }));
+    }
+
+    /// A path the agent named as the workspace path it stands for (`/Marketing/brand.md`):
+    /// - in a conversation's worktree (`~/Otterflo/.repos/.worktrees/<conversation>/<mount path>`,
+    ///   `<folder>/.otterflo/worktrees/…`), or in a repo's clone behind a drive's link: the repo's
+    ///   mount path and the file inside;
+    /// - under the workspace's root on this Mac (a drive's, or a workspace folder's), except the
+    ///   app's own `.otterflo` folder there.
+    ///
+    /// A relative path is read from the run's folder. None for anything else.
+    fn workspace_path_of(&self, named: &str) -> Option<String> {
+        let named = named.trim();
+        if named.is_empty() || named.contains(['\0', '\n', '\r']) || named.starts_with('~') {
+            return None;
+        }
+        let mut path = PathBuf::from(named);
+        if path.is_relative() {
+            path = self.folder.join(path);
+        }
+        let resolved = repo_work::resolve(&path, &self.folder);
+        if let Some(repos) = self.repos.get() {
+            for worktree in &repos.worktrees {
+                for place in [&worktree.path, &worktree.clone] {
+                    if let Some(rest) = below(&resolved, place) {
+                        return Some(under(&worktree.repo.path, &rest));
+                    }
+                }
+            }
+        }
+        let workspace = workspace_path(&path, &self.roots).or_else(|| workspace_path(&resolved, &self.roots))?;
+        let own = workspace.split('/').nth(1).is_some_and(|first| first.eq_ignore_ascii_case(".otterflo"));
+        (!own).then_some(workspace)
+    }
+
+    /// `step.*`'s `paths`: the workspace paths a step acts on, from ACP `locations` and its input's
+    /// path arguments (`STEP_PATH_ARGS`), each once, in order, at most `MAX_STEP_PATHS`. Claude
+    /// Code's own tools name files on this Mac (`workspace_path_of`); Otterflo's tools take
+    /// workspace paths; another server's paths are its own. Arguments the agent cut aren't read.
+    fn step_paths(&self, step: &Step) -> Vec<String> {
+        let server = step.tool.server.as_str();
+        if server != "sandbox" && server != rules::OTTERFLO_SERVER {
+            return Vec::new();
+        }
+        let mut named: Vec<&str> = step
+            .call
+            .get("locations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|location| location.get("path").and_then(Value::as_str))
+            .collect();
+        let input = step.call.get("rawInput").and_then(Value::as_object);
+        if let Some(input) = input.filter(|input| input.get("inputTruncated") != Some(&Value::Bool(true))) {
+            for key in STEP_PATH_ARGS {
+                match input.get(key) {
+                    Some(Value::String(path)) => named.push(path),
+                    Some(Value::Array(items)) => named.extend(items.iter().filter_map(Value::as_str)),
+                    _ => {}
+                }
+            }
+        }
+        let mut paths: Vec<String> = Vec::new();
+        for path in named {
+            if paths.len() == MAX_STEP_PATHS {
+                break;
+            }
+            let workspace = match server {
+                "sandbox" => self.workspace_path_of(path),
+                _ => otterflo_path(path),
+            };
+            if let Some(workspace) = workspace.filter(|workspace| workspace.chars().count() <= MAX_PATH_CHARS)
+                && !paths.contains(&workspace)
+            {
+                paths.push(workspace);
+            }
+        }
+        paths
     }
 
     fn close_steps(&self, summary: &str) {
@@ -595,14 +749,22 @@ impl Session {
         }
         paths.extend(rules::first_path(call));
         let session = state.session_id.clone();
+        let mut in_worktrees = Vec::new();
         for named in paths {
             let mut path = PathBuf::from(&named);
             if path.is_relative() {
                 path = self.folder.join(path);
             }
-            // A worktree's files are git's, like a repo folder's.
-            if self.repos.get().is_some_and(|repos| repos.worktree_holding(&repo_work::resolve(&path, &self.folder)).is_some()) {
-                continue;
+            // A worktree's files are git's, like a repo folder's. A first change there that wasn't
+            // asked about makes the conversation's branch now.
+            if let Some(repos) = self.repos.get() {
+                let resolved = repo_work::resolve(&path, &self.folder);
+                if let Some(worktree) = repos.worktree_holding(&resolved) {
+                    if !repos.on_branch(&worktree.repo.mount_id) {
+                        in_worktrees.push(resolved);
+                    }
+                    continue;
+                }
             }
             let Some(workspace) = workspace_path(&path, &self.roots) else { continue };
             if state.changed.contains(&workspace) {
@@ -611,6 +773,31 @@ impl Session {
             self.io.edited(&crate::hook_protocol::normalize(&path), session.as_deref());
             state.changed.push(workspace);
         }
+        if !in_worktrees.is_empty()
+            && let Some(repos) = self.repos.get().cloned()
+        {
+            let io = self.io.clone();
+            tokio::spawn(async move {
+                repos.changing(&in_worktrees).await;
+                for branch in repos.branches_to_tell() {
+                    io.branch_made(&branch).await;
+                }
+            });
+        }
+    }
+
+    /// The API hears of the branches the run made, in the background.
+    fn tell_branches_later(&self, repos: &RunRepos) {
+        let made = repos.branches_to_tell();
+        if made.is_empty() {
+            return;
+        }
+        let io = self.io.clone();
+        tokio::spawn(async move {
+            for branch in made {
+                io.branch_made(&branch).await;
+            }
+        });
     }
 
     fn tool_update(&self, update: &Value) {
@@ -691,6 +878,31 @@ impl Session {
         self.outbox.push("message.delta", json!({ "text": delta }));
     }
 
+    /// The agent's thinking (`agent_thought_chunk`), passed on as it streams (`thought.delta`).
+    /// It is no part of the run's message or summary.
+    fn thought_chunk(&self, update: &Value) {
+        let content = update.get("content");
+        if content.and_then(|c| c.get("type")).and_then(Value::as_str) != Some("text") {
+            return;
+        }
+        if let Some(text) = content.and_then(|c| c.get("text")).and_then(Value::as_str).filter(|text| !text.is_empty()) {
+            self.outbox.push("thought.delta", json!({ "text": text }));
+        }
+    }
+
+    /// The agent's plan (ACP `plan`), passed on whole each time it changes (`plan.updated`).
+    fn plan(&self, update: &Value) {
+        let entries = Value::Array(plan_entries(update));
+        {
+            let mut state = self.state.lock().unwrap();
+            if state.plan.as_ref() == Some(&entries) {
+                return;
+            }
+            state.plan = Some(entries.clone());
+        }
+        self.outbox.push("plan.updated", json!({ "entries": entries }));
+    }
+
     /// The plan's window, when the adapter's usage report carries it (`_meta["_claude/rateLimit"]`).
     fn usage_update(&self, update: &Value) {
         let Some(limit) = PlanLimit::from_update(update) else { return };
@@ -766,7 +978,8 @@ impl Session {
             && !step.finished
         {
             step.finished = true;
-            self.outbox.push("step.finished", json!({ "stepId": id, "status": "denied", "summary": summary }));
+            let paths = self.step_paths(step);
+            self.outbox.push("step.finished", json!({ "stepId": id, "status": "denied", "summary": summary, "paths": paths }));
         }
     }
 
@@ -867,9 +1080,14 @@ impl Session {
         if internal {
             return choose("allow_once");
         }
-        // The repos' own folders stay as the person left them; a push is the rule git_push's.
+        // The repos' own folders stay as the person left them; a push is the rule git_push's. A
+        // first change to a repo makes the conversation's branch there.
         let verdict = match self.repos.get() {
-            Some(repos) => repos.judge(&tool, &step_call, &self.folder).await,
+            Some(repos) => {
+                let verdict = repos.judge(&tool, &step_call, &self.folder).await;
+                self.tell_branches_later(repos);
+                verdict
+            }
             None => Verdict::Usual,
         };
         let (tool, push_mount, card_title, card_call) = match verdict {
@@ -953,6 +1171,8 @@ impl Handler for Session {
         let Some(update) = params.get("update") else { return };
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message_chunk") => self.message_chunk(update),
+            Some("agent_thought_chunk") => self.thought_chunk(update),
+            Some("plan") => self.plan(update),
             Some("tool_call" | "tool_call_update") => self.tool_update(update),
             Some("usage_update") => self.usage_update(update),
             _ => {}
@@ -1106,6 +1326,10 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
         ],
     }]);
     let mut params = json!({ "cwd": session.folder, "mcpServers": servers });
+    // Claude Code's settings for this run only, through its adapter: its thinking summarized.
+    if harness == Harness::ClaudeCode {
+        params["_meta"] = json!({ "claudeCode": { "options": { "settings": super::agents::claude_run_settings() } } });
+    }
     // Otterflo's own lines go only where Antigravity takes a client's instructions, and only when
     // it says it does; never in the person's prompt, never replacing its own.
     let appends = init.pointer("/agentCapabilities/_meta/antigravity/systemPrompt/append").and_then(Value::as_bool) == Some(true);
@@ -1415,6 +1639,10 @@ pub async fn save_for_move(session: &Session, repos: &RunRepos, deadline: Instan
     let unpushed = |saved: &mut Saved, worktree: &repo_work::Worktree, reason: &str| {
         saved.unpushed.push(json!({ "mountId": worktree.repo.mount_id, "branch": worktree.repo.branch, "reason": reason }));
     };
+    // A worktree with no branch yet that holds work gets the conversation's branch first. The API
+    // hears of it in the background, so the move's time goes to the pushes.
+    let _ = tokio::time::timeout(left(), repos.branch_where_changed()).await;
+    session.tell_branches_later(repos);
     for worktree in &repos.worktrees {
         if left().is_zero() {
             unpushed(&mut saved, worktree, out_of_time);
@@ -1493,10 +1721,21 @@ async fn prepare_repos(setup: RepoSetup, spec: &RunSpec) -> Option<Arc<RunRepos>
     Some(Arc::new(repo_work::prepare(setup, &conversation, &spec.repos, unix_seconds()).await))
 }
 
-/// The run's end for its repos (contracts/github.md, "On a Mac"): when the agent finished, a
-/// task's leftovers are committed and what is committed and not on GitHub is pushed, under the
-/// rule `git_push`; then the API hears of each branch that moved on GitHub in this run.
+/// The API hears of the branches the run made, now.
+async fn tell_branches(session: &Session, repos: &RunRepos) {
+    for branch in repos.branches_to_tell() {
+        session.io.branch_made(&branch).await;
+    }
+}
+
+/// The run's end for its repos (contracts/github.md, "On a Mac"): a worktree with no branch yet
+/// that holds changes or commits of its own gets the conversation's branch, and the API hears of
+/// it. Then, when the agent finished, a task's leftovers are committed and what is committed and
+/// not on GitHub is pushed, under the rule `git_push`, where the branch exists; then the API hears
+/// of each branch that moved on GitHub in this run.
 pub async fn finish_repos(session: &Session, repos: &RunRepos, outcome: &Outcome) {
+    repos.branch_where_changed().await;
+    tell_branches(session, repos).await;
     if let Outcome::Finished(summary) = outcome {
         if session.spec.kind == "task" {
             let author = format!("{} for {}", session.spec.harness.name(), session.spec.person_name.trim());
@@ -1667,6 +1906,8 @@ pub mod tests {
         pub signed_out: StdMutex<u32>,
         /// The pushes the API heard of.
         pub pushes: StdMutex<Vec<Value>>,
+        /// The branches the API heard were made.
+        pub branches: StdMutex<Vec<Value>>,
     }
 
     #[async_trait]
@@ -1697,6 +1938,9 @@ pub mod tests {
         }
         async fn pushed(&self, push: &Value) {
             self.pushes.lock().unwrap().push(push.clone());
+        }
+        async fn branch_made(&self, branch: &Value) {
+            self.branches.lock().unwrap().push(branch.clone());
         }
     }
 
@@ -2052,8 +2296,15 @@ pub mod tests {
         assert_eq!((server["type"].as_str(), server["name"].as_str()), (Some("http"), Some("otterflo")));
         assert_eq!(server["headers"][0], json!({ "name": "Authorization", "value": "Bearer ofr_run" }));
         assert_eq!(server["headers"][1], json!({ "name": "Otterflo-Run-Lease", "value": "ofrl_lease" }));
+        // This run's own settings for Claude Code, through its adapter: its thinking summarized.
+        assert_eq!(new["params"]["_meta"], json!({ "claudeCode": { "options": { "settings": { "showThinkingSummaries": true } } } }));
         assert_eq!(prompt["params"]["prompt"][0]["text"], "Write the notes");
 
+        // Its thinking and its plan pass through; the same plan again sends nothing.
+        fake.update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "The notes go in Development." } })).await;
+        let plan = |status: &str| json!({ "sessionUpdate": "plan", "entries": [{ "content": "Write notes.md", "priority": "high", "status": status }] });
+        fake.update(plan("in_progress")).await;
+        fake.update(plan("in_progress")).await;
         fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Looking at the plan." } })).await;
         let file = h.session.folder.join("notes.md");
         let call = json!({ "toolCallId": "t1", "kind": "edit", "title": "Write notes.md", "status": "pending", "locations": [{ "path": file }], "rawInput": { "file_path": file, "content": "Hi" } });
@@ -2080,6 +2331,7 @@ pub mod tests {
 
         std::fs::write(&file, "Hi").unwrap();
         fake.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "t1", "status": "completed", "content": [{ "type": "diff", "path": file, "newText": "Hi" }] })).await;
+        fake.update(plan("completed")).await;
         fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Wrote the notes." } })).await;
         fake.answer(&prompt["id"], json!({ "stopReason": "end_turn", "usage": { "inputTokens": 120, "outputTokens": 30 } })).await;
 
@@ -2092,13 +2344,103 @@ pub mod tests {
         assert_eq!(data["usage"], json!({ "inputTokens": 120, "outputTokens": 30, "costCents": 0 }));
         assert_eq!(data["changedFiles"], json!(["/Development/notes.md"]));
         assert!(h.session.outbox.flush(Duration::from_secs(5)).await);
-        let kinds: Vec<String> = events(&h.recorded).into_iter().map(|(kind, _)| kind).collect();
+        let all = events(&h.recorded);
+        let kinds: Vec<&str> = all.iter().map(|(kind, _)| kind.as_str()).collect();
         // The text before a card is its own message, sent with the card, as on the runner.
         assert_eq!(
             kinds,
-            ["message.delta", "step.started", "message.completed", "approval.requested", "step.finished", "message.delta", "message.completed"]
+            [
+                "thought.delta",
+                "plan.updated",
+                "message.delta",
+                "step.started",
+                "message.completed",
+                "approval.requested",
+                "step.finished",
+                "plan.updated",
+                "message.delta",
+                "message.completed"
+            ]
         );
+        assert_eq!(all[0].1, json!({ "text": "The notes go in Development." }));
+        assert_eq!(all[1].1, json!({ "entries": [{ "content": "Write notes.md", "status": "in_progress" }] }));
+        assert_eq!(all[7].1, json!({ "entries": [{ "content": "Write notes.md", "status": "completed" }] }));
+        // The step names the file it wrote as its workspace path, from its start.
+        assert_eq!(all[3].1["paths"], json!(["/Development/notes.md"]));
+        assert_eq!(all[6].1["paths"], json!(["/Development/notes.md"]));
+        // Thinking is no part of the message.
+        assert_eq!(all[4].1["text"], "Looking at the plan.");
         drop(h.root);
+    }
+
+    #[tokio::test]
+    async fn names_the_workspace_paths_a_step_acts_on_from_this_macs_folders_and_worktrees() {
+        let (h, _fake, _read, _write) = harness(json!({}), 30.0);
+        let root = std::fs::canonicalize(h.root.path()).unwrap();
+        std::fs::create_dir_all(root.join("Finance")).unwrap();
+        let step = |server: &str, call: Value| Step {
+            tool: ToolRef { rule_key: "edit".into(), name: "edit".into(), server: server.into() },
+            call,
+            started: false,
+            finished: false,
+        };
+        // Under the workspace's root: the run's folder (relative paths from there) and beyond it,
+        // each once, in order; `/tmp`, the app's own folder and climbing out are left out.
+        let call = json!({
+            "locations": [{ "path": root.join("Development/notes.md") }, { "path": "/tmp/scratch.md" }],
+            "rawInput": {
+                "file_path": root.join("Development/notes.md"), "filePath": "drafts/./plan.md",
+                "notebook_path": root.join("Finance/q4.ipynb"), "path": "../../outside.md",
+                "paths": [root.join(".otterflo/worktrees.json"), root.join("Finance/budget.md")],
+            },
+        });
+        assert_eq!(
+            h.session.step_paths(&step("sandbox", call)),
+            ["/Development/notes.md", "/Development/drafts/plan.md", "/Finance/q4.ipynb", "/Finance/budget.md"]
+        );
+        // Otterflo's tools take workspace paths; another server's paths are its own.
+        let mcp = json!({ "rawInput": { "path": "/Finance/./q4.md", "paths": ["Finance/rel.md", "/Finance/../HR/x.md"] } });
+        assert_eq!(h.session.step_paths(&step("otterflo", mcp.clone())), ["/Finance/q4.md"]);
+        assert!(h.session.step_paths(&step("github", mcp)).is_empty());
+        // Arguments the agent cut may have cut a path.
+        let cut = json!({ "rawInput": { "file_path": root.join("Finance/q"), "inputTruncated": true } });
+        assert!(h.session.step_paths(&step("sandbox", cut)).is_empty());
+        // A conversation's worktree (in a workspace folder's `.otterflo/worktrees`) and the repo's
+        // own folder: the repo's mount path and the file inside, in any letter case.
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        if let Some((repos, _git, own)) = repos_for_a_task(&dir).await {
+            let worktree = repos.worktrees[0].path.clone();
+            h.session.set_repos(repos);
+            let upper = PathBuf::from(worktree.display().to_string().replace("/.otterflo/", "/.OTTERFLO/"));
+            let call = json!({ "locations": [{ "path": worktree.join("src/login.ts") }, { "path": upper.join("README.md") }, { "path": own.join("docs/a.md") }] });
+            assert_eq!(
+                h.session.step_paths(&step("sandbox", call)),
+                ["/Engineering/app/src/login.ts", "/Engineering/app/README.md", "/Engineering/app/docs/a.md"]
+            );
+        }
+        drop(h.root);
+    }
+
+    #[test]
+    fn reads_a_plans_entries_with_the_statuses_acp_has() {
+        let update = json!({ "sessionUpdate": "plan", "entries": [
+            { "content": "  Read the brief ", "priority": "high", "status": "completed" },
+            { "content": "Draft the post", "status": "in_progress" },
+            { "content": "Ask for review", "status": "cancelled" },
+            { "content": "", "status": "pending" },
+            { "status": "pending" },
+        ] });
+        assert_eq!(
+            plan_entries(&update),
+            [
+                json!({ "content": "Read the brief", "status": "completed" }),
+                json!({ "content": "Draft the post", "status": "in_progress" }),
+                json!({ "content": "Ask for review", "status": "pending" }),
+            ]
+        );
+        let many: Vec<Value> = (0..150).map(|n| json!({ "content": format!("Step {n}"), "status": "pending" })).collect();
+        assert_eq!(plan_entries(&json!({ "entries": many })).len(), MAX_PLAN_ENTRIES);
     }
 
     #[tokio::test]
@@ -2139,8 +2481,14 @@ pub mod tests {
     }
 
     /// A workspace folder at `<dir>/acme` with the person's checkout of acme/app at
-    /// `/Engineering/app` (on main, with a change of theirs), and the task's worktree made.
+    /// `/Engineering/app` (on main, with a change of theirs), and the task's worktree made, on the
+    /// task's branch.
     async fn repos_for_a_task(dir: &Path) -> Option<(Arc<RunRepos>, crate::folders::git::Git, PathBuf)> {
+        repos_for(dir, "task-DEV-12", true).await
+    }
+
+    /// The same for `conversation`, with no branch yet unless `branch_made`.
+    async fn repos_for(dir: &Path, conversation: &str, branch_made: bool) -> Option<(Arc<RunRepos>, crate::folders::git::Git, PathBuf)> {
         use crate::folders::git::tests_support::{local_github, origin_at};
         let git = local_github(dir)?;
         origin_at(dir, &dir.join("github/acme/app.git"));
@@ -2155,12 +2503,13 @@ pub mod tests {
             repo: "acme/app".into(),
             base_branch: "main".into(),
             branch: "otterflo/DEV-12-fix-the-login-page".into(),
+            branch_made,
             author: None,
             commit_message: Some("DEV-12 Fix the login page".into()),
         };
         let store = Arc::new(repo_work::WorktreeStore::load(&dir.join("worktrees.json")));
         let setup = RepoSetup { git: Some(Clone::clone(&git)), home: repo_work::RepoHome::for_folder(&folder), store, place_id: "u1.w1".into(), task_id: None, chat_id: None };
-        let repos = repo_work::prepare(setup, "task-DEV-12", &[repo], 100).await;
+        let repos = repo_work::prepare(setup, conversation, &[repo], 100).await;
         assert_eq!(repos.worktrees.len(), 1, "{:?}", repos.skipped);
         Some((Arc::new(repos), git, own))
     }
@@ -2288,6 +2637,130 @@ pub mod tests {
         // Nothing new: nothing more is told.
         finish_repos(&h.session, &repos, &Outcome::Finished("Done.".into())).await;
         assert_eq!(h.io.pushes.lock().unwrap().len(), 1);
+        assert!(h.io.branches.lock().unwrap().is_empty(), "the branch was there from the start");
+    }
+
+    /// Waits for the API to hear of `count` branches.
+    async fn branches_told(io: &FakeIo, count: usize) -> Vec<Value> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let told = io.branches.lock().unwrap().clone();
+                if told.len() >= count {
+                    return told;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_chats_first_edit_makes_its_branch_tells_the_api_once_and_the_agent_cant_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let branch = "otterflo/DEV-12-fix-the-login-page";
+        let current = || async { git.run(&worktree, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap().trim().to_string() };
+        assert_eq!(current().await, "", "no branch yet");
+        assert!(!repos.on_branch("7c9e6679-7425-40de-944b-e07fc1f90ae7"));
+        let (h, mut fake, read, write) = harness(json!({ "edit": "allowed", "shell": "allowed" }), 30.0);
+        h.session.set_repos(repos.clone());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, call: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+
+        // The agent makes or switches branches itself: refused, naming the conversation's.
+        let switch = json!({ "toolCallId": "b1", "kind": "execute", "rawInput": { "command": format!("cd {} && git switch -c foo", worktree.display()) } });
+        fake.send(ask(60, switch)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        assert_eq!(current().await, "");
+
+        // A command that only reads: no branch.
+        let status = json!({ "toolCallId": "s1", "kind": "execute", "rawInput": { "command": format!("git -C {} status", worktree.display()) } });
+        fake.send(ask(61, status)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        assert_eq!(current().await, "");
+
+        // The first edit in the worktree makes the branch, and the API hears of it once.
+        let edit = |id: &str, file: &str| json!({ "toolCallId": id, "kind": "edit", "title": "Edit", "locations": [{ "path": worktree.join(file) }] });
+        fake.send(ask(62, edit("e1", "login.ts"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        assert_eq!(current().await, branch);
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        fake.send(ask(63, edit("e2", "notes.md"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        let told = branches_told(&h.io, 1).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(h.io.branches.lock().unwrap().len(), 1);
+        assert_eq!(told, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": branch })]);
+        // On the branch now, switching is still the agent's to leave alone.
+        let checkout = json!({ "toolCallId": "b2", "kind": "execute", "rawInput": { "command": "git checkout -b mine", "cwd": worktree } });
+        fake.send(ask(64, checkout)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        let follow = fake.next().await;
+        let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("Use {branch} only: Otterflo makes it the first time you change a file here, so don't make or switch branches.")), "{text}");
+        fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        assert!(std::fs::read_to_string(worktree.join("login.ts")).is_ok(), "the change stays");
+        let branches = git.run(&own, &["branch", "--list", "foo", "mine"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(branches.trim(), "", "the agent's own branches weren't made");
+    }
+
+    #[tokio::test]
+    async fn an_edit_nobody_was_asked_about_makes_the_branch_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, _own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        h.session.set_repos(repos.clone());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "w1", "kind": "edit", "title": "Write login.ts", "status": "completed", "locations": [{ "path": worktree.join("login.ts") }] });
+        fake.update(call).await;
+        assert_eq!(branches_told(&h.io, 1).await[0]["branch"], "otterflo/DEV-12-fix-the-login-page");
+        assert!(h.io.edits.lock().unwrap().is_empty(), "a worktree's files are git's");
+        let current = git.run(&worktree, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(current.trim(), "otterflo/DEV-12-fix-the-login-page");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_runs_end_makes_the_branch_only_where_the_worktree_holds_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let mut spec = spec(json!({}), 30.0);
+        spec.person_name = "Alex Morgan".into();
+        let (h, _fake, _read, _write) = harness_with(spec);
+        h.session.set_repos(repos.clone());
+        let listed = || async { git.run(&own, &["branch", "--list", "otterflo/*"], Duration::from_secs(10)).await.unwrap().trim().to_string() };
+
+        // Nothing changed: nothing to do, no branch, nothing told.
+        finish_repos(&h.session, &repos, &Outcome::Finished("Found it in /Marketing.".into())).await;
+        assert_eq!(listed().await, "");
+        assert!(h.io.branches.lock().unwrap().is_empty() && h.io.pushes.lock().unwrap().is_empty());
+
+        // A change: the branch is made with it, and the task's leftovers committed and pushed.
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        finish_repos(&h.session, &repos, &Outcome::Finished("Fixed the login page.".into())).await;
+        assert!(listed().await.contains("otterflo/DEV-12-fix-the-login-page"));
+        assert_eq!(h.io.branches.lock().unwrap().len(), 1);
+        let pushes = h.io.pushes.lock().unwrap().clone();
+        assert_eq!((pushes.len(), pushes[0]["commits"].as_u64()), (1, Some(1)));
+        let log = git.run(&worktree, &["log", "-1", "--format=%s"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(log.trim(), "DEV-12 Fix the login page");
     }
 
     #[tokio::test]
@@ -2769,7 +3242,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     /// A task run on `/Development` of a workspace folder whose `/Development/app` is the person's
     /// checkout of acme/app, through the scripted adapter, moved once the agent is working (after
     /// it leaves work uncommitted in its worktree). Its rules are `rules`.
-    async fn moved_run(rules: Value) -> Option<(Vec<(String, Value)>, Arc<FakeIo>, crate::folders::git::Git, PathBuf, tempfile::TempDir)> {
+    /// `branch_made`: the repo's `branchMade`, when the context says.
+    async fn moved_run(rules: Value, branch_made: Option<bool>) -> Option<(Vec<(String, Value)>, Arc<FakeIo>, crate::folders::git::Git, PathBuf, tempfile::TempDir)> {
         if !node() {
             eprintln!("skipping: needs node on PATH");
             return None;
@@ -2795,6 +3269,10 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         agent.env.push(("SAW".to_string(), saw.display().to_string()));
         agent.env.push(("PARENT_VARS".to_string(), json!(crate::mac_runs::PARENT_SESSION_VARS).to_string()));
         agent.env.push(("HANG".into(), "1".into()));
+        let mut repo = json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "path": "/Development/app", "repo": "acme/app", "baseBranch": "main", "branch": "otterflo/DEV-12-fix-the-login-page", "gitProxyUrl": null, "gitToken": null, "commitMessage": "DEV-12 Fix the login page" });
+        if let Some(branch_made) = branch_made {
+            repo["branchMade"] = json!(branch_made);
+        }
         let spec = RunSpec::from_context(
             &json!({
                 "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "taskId": "8c5f3b1e-0000-4000-8000-000000000001", "status": "queued", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" } },
@@ -2804,7 +3282,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
                 "rules": rules,
                 "approvalTimeoutSeconds": 30,
                 "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
-                "repos": [{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "path": "/Development/app", "repo": "acme/app", "baseBranch": "main", "branch": "otterflo/DEV-12-fix-the-login-page", "gitProxyUrl": null, "gitToken": null, "commitMessage": "DEV-12 Fix the login page" }],
+                "repos": [repo],
             }),
             "ofrl_lease",
             "Alex’s Mac",
@@ -2842,7 +3320,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 
     #[tokio::test]
     async fn a_moved_run_commits_its_work_pushes_it_and_says_what_went() {
-        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({})).await else { return };
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), None).await else { return };
         let log = git.run(&worktree, &["log", "-1", "--format=%an <%ae>|%s"], Duration::from_secs(10)).await.unwrap();
         assert_eq!(log.trim(), "Claude Code for Alex Morgan <agents@otterflo.invalid>|WIP: moved from Alex’s Mac");
         let sha = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap().unwrap();
@@ -2856,8 +3334,21 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     }
 
     #[tokio::test]
+    async fn a_moved_run_with_no_branch_yet_makes_it_for_its_work_and_pushes_it() {
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), Some(false)).await else { return };
+        let log = git.run(&worktree, &["log", "-1", "--format=%s"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(log.trim(), "WIP: moved from Alex’s Mac");
+        let current = git.run(&worktree, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(current.trim(), "otterflo/DEV-12-fix-the-login-page");
+        let sha = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap().unwrap();
+        let (_, last) = events.last().unwrap();
+        assert_eq!(last["pushed"], json!([{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page", "sha": sha }]));
+        assert_eq!(branches_told(&io, 1).await, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page" })]);
+    }
+
+    #[tokio::test]
     async fn a_moved_run_with_pushes_off_keeps_its_work_here_and_says_so() {
-        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" })).await else { return };
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" }), None).await else { return };
         let (_, last) = events.last().unwrap();
         assert_eq!(last["pushed"], json!([]));
         assert_eq!(

@@ -66,6 +66,35 @@ describe('run event streams', () => {
     push(table[2]!);
   });
 
+  it("sends the agent's thinking and plan as events of their own, with the steps' paths", async () => {
+    const table: StoredRunEvent[] = [
+      { runId: 'r1', seq: 1, type: 'thought.delta', data: { text: 'Checking the dates.' } },
+      { runId: 'r1', seq: 2, type: 'plan.updated', data: { entries: [{ content: 'Fix the dates', status: 'in_progress' }] } },
+      { runId: 'r1', seq: 3, type: 'step.started', data: { stepId: 's1', paths: ['/Development/app/dates.ts'] } },
+      { runId: 'r1', seq: 4, type: 'run.finished', data: { status: 'finished' } },
+    ];
+    const { res, written } = fakeResponse();
+    const { hub } = fakeHub();
+    await streamRunEvents({
+      req: {} as never,
+      res: res as never,
+      runId: 'r1',
+      since: 0,
+      load: async (after) => table.filter((event) => event.seq > after),
+      isEnded: async () => true,
+      hub: hub as never,
+      pingMs: 60_000,
+    });
+    const text = written.join('');
+    expect(text).toContain('event: thought.delta\n');
+    expect(text).toContain('event: plan.updated\n');
+    expect(frames(written).slice(0, 3)).toEqual([
+      { seq: 1, text: 'Checking the dates.' },
+      { seq: 2, entries: [{ content: 'Fix the dates', status: 'in_progress' }] },
+      { seq: 3, stepId: 's1', paths: ['/Development/app/dates.ts'] },
+    ]);
+  });
+
   it("never sends the API's own events, and goes on past their numbers without a gap", async () => {
     const table: StoredRunEvent[] = [
       { runId: 'r1', seq: 1, type: 'message.delta', data: { text: 'Hi' } },

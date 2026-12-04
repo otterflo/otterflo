@@ -6,16 +6,22 @@
 //! - Fetches are served from the runner's mirror of the repo (`git_mirror.rs`), refreshed from
 //!   upstream first, through `git http-backend`.
 //! - Pushes go to the run's branch only, into a scratch repo of the run's, then ask the person
-//!   (rule `git_push`), then go upstream with a lease, and only then into the mirror.
+//!   (rule `git_push`), then go upstream with a lease, and only then into the mirror. A push may
+//!   make the branch on GitHub, from a detached HEAD too (`git push origin
+//!   HEAD:refs/heads/<branch>`): the lease then says it must not exist yet. For a repo whose
+//!   branch wasn't made before the run (`branchMade: false`), the first push tells the API the
+//!   branch was made (`POST /internal/runs/:runId/github/branches`), once per repo per run with
+//!   the run's checkout (`git_worktree::BranchReport`).
 //! - **Servers' runs** (contracts/run-locations.md, "Repos on a server"): a token this runner
 //!   didn't open comes with its run's id (`Otterflo-Run`), and the proxy asks the API whether a
 //!   server's runner holds that run (`GET /internal/runs/:runId/github/remote`), keeping the
 //!   answer a minute. Every rule stays here: their pushes ask through the API's card
-//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner.
+//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner. Their
+//!   branches made are told by their own runner, which sees them made.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
-use crate::git_worktree::Checkout;
+use crate::git_worktree::{BranchReport, Checkout};
 use crate::harness::{ApprovalRequest, Callbacks};
 use crate::protocol::{Decision, RunContext};
 use crate::rules::{Rule, Rules, ToolRef, rule_for};
@@ -66,13 +72,23 @@ pub struct RepoContext {
     pub path: String,
     pub repo: String,
     pub base_branch: String,
+    /// The conversation's branch: the name its work goes on, made or not.
     pub branch: String,
+    /// The conversation's branch is made already (contracts/github.md, "Checkouts"). False: the
+    /// checkout starts detached at the base branch's tip, and the branch is made once the run
+    /// works on the code. Missing: true, as from an API that made a branch for every repo.
+    #[serde(default = "made_by_default")]
+    pub branch_made: bool,
     pub git_proxy_url: String,
     /// The run's token for this repo on the git proxy. Not a GitHub token.
     pub git_token: String,
     pub author: RepoAuthor,
     #[serde(default)]
     pub commit_message: String,
+}
+
+fn made_by_default() -> bool {
+    true
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -88,6 +104,7 @@ impl std::fmt::Debug for RepoContext {
             .field("path", &self.path)
             .field("repo", &self.repo)
             .field("branch", &self.branch)
+            .field("branch_made", &self.branch_made)
             .field("git_token", &"[hidden]")
             .finish()
     }
@@ -210,6 +227,9 @@ pub struct RepoAccess {
     pushing: AsyncMutex<()>,
     /// What the proxy pushed upstream last, for the run's end.
     pushed: Mutex<Option<String>>,
+    /// Tells the API the push made the conversation's branch, once; shared with the run's
+    /// checkout. A server's run's tells nobody: its own runner does.
+    report: BranchReport,
 }
 
 impl RepoAccess {
@@ -411,6 +431,7 @@ impl GitProxy {
                 ));
             };
             let mirror = self.inner.mirrors.path(&ctx.workspace.id, &repo.repo);
+            let report = BranchReport::new(api.clone());
             let access = Arc::new(RepoAccess {
                 run_id: ctx.run.id.clone(),
                 workspace_id: ctx.workspace.id.clone(),
@@ -425,6 +446,7 @@ impl GitProxy {
                 always: AtomicBool::new(false),
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
+                report: report.clone(),
             });
             let prepared = async {
                 let upstream = access.upstream().await.map_err(|error| {
@@ -467,6 +489,8 @@ impl GitProxy {
                 repo: repo.repo.clone(),
                 base_branch: repo.base_branch.clone(),
                 branch: repo.branch.clone(),
+                branch_made: repo.branch_made,
+                report,
                 url: match &self.inner.public_url {
                     Some(base) => format!("{base}/{}.git", repo.repo),
                     None => repo.git_proxy_url.clone(),
@@ -621,6 +645,7 @@ async fn check_remote(
                 always: AtomicBool::new(false),
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
+                report: BranchReport::default(),
             });
             inner
                 .tokens
@@ -1503,6 +1528,15 @@ async fn receive_and_push(
         );
     }
     *access.pushed.lock().unwrap() = Some(update.new.clone());
+    // A conversation's branch the run hadn't made before: this push made it on GitHub, from a
+    // local branch or a detached HEAD alike, so the API hears of it once (contracts/github.md,
+    // "Checkouts").
+    if !access.repo.branch_made {
+        access
+            .report
+            .send(&access.run_id, &access.repo.mount_id, &access.repo.branch)
+            .await;
+    }
     let body = json!({
         "mountId": access.repo.mount_id,
         "branch": access.repo.branch,

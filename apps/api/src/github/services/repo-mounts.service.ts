@@ -65,6 +65,13 @@ export class RepoMountsService {
     private readonly info: RepoInfoService,
   ) {}
 
+  /** The repos a run gets: GithubRunsService's rule, which it hands over at start (it depends on this service). None until then. */
+  private runMounts: (run: Run) => Promise<MountEntry[]> = async () => [];
+
+  useRunMounts(rule: (run: Run) => Promise<MountEntry[]>): void {
+    this.runMounts = rule;
+  }
+
   // --- reading ---------------------------------------------------------------------------------
 
   private async teams(workspaceId: string, userId: string | null): Promise<Map<string, TeamRow>> {
@@ -96,10 +103,10 @@ export class RepoMountsService {
    * Why Otterflo's file tools can't write `path`: it is inside a repo folder, where git owns the
    * files. `checkout` is where the run's checkout of that folder is, when the caller is a run.
    */
-  async refusal(workspaceId: string, path: string, checkout?: (mountPath: string) => string | null): Promise<string | null> {
+  async refusal(workspaceId: string, path: string, checkout?: (mountPath: string) => string | null | Promise<string | null>): Promise<string | null> {
     const mount = mountHolding(path, await this.forWorkspace(workspaceId));
     if (!mount) return null;
-    const where = checkout?.(mount.path);
+    const where = await checkout?.(mount.path);
     const intro = `${mount.path} is the GitHub repo ${mount.repo}. Git owns the files there, so Otterflo doesn't save them as versions.`;
     return where
       ? `${intro} Change them in your checkout at ${where}, commit, and they leave as a pull request.`
@@ -112,14 +119,12 @@ export class RepoMountsService {
    * (its `run.started` says `workspaceView`) the mount's own workspace path under the view's mount
    * (contracts/github.md, "Repo mounts"); anyone else to a git checkout of their own.
    */
-  async refusalFor(workspaceId: string, path: string, run: (Pick<Run, 'id' | 'kind' | 'taskId' | 'workspaceId'> & { chatId?: string | null }) | null): Promise<string | null> {
+  async refusalFor(workspaceId: string, path: string, run: Run | null): Promise<string | null> {
     // A chat run's checkouts are at each repo's own path under /workspace: its folder is the
-    // workspace's top (contracts/github.md, "Chats"), copied in or with the view alike.
+    // workspace's top (contracts/github.md, "Chats"), copied in or with the view alike. It has every
+    // repo it gets checked out, a branch made there or not yet.
     if (run?.kind === 'chat' && run.chatId && isUuid(run.chatId)) {
-      const rows: Array<{ mount_id: string }> = await this.dataSource.query(`SELECT "mount_id" FROM "github_task_branches" WHERE "chat_id" = $1`, [run.chatId]);
-      const ids = new Set(rows.map((row) => row.mount_id));
-      const paths = new Set((await this.forWorkspace(workspaceId)).filter((mount) => ids.has(mount.id)).map((mount) => mount.path));
-      return this.refusal(workspaceId, path, (mountPath) => (paths.has(mountPath) ? `/workspace${mountPath}` : null));
+      return this.refusal(workspaceId, path, async (mountPath) => ((await this.runMounts(run)).some((mount) => mount.path === mountPath) ? `/workspace${mountPath}` : null));
     }
     const folder = run?.kind === 'task' && run.taskId ? await this.tasks.folderOf(run.workspaceId, run.taskId) : null;
     const view = folder && run ? await this.mountsView(run.id) : false;

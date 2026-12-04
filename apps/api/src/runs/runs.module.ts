@@ -40,6 +40,7 @@ import { RunsService } from './services/runs.service.js';
 import { TaskRunsController, WorkspaceTaskRunsController } from './controllers/task-runs.controller.js';
 import { TaskRunsService } from './services/task-runs.service.js';
 import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
+import { ActiveRunsService } from './services/active-runs.service.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
 import { SeatsModule } from '../seats/seats.module.js';
 
@@ -99,6 +100,8 @@ import { SeatsModule } from '../seats/seats.module.js';
     RemoteRunEventsService,
     RunContextParts,
     CheckFixes,
+    // The runs at work a person can open: the web app's Running list.
+    ActiveRunsService,
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { replaceTask, toSummary } from "../board";
-import { changedFilesLabel, inReview, runWaiting } from "../task-display";
+import { changedFilesLabel, inReview, runningOf, runWaiting } from "../task-display";
 import type { Task, TaskLastRun, TaskSummary } from "../types";
 
 const RUNNING = { runId: "run-1", agentName: "Claude Code", startedFor: "Alex Morgan", startedAt: "2026-11-23T10:00:00.000Z" };
@@ -45,6 +45,13 @@ describe("cards read the task list's lastRun, not each task's activity", () => {
     expect(runWaiting(task("in_progress", { status: "running", changedFiles: 0 }, { running: RUNNING }))).toBe(false);
     expect(runWaiting(task("in_progress", { status: "waiting_approval", changedFiles: 0 }))).toBe(false);
     expect(inReview(task("in_review", null, { running: RUNNING }))).toBe(false);
+  });
+
+  it("gives the card's strip the run's wait, so it keeps its sea with amber words", () => {
+    const now = new Date(Date.parse(RUNNING.startedAt) + 4 * 60_000);
+    expect(runningOf(task("in_progress", { status: "waiting_approval", changedFiles: 0 }, { running: RUNNING }), now)).toMatchObject({ waiting: true });
+    expect(runningOf(task("in_progress", { status: "running", changedFiles: 0 }, { running: RUNNING }), now)).not.toHaveProperty("waiting");
+    expect(runningOf(task("todo", null), now)).toBeNull();
   });
 });
 
