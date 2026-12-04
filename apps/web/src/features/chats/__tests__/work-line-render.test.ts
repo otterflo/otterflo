@@ -41,7 +41,17 @@ function render(element: ReactElement): string {
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ChatItemsContext, { value: items }, element)));
 }
 
-const links = (markup: string) => [...markup.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g)].map((match) => ({ href: match[1], text: match[2]!.replace(/<[^>]+>/g, "") }));
+/** The markup's text: tags stripped until none is left (one pass could leave a tag behind). */
+function textOf(markup: string): string {
+  let text = markup;
+  for (let previous = ""; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, "");
+  }
+  return text.replace(/[<>]/g, "");
+}
+
+const links = (markup: string) => [...markup.matchAll(/<a [^>]*href="([^"]+)"[^>]*>(.*?)<\/a>/g)].map((match) => ({ href: match[1], text: textOf(match[2]!) }));
 
 function stateOf(raw: Array<[string, Record<string, unknown>]>): RunState {
   const events = raw.map(([type, data], index) => parseRunEvent(type, { seq: index + 1, ...data })).filter((event): event is RunEvent => event !== null);
@@ -67,7 +77,7 @@ describe("items named in a run", () => {
   it("leaves what the reader can't open as plain words: a file not in the tree, a task they can't see", () => {
     const markup = render(createElement(NameText, { parts: ["Read ", { text: "old.md", path: "/Marketing/old.md" }, " and ", { text: "MKT-404", taskId: "MKT-404" }] }));
     expect(links(markup)).toEqual([]);
-    expect(markup.replace(/<[^>]+>/g, "")).toBe("Read old.md and MKT-404");
+    expect(textOf(markup)).toBe("Read old.md and MKT-404");
   });
 
   it("names the files in a folded line's summary as links", () => {
@@ -78,7 +88,7 @@ describe("items named in a run", () => {
     ]);
     const line = runPieces(state).find((piece) => piece.kind === "work")!;
     const markup = render(createElement(WorkLineView, { line: (line as { line: WorkLine }).line, run: state, viewerId: "u-alex" }));
-    expect(markup.replace(/<[^>]+>/g, "")).toContain("Read Launch plan.md");
+    expect(textOf(markup)).toContain("Read Launch plan.md");
     expect(links(markup)).toEqual([{ href: PLAN_HREF, text: "Launch plan.md" }]);
     expect(markup).toContain('data-work-line="done"');
     expect(markup).toContain("1 step");
