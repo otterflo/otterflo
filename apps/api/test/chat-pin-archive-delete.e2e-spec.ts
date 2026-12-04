@@ -6,10 +6,20 @@
 // never for runs, and delete_chat asks.
 process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '2';
 
+import { randomUUID } from 'node:crypto';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { allowKeyWrites, eventually, startTestApp, type TestApp } from './setup/test-app.js';
+import { DataSource } from 'typeorm';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { ChatFilesService } from '../src/chats/services/chat-files.service.js';
+import { ChatSweepService } from '../src/chats/services/chat-sweep.service.js';
+import { ChatsService } from '../src/chats/services/chats.service.js';
+import { ChatPinArchiveDelete1796396260237 } from '../src/database/migrations/1796396260237-ChatPinArchiveDelete.js';
+import { GithubToolsService } from '../src/github/services/github-tools.service.js';
+import { GithubWebhooksService } from '../src/github/services/github-webhooks.service.js';
+import { RunsService } from '../src/runs/services/runs.service.js';
+import { SessionsService } from '../src/sessions/services/sessions.service.js';
+import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
@@ -233,7 +243,9 @@ describe('pin, archive and delete for chats (e2e)', () => {
       // Its runs too, its person's included.
       await alex.agent.get(`/v1/runs/${runId}`).expect(404);
       await alex.agent.get(`/v1/runs/${runId}/events`).expect(404);
-      await alex.agent.post(`/v1/runs/${runId}/stop`).expect(404);
+      // Stopping it is still its person's, owners' and admins' (it was stopped as the chat was deleted).
+      await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      await sam.agent.post(`/v1/runs/${runId}/stop`).expect(404);
       for (const path of [`/v1/workspaces/${ws}/runs`, `/v1/workspaces/${ws}/runs?startedBy=me`, `/v1/workspaces/${ws}/runs/active`]) {
         expect(((await alex.agent.get(path).expect(200)).body as Json[]).map((run) => run.id)).not.toContain(runId);
       }
@@ -286,6 +298,207 @@ describe('pin, archive and delete for chats (e2e)', () => {
     });
   });
 
+  describe('what a deletion never leaves behind', () => {
+    const actorOf = (person: Person) => ({ userId: person.userId, name: 'Alex Morgan', email: person.email, image: null, apiKey: null, activeWorkspaceId: ws });
+
+    it('never starts a run in a deleted chat, whatever path starts it', async () => {
+      const chat = await newChat(alex, 'No new runs');
+      await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+      const runs = t.app.get(RunsService);
+      // A move, finish-in-cloud or anything else that checked the chat before it was deleted starts here.
+      await expect(runs.start({ workspaceId: ws, kind: 'chat', startedBy: actorOf(alex), instruction: 'Carry on.', agent: 'otterflo', chatId: chat.id })).rejects.toMatchObject({
+        status: 404,
+      });
+      expect((await t.db.query(`SELECT 1 FROM runs WHERE chat_id = $1`, [chat.id])).rows).toEqual([]);
+    });
+
+    it("fires a routine whose chat was deleted into a new chat", async () => {
+      const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+      const routine = (
+        await alex.agent
+          .post(`/v1/workspaces/${ws}/routines`)
+          .send({ name: 'Daily note', folder: { teamId: general.id }, instruction: 'Write the daily note.', triggers: [{ kind: 'schedule', cron: '0 9 * * 1', timeZone: 'UTC' }] })
+          .expect(201)
+      ).body as Json;
+      const first = routine.action.chatId as string;
+      await alex.agent.delete(`/v1/chats/${first}`).expect(204);
+      expect((await t.db.query(`SELECT chat_id FROM routines WHERE id = $1`, [routine.id])).rows[0].chat_id).toBeNull();
+      const fired = (await alex.agent.post(`/v1/routines/${routine.id}/run`).expect(202)).body as Json;
+      expect(fired.status).toBe('started');
+      const run = (await t.db.query(`SELECT chat_id FROM runs WHERE id = $1`, [fired.run.id])).rows[0] as Json;
+      expect(run.chat_id).not.toBe(first);
+      await alex.agent.get(`/v1/chats/${run.chat_id}`).expect(200);
+      expect((await t.db.query(`SELECT chat_id FROM routines WHERE id = $1`, [routine.id])).rows[0].chat_id).toBe(run.chat_id);
+      await alex.agent.post(`/v1/runs/${fired.run.id}/stop`).expect(202);
+    });
+
+    it("lets a deleted chat's run be stopped by its person, owners and admins, without seeing it, and the sweep stops any left", async () => {
+      const chat = await newChat(alex, 'Left running');
+      await share(chat.id, [[sam, 'reply']]);
+      const runId = await ask(alex, chat.id, 'Keep going.');
+      await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+      // As if the deletion's stop never reached it.
+      const revive = () => t.db.query(`UPDATE runs SET status = 'queued', stopped_by = NULL, claimed_at = NULL WHERE id = $1`, [runId]);
+      await revive();
+      await alex.agent.get(`/v1/runs/${runId}`).expect(404);
+      await sam.agent.post(`/v1/runs/${runId}/stop`).expect(404);
+      await alex.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      expect((await runRow(runId)).status).toBe('stopped');
+      await revive();
+      await dana.agent.post(`/v1/runs/${runId}/stop`).expect(202);
+      expect((await runRow(runId)).status).toBe('stopped');
+
+      await revive();
+      expect((await t.app.get(ChatsService).sweepDeleted()).runs).toBeGreaterThanOrEqual(1);
+      expect(await runRow(runId)).toMatchObject({ status: 'stopped', stopped_by: { userId: alex.userId } });
+      // The sweep's own lock: one instance at a time.
+      await t.redis.del('otterflo:chats:deleted-sweep');
+      expect(await t.app.get(ChatSweepService).runIfFree()).toMatchObject({ runs: 0 });
+      expect(await t.app.get(ChatSweepService).runIfFree()).toBeNull();
+    });
+
+    it("archives its files under the deletion's lock, makes no root after it, and the sweep retries what failed", async () => {
+      const chat = await newChat(alex, 'Files to archive');
+      const rootId = (await alex.agent.post(`/v1/chats/${chat.id}/files-token`).expect(200)).body.rootId as string;
+      // Ending its sessions failing doesn't keep its files from being archived.
+      const sessions = t.app.get(SessionsService);
+      const endChat = vi.spyOn(sessions, 'endChat').mockRejectedValueOnce(new Error('Redis is down'));
+      await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+      expect(endChat).toHaveBeenCalledTimes(1);
+      endChat.mockRestore();
+      expect(t.storage.nodes.get(rootId)?.deleted).toBe(true);
+      expect((await t.db.query(`SELECT files_archived_at FROM chats WHERE id = $1`, [chat.id])).rows[0].files_archived_at).not.toBeNull();
+
+      // Storage missed it: the sweep archives it again, and notes it.
+      t.storage.nodes.get(rootId)!.deleted = false;
+      await t.db.query(`UPDATE chats SET files_archived_at = NULL WHERE id = $1`, [chat.id]);
+      expect((await t.app.get(ChatsService).sweepDeleted()).roots).toBeGreaterThanOrEqual(1);
+      expect(t.storage.nodes.get(rootId)?.deleted).toBe(true);
+      expect((await t.db.query(`SELECT files_archived_at FROM chats WHERE id = $1`, [chat.id])).rows[0].files_archived_at).not.toBeNull();
+
+      // No root, and no token to write one, for a chat deleted before its first file.
+      const bare = await newChat(alex, 'No files yet');
+      await alex.agent.delete(`/v1/chats/${bare.id}`).expect(204);
+      const files = t.app.get(ChatFilesService) as unknown as { makeRoot(chat: Json, actor: Json): Promise<string> };
+      await expect(files.makeRoot({ id: bare.id, workspaceId: ws }, actorOf(alex))).rejects.toMatchObject({ status: 404 });
+      expect((await t.db.query(`SELECT files_root_id FROM chats WHERE id = $1`, [bare.id])).rows[0].files_root_id).toBeNull();
+    });
+
+    it("expires its runs' waiting cards, a write to an app account's included, and answers one with 404", async () => {
+      const chat = await newChat(alex, 'Cards waiting');
+      const runId = await ask(alex, chat.id, 'Ask me first.');
+      const card = async (plugin: Json | null) =>
+        (
+          await t.db.query(
+            `INSERT INTO approvals (id, run_id, workspace_id, requested_for, tool, title, details, input, source, plugin, expires_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, 'write_file', 'Save plan.md', 'Otterflo wants to save /General/plan.md.', '{}', 'mcp', $4, now() + interval '1 day') RETURNING id`,
+            [runId, ws, alex.userId, plugin ? JSON.stringify(plugin) : null],
+          )
+        ).rows[0].id as string;
+      const plain = await card(null);
+      const write = await card({ accountId: randomUUID(), handle: '@acme', items: [] });
+      await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+      const statusOf = async (id: string) => (await t.db.query(`SELECT status FROM approvals WHERE id = $1`, [id])).rows[0].status as string;
+      // The run's stop cancels a plain card too, whichever comes first; a write to an app account waits past its run, so only the deletion ends it.
+      expect(['expired', 'canceled']).toContain(await statusOf(plain));
+      expect(await statusOf(write)).toBe('expired');
+      await t.db.query(`UPDATE approvals SET status = 'pending', decided_at = NULL WHERE id = $1`, [write]);
+      await alex.agent.post(`/v1/approvals/${write}`).send({ decision: 'allow_once' }).expect(404);
+      await alex.agent.get(`/v1/approvals/${write}`).expect(404);
+    });
+
+    it('takes a waiting spend request with it, and lets one being decided finish', async () => {
+      const budget = (await alex.agent.put(`/v1/workspaces/${ws}/budgets`).send({ scope: 'workspace', limitCents: 10_000_000 }).expect(200)).body as Json;
+      try {
+        const chat = await newChat(alex, 'Over budget');
+        const request = async (status: string) =>
+          (
+            await t.db.query(
+              `INSERT INTO spend_requests (workspace_id, asked_by, budget_id, month, kind, chat_id, start, status, expires_at)
+               VALUES ($1, $2, $3, date_trunc('month', now())::date, 'chat', $4, $5, $6, now() + interval '7 days') RETURNING id`,
+              [ws, alex.userId, budget.id, chat.id, JSON.stringify({ kind: 'chat', chatId: chat.id, content: 'Go on.', attachments: [], agent: null, model: null }), status],
+            )
+          ).rows[0].id as string;
+        const pending = await request('pending');
+        const deciding = await request('deciding');
+        await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+        const left = (await t.db.query(`SELECT id FROM spend_requests WHERE id = ANY($1::uuid[])`, [[pending, deciding]])).rows as Json[];
+        expect(left.map((row) => row.id)).toEqual([deciding]);
+      } finally {
+        await alex.agent.delete(`/v1/workspaces/${ws}/budgets/${budget.id}`).expect(204);
+      }
+    });
+
+    it("turns off its pull requests' watches, and GitHub's webhooks and watch tools skip it", async () => {
+      const general = ((await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+      const mountId = randomUUID();
+      await t.db.query(
+        `INSERT INTO repo_mounts (id, workspace_id, team_id, subpath, repo, repo_id, default_branch, installation_id) VALUES ($1, $2, $3, 'web', 'acme/web', '1001', 'main', '42')`,
+        [mountId, ws, general.id],
+      );
+      const chat = await newChat(alex, 'Watched PR');
+      const branch = `otterflo/chat-${chat.id.slice(0, 8)}`;
+      await t.db.query(
+        `INSERT INTO github_task_branches (workspace_id, mount_id, chat_id, branch, base_branch, started_by, watch, watch_pending, watch_due_at)
+         VALUES ($1, $2, $3, $4, 'main', $5, true, '[]', now())`,
+        [ws, mountId, chat.id, branch, alex.userId],
+      );
+      await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+      expect((await t.db.query(`SELECT watch, watch_stopped_reason, watch_pending FROM github_task_branches WHERE chat_id = $1`, [chat.id])).rows[0]).toEqual({
+        watch: false,
+        watch_stopped_reason: 'turned_off',
+        watch_pending: null,
+      });
+      const webhooks = t.app.get(GithubWebhooksService) as unknown as { linkChatBranch(mount: Json, branch: string, prefix: string, pull: Json): Promise<unknown> };
+      expect(await webhooks.linkChatBranch({ id: mountId, workspaceId: ws, teamId: general.id, defaultBranch: 'main' }, `${branch}-x`, chat.id.slice(0, 8), {})).toBeNull();
+      const tools = t.app.get(GithubToolsService) as unknown as { mayWatch(caller: Json, row: Json): Promise<boolean> };
+      expect(await tools.mayWatch({ actor: { userId: alex.userId } }, { workspaceId: ws, chatId: chat.id, startedBy: alex.userId })).toBe(false);
+    });
+
+    it('keeps a deleted chat out of the Inbox and the pin limit, refuses a run actor, and a mark is never pinned and archived', async () => {
+      const chat = await newChat(alex, 'Requested');
+      await alex.agent.delete(`/v1/chats/${chat.id}`).expect(204);
+      // A request written as it was deleted.
+      await t.db.query(
+        `INSERT INTO chat_access_requests (chat_id, workspace_id, requester_id, access, expires_at) VALUES ($1, $2, $3, 'view', now() + interval '7 days')`,
+        [chat.id, ws, reese.userId],
+      );
+      const inbox = (await alex.agent.get(`/v1/workspaces/${ws}/inbox/access-requests`).expect(200)).body as Json[];
+      expect(inbox.map((item) => item.chat?.id)).not.toContain(chat.id);
+
+      // Pins of chats Sam can't read don't count toward his 20.
+      const others = [];
+      for (let index = 0; index < 20; index++) others.push(await newChat(alex, `Not Sam's ${index}`));
+      for (const other of others) {
+        await t.db.query(`INSERT INTO chat_marks (chat_id, user_id, workspace_id, pinned_at) VALUES ($1, $2, $3, now())`, [other.id, sam.userId, ws]);
+      }
+      const mine = await newChat(sam, 'Sam can pin this');
+      await sam.agent.put(`/v1/chats/${mine.id}/pin`).expect(200);
+
+      // Never pinned and archived at once.
+      await expect(
+        t.db.query(`INSERT INTO chat_marks (chat_id, user_id, workspace_id, pinned_at, archived_at) VALUES ($1, $2, $3, now(), now())`, [mine.id, alex.userId, ws]),
+      ).rejects.toMatchObject({ code: '23514' });
+
+      // An agent run never deletes a chat, even its person's.
+      const run = { id: randomUUID(), agent: { id: 'otterflo', name: 'Otterflo' }, expiresAt: new Date(Date.now() + 60_000) };
+      await expect(t.app.get(ChatsService).delete({ ...actorOf(sam), run }, mine.id)).rejects.toMatchObject({ status: 403 });
+      await sam.agent.get(`/v1/chats/${mine.id}`).expect(200);
+    });
+
+    it('refuses to revert its migration while deleted chats exist', async () => {
+      const runner = t.app.get(DataSource).createQueryRunner();
+      await runner.startTransaction();
+      try {
+        await expect(new ChatPinArchiveDelete1796396260237().down(runner)).rejects.toThrow(/were deleted: reverting this migration would bring them back/);
+      } finally {
+        await runner.rollbackTransaction();
+        await runner.release();
+      }
+      expect((await t.db.query(`SELECT 1 FROM information_schema.columns WHERE table_name = 'chats' AND column_name = 'deleted_at'`)).rows).toHaveLength(1);
+    });
+  });
+
   describe('the chat tools on the MCP server', () => {
     it('lists, reads, pins and archives the key\'s person\'s chats, as the routes do', async () => {
       const chat = await newChat(sam, 'Over MCP');
@@ -313,24 +526,51 @@ describe('pin, archive and delete for chats (e2e)', () => {
       expect(refused.content[0]!.text).toContain("hasn't shared this chat with you");
     });
 
-    it('asks before delete_chat, and deletes once the person allows it', async () => {
+    it('asks before every delete_chat on a card that names the chat, and deletes once the person allows it', async () => {
       const chat = await newChat(sam, 'Delete over MCP');
-      const client = await connect(sam.key);
-      const asked = await callTool(client, 'delete_chat', { chatId: chat.id });
-      expect(asked.isError ?? false).toBe(false);
-      expect(asked.content[0]!.text).toContain('waiting');
-      await sam.agent.get(`/v1/chats/${chat.id}`).expect(200);
+      await t.db.query(`INSERT INTO chat_members (chat_id, user_id, workspace_id, access) VALUES ($1, $2, $3, 'view'), ($1, $4, $3, 'view')`, [chat.id, reese.userId, ws, dana.userId]);
+      // Ask or Off only: no rule, not even the person's own Allowed or a workspace's `*`, skips the card.
+      expect((await sam.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: 'delete_chat', rule: 'allowed', personal: true }).expect(400)).body.error.message).toBe(
+        'delete_chat can only be Ask or Off: deleting a chat for everyone asks each time.',
+      );
+      await alex.agent.put(`/v1/workspaces/${ws}/tool-rules`).send({ tool: '*', rule: 'allowed' }).expect(200);
+      try {
+        const client = await connect(sam.key);
+        const asked = jsonOf(await callTool(client, 'delete_chat', { chatId: chat.id }));
+        expect(asked).toMatchObject({ status: 'waiting', approvalId: expect.any(String) });
+        await sam.agent.get(`/v1/chats/${chat.id}`).expect(200);
+        const cards = (await sam.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[];
+        expect(cards.find((card) => card.id === asked.approvalId)).toMatchObject({
+          tool: 'delete_chat',
+          title: 'Delete “Delete over MCP”, shared with 2 people',
+          details: expect.stringMatching(/^.+ wants to delete “Delete over MCP” for everyone: it's shared with 2 people\. It can't be undone\.$/),
+        });
+        await sam.agent.post(`/v1/approvals/${asked.approvalId}`).send({ decision: 'allow_once' }).expect(200);
+        const deleted = jsonOf(await callTool(client, 'check_approval', { approvalId: asked.approvalId }));
+        expect(deleted).toMatchObject({ deleted: true, chatId: chat.id, title: 'Delete over MCP' });
+        await sam.agent.get(`/v1/chats/${chat.id}`).expect(404);
 
-      await allowKeyWrites(sam.agent, ws, ['delete_chat']);
-      const deleted = jsonOf(await callTool(client, 'delete_chat', { chatId: chat.id }));
-      expect(deleted).toMatchObject({ deleted: true, chatId: chat.id, title: 'Delete over MCP' });
-      await sam.agent.get(`/v1/chats/${chat.id}`).expect(404);
+        // A chat they may not delete makes no card: the call refuses it, as the route does.
+        const alexs = await newChat(alex, 'Alex keeps this');
+        await share(alexs.id, [[sam, 'reply']]);
+        const refused = await callTool(client, 'delete_chat', { chatId: alexs.id });
+        expect(refused).toMatchObject({ isError: true, content: [{ text: "Only the chat's creator, or an owner or admin, can delete it." }] });
+        const after = (await sam.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[];
+        expect(after.filter((card) => card.tool === 'delete_chat')).toEqual([]);
+      } finally {
+        await alex.agent.delete(`/v1/workspaces/${ws}/tool-rules/*?personal=false`).expect(204);
+      }
+    });
 
-      // A member it is shared with can't, as with the route.
-      const alexs = await newChat(alex, 'Alex keeps this');
-      await share(alexs.id, [[sam, 'reply']]);
-      const refused = await callTool(client, 'delete_chat', { chatId: alexs.id });
-      expect(refused).toMatchObject({ isError: true, content: [{ text: "Only the chat's creator, or an owner or admin, can delete it." }] });
+    it("names a chat an owner or admin can't open by its creator on the card", async () => {
+      const chat = await newChat(reese, 'Reese private');
+      const client = await connect(dana.key);
+      const asked = jsonOf(await callTool(client, 'delete_chat', { chatId: chat.id }));
+      const card = ((await dana.agent.get(`/v1/workspaces/${ws}/approvals`).expect(200)).body as Json[]).find((row) => row.id === asked.approvalId);
+      expect(card?.title).toBe("Delete a chat by Reese Lane you can't open");
+      expect(card?.details).toContain("It isn't shared with anyone.");
+      await dana.agent.post(`/v1/approvals/${asked.approvalId}`).send({ decision: 'deny' }).expect(200);
+      await reese.agent.get(`/v1/chats/${chat.id}`).expect(200);
     });
 
     it('never offers them to a run', async () => {

@@ -198,13 +198,15 @@ export class GithubToolsService {
 
   /** A caller other than a run: the conversation's person (who started the branch, or the chat's), or an owner or admin. */
   private async mayWatch(caller: GithubCaller, row: GithubTaskBranch): Promise<boolean> {
-    const rows: Array<{ role: string; chat_owner: string | null }> = await this.dataSource.query(
-      `SELECT m."role", (SELECT c."created_by" FROM "chats" c WHERE c."id" = $3) AS "chat_owner"
+    const rows: Array<{ role: string; chat_owner: string | null; chat_deleted: boolean }> = await this.dataSource.query(
+      `SELECT m."role", (SELECT c."created_by" FROM "chats" c WHERE c."id" = $3) AS "chat_owner",
+              EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = $3 AND c."deleted_at" IS NOT NULL) AS "chat_deleted"
        FROM "workspace_members" m WHERE m."workspace_id" = $1 AND m."user_id" = $2`,
       [row.workspaceId, caller.actor.userId, row.chatId],
     );
     const found = rows[0];
-    if (!found) return false;
+    // A deleted chat's pull request wakes nothing again (contracts/product-api.md, "Pin, archive and delete").
+    if (!found || found.chat_deleted) return false;
     if (/owner|admin/.test(found.role)) return true;
     return row.startedBy === caller.actor.userId || found.chat_owner === caller.actor.userId;
   }

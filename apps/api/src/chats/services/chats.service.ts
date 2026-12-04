@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import type { DataSource, EntityManager, Repository } from 'typeorm';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
@@ -35,6 +35,7 @@ import {
   type ShareChatPersonDto,
   type ShareCheckResultDto,
 } from '../dto/chats.dto.js';
+import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
@@ -101,6 +102,8 @@ const isSignedIn = (actor: Actor): boolean => !actor.apiKey && !actor.run && !ac
  */
 @Injectable()
 export class ChatsService {
+  private readonly logger = new Logger(ChatsService.name);
+
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     @InjectRepository(Chat) private readonly chats: Repository<Chat>,
@@ -225,9 +228,11 @@ export class ChatsService {
       await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`chat-pins:${chat.workspaceId}:${actor.userId}`]);
       const mine: Array<{ pinned: boolean }> = await tx.query(`SELECT "pinned_at" IS NOT NULL AS "pinned" FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2`, [chat.id, actor.userId]);
       if (mine[0]?.pinned) return;
+      // Only pins of chats they can still read count: the others aren't in their lists.
       const counted: Array<{ count: number }> = await tx.query(
         `SELECT count(*)::int AS "count" FROM "chat_marks" k JOIN "chats" c ON c."id" = k."chat_id"
-         WHERE k."workspace_id" = $1 AND k."user_id" = $2 AND k."pinned_at" IS NOT NULL AND c."deleted_at" IS NULL`,
+         WHERE k."workspace_id" = $1 AND k."user_id" = $2 AND k."pinned_at" IS NOT NULL AND c."deleted_at" IS NULL
+           AND (c."created_by" = $2 OR EXISTS (SELECT 1 FROM "chat_members" m WHERE m."chat_id" = c."id" AND m."user_id" = $2))`,
         [chat.workspaceId, actor.userId],
       );
       if ((counted[0]?.count ?? 0) >= PIN_LIMIT) {
@@ -277,6 +282,8 @@ export class ChatsService {
    * and its files' root is archived. Its runs stay, for spend. Deleted already: 404.
    */
   async delete(actor: Actor, chatId: string): Promise<void> {
+    // An agent run never deletes a chat: the MCP server offers runs no chat tools.
+    if (actor.run) throw forbidden("Deleting a chat is a person's own: an agent run can't.");
     const found = await this.readers.find(chatId, actor.userId);
     if (!found) throw notFound('Chat not found.');
     const membership = await this.access.membership(actor, found.chat.workspaceId).catch(() => {
@@ -291,23 +298,86 @@ export class ChatsService {
     // A run at work stops first, through Stop's own path; the chat doesn't wait for the runner to end it.
     const stopped = new Set(await this.runs.stopInChat(chat.id, by));
     const deleted = await this.dataSource.transaction(async (tx) => {
-      // Messages being sent take turns with this (postMessage locks the chat too).
-      const locked: Array<{ deleted_at: Date | null }> = await tx.query(`SELECT "deleted_at" FROM "chats" WHERE "id" = $1 FOR UPDATE`, [chat.id]);
-      if (!locked[0] || locked[0].deleted_at) return false;
+      // Messages being sent, and runs being created, take turns with this: they lock the chat too.
+      // Its files root is read here, under the lock, so a root made just before is archived too.
+      const locked: Array<{ deleted_at: Date | null; files_root_id: string | null }> = await tx.query(
+        `SELECT "deleted_at", "files_root_id" FROM "chats" WHERE "id" = $1 FOR UPDATE`,
+        [chat.id],
+      );
+      if (!locked[0] || locked[0].deleted_at) return null;
       await tx.query(`UPDATE "chats" SET "deleted_at" = now(), "deleted_by" = $2 WHERE "id" = $1`, [chat.id, actor.userId]);
       await tx.query(`DELETE FROM "chat_members" WHERE "chat_id" = $1`, [chat.id]);
       await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1`, [chat.id]);
       await tx.query(`DELETE FROM "chat_access_requests" WHERE "chat_id" = $1`, [chat.id]);
-      await tx.query(`DELETE FROM "spend_requests" WHERE "chat_id" = $1 AND "status" IN ('pending', 'deciding')`, [chat.id]);
+      // Requests still waiting go with it; one being decided now finishes, and its start fails ("Chat not found.").
+      await tx.query(`DELETE FROM "spend_requests" WHERE "chat_id" = $1 AND "status" = 'pending'`, [chat.id]);
+      // Its runs' cards that wait, a write to an app account's included, can't be allowed any more.
+      await tx.query(
+        `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now()
+         WHERE "status" = 'pending' AND "run_id" IN (SELECT "id" FROM "runs" WHERE "chat_id" = $1)`,
+        [chat.id],
+      );
+      // Its pull requests stop waking it.
+      await tx.query(
+        `UPDATE "github_task_branches" SET "watch" = false, "watch_stopped_reason" = 'turned_off', "watch_pending" = NULL, "watch_due_at" = NULL
+         WHERE "chat_id" = $1 AND "watch"`,
+        [chat.id],
+      );
       await tx.query(`UPDATE "routines" SET "chat_id" = NULL WHERE "chat_id" = $1`, [chat.id]);
-      return true;
+      return { filesRootId: locked[0].files_root_id };
     });
     if (!deleted) throw notFound('Chat not found.');
+    // The chat is deleted now. What follows is tidying: each step is tried whatever the others do, and
+    // the deleted-chats sweep (ChatSweepService) finishes what fails: stopping runs, archiving files.
+    const tidy = async (what: string, step: () => Promise<unknown>) =>
+      step().catch((error: unknown) => this.logger.warn(`Deleted chat ${chat.id}: could not ${what}: ${error instanceof Error ? error.message : String(error)}`));
     // A run that a message sent just before the lock started is stopped too.
-    await this.runs.stopInChat(chat.id, by, stopped);
+    await tidy('stop its runs', () => this.runs.stopInChat(chat.id, by, stopped));
     this.searchIndex.chatDeleted(chat.id);
-    await this.sessions.endChat(chat.id);
-    await this.chatFiles.archiveRoot(chat);
+    await tidy('end its sessions', () => this.sessions.endChat(chat.id));
+    await tidy('archive its files', () => this.chatFiles.archiveRoot({ id: chat.id, workspaceId: chat.workspaceId, filesRootId: deleted.filesRootId }));
+  }
+
+  /**
+   * What delete_chat's card says about a chat, as the caller sees it: its title when they read it,
+   * else who started it, how many people it is shared with, and whether they may delete it. Null
+   * when there is no such chat in a workspace of theirs (or it was deleted): the call then answers
+   * 404 itself.
+   */
+  async deleteFacts(actor: Actor, chatId: string): Promise<(DeleteChatFacts & { canDelete: boolean }) | null> {
+    const found = await this.readers.find(chatId, actor.userId);
+    if (!found) return null;
+    const role = await this.access.membership(actor, found.chat.workspaceId).then(
+      (membership) => membership.role,
+      () => null,
+    );
+    if (!role) return null;
+    const [creator, counts] = await Promise.all([this.users.findOneBy({ id: found.chat.createdBy }), this.memberCounts([found.chat.id])]);
+    return {
+      title: found.access ? found.chat.title : null,
+      readable: found.access !== null,
+      creatorName: creator ? displayName(creator) : 'someone who left',
+      memberCount: counts.get(found.chat.id) ?? 0,
+      canDelete: canDeleteChat(found.access, role),
+    };
+  }
+
+  /**
+   * The deleted-chats sweep (ChatSweepService): stops runs still at work in deleted chats, and
+   * archives the files roots a deletion couldn't. Returns how many of each it tried.
+   */
+  async sweepDeleted(): Promise<{ runs: number; roots: number }> {
+    const runs = await this.runs.stopInDeletedChats();
+    // A root storage doesn't have, 10 minutes after the deletion, was never made: nothing to archive.
+    const rows: Array<{ id: string; workspace_id: string; files_root_id: string; settled: boolean }> = await this.dataSource.query(
+      `SELECT "id", "workspace_id", "files_root_id", "deleted_at" < now() - interval '10 minutes' AS "settled" FROM "chats"
+       WHERE "deleted_at" IS NOT NULL AND "files_root_id" IS NOT NULL AND "files_archived_at" IS NULL
+       ORDER BY "deleted_at" LIMIT 100`,
+    );
+    for (const row of rows) {
+      await this.chatFiles.archiveRoot({ id: row.id, workspaceId: row.workspace_id, filesRootId: row.files_root_id }, { missingIsDone: row.settled });
+    }
+    return { runs, roots: rows.length };
   }
 
   /**
@@ -442,9 +512,11 @@ export class ChatsService {
     if (userId === chat.createdBy) throw invalid("A chat's creator can't leave it.");
     if (access !== 'owner' && userId !== actor.userId) throw forbidden("Only the chat's creator can take people off it. You can leave it yourself.");
     if (!isUuid(userId)) return;
-    await this.members.delete({ chatId: chat.id, userId });
-    // Their pin or archive of it goes with their access.
-    await this.dataSource.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2`, [chat.id, userId]);
+    await this.dataSource.transaction(async (tx) => {
+      await tx.delete(ChatMember, { chatId: chat.id, userId });
+      // Their pin or archive of it goes with their access.
+      await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2`, [chat.id, userId]);
+    });
   }
 
   /**

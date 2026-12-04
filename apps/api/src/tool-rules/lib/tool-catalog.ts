@@ -221,7 +221,8 @@ export const FIX_TOOLS: readonly ToolInfo[] = [{ tool: 'fix_file', title: 'Fix a
 /**
  * The chat tools (src/chats/lib/chat-tools.ts, contracts/product-api.md, "Pin, archive and delete"),
  * offered to API keys and sign-ins only, never to runs. Listing and reading only read; pinning and
- * archiving touch only the person's own lists (ALLOW_BY_DEFAULT); deleting asks.
+ * archiving touch only the person's own lists (ALLOW_BY_DEFAULT); deleting asks every time
+ * (ASK_ONLY_TOOLS).
  */
 export const CHAT_TOOLS: readonly ToolInfo[] = [
   { tool: 'list_chats', title: 'List chats', source: 'otterflo', readOnly: true, group: 'chats' },
@@ -289,11 +290,13 @@ export const NO_ASK_TOOLS: ReadonlySet<string> = new Set(['webfetch']);
 
 /**
  * Tools whose rule can only be Ask or Off: secrets in chats ask each time (contracts/secrets.md,
- * "Chats"). With no rule they ask; neither a `*` of Allowed nor a run mode opens them, and Off
- * holds (ruleForTool). Runs' rules don't list them: the API applies the rule as it builds the
- * context's `secrets`, and the runner asks for those.
+ * "Chats"), and so does deleting a chat for everyone (contracts/product-api.md, "Pin, archive and
+ * delete"). With no rule they ask; neither a `*` of Allowed nor a run mode or a connection's Full
+ * access opens them, Off holds (ruleForTool), and Always allow counts as Allow once. Runs' rules
+ * don't list use_secret: the API applies the rule as it builds the context's `secrets`, and the
+ * runner asks for those; runs never get delete_chat.
  */
-export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret']);
+export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret', 'delete_chat']);
 
 /**
  * Buttons a person presses, with a rule of their own: Allowed or Off only. Pressing the button is

@@ -545,9 +545,20 @@ export class RunsService {
     return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included };
   }
 
-  /** Saves a prepared run and who it charges, in `manager`'s transaction when given. Call `enqueue` after it commits. */
+  /**
+   * Saves a prepared run and who it charges, in `manager`'s transaction when given, else in one of
+   * its own. Call `enqueue` after it commits. A chat run's chat must not be deleted: it is read
+   * `FOR SHARE` in the same transaction, so a deletion either waits for this run to be saved (and
+   * then stops it) or is seen here, and the run is refused (contracts/product-api.md, "Pin,
+   * archive and delete").
+   */
   async insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
+    if (!manager.queryRunner?.isTransactionActive) return this.dataSource.transaction((tx) => this.insert(prepared, tx));
     const { charge, placement, ...row } = prepared;
+    if (row.chatId) {
+      const chats: Array<{ deleted_at: Date | null }> = await manager.query(`SELECT "deleted_at" FROM "chats" WHERE "id" = $1 FOR SHARE`, [row.chatId]);
+      if (!chats[0] || chats[0].deleted_at) throw notFound('Chat not found.');
+    }
     const run = await manager.save(manager.create(Run, row));
     await this.ledger.record(run.id, run.workspaceId, charge, run.budget.maxCostCents, manager);
     // The sandbox it works in: its chat's or task's session for its person (contracts/agent-runs.md, "Sessions").
@@ -693,9 +704,13 @@ export class RunsService {
     const isPerson = run.startedBy === actor.userId;
     if (run.kind !== 'task' || !run.taskId) {
       const chat = run.chatId ? await this.chatReaders.find(run.chatId, actor.userId) : null;
-      // A deleted chat's runs are no one's to open, its person's included: they count in spend only
+      // A deleted chat's runs are no one's to open, its person's included: they count in spend only.
+      // Its person, owners and admins can still stop one that is somehow at work, without seeing it
       // (contracts/product-api.md, "Pin, archive and delete").
-      if (run.chatId && !chat) throw missing;
+      if (run.chatId && !chat) {
+        if (access === 'stop' && (isPerson || membership.role !== 'member')) return { run, contentHidden: true, sharedChat: false, taskRun: false };
+        throw missing;
+      }
       if (isPerson || chat?.access) {
         if (access === 'stop' && !isPerson && chat?.access !== 'owner' && membership.role === 'member') {
           throw forbidden("Only the person this run works for, the chat's creator, or an owner or admin can stop it.");
@@ -804,6 +819,28 @@ export class RunsService {
     const active = (await this.runs.find({ where: { chatId, status: In([...ACTIVE_RUN_STATUSES]) } })).filter((run) => !except.has(run.id));
     for (const run of active) await this.requestStop(run, by);
     return active.map((run) => run.id);
+  }
+
+  /**
+   * Stops the runs still at work in deleted chats, a batch at a time, as stopped by whoever deleted
+   * each chat (Otterflo once that person is gone): the deleted-chats sweep, for a run a deletion
+   * missed. Returns how many were asked to stop.
+   */
+  async stopInDeletedChats(limit = 100): Promise<number> {
+    const rows: Array<{ id: string; deleted_by: string | null; name: string | null; email: string | null }> = await this.dataSource.query(
+      `SELECT r."id", c."deleted_by", u."name", u."email" FROM "runs" r
+       JOIN "chats" c ON c."id" = r."chat_id" AND c."deleted_at" IS NOT NULL
+       LEFT JOIN "users" u ON u."id" = c."deleted_by"
+       WHERE r."status" IN (${ACTIVE_RUN_STATUSES.map((status) => `'${status}'`).join(', ')})
+       ORDER BY r."created_at" LIMIT ${Math.max(1, Math.floor(limit))}`,
+    );
+    for (const row of rows) {
+      const run = await this.runs.findOneBy({ id: row.id });
+      if (!run || !isActiveStatus(run.status)) continue;
+      const by = row.deleted_by ? { userId: row.deleted_by, name: displayName({ name: row.name ?? '', email: row.email ?? '' }) } : SUSPENSION_STOPPER;
+      await this.requestStop(run, by);
+    }
+    return rows.length;
   }
 
   /**

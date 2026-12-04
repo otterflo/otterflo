@@ -178,7 +178,8 @@ export class GithubWebhooksService {
 
   private async linkChatBranch(mount: MountEntry, branch: string, prefix: string, pull: Json): Promise<GithubTaskBranch | null> {
     const chats: Array<{ id: string; created_by: string }> = await this.dataSource.query(
-      `SELECT "id", "created_by" FROM "chats" WHERE "workspace_id" = $1 AND "id"::text LIKE $2 LIMIT 2`,
+      // A deleted chat's branch links to nothing (contracts/product-api.md, "Pin, archive and delete").
+      `SELECT "id", "created_by" FROM "chats" WHERE "workspace_id" = $1 AND "id"::text LIKE $2 AND "deleted_at" IS NULL LIMIT 2`,
       [mount.workspaceId, `${prefix}%`],
     );
     if (chats.length !== 1) return null;

@@ -52,6 +52,13 @@ export class Chat {
   @Column({ type: 'uuid', nullable: true })
   filesRootId: string | null;
 
+  /**
+   * When a deleted chat's files root was archived in storage. Null until then: the deleted-chats
+   * sweep (ChatSweepService) tries again while it is null.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  filesArchivedAt: Date | null;
+
   @Column({ type: 'uuid' })
   createdBy: string;
   @ManyToOne(() => User, { onDelete: 'CASCADE' })

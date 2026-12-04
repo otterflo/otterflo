@@ -47,6 +47,7 @@ import { agentFromClientInfo, type McpClientInfo } from '../lib/agent.js';
 import { looksLikeJwt } from '../lib/jwt.js';
 import { type CardState, LocalToolGate, localOffMessage, progressFor } from '../lib/local-gate.js';
 import {
+  agentLabel,
   bearerChallenge,
   callDigest,
   clientMetaOf,
@@ -494,6 +495,8 @@ export class McpController {
       client: era === 'modern' ? meta : { form: false, url: false },
       codec: this.cardStates,
       cardUrl: (approvalId) => `${web}/w/${slug}/approvals/${approvalId}`,
+      // delete_chat's card names its chat and who else loses it (contracts/product-api.md, "Pin, archive and delete").
+      describe: async (tool, args) => (tool === 'delete_chat' ? this.chatTools.deleteCard(actor, agentLabel(session.agent), args.chatId) : null),
     });
     const checkApproval: CheckApproval = async (approvalId, runCall, ctx) => {
       const card = await this.approvals.localCard(session, approvalId);

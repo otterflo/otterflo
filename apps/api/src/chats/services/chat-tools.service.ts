@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
 import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
+import { type CardText, deleteChatCard } from '../../mcp/lib/approval-text.js';
 import { markChanges } from '../lib/chat-marks.js';
 import { type ChatToolset, READ_CHAT_LIMIT } from '../lib/chat-tools.js';
 import type { ChatDto, MessageDto } from '../dto/chats.dto.js';
@@ -15,6 +16,17 @@ import { ChatsService } from './chats.service.js';
 @Injectable()
 export class ChatToolsService {
   constructor(private readonly chats: ChatsService) {}
+
+  /**
+   * delete_chat's card (contracts/product-api.md, "Pin, archive and delete"): which chat, by its
+   * title or its creator, and how many people it is shared with. `refused` when there is nothing
+   * to ask the person, as the call is refused anyway (no such chat, or one they may not delete):
+   * the call answers that itself.
+   */
+  async deleteCard(actor: Actor, agentName: string, chatId: unknown): Promise<CardText | 'refused'> {
+    const facts = typeof chatId === 'string' ? await this.chats.deleteFacts(actor, chatId) : null;
+    return facts?.canDelete ? deleteChatCard(agentName, facts) : 'refused';
+  }
 
   for(actor: Actor, links: WorkspaceLinksSource): ChatToolset {
     if (actor.run) throw forbidden("The chat tools are for an agent working with a person's key or sign-in, not for runs.");

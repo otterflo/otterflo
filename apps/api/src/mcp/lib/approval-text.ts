@@ -76,6 +76,41 @@ export function approvalTitle(tool: string, args: Args): string {
   }
 }
 
+/** What a card says, when a tool words it from more than its input. */
+export interface CardText {
+  title: string;
+  details: string;
+}
+
+/** The chat a delete_chat card is about, as the person it asks sees it. */
+export interface DeleteChatFacts {
+  /** Null: "New chat". */
+  title: string | null;
+  /** False when the chat isn't shared with them (an owner or admin): its title stays hidden. */
+  readable: boolean;
+  creatorName: string;
+  /** People it is shared with, not counting its creator. */
+  memberCount: number;
+}
+
+/**
+ * delete_chat's card (contracts/product-api.md, "Pin, archive and delete"): which chat, by its
+ * title (or "a chat by <creator> you can't open"), and who else loses it.
+ */
+export function deleteChatCard(agentName: string, chat: DeleteChatFacts): CardText {
+  const name = chat.readable ? `“${chat.title?.trim() || 'New chat'}”` : `a chat by ${chat.creatorName} you can't open`;
+  const people = chat.memberCount === 1 ? '1 person' : `${chat.memberCount} people`;
+  return {
+    title: title(`Delete ${name}${chat.memberCount ? `, shared with ${people}` : ''}`),
+    details: clipText(
+      chat.memberCount
+        ? `${agentName} wants to delete ${name} for everyone: it's shared with ${people}. It can't be undone.`
+        : `${agentName} wants to delete ${name}. It isn't shared with anyone. It can't be undone.`,
+      MAX_DETAILS,
+    ),
+  };
+}
+
 export function approvalDetails(agentName: string, tool: string, args: Args): string {
   const path = str(args.path);
   const sentence = (() => {

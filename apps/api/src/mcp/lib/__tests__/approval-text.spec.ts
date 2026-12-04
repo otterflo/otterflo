@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { approvalDetails, approvalTitle, MAX_INPUT_BYTES, redactInput } from '../approval-text.js';
+import { approvalDetails, approvalTitle, deleteChatCard, MAX_INPUT_BYTES, redactInput } from '../approval-text.js';
 
 const WAVE = '\u{1F44B}'; // one emoji, two UTF-16 units
 const LONE = WAVE.charAt(0); // half of it
@@ -18,6 +18,21 @@ describe('approval titles and details', () => {
     // The chat tools (contracts/product-api.md, "Pin, archive and delete"): deleting says it is for everyone.
     expect(approvalTitle('delete_chat', { chatId: 'x' })).toBe('Delete a chat');
     expect(approvalDetails('Claude Code', 'delete_chat', { chatId: 'x' })).toBe("Claude Code wants to delete a chat for everyone it's shared with. It can't be undone.");
+    // With the chat in hand, the card names it and who else loses it.
+    expect(deleteChatCard('Claude Code', { title: 'Q3 plan', readable: true, creatorName: 'Alex Morgan', memberCount: 3 })).toEqual({
+      title: 'Delete “Q3 plan”, shared with 3 people',
+      details: "Claude Code wants to delete “Q3 plan” for everyone: it's shared with 3 people. It can't be undone.",
+    });
+    expect(deleteChatCard('Codex', { title: null, readable: true, creatorName: 'Alex Morgan', memberCount: 0 })).toEqual({
+      title: 'Delete “New chat”',
+      details: "Codex wants to delete “New chat”. It isn't shared with anyone. It can't be undone.",
+    });
+    // An owner or admin it isn't shared with: its title stays hidden.
+    expect(deleteChatCard('Codex', { title: 'Secret plan', readable: false, creatorName: 'Sam Taylor', memberCount: 1 })).toEqual({
+      title: "Delete a chat by Sam Taylor you can't open, shared with 1 person",
+      details: "Codex wants to delete a chat by Sam Taylor you can't open for everyone: it's shared with 1 person. It can't be undone.",
+    });
+    expect(deleteChatCard('Codex', { title: 'x'.repeat(300), readable: true, creatorName: 'A', memberCount: 0 }).title.length).toBeLessThanOrEqual(80);
     expect([approvalTitle('update_chat', { archived: true }), approvalTitle('update_chat', { pinned: true }), approvalTitle('update_chat', { pinned: false })]).toEqual([
       'Archive a chat',
       'Pin a chat',

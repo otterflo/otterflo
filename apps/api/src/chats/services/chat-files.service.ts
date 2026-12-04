@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
-import { forbidden, notFound } from '../../common/lib/errors.js';
+import { AppError, forbidden, notFound } from '../../common/lib/errors.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { StorageInternalClient } from '../../storage/services/storage-internal.client.js';
 import type { RootGrants } from '../../tokens/lib/access-token.js';
@@ -95,25 +95,41 @@ export class ChatFilesService {
 
   /**
    * Archives a deleted chat's files root in storage, as a deleted team's folder is
-   * (contracts/product-api.md, "Pin, archive and delete"). Storage being down leaves it: nobody can
-   * be given a token for it any more, since every route reading the chat answers 404.
+   * (contracts/product-api.md, "Pin, archive and delete"), and notes when. Storage being down leaves
+   * it for the deleted-chats sweep: nobody is given a token for it meanwhile, since every route
+   * reading the chat answers 404 and no root is made for a deleted chat. False when it failed.
    */
-  async archiveRoot(chat: Pick<Chat, 'id' | 'workspaceId' | 'filesRootId'>): Promise<void> {
-    if (!chat.filesRootId) return;
-    await this.internal.archiveRoot(chat.workspaceId, chat.filesRootId).catch((error: unknown) => {
+  async archiveRoot(chat: Pick<Chat, 'id' | 'workspaceId' | 'filesRootId'>, options: { missingIsDone?: boolean } = {}): Promise<boolean> {
+    if (!chat.filesRootId) return true;
+    try {
+      await this.internal.archiveRoot(chat.workspaceId, chat.filesRootId);
+    } catch (error) {
+      // A root storage doesn't have: being made as the chat was deleted (try again), or never made at
+      // all, which the sweep settles once the deletion is old enough (`missingIsDone`).
+      const missing = error instanceof AppError && error.code === 'not_found';
+      if (missing && options.missingIsDone) {
+        await this.dataSource.query(`UPDATE "chats" SET "files_archived_at" = now() WHERE "id" = $1 AND "files_archived_at" IS NULL`, [chat.id]);
+        return true;
+      }
+      // The deleted-chats sweep tries again while `files_archived_at` is null.
       this.logger.warn(`Could not archive the files of deleted chat ${chat.id}: ${error instanceof Error ? error.message : String(error)}`);
-    });
+      return false;
+    }
+    await this.dataSource.query(`UPDATE "chats" SET "files_archived_at" = now() WHERE "id" = $1 AND "files_archived_at" IS NULL`, [chat.id]);
+    return true;
   }
 
   /** Makes the chat's root once: two callers at once agree on one id, and making it again is a no-op. */
   private async makeRoot(chat: Chat, actor: Actor): Promise<string> {
+    // Never for a deleted chat (contracts/product-api.md, "Pin, archive and delete"): no root, and no token to write it.
     const result: unknown[] = await this.dataSource.query(
-      `UPDATE "chats" SET "files_root_id" = COALESCE("files_root_id", $2) WHERE "id" = $1 RETURNING "files_root_id"`,
+      `UPDATE "chats" SET "files_root_id" = COALESCE("files_root_id", $2) WHERE "id" = $1 AND "deleted_at" IS NULL RETURNING "files_root_id"`,
       [chat.id, privateRootId()],
     );
     // TypeORM answers an UPDATE with [rows, count] on Postgres.
     const rows = (Array.isArray(result[0]) ? result[0] : result) as Array<{ files_root_id: string }>;
-    const rootId = rows[0]!.files_root_id;
+    if (!rows[0]) throw notFound('Chat not found.');
+    const rootId = rows[0].files_root_id;
     await this.internal.createRoot(chat.workspaceId, {
       rootId,
       name: chatFilesRootName(chat.id),

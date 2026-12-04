@@ -232,8 +232,10 @@ export class GithubWatchService implements OnModuleInit {
     const agent = start.agent ?? chat.agentId;
     if (!agent) throw new AppError('invalid', 'the chat has no agent to answer it.', 400);
     const created = await this.dataSource.transaction(async (tx) => {
-      // Messages in one chat take turns: one run at a time per chat.
-      await tx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      // Messages in one chat take turns: one run at a time per chat; a deletion too.
+      const locked = await tx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      // Deleted since it was read (contracts/product-api.md, "Pin, archive and delete").
+      if (!locked || locked.deletedAt) throw new AppError('not_found', 'the chat is gone.', 404);
       if (await this.runsService.activeInChat(chatId, tx)) throw new AppError('conflict', 'the chat is busy.', 409);
       const saved = await tx.save(
         tx.create(ChatMessage, {

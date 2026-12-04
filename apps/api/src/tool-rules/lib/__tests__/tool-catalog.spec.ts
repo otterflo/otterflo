@@ -141,7 +141,7 @@ describe('tool groups for the agent rules page', () => {
       ['allowed', 'allowed/ask/off'],
       ['allowed', 'allowed/ask/off'],
       ['allowed', 'allowed/ask/off'],
-      ['ask', 'allowed/ask/off'],
+      ['ask', 'ask/off'],
     ]);
     // Comments (contracts/design.md): listing reads; writing them is in the design group, Allowed by default.
     expect([shown.list_comments, shown.add_comment, shown.reply_comment, shown.resolve_comment]).toEqual([
@@ -199,7 +199,7 @@ describe('tool groups for the agent rules page', () => {
   });
 
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
-    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret']);
+    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret', 'delete_chat']);
     expect(rulesTaken('use_secret')).toEqual(['ask', 'off']);
     expect(defaultRule('use_secret', false)).toBe('ask');
     expect(ruleForTool('use_secret', {}, false)).toBe('ask');
@@ -210,5 +210,15 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('use_secret', { '*': 'allowed', use_secret: 'off' }, false)).toBe('off');
     // Runs' rules don't list it: the API applies it to the context's secrets.
     expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+  });
+
+  it('takes only Ask or Off for delete_chat: Full access or a `*` of Allowed never skips its card', () => {
+    expect(rulesTaken('delete_chat')).toEqual(['ask', 'off']);
+    expect(defaultRule('delete_chat', false)).toBe('ask');
+    expect(ruleForTool('delete_chat', {}, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { delete_chat: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { delete_chat: 'off' }, false)).toBe('off');
+    expect(toolsByGroup().find((tool) => tool.tool === 'delete_chat')).toMatchObject({ default: 'ask', takes: ['ask', 'off'] });
   });
 });

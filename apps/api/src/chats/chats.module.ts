@@ -12,6 +12,7 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
 import { ChatFilesService } from './services/chat-files.service.js';
 import { ChatPostsService } from './services/chat-posts.service.js';
+import { ChatSweepService } from './services/chat-sweep.service.js';
 import { ChatToolsService } from './services/chat-tools.service.js';
 import { ChatsService } from './services/chats.service.js';
 import { ChatMark } from './entities/chat-mark.entity.js';
@@ -40,7 +41,8 @@ import { Chat } from './entities/chat.entity.js';
   // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").
   // ChatFilesService: a chat's own files (contracts/product-api.md, "Pasting and dropping files into a message").
   // ChatToolsService: list_chats, read_chat, update_chat and delete_chat on the MCP server (contracts/product-api.md, "Pin, archive and delete").
-  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService],
+  // ChatSweepService: finishes deletions (contracts/product-api.md, "Pin, archive and delete").
+  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService, ChatSweepService],
   // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
   exports: [ChatPostsService, ChatsService, ChatFilesService, ChatToolsService],
 })

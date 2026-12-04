@@ -1,4 +1,4 @@
-import { Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, type Relation } from 'typeorm';
+import { Check, Column, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, type Relation } from 'typeorm';
 import { Member } from '../../members/entities/member.entity.js';
 import { Chat } from './chat.entity.js';
 
@@ -12,6 +12,8 @@ import { Chat } from './chat.entity.js';
 @Entity({ name: 'chat_marks' })
 // A person's pins and archives in a workspace, for their lists and the pin limit.
 @Index(['userId', 'workspaceId'])
+// Pinned or archived, never both.
+@Check('chk_chat_marks_pinned_or_archived', '"pinned_at" IS NULL OR "archived_at" IS NULL')
 export class ChatMark {
   @PrimaryColumn({ type: 'uuid' })
   chatId: string;

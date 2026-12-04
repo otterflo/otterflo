@@ -21,6 +21,11 @@ export class ChatPinArchiveDelete1796396260237 implements MigrationInterface {
     }
 
     public async down(queryRunner: QueryRunner): Promise<void> {
+        // Dropping `deleted_at` would bring every deleted chat back, for everyone it was shared with.
+        const deleted: Array<{ count: number }> = await queryRunner.query(`SELECT count(*)::int AS "count" FROM "chats" WHERE "deleted_at" IS NOT NULL`);
+        if ((deleted[0]?.count ?? 0) > 0) {
+            throw new Error(`${deleted[0]!.count} chats were deleted: reverting this migration would bring them back. Remove them first (DELETE FROM "chats" WHERE "deleted_at" IS NOT NULL also removes their runs and spend).`);
+        }
         await queryRunner.query(`ALTER TABLE "chat_marks" DROP CONSTRAINT "fk_chat_marks_user_id_workspace_id"`);
         await queryRunner.query(`ALTER TABLE "chat_marks" DROP CONSTRAINT "fk_chat_marks_chat_id"`);
         await queryRunner.query(`ALTER TABLE "chats" DROP CONSTRAINT "fk_chats_deleted_by"`);

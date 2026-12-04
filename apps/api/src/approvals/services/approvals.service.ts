@@ -106,6 +106,8 @@ export class ApprovalsService {
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
+    // A deleted chat's runs' cards can't be answered (contracts/product-api.md, "Pin, archive and delete").
+    if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
     // A key works for scripts and agents; an approval is the person's own say.
     if (actor.apiKey) throw forbidden('Approvals are answered by a signed-in person, not an API key.');
     if (approval.status !== 'pending') throw this.answered(approval.status);
