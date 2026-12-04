@@ -9,7 +9,10 @@ type SpinnerProps = Omit<React.ComponentProps<"svg">, "children"> & {
   variant?: "agent" | "current"
 }
 
-/** A spinner. Agent work is always orange (docs/design.md). */
+/**
+ * A spinner. An agent working now is the halftone sea (`HalftoneSea`), not a spinner; loading,
+ * saving and uploads take `variant="current"` (docs/design.md, "The halftone sea").
+ */
 function Spinner({ className, variant = "agent", strokeWidth, ...props }: SpinnerProps) {
   if (variant === "current") {
     return (

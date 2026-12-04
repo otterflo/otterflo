@@ -9,7 +9,9 @@ import { cn } from "cn"
 /*
  * Status bar and status chips (Paper board 05, Runner and sync chips; W04). The bar is 22 high on
  * the sidebar gray with a hairline on top: 12px gray items with 14px icons, 16px apart. The same
- * items become outlined 24px chips in headers and popovers. Orange is only for agents at work.
+ * items become outlined 24px chips in headers and popovers. An agent at work is the halftone sea
+ * with indigo words (`working`); a run that waits for the person keeps its sea, in amber words
+ * (`warning`).
  */
 
 function StatusBar({ className, ...props }: React.ComponentProps<"footer">) {
@@ -44,6 +46,10 @@ const statusItemVariants = cva(
         /** Chips name the thing in ink, with a gray icon. */
         strong: "text-foreground [&>svg]:text-muted-foreground",
         agent: "text-agent-foreground",
+        /** Beside the halftone sea: an agent at work. */
+        working: "text-tint-foreground",
+        /** A run waiting for the person: amber words, beside its sea. */
+        warning: "text-warning",
         destructive: "text-destructive",
       },
     },

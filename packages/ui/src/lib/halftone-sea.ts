@@ -9,10 +9,15 @@
  * reduced motion, one still frame.
  */
 
-export type SeaSize = "icon" | "row" | "header" | "frame"
+export type SeaSize = "glyph" | "icon" | "row" | "header" | "frame"
 
-/** CSS pixels, and the dot spacing (pitch) for each size. */
+/**
+ * CSS pixels, and the dot spacing (pitch) for each size: `glyph` fills a 16px icon slot (a list
+ * row's mark, a step's state), `icon` the activity bar's item, `row` a line of 12px text, `header`
+ * a header or banner, `frame` a design's artboard label on the canvas.
+ */
 export const SEA_SIZES: Record<SeaSize, { width: number; height: number; pitch: number }> = {
+  glyph: { width: 16, height: 12, pitch: 2.2 },
   icon: { width: 22, height: 16, pitch: 2.4 },
   row: { width: 22, height: 12, pitch: 2.2 },
   header: { width: 34, height: 18, pitch: 2.8 },

@@ -12,7 +12,7 @@ import {
   SquareLock02Icon,
 } from "@hugeicons/core-free-icons"
 
-import { Spinner } from "@otterflo/ui/components/spinner"
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 
 /*
  * File tree rows (Paper board 05, File tree rows; W04): 26 high, radius 6, 16px per level.
@@ -167,9 +167,9 @@ function TreeAgentDot({ className, label = "Changed by an agent", ...props }: Re
   )
 }
 
-/** An agent is writing the file now: the 12px orange spinner. */
+/** An agent is writing the file now: the halftone sea, filling the 16px signal slot. */
 function TreeAgentWorking({ className, label = "An agent is working on this" }: { className?: string; label?: string }) {
-  return <Spinner className={cn("size-3", className)} aria-label={label} />
+  return <HalftoneSea state="working" size="glyph" label={label} className={className} />
 }
 
 /** Coming in from a tool, a laptop or an upload. */
