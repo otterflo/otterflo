@@ -16,7 +16,7 @@ process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
 type Person = Awaited<ReturnType<TestApp['signUp']>>;
 type Json = Record<string, any>;
 
-const INSTALLATION = '9002';
+const INSTALLATION = '9012';
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0, costCents: 0 };
 const AVAILABLE = ['sandbox:docker|runner-1', 'opencode|runner-1'];
 /** Three minutes on: past any wake's 2-minute window. */

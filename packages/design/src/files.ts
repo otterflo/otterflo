@@ -27,13 +27,22 @@ export function artboardSlug(name: string | null | undefined): string {
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-  if (!plain) return "artboard";
-  if (plain.length <= MAX_SLUG) return plain;
-  const cut = plain.slice(0, MAX_SLUG);
+    .replace(/[^a-z0-9]+/g, "-");
+  const trimmed = trimDashes(plain);
+  if (!trimmed) return "artboard";
+  if (trimmed.length <= MAX_SLUG) return trimmed;
+  const cut = trimmed.slice(0, MAX_SLUG);
   const dash = cut.lastIndexOf("-");
-  return (dash > MAX_SLUG / 2 ? cut.slice(0, dash) : cut).replace(/-+$/, "");
+  return trimDashes(dash > MAX_SLUG / 2 ? cut.slice(0, dash) : cut);
+}
+
+/** `text` without dashes at either end. A loop, not a regex: `/-+$/` is slow on long runs of dashes. */
+function trimDashes(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && text[start] === "-") start++;
+  while (end > start && text[end - 1] === "-") end--;
+  return text.slice(start, end);
 }
 
 /** `<slug>.html`, or `<slug>-<n>.html` from the second. */

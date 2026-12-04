@@ -12,7 +12,7 @@ process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
 type Json = Record<string, any>;
 type Person = Awaited<ReturnType<TestApp['signUp']>>;
 
-const INSTALLATION = '9003';
+const INSTALLATION = '9013';
 const AVAILABLE = ['sandbox:docker|runner-1', 'opencode|runner-1'];
 const CLAUDE = { version: '2.1.323', plan: 'max', email: 'alex@acme.example' };
 const ZERO_USAGE = { inputTokens: 0, outputTokens: 0, costCents: 0 };

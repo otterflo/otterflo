@@ -35,8 +35,18 @@ function render(element: ReactElement, seed?: (client: QueryClient) => void): st
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
+/** The text of rendered markup: tags dropped until none is left (one pass can leave a tag behind). */
+function textOf(markup: string): string {
+  let text = markup;
+  for (let previous = ""; previous !== text; ) {
+    previous = text;
+    text = text.replace(/<[^<>]*>/g, "");
+  }
+  return text.replace(/[<>]/g, "").trim();
+}
+
 function buttons(html: string): string[] {
-  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => inner!.replace(/<[^>]+>/g, "").trim());
+  return [...html.matchAll(/<button[^>]*>([\s\S]*?)<\/button>/g)].map(([, inner]) => textOf(inner!));
 }
 
 function switches(html: string): string[] {
