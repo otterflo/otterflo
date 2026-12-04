@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.1](https://github.com/otterflo/otterflo/compare/v0.11.0...v0.11.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **web:** no Running item while nothing runs, and workspace logos in the desktop app ([#47](https://github.com/otterflo/otterflo/issues/47)) ([b6932e9](https://github.com/otterflo/otterflo/commit/b6932e9f06374001daebe27a2a49e919b21f0b1a))
+
 ## [0.11.0](https://github.com/otterflo/otterflo/compare/v0.10.0...v0.11.0) (2026-12-04)
 
 
