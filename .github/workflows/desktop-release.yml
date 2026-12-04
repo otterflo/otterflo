@@ -62,6 +62,11 @@ jobs:
     outputs:
       tag: ${{ steps.release.outputs.tag }}
       version: ${{ steps.release.outputs.version }}
+    env:
+      # No incremental state, and no debug info in the debug builds (the update check and the bindings generator):
+      # neither helps a one-off build, and both would fill the cache below.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -101,6 +106,25 @@ jobs:
             --profile minimal --component rustfmt,clippy --target aarch64-apple-darwin
           pnpm install --frozen-lockfile --filter '@otterflo/desktop...'
           xcodebuild -version
+
+      # The last release's compiled Rust, so this one compiles only the workspace's own crates (their sources are
+      # newer than anything restored, so cargo always rebuilds them): the dependencies took about 12 of the job's 28
+      # minutes (0.9.0). Only runs on main write caches a run on main can read: a pull request's stay with that pull
+      # request, and no workflow here runs on pull_request_target. Restored before any secret is in reach; the signed
+      # bundle is never kept.
+      - name: The last release's Rust builds
+        id: rust-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+            apps/desktop/src-tauri/target/
+            !apps/desktop/src-tauri/target/release/bundle/
+          key: desktop-rust-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: desktop-rust-${{ runner.arch }}-
 
       # A keychain of this run's own, deleted at the end: the certificate never goes in the login keychain. The
       # identity is the team's Developer ID Application one, by its SHA-1 (apps/desktop/macos/scripts/signing-identity.sh
@@ -189,6 +213,20 @@ jobs:
             apps/desktop/scripts/release-feed.sh "$VERSION" "$check"
           OTTERFLO_RELEASE_DIR="$check" OTTERFLO_UPDATE_PUBKEY="$pubkey" \
             cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --test updates_feed -- --ignored
+
+      # Only when the dependencies changed (a new key): otherwise the restored builds serve the next release as well.
+      - name: Keep the Rust builds for the next release
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+            apps/desktop/src-tauri/target/
+            !apps/desktop/src-tauri/target/release/bundle/
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
