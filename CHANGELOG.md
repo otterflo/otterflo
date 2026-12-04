@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/otterflo/otterflo/compare/v0.9.0...v0.10.0) (2026-12-04)
+
+
+### Features
+
+* repo work in every conversation, Work and Files views, designs by design.json, projects folder, Fix with agent, drive marks ([#41](https://github.com/otterflo/otterflo/issues/41)) ([2ac4b53](https://github.com/otterflo/otterflo/commit/2ac4b53534a2565f67d5b76fa978ae90f99a4d7e))
+
 ## [0.9.0](https://github.com/otterflo/otterflo/compare/v0.8.0...v0.9.0) (2026-12-03)
 
 
