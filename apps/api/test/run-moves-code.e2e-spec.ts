@@ -154,7 +154,11 @@ describe('moving keeps the code; several at once (e2e)', () => {
   });
 
   it("starts the new run after the wait when the Mac doesn't answer, saying the code may still be there", async () => {
-    const { runId } = await onMacBook('Speed up search');
+    const { runId, lease, context } = await onMacBook('Speed up search');
+    // The MacBook made the task's branch in both repos: the branches the run worked on.
+    for (const repo of context.repos as Json[]) {
+      expect((await call(lease, 'POST', `/v1/runner/runs/${runId}/github/branches`, { mountId: repo.mountId, branch: repo.branch })).status).toBe(200);
+    }
     moves.pushWaitMs = 1_500;
     const began = Date.now();
     const moved = (await alex.agent.post(`/v1/runs/${runId}/move`).send({ where: `mac:${macMini.id}` }).expect(201)).body as Json;

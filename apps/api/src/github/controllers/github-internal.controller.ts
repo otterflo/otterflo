@@ -6,7 +6,7 @@ import { Public } from '../../auth/decorators/public.decorator.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, unauthorized } from '../../common/lib/errors.js';
-import { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGitUpstreamDto, RunGitUpstreamRequestDto, RunGithubPushDto } from '../dto/github.dto.js';
+import { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGitUpstreamDto, RunGitUpstreamRequestDto, RunGithubBranchDto, RunGithubBranchRequestDto, RunGithubPushDto } from '../dto/github.dto.js';
 import { GithubRunsService } from '../services/github-runs.service.js';
 
 function sameSecret(a: string, b: string): boolean {
@@ -35,6 +35,15 @@ export class GithubInternalController {
   upstream(@Req() req: Request, @Param('runId') runId: string, @Body() body: RunGitUpstreamRequestDto): Promise<RunGitUpstreamDto> {
     this.checkServiceToken(req);
     return this.runs.upstream(runId, body.mountId);
+  }
+
+  /** The run made its conversation's branch in one of its repos, the first time the agent changed it. Said again, the same answer. */
+  @Post('branches')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  branches(@Req() req: Request, @Param('runId') runId: string, @Body() body: RunGithubBranchRequestDto): Promise<RunGithubBranchDto> {
+    this.checkServiceToken(req);
+    return this.runs.branchMade(runId, body);
   }
 
   /** The proxy pushed the run's branch. */

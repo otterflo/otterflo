@@ -11,10 +11,10 @@ import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { LeaseContext } from '../../runners/services/runners.service.js';
-import type { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGithubPushDto, RunGitUpstreamDto } from '../dto/github.dto.js';
+import type { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGithubBranchDto, RunGithubBranchRequestDto, RunGithubPushDto, RunGitUpstreamDto } from '../dto/github.dto.js';
 import { McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
-import { CHAT_ID_CHARS, chatBranch, taskBranch } from '../lib/branch-names.js';
+import { type BranchConversation, CHAT_ID_CHARS, chatBranch, conversationBranchPrefix, isConversationBranch, taskBranch } from '../lib/branch-names.js';
 import { GITHUB_PROVIDER, type GithubProvider, ProviderError } from '../lib/github-provider.js';
 import { gitProxyToken } from '../lib/github-tokens.js';
 import { CHAT_REPOS, type RunRepo } from '../lib/github-types.js';
@@ -39,8 +39,9 @@ interface RunMounts {
 
 /**
  * GitHub in runs (contracts/github.md, "Runs" and "Repo work in every conversation"): a task's or
- * a chat's repos in its context, the upstream the runner's git proxy reaches for each, the pushes
- * it (or a person's Mac) reports, and the pull request that opens when a task run ends.
+ * a chat's repos in its context, the upstream the runner's git proxy reaches for each, the
+ * conversation's branch the run makes the first time it changes a repo, the pushes it (or a
+ * person's Mac) reports, and the pull request that opens when a task run ends.
  */
 @Injectable()
 export class GithubRunsService implements OnModuleInit {
@@ -67,6 +68,8 @@ export class GithubRunsService implements OnModuleInit {
     this.contextParts.set('repos', (run, options) => this.reposFor(run, options));
     this.contextParts.addNotes((run, options) => this.notesFor(run, options));
     this.runsService.onRunEnded((event) => this.ended(event));
+    // The MCP guard points a chat run's agent to its checkouts: the repos this rule gives the run.
+    this.mounts.useRunMounts(async (run) => (await this.mountsFor(run, { remote: !!run.runnerId }))?.mounts ?? []);
   }
 
   // --- the context -----------------------------------------------------------------------------
@@ -74,11 +77,14 @@ export class GithubRunsService implements OnModuleInit {
   /**
    * A task's or a chat's repos (contracts/github.md, "Runs" and "Chats"): a task run's are the
    * mounts at or inside its folder; a chat run's, the mounts its person can read, at most 8. Each
-   * with the conversation's branch (made the first time) and the run's token for the git proxy. A
-   * run on its person's Mac gets them with no proxy address or token: the app pushes with the
-   * person's own git ("On a Mac"). None for the built-in agent or a workspace without a connected
-   * link. A server's run reaches the deployment's own git proxy at its public address
-   * (contracts/run-locations.md, "Repos on a server"); without one, a run with repos is refused there.
+   * with the conversation's branch and the run's token for the git proxy. Reading the context makes
+   * no branch: a repo where the conversation has none yet starts on its base branch
+   * (`branchMade: false`), and `branch` is the name the runner (or the Mac app) gives it the first
+   * time the agent changes the repo, then reports (`branchMade`). A run on its person's Mac gets
+   * them with no proxy address or token: the app pushes with the person's own git ("On a Mac").
+   * None for the built-in agent or a workspace without a connected link. A server's run reaches the
+   * deployment's own git proxy at its public address (contracts/run-locations.md, "Repos on a
+   * server"); without one, a run with repos is refused there.
    */
   async reposFor(run: Run, options: { remote: boolean }): Promise<RunRepo[]> {
     const target = await this.mountsFor(run, options);
@@ -87,23 +93,23 @@ export class GithubRunsService implements OnModuleInit {
     if (!target.mac && !proxy) {
       throw invalid(`${(await this.runnerName(run)) ?? 'This server'} can't check repos out: this Otterflo server's git proxy has no public address.`);
     }
-    const [title, person] = await Promise.all([this.conversationTitle(run), this.personName(run.startedBy)]);
-    const repos: RunRepo[] = [];
-    for (const mount of target.mounts) {
-      const branch = await this.branchFor(run, mount, title);
-      repos.push({
+    const [title, person, made] = await Promise.all([this.conversationTitle(run), this.personName(run.startedBy), this.conversationRows(run)]);
+    const named = this.branchName(run, title);
+    return target.mounts.map((mount) => {
+      const row = made.get(mount.id);
+      return {
         mountId: mount.id,
         path: mount.path,
         repo: mount.repo,
-        baseBranch: branch.baseBranch,
-        branch: branch.branch,
+        baseBranch: row?.baseBranch ?? mount.defaultBranch,
+        branch: row?.branch ?? named,
+        branchMade: !!row,
         gitProxyUrl: proxy ? gitProxyUrl(proxy, run.id, mount.repo) : null,
         gitToken: proxy ? gitProxyToken(this.env.AGENTS_SERVICE_TOKEN!, run.id, mount.id) : null,
         author: { name: `${run.agent.name} for ${person}`, email: this.env.GIT_COMMIT_EMAIL },
         commitMessage: this.commitMessage(run, title),
-      });
-    }
-    return repos;
+      };
+    });
   }
 
   /** A chat run's repos it didn't get, by path, for its instruction: "Ask for <path> to work in it." */
@@ -119,7 +125,10 @@ export class GithubRunsService implements OnModuleInit {
     ];
   }
 
-  /** The mounts a run gets (and a chat run's others), or null for a run that gets no repos. */
+  /**
+   * The mounts a run gets (and a chat run's others), or null for a run that gets no repos. The one
+   * rule for its context, its git proxy's upstream, the branches it makes and the pushes it reports.
+   */
   private async mountsFor(run: Run, options: { remote: boolean }): Promise<RunMounts | null> {
     if (run.agent.harness === BUILT_IN_HARNESS) return null;
     if (run.kind === 'task' ? !run.taskId : run.kind !== 'chat' || !run.chatId) return null;
@@ -154,8 +163,9 @@ export class GithubRunsService implements OnModuleInit {
 
   /**
    * A chat run's mounts in the order it gets them (contracts/github.md, "Chats"): those its
-   * instruction names (the person asked for them), then those the chat has a branch in already,
-   * then those in the chat's folder (a routine's team folder), then the rest, each by path.
+   * instruction names (the person asked for them), then those the chat has a branch in already
+   * (it worked in them), then those in the chat's folder (a routine's team folder), then the rest,
+   * each by path.
    */
   private async chatOrder(run: Run, mounts: MountEntry[]): Promise<MountEntry[]> {
     const branched: Array<{ mount_id: string }> = await this.dataSource.query(`SELECT "mount_id" FROM "github_task_branches" WHERE "chat_id" = $1`, [run.chatId]);
@@ -219,6 +229,7 @@ export class GithubRunsService implements OnModuleInit {
   async pushApproval(runId: string, input: PushApprovalRequestDto, signal: AbortSignal): Promise<PushApprovalDto> {
     const remote = await this.remoteRun(runId);
     const run = (await this.runs.findOneBy({ id: remote.runId }))!;
+    await this.madeByPush(run, remote.repos as RunRepo[], input.input);
     const held = await this.approvals.hold({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
       tool: 'git_push',
@@ -244,25 +255,74 @@ export class GithubRunsService implements OnModuleInit {
     return { decision: 'deny', message: rows[0]?.message ?? null, expired: refusal === 'expired' };
   }
 
-  /** The conversation's branch in the repo, made the first time a run of it works on it; this run is its newest. */
-  private async branchFor(run: Run, mount: MountEntry, title: string): Promise<{ branch: string; baseBranch: string }> {
-    const chat = run.kind === 'chat';
-    const rows: Array<{ branch: string; base_branch: string }> = await this.dataSource.query(
-      `INSERT INTO "github_task_branches" ("workspace_id", "mount_id", "${chat ? 'chat_id' : 'task_id'}", "branch", "base_branch", "started_by", "last_run_id")
-       VALUES ($1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT ("mount_id", "${chat ? 'chat_id' : 'task_id'}") DO UPDATE SET "last_run_id" = EXCLUDED."last_run_id", "updated_at" = now()
-       RETURNING "branch", "base_branch"`,
-      [
-        run.workspaceId,
-        mount.id,
-        chat ? run.chatId : run.taskId,
-        chat ? chatBranch(run.chatId!, title) : taskBranch(run.taskId!, title),
-        mount.defaultBranch,
-        run.startedBy,
-        run.id,
-      ],
-    );
-    return { branch: rows[0]!.branch, baseBranch: rows[0]!.base_branch };
+  /**
+   * A push that asks, from a runner that never said it made the branch: the push makes it the
+   * conversation's first. The card names the repo, not the mount: two folders of one repo leave it
+   * to the push's report.
+   */
+  private async madeByPush(run: Run, repos: RunRepo[], push: Record<string, unknown>): Promise<void> {
+    const repo = typeof push.repo === 'string' ? push.repo.toLowerCase() : '';
+    const branch = typeof push.branch === 'string' ? push.branch : '';
+    const matching = repos.filter((each) => each.repo.toLowerCase() === repo);
+    if (!branch || matching.length !== 1 || matching[0]!.branchMade) return;
+    const { row, made } = await this.makeBranch(run, await this.runMount(run, matching[0]!.mountId), branch);
+    if (made) await this.conversationBranches.updated(row);
+  }
+
+  // --- the conversation's branches -------------------------------------------------------------
+
+  /** The task's or the chat's branch, as the run's context names it before it is made. */
+  private branchName(run: Run, title: string): string {
+    return run.kind === 'chat' ? chatBranch(run.chatId!, title) : taskBranch(run.taskId!, title);
+  }
+
+  private conversationOf(run: Run): BranchConversation {
+    return run.kind === 'chat' ? { chatId: run.chatId! } : { taskId: run.taskId! };
+  }
+
+  /** The conversation's branches, by mount. */
+  private async conversationRows(run: Run): Promise<Map<string, GithubTaskBranch>> {
+    const rows = await this.branches.find({ where: run.kind === 'chat' ? { chatId: run.chatId! } : { workspaceId: run.workspaceId, taskId: run.taskId! } });
+    return new Map(rows.map((row) => [row.mountId, row]));
+  }
+
+  /** The conversation's branch in one repo, once a run of it made it. */
+  private conversationRow(run: Run, mountId: string): Promise<GithubTaskBranch | null> {
+    return this.branches.findOneBy(run.kind === 'chat' ? { mountId, chatId: run.chatId! } : { mountId, taskId: run.taskId! });
+  }
+
+  /**
+   * The conversation's branch in one of the run's repos, kept from the first time a run says it
+   * made it (contracts/github.md, "Runs"): with a row, `branch` must be its name; without one, one
+   * of the conversation's (`otterflo/<TASK-ID>…`, `otterflo/chat-<8 characters>…`). Said again, the
+   * same row; this run becomes its newest. `made`: the row is new.
+   */
+  private async makeBranch(run: Run, mount: MountEntry, branch: string): Promise<{ row: GithubTaskBranch; made: boolean }> {
+    let row = await this.conversationRow(run, mount.id);
+    if (!row) {
+      const conversation = this.conversationOf(run);
+      if (!isConversationBranch(branch, conversation)) {
+        throw invalid(`${branch} isn't this ${run.kind}'s branch: its branches start with ${conversationBranchPrefix(conversation)}.`);
+      }
+      const chat = run.kind === 'chat';
+      const inserted: unknown[] = await this.dataSource.query(
+        `INSERT INTO "github_task_branches" ("workspace_id", "mount_id", "${chat ? 'chat_id' : 'task_id'}", "branch", "base_branch", "started_by", "last_run_id")
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT DO NOTHING
+         RETURNING "id"`,
+        [run.workspaceId, mount.id, chat ? run.chatId : run.taskId, branch, mount.defaultBranch, run.startedBy, run.id],
+      );
+      row = await this.conversationRow(run, mount.id);
+      // The name is taken in that repo by another conversation's branch.
+      if (!row) throw conflict(`${branch} is another conversation's branch in ${mount.repo}.`);
+      if (inserted.length) return { row, made: true };
+    }
+    if (row.branch !== branch) throw invalid(`This ${run.kind}'s branch in ${mount.repo} is ${row.branch}, not ${branch}.`);
+    if (row.lastRunId !== run.id) {
+      await this.branches.update({ id: row.id }, { lastRunId: run.id });
+      row.lastRunId = run.id;
+    }
+    return { row, made: false };
   }
 
   /** The task's title, or the chat's (null while it has none). */
@@ -295,30 +355,37 @@ export class GithubRunsService implements OnModuleInit {
 
   // --- the runner's routes ---------------------------------------------------------------------
 
-  /**
-   * A run's repo, while the run goes and its person still reaches the repo's folder: a task run's
-   * in its folder; a chat run's, one the chat has a branch in (its context made it).
-   */
-  private async runRepo(runId: string, mountId: string): Promise<{ run: Run; mount: MountEntry; branch: GithubTaskBranch | null }> {
+  /** A task's or a chat's run, while it goes. */
+  private async liveRun(runId: string): Promise<Run> {
     const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
     if (!run) throw notFound('Run not found.');
     if (run.finishedAt) throw conflict('This run has ended, so it gets no more GitHub access.');
-    let mount: MountEntry | undefined;
-    if (run.kind === 'task' && run.taskId) {
-      const folder = await this.tasks.folderOf(run.workspaceId, run.taskId);
-      mount = folder ? (await this.mounts.inFolder(run.workspaceId, folder.rootId, folder.path)).find((entry) => entry.id === mountId) : undefined;
-    } else if (run.kind === 'chat' && run.chatId && isUuid(mountId)) {
-      const has = await this.branches.existsBy({ chatId: run.chatId, mountId });
-      mount = has ? (await this.mounts.forWorkspace(run.workspaceId)).find((entry) => entry.id === mountId) : undefined;
-    } else {
-      throw invalid('Only task and chat runs work on repos.');
+    if (run.kind === 'task' ? !run.taskId : run.kind !== 'chat' || !run.chatId) throw invalid('Only task and chat runs work on repos.');
+    return run;
+  }
+
+  /**
+   * One of the repos a run gets, by the rule its context follows (never the caller's word), while
+   * its person still reaches the repo's folder. The conversation needn't have its branch there yet.
+   */
+  private async runMount(run: Run, mountId: string): Promise<MountEntry> {
+    const target = isUuid(mountId) ? await this.mountsFor(run, { remote: !!run.runnerId }) : null;
+    const mount = target?.mounts.find((entry) => entry.id === mountId);
+    if (mount) {
+      if (!(await this.reaches(run.workspaceId, run.startedBy, mount.teamId))) throw forbidden("The person this run works for can no longer open the repo's folder.");
+      return mount;
     }
-    if (!mount) throw notFound("This run's conversation holds no such repo.");
-    if (!(await this.reaches(run.workspaceId, run.startedBy, mount.teamId))) {
-      throw forbidden("The person this run works for can no longer open the repo's folder.");
-    }
-    const branch = await this.branches.findOne({ where: run.kind === 'chat' ? { mountId: mount.id, chatId: run.chatId! } : { mountId: mount.id, taskId: run.taskId! } });
-    return { run, mount, branch };
+    // A chat run gets only the repos its person can open: one they no longer can says so.
+    const other = run.kind === 'chat' && isUuid(mountId) ? (await this.mounts.forWorkspace(run.workspaceId)).find((entry) => entry.id === mountId) : undefined;
+    if (other && !(await this.reaches(run.workspaceId, run.startedBy, other.teamId))) throw forbidden("The person this run works for can no longer open the repo's folder.");
+    throw notFound("This run's conversation holds no such repo.");
+  }
+
+  /** A run's repo, while the run goes, with the conversation's branch there once it is made. */
+  private async runRepo(runId: string, mountId: string): Promise<{ run: Run; mount: MountEntry; branch: GithubTaskBranch | null }> {
+    const run = await this.liveRun(runId);
+    const mount = await this.runMount(run, mountId);
+    return { run, mount, branch: await this.conversationRow(run, mount.id) };
   }
 
   /** Whether a person may still use a mount: a member who reads its team folder. */
@@ -338,13 +405,15 @@ export class GithubRunsService implements OnModuleInit {
    * (contracts/github.md, "Providers", (a)). Never a token the sandbox sees.
    */
   async upstream(runId: string, mountId: string): Promise<RunGitUpstreamDto> {
-    const { run, mount, branch } = await this.runRepo(runId, mountId);
+    const run = await this.liveRun(runId);
     const installation = await this.installations.requireConnected(run.workspaceId);
-    if (installation.installationId !== mount.installationId) throw invalid(`${mount.repo} was mounted through another GitHub installation. Mount it again.`);
-    // The run's branch for this repo: through Otterflo Cloud, a write token pushes only it.
-    if (!branch) throw conflict(`This run has no branch of ${mount.repo} yet. Read the run's context first.`);
+    // Only the run's repos, linked through this installation: the fetch at its start comes before any branch is made.
+    const mount = await this.runMount(run, mountId);
+    // The conversation's branch in the repo, made or still to make: through Otterflo Cloud, a write token pushes only it.
+    const made = await this.conversationRow(run, mount.id);
+    const branch = made?.branch ?? this.branchName(run, await this.conversationTitle(run));
     try {
-      const upstream = await this.provider.gitUpstream(linkOf(installation), mount.repo, 'write', { userId: run.startedBy }, { runId: run.id, branch: branch.branch });
+      const upstream = await this.provider.gitUpstream(linkOf(installation), mount.repo, 'write', { userId: run.startedBy }, { runId: run.id, branch });
       return { repo: mount.repo, upstreamUrl: upstream.url, authorization: upstream.authorization, expiresAt: upstream.expiresAt };
     } catch (error) {
       throw providerProblem(error, `GitHub refused access to ${mount.repo}. Check that the App can still see it.`);
@@ -352,18 +421,39 @@ export class GithubRunsService implements OnModuleInit {
   }
 
   /**
+   * The run made its conversation's branch in one of its repos, the first time the agent changed
+   * it (`POST /internal/runs/:runId/github/branches`, and the lease's twin): the API keeps it from
+   * now on, and the conversation lists it. Said again, the same answer.
+   */
+  async branchMade(runId: string, input: RunGithubBranchRequestDto): Promise<RunGithubBranchDto> {
+    const run = await this.liveRun(runId);
+    const mount = await this.runMount(run, input.mountId);
+    const { row, made } = await this.makeBranch(run, mount, input.branch);
+    if (made) await this.conversationBranches.updated(row);
+    return { mountId: mount.id, branch: row.branch, baseBranch: row.baseBranch };
+  }
+
+  /** The lease's twin of the internal branches route, for a person's Mac and a server's runner: its run only. */
+  async branchMadeByLease(lease: LeaseContext, input: RunGithubBranchRequestDto): Promise<RunGithubBranchDto> {
+    if (lease.ended) throw conflict('This run has ended, so it gets no more GitHub access.');
+    return this.branchMade(lease.runId, input);
+  }
+
+  /**
    * The runner's proxy pushed the run's branch, or, from a person's Mac, the app did
-   * (`POST /v1/runner/runs/:runId/github/pushes`): the branch's `pushedSha` and `pushedAt`. New
-   * commits count as progress for its watch.
+   * (`POST /v1/runner/runs/:runId/github/pushes`): the branch's `pushedSha` and `pushedAt`. A push
+   * of a branch nobody said was made makes it first, as `branchMade` would. New commits count as
+   * progress for its watch.
    */
   async pushed(runId: string, input: RunGithubPushDto): Promise<void> {
     const { run, mount, branch } = await this.runRepo(runId, input.mountId);
-    if (!branch || branch.branch !== input.branch) return;
-    await this.branches.update({ id: branch.id }, { pushedSha: input.after, pushedAt: new Date(), lastRunId: run.id, headSha: input.after });
-    if (input.after !== branch.pushedSha) await this.watch.progress(branch.id);
+    const row = branch ?? (await this.makeBranch(run, mount, input.branch)).row;
+    if (row.branch !== input.branch) return;
+    await this.branches.update({ id: row.id }, { pushedSha: input.after, pushedAt: new Date(), lastRunId: run.id, headSha: input.after });
+    if (input.after !== row.pushedSha) await this.watch.progress(row.id);
     // Other runners' mirrors fetch the push at their next read.
     await this.mirror.stale(run.workspaceId, mount.repo);
-    await this.conversationBranches.updated(branch);
+    await this.conversationBranches.updated(row);
   }
 
   /** The Mac's twin of the internal pushes route: its run's lease, for that run only. */

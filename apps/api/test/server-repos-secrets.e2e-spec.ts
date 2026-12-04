@@ -80,6 +80,7 @@ describe('repos and secrets on a server (e2e)', () => {
         repo: 'acme/app',
         path: '/Engineering/app',
         branch: expect.stringMatching(new RegExp(`^otterflo/${taskId}-`)),
+        branchMade: false,
         gitProxyUrl: `${PUBLIC_PROXY}/acme/app.git`,
         gitToken: expect.stringMatching(/^ofg_/),
       }),
@@ -97,20 +98,29 @@ describe('repos and secrets on a server (e2e)', () => {
   });
 
   it("holds a server run's push for the same git_push card, answered by its person", async () => {
-    const { runId } = await claimedRun('Ship the fix');
-    const asked = fetch(`${t.url}/internal/runs/${runId}/github/push-approval`, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${AGENTS_TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        title: 'Push 1 commit to otterflo/ENG-2-ship-the-fix',
-        details: 'OpenCode wants to push 1 commit to acme/app on GitHub, on the branch otterflo/ENG-2-ship-the-fix.',
-        input: { repo: 'acme/app', branch: 'otterflo/ENG-2-ship-the-fix', commitCount: 1 },
-      }),
-    });
+    const { runId, taskId } = await claimedRun('Ship the fix');
+    const branch = `otterflo/${taskId}-ship-the-fix`;
+    const rows = async () => (await t.db.query(`SELECT branch, last_run_id FROM github_task_branches WHERE workspace_id = $1 AND task_id = $2`, [ws, taskId])).rows as Json[];
+    expect(await rows()).toEqual([]);
+    const ask = (input: Json) =>
+      fetch(`${t.url}/internal/runs/${runId}/github/push-approval`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${AGENTS_TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          title: `Push 1 commit to ${input.branch}`,
+          details: `OpenCode wants to push 1 commit to acme/app on GitHub, on the branch ${input.branch}.`,
+          input,
+        }),
+      });
+    // A branch that isn't the task's is refused before any card.
+    expect((await ask({ repo: 'acme/app', branch: 'feature/ship', commitCount: 1 })).status).toBe(400);
+    const asked = ask({ repo: 'acme/app', branch, commitCount: 1 });
     const card = await eventually(async () =>
       ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId && one.tool === 'git_push'),
     );
-    expect(card).toMatchObject({ title: 'Push 1 commit to otterflo/ENG-2-ship-the-fix', input: { repo: 'acme/app', commitCount: 1 } });
+    expect(card).toMatchObject({ title: `Push 1 commit to ${branch}`, input: { repo: 'acme/app', commitCount: 1 } });
+    // The runner never said it made the branch: the push made it the task's.
+    expect(await rows()).toEqual([{ branch, last_run_id: runId }]);
     await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'always_allow' }).expect(200);
     const answer = await asked;
     expect(answer.status).toBe(200);

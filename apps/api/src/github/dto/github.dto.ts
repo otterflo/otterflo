@@ -69,6 +69,18 @@ export class RunGitUpstreamRequestDto {
   mountId: string;
 }
 
+/** `POST …/runs/:runId/github/branches`: the run made its conversation's branch in one of its repos. */
+export class RunGithubBranchRequestDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('all')
+  mountId: string;
+
+  @ApiProperty({ example: 'otterflo/chat-4f0e2a77-tidy-the-styles', description: "The context's `branch` for the repo." })
+  @IsString()
+  @Length(1, 255)
+  branch: string;
+}
+
 export class RunGithubPushDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID('all')
@@ -403,6 +415,18 @@ export class RunGitUpstreamDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   expiresAt: string;
+}
+
+/** The conversation's branch in the repo, as the API keeps it: the one the run said, or the one it had. */
+export class RunGithubBranchDto {
+  @ApiProperty({ format: 'uuid' })
+  mountId: string;
+
+  @ApiProperty({ example: 'otterflo/chat-4f0e2a77-tidy-the-styles' })
+  branch: string;
+
+  @ApiProperty({ example: 'main' })
+  baseBranch: string;
 }
 
 export class WebhookResultDto {
