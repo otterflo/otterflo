@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -14,10 +15,11 @@ import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
-import { useUpdateTask } from "@/features/tasks/queries";
+import { projectsQuery, useUpdateTask } from "@/features/tasks/queries";
 import { useSyncTaskNode, useTaskFiles } from "@/features/tasks/task-files";
 import { TaskProblemBanner } from "@/features/tasks/task-problem";
 import { TaskProperties, TaskPropertyRows } from "@/features/tasks/task-properties";
+import { TaskPropertiesPanel } from "@/features/tasks/task-properties-panel";
 import type { TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { descriptionOf, setFieldLine, splitTaskText, withDescription, type TaskTextParts } from "@/features/tasks/task-text";
 import type { TaskSummary, UpdateTaskInput } from "@/features/tasks/types";
@@ -197,8 +199,14 @@ function PropertiesPlaceholder({ loading, failed, className }: { loading: boolea
 
 // The page (W71a) ---------------------------------------------------------------------------
 
+/**
+ * A task file as a page: the title and description, and the properties in their own column on the
+ * right, as on the task page. A pane narrower than 48rem (a split view) keeps them as rows under
+ * the title instead.
+ */
 function TaskPage({
   node,
+  workspaceId,
   value,
   onChange,
   onSaveNow,
@@ -235,34 +243,53 @@ function TaskPage({
   }, []);
 
   const shownReview = useMemo(() => descriptionReview(review, parts), [review, parts]);
+  const projects = useQuery(projectsQuery(workspaceId));
+  const project = task?.projectId ? projects.data?.find((item) => item.id === task.projectId) : undefined;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex shrink-0 flex-col pt-8 pr-16 pl-18">
-        {banner ? <div className="pb-4">{banner}</div> : null}
-        <TaskTitle
-          title={task?.title ?? titleFromName(node.name)}
-          disabled={!canChange || busy}
-          onSave={(title) => onPropertyChange({ title })}
-        />
-        <div className="border-b border-border pb-3.5">
-          {task ? (
-            <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
-          ) : (
-            <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
-          )}
+    <div className="@container flex min-h-0 flex-1">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        {/* The description's own column (page-editor.tsx), so the title lines up with it. */}
+        <div className="mx-auto flex w-full max-w-[880px] shrink-0 flex-col pt-8 pr-16 pl-18">
+          {banner ? <div className="pb-4">{banner}</div> : null}
+          <TaskTitle
+            title={task?.title ?? titleFromName(node.name)}
+            disabled={!canChange || busy}
+            onSave={(title) => onPropertyChange({ title })}
+          />
+          <div className="border-b border-border pb-3.5 @3xl:hidden">
+            {task ? (
+              <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
+            ) : (
+              <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 grow flex-col">
+          <MarkdownBody
+            node={node}
+            value={description}
+            onChange={onDescription}
+            onSaveNow={onSaveNow}
+            editable={editable && !busy}
+            review={shownReview}
+            reviewing={reviewing}
+          />
         </div>
       </div>
-      <div className="flex shrink-0 grow flex-col">
-        <MarkdownBody
-          node={node}
-          value={description}
-          onChange={onDescription}
-          onSaveNow={onSaveNow}
-          editable={editable && !busy}
-          review={shownReview}
-          reviewing={reviewing}
-        />
+      <div className="hidden w-[240px] shrink-0 overflow-y-auto border-l border-border pt-6 @3xl:block">
+        {task ? (
+          <TaskPropertiesPanel
+            task={task}
+            project={project}
+            disabled={!canChange || busy}
+            onChange={onPropertyChange}
+            collapsible={false}
+            className="border-b-0"
+          />
+        ) : (
+          <PropertiesPlaceholder loading={loading} failed={failed} className="px-4 py-2" />
+        )}
       </div>
     </div>
   );

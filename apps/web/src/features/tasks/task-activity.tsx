@@ -159,6 +159,7 @@ export function ActivityPanel({
   onMoveBack,
   onStartAgain,
   starting,
+  top,
 }: {
   items: readonly ActivityItem[] | undefined;
   loading: boolean;
@@ -177,6 +178,8 @@ export function ActivityPanel({
   onStartAgain?: (run: Run) => void;
   /** Start again is on its way. */
   starting?: boolean;
+  /** Above the Activity heading, in the same column: the task's Properties panel. */
+  top?: ReactNode;
 }) {
   const scroller = useRef<HTMLDivElement>(null);
   const runs = (items ?? []).filter((item) => item.type === "run");
@@ -194,6 +197,7 @@ export function ActivityPanel({
 
   return (
     <aside aria-label="Activity" className={cn("flex min-h-0 shrink-0 flex-col border-l border-border", wide ? "w-[440px]" : "w-[380px]")}>
+      {top}
       <div className="flex h-10 shrink-0 items-center border-b border-border pr-3 pl-4">
         <h2 className="text-sm font-semibold text-foreground">Activity</h2>
       </div>
