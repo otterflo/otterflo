@@ -75,6 +75,20 @@ export function keepVersion(kept: KeptVersions, nodeId: string, version: number)
   return { ...kept, [nodeId]: version };
 }
 
+/**
+ * Records Keep for many files at once (Keep all): one new record, so the kept map is written once
+ * rather than once per file. The same record when nothing is newer.
+ */
+export function keepVersions(kept: KeptVersions, entries: ReadonlyArray<{ nodeId: string; version: number }>): KeptVersions {
+  let next = kept;
+  for (const entry of entries) {
+    if ((next[entry.nodeId] ?? 0) >= entry.version) continue;
+    if (next === kept) next = { ...kept };
+    (next as Record<string, number>)[entry.nodeId] = entry.version;
+  }
+  return next;
+}
+
 export function parseKept(value: unknown): KeptVersions {
   if (!value || typeof value !== "object" || Array.isArray(value)) return {};
   const out: Record<string, number> = {};

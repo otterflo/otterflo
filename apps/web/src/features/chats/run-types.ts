@@ -10,7 +10,8 @@ import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 
 export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
-export type RunKind = "chat" | "task";
+/** `fix`: the built-in agent repairing one file that reads as broken (contracts/agent-runs.md, "Fix with agent"). */
+export type RunKind = "chat" | "task" | "fix";
 export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["queued", "running", "waiting_approval"];
@@ -75,6 +76,8 @@ export interface Run extends RunLocationFields {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** A fix run's file; null for other runs, and when the run's content is hidden. Older servers leave it out. */
+  path?: string | null;
   /**
    * The routine and its firing that started the run (contracts/routines.md), or null. A routine's
    * run is an ordinary chat or task run acting for the routine's owner. Older servers leave them out.

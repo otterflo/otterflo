@@ -85,7 +85,8 @@ export function useRun(runId: string | null | undefined, options: { follow?: boo
   const enabled = options.enabled ?? true;
   const id = runId ?? "";
   const subscribe = useCallback((listener: () => void) => (id ? store.subscribeRun(id, listener) : () => {}), [store, id]);
-  const state = useSyncExternalStore(subscribe, () => (id ? store.getRun(id) : NO_RUN));
+  const read = () => (id ? store.getRun(id) : NO_RUN);
+  const state = useSyncExternalStore(subscribe, read, read);
   useEffect(() => {
     if (!id || !enabled) return;
     return store.watch(id, { follow: options.follow });
@@ -95,7 +96,7 @@ export function useRun(runId: string | null | undefined, options: { follow?: boo
 
 export function useActiveRuns(): readonly ActiveRun[] {
   const store = useRunsStore();
-  return useSyncExternalStore(store.subscribeActive, store.getActiveRuns);
+  return useSyncExternalStore(store.subscribeActive, store.getActiveRuns, store.getActiveRuns);
 }
 
 /**

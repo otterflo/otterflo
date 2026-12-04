@@ -6,10 +6,11 @@ import type { ToolRules } from "@/features/settings/api";
 
 vi.mock("@/lib/api/use-workspace", async (original) => ({
   ...(await original<typeof import("@/lib/api/use-workspace")>()),
-  useActiveWorkspace: () => ({ workspace: { id: "ws_1", name: "Acme", role: "member" }, me: "u1" }),
+  useActiveWorkspace: () => ({ workspace: { id: "ws_1", name: "Acme", role: "member" }, me: { user: { id: "u1", name: "Alex Morgan" } } }),
 }));
 
-const { FixWithAgent, FixWithAgentView } = await import("../fix-with-agent");
+const { FixWithAgent, FixWithAgentView, openFixRun } = await import("../fix-with-agent");
+const { closeRunSheet, runSheetTarget } = await import("@/features/runs/run-sheet-store");
 const { fixKey, rememberFix } = await import("../fix-state");
 const { settingsKeys } = await import("@/features/settings/api");
 
@@ -34,15 +35,41 @@ describe("the Fix with agent button", () => {
     expect(markup).not.toContain("aria-busy");
   });
 
-  it("says Otterflo is fixing it, with a spinner, while the run goes", () => {
+  it("says Otterflo is fixing it, with the halftone sea, while the run goes", () => {
     for (const runId of [null, "run-1"]) {
       const markup = view({ phase: "fixing", runId });
       expect(markup).toContain("Otterflo is fixing it…");
       expect(markup).toContain('aria-busy="true"');
+      expect(markup).toContain('data-slot="halftone-sea"');
+      expect(markup).toContain('data-state="working"');
+      // With nothing to open, it can't be pressed.
       expect(markup).toMatch(/ data-disabled=""/);
-      expect(markup).toMatch(/ data-loading=""/);
       expect(markup).not.toContain("Fix with agent");
     }
+  });
+
+  it("is a button that opens the run once the run has an id, still saying Otterflo is fixing it", () => {
+    const onOpenRun = vi.fn();
+    const markup = renderToStaticMarkup(createElement(FixWithAgentView, { state: { phase: "fixing", runId: "run-1" }, onFix: () => undefined, onOpenRun }));
+    expect(markup).toContain("Otterflo is fixing it…");
+    expect(markup).toContain('aria-busy="true"');
+    expect(markup).toContain('aria-haspopup="dialog"');
+    expect(markup).not.toMatch(/ data-disabled=""/);
+    // Pressing it opens the run.
+    const button = FixWithAgentView({ state: { phase: "fixing", runId: "run-1" }, onFix: () => undefined, onOpenRun }) as ReactElement<{ onClick: () => void }>;
+    button.props.onClick();
+    expect(onOpenRun).toHaveBeenCalledWith("run-1");
+    // Before the run has an id there is nothing to open: it stays busy.
+    const starting = renderToStaticMarkup(createElement(FixWithAgentView, { state: { phase: "fixing", runId: null }, onFix: () => undefined, onOpenRun }));
+    expect(starting).toMatch(/ data-disabled=""/);
+  });
+
+  it("opens the fix's run in the run sheet, named by its file", () => {
+    closeRunSheet();
+    openFixRun("run-7", "/Marketing/Spring launch/Designs/Instagram feed ad 4:5.html");
+    expect(runSheetTarget()).toEqual({ runId: "run-7", path: "/Marketing/Spring launch/Designs/Instagram feed ad 4:5.html", title: "Fixing Instagram feed ad 4:5" });
+    closeRunSheet();
+    expect(runSheetTarget()).toBeNull();
   });
 
   it("goes once the run changed the file: its agent edit shows for Keep or Rewind", () => {
