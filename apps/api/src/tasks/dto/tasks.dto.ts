@@ -432,6 +432,16 @@ export class TaskSummaryDto {
     description: "The task's newest agent run, of any status, with how many files it changed; null when it has none. In the same query as the list.",
   })
   lastRun: TaskLastRunDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: "When the task file was made: its first version's time." })
+  createdAt: Date | null;
+
+  @ApiProperty({
+    type: AuthorDto,
+    nullable: true,
+    description: "Who made the task: the author of the file's first version, with `agent` set when an agent made it for the person. Null for a file the index met before it kept authors.",
+  })
+  createdBy: AuthorDto | null;
 }
 
 export class TaskDto extends TaskSummaryDto {
@@ -443,12 +453,6 @@ export class TaskDto extends TaskSummaryDto {
 
   @ApiProperty({ type: RefDto, nullable: true, description: "Who started the task's latest agent run." })
   startedBy: RefDto | null;
-
-  @ApiProperty({ type: String, format: 'date-time', nullable: true })
-  createdAt: Date | null;
-
-  @ApiProperty({ type: AuthorDto, nullable: true })
-  createdBy: AuthorDto | null;
 
   @ApiProperty({ type: AuthorDto, nullable: true })
   updatedBy: AuthorDto | null;

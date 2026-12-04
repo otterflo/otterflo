@@ -163,6 +163,8 @@ export function toSummary(task: TaskSummary): TaskSummary {
     unreadFields: task.unreadFields ?? [],
     running: task.running,
     lastRun: task.lastRun ?? null,
+    createdAt: task.createdAt ?? null,
+    createdBy: task.createdBy ?? null,
   };
 }
 
