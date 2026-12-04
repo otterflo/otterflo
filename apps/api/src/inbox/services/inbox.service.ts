@@ -18,6 +18,7 @@ const toReviewDto = (run: Run, state: ReviewState): InboxReviewDto => ({
   kind: run.kind,
   taskId: run.taskId,
   chatId: run.chatId,
+  path: run.kind === 'fix' ? (run.writeScope?.path ?? null) : null,
   agent: { id: run.agent.id, name: run.agent.name },
   status: run.status,
   finishedAt: run.finishedAt!,
@@ -102,10 +103,9 @@ export class InboxService {
     const runs = await this.runs
       .createQueryBuilder('r')
       .where('r.workspaceId = :workspaceId AND r.startedBy = :userId AND r.finishedAt IS NOT NULL', { workspaceId, userId })
+      // A fix run that changed its file is one too: it has no chat or task, and it opens in the
+      // web app's run sheet (contracts/agent-runs.md, "Fix with agent").
       .andWhere(`(jsonb_array_length(r.changed_files) > 0 OR (r.kind = 'task' AND r.status = 'finished'))`)
-      // A fix run's edit is kept or rewound on its file, and the run has no chat or task to open
-      // (contracts/agent-runs.md, "Fix with agent").
-      .andWhere(`r.kind <> 'fix'`)
       .orderBy('r.finishedAt', 'DESC')
       .addOrderBy('r.id', 'DESC')
       .limit(RECENT_RUNS)

@@ -105,6 +105,7 @@ describe('Fix with agent (e2e)', () => {
         budget: { maxMinutes: 2 },
         posts: false,
         sessionId: null,
+        path: PATH,
       });
       const node = nodeAt(PATH)!;
       const { rows } = await t.db.query(`SELECT write_scope FROM runs WHERE id = $1`, [runId]);
@@ -177,9 +178,14 @@ describe('Fix with agent (e2e)', () => {
         by: { userId: alex.userId, name: 'Alex Morgan', agent: { id: 'otterflo', name: 'Otterflo' } },
       });
       expect(activity.filter((item) => item.type === 'version' && item.version !== version).every((item) => item.fixed === undefined)).toBe(true);
-      // Its edit waits for Keep or Rewind on the file; the run has no chat or task, so no Inbox review.
-      const reviews = (await alex.agent.get(`/v1/workspaces/${ws}/inbox/reviews`).expect(200)).body as Json;
-      expect(JSON.stringify(reviews)).not.toContain(runId);
+      // Its edit waits for Keep or Rewind on the file, and in the Inbox as a review of its own: no chat
+      // or task, its file instead (the web app opens the run in its run sheet).
+      const review = await eventually(async () => {
+        const reviews = (await alex.agent.get(`/v1/workspaces/${ws}/inbox/reviews?status=open`).expect(200)).body as Json[];
+        return reviews.find((item) => item.runId === runId && item.kept !== null);
+      });
+      expect(review).toMatchObject({ kind: 'fix', chatId: null, taskId: null, path: PATH, files: 1, kept: 0, rewound: 0, handledAt: null });
+      expect((await runOf(runId)).path).toBe(PATH);
     });
 
     it('answers 400 for a file that reads cleanly, once fixed or never broken', async () => {

@@ -161,6 +161,14 @@ export class RunDto {
   })
   contentHidden: boolean;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '/Marketing/tasks/MKT-1 Draft launch emails.md',
+    description: 'A fix run\'s file (contracts/agent-runs.md, "Fix with agent"). Null for other runs, and with `contentHidden`.',
+  })
+  path: string | null;
+
   @ApiPropertyOptional({ type: RunLocationDto, nullable: true, description: 'Where the run is placed or ran (contracts/run-locations.md).' })
   location?: RunLocationDto | null;
 
