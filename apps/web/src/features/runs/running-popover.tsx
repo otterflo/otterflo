@@ -4,6 +4,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { FileValidationIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn } from "@/lib/links";
@@ -16,7 +17,7 @@ import { activityItemClass } from "@/shell/activity-bar";
 import { KeepAllButtons, ReviewFileRow, RunKindIcon, SectionHeading, WaitingLine } from "./run-bits";
 import { reviewGroupLabel } from "./run-names";
 import { openRunSheet } from "./run-sheet-store";
-import { costLabel, elapsedLabel, openOf, placeLabel, runningBadge, runningSummary, summaryLine, type RunningRow, type RunningSummary } from "./running";
+import { costLabel, elapsedLabel, openOf, placeLabel, reviewBadge, runningBadge, runningItemKind, runningSummary, summaryLine, type RunningBadge, type RunningRow, type RunningSummary } from "./running";
 import type { ReviewFile, ReviewGroup } from "./to-review";
 import { useReviewActions, useToReview } from "./use-review";
 import { useRunning } from "./use-running";
@@ -24,9 +25,10 @@ import { useRunning } from "./use-running";
 /*
  * Every working agent, from anywhere (the activity bar's "Running", above help and the workspace
  * square): the halftone sea while runs work, with one badge, their count, on amber when one waits
- * for the person; flat and gray when none does. Its popover lists what waits for review first
- * (To review, counted only there), then each run at work: what it is, what it does now, where it
- * runs, how long and what it cost, "Waiting for you" when it waits, and Stop.
+ * for the person. When none works but changes wait for Keep, the item is "Review" with their count;
+ * with neither, it isn't there at all (the founder, 2026-12-04: it said "Running" while nothing ran).
+ * Its popover lists what waits for review first, then each run at work: what it is, what it does
+ * now, where it runs, how long and what it cost, "Waiting for you" when it waits, and Stop.
  */
 
 // The popover's parts, with nothing of their own to fetch ----------------------------------------
@@ -175,46 +177,67 @@ export function RunningRowView({ row, now, onOpen, onStop, href }: { row: Runnin
 }
 
 /**
- * The activity bar item's mark: the sea (moving while runs work, flat and gray when none does) and
- * one badge, the number of runs at work, as the other items' badges are, on amber when any waits
- * for the person. The changes to review show in the popover only.
+ * The activity bar item's mark. While runs work: the moving sea and one badge, the number at work,
+ * as the other items' badges are, on amber when any waits for the person. When none works but
+ * changes wait for review: a review mark and their count. Nothing when there is neither.
  */
 export function RunningMark({ summary, onTint = false }: { summary: RunningSummary; onTint?: boolean }) {
-  const badge = runningBadge(summary);
+  const kind = runningItemKind(summary);
+  if (kind === "review") {
+    return (
+      <span className="relative flex h-6 w-6 items-center justify-center">
+        <HugeiconsIcon icon={FileValidationIcon} strokeWidth={1.5} aria-hidden className="size-6" />
+        <CountBadge badge={reviewBadge(summary)} slot="review-count" onTint={onTint} />
+      </span>
+    );
+  }
+  if (kind === "hidden") return null;
   return (
     <span className="relative flex h-6 w-6 items-center justify-center">
-      <HalftoneSea state={badge ? "working" : "done"} size="icon" />
-      {badge ? (
-        <span
-          data-slot="running-count"
-          data-waiting={badge.waiting ? "" : undefined}
-          aria-hidden
-          className={cn(
-            "absolute -top-1.5 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 px-1 text-[10px] leading-3 font-bold tabular-nums",
-            onTint ? "border-tint" : "border-sidebar",
-            badge.waiting ? "bg-warning text-background" : "bg-primary text-primary-foreground",
-          )}
-        >
-          {badge.text}
-        </span>
-      ) : null}
+      <HalftoneSea state="working" size="icon" />
+      <CountBadge badge={runningBadge(summary)} slot="running-count" onTint={onTint} />
     </span>
   );
 }
 
+function CountBadge({ badge, slot, onTint }: { badge: RunningBadge | null; slot: string; onTint: boolean }) {
+  if (!badge) return null;
+  return (
+    <span
+      data-slot={slot}
+      data-waiting={badge.waiting ? "" : undefined}
+      aria-hidden
+      className={cn(
+        "absolute -top-1.5 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 px-1 text-[10px] leading-3 font-bold tabular-nums",
+        onTint ? "border-tint" : "border-sidebar",
+        badge.waiting ? "bg-warning text-background" : "bg-primary text-primary-foreground",
+      )}
+    >
+      {badge.text}
+    </span>
+  );
+}
+
+/** "Running" while runs work; "Review" when only changes wait for Keep. */
+export function runningItemName(summary: RunningSummary): string {
+  return runningItemKind(summary) === "review" ? "Review" : "Running";
+}
+
 /** "2 running, 1 waits for you": the item's name for screen readers, saying what its badge says. */
 export function runningLabel(summary: RunningSummary): string {
+  if (runningItemKind(summary) === "review") return `Review: ${summary.toReview === 1 ? "1 change" : `${summary.toReview} changes`} to review`;
   const parts = [summary.running ? `${summary.running} running` : "Nothing running"];
   if (summary.waiting) parts.push(summary.waiting === 1 ? "1 waits for you" : `${summary.waiting} wait for you`);
   return `Running: ${parts.join(", ")}`;
 }
 
-/** The item as the activity bar draws it, open or not. */
+/** The item as the activity bar draws it, open or not; nothing when there is nothing to show. */
 export function RunningItemView({ summary, open = false }: { summary: RunningSummary; open?: boolean }) {
+  if (runningItemKind(summary) === "hidden" && !open) return null;
   return (
     <span data-active={open ? "" : undefined} className={activityItemClass}>
       <RunningMark summary={summary} onTint={open} />
-      <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">Running</span>
+      <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">{runningItemName(summary)}</span>
     </span>
   );
 }
@@ -226,11 +249,21 @@ export function RunningActivityItem() {
   const running = useRunning({ watch: open });
   const review = useToReview();
   const summary = runningSummary(running.rows, review.files.length);
+  // Nothing at work and nothing to review: no item. An open popover stays until it closes (Keep
+  // all can empty it while it is open).
+  if (runningItemKind(summary) === "hidden" && !open) return null;
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger aria-label={runningLabel(summary)} data-active={open ? "" : undefined} className={activityItemClass}>
-        <RunningMark summary={summary} onTint={open} />
-        <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">Running</span>
+        {runningItemKind(summary) === "hidden" ? (
+          // Emptied while open (Keep all): the review mark without a count until it closes.
+          <span className="relative flex h-6 w-6 items-center justify-center">
+            <HugeiconsIcon icon={FileValidationIcon} strokeWidth={1.5} aria-hidden className="size-6" />
+          </span>
+        ) : (
+          <RunningMark summary={summary} onTint={open} />
+        )}
+        <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">{runningItemKind(summary) === "hidden" ? "Review" : runningItemName(summary)}</span>
       </PopoverTrigger>
       <PopoverContent side="right" align="end" sideOffset={8} aria-label="Running" className="w-[400px] p-0">
         {open ? <RunningPopover rows={running.rows} loading={!running.loaded} onClose={() => setOpen(false)} /> : null}

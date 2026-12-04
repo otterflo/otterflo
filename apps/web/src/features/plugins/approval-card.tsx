@@ -6,6 +6,7 @@ import { Textarea } from "@otterflo/ui/components/textarea";
 import { Alert02Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Image01Icon, MagicWand01Icon, Shield01Icon, Video01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
+import { useApiImage } from "@/features/desktop/api-image";
 import { initials } from "@/lib/api/use-workspace";
 import { firstName } from "@/features/chats/format";
 import { cardAccount, editedInputs, editLabel, hasEdits, recipients, sendLabel, type CardEdits } from "./format";
@@ -295,8 +296,11 @@ export function cardImageSrc(approvalId: string, url: string): string {
  */
 function MediaItem({ approvalId, item }: { approvalId: string | null; item: PreviewMedia }) {
   const [failed, setFailed] = useState(false);
-  if (item.kind === "image" && item.url && approvalId && !failed) {
-    return <img src={cardImageSrc(approvalId, item.url)} alt={item.name} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md object-cover" />;
+  // In the desktop app the image is fetched with the account's token first (features/desktop/api-image.ts).
+  const src = useApiImage(item.kind === "image" && item.url && approvalId ? cardImageSrc(approvalId, item.url) : null);
+  if (src === undefined) return <span aria-hidden className="block h-60 w-full rounded-md bg-muted" />;
+  if (src && !failed) {
+    return <img src={src} alt={item.name} onError={() => setFailed(true)} className="max-h-60 w-full rounded-md object-cover" />;
   }
   return (
     <span className="flex h-7 w-fit max-w-full items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground">
