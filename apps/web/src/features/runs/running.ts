@@ -152,6 +152,19 @@ export function runningSummary(rows: readonly Pick<RunningRow, "waiting">[], toR
   return { running: rows.length, waiting: rows.filter((row) => row.waiting).length, toReview };
 }
 
+/**
+ * What the activity bar's item is now: "running" while any run works (the sea and its count);
+ * "review" when none works but changes wait for Keep (a review mark and their count); "hidden"
+ * when there is neither, so nothing says "Running" while nothing runs.
+ */
+export type RunningItemKind = "running" | "review" | "hidden";
+
+export function runningItemKind(summary: Pick<RunningSummary, "running" | "toReview">): RunningItemKind {
+  if (summary.running > 0) return "running";
+  if (summary.toReview > 0) return "review";
+  return "hidden";
+}
+
 /** The Running item's one badge: how many runs are at work, on amber when any waits for the person. */
 export interface RunningBadge {
   count: number;
@@ -168,6 +181,12 @@ export interface RunningBadge {
 export function runningBadge(summary: Pick<RunningSummary, "running" | "waiting">): RunningBadge | null {
   if (!(summary.running > 0)) return null;
   return { count: summary.running, text: summary.running > 99 ? "99+" : String(summary.running), waiting: summary.waiting > 0 };
+}
+
+/** The item's badge when nothing runs: the changes waiting for review, or null when none does. */
+export function reviewBadge(summary: Pick<RunningSummary, "running" | "toReview">): RunningBadge | null {
+  if (runningItemKind(summary) !== "review") return null;
+  return { count: summary.toReview, text: summary.toReview > 99 ? "99+" : String(summary.toReview), waiting: false };
 }
 
 /** "2 running · 5 to review", "Nothing running". */

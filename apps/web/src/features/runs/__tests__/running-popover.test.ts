@@ -1,8 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { RunningMark, RunningPopoverView, runningLabel, type RunningPopoverProps } from "../running-popover";
-import { runningBadge, runningRows, runningSummary } from "../running";
+import { RunningItemView, RunningMark, RunningPopoverView, runningItemName, runningLabel, type RunningPopoverProps } from "../running-popover";
+import { reviewBadge, runningBadge, runningItemKind, runningRows, runningSummary } from "../running";
 import { groupReviewFiles, reviewFiles } from "../to-review";
 import { loadTree, emptyTree } from "@/lib/tree/tree-state";
 import { ALEX, entry, fileNode, SAM } from "./helpers";
@@ -108,12 +108,12 @@ describe("the Running item in the activity bar", () => {
 
   const badges = (markup: string) => markup.match(/data-slot="[a-z-]*count"/g) ?? [];
 
-  it("is quiet when nothing runs: a flat, gray sea and no badge", () => {
-    const markup = mark(runningSummary([]));
-    expect(markup).toContain('data-state="done"');
-    expect(markup).toContain('data-size="icon"');
-    expect(badges(markup)).toEqual([]);
-    expect(runningLabel(runningSummary([]))).toBe("Running: Nothing running");
+  it("isn't there when nothing runs and nothing waits for review: nothing says Running", () => {
+    const summary = runningSummary([]);
+    expect(runningItemKind(summary)).toBe("hidden");
+    expect(mark(summary)).toBe("");
+    expect(renderToStaticMarkup(createElement(RunningItemView, { summary }))).toBe("");
+    expect(runningLabel(summary)).toBe("Running: Nothing running");
   });
 
   it("has one badge, the runs at work, and its sea moves while any works", () => {
@@ -135,10 +135,24 @@ describe("the Running item in the activity bar", () => {
     expect(runningLabel(summary)).toBe("Running: 2 running, 1 waits for you");
   });
 
-  it("shows nothing for changes to review alone", () => {
-    const markup = mark(runningSummary([], 3));
-    expect(badges(markup)).toEqual([]);
-    expect(markup).toContain('data-state="done"');
+  it("is Review, with their count and no sea, when only changes wait for review", () => {
+    const summary = runningSummary([], 3);
+    expect(runningItemKind(summary)).toBe("review");
+    const markup = mark(summary);
+    expect(badges(markup)).toEqual(['data-slot="review-count"']);
+    expect(markup).toMatch(/data-slot="review-count"[^>]*>3</);
+    expect(markup).not.toContain("data-state");
+    expect(runningItemName(summary)).toBe("Review");
+    expect(runningLabel(summary)).toBe("Review: 3 changes to review");
+    expect(runningLabel(runningSummary([], 1))).toBe("Review: 1 change to review");
+    expect(renderToStaticMarkup(createElement(RunningItemView, { summary }))).toContain(">Review<");
+  });
+
+  it("says Running, not Review, while any run works, whatever waits for review", () => {
+    const summary = runningSummary(rows([FIX]), 4);
+    expect(runningItemKind(summary)).toBe("running");
+    expect(runningItemName(summary)).toBe("Running");
+    expect(reviewBadge(summary)).toBeNull();
   });
 });
 
