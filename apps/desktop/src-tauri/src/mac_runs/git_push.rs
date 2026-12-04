@@ -4,6 +4,10 @@
 //! command with anything else in it (a pipe, a `;`, a variable, a quote left open, another command
 //! chained, a global option that could send the push elsewhere) is not a push here, and follows
 //! the rule `shell` as any other command does.
+//!
+//! `git_calls` reads a command loosely instead, for every git command in it: where each runs and
+//! what it does, to tell when one would commit or push in a worktree that has no branch yet, or
+//! make or switch branches there. It never allows anything.
 
 use std::path::{Path, PathBuf};
 
@@ -235,6 +239,184 @@ pub fn branches_of(refspec: &str, current: Option<&str>) -> Option<(String, Stri
     Some((source, destination))
 }
 
+/// `git branch` options that list, show, delete or set up branches: with one, it makes none.
+const BRANCH_LOOKS: [&str; 19] = [
+    "delete",
+    "list",
+    "all",
+    "remotes",
+    "show-current",
+    "verbose",
+    "contains",
+    "no-contains",
+    "merged",
+    "no-merged",
+    "points-at",
+    "format",
+    "sort",
+    "column",
+    "no-column",
+    "set-upstream-to",
+    "unset-upstream",
+    "edit-description",
+    "help",
+];
+
+/// One git command in a command line, read loosely.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCall {
+    /// Where it runs: the command's folder, with `cd` and `-C` applied. None when that can't be told.
+    pub dir: Option<PathBuf>,
+    /// `commit`, `switch`, `branch`…
+    pub subcommand: String,
+    /// The subcommand's words.
+    pub args: Vec<String>,
+}
+
+impl GitCall {
+    /// It would commit or push: `commit`, `push`, `merge`, `rebase`, `cherry-pick`, `am`, `revert`.
+    pub fn commits(&self) -> bool {
+        matches!(self.subcommand.as_str(), "commit" | "push" | "merge" | "rebase" | "cherry-pick" | "am" | "revert")
+    }
+
+    /// It makes or switches branches: any `git switch`, `git checkout -b|-B|--orphan`, and
+    /// `git branch` with a new name (made, forced, renamed or copied). Listing, showing and
+    /// deleting branches are not.
+    pub fn makes_branches(&self) -> bool {
+        let options = self.args.iter().take_while(|arg| *arg != "--");
+        let is_short = |arg: &str| arg.starts_with('-') && !arg.starts_with("--");
+        match self.subcommand.as_str() {
+            "switch" => true,
+            "checkout" => options.into_iter().any(|arg| arg == "--orphan" || arg.starts_with("--orphan=") || (is_short(arg) && arg.contains(['b', 'B']))),
+            "branch" => {
+                let mut named = false;
+                for arg in options {
+                    if let Some(long) = arg.strip_prefix("--") {
+                        let name = long.split_once('=').map_or(long, |(name, _)| name);
+                        if ["move", "copy", "force"].contains(&name) {
+                            return true;
+                        }
+                        if BRANCH_LOOKS.contains(&name) {
+                            return false;
+                        }
+                    } else if let Some(short) = arg.strip_prefix('-').filter(|short| !short.is_empty()) {
+                        if short.contains(['d', 'D', 'l', 'a', 'r', 'v', 'u', 'h']) {
+                            return false;
+                        }
+                        if short.contains(['m', 'M', 'c', 'C', 'f']) {
+                            return true;
+                        }
+                    } else {
+                        named = true;
+                    }
+                }
+                named
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Every git command a command line runs, read loosely: its words split at `&&`, `||`, `;`, `|`,
+/// `&`, redirections, parentheses and new lines, with quotes read; `cd <dir>` moves the folder of
+/// the commands after it, and `-C <dir>` the folder of its own. Assignments before a command
+/// (`NAME=value git …`) are passed over.
+pub fn git_calls(command: &str, cwd: Option<&Path>) -> Vec<GitCall> {
+    let mut calls = Vec::new();
+    let mut dir = cwd.map(Path::to_path_buf);
+    for segment in loose_split(command) {
+        let mut words = segment.iter().skip_while(|word| word.contains('=') && !word.starts_with('-'));
+        let Some(program) = words.next() else { continue };
+        if program == "cd" {
+            dir = match words.next() {
+                Some(to) if to != "-" && !to.starts_with('~') => step(dir, to),
+                _ => None,
+            };
+            continue;
+        }
+        if program != "git" && !program.ends_with("/git") {
+            continue;
+        }
+        let mut here = dir.clone();
+        let mut subcommand = None;
+        while let Some(word) = words.next() {
+            match word.as_str() {
+                "-C" => here = words.next().and_then(|to| step(here, to)),
+                "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--config-env" | "--exec-path" => {
+                    words.next();
+                }
+                option if option.starts_with('-') => {}
+                name => {
+                    subcommand = Some(name.to_string());
+                    break;
+                }
+            }
+        }
+        if let Some(subcommand) = subcommand {
+            calls.push(GitCall { dir: here, subcommand, args: words.cloned().collect() });
+        }
+    }
+    calls
+}
+
+/// A command line's words in segments, split at any shell operator. Quotes are read; nothing is
+/// expanded.
+fn loose_split(command: &str) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = vec![Vec::new()];
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut chars = command.chars();
+    let end_word = |segments: &mut Vec<Vec<String>>, word: &mut String, in_word: &mut bool| {
+        if *in_word {
+            segments.last_mut().unwrap().push(std::mem::take(word));
+            *in_word = false;
+        }
+    };
+    while let Some(c) = chars.next() {
+        match c {
+            ' ' | '\t' => end_word(&mut segments, &mut word, &mut in_word),
+            '&' | '|' | ';' | '<' | '>' | '(' | ')' | '\n' | '\r' => {
+                end_word(&mut segments, &mut word, &mut in_word);
+                if !segments.last().is_some_and(Vec::is_empty) {
+                    segments.push(Vec::new());
+                }
+            }
+            '\'' => {
+                in_word = true;
+                for next in chars.by_ref() {
+                    if next == '\'' {
+                        break;
+                    }
+                    word.push(next);
+                }
+            }
+            '"' => {
+                in_word = true;
+                while let Some(next) = chars.next() {
+                    match next {
+                        '"' => break,
+                        '\\' => word.extend(chars.next()),
+                        other => word.push(other),
+                    }
+                }
+            }
+            '\\' => {
+                if let Some(next) = chars.next().filter(|next| *next != '\n') {
+                    in_word = true;
+                    word.push(next);
+                }
+            }
+            other => {
+                in_word = true;
+                word.push(other);
+            }
+        }
+    }
+    end_word(&mut segments, &mut word, &mut in_word);
+    segments.retain(|segment| !segment.is_empty());
+    segments
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +491,72 @@ mod tests {
         assert_eq!(branches_of(":x", current), None, "a delete");
         assert_eq!(branches_of("v1:refs/tags/v1", current), None);
         assert_eq!(branches_of("x:", current), None);
+    }
+
+    fn call(dir: Option<&str>, subcommand: &str, args: &[&str]) -> GitCall {
+        GitCall { dir: dir.map(PathBuf::from), subcommand: subcommand.into(), args: args.iter().map(|arg| arg.to_string()).collect() }
+    }
+
+    #[test]
+    fn reads_every_git_command_in_a_command_line_loosely() {
+        let cwd = Some(Path::new("/w/app"));
+        assert_eq!(
+            git_calls("git add -A && git commit -m \"Fix the \\\"login\\\" page\" && git push origin b", cwd),
+            vec![call(Some("/w/app"), "add", &["-A"]), call(Some("/w/app"), "commit", &["-m", "Fix the \"login\" page"]), call(Some("/w/app"), "push", &["origin", "b"])]
+        );
+        assert_eq!(
+            git_calls("cd /w/web; npm test | tee out.txt; git -C sub --no-pager -c core.pager=cat log -1 > /dev/null 2>&1", None),
+            vec![call(Some("/w/web/sub"), "log", &["-1"])]
+        );
+        assert_eq!(git_calls("GIT_EDITOR=true git rebase --continue", cwd), vec![call(Some("/w/app"), "rebase", &["--continue"])]);
+        assert_eq!(git_calls("(cd ~/x && /usr/bin/git switch -c x)", cwd), vec![call(None, "switch", &["-c", "x"])]);
+        assert_eq!(git_calls("git -C relative status", None), vec![call(None, "status", &[])]);
+        assert!(git_calls("npm test && echo git commit", cwd).is_empty());
+        assert!(git_calls("", cwd).is_empty());
+    }
+
+    #[test]
+    fn knows_commands_that_commit_or_make_branches() {
+        let read = |command: &str| git_calls(command, None).remove(0);
+        for command in ["git commit -m x", "git push origin b", "git merge origin/main", "git rebase main", "git cherry-pick abc", "git am x.patch", "git revert HEAD"] {
+            assert!(read(command).commits(), "{command}");
+        }
+        for command in ["git status", "git add -A", "git fetch", "git log", "git diff", "git stash"] {
+            assert!(!read(command).commits(), "{command}");
+        }
+        for command in [
+            "git switch -c foo",
+            "git switch main",
+            "git switch --detach",
+            "git checkout -b foo",
+            "git checkout -B foo origin/foo",
+            "git checkout -qb foo",
+            "git checkout --orphan foo",
+            "git branch foo",
+            "git branch foo origin/main",
+            "git branch --track foo origin/foo",
+            "git branch -f foo",
+            "git branch -m new-name",
+            "git branch --copy a b",
+        ] {
+            assert!(read(command).makes_branches(), "{command}");
+        }
+        for command in [
+            "git branch",
+            "git branch --show-current",
+            "git branch -a",
+            "git branch -vv",
+            "git branch --list 'otterflo/*'",
+            "git branch -d old",
+            "git branch -D old",
+            "git branch --merged main",
+            "git branch -u origin/x",
+            "git checkout -- README.md",
+            "git checkout README.md",
+            "git checkout -p",
+            "git commit -m branch",
+        ] {
+            assert!(!read(command).makes_branches(), "{command}");
+        }
     }
 }

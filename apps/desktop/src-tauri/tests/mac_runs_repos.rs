@@ -1,8 +1,10 @@
 //! Repo work in a run on this Mac (contracts/github.md, "On a Mac"), with real git against repos
 //! in a temporary folder that stand in for GitHub: the conversation's worktree made from origin,
-//! reused, or on a branch that exists already; the person's own checkout never touched; the guard
-//! for their folder and for pushes, a drive's links included; the push at a run's end told to a
-//! stand-in API; and the cleanup rules. Nothing reaches the network or the real home folder.
+//! reused, or on a branch that exists already; one with no branch until the agent first changes
+//! the repo, and the branch made then and told to a stand-in API once; the person's own checkout
+//! never touched; the guard for their folder, for pushes and for branches, a drive's links
+//! included; the push at a run's end told to a stand-in API; and the cleanup rules. Nothing
+//! reaches the network or the real home folder.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -92,9 +94,15 @@ fn repo(path: &str, name: &str, branch: &str) -> RunRepo {
         repo: name.into(),
         base_branch: "main".into(),
         branch: branch.into(),
+        branch_made: true,
         author: None,
         commit_message: Some("DEV-12 Fix the login page".into()),
     }
+}
+
+/// The same, with no branch made yet (`branchMade: false`).
+fn unmade(path: &str, name: &str, branch: &str) -> RunRepo {
+    RunRepo { branch_made: false, ..repo(path, name, branch) }
 }
 
 fn setup(place: &Place, home: RepoHome, store: &Arc<WorktreeStore>) -> RepoSetup {
@@ -253,9 +261,9 @@ async fn a_run_task_folder_in_a_repo_starts_in_its_worktree() {
     assert_eq!(made.folder_in_worktree("/Engineering/application"), None);
 }
 
-/// A stand-in for the API's `POST /v1/runner/runs/:id/github/pushes`, keeping each request's
-/// path, authorization and body.
-async fn pushes_api() -> (url::Url, Arc<Mutex<Vec<(String, String, Value)>>>) {
+/// A stand-in for the API's `POST /v1/runner/runs/:id/github/pushes` and `…/github/branches`,
+/// keeping each request's path, authorization and body.
+async fn github_api() -> (url::Url, Arc<Mutex<Vec<(String, String, Value)>>>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = url::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
@@ -321,7 +329,7 @@ async fn pushes_what_is_committed_at_the_end_and_tells_the_api() {
     assert_eq!(pushed, json!({ "mountId": MOUNT, "branch": BRANCH, "before": repos::NO_COMMIT, "after": head, "commits": 2, "forced": false }));
     assert_eq!(made.news(MOUNT).await, None, "told once");
 
-    let (url, seen) = pushes_api().await;
+    let (url, seen) = github_api().await;
     let client = Client::new(url, "test").unwrap();
     client.pushed("ofrl_lease", "11111111-1111-4111-8111-111111111111", &pushed).await.unwrap();
     let seen = seen.lock().unwrap().clone();
@@ -483,4 +491,347 @@ async fn a_reused_worktree_catches_up_with_its_branch_or_keeps_its_own_work() {
     place.run(&worktree, &["merge", "-q", "--ff-only", "origin/otterflo/chat-3f2a9c41-limits"]);
     let fourth = prepare("chat-3f2a9c41", "otterflo/chat-3f2a9c41-limits").await;
     assert_eq!(fourth.worktrees[0].caught_up, CaughtUp::Same);
+}
+
+const CHAT_BRANCH: &str = "otterflo/chat-3f2a9c41-rate-limits";
+const RUN: &str = "11111111-1111-4111-8111-111111111111";
+
+/// The repo's branches in a clone, as `git branch --list` prints them.
+fn listed(place: &Place, clone: &Path, branch: &str) -> String {
+    place.run(clone, &["branch", "--list", branch])
+}
+
+#[tokio::test]
+async fn a_chat_starts_with_no_branch_and_makes_it_at_its_first_edit_telling_the_api_once() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let (home, link, clone) = drive(&place);
+    let store = place.store();
+    let made = repos::prepare(setup(&place, home, &store), "chat-3f2a9c41", &[unmade("/Engineering/app", "acme/app", CHAT_BRANCH)], 1).await;
+    let worktree = made.worktrees[0].path.clone();
+    assert_eq!(worktree, place.root.join("Otterflo/.repos/.worktrees/chat-3f2a9c41/Engineering/app"));
+
+    // No branch: none in the clone, and the worktree detached at origin/main.
+    assert_eq!(listed(&place, &clone, CHAT_BRANCH), "");
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), "");
+    assert_eq!(place.run(&worktree, &["rev-parse", "HEAD"]), place.run(&clone, &["rev-parse", "origin/main"]));
+    assert!(!made.on_branch(MOUNT));
+    assert_eq!(made.worktrees[0].start, None);
+    assert!(store.records()[0].detached, "worktrees.json says it has no branch yet");
+    let told = made.instructions().unwrap();
+    assert!(
+        told.contains(&format!(
+            "work in {}. It starts on main, and Otterflo puts it on the conversation's branch, {CHAT_BRANCH}, the first time you change something there.",
+            worktree.display()
+        )),
+        "{told}"
+    );
+    assert!(told.contains("Don't make or switch branches in a worktree: Otterflo does that."), "{told}");
+
+    let folder = place.root.join("Otterflo/Acme");
+    let judge = |call: Value| {
+        let made = &made;
+        let folder = folder.clone();
+        async move { made.judge(&tool_ref(&call), &call, &folder).await }
+    };
+    // Reading, and a run's end with nothing changed: still no branch, nothing to push or tell.
+    assert_eq!(judge(command("git status && git log -1", Some(&worktree))).await, Verdict::Usual);
+    assert_eq!(judge(json!({ "toolCallId": "r1", "kind": "read", "locations": [{ "path": worktree.join("README.md") }] })).await, Verdict::Usual);
+    made.branch_where_changed().await;
+    assert_eq!(listed(&place, &clone, CHAT_BRANCH), "");
+    assert!(made.pending().await.is_empty());
+    assert_eq!(made.news(MOUNT).await, None);
+    assert!(made.branches_to_tell().is_empty());
+
+    // The first edit in the worktree, as the judge sees it: the branch, with the change kept.
+    std::fs::write(worktree.join("limits.ts"), "export {}\n").unwrap();
+    assert_eq!(judge(edit(&worktree.join("limits.ts"))).await, Verdict::Usual);
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), CHAT_BRANCH);
+    assert_eq!(place.run(&worktree, &["status", "--porcelain"]), "?? limits.ts");
+    assert_eq!(place.run(&worktree, &["rev-parse", "HEAD"]), place.run(&clone, &["rev-parse", "origin/main"]));
+    assert!(made.on_branch(MOUNT));
+    assert!(!store.records()[0].detached);
+
+    // Made once, so told once.
+    let branches = made.branches_to_tell();
+    assert_eq!(branches, vec![json!({ "mountId": MOUNT, "branch": CHAT_BRANCH })]);
+    assert_eq!(judge(edit(&worktree.join("more.ts"))).await, Verdict::Usual);
+    assert_eq!(judge(command("git commit -am more", Some(&worktree))).await, Verdict::Usual);
+    made.branch_where_changed().await;
+    assert!(made.branches_to_tell().is_empty(), "made once");
+    let (url, seen) = github_api().await;
+    let client = Client::new(url, "test").unwrap();
+    for branch in &branches {
+        client.branch_made("ofrl_lease", RUN, branch).await.unwrap();
+    }
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 1);
+    assert!(seen[0].0.starts_with(&format!("POST /v1/runner/runs/{RUN}/github/branches ")), "{}", seen[0].0);
+    assert_eq!(seen[0].1, "Bearer ofrl_lease");
+    assert_eq!(seen[0].2, json!({ "mountId": MOUNT, "branch": CHAT_BRANCH }));
+
+    // The person's own checkout: as they left it.
+    assert_eq!(place.run(&link, &["branch", "--show-current"]), "main");
+    assert_eq!(place.run(&link, &["status", "--porcelain"]), "");
+}
+
+#[tokio::test]
+async fn a_command_that_would_commit_or_push_makes_the_branch_first() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    let store = place.store();
+    let prepare = |conversation: &'static str, branch: &'static str| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, conversation, &[unmade("/Engineering/app", "acme/app", branch)], 1).await }
+    };
+    async fn judge(made: &repos::RunRepos, call: Value) -> Verdict {
+        made.judge(&tool_ref(&call), &call, Path::new("/")).await
+    }
+
+    // A commit somewhere else: no branch.
+    let made = prepare("chat-3f2a9c41", CHAT_BRANCH).await;
+    let worktree = made.worktrees[0].path.clone();
+    assert_eq!(judge(&made, command("git commit -m x", Some(&place.root))).await, Verdict::Usual);
+    assert_eq!(listed(&place, &own, CHAT_BRANCH), "");
+
+    // `git add -A && git commit` in the worktree: the branch first, so the commit lands on it.
+    std::fs::write(worktree.join("limits.ts"), "export {}\n").unwrap();
+    assert_eq!(judge(&made, command("git add -A && git commit -m 'Rate limits'", Some(&worktree))).await, Verdict::Usual);
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), CHAT_BRANCH);
+    place.run(&worktree, &["add", "-A"]);
+    place.run(&worktree, &["commit", "-q", "-m", "Rate limits"]);
+    assert_eq!(place.run(&own, &["rev-parse", &format!("refs/heads/{CHAT_BRANCH}")]), place.run(&worktree, &["rev-parse", "HEAD"]));
+    assert_eq!(made.branches_to_tell().len(), 1);
+    let pending = made.pending().await;
+    assert_eq!((pending.len(), pending[0].commits), (1, 1));
+
+    // A push from a worktree with no branch: the branch first, then the rule git_push as before.
+    let other = "otterflo/chat-9d8e7f60-copy";
+    let made = prepare("chat-9d8e7f60", other).await;
+    let worktree = made.worktrees[0].path.clone();
+    assert_eq!(
+        judge(&made, command(&format!("git -C {} push origin HEAD", worktree.display()), None)).await,
+        Verdict::Push { mount_id: MOUNT.into(), branch: other.into() }
+    );
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), other);
+    // A merge or a rebase there counts too.
+    for (conversation, branch, step) in [
+        ("chat-0a1b2c3d", "otterflo/chat-0a1b2c3d-merge", "git merge origin/main"),
+        ("chat-4e5f6a7b", "otterflo/chat-4e5f6a7b-rebase", "git rebase origin/main"),
+    ] {
+        let made = prepare(conversation, branch).await;
+        let worktree = made.worktrees[0].path.clone();
+        assert_eq!(judge(&made, command(step, Some(&worktree))).await, Verdict::Usual);
+        assert_eq!(place.run(&worktree, &["branch", "--show-current"]), branch, "{step}");
+    }
+}
+
+#[tokio::test]
+async fn the_agent_cant_make_or_switch_branches_in_a_worktree() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    let store = place.store();
+    let prepare = |conversation: &'static str, repo: RunRepo| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, conversation, &[repo], 1).await }
+    };
+    let detached = prepare("chat-3f2a9c41", unmade("/Engineering/app", "acme/app", CHAT_BRANCH)).await;
+    let branched = prepare("task-DEV-12", repo("/Engineering/app", "acme/app", BRANCH)).await;
+    for (made, branch) in [(&detached, CHAT_BRANCH), (&branched, BRANCH)] {
+        let worktree = made.worktrees[0].path.clone();
+        let said = format!("Use {branch} only: Otterflo makes it the first time you change a file here, so don't make or switch branches.");
+        let refuse = Verdict::Refuse(said);
+        for step in [
+            "git switch -c foo".to_string(),
+            "git switch main".to_string(),
+            "git checkout -b foo".to_string(),
+            "git branch foo".to_string(),
+            "git branch -m foo".to_string(),
+            format!("git -C {} checkout -B foo", worktree.display()),
+            "git add -A && git commit -m x && git switch -c foo".to_string(),
+        ] {
+            let cwd = (!step.contains(" -C ")).then_some(worktree.as_path());
+            let call = command(&step, cwd);
+            assert_eq!(made.judge(&tool_ref(&call), &call, &folder).await, refuse, "{step}");
+        }
+        for step in ["git branch --show-current", "git branch -a", "git checkout -- README.md", "git status"] {
+            let call = command(step, Some(&worktree));
+            assert_eq!(made.judge(&tool_ref(&call), &call, &folder).await, Verdict::Usual, "{step}");
+        }
+    }
+    assert_eq!(listed(&place, &own, "foo"), "");
+    assert_eq!(listed(&place, &own, CHAT_BRANCH), "", "a refused command made no branch either");
+}
+
+#[tokio::test]
+async fn the_runs_end_makes_the_branch_where_there_is_work_and_nowhere_else() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    let store = place.store();
+    let prepare = |conversation: &'static str, branch: &'static str| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, conversation, &[unmade("/Engineering/app", "acme/app", branch)], 1).await }
+    };
+
+    // Nothing changed: no branch.
+    let quiet = prepare("chat-00000001", "otterflo/chat-00000001-quiet").await;
+    quiet.branch_where_changed().await;
+    assert_eq!(listed(&place, &own, "otterflo/chat-00000001-quiet"), "");
+    assert!(quiet.branches_to_tell().is_empty());
+
+    // A change nobody asked about: the branch, with the change.
+    let changed = prepare("chat-00000002", "otterflo/chat-00000002-changed").await;
+    let worktree = changed.worktrees[0].path.clone();
+    std::fs::write(worktree.join("README.md"), "# changed\n").unwrap();
+    changed.branch_where_changed().await;
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), "otterflo/chat-00000002-changed");
+    assert_eq!(place.run(&worktree, &["status", "--porcelain"]), "M README.md");
+    assert_eq!(changed.branches_to_tell().len(), 1);
+
+    // A commit on the detached HEAD (HEAD moved): the branch, at that commit.
+    let committed = prepare("chat-00000003", "otterflo/chat-00000003-committed").await;
+    let worktree = committed.worktrees[0].path.clone();
+    std::fs::write(worktree.join("notes.md"), "notes\n").unwrap();
+    place.run(&worktree, &["add", "-A"]);
+    place.run(&worktree, &["commit", "-q", "-m", "Notes"]);
+    let head = place.run(&worktree, &["rev-parse", "HEAD"]);
+    committed.branch_where_changed().await;
+    assert_eq!(place.run(&own, &["rev-parse", "refs/heads/otterflo/chat-00000003-committed"]), head);
+    assert_eq!(committed.pending().await.len(), 1, "pushed at the run's end like any branch");
+
+    // The run's end commits leftovers only on a branch: with none and no changes, nothing to do.
+    assert_eq!(quiet.commit(&quiet.worktrees[0], "Codex for Alex Morgan", "x", true).await, Ok(false));
+    assert_eq!(changed.commit(&changed.worktrees[0], "Codex for Alex Morgan", "x", true).await, Ok(true));
+}
+
+#[tokio::test]
+async fn a_made_branch_or_one_that_exists_is_used_as_before() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    let store = place.store();
+    let prepare = |conversation: &'static str, repo: RunRepo| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, conversation, &[repo], 1).await }
+    };
+
+    // branchMade: a new branch from origin/main, as before.
+    let made = prepare("task-DEV-12", repo("/Engineering/app", "acme/app", BRANCH)).await;
+    assert!(made.on_branch(MOUNT));
+    assert_eq!(place.run(&made.worktrees[0].path, &["branch", "--show-current"]), BRANCH);
+    assert!(!store.records()[0].detached);
+    assert!(made.instructions().unwrap().contains(&format!("on the branch {BRANCH}.")));
+
+    // Not made, but on GitHub already: checked out as it is.
+    place.push_elsewhere(CHAT_BRANCH, "limits.ts");
+    let on_github = prepare("chat-3f2a9c41", unmade("/Engineering/app", "acme/app", CHAT_BRANCH)).await;
+    assert!(on_github.on_branch(MOUNT));
+    assert_eq!(place.run(&on_github.worktrees[0].path, &["branch", "--show-current"]), CHAT_BRANCH);
+    assert!(on_github.worktrees[0].path.join("limits.ts").is_file());
+    assert!(on_github.worktrees[0].start.is_some());
+
+    // Not made, but here already: checked out.
+    place.run(&own, &["branch", "otterflo/chat-5c6d7e8f-here", "origin/main"]);
+    let here = prepare("chat-5c6d7e8f", unmade("/Engineering/app", "acme/app", "otterflo/chat-5c6d7e8f-here")).await;
+    assert!(here.on_branch(MOUNT));
+    assert_eq!(place.run(&here.worktrees[0].path, &["branch", "--show-current"]), "otterflo/chat-5c6d7e8f-here");
+}
+
+#[tokio::test]
+async fn a_worktree_with_no_branch_is_reused_moved_to_the_new_tip_or_kept_and_branched_later() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    let own = folder.join("Engineering/app");
+    place.checkout(&own);
+    let store = place.store();
+    let prepare = |repo: RunRepo| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, "chat-3f2a9c41", &[repo], 1).await }
+    };
+    let main_moves = |file: &str| {
+        let other = place.root.join(format!("main-{}", file.replace('.', "-")));
+        place.checkout(&other);
+        std::fs::write(other.join(file), "on main\n").unwrap();
+        place.run(&other, &["add", "-A"]);
+        place.run(&other, &["commit", "-q", "-m", "Main"]);
+        place.run(&other, &["push", "-q", "origin", "main"]);
+    };
+    let first = prepare(unmade("/Engineering/app", "acme/app", CHAT_BRANCH)).await;
+    let worktree = first.worktrees[0].path.clone();
+
+    // Nothing of its own: moved to main's new tip.
+    main_moves("later.ts");
+    let second = prepare(unmade("/Engineering/app", "acme/app", CHAT_BRANCH)).await;
+    assert_eq!(second.worktrees[0].path, worktree);
+    assert!(!second.on_branch(MOUNT));
+    assert_eq!(place.run(&worktree, &["rev-parse", "HEAD"]), place.run(&own, &["rev-parse", "origin/main"]));
+    assert!(worktree.join("later.ts").is_file());
+
+    // A change of its own: kept where it is.
+    std::fs::write(worktree.join("draft.md"), "mine\n").unwrap();
+    let before = place.run(&worktree, &["rev-parse", "HEAD"]);
+    main_moves("again.ts");
+    let third = prepare(unmade("/Engineering/app", "acme/app", CHAT_BRANCH)).await;
+    assert!(!third.on_branch(MOUNT));
+    assert_eq!(place.run(&worktree, &["rev-parse", "HEAD"]), before);
+    assert!(worktree.join("draft.md").is_file() && !worktree.join("again.ts").exists());
+    assert_eq!(store.records().len(), 1);
+
+    // The conversation made its branch elsewhere since: put on it, the change kept.
+    place.push_elsewhere(CHAT_BRANCH, "limits.ts");
+    let fourth = prepare(repo("/Engineering/app", "acme/app", CHAT_BRANCH)).await;
+    assert!(fourth.on_branch(MOUNT));
+    assert_eq!(place.run(&worktree, &["branch", "--show-current"]), CHAT_BRANCH);
+    assert!(worktree.join("limits.ts").is_file() && worktree.join("draft.md").is_file());
+    assert!(!store.records()[0].detached);
+}
+
+/// The API's word on pull requests, noting each branch it is asked about.
+struct Noting(Mutex<Vec<String>>);
+
+#[async_trait::async_trait]
+impl PullRequests for Noting {
+    async fn state(&self, record: &WorktreeRecord) -> Option<PullRequest> {
+        self.0.lock().unwrap().push(record.branch.clone());
+        Some(PullRequest::Merged)
+    }
+}
+
+#[tokio::test]
+async fn cleanup_removes_a_worktree_with_no_branch_by_its_age_alone() {
+    let Some(place) = place() else { return };
+    place.github_repo();
+    let folder = place.root.join("acme");
+    place.checkout(&folder.join("Engineering/app"));
+    let store = place.store();
+    let day = 24 * 60 * 60;
+    let make = |conversation: &'static str, branch: &'static str, at: i64| {
+        let setup = setup(&place, RepoHome::for_folder(&folder), &store);
+        async move { repos::prepare(setup, conversation, &[unmade("/Engineering/app", "acme/app", branch)], at).await.worktrees[0].path.clone() }
+    };
+    let old = make("chat-00000001", "otterflo/chat-00000001-old", 0).await;
+    let old_dirty = make("chat-00000002", "otterflo/chat-00000002-dirty", 0).await;
+    let recent = make("chat-00000003", "otterflo/chat-00000003-recent", 10 * day).await;
+    std::fs::write(old_dirty.join("draft.md"), "mine\n").unwrap();
+
+    // No pull request to ask about: none is asked about, and only the old clean one goes.
+    let noting = Noting(Mutex::new(Vec::new()));
+    let sweep = store.sweep(&place.git, 15 * day, &noting).await;
+    assert_eq!(sweep.removed, vec![old.clone()]);
+    assert_eq!(sweep.with_changes, vec![old_dirty.clone()]);
+    assert!(noting.0.lock().unwrap().is_empty(), "{:?}", noting.0.lock().unwrap());
+    assert!(!old.exists() && recent.is_dir() && old_dirty.join("draft.md").is_file());
+    assert_eq!(place.run(&folder.join("Engineering/app"), &["branch", "--list", "otterflo/*"]), "", "no branch was ever made");
 }
