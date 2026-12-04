@@ -2044,6 +2044,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     input: Some(
                         json!({ "command": "npm test", "cwd": "/Marketing/Spring launch" }),
                     ),
+                    paths: Vec::new(),
                 });
                 let request = ApprovalRequest {
                     tool: "shell".into(),
@@ -2057,6 +2058,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     step_id: "s1".into(),
                     status: StepStatus::Ok,
                     summary: "Done".into(),
+                    paths: Vec::new(),
                 });
                 callbacks.event(HarnessEvent::Delta("Drafted the three emails.".into()));
                 HarnessResult {
@@ -2922,11 +2924,13 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     server: "sandbox".into(),
                     title: format!("echo {SECRET_VALUE}"),
                     input: Some(json!({ "command": format!("curl -u {SECRET_VALUE}: https://api.stripe.example") })),
+                    paths: Vec::new(),
                 });
                 callbacks.event(HarnessEvent::StepFinished {
                     step_id: "s1".into(),
                     status: StepStatus::Ok,
                     summary: format!("Printed {SECRET_VALUE}"),
+                    paths: Vec::new(),
                 });
                 HarnessResult::new(
                     Status::Finished,

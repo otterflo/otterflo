@@ -24,6 +24,10 @@ export const RUN_EVENT_TYPES = [
   'run.started',
   'message.delta',
   'message.completed',
+  // The agent's thinking as it streams (`{ text }`), and its whole plan each time it changes
+  // (`{ entries: [{ content, status }] }`): contracts/agent-runs.md, "Events".
+  'thought.delta',
+  'plan.updated',
   'step.started',
   'step.finished',
   'approval.requested',

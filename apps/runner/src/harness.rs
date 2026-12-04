@@ -97,9 +97,21 @@ impl StepStatus {
     }
 }
 
+/// One item of the agent's plan (ACP `plan`): what it is, and how far along.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanEntry {
+    pub content: String,
+    /// `pending`, `in_progress` or `completed`.
+    pub status: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum HarnessEvent {
     Delta(String),
+    /// The agent's thinking, streamed (`thought.delta`).
+    Thought(String),
+    /// The agent's whole plan, each time it changes (`plan.updated`).
+    Plan(Vec<PlanEntry>),
     StepStarted {
         step_id: String,
         name: String,
@@ -108,11 +120,15 @@ pub enum HarnessEvent {
         /// The call's string arguments, for chat sharing to read where it works. None: no
         /// arguments that can be relied on (the step then counts as every folder).
         input: Option<Value>,
+        /// The workspace paths the step acts on (`/Marketing/brand.md`), for the run view.
+        paths: Vec<String>,
     },
     StepFinished {
         step_id: String,
         status: StepStatus,
         summary: String,
+        /// The workspace paths the step acted on, as known when it ended.
+        paths: Vec<String>,
     },
     /// Workspace paths a tool call changed (the built-in agent's writes through MCP).
     Changed(Vec<String>),

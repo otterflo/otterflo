@@ -1844,12 +1844,14 @@ mod tests {
         assert_eq!(view.agents[1].install, InstallView { state: "idle", message: None, version: "2.9.0".into(), update: false, progress: None });
         let command = claude.command().unwrap();
         assert_eq!(command.program, PathBuf::from("/c/claude-agent-acp"));
-        // Only the person's own claude, the app as the entrypoint, and their PATH: no key, base URL or model.
+        // Only the person's own claude, the app as the entrypoint, its to-do tools for the run's
+        // plan, and their PATH: no key, base URL or model.
         assert_eq!(
             command.env,
             vec![
                 ("CLAUDE_CODE_EXECUTABLE".to_string(), "/c/claude".to_string()),
                 ("CLAUDE_CODE_ENTRYPOINT".to_string(), "otterflo".to_string()),
+                ("CLAUDE_CODE_ENABLE_TODO_TOOLS".to_string(), "1".to_string()),
                 ("PATH".to_string(), "/c:/usr/bin".to_string())
             ]
         );
@@ -1864,7 +1866,7 @@ mod tests {
 
     #[test]
     fn starts_the_adapter_without_a_parent_sessions_variables() {
-        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 2), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
+        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 3), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
             let command = agent.command().unwrap();
             let process = run::adapter_command(&command, Path::new("/tmp"));
             let set: HashMap<String, Option<String>> = process
@@ -1882,6 +1884,7 @@ mod tests {
                     assert_eq!(command.remove.len(), 19);
                     assert_eq!(set.get("CLAUDE_CODE_ENTRYPOINT"), Some(&Some("otterflo".to_string())));
                     assert_eq!(set.get("CLAUDE_CODE_EXECUTABLE"), Some(&Some("/c/claude".to_string())));
+                    assert_eq!(set.get("CLAUDE_CODE_ENABLE_TODO_TOOLS"), Some(&Some("1".to_string())));
                 }
                 Harness::Codex => {
                     assert_eq!(set.get("CODEX_PATH"), Some(&Some("/c/codex".to_string())));

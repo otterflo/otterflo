@@ -7,7 +7,8 @@ import type { AddressInfo } from 'node:net';
 export const PROXY_TOKEN = 'ofp_test-proxy-token';
 
 export type Turn =
-  | { text: string; finish?: 'stop' | 'length' | 'content_filter' }
+  /** `reasoning`: what the model streams as its reasoning first (`reasoning_content`, or a thinking block). */
+  | { text: string; finish?: 'stop' | 'length' | 'content_filter'; reasoning?: string }
   | { tools: Array<{ name: string; args: Record<string, unknown> }>; text?: string }
   | { status: number; message: string }
   /** Holds the answer until the agent hangs up. */
@@ -42,6 +43,7 @@ function chat(res: import('node:http').ServerResponse, turn: Exclude<Turn, { sta
   };
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   chunk({ role: 'assistant', content: '' });
+  if ('reasoning' in turn && turn.reasoning) for (const piece of turn.reasoning.match(/.{1,12}/gs) ?? []) chunk({ reasoning_content: piece });
   if (turn.text) for (const piece of turn.text.match(/.{1,12}/gs) ?? []) chunk({ content: piece });
   if ('tools' in turn) {
     turn.tools.forEach((tool, index) =>
@@ -59,6 +61,13 @@ function messages(res: import('node:http').ServerResponse, turn: Exclude<Turn, {
   res.writeHead(200, { 'content-type': 'text/event-stream' });
   sse(res, { type: 'message_start', message: { id: 'msg_test', type: 'message', role: 'assistant', model: 'test-model', content: [], stop_reason: null, usage: { input_tokens: 100, output_tokens: 1 } } }, 'message_start');
   let index = 0;
+  if ('reasoning' in turn && turn.reasoning) {
+    sse(res, { type: 'content_block_start', index, content_block: { type: 'thinking', thinking: '', signature: '' } }, 'content_block_start');
+    sse(res, { type: 'content_block_delta', index, delta: { type: 'thinking_delta', thinking: turn.reasoning } }, 'content_block_delta');
+    sse(res, { type: 'content_block_delta', index, delta: { type: 'signature_delta', signature: 'sig-test' } }, 'content_block_delta');
+    sse(res, { type: 'content_block_stop', index }, 'content_block_stop');
+    index++;
+  }
   if (turn.text) {
     sse(res, { type: 'content_block_start', index, content_block: { type: 'text', text: '' } }, 'content_block_start');
     sse(res, { type: 'content_block_delta', index, delta: { type: 'text_delta', text: turn.text } }, 'content_block_delta');

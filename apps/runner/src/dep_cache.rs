@@ -2566,6 +2566,7 @@ pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationTok
             server: STEP_SERVER.into(),
             title: format!("Install dependencies for {}", repo.plan.repo),
             input: None,
+            paths: Vec::new(),
         });
         let (status, summary) = prepare_repo(&deps, repo, sandbox, run_id, stop).await;
         tracing::info!(
@@ -2576,6 +2577,7 @@ pub async fn prepare(sandbox: &dyn Sandbox, run_id: &str, stop: &CancellationTok
             step_id,
             status,
             summary,
+            paths: Vec::new(),
         });
     }
 }

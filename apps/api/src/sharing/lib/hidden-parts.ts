@@ -286,9 +286,10 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
  *   `{ stepId, hidden, dataSource }`; a step whose place couldn't be told (`unplaced`, so it
  *   counts as every folder) as `{ stepId, hidden, unplaced }`, naming no folder it may never
  *   have touched;
- * - once the run used either, the agent's text (`message.*`), its approval cards and the run's
- *   summary and error arrive hidden, with the folders' names in `sources` and the data sources'
- *   in `dataSources`;
+ * - once the run used either, the agent's text (`message.*`), its thinking (`thought.delta`)
+ *   and plan (`plan.updated`), its approval cards and the run's summary and error arrive hidden,
+ *   with the folders' names in `sources` and the data sources' in `dataSources`;
+ * - a step it shows keeps only the `paths` in folders the reader can open;
  * - a plugin call's step on an app account the reader couldn't use arrives as
  *   `{ stepId, hidden, plugin }`, and once a call picked such an account (`plugin.used`, or a
  *   write card's own), what follows arrives hidden with its handle in `plugins`;
@@ -407,6 +408,12 @@ export class RunEventsView {
     return { stepId, ...extra, hidden: true, plugin: this.plugins.nameOf(accounts[0]!) };
   }
 
+  /** A shown step's `paths` without those in a folder the reader can't open. */
+  private withOpenPaths(data: Record<string, unknown>): Record<string, unknown> {
+    if (!('paths' in data)) return data;
+    return { ...data, paths: strings(data.paths).filter((path) => canOpenPath(path, this.reader)) };
+  }
+
   view(event: StoredRunEvent): StoredRunEvent {
     const data = event.data;
     switch (event.type) {
@@ -425,7 +432,7 @@ export class RunEventsView {
           this.stepAccounts.set(stepId, [...new Set([...(this.stepAccounts.get(stepId) ?? []), ...(recordedAccounts(data.pluginUses) ?? [])])]);
         }
         const hidden = this.hiddenStep(stepId);
-        return { ...event, data: hidden ?? withoutRoots(data) };
+        return { ...event, data: hidden ?? this.withOpenPaths(withoutRoots(data)) };
       }
       case 'step.finished': {
         const stepId = typeof data.stepId === 'string' ? data.stepId : '';
@@ -445,7 +452,7 @@ export class RunEventsView {
             return { ...event, data: { stepId, status: data.status, hidden: true, ...place } };
           }
         }
-        return { ...event, data: withoutRoots(data) };
+        return { ...event, data: this.withOpenPaths(withoutRoots(data)) };
       }
       case 'approval.requested': {
         this.use(recordedRoots(data, this.personRoots));
@@ -461,7 +468,10 @@ export class RunEventsView {
         const { tool: _tool, title: _title, details: _details, input: _input, plugin: _plugin, ...shown } = approval;
         return { ...event, data: { approval: { ...shown, hidden: true, ...sources } } };
       }
-      case 'message.delta': {
+      // The agent's thinking and its plan are its words too: hidden where its text would be.
+      case 'message.delta':
+      case 'thought.delta':
+      case 'plan.updated': {
         const sources = this.sources();
         return sources ? { ...event, data: { hidden: true, ...sources } } : event;
       }

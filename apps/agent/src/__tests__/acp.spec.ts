@@ -170,6 +170,29 @@ describe('the built-in agent over ACP', () => {
     expect(JSON.stringify(call.body)).not.toContain('cache_control');
   });
 
+  it("streams what the model sends as its reasoning as the agent's thinking, apart from its answer", async () => {
+    const client = start();
+    const sessionId = await session(client);
+    model.queue({ reasoning: 'The notes repeat the launch date twice.', text: 'The notes look fine.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const thoughts = client.updates.filter((update) => update.sessionUpdate === 'agent_thought_chunk');
+    expect(thoughts.map((update) => (update.content as { text: string }).text).join('')).toBe('The notes repeat the launch date twice.');
+    expect(thoughts.every((update) => update.messageId === 'msg_1')).toBe(true);
+    expect(client.messages()).toEqual(['The notes look fine.']);
+    // The call itself asks for nothing more: no reasoning settings.
+    expect(JSON.stringify(model.calls[0]!.body)).not.toMatch(/reasoning|thinking/);
+  });
+
+  it('streams an Anthropic model\'s thinking block as the agent\'s thinking', async () => {
+    const client = start(runFile({}, { provider: 'anthropic', id: 'claude-test', api: 'anthropic' }));
+    const sessionId = await session(client);
+    model.queue({ reasoning: 'Short notes are best.', text: 'Done.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const thoughts = client.updates.filter((update) => update.sessionUpdate === 'agent_thought_chunk');
+    expect(thoughts.map((update) => (update.content as { text: string }).text).join('')).toBe('Short notes are best.');
+    expect(client.messages()).toEqual(['Done.']);
+  });
+
   it('in a run with posts, tells the model people see only its posts, and posts through the MCP server', async () => {
     mcp.posting = true;
     const client = start(runFile({ run: { id: 'run-2', kind: 'chat', chatId: 'chat-1', taskId: null, posts: true, agent: { id: 'otterflo', name: 'Otterflo', harness: 'otterflo' } } }));
