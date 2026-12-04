@@ -67,8 +67,10 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) 
         .center()
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centered on the 38 px title bar, 14 px from the left edge (D11).
-        .traffic_light_position(LogicalPosition::new(14.0, 21.0));
+        // Centered on the 38 px title bar, on the otter's line, 14 px from the left edge (D11). The
+        // inset's y is where AppKit's title bar container ends below the buttons, not their center:
+        // 21 put the lights 4.5 px below the otter (measured 2026-12-04), so 16.5.
+        .traffic_light_position(LogicalPosition::new(14.0, 16.5));
     guarded(builder, config).build()
 }
 

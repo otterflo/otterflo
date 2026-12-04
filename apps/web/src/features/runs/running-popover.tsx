@@ -4,7 +4,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
-import { FileValidationIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { TaskDone01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn } from "@/lib/links";
@@ -186,7 +186,7 @@ export function RunningMark({ summary, onTint = false }: { summary: RunningSumma
   if (kind === "review") {
     return (
       <span className="relative flex h-6 w-6 items-center justify-center">
-        <HugeiconsIcon icon={FileValidationIcon} strokeWidth={1.5} aria-hidden className="size-6" />
+        <HugeiconsIcon icon={TaskDone01Icon} strokeWidth={1.5} aria-hidden className="size-6" />
         <CountBadge badge={reviewBadge(summary)} slot="review-count" onTint={onTint} />
       </span>
     );
@@ -258,7 +258,7 @@ export function RunningActivityItem() {
         {runningItemKind(summary) === "hidden" ? (
           // Emptied while open (Keep all): the review mark without a count until it closes.
           <span className="relative flex h-6 w-6 items-center justify-center">
-            <HugeiconsIcon icon={FileValidationIcon} strokeWidth={1.5} aria-hidden className="size-6" />
+            <HugeiconsIcon icon={TaskDone01Icon} strokeWidth={1.5} aria-hidden className="size-6" />
           </span>
         ) : (
           <RunningMark summary={summary} onTint={open} />
