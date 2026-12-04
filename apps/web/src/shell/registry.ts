@@ -19,6 +19,7 @@ import { fileCommands } from "@/features/files/commands";
 import { inboxActivity } from "@/features/inbox/activity";
 import { FirstResultAside } from "@/features/onboarding/first-result";
 import { routinesActivity } from "@/features/routines/activity";
+import { RunsOverlay } from "@/features/runs/runs-overlay";
 import { searchActivity } from "@/features/search/activity";
 import { searchCommands } from "@/features/search/commands";
 import { SearchHotkey } from "@/features/search/hotkey";
@@ -49,7 +50,8 @@ export const activities: readonly ActivityDefinition[] = [
 export const slots: ShellSlots = {
   // In the Otterflo app the chat column can show "Changes from this Mac" (D14) instead.
   chatPanel: withChangesFromThisMac(ChatPanel),
-  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay],
+  // RunsOverlay: the run sheet any screen opens by a run's id, and the notices when a run ends.
+  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay, RunsOverlay],
   asides: [FirstResultAside],
 };
 

@@ -76,6 +76,8 @@ export interface RunViewProps {
   onStartAgain?: (runId: string) => void;
   /** The same, somewhere else: the chat opens its agent menu. */
   onStartElsewhere?: (runId: string) => void;
+  /** The run as given, instead of reading it (the dev galleries draw made-up runs). */
+  state?: RunState;
 }
 
 export function RunView({
@@ -90,8 +92,10 @@ export function RunView({
   openPath,
   onStartAgain,
   onStartElsewhere,
+  state,
 }: RunViewProps) {
-  const run = useRun(runId, { follow: live });
+  const read = useRun(runId, { follow: live, enabled: !state });
+  const run = state ?? read;
   const store = useRunsStore();
   const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
   const agentName = agentDisplayName({ id: agentId, name: run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name });

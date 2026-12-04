@@ -9,8 +9,8 @@ import { activityBarOrder, type ActivityDefinition } from "./activity";
  * The activity bar (W04): 60 wide on the sidebar gray. Each item is its 24px icon over its name
  * (10px), 52 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
  * indigo name. Clicking the open activity again hides or shows its side panel. At the bottom,
- * `footer`: help and the workspace square (W75), whose menu holds Settings, so bottom activities
- * don't get a button of their own.
+ * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
+ * whose menu holds Settings, so bottom activities don't get a button of their own.
  */
 export function ActivityBar({
   activities,
@@ -43,6 +43,12 @@ export function ActivityBar({
   );
 }
 
+/** An activity bar item: icon over name, 52 wide, tinted while open (`data-active`). Other items in the bar use it too. */
+export const activityItemClass = cn(
+  "flex w-[52px] flex-col items-center gap-1 rounded-lg px-0.5 pt-2 pb-1.5 text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
+  "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
+);
+
 function ActivityBarItem({
   activity,
   active,
@@ -62,10 +68,7 @@ function ActivityBarItem({
         event.preventDefault();
         onToggleSidePanel();
       }}
-      className={cn(
-        "flex w-[52px] flex-col items-center gap-1 rounded-lg px-0.5 pt-2 pb-1.5 text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
-        "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
-      )}
+      className={activityItemClass}
     >
       <span className="relative flex">
         <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-6" />

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { isBoolean, isStringArray, readStored, writeStored } from "@/lib/local-storage";
-import { keepVersion, parseKept, type KeptVersions } from "./review";
+import { keepVersion, keepVersions, parseKept, type KeptVersions } from "./review";
 import {
   activateTab,
   closeOtherTabs,
@@ -221,6 +221,12 @@ export class FilesStore {
 
   keep(id: string, version: number): void {
     const kept = keepVersion(this.#state.kept, id, version);
+    if (kept !== this.#state.kept) this.#set({ kept });
+  }
+
+  /** Keep all: every file's version in one write of the kept map. */
+  keepMany(entries: ReadonlyArray<{ nodeId: string; version: number }>): void {
+    const kept = keepVersions(this.#state.kept, entries);
     if (kept !== this.#state.kept) this.#set({ kept });
   }
 }

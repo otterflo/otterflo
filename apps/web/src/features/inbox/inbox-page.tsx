@@ -11,6 +11,7 @@ import {
   CheckmarkCircle02Icon,
   Clock01Icon,
   HugeiconsIcon,
+  MagicWand01Icon,
   Message01Icon,
   Tick02Icon,
   TickDouble02Icon,
@@ -29,6 +30,7 @@ import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
+import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { AccessListItem, isAccessItem, type AccessItem } from "./access-rows";
 import { reviewOutcomeParts, type InboxReview } from "./api";
 import { useRegisteredRows, type RegisteredRow } from "./row-registry";
@@ -114,6 +116,11 @@ export function InboxPage() {
     const item = row.own;
     if (isAccessItem(item)) {
       void navigate(at.chat(item.entry.chat));
+      return;
+    }
+    // A fix run has no chat or task: it opens in the run sheet.
+    if (item.kind === "review" && item.review.kind === "fix") {
+      openRunSheet({ runId: item.review.runId, ...(item.context?.title ? { title: item.context.title } : {}), ...(item.review.path ? { path: item.review.path } : {}) });
       return;
     }
     const from = item.kind === "review" ? item.review : item.approval.run;
@@ -338,7 +345,10 @@ function CollapsedRow({
   viewerId: string;
   handled?: boolean;
 }) {
-  const title = item.kind === "review" ? (item.context?.title ?? (item.review.kind === "chat" ? "Chat" : "Task")) : approvalLabel(item.approval);
+  const title =
+    item.kind === "review"
+      ? (item.context?.title ?? (item.review.kind === "chat" ? "Chat" : item.review.kind === "fix" ? "Fix with agent" : "Task"))
+      : approvalLabel(item.approval);
   return (
     <div
       role="listitem"
@@ -359,6 +369,8 @@ function CollapsedRow({
             {/* W30: a chat run's review carries the chat's mark beside the chat's title. */}
             {item.review.kind === "chat" ? (
               <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            ) : item.review.kind === "fix" ? (
+              <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
             ) : null}
             {item.context?.id ? <span className="shrink-0 text-muted-foreground">{item.context.id}</span> : null}
             <button type="button" onClick={onOpen} className={cn("truncate text-left font-semibold outline-none hover:underline focus-visible:underline", handled && "font-medium text-muted-foreground")}>
@@ -394,7 +406,7 @@ function CollapsedRow({
         // W30: the selected review says where ↵ goes. The page's ↵ opens it; this is the same, by pointer.
         <KeyTooltip keys="enter">
           <Button variant="outline" onClick={onOpen} className="absolute top-3.25 right-4">
-            {item.review.kind === "chat" ? "Open chat" : "Open task"}
+            {item.review.kind === "chat" ? "Open chat" : item.review.kind === "fix" ? "Open run" : "Open task"}
           </Button>
         </KeyTooltip>
       ) : null}

@@ -3,7 +3,7 @@ import type { RunKind, RunStatus } from "@/features/chats/run-types";
 
 /*
  * The Inbox's own endpoints (contracts/product-api.md, "Inbox"): the person's reviews, one per run
- * of theirs that changed files or put a task in review, and Mark all done with its undo. Their
+ * of theirs that changed files (a fix run's included) or put a task in review, and Mark all done with its undo. Their
  * approvals come from the approvals list (features/chats/api.ts).
  */
 
@@ -22,6 +22,8 @@ export interface InboxReview {
   kind: RunKind;
   taskId: string | null;
   chatId: string | null;
+  /** A fix run's file (contracts/agent-runs.md, "Fix with agent"): it opens in the run sheet. Null for other runs. */
+  path: string | null;
   agent: { id: string; name: string };
   status: RunStatus;
   finishedAt: string | null;
@@ -55,9 +57,10 @@ export function parseInboxReview(value: unknown): InboxReview | null {
   const removed = count(lines?.removed);
   return {
     runId,
-    kind: data.kind === "task" ? "task" : "chat",
+    kind: data.kind === "task" ? "task" : data.kind === "fix" ? "fix" : "chat",
     taskId: str(data.taskId),
     chatId: str(data.chatId),
+    path: str(data.path),
     agent: { id: str(agent.id) ?? "", name: str(agent.name) ?? "" },
     status: (str(data.status) ?? "finished") as RunStatus,
     finishedAt: str(data.finishedAt),

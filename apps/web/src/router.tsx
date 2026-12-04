@@ -295,6 +295,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/machines",
         component: lazyRouteComponent(() => import("@/features/machines/dev-gallery"), "MachinesGallery"),
       }),
+      // The activity bar's Running item, its popover, the run sheet, end-of-run toasts and Keep all (features/runs/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/running",
+        component: lazyRouteComponent(() => import("@/features/runs/dev-gallery"), "RunningGallery"),
+      }),
       // A chat's branch strip and the Code card's watch in every state (features/github/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
