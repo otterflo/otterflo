@@ -21,6 +21,7 @@ import {
   TaskStatusPill,
 } from "@otterflo/ui/components/property-pill";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import {
   Calendar03Icon,
@@ -29,6 +30,7 @@ import {
   HashtagIcon,
   HugeiconsIcon,
   Tag01Icon,
+  UserAdd01Icon,
   UserIcon,
   ViewIcon,
   type IconSvgElement,
@@ -37,7 +39,8 @@ import { TASK_PRIORITIES, TASK_STATUSES, taskPriorityLabels, taskStatusLabels } 
 import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { formatDay, lateBy, todayIso } from "./format";
+import { agentDisplayName } from "@/lib/agents";
+import { formatDay, lateBy, timeAgo, todayIso } from "./format";
 import { tasksQuery } from "./queries";
 import { AgentTile, PersonMark } from "./task-bits";
 import { assigneeOf } from "./task-display";
@@ -49,7 +52,8 @@ import type { TaskPriority, TaskStatus, TaskSummary, UpdateTaskInput } from "./t
  * A task's properties as pills (W16): status, priority, assignee, labels and due date. Each
  * opens its menu and saves on pick, with the version the page shows. A task file opened from
  * Files shows the same pills as rows under its title (W71a), or in one line above its raw text
- * (W71b).
+ * (W71b). Who made the task follows them as plain text: it comes from the file's history, so
+ * nobody changes it.
  */
 export function TaskProperties({
   task,
@@ -75,6 +79,7 @@ export function TaskProperties({
       <ReviewerMenu task={task} disabled={disabled} onPick={(reviewer) => onChange(reviewerInput(reviewer))} />
       <LabelsMenu task={task} disabled={disabled} onPick={(labels) => onChange({ labels })} />
       <DueMenu task={task} disabled={disabled} onPick={(due) => onChange({ due })} />
+      <CreatedBy task={task} className="px-0.5" />
     </div>
   );
 }
@@ -116,7 +121,44 @@ export function TaskPropertyRows({
       <PropertyRow icon={Calendar03Icon} label="Due">
         <DueMenu task={task} disabled={disabled} onPick={(due) => onChange({ due })} />
       </PropertyRow>
+      {task.createdBy ? (
+        <PropertyRow icon={UserAdd01Icon} label="Created by">
+          <CreatedBy task={task} label={false} />
+        </PropertyRow>
+      ) : null}
     </div>
+  );
+}
+
+/** "Alex Morgan", or "Otterflo for Alex Morgan" when an agent made the task for them. */
+export function createdByName(by: NonNullable<TaskSummary["createdBy"]>): string {
+  return by.agent ? `${agentDisplayName(by.agent)} for ${by.name}` : by.name;
+}
+
+/**
+ * Who made the task and when ("Created by Alex Morgan · 2 hours ago"), from its file's first
+ * version. Read-only, so plain text, never a pill; the exact time is in its tooltip.
+ */
+export function CreatedBy({ task, label = true, className }: { task: TaskSummary; label?: boolean; className?: string }) {
+  const by = task.createdBy;
+  if (!by) return null;
+  const name = createdByName(by);
+  const when = task.createdAt ? timeAgo(task.createdAt) : "";
+  const text = (
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground", className)}>
+      {label ? <span className="shrink-0">Created by</span> : null}
+      {by.agent ? <AgentTile size="xs" /> : <PersonMark name={by.name} />}
+      <span className="truncate text-foreground">{name}</span>
+      {when ? <span className="shrink-0">· {when}</span> : null}
+    </span>
+  );
+  if (!task.createdAt) return text;
+  const exact = new Date(task.createdAt).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
+  return (
+    <Tooltip>
+      <TooltipTrigger render={text} />
+      <TooltipContent>Created {exact}</TooltipContent>
+    </Tooltip>
   );
 }
 

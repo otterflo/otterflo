@@ -190,6 +190,8 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
     unreadFields: (row.unread_fields ?? []) as TaskField[],
     running: runningOf(row),
     lastRun: lastRunOf(row),
+    createdAt: row.created_at ? new Date(row.created_at) : null,
+    createdBy: toAuthorDto(row.created_by),
   };
 }
 

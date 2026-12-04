@@ -76,6 +76,10 @@ export interface TaskSummary {
   running: TaskRunning | null;
   /** The newest agent run on the task, or null when it has none. Only the file that owns the ID has one. */
   lastRun: TaskLastRun | null;
+  /** When the task file was made. Optional only while servers from before lists had it may answer. */
+  createdAt?: string | null;
+  /** Who made the task: its file's first author, with `agent` when an agent made it for them. */
+  createdBy?: AuthorRef | null;
 }
 
 export interface Task extends TaskSummary {

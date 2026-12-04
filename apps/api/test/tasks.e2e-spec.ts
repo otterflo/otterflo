@@ -232,10 +232,13 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Alex Morgan' });
       expect(Object.keys(board[0]!).sort()).toEqual(
         [
-          'assignee', 'design', 'due', 'error', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'path', 'priority', 'projectId', 'rank',
-          'recovered', 'reviewer', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
+          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'path', 'priority',
+          'projectId', 'rank', 'recovered', 'reviewer', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
         ].sort(),
       );
+      // Who made each task, from its file's first version (lists show it, as the task does).
+      expect(board[0]!.createdBy).toEqual({ userId: owner.userId, name: 'Alex Morgan', agent: null });
+      expect(board[0]!.createdAt).toEqual(expect.any(String));
 
       // Every team ranks its own columns; across teams, equal ranks fall back to the path.
       expect(await idsOf()).toEqual(['GEN-1', 'MKT-1', 'MKT-2', 'MKT-4', 'MKT-3']);
