@@ -227,6 +227,9 @@ pub trait RunIo: Send + Sync {
     /// A repo's branch moved on GitHub (`POST /v1/runner/runs/:runId/github/pushes`, with
     /// `{ mountId, branch, before, after, commits, forced }`).
     async fn pushed(&self, _push: &Value) {}
+    /// The conversation's branch was made in a repo's worktree, the first time the agent changed
+    /// it (`POST /v1/runner/runs/:runId/github/branches`, with `{ mountId, branch }`).
+    async fn branch_made(&self, _branch: &Value) {}
 }
 
 /// How to start an agent's ACP adapter here (`AgentInfo::command`).
@@ -595,14 +598,22 @@ impl Session {
         }
         paths.extend(rules::first_path(call));
         let session = state.session_id.clone();
+        let mut in_worktrees = Vec::new();
         for named in paths {
             let mut path = PathBuf::from(&named);
             if path.is_relative() {
                 path = self.folder.join(path);
             }
-            // A worktree's files are git's, like a repo folder's.
-            if self.repos.get().is_some_and(|repos| repos.worktree_holding(&repo_work::resolve(&path, &self.folder)).is_some()) {
-                continue;
+            // A worktree's files are git's, like a repo folder's. A first change there that wasn't
+            // asked about makes the conversation's branch now.
+            if let Some(repos) = self.repos.get() {
+                let resolved = repo_work::resolve(&path, &self.folder);
+                if let Some(worktree) = repos.worktree_holding(&resolved) {
+                    if !repos.on_branch(&worktree.repo.mount_id) {
+                        in_worktrees.push(resolved);
+                    }
+                    continue;
+                }
             }
             let Some(workspace) = workspace_path(&path, &self.roots) else { continue };
             if state.changed.contains(&workspace) {
@@ -611,6 +622,31 @@ impl Session {
             self.io.edited(&crate::hook_protocol::normalize(&path), session.as_deref());
             state.changed.push(workspace);
         }
+        if !in_worktrees.is_empty()
+            && let Some(repos) = self.repos.get().cloned()
+        {
+            let io = self.io.clone();
+            tokio::spawn(async move {
+                repos.changing(&in_worktrees).await;
+                for branch in repos.branches_to_tell() {
+                    io.branch_made(&branch).await;
+                }
+            });
+        }
+    }
+
+    /// The API hears of the branches the run made, in the background.
+    fn tell_branches_later(&self, repos: &RunRepos) {
+        let made = repos.branches_to_tell();
+        if made.is_empty() {
+            return;
+        }
+        let io = self.io.clone();
+        tokio::spawn(async move {
+            for branch in made {
+                io.branch_made(&branch).await;
+            }
+        });
     }
 
     fn tool_update(&self, update: &Value) {
@@ -867,9 +903,14 @@ impl Session {
         if internal {
             return choose("allow_once");
         }
-        // The repos' own folders stay as the person left them; a push is the rule git_push's.
+        // The repos' own folders stay as the person left them; a push is the rule git_push's. A
+        // first change to a repo makes the conversation's branch there.
         let verdict = match self.repos.get() {
-            Some(repos) => repos.judge(&tool, &step_call, &self.folder).await,
+            Some(repos) => {
+                let verdict = repos.judge(&tool, &step_call, &self.folder).await;
+                self.tell_branches_later(repos);
+                verdict
+            }
             None => Verdict::Usual,
         };
         let (tool, push_mount, card_title, card_call) = match verdict {
@@ -1415,6 +1456,10 @@ pub async fn save_for_move(session: &Session, repos: &RunRepos, deadline: Instan
     let unpushed = |saved: &mut Saved, worktree: &repo_work::Worktree, reason: &str| {
         saved.unpushed.push(json!({ "mountId": worktree.repo.mount_id, "branch": worktree.repo.branch, "reason": reason }));
     };
+    // A worktree with no branch yet that holds work gets the conversation's branch first. The API
+    // hears of it in the background, so the move's time goes to the pushes.
+    let _ = tokio::time::timeout(left(), repos.branch_where_changed()).await;
+    session.tell_branches_later(repos);
     for worktree in &repos.worktrees {
         if left().is_zero() {
             unpushed(&mut saved, worktree, out_of_time);
@@ -1493,10 +1538,21 @@ async fn prepare_repos(setup: RepoSetup, spec: &RunSpec) -> Option<Arc<RunRepos>
     Some(Arc::new(repo_work::prepare(setup, &conversation, &spec.repos, unix_seconds()).await))
 }
 
-/// The run's end for its repos (contracts/github.md, "On a Mac"): when the agent finished, a
-/// task's leftovers are committed and what is committed and not on GitHub is pushed, under the
-/// rule `git_push`; then the API hears of each branch that moved on GitHub in this run.
+/// The API hears of the branches the run made, now.
+async fn tell_branches(session: &Session, repos: &RunRepos) {
+    for branch in repos.branches_to_tell() {
+        session.io.branch_made(&branch).await;
+    }
+}
+
+/// The run's end for its repos (contracts/github.md, "On a Mac"): a worktree with no branch yet
+/// that holds changes or commits of its own gets the conversation's branch, and the API hears of
+/// it. Then, when the agent finished, a task's leftovers are committed and what is committed and
+/// not on GitHub is pushed, under the rule `git_push`, where the branch exists; then the API hears
+/// of each branch that moved on GitHub in this run.
 pub async fn finish_repos(session: &Session, repos: &RunRepos, outcome: &Outcome) {
+    repos.branch_where_changed().await;
+    tell_branches(session, repos).await;
     if let Outcome::Finished(summary) = outcome {
         if session.spec.kind == "task" {
             let author = format!("{} for {}", session.spec.harness.name(), session.spec.person_name.trim());
@@ -1667,6 +1723,8 @@ pub mod tests {
         pub signed_out: StdMutex<u32>,
         /// The pushes the API heard of.
         pub pushes: StdMutex<Vec<Value>>,
+        /// The branches the API heard were made.
+        pub branches: StdMutex<Vec<Value>>,
     }
 
     #[async_trait]
@@ -1697,6 +1755,9 @@ pub mod tests {
         }
         async fn pushed(&self, push: &Value) {
             self.pushes.lock().unwrap().push(push.clone());
+        }
+        async fn branch_made(&self, branch: &Value) {
+            self.branches.lock().unwrap().push(branch.clone());
         }
     }
 
@@ -2139,8 +2200,14 @@ pub mod tests {
     }
 
     /// A workspace folder at `<dir>/acme` with the person's checkout of acme/app at
-    /// `/Engineering/app` (on main, with a change of theirs), and the task's worktree made.
+    /// `/Engineering/app` (on main, with a change of theirs), and the task's worktree made, on the
+    /// task's branch.
     async fn repos_for_a_task(dir: &Path) -> Option<(Arc<RunRepos>, crate::folders::git::Git, PathBuf)> {
+        repos_for(dir, "task-DEV-12", true).await
+    }
+
+    /// The same for `conversation`, with no branch yet unless `branch_made`.
+    async fn repos_for(dir: &Path, conversation: &str, branch_made: bool) -> Option<(Arc<RunRepos>, crate::folders::git::Git, PathBuf)> {
         use crate::folders::git::tests_support::{local_github, origin_at};
         let git = local_github(dir)?;
         origin_at(dir, &dir.join("github/acme/app.git"));
@@ -2155,12 +2222,13 @@ pub mod tests {
             repo: "acme/app".into(),
             base_branch: "main".into(),
             branch: "otterflo/DEV-12-fix-the-login-page".into(),
+            branch_made,
             author: None,
             commit_message: Some("DEV-12 Fix the login page".into()),
         };
         let store = Arc::new(repo_work::WorktreeStore::load(&dir.join("worktrees.json")));
         let setup = RepoSetup { git: Some(Clone::clone(&git)), home: repo_work::RepoHome::for_folder(&folder), store, place_id: "u1.w1".into(), task_id: None, chat_id: None };
-        let repos = repo_work::prepare(setup, "task-DEV-12", &[repo], 100).await;
+        let repos = repo_work::prepare(setup, conversation, &[repo], 100).await;
         assert_eq!(repos.worktrees.len(), 1, "{:?}", repos.skipped);
         Some((Arc::new(repos), git, own))
     }
@@ -2288,6 +2356,130 @@ pub mod tests {
         // Nothing new: nothing more is told.
         finish_repos(&h.session, &repos, &Outcome::Finished("Done.".into())).await;
         assert_eq!(h.io.pushes.lock().unwrap().len(), 1);
+        assert!(h.io.branches.lock().unwrap().is_empty(), "the branch was there from the start");
+    }
+
+    /// Waits for the API to hear of `count` branches.
+    async fn branches_told(io: &FakeIo, count: usize) -> Vec<Value> {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let told = io.branches.lock().unwrap().clone();
+                if told.len() >= count {
+                    return told;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_chats_first_edit_makes_its_branch_tells_the_api_once_and_the_agent_cant_branch() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let branch = "otterflo/DEV-12-fix-the-login-page";
+        let current = || async { git.run(&worktree, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap().trim().to_string() };
+        assert_eq!(current().await, "", "no branch yet");
+        assert!(!repos.on_branch("7c9e6679-7425-40de-944b-e07fc1f90ae7"));
+        let (h, mut fake, read, write) = harness(json!({ "edit": "allowed", "shell": "allowed" }), 30.0);
+        h.session.set_repos(repos.clone());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, call: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+
+        // The agent makes or switches branches itself: refused, naming the conversation's.
+        let switch = json!({ "toolCallId": "b1", "kind": "execute", "rawInput": { "command": format!("cd {} && git switch -c foo", worktree.display()) } });
+        fake.send(ask(60, switch)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        assert_eq!(current().await, "");
+
+        // A command that only reads: no branch.
+        let status = json!({ "toolCallId": "s1", "kind": "execute", "rawInput": { "command": format!("git -C {} status", worktree.display()) } });
+        fake.send(ask(61, status)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        assert_eq!(current().await, "");
+
+        // The first edit in the worktree makes the branch, and the API hears of it once.
+        let edit = |id: &str, file: &str| json!({ "toolCallId": id, "kind": "edit", "title": "Edit", "locations": [{ "path": worktree.join(file) }] });
+        fake.send(ask(62, edit("e1", "login.ts"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        assert_eq!(current().await, branch);
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        fake.send(ask(63, edit("e2", "notes.md"))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        let told = branches_told(&h.io, 1).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(h.io.branches.lock().unwrap().len(), 1);
+        assert_eq!(told, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": branch })]);
+        // On the branch now, switching is still the agent's to leave alone.
+        let checkout = json!({ "toolCallId": "b2", "kind": "execute", "rawInput": { "command": "git checkout -b mine", "cwd": worktree } });
+        fake.send(ask(64, checkout)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        let follow = fake.next().await;
+        let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("Use {branch} only: Otterflo makes it the first time you change a file here, so don't make or switch branches.")), "{text}");
+        fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        assert!(std::fs::read_to_string(worktree.join("login.ts")).is_ok(), "the change stays");
+        let branches = git.run(&own, &["branch", "--list", "foo", "mine"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(branches.trim(), "", "the agent's own branches weren't made");
+    }
+
+    #[tokio::test]
+    async fn an_edit_nobody_was_asked_about_makes_the_branch_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, _own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        h.session.set_repos(repos.clone());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        let call = json!({ "sessionUpdate": "tool_call", "toolCallId": "w1", "kind": "edit", "title": "Write login.ts", "status": "completed", "locations": [{ "path": worktree.join("login.ts") }] });
+        fake.update(call).await;
+        assert_eq!(branches_told(&h.io, 1).await[0]["branch"], "otterflo/DEV-12-fix-the-login-page");
+        assert!(h.io.edits.lock().unwrap().is_empty(), "a worktree's files are git's");
+        let current = git.run(&worktree, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(current.trim(), "otterflo/DEV-12-fix-the-login-page");
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_runs_end_makes_the_branch_only_where_the_worktree_holds_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, own)) = repos_for(&dir, "chat-3f2a9c41", false).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let mut spec = spec(json!({}), 30.0);
+        spec.person_name = "Alex Morgan".into();
+        let (h, _fake, _read, _write) = harness_with(spec);
+        h.session.set_repos(repos.clone());
+        let listed = || async { git.run(&own, &["branch", "--list", "otterflo/*"], Duration::from_secs(10)).await.unwrap().trim().to_string() };
+
+        // Nothing changed: nothing to do, no branch, nothing told.
+        finish_repos(&h.session, &repos, &Outcome::Finished("Found it in /Marketing.".into())).await;
+        assert_eq!(listed().await, "");
+        assert!(h.io.branches.lock().unwrap().is_empty() && h.io.pushes.lock().unwrap().is_empty());
+
+        // A change: the branch is made with it, and the task's leftovers committed and pushed.
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        finish_repos(&h.session, &repos, &Outcome::Finished("Fixed the login page.".into())).await;
+        assert!(listed().await.contains("otterflo/DEV-12-fix-the-login-page"));
+        assert_eq!(h.io.branches.lock().unwrap().len(), 1);
+        let pushes = h.io.pushes.lock().unwrap().clone();
+        assert_eq!((pushes.len(), pushes[0]["commits"].as_u64()), (1, Some(1)));
+        let log = git.run(&worktree, &["log", "-1", "--format=%s"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(log.trim(), "DEV-12 Fix the login page");
     }
 
     #[tokio::test]
@@ -2769,7 +2961,8 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     /// A task run on `/Development` of a workspace folder whose `/Development/app` is the person's
     /// checkout of acme/app, through the scripted adapter, moved once the agent is working (after
     /// it leaves work uncommitted in its worktree). Its rules are `rules`.
-    async fn moved_run(rules: Value) -> Option<(Vec<(String, Value)>, Arc<FakeIo>, crate::folders::git::Git, PathBuf, tempfile::TempDir)> {
+    /// `branch_made`: the repo's `branchMade`, when the context says.
+    async fn moved_run(rules: Value, branch_made: Option<bool>) -> Option<(Vec<(String, Value)>, Arc<FakeIo>, crate::folders::git::Git, PathBuf, tempfile::TempDir)> {
         if !node() {
             eprintln!("skipping: needs node on PATH");
             return None;
@@ -2795,6 +2988,10 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         agent.env.push(("SAW".to_string(), saw.display().to_string()));
         agent.env.push(("PARENT_VARS".to_string(), json!(crate::mac_runs::PARENT_SESSION_VARS).to_string()));
         agent.env.push(("HANG".into(), "1".into()));
+        let mut repo = json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "path": "/Development/app", "repo": "acme/app", "baseBranch": "main", "branch": "otterflo/DEV-12-fix-the-login-page", "gitProxyUrl": null, "gitToken": null, "commitMessage": "DEV-12 Fix the login page" });
+        if let Some(branch_made) = branch_made {
+            repo["branchMade"] = json!(branch_made);
+        }
         let spec = RunSpec::from_context(
             &json!({
                 "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "taskId": "8c5f3b1e-0000-4000-8000-000000000001", "status": "queued", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" } },
@@ -2804,7 +3001,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
                 "rules": rules,
                 "approvalTimeoutSeconds": 30,
                 "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
-                "repos": [{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "path": "/Development/app", "repo": "acme/app", "baseBranch": "main", "branch": "otterflo/DEV-12-fix-the-login-page", "gitProxyUrl": null, "gitToken": null, "commitMessage": "DEV-12 Fix the login page" }],
+                "repos": [repo],
             }),
             "ofrl_lease",
             "Alex’s Mac",
@@ -2842,7 +3039,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 
     #[tokio::test]
     async fn a_moved_run_commits_its_work_pushes_it_and_says_what_went() {
-        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({})).await else { return };
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), None).await else { return };
         let log = git.run(&worktree, &["log", "-1", "--format=%an <%ae>|%s"], Duration::from_secs(10)).await.unwrap();
         assert_eq!(log.trim(), "Claude Code for Alex Morgan <agents@otterflo.invalid>|WIP: moved from Alex’s Mac");
         let sha = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap().unwrap();
@@ -2856,8 +3053,21 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     }
 
     #[tokio::test]
+    async fn a_moved_run_with_no_branch_yet_makes_it_for_its_work_and_pushes_it() {
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), Some(false)).await else { return };
+        let log = git.run(&worktree, &["log", "-1", "--format=%s"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(log.trim(), "WIP: moved from Alex’s Mac");
+        let current = git.run(&worktree, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(current.trim(), "otterflo/DEV-12-fix-the-login-page");
+        let sha = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap().unwrap();
+        let (_, last) = events.last().unwrap();
+        assert_eq!(last["pushed"], json!([{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page", "sha": sha }]));
+        assert_eq!(branches_told(&io, 1).await, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page" })]);
+    }
+
+    #[tokio::test]
     async fn a_moved_run_with_pushes_off_keeps_its_work_here_and_says_so() {
-        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" })).await else { return };
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" }), None).await else { return };
         let (_, last) = events.last().unwrap();
         assert_eq!(last["pushed"], json!([]));
         assert_eq!(

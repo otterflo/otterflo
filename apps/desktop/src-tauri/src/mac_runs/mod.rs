@@ -1435,6 +1435,25 @@ impl RunIo for LeaseIo {
             }
         }
     }
+
+    async fn branch_made(&self, branch: &Value) {
+        let mut last = String::new();
+        for delay in [1u64, 2, 4, 8] {
+            match self.client.branch_made(&self.lease, &self.run_id, branch).await {
+                Ok(_) => return,
+                Err(error) if error.transient() => {
+                    last = error.message;
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                }
+                Err(error) => {
+                    last = error.message;
+                    break;
+                }
+            }
+        }
+        // The push report makes the API's record of the branch too: nothing is lost.
+        tracing::warn!("The API didn't take the run's new branch: {last}");
+    }
 }
 
 /// The pull requests of the conversations whose worktrees a sweep looks at, as the API knows
@@ -2184,6 +2203,7 @@ mod tests {
             changed: false,
             task_id: task.map(str::to_string),
             chat_id: chat.map(str::to_string),
+            detached: false,
         };
         assert_eq!(pulls.state(&record("m1", Some("t1"), None)).await, Some(PullRequest::Merged));
         assert_eq!(pulls.state(&record("m2", Some("t1"), None)).await, Some(PullRequest::None));
