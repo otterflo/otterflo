@@ -41,7 +41,7 @@ The halftone sea (`HalftoneSea` in `packages/ui`) is Otterflo's mark for "an age
 
 - One meaning only: never a texture, a divider, a background or a loader for data.
 - Small and contained, never behind text: `glyph` (16×12) in an icon's slot, `row` (22×12) beside 12px text, `icon` (22×16) on the activity bar, `header` (34×18) in a header or banner, `frame` (64×28) beside an artboard's name on the design canvas.
-- Indigo while working, flat and gray when done. Words that sit with a working sea in a strip, chip or status line are indigo (tint foreground); step titles in a list stay ink.
+- Indigo while working (the theme's selection color in a color theme: it draws in the tint foreground), flat and gray when done. Words that sit with a working sea in a strip, chip or status line are indigo (tint foreground); step titles in a list stay ink.
 - A run waiting for the person keeps its sea, and its words turn amber (the warning color). The Running item's one badge is amber then.
 - The tide rises with progress only where the steps are known.
 - Under reduced motion it is one still frame; the words carry the state.
@@ -74,6 +74,24 @@ Folders and files look different at a glance, as in a code editor. A folder is b
 | `--file-media` | `#C026D3` | `#E879F9` |
 | `--file-code` | `#0D9488` | `#2DD4BF` |
 | `--file-design` | `#7C3AED` | `#A78BFA` |
+
+### Themes
+
+A person picks a color theme in Settings › Account › Appearance (or "Use the … theme" in the command palette), apart from Light, Dark or System. Both choices are per device. Every theme has a light and a dark side; Otterflo's own indigo look is the default.
+
+| Theme | Feel | Accent, light / dark | Folders, light / dark |
+|---|---|---|---|
+| Otterflo | Indigo, the brand | `#4A12E0` / `#5437EB` | `#2F7FD8` / `#6AAEF0` |
+| Kelp | Sea green | `#0D7356` / `#0B7358` | `#1F8A66` / `#5CC9A0` |
+| Riverbed | Slate and river blue | `#1F56D6` / `#2459D6` | `#2D6CCC` / `#7AA8F5` |
+| Sandbar | Warm paper and plum | `#7B2D57` / `#9A3B6E` | `#9A4F76` / `#DC94B8` |
+| Pebble | Graphite | `#171717` / `#EDEDED` | `#3D3D3D` / `#CFCFCF` |
+
+- **What a theme changes:** surfaces, text, borders, the accent (buttons, links, focus), the selection tint, and the file icons' colors. Each file kind keeps a color of its own within the theme's palette, so the kinds still tell apart.
+- **What stays in every theme:** agent orange, success, warning and destructive, the team colors and the brand blend. These colors mean something, so a theme never moves them.
+- **Contrast:** text 4.5:1 or more on the surfaces it sits on, icons 3:1 or more on the background and the sidebar, in light and dark.
+- **Pebble's links** are the color of its text, so they are underlined.
+- **In code:** `packages/ui/src/styles/themes.css` holds each theme's tokens. `data-theme` on `<html>` picks one; no attribute is Otterflo's look. An element with `data-theme` and its own `light` or `dark` class shows that theme by itself, which is how the picker draws its previews. `apps/web/src/lib/theme/color-theme.ts` saves and applies the choice, and `/dev/themes` shows every theme side by side in development builds.
 
 ### The brand blend
 
