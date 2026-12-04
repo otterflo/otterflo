@@ -319,6 +319,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/design-build",
         component: lazyRouteComponent(() => import("@/features/design/dev-gallery"), "DesignBuildGallery"),
       }),
+      // A run replayed from made-up events through the real run view, from send to Keep (features/chats/run-view-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/run-view",
+        component: lazyRouteComponent(() => import("@/features/chats/run-view-gallery"), "RunViewGallery"),
+      }),
       // Every place the halftone sea says an agent is working, working and waiting (routes/dev/halftone-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
