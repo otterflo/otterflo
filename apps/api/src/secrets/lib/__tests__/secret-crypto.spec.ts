@@ -27,8 +27,10 @@ describe('secret values at rest', () => {
     expect(() => openSecretValue(sealed, kek, OTHER_ID)).toThrow();
     expect(() => openSecretValue(sealed, deriveSecretKek('another-better-auth-secret'), ID)).toThrow();
     const [version, iv, tag, body] = sealed.split('.');
-    const flipped = `${body!.slice(0, -2)}${body!.endsWith('AA') ? 'AB' : 'AA'}`;
-    expect(() => openSecretValue([version, iv, tag, flipped].join('.'), kek, ID)).toThrow();
+    // A bit of the ciphertext itself: the text's last character also carries bits nothing reads.
+    const bytes = Buffer.from(body!, 'base64url');
+    bytes[0] = bytes[0]! ^ 1;
+    expect(() => openSecretValue([version, iv, tag, bytes.toString('base64url')].join('.'), kek, ID)).toThrow();
   });
 
   it('uses a key of its own, not the model provider keys’ one', async () => {
