@@ -123,7 +123,13 @@ describe('MCP server (e2e)', () => {
 
   it('writes, reads, lists, searches, versions and restores files as "Claude Code for Alex Morgan"', async () => {
     const created = json(await call('write_file', { path: '/General/notes/plan.md', content: '# Plan\n' }));
-    expect(created).toEqual({ path: '/General/notes/plan.md', version: 1, size: 7, created: true });
+    expect(created).toEqual({
+      path: '/General/notes/plan.md',
+      version: 1,
+      size: 7,
+      created: true,
+      url: expect.stringMatching(/\/w\/[^/]+\/files\/plan-[0-9a-f]{32}$/),
+    });
 
     // The storage service saw the agent in the token, and recorded it.
     const access = t.storage.seenAccess.at(-1)!;
