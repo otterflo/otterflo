@@ -59,11 +59,13 @@ export class UsageService {
     const month = monthParam(monthValue);
     const own = membership.role === 'member';
     const rows: UsageRow[] = await this.dataSource.query(
-      `SELECT r."id", r."kind", r."chat_id", r."task_id", r."agent", r."model", r."status", r."usage", r."created_at",
+      // A deleted chat's runs keep counting, with no chat to open (contracts/product-api.md, "Pin, archive and delete").
+      `SELECT r."id", r."kind", CASE WHEN dc."deleted_at" IS NULL THEN r."chat_id" END AS "chat_id", r."task_id", r."agent", r."model", r."status", r."usage", r."created_at",
               s."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "person_name", s."team_id", tm."name" AS "team_name",
               s."money", s."spent_cents", s."held_cents", s."priced", s."settled_at"
        FROM "run_spend" s
        JOIN "runs" r ON r."id" = s."run_id"
+       LEFT JOIN "chats" dc ON dc."id" = r."chat_id"
        LEFT JOIN "users" u ON u."id" = s."user_id"
        LEFT JOIN "teams" tm ON tm."id" = s."team_id"
        WHERE s."workspace_id" = $1 AND s."month" = $2 AND ($3::uuid IS NULL OR s."user_id" = $3::uuid)`,

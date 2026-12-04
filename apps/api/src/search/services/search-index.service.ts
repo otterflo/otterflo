@@ -69,6 +69,14 @@ export class SearchIndexService {
     this.later(`chat ${chatId}`, () => this.indexChat(chatId));
   }
 
+  /**
+   * A chat was deleted (contracts/product-api.md, "Pin, archive and delete"): its title and every
+   * message go from the index. Nothing writes them again: the writers skip deleted chats.
+   */
+  chatDeleted(chatId: string): void {
+    this.later(`deleted chat ${chatId}`, () => this.removeChat(chatId));
+  }
+
   /** A person posted a message. Agents' messages are indexed when their run ends. */
   messagePosted(messageId: string): void {
     this.later(`message ${messageId}`, () => this.indexMessages({ ids: [messageId] }));
@@ -308,13 +316,22 @@ export class SearchIndexService {
 
   // --- chats and comments, read from their tables -------------------------------------------
 
-  /** A chat's title, as the chat is now: written, or removed when it has none. */
+  /** A deleted chat's title and messages, out of the index. */
+  async removeChat(chatId: string): Promise<void> {
+    if (!isUuid(chatId)) return;
+    await this.dataSource.transaction(async (tx) => {
+      await lock(tx, lockKey('chat', chatId));
+      await tx.query(`DELETE FROM search_documents WHERE chat_id = $1 AND kind IN ('chat', 'message')`, [chatId]);
+    });
+  }
+
+  /** A chat's title, as the chat is now: written, or removed when it has none or was deleted. */
   async indexChat(chatId: string): Promise<void> {
     if (!isUuid(chatId)) return;
     await this.dataSource.transaction(async (tx) => {
       await lock(tx, lockKey('chat', chatId));
       const rows: Array<{ workspace_id: string; title: string | null; updated_at: Date }> = await tx.query(
-        `SELECT workspace_id, title, updated_at FROM chats WHERE id = $1`,
+        `SELECT workspace_id, title, updated_at FROM chats WHERE id = $1 AND deleted_at IS NULL`,
         [chatId],
       );
       const chat = rows[0];
@@ -342,7 +359,8 @@ export class SearchIndexService {
   async indexMessages(where: { ids?: string[]; runId?: string; workspaceId?: string; after?: string | null; missingOnly?: boolean }): Promise<{ read: number; last: string | null }> {
     const params: unknown[] = [];
     const add = (value: unknown) => `$${params.push(value)}`;
-    const filters = [`m.role IN ('user', 'assistant')`];
+    // A deleted chat's messages are never written (contracts/product-api.md, "Pin, archive and delete").
+    const filters = [`m.role IN ('user', 'assistant')`, 'c.deleted_at IS NULL'];
     if (where.ids) filters.push(`m.id = ANY(${add(where.ids.filter(isUuid))}::uuid[])`);
     if (where.runId) filters.push(`m.run_id = ${add(where.runId)}::uuid`);
     if (where.workspaceId) filters.push(`c.workspace_id = ${add(where.workspaceId)}::uuid`);

@@ -24,6 +24,7 @@ import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
 import { RoutineToolsService } from '../../routines/services/routine-tools.service.js';
 import { ChatPostsService } from '../../chats/services/chat-posts.service.js';
+import { ChatToolsService } from '../../chats/services/chat-tools.service.js';
 import { CommentToolsService } from '../../comments/services/comment-tools.service.js';
 import { DesignToolsService } from '../../design/services/design-tools.service.js';
 import { DesignDataToolsService } from '../../design-data/services/design-data-tools.service.js';
@@ -46,6 +47,7 @@ import { agentFromClientInfo, type McpClientInfo } from '../lib/agent.js';
 import { looksLikeJwt } from '../lib/jwt.js';
 import { type CardState, LocalToolGate, localOffMessage, progressFor } from '../lib/local-gate.js';
 import {
+  agentLabel,
   bearerChallenge,
   callDigest,
   clientMetaOf,
@@ -228,6 +230,7 @@ export class McpController {
     private readonly instructionTools: InstructionToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
+    private readonly chatTools: ChatToolsService,
     private readonly suspensions: SuspensionGate,
     private readonly repoFiles: RepoFileToolsService,
     @InjectEnv() private readonly env: Env,
@@ -437,6 +440,8 @@ export class McpController {
         }),
       // check_approval and the 2026-07-28 retries' requestState, for local sessions.
       local ? { checkApproval: local.checkApproval, requestState: { verify: this.cardStates.verify } } : undefined,
+      // The chat tools: never for a run token, which works in one chat or task (contracts/product-api.md, "Pin, archive and delete").
+      run ? undefined : () => this.chatTools.for(actor, links),
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
@@ -490,6 +495,8 @@ export class McpController {
       client: era === 'modern' ? meta : { form: false, url: false },
       codec: this.cardStates,
       cardUrl: (approvalId) => `${web}/w/${slug}/approvals/${approvalId}`,
+      // delete_chat's card names its chat and who else loses it (contracts/product-api.md, "Pin, archive and delete").
+      describe: async (tool, args) => (tool === 'delete_chat' ? this.chatTools.deleteCard(actor, agentLabel(session.agent), args.chatId) : null),
     });
     const checkApproval: CheckApproval = async (approvalId, runCall, ctx) => {
       const card = await this.approvals.localCard(session, approvalId);

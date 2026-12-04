@@ -1,6 +1,6 @@
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import { type DataSource, IsNull, type Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
@@ -226,13 +226,16 @@ export class GithubWatchService implements OnModuleInit {
     start: { agent: string | null; model: Run['model'] | null; mode: Run['mode'] | null; where: RunWhere | null },
   ): Promise<string> {
     const chatId = row.chatId!;
-    const chat = await this.dataSource.getRepository(Chat).findOneBy({ id: chatId });
+    // A deleted chat is gone too (contracts/product-api.md, "Pin, archive and delete").
+    const chat = await this.dataSource.getRepository(Chat).findOneBy({ id: chatId, deletedAt: IsNull() });
     if (!chat) throw new AppError('not_found', 'the chat is gone.', 404);
     const agent = start.agent ?? chat.agentId;
     if (!agent) throw new AppError('invalid', 'the chat has no agent to answer it.', 400);
     const created = await this.dataSource.transaction(async (tx) => {
-      // Messages in one chat take turns: one run at a time per chat.
-      await tx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      // Messages in one chat take turns: one run at a time per chat; a deletion too.
+      const locked = await tx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      // Deleted since it was read (contracts/product-api.md, "Pin, archive and delete").
+      if (!locked || locked.deletedAt) throw new AppError('not_found', 'the chat is gone.', 404);
       if (await this.runsService.activeInChat(chatId, tx)) throw new AppError('conflict', 'the chat is busy.', 409);
       const saved = await tx.save(
         tx.create(ChatMessage, {

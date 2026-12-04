@@ -382,6 +382,8 @@ export function ChatPanel({
           onNewChat={() => setChatId(null)}
           onOpenChat={(id) => setChatId(id)}
           runActivity={`${latest ?? ""}:${running ? "on" : "off"}`}
+          chat={chat.data ?? null}
+          onDeleted={() => setChatId(null)}
         />
       )}
 

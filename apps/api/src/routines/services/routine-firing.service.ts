@@ -72,6 +72,9 @@ interface Outcome {
   runId?: string | null;
 }
 
+/** The routine's chat was deleted between the check and its lock. */
+class ChatGone extends Error {}
+
 /** A firing that can't start yet, for a reason the firing records. */
 class Skip extends Error {
   constructor(
@@ -346,21 +349,25 @@ export class RoutineFiringService implements OnModuleInit {
     ctx: FiringContext,
     options: { mode: Routine['mode']; budget: Partial<RunBudget>; origin: { routineId: string; firingId: string } },
   ): Promise<string> {
-    // The owner's chat; a new one when it was deleted, or isn't theirs.
-    let chatId = routine.chatId;
-    if (!(await this.routines.ownChat(tx, chatId, owner.userId))) {
-      chatId = await this.dataSource.transaction((chatTx) => this.routines.newChat(chatTx, routine.workspaceId, owner.userId, routine.name, routine.agent.id));
-      await tx.update(Routine, { id: routine.id }, { chatId });
-      this.searchIndex.chatChanged(chatId);
-    }
+    // The owner's chat; a new one when it was deleted, or isn't theirs. The routine takes a new chat
+    // only once its message and run are saved: pointing at the chat from this transaction first
+    // would hold a key lock on it that the message's own lock waits on.
+    const newChat = async () => {
+      const made = await this.dataSource.transaction((chatTx) => this.routines.newChat(chatTx, routine.workspaceId, owner.userId, routine.name, routine.agent.id));
+      this.searchIndex.chatChanged(made);
+      return made;
+    };
+    let chatId = (await this.routines.ownChat(tx, routine.chatId, owner.userId)) ? routine.chatId! : await newChat();
     const content = routineInstruction(routine.instruction, ctx);
-    const { message, run } = await this.dataSource.transaction(async (chatTx) => {
-      // Messages in one chat take turns, as people's do: one run at a time per chat.
-      await chatTx.findOne(Chat, { where: { id: chatId! }, lock: { mode: 'pessimistic_write' } });
-      if (await this.runs.activeInChat(chatId!, chatTx)) throw new Skip('still_running');
+    const post = () => this.dataSource.transaction(async (chatTx) => {
+      // Messages in one chat take turns, as people's do: one run at a time per chat; a deletion too.
+      const locked = await chatTx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      // Deleted since it was checked (contracts/product-api.md, "Pin, archive and delete").
+      if (!locked || locked.deletedAt) throw new ChatGone();
+      if (await this.runs.activeInChat(chatId, chatTx)) throw new Skip('still_running');
       const saved = await chatTx.save(
         chatTx.create(ChatMessage, {
-          chatId: chatId!,
+          chatId,
           role: 'user',
           content,
           attachments: [],
@@ -382,16 +389,27 @@ export class RoutineFiringService implements OnModuleInit {
           where: routine.agent.where ?? null,
           budget: options.budget,
           mode: options.mode,
-          chatId: chatId!,
+          chatId,
           messageId: saved.id,
           routine: options.origin,
         },
         chatTx,
       );
       await chatTx.update(ChatMessage, { id: saved.id }, { runId: created.id });
-      await chatTx.update(Chat, { id: chatId! }, { updatedAt: () => 'now()', agentId: routine.agent.id });
+      await chatTx.update(Chat, { id: chatId }, { updatedAt: () => 'now()', agentId: routine.agent.id });
       return { message: saved, run: created };
     });
+    let posted: Awaited<ReturnType<typeof post>>;
+    try {
+      posted = await post();
+    } catch (error) {
+      // Its chat was deleted as it fired: in a new chat, as for one deleted before.
+      if (!(error instanceof ChatGone)) throw error;
+      chatId = await newChat();
+      posted = await post();
+    }
+    if (chatId !== routine.chatId) await tx.update(Routine, { id: routine.id }, { chatId });
+    const { message, run } = posted;
     this.searchIndex.messagePosted(message.id);
     await this.noteUses(run.id, pluginAccounts(ctx));
     // When Redis is down the run fails at once and this throws: the firing fails to start, naming the run.

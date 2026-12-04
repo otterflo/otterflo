@@ -14,6 +14,7 @@ import { toApprovalDto } from '../lib/approval-mapper.js';
 import type { ApprovalDto, DecideApprovalDto } from '../dto/approvals.dto.js';
 import { Approval, APPROVAL_STATUSES, type ApprovalStatus } from '../entities/approval.entity.js';
 import { PluginDecisions } from './plugin-decisions.service.js';
+import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 
 /** `?status=` for approval lists: `pending` (the default), `all`, or statuses separated by commas. Null: every status. */
 export function parseApprovalStatuses(value: string | undefined): ApprovalStatus[] | null {
@@ -61,6 +62,8 @@ export class ApprovalsService {
       // A run's cards, and local sessions' (contracts/agents-anywhere.md, "Asking").
       .leftJoinAndSelect('a.run', 'run')
       .where('a.workspace_id = :workspaceId AND a.requested_for = :userId', { workspaceId, userId: actor.userId })
+      // A deleted chat's runs' cards leave the Inbox with it (contracts/product-api.md, "Pin, archive and delete").
+      .andWhere(notInDeletedChat('run.chat_id'))
       .orderBy(at, 'DESC')
       .addOrderBy('a.created_at', 'DESC')
       .addOrderBy('a.id', 'DESC')
@@ -82,7 +85,14 @@ export class ApprovalsService {
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
+    // A deleted chat's runs are no one's to open (contracts/product-api.md, "Pin, archive and delete").
+    if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
     return toApprovalDto(approval, approval.run ?? null, displayName(actor));
+  }
+
+  private async inDeletedChat(chatId: string): Promise<boolean> {
+    const rows: unknown[] = await this.approvals.manager.query(`SELECT 1 FROM "chats" WHERE "id" = $1 AND "deleted_at" IS NOT NULL`, [chatId]);
+    return rows.length > 0;
   }
 
   /**
@@ -96,6 +106,8 @@ export class ApprovalsService {
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
+    // A deleted chat's runs' cards can't be answered (contracts/product-api.md, "Pin, archive and delete").
+    if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
     // A key works for scripts and agents; an approval is the person's own say.
     if (actor.apiKey) throw forbidden('Approvals are answered by a signed-in person, not an API key.');
     if (approval.status !== 'pending') throw this.answered(approval.status);

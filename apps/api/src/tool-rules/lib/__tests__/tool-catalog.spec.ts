@@ -7,7 +7,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -67,6 +67,10 @@ describe('tool groups for the agent rules page', () => {
       ['list_routines', 'Routines'],
       ['create_routine', 'Routines'],
       ['update_routine', 'Routines'],
+      ['list_chats', 'Chats'],
+      ['read_chat', 'Chats'],
+      ['update_chat', 'Chats'],
+      ['delete_chat', 'Chats'],
       ['update_instructions', 'Change agent instructions'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
@@ -91,6 +95,7 @@ describe('tool groups for the agent rules page', () => {
       'Query data sources',
       'Use plugins',
       'Routines',
+      'Chats',
       'Change agent instructions',
       'Run shell commands',
       'Edit code',
@@ -101,7 +106,7 @@ describe('tool groups for the agent rules page', () => {
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -130,6 +135,13 @@ describe('tool groups for the agent rules page', () => {
       ['allowed', 'allowed/ask/off'],
       ['ask', 'allowed/ask/off'],
       ['ask', 'allowed/ask/off'],
+    ]);
+    // Chats (contracts/product-api.md, "Pin, archive and delete"): reading runs, pins and archives are the person's own, deleting asks.
+    expect([shown.list_chats, shown.read_chat, shown.update_chat, shown.delete_chat]).toEqual([
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['ask', 'ask/off'],
     ]);
     // Comments (contracts/design.md): listing reads; writing them is in the design group, Allowed by default.
     expect([shown.list_comments, shown.add_comment, shown.reply_comment, shown.resolve_comment]).toEqual([
@@ -187,7 +199,7 @@ describe('tool groups for the agent rules page', () => {
   });
 
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
-    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret']);
+    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret', 'delete_chat']);
     expect(rulesTaken('use_secret')).toEqual(['ask', 'off']);
     expect(defaultRule('use_secret', false)).toBe('ask');
     expect(ruleForTool('use_secret', {}, false)).toBe('ask');
@@ -198,5 +210,15 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('use_secret', { '*': 'allowed', use_secret: 'off' }, false)).toBe('off');
     // Runs' rules don't list it: the API applies it to the context's secrets.
     expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+  });
+
+  it('takes only Ask or Off for delete_chat: Full access or a `*` of Allowed never skips its card', () => {
+    expect(rulesTaken('delete_chat')).toEqual(['ask', 'off']);
+    expect(defaultRule('delete_chat', false)).toBe('ask');
+    expect(ruleForTool('delete_chat', {}, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { delete_chat: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { delete_chat: 'off' }, false)).toBe('off');
+    expect(toolsByGroup().find((tool) => tool.tool === 'delete_chat')).toMatchObject({ default: 'ask', takes: ['ask', 'off'] });
   });
 });

@@ -105,6 +105,12 @@ export interface Chat {
   access?: "owner" | "reply" | "view";
   /** People it is shared with, not counting its creator. */
   memberCount?: number;
+  /** Pinned by the caller, at the top of their lists. Older servers leave it out: not pinned. */
+  pinned?: boolean;
+  /** Archived by the caller: out of their lists, in Archived. Older servers leave it out. */
+  archived?: boolean;
+  /** Whether the caller may delete it for everyone: its creator, owners and admins. Older servers leave it out. */
+  canDelete?: boolean;
   createdAt: string;
   updatedAt: string;
 }

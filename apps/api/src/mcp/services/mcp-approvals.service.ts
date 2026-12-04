@@ -11,7 +11,7 @@ import { RedisService } from '../../redis/services/redis.service.js';
 import { macHoldSeconds } from '../../runners/lib/runner-types.js';
 import { MCP_APPROVALS_CHANNEL } from '../../runs/lib/run-events.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
-import { approvalDetails, approvalTitle, redactInput } from '../lib/approval-text.js';
+import { approvalDetails, approvalTitle, type CardText, redactInput } from '../lib/approval-text.js';
 import { MeEventsHub } from '../../agent-files/services/me-events.hub.js';
 import { ToolRulesService } from '../../tool-rules/services/tool-rules.service.js';
 import { agentLabel, LOCAL_CARD_SECONDS, NOBODY_ANSWERING_SECONDS, PROGRESS_EVERY_MS, type TerminalDecision } from '../lib/local-session.js';
@@ -422,7 +422,14 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
    * their Otterflo app (`approval` on `GET /v1/me/events`). The call it lets through is kept beside
    * it, unshown, so check_approval runs exactly that call.
    */
-  async createLocalCard(session: LocalSession, tool: string, args: Record<string, unknown>, callDigest: string): Promise<{ approvalId: string; expiresAt: Date }> {
+  async createLocalCard(
+    session: LocalSession,
+    tool: string,
+    args: Record<string, unknown>,
+    callDigest: string,
+    /** The card's words, when the tool says more than its input does (delete_chat's chat). */
+    card?: CardText | null,
+  ): Promise<{ approvalId: string; expiresAt: Date }> {
     const approvalId = randomUUID();
     const expiresAt = new Date(Date.now() + LOCAL_CARD_SECONDS * 1000);
     await this.dataSource.query(
@@ -436,8 +443,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         session.workspaceId,
         session.userId,
         tool,
-        approvalTitle(tool, args),
-        approvalDetails(agentLabel(session.agent), tool, args),
+        card?.title ?? approvalTitle(tool, args),
+        card?.details ?? approvalDetails(agentLabel(session.agent), tool, args),
         JSON.stringify(redactInput(args)),
         expiresAt,
       ],

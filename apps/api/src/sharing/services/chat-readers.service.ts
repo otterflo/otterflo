@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import type { Repository } from 'typeorm';
+import { IsNull, type Repository } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
 import { ChatMember, type ChatMemberAccess } from '../../chats/entities/chat-member.entity.js';
 import { Chat } from '../../chats/entities/chat.entity.js';
@@ -28,9 +28,12 @@ export class ChatReadersService {
     return member?.access ?? null;
   }
 
-  /** A chat by id with a person's access to it, or null when there is no such chat. */
+  /**
+   * A chat by id with a person's access to it, or null when there is no such chat. A deleted chat
+   * is no chat (contracts/product-api.md, "Pin, archive and delete"): every chat route answers 404.
+   */
   async find(chatId: string, userId: string): Promise<{ chat: Chat; access: ChatAccess | null } | null> {
-    const chat = isUuid(chatId) ? await this.chats.findOneBy({ id: chatId }) : null;
+    const chat = isUuid(chatId) ? await this.chats.findOneBy({ id: chatId, deletedAt: IsNull() }) : null;
     return chat ? { chat, access: await this.accessOf(chat, userId) } : null;
   }
 }

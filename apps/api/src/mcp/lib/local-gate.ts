@@ -8,7 +8,7 @@ import { type CallToolResult, type InputRequiredResult, inputRequired, inputResp
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { LocalOutcome, LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
-import { approvalTitle } from './approval-text.js';
+import { approvalTitle, type CardText } from './approval-text.js';
 import {
   agentLabel,
   callDigest,
@@ -55,6 +55,12 @@ export class LocalToolGate implements ToolGate {
       codec: CardStateCodec;
       /** The card's own page, `<WEB_URL>/w/<slug>/approvals/<approvalId>`. */
       cardUrl: (approvalId: string) => string;
+      /**
+       * A card's words from more than the call's input (delete_chat names its chat): null keeps the
+       * usual words; `refused` lets the call through to answer its own refusal (no such chat, or one
+       * the person may not delete), as there is nothing to ask the person.
+       */
+      describe?: (tool: string, args: Record<string, unknown>) => Promise<CardText | 'refused' | null>;
     },
   ) {}
 
@@ -72,12 +78,15 @@ export class LocalToolGate implements ToolGate {
     const state = (call?.mcpReq.requestState?.() ?? null) as CardState | null;
     if (state) return this.answered(tool, digest, state, call!);
 
+    const text = (await this.options.describe?.(tool, args)) ?? null;
+    // Nothing to ask about (delete_chat on a chat that isn't there, or isn't theirs to delete): the tool refuses it itself.
+    if (text === 'refused') return null;
     if (await approvals.nobodyAnswering(session)) return nobodyAnsweringResult(agentLabel(session.agent), tool);
-    const card = await approvals.createLocalCard(session, tool, args, digest);
+    const card = await approvals.createLocalCard(session, tool, args, digest, text);
     const modern = this.options.era === 'modern' && call;
     if (modern && this.options.client.form) {
       return inputRequired({
-        inputRequests: { approval: inputRequired.elicit({ message: `Otterflo: ${approvalTitle(tool, args)}? (${tool})`, requestedSchema: DECISION_SCHEMA as never }) },
+        inputRequests: { approval: inputRequired.elicit({ message: `Otterflo: ${text?.title ?? approvalTitle(tool, args)}? (${tool})`, requestedSchema: DECISION_SCHEMA as never }) },
         requestState: await this.options.codec.mint({ approvalId: card.approvalId, digest, expiresAt: card.expiresAt.getTime() }, call),
       });
     }

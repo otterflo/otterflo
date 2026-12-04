@@ -72,6 +72,11 @@ describe('MCP server (e2e)', () => {
       'list_routines',
       'create_routine',
       'update_routine',
+      // contracts/product-api.md, "Pin, archive and delete", for keys and sign-ins: test/chat-pin-archive-delete.e2e-spec.ts covers these.
+      'list_chats',
+      'read_chat',
+      'update_chat',
+      'delete_chat',
       // contracts/design.md, "Comments": test/comments.e2e-spec.ts covers these.
       'list_comments',
       'add_comment',

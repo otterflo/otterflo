@@ -4,6 +4,7 @@ import type { CallToolResult, InputRequiredResult } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { type RoutineToolset, registerRoutineTools } from '../../routines/lib/routine-tools.js';
 import { type PostToolset, registerPostTools } from '../../chats/lib/post-tools.js';
+import { type ChatToolset, registerChatTools } from '../../chats/lib/chat-tools.js';
 import { type CommentToolset, registerCommentTools } from '../../comments/lib/comment-tools.js';
 import { registerDesignTools } from '../../design/lib/design-tools.js';
 import type { DesignToolContext } from '../../design/lib/design-toolset.js';
@@ -97,6 +98,8 @@ export function createMcpServer(
   github?: () => GithubToolset,
   /** A local session's check_approval and the server's `requestState` check (contracts/agents-anywhere.md, "Waiting"). */
   local?: { checkApproval: CheckApproval; requestState: McpServerOptions['requestState'] },
+  /** The chat tools: for an API key or a sign-in only, never a run token (contracts/product-api.md, "Pin, archive and delete"). */
+  chats?: () => ChatToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -208,6 +211,8 @@ export function createMcpServer(
   if (sources) registerSourceTools(server, sources, tools);
   // list_routines, create_routine and update_routine (contracts/routines.md).
   if (routines) registerRoutineTools(server, routines, tools);
+  // list_chats, read_chat, update_chat and delete_chat, for keys and sign-ins (contracts/product-api.md, "Pin, archive and delete").
+  if (chats) registerChatTools(server, chats, tools);
   // post_message, for run tokens of runs with posts only (contracts/agent-runs.md, "Posts and the session").
   registerPostTools(server, tools, posts);
   // list_comments, add_comment, reply_comment and resolve_comment (contracts/design.md, "Comments").
