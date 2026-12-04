@@ -17,6 +17,7 @@ import { KeepBar } from "@otterflo/ui/components/keep-bar";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -156,7 +157,7 @@ export function EditorPanel({
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
           const signal = working ? (
-            <Spinner className="size-3" aria-label="An agent is working on this" />
+            <HalftoneSea state="working" size="row" label="An agent is working on this" />
           ) : files.drafts[id] ? (
             <FileTabDot variant="unsaved" />
           ) : showsAgentEdit(tab, files.kept[id] ?? null) ? (

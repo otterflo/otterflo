@@ -1,7 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { OtterMark } from "@otterflo/ui/components/otter-mark";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import {
   Add01Icon,
   ArrowRight01Icon,
@@ -173,8 +173,8 @@ function RunnerRow({ runner, workspaceId, now }: { runner: Runner; workspaceId: 
         {presence === "never" ? (
           <span className="font-medium text-link">Set it up</span>
         ) : active && presence === "online" ? (
-          <span className="flex items-center gap-1.5 text-agent-foreground">
-            <Spinner className="size-3" aria-hidden />
+          <span className="flex items-center gap-1.5 text-tint-foreground">
+            <HalftoneSea state="working" size="row" />
             {active}
           </span>
         ) : active ? (

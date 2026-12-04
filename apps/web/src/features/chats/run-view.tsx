@@ -4,7 +4,7 @@ import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { RunList, RunRow, RunStatusIcon } from "@otterflo/ui/components/run-row";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Alert02Icon,
@@ -221,8 +221,8 @@ export function RunView({
             </span>
           )
         ) : (
-          <span className="flex items-center gap-2 text-xs text-agent-foreground">
-            <Spinner className="size-3" />
+          <span className="flex items-center gap-2 text-xs text-tint-foreground">
+            <HalftoneSea state="working" size="row" />
             Working
           </span>
         )

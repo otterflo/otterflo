@@ -156,6 +156,8 @@ describe("firings", () => {
 
   it("say how they went", () => {
     expect(firingOutcome(firing({ run: { id: "r", status: "running" } }))).toEqual({ tone: "agent", label: "Started · running" });
+    // Waiting for the person: it keeps its sea, its words turn amber.
+    expect(firingOutcome(firing({ run: { id: "r", status: "waiting_approval" } }))).toEqual({ tone: "waiting", label: "Started · waiting for you" });
     expect(firingOutcome(firing({ run: { id: "r", status: "finished" } }))).toEqual({ tone: "success", label: "Started" });
     expect(firingOutcome(firing({ status: "skipped", reason: "missed" }))).toEqual({ tone: "muted", label: "Skipped · missed while offline" });
     expect(firingOutcome(firing({ status: "skipped", reason: "paused" }))).toEqual({ tone: "warning", label: "Skipped · paused" });
@@ -187,6 +189,7 @@ describe("firings", () => {
     expect(rowTime(at(23, 9, 41), now)).toBe("Today 9:41");
     expect(rowTime(at(22, 17, 5), now)).toBe("Sun 22, 17:05");
     expect(runResult({ kind: "chat", status: "finished", error: null })).toEqual({ tone: "success", label: "Posted in chat" });
+    expect(runResult({ kind: "task", status: "waiting_approval", error: null })).toEqual({ tone: "waiting", label: "Waiting for you" });
     expect(runResult({ kind: "task", status: "finished", error: null })).toEqual({ tone: "success", label: "In review" });
     expect(runResult({ kind: "chat", status: "failed", error: "GitHub sign-in expired\nmore" })).toEqual({ tone: "destructive", label: "GitHub sign-in expired" });
   });

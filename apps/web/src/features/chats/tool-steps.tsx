@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import {
   ArrowDown01Icon,
   ArrowUp01Icon,
@@ -22,7 +22,7 @@ import type { RunState, StepView } from "./run-state";
 /*
  * Tool steps (W04 to W06, board 05 "Tool step states"): one quiet list per stretch of work, 28px
  * rows inside a 1px frame. A plain title, then what came of it at the right: a green check when
- * it worked, the orange spinner while it runs, a yellow clock while it waits for someone, a red
+ * it worked, the halftone sea while it runs, a yellow clock while it waits for someone, a red
  * cross when it failed, a gray ⊘ when someone said no. A database step (W40) opens on what it
  * returned: the SQL and the rows, masked as the run's person got them.
  */
@@ -34,11 +34,7 @@ function StepIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
   if (waiting) return <HugeiconsIcon icon={Clock01Icon} strokeWidth={1.75} aria-label="Waiting" className="size-4 shrink-0 text-warning" />;
   switch (step.status) {
     case "running":
-      return (
-        <span className="flex w-4 shrink-0 justify-center">
-          <Spinner className="size-3.5" />
-        </span>
-      );
+      return <HalftoneSea state="working" size="glyph" label="Running" />;
     case "ok":
       return <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Done" className="size-4 shrink-0 text-success" />;
     case "error":
@@ -135,8 +131,8 @@ export function ToolSteps({
             <StepIcon step={step} waiting={waiting} />
             <span
               className={cn(
-                "min-w-0 flex-1 truncate text-sm",
-                step.status === "running" && !waiting ? "text-agent-foreground" : "text-foreground",
+                // The sea marks the running step; its title reads as the others do.
+                "min-w-0 flex-1 truncate text-sm text-foreground",
                 (step.status === "denied" || step.status === "interrupted") && "text-muted-foreground",
               )}
               title={step.title}

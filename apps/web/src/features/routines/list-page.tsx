@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { Kbd, ShortcutScope } from "@otterflo/ui/components/kbd";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
 import {
   Add01Icon,
@@ -260,9 +260,15 @@ function RoutineRow({ routine, run, crossTeam, now }: { routine: Routine; run: R
           {routine.name}
         </Link>
         {running && run ? (
-          <span className="flex h-4.5 min-w-0 shrink items-center gap-1.25 rounded-sm bg-agent-tint pr-1.5 pl-1">
-            <Spinner className="size-2.5" aria-hidden />
-            <span className="truncate text-2xs font-medium text-agent-foreground">
+          <span
+            className={cn(
+              "flex h-4.5 min-w-0 shrink items-center gap-1.25 rounded-sm pr-1.5 pl-1",
+              // A run waiting for the person keeps its sea; its words turn amber.
+              run.status === "waiting_approval" ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground",
+            )}
+          >
+            <HalftoneSea state="working" size="glyph" />
+            <span className="truncate text-2xs font-medium">
               {run.agent.name} for {firstName(routine.owner.name)}
               {run.taskId ? ` · ${run.taskId}` : ""}
             </span>

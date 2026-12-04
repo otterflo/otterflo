@@ -13,7 +13,7 @@ import {
   SidebarMenuSkeleton,
   SidebarTitle,
 } from "@otterflo/ui/components/sidebar";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, HugeiconsIcon, MessageCircleIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
@@ -26,8 +26,8 @@ import { shortTimeAgo } from "./format";
 
 /*
  * Chats (W04's chat on a page of its own): the person's chats in the side panel, newest first,
- * with an orange spinner where an agent is at work and a dot where one waits for them. The main
- * view is the chat, wider, with ⌘. and the approval keys answering page-wide.
+ * with the halftone sea where an agent is at work, and "Waiting" in amber where one waits for them.
+ * The main view is the chat, wider, with ⌘. and the approval keys answering page-wide.
  */
 
 function ChatsSidePanel() {
@@ -99,19 +99,20 @@ function ChatsSidePanel() {
 }
 
 /** A chat in the list; one shared with the person shows who shared it (W08), unless an agent is at work. */
-function ChatRow({ chat, active, sharedBy }: { chat: Chat; active: boolean; sharedBy?: string }) {
+export function ChatRow({ chat, active, sharedBy }: { chat: Chat; active: boolean; sharedBy?: string }) {
   const run = chat.activeRun;
+  const waiting = run?.status === "waiting_approval";
   return (
     <SidebarMenuItem>
       <SidebarMenuButton isActive={active} render={<Link {...at.chat(chat)} />}>
-        {run?.status === "waiting_approval" ? (
-          <span className="flex size-4 shrink-0 items-center justify-center" aria-label="An agent is waiting for you">
-            <span className="size-1.5 rounded-full bg-agent" />
-          </span>
-        ) : run ? (
-          <span className="flex size-4 shrink-0 items-center justify-center">
-            <Spinner className="size-3" />
-          </span>
+        {run ? (
+          // An agent at work: the sea, also while it waits for the person ("Waiting", in amber, then
+          // takes the time's place). Queued, it lies flat until the agent starts, as in the Running list.
+          <HalftoneSea
+            state={run.status === "queued" ? "done" : "working"}
+            size="glyph"
+            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
+          />
         ) : sharedBy !== undefined ? (
           <Avatar size="2xs" className="mx-px" aria-label={sharedBy ? `Shared by ${sharedBy}` : "Shared with you"}>
             <AvatarFallback>{sharedBy ? initials(sharedBy) : "?"}</AvatarFallback>
@@ -120,7 +121,11 @@ function ChatRow({ chat, active, sharedBy }: { chat: Chat; active: boolean; shar
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden />
         )}
         <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-        <span className="shrink-0 pl-2 text-xs text-muted-foreground tabular-nums">{shortTimeAgo(chat.updatedAt)}</span>
+        {waiting ? (
+          <span className="shrink-0 pl-2 text-xs font-medium text-warning">Waiting</span>
+        ) : (
+          <span className="shrink-0 pl-2 text-xs text-muted-foreground tabular-nums">{shortTimeAgo(chat.updatedAt)}</span>
+        )}
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

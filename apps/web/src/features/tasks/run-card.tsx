@@ -3,7 +3,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { RunStatusIcon } from "@otterflo/ui/components/run-row";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import {
   Alert02Icon,
   AlertCircleIcon,
@@ -138,13 +138,14 @@ export function RunCard({
 
   const right =
     state.status === "waiting_approval" ? (
-      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-agent-foreground">
-        <span className="size-1.5 rounded-full bg-agent" aria-hidden />
+      // It keeps its sea while it waits; the words turn amber.
+      <span className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-warning">
+        <HalftoneSea state="working" size="row" />
         {forMe ? "Waiting for you" : `Waiting for ${who}`}
       </span>
     ) : state.status === "running" ? (
-      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-agent-foreground">
-        <Spinner className="size-3" aria-hidden />
+      <span className="flex items-center gap-1.5 text-xs whitespace-nowrap text-tint-foreground">
+        <HalftoneSea state="working" size="row" />
         {duration(run.startedAt ?? run.createdAt, null, now)}
       </span>
     ) : state.status === "queued" ? (
@@ -220,13 +221,13 @@ export function RunCard({
           : null}
 
         {current && state.status === "running" ? (
-          <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
+          <Line icon={<HalftoneSea state="working" size="glyph" />} className="text-tint-foreground">
             {current.title}
           </Line>
         ) : null}
 
         {asking.map((approval) => (
-          <Line key={approval.id} icon={<span className="size-1.5 rounded-full bg-agent" />} className="text-agent-foreground">
+          <Line key={approval.id} icon={<span className="size-1.5 rounded-full bg-warning" />} className="font-medium text-warning">
             Asks to {lowerFirst(approval.title)}
           </Line>
         ))}
@@ -252,7 +253,7 @@ export function RunCard({
         ) : null}
 
         {state.status === "running" && !current && asking.length === 0 && !wait && !onMac.wait ? (
-          <Line icon={<Spinner className="size-3" />} className="text-agent-foreground">
+          <Line icon={<HalftoneSea state="working" size="glyph" />} className="text-tint-foreground">
             {live?.streaming ? "Writing" : "Working"}
           </Line>
         ) : null}

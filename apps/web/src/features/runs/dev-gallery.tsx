@@ -208,8 +208,9 @@ function ItemBoard() {
       {[
         { label: "Quiet", summary: runningSummary([], 0) },
         { label: "Working", summary: runningSummary(working, 0) },
-        { label: "Waiting for you", summary: runningSummary(waiting, 0) },
-        { label: "With changes to review", summary: runningSummary(working, 4) },
+        { label: "Waiting", summary: runningSummary(waiting, 0) },
+        { label: "+4 to review", summary: runningSummary(working, 4) },
+        { label: "Many", summary: { running: 128, waiting: 0, toReview: 0 } },
         { label: "Open", summary: runningSummary(waiting, 4), open: true },
       ].map((one) => (
         <Specimen key={one.label} label={one.label}>
@@ -366,7 +367,7 @@ function FileBoard() {
 
 /** The halftone sea at every size, working and done, and with the tide at its steps. */
 function SeaBoard() {
-  const sizes: SeaSize[] = ["icon", "row", "header", "frame"];
+  const sizes: SeaSize[] = ["glyph", "icon", "row", "header", "frame"];
   return (
     <div className="flex flex-col gap-6">
       {(["working", "done"] as const).map((state) => (
@@ -405,7 +406,12 @@ export function RunningGallery() {
         <div className="mx-auto flex max-w-[1080px] flex-col gap-10">
           <h1 className="text-lg font-semibold">Running, the run sheet and Keep all: every state</h1>
           <div data-shot="item">
-            <BoardPair id="item" number="01" title="The Running item in the activity bar" board={ItemBoard} />
+            <BoardPair
+              id="item"
+              number="01"
+              title="The Running item: one badge, the runs at work, amber when one waits for you (to review shows in the popover only)"
+              board={ItemBoard}
+            />
           </div>
           <div data-shot="popover">
             <BoardPair id="popover" number="02" title="The Running popover" board={PopoverBoard} />

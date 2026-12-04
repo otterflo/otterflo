@@ -25,7 +25,7 @@ import {
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
@@ -63,7 +63,7 @@ import { Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams } from "@/feat
 import type { Run } from "@/features/tasks/types";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { errorText, firingsQuery, ownerLeftRefusal, routineKeys, routineQuery, useDeleteRoutine, useRoutineAction, useRunNow } from "./api";
-import { OutcomeIcon, TONE_TEXT, TRIGGER_ICONS } from "./bits";
+import { isAgentTone, OutcomeIcon, TONE_TEXT, TRIGGER_ICONS } from "./bits";
 import {
   canResume,
   canTakeOver,
@@ -321,8 +321,13 @@ function RoutineView({ routine }: { routine: Routine }) {
         />
         <StateBadge routine={routine} />
         {running ? (
-          <span className="flex h-5 shrink-0 items-center gap-1.5 rounded-sm bg-agent-tint px-1.5 text-xs font-medium text-agent-foreground">
-            <Spinner className="size-3" aria-hidden />
+          <span
+            className={cn(
+              "flex h-5 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium",
+              running.status === "waiting_approval" ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground",
+            )}
+          >
+            <HalftoneSea state="working" size="row" />
             {running.status === "waiting_approval" ? "Waiting for you" : `Running · ${runClock(runDuration(running, now) ?? 0)}`}
           </span>
         ) : null}
@@ -663,27 +668,33 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
   const result = account && run?.status === "failed" && /connected again|reconnect/i.test(run.error ?? "") ? { tone: "destructive" as Tone, label: `Reconnect ${shortHandle(account)}` } : plain;
   const took = run ? runDuration(run, now) : null;
   const cost = run?.usage.costCents;
-  const icon: Tone = active ? "agent" : status === "failed" ? "destructive" : status === "stopped" ? "muted" : "success";
+  const waiting = status === "waiting_approval";
+  const icon: Tone = waiting ? "waiting" : active ? "agent" : status === "failed" ? "destructive" : status === "stopped" ? "muted" : "success";
   return (
-    <div className={cn("flex h-8.5 items-center gap-3 border-b border-border pr-3 pl-3 last:border-b-0", active && "bg-agent-tint")}>
+    <div className={cn("flex h-8.5 items-center gap-3 border-b border-border pr-3 pl-3 last:border-b-0", active && "bg-tint")}>
       <span className="flex w-3.5 shrink-0 justify-center">
         <OutcomeIcon tone={icon} />
       </span>
-      <span className={cn("w-24 shrink-0 truncate text-sm", active ? "font-medium text-agent-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
+      <span className={cn("w-24 shrink-0 truncate text-sm", active ? "font-medium text-tint-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
         <FiringMark firing={firing} />
         <span className="truncate">
           {firing.trigger.kind === "manual" ? `Run now${firing.by ? ` · ${firstName(firing.by.name)}` : ""}` : firing.plugin ? firedByLine(firing) : firingLine(firing, routine)}
         </span>
         {active && run ? (
-          <span className="flex h-4.5 shrink-0 items-center gap-1 rounded-sm border border-agent/25 bg-background pr-1.5 pl-1 text-2xs font-medium text-agent-foreground">
+          <span
+            className={cn(
+              "flex h-4.5 shrink-0 items-center gap-1 rounded-sm border bg-background pr-1.5 pl-1 text-2xs font-medium",
+              run.status === "waiting_approval" ? "border-warning/25 text-warning" : "border-tint-foreground/20 text-tint-foreground",
+            )}
+          >
             <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="wand" />
             {run.status === "waiting_approval" ? "Waiting for you" : `${run.agent.name} working`}
           </span>
         ) : null}
       </span>
-      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-agent-foreground" : "text-muted-foreground")}>{took !== null ? runClock(took) : "–"}</span>
-      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-agent-foreground" : "text-foreground")}>
+      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-tint-foreground" : "text-muted-foreground")}>{took !== null ? runClock(took) : "–"}</span>
+      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-tint-foreground" : "text-foreground")}>
         {typeof cost === "number" ? formatCents(cost) : "–"}
       </span>
       <span className="flex w-40 shrink-0 items-center gap-1.5 text-xs">
@@ -695,7 +706,7 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
 
 function RunResultLink({ routine, run, tone, label }: { routine: Routine; run: Run | null; tone: Tone; label: string }) {
   const chatId = run?.chatId ?? (routine.action.kind === "chat" ? routine.action.chatId : null);
-  const textClass = cn("truncate", tone === "destructive" ? TONE_TEXT.destructive : tone === "agent" ? cn(TONE_TEXT.agent, "font-medium") : "text-foreground");
+  const textClass = cn("truncate", tone === "destructive" ? TONE_TEXT.destructive : isAgentTone(tone) ? cn(TONE_TEXT[tone], "font-medium") : "text-foreground");
   const icon = run?.kind === "task" ? CheckmarkSquare02Icon : BubbleChatIcon;
   if (run?.taskId) {
     return (
@@ -709,9 +720,9 @@ function RunResultLink({ routine, run, tone, label }: { routine: Routine; run: R
   if (chatId && tone !== "destructive") {
     return (
       <Link {...at.chat({ id: chatId, title: routine.name })} className="flex min-w-0 items-center gap-1.5 outline-none hover:underline focus-visible:underline">
-        {tone === "agent" ? null : <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
+        {isAgentTone(tone) ? null : <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
         <span className={textClass}>{label}</span>
-        {tone === "agent" ? <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-agent-foreground" /> : null}
+        {isAgentTone(tone) ? <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3 shrink-0", TONE_TEXT[tone])} /> : null}
       </Link>
     );
   }
@@ -803,7 +814,8 @@ function FiringsList({ routine, firings, tab, loading }: { routine: Routine; fir
 const CHIP: Record<Tone, string> = {
   muted: "bg-muted text-muted-foreground",
   success: "bg-success/10 text-success",
-  agent: "bg-agent-tint text-agent-foreground",
+  agent: "bg-tint text-tint-foreground",
+  waiting: "bg-warning/10 text-warning",
   destructive: "bg-destructive/10 text-destructive",
   warning: "bg-warning/10 text-warning",
 };
@@ -811,7 +823,7 @@ const CHIP: Record<Tone, string> = {
 function FiringChip({ tone, label }: { tone: Tone; label: string }) {
   return (
     <span className={cn("flex h-5 max-w-72 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs font-medium", CHIP[tone])} title={label}>
-      {tone === "agent" ? <Spinner className="size-3" aria-hidden /> : <OutcomeIcon tone={tone} className={cn("size-3", tone === "muted" && "text-muted-foreground")} />}
+      {isAgentTone(tone) ? <HalftoneSea state="working" size="row" /> : <OutcomeIcon tone={tone} className={cn("size-3", tone === "muted" && "text-muted-foreground")} />}
       <span className="truncate">{label}</span>
     </span>
   );
