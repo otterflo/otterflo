@@ -41,6 +41,8 @@ interface ShapeProps {
   shape: ItemShape;
   /** What shows when the item can't be shown: the link or the text as written. */
   fallback: ReactNode;
+  /** For the `text` shape: the words that link (a file's name as a step wrote it, a task's key). */
+  label?: ReactNode;
 }
 
 /** `?chat=` on a Files address, so the file opens beside the chat it was named in. */
@@ -93,31 +95,31 @@ function useTree(): TreeState {
 // Tasks ---------------------------------------------------------------------------------------
 
 /** A task by its key (`MKT-1`): status icon, key and title; status · assignee · due · priority. */
-export function TaskItem({ taskId, shape, fallback }: ShapeProps & { taskId: string }) {
+export function TaskItem({ taskId, shape, fallback, label }: ShapeProps & { taskId: string }) {
   const items = useItems();
   const task = useQuery({ ...taskQuery(items.workspaceId, taskId), ...ONCE });
-  if (task.isPending) return <ItemLoading shape={shape} />;
+  if (task.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!task.data?.id) return fallback;
   const href = pathIn(items.place.slug, at.task({ id: task.data.id, title: task.data.title }));
   const icon = task.data.status ? <TaskStatusIcon status={task.data.status} /> : <FileIcon name="task.md" />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={taskFacts(task.data, items.now)} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={taskFacts(task.data, items.now)} onOpen={() => items.go(href)} label={label} />;
 }
 
 // Projects ------------------------------------------------------------------------------------
 
-function ProjectShape({ project, shape }: { project: Project; shape: ItemShape }) {
+function ProjectShape({ project, shape, label }: { project: Project; shape: ItemShape; label?: ReactNode }) {
   const items = useItems();
   const teams = useQuery(teamsQuery(items.workspaceId));
   const team = project.teamId ? teams.data?.find((candidate) => candidate.id === project.teamId) : undefined;
   const href = pathIn(items.place.slug, at.project(project));
-  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon />} facts={projectFacts(project, team?.name)} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon />} facts={projectFacts(project, team?.name)} onOpen={() => items.go(href)} label={label} />;
 }
 
 /** A project: its icon and name; its team · done/total tasks. */
 export function ProjectItem({ projectId, shape, fallback }: ShapeProps & { projectId: string }) {
   const items = useItems();
   const projects = useQuery(projectsQuery(items.workspaceId));
-  if (projects.isPending) return <ItemLoading shape={shape} />;
+  if (projects.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const project = projects.data?.find((candidate) => candidate.id === projectId);
   return project ? <ProjectShape project={project} shape={shape} /> : fallback;
 }
@@ -125,7 +127,7 @@ export function ProjectItem({ projectId, shape, fallback }: ShapeProps & { proje
 // Files, folders and designs ------------------------------------------------------------------
 
 /** A file, a folder or a design as itself: NodeIcon and name; its path (a design: its artboards). */
-function NodeShape({ node, shape }: { node: TreeNode; shape: ItemShape }) {
+function NodeShape({ node, shape, label }: { node: TreeNode; shape: ItemShape; label?: ReactNode }) {
   const items = useItems();
   const tree = useTree();
   const role = fileRole(node, tree);
@@ -146,6 +148,7 @@ function NodeShape({ node, shape }: { node: TreeNode; shape: ItemShape }) {
       icon={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} />}
       facts={nodeFacts(node, tree)}
       onOpen={open}
+      label={label}
     />
   );
 }
@@ -157,38 +160,38 @@ const TASK_FILE_KEY = /^([A-Za-z]{2,5}-[0-9]{1,9})(?:\s|\.md$)/i;
  * A node of the tree, by id: a task's file shows as its task, a folder with project.md as its
  * project, a folder with design.json as a design, any other as the file or folder it is.
  */
-export function NodeItem({ nodeId, shape, fallback }: ShapeProps & { nodeId: string }) {
+export function NodeItem({ nodeId, shape, fallback, label }: ShapeProps & { nodeId: string }) {
   const tree = useTree();
-  if (!tree.loaded) return <ItemLoading shape={shape} />;
+  if (!tree.loaded) return <ItemLoading shape={shape} fallback={fallback} />;
   const node = tree.nodes.get(nodeId);
   if (!node) return fallback;
   const role = fileRole(node, tree);
-  const asFile = <NodeShape node={node} shape={shape} />;
+  const asFile = <NodeShape node={node} shape={shape} label={label} />;
   if (role === "task") {
     const key = TASK_FILE_KEY.exec(node.name)?.[1];
-    return key ? <TaskItem taskId={key.toUpperCase()} shape={shape} fallback={asFile} /> : asFile;
+    return key ? <TaskItem taskId={key.toUpperCase()} shape={shape} fallback={asFile} label={label} /> : asFile;
   }
-  if (role === "projectFolder") return <ProjectFolderItem node={node} shape={shape} fallback={asFile} />;
+  if (role === "projectFolder") return <ProjectFolderItem node={node} shape={shape} fallback={asFile} label={label} />;
   return asFile;
 }
 
 /** A project's folder as its project in Work, when Work has one for it. */
-function ProjectFolderItem({ node, shape, fallback }: ShapeProps & { node: TreeNode }) {
+function ProjectFolderItem({ node, shape, fallback, label }: ShapeProps & { node: TreeNode }) {
   const items = useItems();
   const tree = useTree();
   const projects = useQuery(projectsQuery(items.workspaceId));
-  if (projects.isPending) return <ItemLoading shape={shape} />;
+  if (projects.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const path = currentPath(node, tree);
   const project = projects.data?.find((candidate) => candidate.nodeId === node.id || candidate.path.toLowerCase() === path.toLowerCase());
-  return project ? <ProjectShape project={project} shape={shape} /> : fallback;
+  return project ? <ProjectShape project={project} shape={shape} label={label} /> : fallback;
 }
 
 /** A path an agent wrote as code (`/Marketing/campaigns/x.md`), when the tree has it. */
-export function PathItem({ path, shape, fallback }: ShapeProps & { path: string }) {
+export function PathItem({ path, shape, fallback, label }: ShapeProps & { path: string }) {
   const tree = useTree();
-  if (!tree.loaded) return <ItemLoading shape={shape} />;
+  if (!tree.loaded) return <ItemLoading shape={shape} fallback={fallback} />;
   const node = nodeAtPath(tree, path);
-  return node ? <NodeItem nodeId={node.id} shape={shape} fallback={fallback} /> : fallback;
+  return node ? <NodeItem nodeId={node.id} shape={shape} fallback={fallback} label={label} /> : fallback;
 }
 
 // Chats and routines --------------------------------------------------------------------------
@@ -197,7 +200,7 @@ export function PathItem({ path, shape, fallback }: ShapeProps & { path: string 
 export function ChatItem({ chatId, shape, fallback }: ShapeProps & { chatId: string }) {
   const items = useItems();
   const chat = useQuery({ ...chatQuery(chatId), ...ONCE });
-  if (chat.isPending) return <ItemLoading shape={shape} />;
+  if (chat.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!chat.data || chat.data.workspaceId !== items.workspaceId) return fallback;
   const href = pathIn(items.place.slug, at.chat(chat.data));
   const icon = <HugeiconsIcon icon={MessageCircleIcon} strokeWidth={1.5} aria-hidden />;
@@ -208,7 +211,7 @@ export function ChatItem({ chatId, shape, fallback }: ShapeProps & { chatId: str
 export function RoutineItem({ routineId, shape, fallback }: ShapeProps & { routineId: string }) {
   const items = useItems();
   const routine = useQuery({ ...routineQuery(items.workspaceId, routineId), ...ONCE });
-  if (routine.isPending) return <ItemLoading shape={shape} />;
+  if (routine.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!routine.data) return fallback;
   const href = pathIn(items.place.slug, at.routine(routine.data));
   const icon = <HugeiconsIcon icon={RoutineIcon} strokeWidth={1.5} aria-hidden />;
@@ -221,7 +224,7 @@ export function RoutineItem({ routineId, shape, fallback }: ShapeProps & { routi
 export function DatabaseItem({ sourceId, shape, fallback }: ShapeProps & { sourceId: string }) {
   const items = useItems();
   const sources = useQuery(sourcesQuery(items.workspaceId));
-  if (sources.isPending) return <ItemLoading shape={shape} />;
+  if (sources.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
   const href = pathIn(items.place.slug, at.database(source));
@@ -233,7 +236,7 @@ export function DatabaseItem({ sourceId, shape, fallback }: ShapeProps & { sourc
 export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accountId: string }) {
   const items = useItems();
   const account = useQuery({ ...accountQuery(accountId), ...ONCE });
-  if (account.isPending) return <ItemLoading shape={shape} />;
+  if (account.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!account.data) return fallback;
   const href = pathIn(items.place.slug, at.pluginAccount({ id: account.data.id, handle: account.data.handle }));
   const icon = <ProviderTile provider={account.data.provider} name={account.data.providerName} size={shape === "card" ? 28 : 14} />;
@@ -253,7 +256,7 @@ export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accou
 export function TableItem({ sourceId, tableId, shape, fallback }: ShapeProps & { sourceId: string; tableId: string }) {
   const items = useItems();
   const sources = useQuery(sourcesQuery(items.workspaceId));
-  if (sources.isPending) return <ItemLoading shape={shape} />;
+  if (sources.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
   const href = pathIn(items.place.slug, at.table(source, tableId));

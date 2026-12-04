@@ -1,6 +1,7 @@
+import { isPlanTool } from "@otterflo/agent-registry/step-names";
 import { duration } from "@/features/chats/format";
-import { hiddenStepsLead } from "@/features/chats/hidden-text";
 import { isRunActive, pendingApprovalFor, type RunState, type StepView } from "@/features/chats/run-state";
+import { stepNameOf, stepTextOf, type NamePart } from "@/features/chats/work-lines";
 import { isActiveRunStatus, type RunKind, type RunStatus } from "@/features/chats/run-types";
 import { displayNameOfPath } from "@/features/files/display-name";
 import type { ActiveRunEntry, ActiveRunKind, ActiveRunStatus } from "./api";
@@ -24,6 +25,8 @@ export interface RunningRow {
   waiting: ActiveRunEntry["waiting"];
   /** The line saying what it is doing now. */
   step: string | null;
+  /** The same in parts, from the run's events, so its files and tasks open; null when only the list said. */
+  stepParts: NamePart[] | null;
   place: ActiveRunEntry["place"];
   startedAt: string;
   costUsd: number | null;
@@ -34,27 +37,36 @@ export interface RunningRow {
   stopping: boolean;
 }
 
-/** A hidden step's line, as the chat draws it: "A step in Customer data". */
-function stepLine(step: StepView): string {
-  if (step.hiddenKind === "unplaced") return hiddenStepsLead(1, { kind: "unplaced" });
-  if (step.hidden !== undefined) return step.hidden ? `${hiddenStepsLead(1)} ${step.hidden}` : hiddenStepsLead(1, { kind: "unplaced" });
-  return step.title;
-}
-
-/** What the run is doing now: its newest running step, else its newest step. Null before its first. */
-export function currentStepOf(state: Pick<RunState, "blocks">): string | null {
+/** The step the run is on: its newest running step, else its newest step (plan steps have no line). Null before its first. */
+function currentStep(state: Pick<RunState, "blocks">): StepView | null {
   let newest: StepView | null = null;
   for (let block = state.blocks.length - 1; block >= 0; block--) {
     const candidate = state.blocks[block]!;
     if (candidate.kind !== "steps") continue;
     for (let index = candidate.steps.length - 1; index >= 0; index--) {
       const step = candidate.steps[index]!;
-      if (step.status === "running") return stepLine(step);
+      if (step.hidden === undefined && isPlanTool(step.tool)) continue;
+      if (step.status === "running") return step;
       newest ??= step;
     }
     if (newest) break;
   }
-  return newest ? stepLine(newest) : null;
+  return newest;
+}
+
+/**
+ * What the run is doing now, named as the work line names it ("Reading brand.md"; "Read brand.md"
+ * once that step is done), or a hidden step's place ("A step in Customer data"). Null before its first.
+ */
+export function currentStepOf(state: Pick<RunState, "blocks">): string | null {
+  const step = currentStep(state);
+  return step ? stepTextOf(step) : null;
+}
+
+/** The same in parts, its files and tasks as links; null for a hidden step or none. */
+export function currentStepParts(state: Pick<RunState, "blocks">): NamePart[] | null {
+  const step = currentStep(state);
+  return step && step.hidden === undefined ? stepNameOf(step) : null;
 }
 
 /** Files whose folder is what people call them: a design's manifest, a project's file. */
@@ -108,6 +120,7 @@ export function runningRow(entry: ActiveRunEntry, live: RunState | null | undefi
     status,
     waiting,
     step: (live ? currentStepOf(live) : null) ?? entry.currentStep,
+    stepParts: live ? currentStepParts(live) : null,
     place: entry.place,
     startedAt: live?.run?.startedAt ?? entry.startedAt,
     costUsd: typeof cents === "number" && Number.isFinite(cents) && cents > 0 ? cents / 100 : entry.costUsd,

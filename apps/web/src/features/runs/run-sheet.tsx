@@ -22,7 +22,6 @@ import { KeepAllButtons, RunKindIcon } from "./run-bits";
 import { closeRunSheet, useRunSheet, type RunSheetTarget } from "./run-sheet-store";
 import {
   costLabel,
-  currentStepOf,
   elapsedLabel,
   entryTitle,
   fixTitle,
@@ -50,7 +49,7 @@ export interface RunSheetModel {
   /** "Otterflo · Otterflo cloud · 2 min · $0.04". */
   meta: string[];
   outcome: RunOutcome;
-  /** What it does now, or how it ended. */
+  /** "Working", whom it waits for, or how it ended. The step it is on is its work line's to say. */
   line: string;
   waiting: RunningRow["waiting"];
   /** The run's own words when it couldn't fix the file or failed. */
@@ -79,7 +78,7 @@ export function runSheetModel(input: {
   const approval = state.lastSeq > 0 ? pendingApprovalFor(state, viewerId) : null;
   const waiting: RunningRow["waiting"] =
     outcome !== "working" ? null : approval ? { kind: "approval", label: approval.title } : state.lastSeq > 0 ? null : (entry?.waiting ?? null);
-  const step = currentStepOf(state) ?? entry?.currentStep ?? null;
+  // The run's work line says the step it is on (features/chats/work-line.tsx): this line doesn't repeat it.
   const agent = run?.agent.name ?? entry?.agent.name ?? null;
   const startedAt = run?.startedAt ?? entry?.startedAt ?? run?.createdAt ?? null;
   const endedAt = run?.finishedAt ? Date.parse(run.finishedAt) : now;
@@ -93,7 +92,7 @@ export function runSheetModel(input: {
     title,
     meta: [agent, place, elapsed || null, cost].filter((part): part is string => Boolean(part)),
     outcome,
-    line: outcomeLine(outcome, step, waiting),
+    line: outcomeLine(outcome, null, waiting),
     waiting,
     reason: reason?.trim() || null,
   };

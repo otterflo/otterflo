@@ -40,6 +40,9 @@ import { isRunActive, type RunState, type StepView } from "../run-state";
 import type { Approval } from "../run-types";
 import { useNow } from "../use-now";
 import { useRun } from "../use-runs";
+import { ChatItemsProvider } from "../chat-markdown";
+import { NameText } from "../work-line";
+import { stepNameOf, thoughtLabel } from "../work-lines";
 import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
 
 /*
@@ -231,8 +234,19 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
     return <p className="px-1 text-xs text-muted-foreground">{isRunActive(run) ? "No steps yet" : "It took no steps."}</p>;
   }
   return (
+    <ChatItemsProvider>
     <div className="flex flex-col gap-2">
       {run.blocks.map((block) => {
+        if (block.kind === "thought") {
+          // "Thought for 4s", and what it thought, unless that is hidden from the reader.
+          if (block.hidden) return <HiddenNote key={block.key} sources={block.hidden} />;
+          return (
+            <p key={block.key} className="flex flex-col gap-0.5 py-0.5 pl-1 text-xs leading-4 text-muted-foreground">
+              <span className="font-medium">{thoughtLabel(block)}</span>
+              {block.text.trim() ? <span className="line-clamp-4 break-words whitespace-pre-wrap italic">{block.text.trim()}</span> : null}
+            </p>
+          );
+        }
         if (block.kind === "text") {
           if (block.hidden) return <HiddenNote key={block.key} sources={block.hidden} />;
           return block.text.trim() ? (
@@ -259,6 +273,7 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
         return approval ? <ApprovalRow key={block.key} approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} /> : null;
       })}
     </div>
+    </ChatItemsProvider>
   );
 }
 
@@ -317,8 +332,8 @@ function StepRow({ step, waiting, forWho }: { step: StepView; waiting: boolean; 
     <>
       <StatusIcon step={step} waiting={waiting} />
       <HugeiconsIcon icon={KIND_ICONS[kind]} strokeWidth={2} aria-hidden className={cn("size-3.25 shrink-0", kind === "edit" ? "text-agent" : "text-muted-foreground")} />
-      <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={step.title}>
-        {step.title}
+      <span className="min-w-0 flex-1 truncate text-xs text-foreground" title={`${step.tool.server ? `${step.tool.server} · ` : ""}${step.tool.name}: ${step.title}`}>
+        <NameText parts={stepNameOf(step)} />
       </span>
       {summary ? (
         <span

@@ -86,7 +86,7 @@ describe("a row of the Running list", () => {
 
     stream.emit("run.started", { run: run() });
     stream.emit("step.started", { stepId: "s1", tool: { name: "read_file", server: "otterflo" }, title: "Read the Acme brand kit" });
-    expect(rows()[0]).toMatchObject({ status: "running", step: "Read the Acme brand kit", waiting: null });
+    expect(rows()[0]).toMatchObject({ status: "running", step: "Reading the Acme brand kit", waiting: null });
     expect(runningSummary(rows())).toEqual({ running: 1, waiting: 0, toReview: 0 });
 
     stream.emit("step.finished", { stepId: "s1", status: "ok", summary: "6 colors" });

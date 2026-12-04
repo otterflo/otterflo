@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, type ReactNode } from "react";
 import { teamsQuery } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
@@ -9,7 +9,7 @@ import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf } from "@/lib/tree/tree-state";
 import { filesStore } from "@/features/files/files-store";
 import { chatItemParts, itemPlugins } from "./item-cards/chat-items";
-import { type ChatItems, ChatItemsChatContext, ChatItemsContext } from "./item-cards/item-context";
+import { type ChatItems, ChatItemsChatContext, ChatItemsContext, useChatItems } from "./item-cards/item-context";
 
 /**
  * An agent's answer (W04, W05) through the app's safe Markdown renderer (lib/markdown): no raw
@@ -23,15 +23,13 @@ export function ChatMarkdown({ text, className }: { text: string; className?: st
   return <ItemsMarkdown text={text} className={className} workspace={active.workspace} />;
 }
 
-function ItemsMarkdown({ text, className, workspace }: { text: string; className?: string; workspace: WorkspaceSummary }) {
+/** How items open from a chat in this workspace: the router, the chat beside files, folders shown in Files. */
+function useOwnChatItems(workspace: Pick<WorkspaceSummary, "id" | "slug">): ChatItems {
   const navigate = useNavigate();
   const session = useWorkspaceStorage();
   const chatId = useContext(ChatItemsChatContext);
-  const teams = useQuery(teamsQuery(workspace.id));
-  const prefixes = useMemo(() => new Set((teams.data ?? []).map((team) => team.key.toUpperCase())), [teams.data]);
   const place = useMemo(() => ({ origin: globalThis.location?.origin ?? "", slug: workspace.slug }), [workspace.slug]);
-  const plugins = useMemo(() => itemPlugins(place, prefixes), [place, prefixes]);
-  const items = useMemo<ChatItems>(
+  return useMemo<ChatItems>(
     () => ({
       workspaceId: workspace.id,
       place,
@@ -46,6 +44,31 @@ function ItemsMarkdown({ text, className, workspace }: { text: string; className
     }),
     [workspace.id, place, chatId, navigate, session],
   );
+}
+
+/**
+ * Items named in a run (its steps' files and tasks, the files it changed) open as an answer's
+ * cards do. Inside one already given (a gallery's, or a run in a chat), that one holds.
+ */
+export function ChatItemsProvider({ children }: { children: ReactNode }) {
+  const outer = useChatItems();
+  const active = useContext(ActiveWorkspaceContext);
+  if (outer || !active) return <>{children}</>;
+  return <OwnItems workspace={active.workspace}>{children}</OwnItems>;
+}
+
+function OwnItems({ workspace, children }: { workspace: WorkspaceSummary; children: ReactNode }) {
+  const items = useOwnChatItems(workspace);
+  return <ChatItemsContext value={items}>{children}</ChatItemsContext>;
+}
+
+function ItemsMarkdown({ text, className, workspace }: { text: string; className?: string; workspace: WorkspaceSummary }) {
+  const outer = useChatItems();
+  const own = useOwnChatItems(workspace);
+  const items = outer ?? own;
+  const teams = useQuery(teamsQuery(workspace.id));
+  const prefixes = useMemo(() => new Set((teams.data ?? []).map((team) => team.key.toUpperCase())), [teams.data]);
+  const plugins = useMemo(() => itemPlugins(items.place, prefixes), [items.place, prefixes]);
   return (
     <ChatItemsContext value={items}>
       <Markdown text={text} className={className} components={chatItemParts} rehypePlugins={plugins} />

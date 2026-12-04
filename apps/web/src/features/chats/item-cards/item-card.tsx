@@ -12,7 +12,8 @@ import { opensHere } from "./item-links";
  * new tab, and a plain click opens the item here (`onOpen`, with the router).
  */
 
-export type ItemShape = "card" | "chip";
+/** `text`: the words as written, as a quiet link, in a run's step names (./work-line.tsx). */
+export type ItemShape = "card" | "chip" | "text";
 
 interface ItemLinkProps {
   href: string;
@@ -21,6 +22,8 @@ interface ItemLinkProps {
   ownTile?: boolean;
   facts: ItemFacts;
   onOpen: () => void;
+  /** For the `text` shape: the words that link, as the name wrote them. */
+  label?: ReactNode;
 }
 
 /** A plain click opens the item here; any other click is the browser's. */
@@ -110,12 +113,32 @@ export function ItemChipSkeleton({ className }: { className?: string }) {
   );
 }
 
-/** An item as its shape: the card or the chip. */
+/**
+ * An item named inside a line of words (a step's name, a run's summary): the words as written,
+ * a link that underlines on hover. A real link, as cards and chips are.
+ */
+export function ItemText({ href, facts, onOpen, label }: Pick<ItemLinkProps, "href" | "facts" | "onOpen" | "label">) {
+  return (
+    <a
+      href={href}
+      data-item-text={facts.kind}
+      title={[titleLine(facts), metaLine(facts)].filter(Boolean).join(" · ")}
+      onClick={(event) => openHere(event, onOpen)}
+      className="rounded-[3px] text-inherit underline decoration-border underline-offset-[3px] outline-none hover:text-foreground hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring/50"
+    >
+      {label ?? facts.title}
+    </a>
+  );
+}
+
+/** An item as its shape: the card, the chip or the words. */
 export function ItemShaped({ shape, ownTile, ...props }: ItemLinkProps & { shape: ItemShape }) {
+  if (shape === "text") return <ItemText {...props} />;
   return shape === "card" ? <ItemCard ownTile={ownTile} {...props} /> : <ItemChip {...props} />;
 }
 
-/** The shape's loading state. */
-export function ItemLoading({ shape }: { shape: ItemShape }) {
+/** The shape's loading state. Words show as written until their item is read (`fallback`). */
+export function ItemLoading({ shape, fallback }: { shape: ItemShape; fallback?: ReactNode }) {
+  if (shape === "text") return <>{fallback}</>;
   return shape === "card" ? <ItemCardSkeleton /> : <ItemChipSkeleton />;
 }

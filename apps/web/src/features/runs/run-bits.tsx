@@ -13,6 +13,7 @@ import {
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { openHere } from "@/features/chats/item-cards/item-card";
 import { displayNameAt, fileRoleAt } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import type { ActiveRunKind } from "./api";
@@ -66,13 +67,18 @@ export function WaitingLine({ label, dot = true, className }: { label: string; d
   );
 }
 
-/** One file waiting for review: its mark and name, "New" for a file the agent made, and Rewind, Keep and Open. */
+/**
+ * One file waiting for review: its mark and name, "New" for a file the agent made, and Rewind, Keep
+ * and Open. With `href` its name is a link: a plain click opens it here, ⌘ or Ctrl or the middle
+ * button in a new tab.
+ */
 export function ReviewFileRow({
   file,
   isNew = false,
   onKeep,
   onRewind,
   onOpen,
+  href,
   busy = false,
 }: {
   file: Pick<ReviewFile, "name" | "path" | "node">;
@@ -80,15 +86,27 @@ export function ReviewFileRow({
   onKeep: () => void;
   onRewind: () => void;
   onOpen: () => void;
+  href?: string;
   busy?: boolean;
 }) {
   const name = displayNameAt(file.name, file.path);
   return (
     <div role="listitem" className="group/review flex h-8 items-center gap-2 rounded-md pr-1 pl-2 hover:bg-accent">
       <NodeIcon name={file.name} mediaType={file.node.mediaType} role={fileRoleAt(file.name, file.path)} strokeWidth={1.75} className="size-3.5 shrink-0 text-muted-foreground" />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={file.path}>
-        {name}
-      </span>
+      {href ? (
+        <a
+          href={href}
+          title={file.path}
+          onClick={(event) => openHere(event, onOpen)}
+          className="min-w-0 flex-1 truncate rounded-sm text-sm text-foreground no-underline outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+        >
+          {name}
+        </a>
+      ) : (
+        <span className="min-w-0 flex-1 truncate text-sm text-foreground" title={file.path}>
+          {name}
+        </span>
+      )}
       {isNew ? <span className="shrink-0 text-xs text-muted-foreground">New</span> : null}
       <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-agent group-hover/review:hidden" />
       <span className="hidden items-center gap-0.5 group-focus-within/review:flex group-hover/review:flex">

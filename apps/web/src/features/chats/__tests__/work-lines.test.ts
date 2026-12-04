@@ -1,0 +1,380 @@
+import { partsText } from "@otterflo/agent-registry/step-names";
+import { describe, expect, it } from "vitest";
+import { applyRunEvents, emptyRunState, type RunState } from "../run-state";
+import { parseRunEvent, type Run, type RunEvent } from "../run-types";
+import {
+  liveLabel,
+  lineSummary,
+  planSummary,
+  planText,
+  runPieces,
+  runStatusLine,
+  thoughtLabel,
+  type RunPiece,
+  type WorkLine,
+} from "../work-lines";
+
+/*
+ * The approved chat flow, as plain data: everything between two of the agent's messages folds into
+ * one work line, repeats group, a card stands alone while it waits and folds in once answered,
+ * thinking opens the line, the plan sits above it, hidden steps name only their place, and the run
+ * header says how long it worked and who pays.
+ */
+
+const ALEX = { userId: "u-alex", name: "Alex Morgan" };
+const SAM = { userId: "u-sam", name: "Sam Taylor" };
+const T0 = Date.parse("2026-12-03T10:00:00.000Z");
+
+function run(partial: Partial<Run> = {}): Run {
+  return {
+    id: "run-1",
+    workspaceId: "ws",
+    kind: "chat",
+    chatId: "chat-1",
+    taskId: null,
+    agent: { id: "otterflo", name: "Otterflo", harness: "otterflo" },
+    model: { provider: "anthropic", id: "claude-sonnet-5-5" },
+    startedBy: ALEX,
+    status: "running",
+    mode: "ask_before_changes",
+    budget: { maxCostCents: 500, maxMinutes: 30 },
+    usage: { inputTokens: 0, outputTokens: 0, costCents: 0 },
+    sandbox: null,
+    summary: null,
+    error: null,
+    changedFiles: [],
+    conflicts: [],
+    contentHidden: false,
+    createdAt: "2026-12-03T10:00:00.000Z",
+    startedAt: "2026-12-03T10:00:00.000Z",
+    finishedAt: null,
+    ...partial,
+  };
+}
+
+type Raw = [string, Record<string, unknown>];
+
+/** The state after these events, each `seconds` after T0 when it says (`at`), else one second apart. */
+function stateOf(raw: Raw[]): RunState {
+  const events = raw
+    .map(([type, data], index) => parseRunEvent(type, { seq: index + 1, at: new Date(T0 + index * 1000).toISOString(), ...data }))
+    .filter((event): event is RunEvent => event !== null);
+  return applyRunEvents({ ...emptyRunState("run-1"), run: run() }, events);
+}
+
+const started: Raw = ["run.started", { run: run() }];
+const step = (stepId: string, name: string, server: string, title: string, extra: Record<string, unknown> = {}): Raw => [
+  "step.started",
+  { stepId, tool: { name, server }, title, ...extra },
+];
+const done = (stepId: string, summary = "Done", extra: Record<string, unknown> = {}): Raw => ["step.finished", { stepId, status: "ok", summary, ...extra }];
+const says = (text: string): Raw => ["message.completed", { messageId: `m-${text.length}`, text }];
+const finished: Raw = ["run.finished", { status: "finished", summary: null, usage: { inputTokens: 10, outputTokens: 5, costCents: 6 }, changedFiles: [], conflicts: [] }];
+
+const lines = (pieces: RunPiece[]): WorkLine[] => pieces.flatMap((piece) => (piece.kind === "work" ? [piece.line] : []));
+const summaryOf = (line: WorkLine) => partsText(lineSummary(line, ALEX.userId));
+const liveOf = (line: WorkLine) => partsText(liveLabel(line, ALEX.userId).parts);
+
+describe("one work line between messages", () => {
+  it("folds every step between two messages into one line, closed into what it did once the agent writes", () => {
+    const state = stateOf([
+      started,
+      step("s1", "search", "otterflo", 'Search "social media"'),
+      done("s1"),
+      step("s2", "get_task", "otterflo", "Get task", { paths: ["/Marketing/tasks/MKT-1 Find 10 social media videos.md"] }),
+      done("s2"),
+      step("s3", "read", "sandbox", "Read Marketing/brand.md", { paths: ["/Marketing/brand.md"] }),
+      done("s3"),
+      step("s4", "read", "sandbox", "Read social-video-inspiration.md", { paths: ["/Marketing/campaigns/social-video-inspiration.md"] }),
+      done("s4"),
+      says("Done. I filled the table."),
+    ]);
+    const pieces = runPieces(state);
+    expect(pieces.map((piece) => piece.kind)).toEqual(["work", "text"]);
+    const [line] = lines(pieces);
+    expect(line).toMatchObject({ live: false, stepCount: 4 });
+    expect(summaryOf(line!)).toBe('Searched your workspace for "social media", opened MKT-1 and read 2 files');
+    // The key and the files are parts that open them.
+    expect(lineSummary(line!, ALEX.userId)).toContainEqual({ text: "MKT-1", taskId: "MKT-1" });
+  });
+
+  it("starts a new line after a message the agent writes mid-run, and keeps the last one live", () => {
+    const state = stateOf([
+      started,
+      step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+      done("s1"),
+      says("Reading the brand voice first."),
+      step("s2", "websearch", "sandbox", 'Search the web for "launch videos"'),
+    ]);
+    const pieces = runPieces(state);
+    expect(pieces.map((piece) => piece.kind)).toEqual(["work", "text", "work"]);
+    const [first, second] = lines(pieces);
+    expect(first).toMatchObject({ live: false, stepCount: 1 });
+    expect(summaryOf(first!)).toBe("Read brand.md");
+    expect(second).toMatchObject({ live: true, stepCount: 1 });
+    expect(liveOf(second!)).toBe('Searching the web for "launch videos"');
+  });
+
+  it("groups repeats inside the line, and the groups open to their steps", () => {
+    const queries = ["B2B launch videos", "SaaS launch video", "short product teaser"];
+    const state = stateOf([
+      started,
+      ...queries.flatMap((query, index) => [step(`w${index}`, "websearch", "sandbox", `Search the web for "${query}"`), done(`w${index}`)]),
+      step("r1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+      done("r1"),
+      says("Found them."),
+    ]);
+    const [line] = lines(runPieces(state));
+    expect(line!.items.map((item) => item.kind)).toEqual(["group", "step"]);
+    const group = line!.items[0]!;
+    expect(group.kind === "group" ? group.steps.map((each) => each.stepId) : []).toEqual(["w0", "w1", "w2"]);
+    expect(summaryOf(line!)).toBe("Searched the web 3 times and read brand.md");
+  });
+
+  it("says the step it is on with a count of steps, and which of many it started at once", () => {
+    const urls = Array.from({ length: 10 }, (_, index) => `https://acme.example/video/${index}`);
+    const state = stateOf([
+      started,
+      step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+      done("s1"),
+      ...urls.map((url, index) => step(`f${index}`, "webfetch", "sandbox", `Fetch ${url}`, { input: { url } })),
+      done("f0"),
+      done("f1"),
+      done("f2"),
+    ]);
+    const [line] = lines(runPieces(state));
+    expect(line).toMatchObject({ live: true, stepCount: 11 });
+    expect(liveOf(line!)).toBe("Reading page 4 of 10");
+  });
+
+  it("shows a live line while the agent works before its first step, and none for a queued run", () => {
+    expect(lines(runPieces(stateOf([started])))).toEqual([expect.objectContaining({ live: true, items: [] })]);
+    expect(liveOf(lines(runPieces(stateOf([started])))[0]!)).toBe("Working");
+    expect(runPieces({ ...emptyRunState("run-1"), status: "queued" })).toEqual([]);
+  });
+
+  it("closes the last line when the run ends without writing", () => {
+    const state = stateOf([started, step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"), done("s1"), finished]);
+    expect(lines(runPieces(state))).toEqual([expect.objectContaining({ live: false, stepCount: 1 })]);
+  });
+});
+
+describe("approvals", () => {
+  const card = {
+    id: "ap-1",
+    runId: "run-1",
+    tool: "write_file",
+    title: "Save social-video-inspiration.md",
+    details: "Otterflo wants to save it.",
+    input: { path: "/Marketing/campaigns/social-video-inspiration.md" },
+    requestedFor: ALEX,
+    createdAt: "2026-12-03T10:00:05.000Z",
+    status: "pending",
+  };
+  const before: Raw[] = [
+    started,
+    step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+    done("s1"),
+    step("s2", "write_file", "otterflo", "Save /Marketing/campaigns/social-video-inspiration.md"),
+    ["approval.requested", { approval: card }],
+  ];
+
+  it("stands on its own below the line while it waits, and the line says so", () => {
+    const pieces = runPieces(stateOf(before));
+    expect(pieces.map((piece) => piece.kind)).toEqual(["work", "approval"]);
+    const [line] = lines(pieces);
+    expect(liveLabel(line!, ALEX.userId)).toEqual({ parts: ["Waiting for you"], tone: "waiting" });
+    expect(partsText(liveLabel(line!, SAM.userId).parts)).toBe("Waiting for Alex");
+  });
+
+  it("folds into the line as a step once answered, before the step it held", () => {
+    const state = stateOf([
+      ...before,
+      ["approval.resolved", { approvalId: "ap-1", status: "allowed", decision: "allow_once", by: ALEX }],
+      done("s2", "Saved version 4"),
+      says("Done."),
+    ]);
+    const pieces = runPieces(state);
+    expect(pieces.map((piece) => piece.kind)).toEqual(["work", "text"]);
+    const [line] = lines(pieces);
+    expect(line!.items.map((item) => item.kind)).toEqual(["step", "approval", "step"]);
+    const folded = line!.items[1]!;
+    expect(folded.kind === "approval" ? folded.approval.id : null).toBe("ap-1");
+    // A sentence of several keeps to the point; the step itself says "(version 4)".
+    expect(summaryOf(line!)).toBe("Read brand.md and saved social-video-inspiration.md");
+  });
+});
+
+describe("a long stretch of work", () => {
+  it("keeps what the agent did and leaves out what it only looked around at, when there is too much to say", () => {
+    const state = stateOf([
+      started,
+      step("s1", "search", "otterflo", 'Search "social media"'),
+      done("s1"),
+      step("s2", "get_task", "otterflo", "Get task", { input: { id: "MKT-1" } }),
+      done("s2"),
+      step("r1", "read", "sandbox", "Read brand.md", { paths: ["/Marketing/brand.md"] }),
+      done("r1"),
+      step("r2", "read", "sandbox", "Read table.md", { paths: ["/Marketing/table.md"] }),
+      done("r2"),
+      ...[0, 1, 2].flatMap((index): Raw[] => [step(`w${index}`, "websearch", "sandbox", `Search the web for "q${index}"`), done(`w${index}`)]),
+      ...[0, 1, 2, 3].flatMap((index): Raw[] => [step(`f${index}`, "webfetch", "sandbox", `Fetch acme.example`), done(`f${index}`)]),
+      step("s5", "write_file", "otterflo", "Save /Marketing/table.md"),
+      done("s5", "Saved version 4"),
+      step("s6", "update_task", "otterflo", "Update task", { input: { id: "MKT-1", status: "in_review" } }),
+      done("s6"),
+      says("Done."),
+    ]);
+    expect(summaryOf(lines(runPieces(state))[0]!)).toBe(
+      "Opened MKT-1, read 2 files, searched the web 3 times, read 4 pages, saved table.md and moved MKT-1 to In review",
+    );
+  });
+});
+
+describe("thinking", () => {
+  it("opens the line with Thinking while it streams, then says how long it thought, from the events' times", () => {
+    const thinking = stateOf([
+      started,
+      ["thought.delta", { text: "MKT-1 wants 10 videos. ", at: new Date(T0 + 1000).toISOString() }],
+      ["thought.delta", { text: "Read both, then search.", at: new Date(T0 + 3000).toISOString() }],
+    ]);
+    const [live] = lines(runPieces(thinking));
+    expect(live!.items[0]).toMatchObject({ kind: "thought", thought: { text: "MKT-1 wants 10 videos. Read both, then search.", done: false } });
+    expect(liveOf(live!)).toBe("Thinking");
+
+    const after = stateOf([
+      started,
+      ["thought.delta", { text: "MKT-1 wants 10 videos.", at: new Date(T0 + 1000).toISOString() }],
+      ["thought.delta", { text: " Read both.", at: new Date(T0 + 3000).toISOString() }],
+      ["step.started", { stepId: "s1", tool: { name: "read_file", server: "otterflo" }, title: "Read /Marketing/brand.md", at: new Date(T0 + 5000).toISOString() }],
+    ]);
+    const item = lines(runPieces(after))[0]!.items[0]!;
+    expect(item.kind === "thought" && thoughtLabel(item.thought)).toBe("Thought for 4s");
+    expect(liveOf(lines(runPieces(after))[0]!)).toBe("Reading brand.md");
+  });
+
+  it("says Thought alone when its times are too close to tell, and longer thinking in minutes", () => {
+    expect(thoughtLabel({ done: true, startedAt: T0, endedAt: T0 + 200 })).toBe("Thought");
+    expect(thoughtLabel({ done: true, startedAt: null, endedAt: null })).toBe("Thought");
+    expect(thoughtLabel({ done: true, startedAt: T0, endedAt: T0 + 72_000 })).toBe("Thought for 1m 12s");
+  });
+});
+
+describe("the plan line", () => {
+  const entries = [
+    { content: "Find the task and its table", status: "completed" },
+    { content: "Read the brand voice", status: "completed" },
+    { content: "Find 10 videos and check each link", status: "in_progress" },
+    { content: "Fill the table", status: "pending" },
+  ];
+
+  it("keeps the whole plan each time, and says how far along it is and what is in progress", () => {
+    const state = stateOf([started, ["plan.updated", { entries: [{ content: "Find the task", status: "in_progress" }] }], ["plan.updated", { entries }]]);
+    expect(state.plan).toHaveLength(4);
+    expect(planSummary(state.plan!)).toEqual({ done: 2, total: 4, current: "Find 10 videos and check each link" });
+    expect(planSummary(entries.map((entry) => ({ ...entry, status: "completed" as const })))).toMatchObject({ done: 4, current: "All done" });
+  });
+
+  it("shows no plan before one, nor one hidden from the reader, and gives plan steps no row", () => {
+    expect(stateOf([started]).plan).toBeNull();
+    expect(stateOf([started, ["plan.updated", { entries }], ["plan.updated", { hidden: true, sources: ["Finance"] }]]).plan).toBeNull();
+    const state = stateOf([started, step("p1", "TodoWrite", "agent", "TodoWrite"), done("p1"), step("s1", "read_file", "otterflo", "Read /Marketing/brand.md")]);
+    expect(lines(runPieces(state))[0]).toMatchObject({ stepCount: 1 });
+  });
+});
+
+describe("hidden steps", () => {
+  it("names only where a hidden step worked, live and folded, never what it did", () => {
+    const live = stateOf([
+      started,
+      ["step.started", { stepId: "h1", hidden: true, source: "Customer data" }],
+      ["step.finished", { stepId: "h1", status: "ok", hidden: true, source: "Customer data" }],
+      ["step.started", { stepId: "h2", hidden: true, source: "Customer data" }],
+    ]);
+    const [line] = lines(runPieces(live));
+    expect(liveOf(line!)).toBe("Working in Customer data");
+    const folded = stateOf([
+      started,
+      step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"),
+      done("s1"),
+      ["step.started", { stepId: "h1", hidden: true, source: "Customer data" }],
+      ["step.finished", { stepId: "h1", status: "ok", hidden: true, source: "Customer data" }],
+      ["step.started", { stepId: "h2", hidden: true, source: "Customer data" }],
+      ["step.finished", { stepId: "h2", status: "ok", hidden: true, source: "Customer data" }],
+      ["message.completed", { messageId: "m-1", hidden: true, sources: ["Customer data"] }],
+    ]);
+    const [closed] = lines(runPieces(folded));
+    expect(summaryOf(closed!)).toBe("Read brand.md and 2 steps in Customer data");
+    expect(closed!.items.map((item) => item.kind)).toEqual(["step", "hidden"]);
+  });
+
+  it("keeps a step that turns hidden when it ends from saying what it did", () => {
+    const state = stateOf([
+      started,
+      step("s1", "read_file", "otterflo", "Read /Finance/payroll.md", { paths: ["/Finance/payroll.md"] }),
+      ["step.finished", { stepId: "s1", status: "ok", hidden: true, source: "Finance" }],
+      says("Done."),
+    ]);
+    const [line] = lines(runPieces(state));
+    expect(summaryOf(line!)).toBe("A step in Finance");
+    expect(JSON.stringify(line)).not.toContain("payroll");
+  });
+
+  it("hides thinking where the agent's words would be: that it thought, never what", () => {
+    const state = stateOf([started, ["thought.delta", { hidden: true, sources: ["Finance"] }], step("s1", "read_file", "otterflo", "Read /Marketing/brand.md")]);
+    const thought = lines(runPieces(state))[0]!.items[0]!;
+    expect(thought).toMatchObject({ kind: "thought", thought: { text: "", hidden: ["Finance"], done: true } });
+  });
+});
+
+describe("the new events", () => {
+  it("reads thinking, the plan, a step's paths and input, and when an event happened", () => {
+    expect(parseRunEvent("thought.delta", { seq: 1, text: "Hmm." })).toEqual({ type: "thought.delta", seq: 1, text: "Hmm." });
+    expect(parseRunEvent("thought.delta", { seq: 2, hidden: true, sources: ["Finance"] })).toEqual({ type: "thought.delta", seq: 2, text: "", hidden: ["Finance"] });
+    expect(parseRunEvent("plan.updated", { seq: 3, entries: [{ content: " Read ", status: "in_progress" }, { content: "", status: "pending" }, { content: "Odd", status: "maybe" }] })).toEqual({
+      type: "plan.updated",
+      seq: 3,
+      entries: [
+        { content: "Read", status: "in_progress" },
+        { content: "Odd", status: "pending" },
+      ],
+    });
+    expect(parseRunEvent("plan.updated", { seq: 4 })).toBeNull();
+    expect(
+      parseRunEvent("step.started", { seq: 5, stepId: "s1", tool: { name: "read", server: "sandbox" }, title: "Read a.md", paths: ["/Marketing/a.md", "relative.md", "/Marketing/a.md"], input: { file_path: "/w/a.md" } }),
+    ).toMatchObject({ paths: ["/Marketing/a.md"], input: { file_path: "/w/a.md" } });
+    expect(parseRunEvent("step.started", { seq: 6, stepId: "s2", tool: { name: "read", server: "sandbox" }, title: "Read" })).not.toHaveProperty("paths");
+    expect(parseRunEvent("step.finished", { seq: 7, stepId: "s1", status: "ok", summary: "", paths: ["/Marketing/b.md"] })).toMatchObject({ paths: ["/Marketing/b.md"] });
+    expect(parseRunEvent("run.started", { seq: 8, run: null, at: "2026-12-03T10:00:04.000Z" })).toMatchObject({ at: T0 + 4000 });
+  });
+});
+
+describe("the run's status line", () => {
+  const base = { startedAt: "2026-12-03T10:00:00.000Z", finishedAt: null, now: T0 + 42_000, costCents: 4, planText: null };
+
+  it("says how long it has worked and what it cost, live and once it ended", () => {
+    expect(runStatusLine({ ...base, active: true })).toEqual({ text: "Working for 42s · $0.04", tone: "working" });
+    expect(runStatusLine({ ...base, active: false, finishedAt: "2026-12-03T10:01:12.000Z", costCents: 6 })).toEqual({ text: "Worked for 1m 12s · $0.06", tone: "ended" });
+    expect(runStatusLine({ ...base, active: true, costCents: null }).text).toBe("Working for 42s");
+  });
+
+  it("says the person's own Claude plan instead of a cost", () => {
+    const onPlan = run({
+      agent: { id: "claude-code", name: "Claude Code", harness: "claude-code" },
+      location: { where: "runner:r1", kind: "server", name: "Acme build server", billing: { model: "plan", compute: "own" } },
+    } as Partial<Run>);
+    expect(planText(onPlan)).toBe("Your Claude plan");
+    expect(planText(run({ sandbox: { kind: "mac", runnerId: "mac-1", name: "Alex's MacBook Pro" }, agent: { id: "claude-code", name: "Claude Code", harness: "claude-code" } }))).toBe(
+      "Your Claude plan",
+    );
+    expect(planText(run())).toBeNull();
+    expect(runStatusLine({ ...base, active: true, planText: planText(onPlan) }).text).toBe("Working for 42s · Your Claude plan");
+  });
+
+  it("says whom it waits for, in amber, while a card waits", () => {
+    expect(runStatusLine({ ...base, active: true, waiting: { mine: true, who: "Alex", title: "Save plan.md" } })).toEqual({
+      text: "Waiting for you · Save plan.md",
+      tone: "waiting",
+    });
+  });
+});

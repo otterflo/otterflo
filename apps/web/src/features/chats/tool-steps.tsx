@@ -27,7 +27,7 @@ import type { RunState, StepView } from "./run-state";
  * returned: the SQL and the rows, masked as the run's person got them.
  */
 
-function StepIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
+export function StepIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
   if (step.hidden !== undefined) {
     return <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0 text-muted-foreground" />;
   }

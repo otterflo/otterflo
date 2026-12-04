@@ -5,9 +5,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components
 import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { cn } from "@otterflo/ui/lib/utils";
-import { at } from "@/lib/links";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at, pathIn } from "@/lib/links";
+import { ChatItemsProvider } from "@/features/chats/chat-markdown";
+import { openHere } from "@/features/chats/item-cards/item-card";
 import { useNow } from "@/features/chats/use-now";
 import { useRunsStore } from "@/features/chats/use-runs";
+import { NameText } from "@/features/chats/work-line";
 import { activityItemClass } from "@/shell/activity-bar";
 import { KeepAllButtons, ReviewFileRow, RunKindIcon, SectionHeading, WaitingLine } from "./run-bits";
 import { reviewGroupLabel } from "./run-names";
@@ -32,6 +36,9 @@ export interface RunningPopoverProps {
   groups: readonly ReviewGroup[];
   now: number;
   onOpen: (row: RunningRow) => void;
+  /** A row's address, when it has one (a chat's, a task's), and a file's: real links open in a new tab too. */
+  hrefOf?: (row: RunningRow) => string | undefined;
+  fileHref?: (file: ReviewFile) => string | undefined;
   onStop: (row: RunningRow) => void;
   onKeepAll: (files: readonly ReviewFile[]) => void;
   onRewindAll: (files: readonly ReviewFile[]) => void;
@@ -40,7 +47,7 @@ export interface RunningPopoverProps {
   loading?: boolean;
 }
 
-export function RunningPopoverView({ rows, groups, now, onOpen, onStop, onKeepAll, onRewindAll, onOpenFile, loading = false }: RunningPopoverProps) {
+export function RunningPopoverView({ rows, groups, now, onOpen, hrefOf, fileHref, onStop, onKeepAll, onRewindAll, onOpenFile, loading = false }: RunningPopoverProps) {
   const files = groups.flatMap((group) => group.files);
   const summary = runningSummary(rows, files.length);
   return (
@@ -74,6 +81,7 @@ export function RunningPopoverView({ rows, groups, now, onOpen, onStop, onKeepAl
                     <ReviewFileRow
                       key={file.nodeId}
                       file={file}
+                      href={fileHref?.(file)}
                       onKeep={() => onKeepAll([file])}
                       onRewind={() => onRewindAll([file])}
                       onOpen={() => onOpenFile(file)}
@@ -98,7 +106,7 @@ export function RunningPopoverView({ rows, groups, now, onOpen, onStop, onKeepAl
           ) : (
             <div role="list" className="flex flex-col">
               {rows.map((row) => (
-                <RunningRowView key={row.id} row={row} now={now} onOpen={() => onOpen(row)} onStop={() => onStop(row)} />
+                <RunningRowView key={row.id} row={row} now={now} href={hrefOf?.(row)} onOpen={() => onOpen(row)} onStop={() => onStop(row)} />
               ))}
             </div>
           )}
@@ -108,17 +116,37 @@ export function RunningPopoverView({ rows, groups, now, onOpen, onStop, onKeepAl
   );
 }
 
-/** One run at work: its mark, what it is, what it does now (or that it waits), where, how long, what it cost, and Stop. */
-export function RunningRowView({ row, now, onOpen, onStop }: { row: RunningRow; now: number; onOpen: () => void; onStop: () => void }) {
+/**
+ * One run at work: its mark, what it is, what it does now (or that it waits), where, how long, what
+ * it cost, and Stop. The whole row opens the run; with `href` (a chat or a task) it is a real link,
+ * so ⌘ or Ctrl or the middle button opens it in a new tab. Files and tasks in its step's name open
+ * on their own.
+ */
+export function RunningRowView({ row, now, onOpen, onStop, href }: { row: RunningRow; now: number; onOpen: () => void; onStop: () => void; href?: string }) {
   const meta = [row.agentName, placeLabel(row.place), elapsedLabel(row.startedAt, now), costLabel(row.costUsd)].filter(Boolean).join(" · ");
+  // The row's link covers it (`after:`); the step's own links sit above that.
+  const opener = "min-w-0 truncate text-left text-sm font-medium text-foreground no-underline outline-none after:absolute after:inset-0 after:rounded-lg";
   return (
-    <div role="listitem" data-run={row.id} data-waiting={row.waiting ? "" : undefined} className="group/run flex items-start gap-1 rounded-lg hover:bg-accent focus-within:bg-accent">
-      <button type="button" onClick={onOpen} className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg py-2 pl-2 text-left outline-none">
+    <div
+      role="listitem"
+      data-run={row.id}
+      data-waiting={row.waiting ? "" : undefined}
+      className="group/run relative flex items-start gap-1 rounded-lg hover:bg-accent focus-within:bg-accent"
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2.5 py-2 pl-2">
         <RunKindIcon kind={row.kind} className="mt-px" />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex min-w-0 items-baseline gap-1.5">
             {row.taskKey ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{row.taskKey}</span> : null}
-            <span className="min-w-0 truncate text-sm font-medium text-foreground">{row.title}</span>
+            {href ? (
+              <a href={href} onClick={(event) => openHere(event, onOpen)} className={opener}>
+                {row.title}
+              </a>
+            ) : (
+              <button type="button" onClick={onOpen} className={opener}>
+                {row.title}
+              </button>
+            )}
           </span>
           {row.waiting ? (
             // A run that waits for the person keeps its sea; its words turn amber.
@@ -129,14 +157,16 @@ export function RunningRowView({ row, now, onOpen, onStop }: { row: RunningRow; 
           ) : (
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <HalftoneSea state={row.status === "queued" ? "done" : "working"} size="row" />
-              <span className={cn("min-w-0 truncate", row.status !== "queued" && "text-foreground")}>{row.step ?? (row.status === "queued" ? "Queued" : "Working")}</span>
+              <span className={cn("relative z-10 min-w-0 truncate", row.status !== "queued" && "text-foreground")}>
+                {row.stepParts ? <NameText parts={row.stepParts} /> : (row.step ?? (row.status === "queued" ? "Queued" : "Working"))}
+              </span>
             </span>
           )}
           <span className="truncate text-xs text-muted-foreground">{meta}</span>
         </span>
-      </button>
+      </div>
       {row.canStop ? (
-        <Button variant="ghost" size="sm" className="mt-1.5 mr-1.5" loading={row.stopping} onClick={onStop} aria-label={`Stop ${row.title}`}>
+        <Button variant="ghost" size="sm" className="relative z-10 mt-1.5 mr-1.5" loading={row.stopping} onClick={onStop} aria-label={`Stop ${row.title}`}>
           Stop
         </Button>
       ) : null}
@@ -214,13 +244,25 @@ function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[
   const store = useRunsStore();
   const review = useToReview();
   const actions = useReviewActions();
+  const { workspace } = useActiveWorkspace();
   const now = useNow(1_000, rows.length > 0);
+  const hrefOf = (row: RunningRow) => {
+    const target = openOf(row);
+    if (target.to === "chat") return pathIn(workspace.slug, at.chat({ id: target.chatId, title: target.title }));
+    if (target.to === "task") return pathIn(workspace.slug, at.task({ id: target.taskId, title: target.title }));
+    return undefined;
+  };
   return (
+    // A file or task named in a step opens in the app: the popover closes behind it.
+    <div onClickCapture={(event) => ((event.target as HTMLElement).closest("a[data-item-text]") ? onClose() : undefined)}>
+    <ChatItemsProvider>
     <RunningPopoverView
       rows={rows}
       groups={review.groups}
       now={now}
       loading={loading}
+      hrefOf={hrefOf}
+      fileHref={(file) => pathIn(workspace.slug, at.file(file.node))}
       onOpen={(row) => {
         onClose();
         const target = openOf(row);
@@ -241,5 +283,7 @@ function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[
         void navigate(at.file(file.node));
       }}
     />
+    </ChatItemsProvider>
+    </div>
   );
 }

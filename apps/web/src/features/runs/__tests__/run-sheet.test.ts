@@ -21,9 +21,9 @@ const model = (state: ReturnType<typeof stateOf>, listed = false) =>
   runSheetModel({ target: { runId: "run-fix", path: AD_PATH }, state, entry: listed ? entry() : null, viewerId: ALEX.userId, now: NOW });
 
 describe("the run sheet", () => {
-  it("shows a working run live: what it does now, how long, what it cost", () => {
+  it("shows a working run live, how long and what it cost, leaving the step to its work line", () => {
     const shown = model(stateOf(run(), STARTED), true);
-    expect(shown).toMatchObject({ kind: "fix", title: "Fixing Instagram feed ad 4:5", outcome: "working", line: "Read the Acme brand kit", waiting: null, reason: null });
+    expect(shown).toMatchObject({ kind: "fix", title: "Fixing Instagram feed ad 4:5", outcome: "working", line: "Working", waiting: null, reason: null });
     expect(shown.meta).toEqual(["Otterflo", "Otterflo cloud", "58 s", "$0.02"]);
   });
 
