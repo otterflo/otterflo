@@ -4245,6 +4245,8 @@ mod tests {
             repo: "acme/app".into(),
             base_branch: "main".into(),
             branch: "otterflo/DEV-1-fix".into(),
+            branch_made: true,
+            report: Default::default(),
             url: "http://models.otterflo.internal:4311/acme/app.git".into(),
             token: "ofg_test".into(),
             author_name: "OpenCode for Alex Morgan".into(),

@@ -776,7 +776,15 @@ impl Coding {
         let chat = ctx.run.kind == "chat";
         let opened = match (&self.git, built_in || ctx.repos.is_empty()) {
             (_, true) => Ok(Vec::new()),
-            (None, false) if self.server_repos => crate::git_worktree::server_checkouts(&ctx),
+            // This server's runner tells the API itself of the branches its run makes.
+            (None, false) if self.server_repos => {
+                crate::git_worktree::server_checkouts(&ctx).map(|mut checkouts| {
+                    for checkout in &mut checkouts {
+                        checkout.report = crate::git_worktree::BranchReport::new(self.api.clone());
+                    }
+                    checkouts
+                })
+            }
             (None, false) => Err(format!(
                 "This {} works on {}, and this runner can't check repos out (its git proxy is off).",
                 if chat { "chat" } else { "task" },
