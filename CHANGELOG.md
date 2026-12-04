@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/otterflo/otterflo/compare/v0.14.0...v0.15.0) (2026-12-04)
+
+
+### Features
+
+* **ui:** color themes: Kelp, Riverbed, Sandbar and Pebble ([#56](https://github.com/otterflo/otterflo/issues/56)) ([f3c0781](https://github.com/otterflo/otterflo/commit/f3c07815793edafdfde3b9287ae082ee855da5f5))
+
 ## [0.14.0](https://github.com/otterflo/otterflo/compare/v0.13.0...v0.14.0) (2026-12-04)
 
 
