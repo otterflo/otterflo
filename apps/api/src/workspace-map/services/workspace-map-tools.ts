@@ -1,11 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { AppError } from '../../common/lib/errors.js';
 import { normalizePath, ToolError } from '../../mcp/lib/paths.js';
 import type { RunReach } from '../../search/lib/scope.js';
 import type { DescribeFolderToolInput, WorkspaceMapToolInput, WorkspaceMapToolset } from '../lib/mcp-tools.js';
 import { renderMap } from '../lib/render.js';
-import type { MapView } from '../lib/view.js';
+import { type MapView, TOP } from '../lib/view.js';
 import { RepoFoldersService } from './repo-folders.service.js';
 import { MAX_ANSWER_FOLDERS, nothingAt, personIntro, WorkspaceMapService } from './workspace-map.service.js';
 
@@ -15,6 +16,8 @@ export interface WorkspaceMapToolContext {
   workspaceId: string;
   /** What a run token's run reaches (src/mcp/lib/run-scope.ts); null for an API key. */
   reach: () => Promise<RunReach | null>;
+  /** Each folder's page in the app (`url` in describe_folder), so an agent can link the folders it names. */
+  links?: WorkspaceLinksSource;
 }
 
 /**
@@ -59,15 +62,21 @@ export class WorkspaceMapToolsFactory {
 
   private async describe(context: WorkspaceMapToolContext, input: DescribeFolderToolInput): Promise<unknown> {
     const path = normalizePath(input.path);
-    const { view, who } = await this.view(context);
+    const [{ view, who }, links] = await Promise.all([this.view(context), linksFrom(context.links)]);
     const folder = view.resolve(path);
     if (!folder) throw new ToolError(nothingAt(path, who));
+    /** A folder's page in the app (a project's and a design's folder too); the top has none. */
+    const urlAt = (at: string) => {
+      const found = links ? view.resolve(at) : null;
+      return links && found && found !== TOP ? { url: links.file(found) } : {};
+    };
     const shown = view.toView(folder, 1, { folders: MAX_ANSWER_FOLDERS, truncated: false });
     // A repo folder: its open pull requests, as Reads keeps them (contracts/workspace-map.md, "Repository folders").
     if (shown.repo) shown.repo = { ...shown.repo, openPullRequests: await this.repos.openPullRequests(context.workspaceId, shown.path).catch(() => null) };
     return {
       ...shown,
-      children: (shown.children ?? []).map(({ note: _note, keyFiles: _keyFiles, databases: _databases, children: _children, ...child }) => child),
+      ...urlAt(shown.path),
+      children: (shown.children ?? []).map(({ note: _note, keyFiles: _keyFiles, databases: _databases, children: _children, ...child }) => ({ ...child, ...urlAt(child.path) })),
       builtAt: view.map.builtAt,
     };
   }

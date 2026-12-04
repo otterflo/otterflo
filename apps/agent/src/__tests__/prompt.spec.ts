@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIX_LINE, instructionsFor, messagesFor } from '../prompt.js';
+import { FIX_LINE, instructionsFor, LINK_LINE, messagesFor } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -60,6 +60,15 @@ describe('the prompt', () => {
     expect(prompt).toContain("End with one short, plain sentence: what you fixed, or why it can't be fixed.");
     expect(prompt).not.toContain('post_message');
     expect(prompt).not.toContain('Answer in the chat.');
+  });
+
+  it('tells chat and task runs to link what they mention with the url its tool gave; a fix run talks to nobody', () => {
+    const now = new Date('2026-12-03T12:00:00Z');
+    expect(LINK_LINE).toContain('link it with the url its tool gave, such as [MKT-1 Find 10 social media videos](url)');
+    expect(instructionsFor(file('chat'), { now })).toContain(LINK_LINE);
+    expect(instructionsFor(file('task'), { now })).toContain(LINK_LINE);
+    expect(instructionsFor(file('chat', true), { now, canPost: true })).toContain(LINK_LINE);
+    expect(instructionsFor(file('fix', true), { now, canPost: true })).not.toContain(LINK_LINE);
   });
 
   it('ends with the workspace map when the run file has one', () => {

@@ -1,0 +1,121 @@
+import type { MouseEvent, ReactNode } from "react";
+import { Card } from "@otterflo/ui/components/card";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
+import { cn } from "@otterflo/ui/lib/utils";
+import type { ItemFacts } from "./item-views";
+import { opensHere } from "./item-links";
+
+/*
+ * An item in a chat answer (W04): a card when its link stands alone, a chip inside a sentence.
+ * A card is one title line and one meta line, the whole card one link; a chip is the item's icon
+ * and name, cut short. Both are real links, so ⌘-click, Ctrl-click and the middle button open a
+ * new tab, and a plain click opens the item here (`onOpen`, with the router).
+ */
+
+export type ItemShape = "card" | "chip";
+
+interface ItemLinkProps {
+  href: string;
+  icon: ReactNode;
+  /** The icon is a tile of its own (a provider's logo): the card shows it as it is. */
+  ownTile?: boolean;
+  facts: ItemFacts;
+  onOpen: () => void;
+}
+
+/** A plain click opens the item here; any other click is the browser's. */
+export function openHere(event: MouseEvent<HTMLAnchorElement>, onOpen: () => void): void {
+  if (!opensHere(event)) return;
+  event.preventDefault();
+  onOpen();
+}
+
+const metaLine = (facts: ItemFacts) => facts.meta.join(" · ");
+const titleLine = (facts: ItemFacts) => (facts.prefix ? `${facts.prefix} ${facts.title}` : facts.title);
+
+export function ItemCard({ href, icon, ownTile = false, facts, onOpen }: ItemLinkProps) {
+  const meta = metaLine(facts);
+  return (
+    <a
+      href={href}
+      data-item-card={facts.kind}
+      title={titleLine(facts)}
+      onClick={(event) => openHere(event, onOpen)}
+      className="group/item block w-full max-w-[520px] rounded-xl no-underline outline-none"
+    >
+      <Card
+        size="sm"
+        className="h-[52px] flex-row items-center gap-2.5 px-3 transition-colors group-hover/item:bg-accent group-focus-visible/item:border-border-focus group-focus-visible/item:bg-accent"
+      >
+        {ownTile ? (
+          icon
+        ) : (
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-[7px] border border-border bg-muted text-foreground [&_svg]:size-4">
+            {icon}
+          </span>
+        )}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="flex min-w-0 items-center gap-1.5 text-sm leading-[18px] font-medium text-foreground">
+            {facts.prefix ? <span className="shrink-0 font-normal text-muted-foreground">{facts.prefix}</span> : null}
+            <span className="truncate">{facts.title}</span>
+          </span>
+          {meta ? <span className="truncate text-xs leading-4 text-muted-foreground">{meta}</span> : null}
+        </span>
+      </Card>
+    </a>
+  );
+}
+
+export function ItemChip({ href, icon, facts, onOpen }: Omit<ItemLinkProps, "ownTile">) {
+  return (
+    <a
+      href={href}
+      data-item-chip={facts.kind}
+      title={[titleLine(facts), metaLine(facts)].filter(Boolean).join(" · ")}
+      onClick={(event) => openHere(event, onOpen)}
+      className="inline-flex h-5 max-w-72 items-center gap-1 rounded-sm border border-border bg-background px-1.5 align-bottom text-xs leading-4 text-foreground no-underline outline-none hover:bg-accent focus-visible:border-border-focus focus-visible:bg-accent [&_svg]:size-3.5"
+    >
+      <span className="flex shrink-0 items-center">{icon}</span>
+      {facts.prefix ? <span className="shrink-0 text-muted-foreground">{facts.prefix}</span> : null}
+      <span className="truncate">{facts.title}</span>
+    </a>
+  );
+}
+
+/** An item while it loads: the card's size, its two lines as bars. */
+export function ItemCardSkeleton() {
+  return (
+    <Card size="sm" aria-busy="true" aria-label="Loading" data-item-card="loading" className="h-[52px] w-full max-w-[520px] flex-row items-center gap-2.5 px-3">
+      <Skeleton className="size-7 shrink-0 rounded-[7px]" />
+      <span className="flex min-w-0 flex-1 flex-col gap-2">
+        <Skeleton className="h-2.5 w-48" />
+        <Skeleton className="h-2 w-32" />
+      </span>
+    </Card>
+  );
+}
+
+/**
+ * A chip while it loads, the chip's size. A span (chips sit in sentences), drawn as the kit's
+ * Skeleton draws its bars.
+ */
+export function ItemChipSkeleton({ className }: { className?: string }) {
+  return (
+    <span
+      aria-busy="true"
+      aria-label="Loading"
+      data-item-chip="loading"
+      className={cn("inline-block h-5 w-28 animate-pulse rounded-sm bg-accent align-bottom motion-reduce:animate-none", className)}
+    />
+  );
+}
+
+/** An item as its shape: the card or the chip. */
+export function ItemShaped({ shape, ownTile, ...props }: ItemLinkProps & { shape: ItemShape }) {
+  return shape === "card" ? <ItemCard ownTile={ownTile} {...props} /> : <ItemChip {...props} />;
+}
+
+/** The shape's loading state. */
+export function ItemLoading({ shape }: { shape: ItemShape }) {
+  return shape === "card" ? <ItemCardSkeleton /> : <ItemChipSkeleton />;
+}

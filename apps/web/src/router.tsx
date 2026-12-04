@@ -301,6 +301,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/github",
         component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
       }),
+      // Items in chat answers as cards and chips, every kind and state (features/chats/item-cards/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/chat-items",
+        component: lazyRouteComponent(() => import("@/features/chats/item-cards/dev-gallery"), "ChatItemsGallery"),
+      }),
     ]
   : [];
 

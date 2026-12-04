@@ -17,6 +17,7 @@ import { mcpResource, workspaceResource } from '../../agent-connections/lib/mcp-
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { mcpCredentialFromHeaders } from '../../auth/lib/api-key-header.js';
+import { workspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { Keyring } from '../../encryption/lib/keyring.js';
 import { rotatingRequestStateCodec } from '../lib/rotating-state-codec.js';
 import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
@@ -323,21 +324,38 @@ export class McpController {
     }
     // post_message: listed only for a run token whose run has posts (contracts/agent-runs.md).
     const posts = run && usesTools(body) && (await run()).posts ? () => this.postsFor(actor, agent, team, run) : undefined;
+    // Items' pages in the app, as `url` in the tools' answers, so agents link what they mention:
+    // the workspace's address is read once, when a tool first needs it.
+    const links: WorkspaceLinksSource = once(async () => {
+      const membership = await this.access.membership(actor, actor.apiKey!.workspaceId);
+      return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
+    });
     const build: BuildServer = () => createMcpServer(
-      () => this.files(actor, agent, team, run),
-      () => this.tasks(actor, agent, team),
+      () => this.files(actor, agent, team, run, links),
+      () => this.tasks(actor, agent, team, links),
       gate,
-      () => this.search(actor, agent, team, run),
+      () => this.search(actor, agent, team, run, links),
       // A task run reaches the sources in its task's team folder only (contracts/data-sources.md).
-      () => this.sourceTools.for(actor, async () => {
-        const scope = await team();
-        return scope ? { rootId: scope.rootId, name: scope.name } : null;
-      }),
+      () =>
+        this.sourceTools.for(
+          actor,
+          async () => {
+            const scope = await team();
+            return scope ? { rootId: scope.rootId, name: scope.name } : null;
+          },
+          links,
+        ),
       // A run a routine started can't create or change routines; a task run keeps to its team.
-      () => this.routineTools.for(actor, run, async () => {
-        const scope = await team();
-        return scope ? { id: scope.id, name: scope.name } : null;
-      }),
+      () =>
+        this.routineTools.for(
+          actor,
+          run,
+          async () => {
+            const scope = await team();
+            return scope ? { id: scope.id, name: scope.name } : null;
+          },
+          links,
+        ),
       posts,
       // The comment tools resolve paths and comments as the files tools do: a task run reaches its team only.
       () =>
@@ -355,6 +373,7 @@ export class McpController {
         workspaceId: actor.apiKey!.workspaceId,
         storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
         writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+        links,
       }),
       // design_bind_data and design_unbind: the design tools' access, and a task run's sources are its team folder's only.
       () =>
@@ -378,7 +397,7 @@ export class McpController {
           storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
         }),
       // workspace_map and describe_folder: a task run reaches its task's team folder only (contracts/workspace-map.md).
-      () => this.workspaceMap(actor, team, run),
+      () => this.workspaceMap(actor, team, run, links),
       // read_document and convert_document: the file tools' files, so a task run reaches its team only, and
       // convert_document saves as write_file does (write scope, repo folders) (contracts/documents.md).
       () => this.documentTools.for({ files: () => this.files(actor, agent, team, run) }),
@@ -402,6 +421,7 @@ export class McpController {
           // A connection's or a key's write that asks gets a card too (contracts/agents-anywhere.md, "Rules").
           local: local?.session ?? null,
           signal: hangUp.signal,
+          links,
         }),
       // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
       () => this.instructionTools.for({ actor, agent, run, team, signal: hangUp.signal }),
@@ -656,11 +676,14 @@ export class McpController {
     agent: ActingAgent,
     team: () => Promise<RunTeam | null>,
     run: (() => Promise<Run>) | null,
+    links?: WorkspaceLinksSource,
   ): Promise<WorkspaceFiles> {
     const session = this.storage.withToken(await this.storageToken(actor, agent, team, run));
     // A run kept to one folder (onboarding's company knowledge run) changes files there only; a fix run, its one file.
     const scope = run ? (await run()).writeScope : null;
     const files = scope ? new ScopedWorkspaceFiles(session, scope) : new WorkspaceFiles(session);
+    // Files' and folders' pages in the app, as `url` in listings, reads and writes.
+    if (links) files.links = links;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (run) files.seesImages = seesImages((await run()).model);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
@@ -702,15 +725,28 @@ export class McpController {
   }
 
   /** search and grep_files as the key's owner, or the run's person with what the run reaches (contracts/search.md). */
-  private search(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
+  private search(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    run: (() => Promise<Run>) | null,
+    links?: WorkspaceLinksSource,
+  ): SearchToolset {
     // grep_files in a repo folder scans the repo (contracts/github.md, "Agents' file tools in a repo folder").
-    return withRepoGrep(this.searchToolset(actor, agent, team, run), this.repoFiles, this.repoContext(actor, team, run));
+    return withRepoGrep(this.searchToolset(actor, agent, team, run, links), this.repoFiles, this.repoContext(actor, team, run));
   }
 
-  private searchToolset(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
+  private searchToolset(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    run: (() => Promise<Run>) | null,
+    links?: WorkspaceLinksSource,
+  ): SearchToolset {
     return this.searchTools.for({
       actor,
       workspaceId: actor.apiKey!.workspaceId,
+      links,
       reach: async () => {
         if (!run) return null;
         const record = await run();
@@ -726,10 +762,11 @@ export class McpController {
   }
 
   /** workspace_map and describe_folder as the key's owner, or the run's person with what the run reaches. */
-  private workspaceMap(actor: Actor, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): WorkspaceMapToolset {
+  private workspaceMap(actor: Actor, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null, links?: WorkspaceLinksSource): WorkspaceMapToolset {
     return this.mapTools.for({
       actor,
       workspaceId: actor.apiKey!.workspaceId,
+      links,
       reach: async () => {
         if (!run) return null;
         const record = await run();
@@ -742,9 +779,9 @@ export class McpController {
   }
 
   /** The task tools as the key's owner and this agent; a task run's, kept to its team. */
-  private tasks(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>): TaskToolset {
+  private tasks(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, links?: WorkspaceLinksSource): TaskToolset {
     const workspaceId = actor.apiKey!.workspaceId;
-    const tools = this.taskTools.for(actor, agent, workspaceId);
+    const tools = this.taskTools.for(actor, agent, workspaceId, links);
     return actor.run ? teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId)) : tools;
   }
 }

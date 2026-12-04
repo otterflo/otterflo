@@ -1,13 +1,14 @@
 import { Client } from '@modelcontextprotocol/client';
 import { InMemoryTransport } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
+import { workspaceLinks } from '../../../common/lib/app-links.js';
 import { FileTooLargeError, StorageError } from '../../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../../storage/services/storage-public.client.js';
 import type { Author, CommitResult, StorageNode, StorageVersion, TreeQuery } from '../../../storage/lib/storage.types.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { OTTERFLO_TOOLS } from '../../../tool-rules/lib/tool-catalog.js';
 import { agentFromClientInfo } from '../agent.js';
-import { createMcpServer } from '../mcp-server.js';
+import { createMcpServer, LINK_ITEMS, MCP_INSTRUCTIONS } from '../mcp-server.js';
 import { decodeText, mediaTypeFor, normalizePath, ToolError } from '../paths.js';
 import { type RunTeam, type TaskToolset, teamScopedTasks } from '../run-scope.js';
 import type { ToolGate } from '../tool-gate.js';
@@ -270,6 +271,59 @@ describe('WorkspaceFiles', () => {
   it('describes authors', () => {
     expect(describeAuthor({ userId: 'u', name: 'Alex Morgan', agent: null })).toBe('Alex Morgan');
     expect(describeAuthor({ userId: 'u', name: 'Alex Morgan', agent: { id: 'codex', name: 'Codex' } })).toBe('Codex for Alex Morgan');
+  });
+});
+
+describe("the file tools give each file and folder its page in the app (url)", () => {
+  const WEB = 'https://app.acme.example';
+  const links = workspaceLinks(WEB, 'acme');
+  const linked = () => {
+    const made = files();
+    made.files.links = async () => links;
+    return made;
+  };
+
+  it('list_files, search_files, read_file and write_file answer with url', async () => {
+    const { files: workspace } = linked();
+    const written = await workspace.writeFile({ path: '/General/notes/plan.md', content: '# Plan' });
+    expect(written).toEqual({ path: '/General/notes/plan.md', version: 1, size: 6, created: true, url: links.file({ id: '/General/notes/plan.md', name: 'plan.md' }) });
+    expect((await workspace.writeFile({ path: '/General/notes/plan.md', content: '# Plan 2', baseVersion: 1 })).url).toBe(written.url);
+
+    const listing = await workspace.listFiles({ path: '/General', depth: 2 });
+    expect(listing).toMatchObject({ path: '/General', url: links.file({ id: 'root', name: 'General' }) });
+    expect(listing.entries.map((entry) => [entry.path, entry.url])).toEqual([
+      ['/General/notes', links.file({ id: '/General/notes', name: 'notes' })],
+      ['/General/notes/plan.md', written.url],
+    ]);
+    expect((await workspace.searchFiles({ query: 'plan' })).matches.map((match) => match.url)).toEqual([written.url]);
+    const read = await workspace.readFile({ path: '/General/notes/plan.md' });
+    expect(read.meta).toMatchObject({ path: '/General/notes/plan.md', version: 2, url: written.url });
+    expect(read.text).toBe('# Plan 2');
+  });
+
+  it('answers without url when the server has no links, or they fail', async () => {
+    const { files: workspace } = files();
+    expect(await workspace.writeFile({ path: '/General/a.md', content: 'x' })).not.toHaveProperty('url');
+    workspace.links = () => Promise.reject(new Error('No workspace.'));
+    expect((await workspace.listFiles({ path: '/' })).entries.every((entry) => entry.url === undefined)).toBe(true);
+    expect((await workspace.readFile({ path: '/General/a.md' })).meta).not.toHaveProperty('url');
+  });
+
+  it('sends url through the MCP server, and tells agents to link what they mention', async () => {
+    const { files: workspace } = linked();
+    await workspace.writeFile({ path: '/General/plan.md', content: 'x' });
+    const server = createMcpServer(async () => workspace, () => ({}) as TaskTools);
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+    await server.connect(serverSide);
+    const client = new Client({ name: 'test', version: '1' });
+    await client.connect(clientSide);
+    const result = await client.callTool({ name: 'list_files', arguments: { path: '/General' } });
+    const listed = JSON.parse((result.content as Array<{ text: string }>)[0]!.text) as { entries: Array<{ path: string; url: string }> };
+    expect(listed.entries).toEqual([expect.objectContaining({ path: '/General/plan.md', url: links.file({ id: '/General/plan.md', name: 'plan.md' }) })]);
+    expect(client.getInstructions()).toBe(MCP_INSTRUCTIONS);
+    expect(MCP_INSTRUCTIONS).toContain(LINK_ITEMS);
+    expect(LINK_ITEMS).toContain('[MKT-1 Find 10 social media videos](url)');
+    await client.close();
   });
 });
 
