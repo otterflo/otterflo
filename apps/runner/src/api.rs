@@ -147,6 +147,19 @@ pub trait Api: Send + Sync {
         let _ = (run_id, push);
         Ok(())
     }
+    /// The run made the conversation's branch in one of its checkouts, or pushed it
+    /// (`POST /internal/runs/:runId/github/branches`, contracts/github.md, "Checkouts"): told once
+    /// per repo per run, for a repo whose context said `branchMade: false`. The API answers
+    /// `{ mountId, branch, baseBranch }`.
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        let _ = (run_id, mount_id, branch);
+        Ok(())
+    }
     /// A server's run, for the deployment's git proxy to take its tokens
     /// (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md, "Repos on a
     /// server"): `404` for any run that isn't a server's, `409` once it ended. Never log it.
@@ -596,6 +609,20 @@ impl Api for ApiClient {
             .map_err(|(error, _)| error)
     }
 
+    /// Tried again while the API is down, as a push's report is.
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "mountId": mount_id, "branch": branch });
+        self.post_json(&self.path(run_id, "/github/branches"), &body)
+            .await
+            .map(|_| ())
+            .map_err(|(error, _)| error)
+    }
+
     /// A server's run for the git proxy, tried again while the API is down.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let bytes = self
@@ -831,6 +858,51 @@ mod tests {
             LEDGER_UNREACHABLE
         );
         assert_eq!(calls.load(Ordering::SeqCst), 3);
+    }
+
+    /// contracts/github.md, "Checkouts": a branch the run made goes to the run's own route, with
+    /// the repo's mount and the branch's name; a remote runner's, under its lease's routes.
+    #[tokio::test]
+    async fn tells_the_api_of_a_made_branch_on_the_runs_route() {
+        let heard: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push((
+                    uri.path().to_string(),
+                    serde_json::from_str(&body).unwrap(),
+                ));
+                (
+                    axum::http::StatusCode::OK,
+                    serde_json::json!({ "mountId": "m-1", "branch": "otterflo/DEV-12-fix-login", "baseBranch": "main" }).to_string(),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let body = serde_json::json!({ "mountId": "m-1", "branch": "otterflo/DEV-12-fix-login" });
+        ApiClient::new(&url, "t")
+            .unwrap()
+            .git_branch_made("r-1", "m-1", "otterflo/DEV-12-fix-login")
+            .await
+            .unwrap();
+        ApiClient::for_run(&url, "ofrl_lease")
+            .unwrap()
+            .git_branch_made("r-2", "m-1", "otterflo/DEV-12-fix-login")
+            .await
+            .unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (
+                    "/internal/runs/r-1/github/branches".to_string(),
+                    body.clone()
+                ),
+                ("/v1/runner/runs/r-2/github/branches".to_string(), body),
+            ]
+        );
     }
 
     #[test]

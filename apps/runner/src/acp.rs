@@ -651,6 +651,9 @@ struct Session {
     /// While the agent loads the session's last ACP session (`session/load`), it replays that
     /// conversation: none of it becomes this run's events.
     loading: AtomicBool,
+    /// The run's checkouts still without the conversation's branch: an edit or `git commit` the
+    /// agent finished makes it there (contracts/github.md, "Checkouts"). None: none waits.
+    branches: Option<Arc<crate::git_worktree::BranchWatch>>,
 }
 
 fn strip_nulls(update: &Value) -> Map<String, Value> {
@@ -959,6 +962,16 @@ impl Session {
             if let Some(summary) = refused {
                 self.finish(&mut state, &id, StepStatus::Denied, summary.into());
                 return;
+            }
+        }
+        if status == "completed"
+            && let Some(branches) = &self.branches
+        {
+            let tool = &state.steps[&id].tool;
+            if tool.server == SANDBOX_SERVER
+                && crate::git_worktree::may_branch(&tool.rule_key, &call)
+            {
+                branches.poke();
             }
         }
         if status == "completed" {
@@ -1602,6 +1615,16 @@ impl Harness for AcpHarness {
                     .spawn(&agent.command, Some(&session_run.workdir), &env)
                     .await
                     .map_err(|e| e.message)?;
+                // The agent's own tools only: the built-in agent's are the workspace's.
+                let branches = (!agent.tools_from_meta)
+                    .then(|| {
+                        crate::git_worktree::BranchWatch::of_run(
+                            sandbox.clone(),
+                            &session_run.run_id,
+                            &session_run.workdir,
+                        )
+                    })
+                    .flatten();
                 let session = Arc::new(Session {
                     run: session_run,
                     agent_name: agent.name,
@@ -1612,6 +1635,7 @@ impl Harness for AcpHarness {
                     canceled: CancellationToken::new(),
                     prompting: AtomicBool::new(false),
                     loading: AtomicBool::new(false),
+                    branches,
                 });
                 let (connection, stderr, reading) = Connection::start(process, session.clone());
                 let outcome = execute(
@@ -2619,6 +2643,138 @@ mod tests {
                 assert!(text.contains(note.unwrap()), "{text}");
             }
         }
+    }
+
+    /// contracts/github.md, "Checkouts": a repo whose branch isn't made yet gets it on the agent's
+    /// first finished edit, mid-run, and the API hears of it then, once. A command that commits
+    /// nothing makes no branch, and later edits nothing more. The checkout and the branch are made
+    /// by the scripts' real git, on this machine.
+    #[tokio::test]
+    async fn the_agents_first_edit_makes_the_conversations_branch_mid_run() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        use crate::git_worktree::{BRANCH, BranchReport, Checkout};
+        const RUN: &str = "run-branch-on-first-edit";
+        const BRANCH_NAME: &str = "otterflo/DEV-12-fix-login";
+        let dir = TempDir::new("acp-branch");
+        let root = dir.0.clone();
+        sh(&root, "git init -q --bare -b main app.git && git init -q -b main seed && cd seed && printf 'one\\n' > a.txt && git add -A && git commit -q -m First && git push -q ../app.git main").await;
+        let workdir = root.join("workspace");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let api = Arc::new(crate::git_worktree::tests::HeardBranches::default());
+        crate::git_worktree::register(
+            RUN,
+            vec![Checkout {
+                mount_id: "m-1".into(),
+                relative: "app".into(),
+                repo: "acme/app".into(),
+                base_branch: "main".into(),
+                branch: BRANCH_NAME.into(),
+                branch_made: false,
+                report: BranchReport::new(api.clone()),
+                url: root.join("app.git").display().to_string(),
+                token: "ofg_test".into(),
+                author_name: "OpenCode for Alex Morgan".into(),
+                author_email: "agents@otterflo.invalid".into(),
+                commit_message: "DEV-12 Fix login".into(),
+                sparse: false,
+                server: None,
+            }],
+        );
+        let file = workdir.join("app/a.txt").display().to_string();
+        let made_mid_run = Arc::new(AtomicBool::new(false));
+        let (heard, made) = (api.clone(), made_mid_run.clone());
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let (file, heard, made) = (file.clone(), heard.clone(), made.clone());
+            Box::pin(async move {
+                c.tool(json!({ "toolCallId": "call_0", "name": "shell", "kind": "execute", "status": "pending", "rawInput": { "command": "git status" } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_0", "status": "completed" }));
+                c.tool(json!({ "toolCallId": "call_1", "name": "edit", "kind": "edit", "status": "pending", "rawInput": { "filePath": file } }));
+                std::fs::write(&file, "one, edited\n").unwrap();
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed" }));
+                for _ in 0..200 {
+                    if !heard.heard().is_empty() {
+                        made.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                c.tool(json!({ "toolCallId": "call_2", "name": "write", "kind": "edit", "status": "pending", "rawInput": { "filePath": file } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_2", "status": "completed" }));
+                c.say("Edited the file.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, provider) = make(opencode(), fake.clone());
+        // The scripts run on this machine; the rest is the fake sandbox's.
+        let spawned = fake.clone();
+        *provider.configure.lock().unwrap() = Box::new(move |sandbox| {
+            let fake = spawned.clone();
+            *sandbox.on_spawn.lock().unwrap() = Some(Box::new(move |_, _| fake.process()));
+            *sandbox.on_exec.lock().unwrap() = Some(Box::new(|command, options| {
+                if command.len() < 3 || command[0] != "sh" || command[1] != "-c" {
+                    return None;
+                }
+                let out = std::process::Command::new(&command[0])
+                    .args(&command[1..])
+                    .current_dir(options.cwd.as_deref().unwrap_or("/"))
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_AUTHOR_NAME", "OpenCode for Alex Morgan")
+                    .env("GIT_AUTHOR_EMAIL", "agents@otterflo.invalid")
+                    .env("GIT_COMMITTER_NAME", "OpenCode for Alex Morgan")
+                    .env("GIT_COMMITTER_EMAIL", "agents@otterflo.invalid")
+                    .output()
+                    .unwrap();
+                Some(crate::sandbox::ExecResult {
+                    exit_code: out.status.code().unwrap_or(-1) as i64,
+                    stdout: out.stdout,
+                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                    truncated: false,
+                })
+            }));
+        });
+        let result = harness
+            .run(
+                crate::harness::HarnessRun {
+                    run_id: RUN.into(),
+                    workdir: workdir.display().to_string(),
+                    ..run(
+                        model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                        base_rules(),
+                    )
+                },
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        crate::git_worktree::forget(RUN);
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert!(
+            made_mid_run.load(Ordering::SeqCst),
+            "the branch was made while the agent worked"
+        );
+        assert_eq!(
+            api.heard(),
+            [(RUN.to_string(), "m-1".to_string(), BRANCH_NAME.to_string())]
+        );
+        let sandbox = provider.created.lock().unwrap()[0].1.clone();
+        let checks = sandbox
+            .execs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.get(2).is_some_and(|script| script == BRANCH))
+            .count();
+        assert_eq!(checks, 1, "one check: after the first edit only");
+        // The run's end committed the edit on the branch and pushed it.
+        assert_eq!(
+            sh(
+                &root.join("app.git"),
+                &format!("git log -1 --format=%s refs/heads/{BRANCH_NAME}")
+            )
+            .await,
+            "DEV-12 Fix login"
+        );
     }
 
     #[tokio::test]

@@ -583,6 +583,20 @@ impl Api for RemoteRuns {
     ) -> Result<crate::secrets::SecretValues, ApiError> {
         self.client(run_id)?.secret_values(run_id, refs).await
     }
+
+    /// A branch this server's run made (`POST /v1/runner/runs/:runId/github/branches`, with its
+    /// lease): the deployment's git proxy reports its pushes, but only the run sees a branch it
+    /// made and didn't push.
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        self.client(run_id)?
+            .git_branch_made(run_id, mount_id, branch)
+            .await
+    }
 }
 
 /// A remote runner's events: each run's, posted with its lease, in the order its sink writes them.
