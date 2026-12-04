@@ -8,7 +8,9 @@ import { useCommandPalette } from "./command-palette-state";
 import { LayoutControls } from "./layout-controls";
 
 /**
- * The title bar (W04, W77, W78): 38 high on the sidebar gray. The otter at the left, the command
+ * The title bar (W04, W77, W78): 38 high on the sidebar gray. The otter at the left (in a browser,
+ * 20 px in, so it centers over the 60 px activity bar's icons; in the Otterflo app, after the
+ * traffic lights, on their line), the command
  * search in the middle (⌘K), and the page's layout buttons at the right (./layout-controls).
  * Workspaces and the account are the workspace square's menu at the bottom of the activity bar
  * (W75, ./account-menu).
@@ -19,7 +21,7 @@ export function TitleBar() {
   return (
     <header
       data-tauri-drag-region={desktop ? "deep" : undefined}
-      className={cn("flex h-[38px] shrink-0 items-center border-b border-border bg-sidebar pr-2.5", desktop ? "pl-[86px] select-none" : "pl-3")}
+      className={cn("flex h-[38px] shrink-0 items-center border-b border-border bg-sidebar pr-2.5", desktop ? "pl-[86px] select-none" : "pl-5")}
     >
       <div className="flex min-w-0 flex-1 items-center">
         <OtterMark size={20} title="Otterflo" />

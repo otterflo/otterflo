@@ -206,7 +206,8 @@ function ItemBoard() {
   return (
     <div className="flex items-end gap-6">
       {[
-        { label: "Quiet", summary: runningSummary([], 0) },
+        { label: "Nothing (hidden)", summary: runningSummary([], 0) },
+        { label: "Review only", summary: runningSummary([], 4) },
         { label: "Working", summary: runningSummary(working, 0) },
         { label: "Waiting", summary: runningSummary(waiting, 0) },
         { label: "+4 to review", summary: runningSummary(working, 4) },

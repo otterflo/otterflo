@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseArtboard, parseTokens } from "@otterflo/design";
+import { parseArtboard } from "@otterflo/design";
 import { artboardProblem, manifestProblem } from "../problems";
 
 describe("a design's problems", () => {
@@ -17,14 +17,13 @@ describe("a design's problems", () => {
     });
 
   it("says what fails on an artboard: its size, and what the cleanup took out", () => {
-    expect(artboardProblem(board("width: 1080px; height: 1080px;"), null, 0)).toBeNull();
-    expect(artboardProblem(board("width: 1000px; height: 1080px;"), null, 0)).toBe("Instagram post doesn't pass its checks: not Instagram post size.");
-    expect(artboardProblem(board("width: 1080px; height: 1080px;"), null, 2)).toBe("Instagram post doesn't pass its checks: the cleanup took out 2 parts.");
+    expect(artboardProblem(board("width: 1080px; height: 1080px;"), 0)).toBeNull();
+    expect(artboardProblem(board("width: 1000px; height: 1080px;"), 0)).toBe("Instagram post doesn't pass its checks: not Instagram post size.");
+    expect(artboardProblem(board("width: 1080px; height: 1080px;"), 2)).toBe("Instagram post doesn't pass its checks: the cleanup took out 2 parts.");
   });
 
-  it("counts off-brand colors when there is a kit", () => {
-    const kit = parseTokens(JSON.stringify({ colors: [{ name: "Indigo", role: "primary", value: "#4F46E5" }], fonts: [] }));
-    const problem = artboardProblem(board("width: 1080px; height: 1080px;"), kit, 0);
-    expect(problem).toMatch(/^Instagram post doesn't pass its checks: \d+ off-brand colors?\.$/);
+  it("never counts colors or fonts outside the brand kit as a problem (the canvas doesn't mark them)", () => {
+    // #FF00AA is in no kit, and the artboard is still fine.
+    expect(artboardProblem(board("width: 1080px; height: 1080px; font-family: Comic Sans MS;"), 0)).toBeNull();
   });
 });
