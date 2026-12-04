@@ -4,8 +4,10 @@
     "paths": {
       "@/*": ["./src/*"],
       "@otterflo/ui/*": ["../../packages/ui/src/*"],
-      "@otterflo/design": ["../../packages/design/src/index.ts"]
+      "@otterflo/design": ["../../packages/design/src/index.ts"],
+      // packages/ui's tests run with the app's (vitest.config.ts): they find vitest here.
+      "vitest": ["./node_modules/vitest"]
     }
   },
-  "include": ["src"]
+  "include": ["src", "../../packages/ui/src/**/__tests__"]
 }
