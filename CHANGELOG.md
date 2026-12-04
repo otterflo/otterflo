@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.14.0](https://github.com/otterflo/otterflo/compare/v0.13.0...v0.14.0) (2026-12-04)
+
+
+### Features
+
+* **files:** blue folders and a color per file kind ([#54](https://github.com/otterflo/otterflo/issues/54)) ([6083f31](https://github.com/otterflo/otterflo/commit/6083f3195de0b8b6f4415dfbb6bc7c2a8204bb12))
+
+
+### Bug Fixes
+
+* **runner:** say the included AI is used up, not that budgets couldn't be checked ([#53](https://github.com/otterflo/otterflo/issues/53)) ([02834c7](https://github.com/otterflo/otterflo/commit/02834c71bb7ab9b0f0fe444159d76a4322aff0c6))
+
 ## [0.13.0](https://github.com/otterflo/otterflo/compare/v0.12.0...v0.13.0) (2026-12-04)
 
 
