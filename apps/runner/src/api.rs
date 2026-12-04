@@ -476,7 +476,8 @@ impl Api for ApiClient {
         })
     }
 
-    /// A slice of the run's money. A budget's refusal is `403` `budget_spent`, with `summary`.
+    /// A slice of the run's money. A budget's refusal is `403` `budget_spent`, and the included
+    /// allowance's `403` `included_spent` (contracts/spend.md, "Included AI"), each with `summary`.
     async fn borrow_spend(
         &self,
         run_id: &str,
@@ -499,10 +500,12 @@ impl Api for ApiClient {
                 let code = value.pointer("/error/code").and_then(|c| c.as_str());
                 let summary = value.pointer("/error/summary").and_then(|s| s.as_str());
                 match (error.status, code, summary) {
-                    (403, Some("budget_spent"), Some(summary)) => Err(BorrowError::Refused {
-                        message: error.message,
-                        summary: summary.to_string(),
-                    }),
+                    (403, Some("budget_spent" | "included_spent"), Some(summary)) => {
+                        Err(BorrowError::Refused {
+                            message: error.message,
+                            summary: summary.to_string(),
+                        })
+                    }
                     _ => Err(BorrowError::Failed(error)),
                 }
             }
@@ -835,6 +838,10 @@ mod tests {
                         axum::http::StatusCode::FORBIDDEN,
                         serde_json::json!({ "error": { "code": "budget_spent", "message": "Marketing's budget for November is spent. Otterflo stopped the run's model calls.", "summary": "Marketing's budget for November is spent." } }).to_string(),
                     ),
+                    2 => (
+                        axum::http::StatusCode::FORBIDDEN,
+                        serde_json::json!({ "error": { "code": "included_spent", "message": "This month's included AI is used up. Add your own key in Settings.", "summary": "This month's included AI is used up.", "limit": "month", "limitCents": 500 } }).to_string(),
+                    ),
                     _ => (axum::http::StatusCode::CONFLICT, serde_json::json!({ "error": { "code": "conflict", "message": "This run has ended." } }).to_string()),
                 }
             }
@@ -852,12 +859,21 @@ mod tests {
                 summary: "Marketing's budget for November is spent.".into(),
             })
         );
+        // The included allowance refuses the same way, with its own reason.
+        assert_eq!(
+            lender.borrow(0.5, 1.5, 100.0).await,
+            Err(Refusal {
+                message: "This month's included AI is used up. Add your own key in Settings."
+                    .into(),
+                summary: "This month's included AI is used up.".into(),
+            })
+        );
         // Anything else the ledger answers counts as a refusal too: money is never spent without its say.
         assert_eq!(
             lender.borrow(0.5, 1.5, 100.0).await.unwrap_err().message,
             LEDGER_UNREACHABLE
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
     }
 
     /// contracts/github.md, "Checkouts": a branch the run made goes to the run's own route, with
