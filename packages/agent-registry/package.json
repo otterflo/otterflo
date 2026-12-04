@@ -3,16 +3,22 @@
   "version": "0.0.1",
   "private": true,
   "license": "AGPL-3.0-only",
-  "description": "The agents an Otterflo run can use. Read by the product API and the web app.",
+  "description": "The agents an Otterflo run can use, and what their steps are called. Read by the product API and the web app.",
   "type": "module",
   "exports": {
     ".": {
       "types": "./index.d.ts",
       "default": "./index.js"
+    },
+    "./step-names": {
+      "types": "./step-names.d.ts",
+      "default": "./step-names.js"
     }
   },
   "files": [
     "index.js",
-    "index.d.ts"
+    "index.d.ts",
+    "step-names.js",
+    "step-names.d.ts"
   ]
 }
