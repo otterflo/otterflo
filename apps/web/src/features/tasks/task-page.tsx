@@ -46,7 +46,7 @@ import { ActivityPanel } from "./task-activity";
 import { TaskDescription, type SaveResult } from "./task-description";
 import { TaskProblemBanner } from "./task-problem";
 import { latestRun } from "./task-display";
-import { TaskProperties } from "./task-properties";
+import { TaskPropertiesPanel } from "./task-properties-panel";
 import { DesignReview, DesignReviewFooter } from "@/features/design/review/design-review";
 import { TaskCodeCard } from "@/features/github/task-code";
 import { canManageWorkspace } from "@/features/settings/permissions";
@@ -220,10 +220,13 @@ function TaskView({ task }: { task: Task }) {
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <div className="flex flex-col gap-4 px-10 pt-7 pb-6">
             {task.error ? <TaskProblemBanner task={task} updatedBy={task.updatedBy} onOpenFile={() => openFile(task.nodeId)} /> : null}
+            {/*
+              The title and description keep the main column to themselves; the properties are in
+              the right column, above Activity. A change to a file that needs fixing rewrites it
+              cleanly (contracts/tasks-api.md), so nothing locks.
+            */}
             <div className="flex flex-col gap-3">
-              {/* A change to a file that needs fixing rewrites it cleanly (contracts/tasks-api.md), so nothing locks. */}
               <TaskTitle title={task.title} onSave={(title) => change({ title })} />
-              <TaskProperties task={task} onChange={change} disabled={update.isPending} />
               {/* An agent's task: the lead that started it (features/swarms). */}
               <StartedFromLine task={task} />
             </div>
@@ -292,6 +295,7 @@ function TaskView({ task }: { task: Task }) {
           onMoveBack={stuckWithAgent ? () => change({ status: "todo", assignee: task.startedBy ? `user:${task.startedBy.id}` : "me" }) : undefined}
           onStartAgain={canStart ? startAgain : undefined}
           starting={startRun.isPending}
+          top={<TaskPropertiesPanel task={task} project={project} onChange={change} disabled={update.isPending} />}
         />
       </div>
     </ShortcutScope>
