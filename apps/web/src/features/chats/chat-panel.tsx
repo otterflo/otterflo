@@ -49,6 +49,7 @@ import { RoutineMessage } from "@/features/routines/chat-message";
 import { isRoutineMessage } from "@/features/routines/messages";
 import { LoadEarlier, PersonMessage, QueuedPersonMessage, StartOfHistory } from "./chat-lines";
 import { ChatMarkdown } from "./chat-markdown";
+import { ChatItemsChatContext } from "./item-cards/item-context";
 import { HiddenAnswer } from "./hidden-line";
 import { NoAccess, NoAccessHeader } from "./no-access";
 import { shownRefusal } from "./no-access-view";
@@ -548,17 +549,20 @@ export function ChatPanel({
   // still takes focus on click, so the approval keys above hear keys after a click in the chat.
   const className = "flex min-h-0 min-w-0 flex-1 flex-col bg-background outline-none";
   // A run's session opens beside the chat (session/session-split.tsx).
+  // Items named in its answers open beside this chat (./item-cards).
   const split = (
-    <SessionSplit
-      chatId={missing ? null : chatId}
-      latestRunId={latest}
-      workspaceId={workspaceId}
-      viewerId={me.user.id}
-      openPath={openPath}
-      layoutButton={where === "chats"}
-    >
-      <SharedChatContext.Provider value={chatSharing.context}>{content}</SharedChatContext.Provider>
-    </SessionSplit>
+    <ChatItemsChatContext value={missing ? null : chatId}>
+      <SessionSplit
+        chatId={missing ? null : chatId}
+        latestRunId={latest}
+        workspaceId={workspaceId}
+        viewerId={me.user.id}
+        openPath={openPath}
+        layoutButton={where === "chats"}
+      >
+        <SharedChatContext.Provider value={chatSharing.context}>{content}</SharedChatContext.Provider>
+      </SessionSplit>
+    </ChatItemsChatContext>
   );
   return wide ? (
     <ShortcutScope page render={<section aria-label="Chat" />} onKeyDown={onKeyDown} className={className}>
