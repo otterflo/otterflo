@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/otterflo/otterflo/compare/v0.11.1...v0.12.0) (2026-12-04)
+
+
+### Features
+
+* **design:** no brand highlights on the canvas; rects keep their size; the otter lines up ([#49](https://github.com/otterflo/otterflo/issues/49)) ([88f5885](https://github.com/otterflo/otterflo/commit/88f5885c6f96e79348057a47b6015c34dba81648))
+
 ## [0.11.1](https://github.com/otterflo/otterflo/compare/v0.11.0...v0.11.1) (2026-12-04)
 
 
