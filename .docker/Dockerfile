@@ -170,15 +170,26 @@ HEALTHCHECK NONE
 CMD ["node", "--enable-source-maps", "node_modules/typeorm/cli.js", "migration:run", "-d", "dist/database/data-source.js"]
 
 # ---------------------------------------------------------------------------
+# The Rust workspace's manifests, each crate's sources stood in for by empty programs: what
+# rust-build compiles the dependencies from. Its output changes only with a manifest (or a source
+# file added or removed), so the layer of compiled dependencies below is reused across releases.
+# ---------------------------------------------------------------------------
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-manifests
+WORKDIR /src
+COPY crates crates
+COPY apps/storage apps/storage
+COPY apps/runner apps/runner
+RUN set -eu; \
+    find crates apps -name Cargo.toml -exec sh -c 'mkdir -p "/manifests/${1%/*}" && cp "$1" "/manifests/$1"' _ {} \; ; \
+    find crates apps -name '*.rs' -exec sh -c 'mkdir -p "/manifests/${1%/*}" && printf "#![allow(warnings)]\nfn main() { }\n" >"/manifests/$1"' _ {} \;
+
+# ---------------------------------------------------------------------------
 # Rust builds: cross-compiled from the builder's platform to the target's
 # ---------------------------------------------------------------------------
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
 ARG TARGETARCH
 ARG BUILDARCH
 ARG DEBIAN_SNAPSHOT
-# The release's version (1.2.3), stamped into this build's workspace only. Empty: the
-# repository's own.
-ARG OTTERFLO_VERSION=""
 # A cross linker for a target other than the builder's, from the pinned snapshot.
 RUN set -eu; \
     case "$TARGETARCH" in amd64) triple=x86_64-unknown-linux-gnu; gnu=x86-64-linux-gnu; deb=amd64 ;; \
@@ -202,7 +213,17 @@ ENV CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
     CARGO_PROFILE_RELEASE_STRIP=symbols \
     CARGO_TERM_COLOR=never
 WORKDIR /repo
+# The dependencies, in a layer of their own that the image cache keeps (a cache mount isn't kept
+# between CI runs): built from the manifests alone, so a release compiles only the workspace's own
+# crates. Same command, target and profile as the build below, so cargo takes them as they are.
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY --from=rust-manifests /manifests/ ./
+RUN set -eu; triple=$(cat /triple); \
+    if [ "$TARGETARCH" = "$BUILDARCH" ]; then \
+      unset CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER \
+            CC_x86_64_unknown_linux_gnu CC_aarch64_unknown_linux_gnu AR_x86_64_unknown_linux_gnu AR_aarch64_unknown_linux_gnu; \
+    fi; \
+    cargo build --release --target "$triple" -p otterflo-storage -p otterflo-runner -p otterflo-fuse
 COPY crates crates
 COPY apps/storage apps/storage
 COPY apps/runner apps/runner
@@ -210,10 +231,14 @@ COPY apps/runner apps/runner
 # install (agent_install.rs).
 COPY sandbox/versions.ts sandbox/
 COPY sandbox/claude-code/package.json sandbox/claude-code/package-lock.json sandbox/claude-code/
-# Built natively, a target's linker is the system's own `cc`.
-RUN --mount=type=cache,id=otterflo-cargo-registry,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=otterflo-cargo-target-$TARGETARCH,target=/repo/target \
-    set -eu; triple=$(cat /triple); \
+# The release's version (1.2.3), stamped into this build's workspace only. Empty: the
+# repository's own. Declared here, after the dependencies: a build argument changes every RUN after
+# it, and the version changes with every release.
+ARG OTTERFLO_VERSION=""
+# Built natively, a target's linker is the system's own `cc`. Every source file is touched first:
+# the stand-ins above were built after these files were last changed, and cargo decides what to
+# rebuild by those times. The target folder goes at the end, so the layer holds only the binaries.
+RUN set -eu; triple=$(cat /triple); \
     if [ "$TARGETARCH" = "$BUILDARCH" ]; then \
       unset CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER \
             CC_x86_64_unknown_linux_gnu CC_aarch64_unknown_linux_gnu AR_x86_64_unknown_linux_gnu AR_aarch64_unknown_linux_gnu; \
@@ -221,11 +246,13 @@ RUN --mount=type=cache,id=otterflo-cargo-registry,target=/usr/local/cargo/regist
     if [ -n "$OTTERFLO_VERSION" ]; then \
       sed -i "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"${OTTERFLO_VERSION#v}\"/" Cargo.toml; \
     fi; \
+    find crates apps -type f -exec touch {} +; \
     key=$(tr -d ' \r\t' < apps/runner/release-key.pub 2>/dev/null | grep -v '^$' | paste -sd, - || true); \
     if [ -n "$key" ]; then export OTTERFLO_RELEASE_KEY="$key"; fi; \
     cargo build --release --target "$triple" -p otterflo-storage -p otterflo-runner -p otterflo-fuse; \
     mkdir -p /out; \
-    cp "target/$triple/release/otterflo-storage" "target/$triple/release/otterflo-runner" "target/$triple/release/otterflo-fuse" /out/
+    cp "target/$triple/release/otterflo-storage" "target/$triple/release/otterflo-runner" "target/$triple/release/otterflo-fuse" /out/; \
+    rm -rf target
 
 # ---------------------------------------------------------------------------
 # Debian with curl (health checks) and CA certificates, from the pinned snapshot

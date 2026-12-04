@@ -243,6 +243,12 @@ jobs:
           - dockerfile: .docker/Dockerfile
           - image: renderer
             dockerfile: apps/renderer/Dockerfile
+          # Only the image's own layers: their compiled Rust dependencies (one layer of about 3 GB, which Otterflo's
+          # deploy keeps in its own registry) would crowd out the repository's 10 GB of Actions caches.
+          - image: storage
+            cache-mode: min
+          - image: runner
+            cache-mode: min
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: env.RELEASE_PR != 'true'
@@ -267,4 +273,4 @@ jobs:
             VITE_API_URL=https://api.otterflo.example
             VITE_STORAGE_URL=https://files.otterflo.example
           cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,scope=${{ matrix.image }},mode=max
+          cache-to: type=gha,scope=${{ matrix.image }},mode=${{ matrix.cache-mode || 'max' }}
