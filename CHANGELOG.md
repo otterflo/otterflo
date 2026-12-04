@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/otterflo/otterflo/compare/v0.12.0...v0.13.0) (2026-12-04)
+
+
+### Features
+
+* **chats:** pin, archive and delete ([#51](https://github.com/otterflo/otterflo/issues/51)) ([5057b6a](https://github.com/otterflo/otterflo/commit/5057b6ab7bbd6a6b8239fd03b25ed3f266667631))
+
 ## [0.12.0](https://github.com/otterflo/otterflo/compare/v0.11.1...v0.12.0) (2026-12-04)
 
 
