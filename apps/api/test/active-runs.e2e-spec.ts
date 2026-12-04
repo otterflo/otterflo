@@ -174,12 +174,12 @@ describe('the runs at work a person can open (e2e)', () => {
     await step(sharedChat.runId, 'Read campaign.md');
     await step(taskRun, 'Read the brief');
 
-    await eventually(async () => ((await entry(alex, alexChat.runId))?.currentStep === 'Read Q4 roadmap.md' ? true : undefined));
-    expect(await entry(alex, alexChat.runId)).toMatchObject({ status: 'running', currentStep: 'Read Q4 roadmap.md' });
-    await eventually(async () => ((await entry(alex, sharedChat.runId))?.currentStep === 'Read campaign.md' ? true : undefined));
+    await eventually(async () => ((await entry(alex, alexChat.runId))?.currentStep === 'Reading Q4 roadmap.md' ? true : undefined));
+    expect(await entry(alex, alexChat.runId)).toMatchObject({ status: 'running', currentStep: 'Reading Q4 roadmap.md' });
+    await eventually(async () => ((await entry(alex, sharedChat.runId))?.currentStep === 'Reading campaign.md' ? true : undefined));
     // Sam reads the shared chat's steps through its events, as his access shows them.
     expect(await entry(sam, sharedChat.runId)).toMatchObject({ status: 'running', currentStep: null });
-    await eventually(async () => ((await entry(sam, taskRun))?.currentStep === 'Read the brief' ? true : undefined));
+    await eventually(async () => ((await entry(sam, taskRun))?.currentStep === 'Reading the brief' ? true : undefined));
   });
 
   it('drops a run once it ends', async () => {

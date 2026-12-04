@@ -68,9 +68,10 @@ export class ActiveRunDto {
   @ApiProperty({
     type: String,
     nullable: true,
-    example: 'Read Q4 roadmap.md',
+    example: 'Reading Q4 roadmap.md',
     description:
-      "Its newest step's line. Only for the caller's own runs and task runs nothing hides from them; null for others, whose steps come " +
+      "Its newest step's line, named as the run view names steps (`@otterflo/agent-registry/step-names`), in the present tense. " +
+      "Only for the caller's own runs and task runs nothing hides from them; null for others, whose steps come " +
       "through the run's events as the caller may see them.",
   })
   currentStep: string | null;

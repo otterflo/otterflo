@@ -146,10 +146,25 @@ describe('how an active run reads', () => {
     expect(costUsdOf({ costCents: 0 })).toBe(0);
     expect(costUsdOf({ costCents: null })).toBeNull();
     expect(costUsdOf(null)).toBeNull();
-    expect(stepTitle({ title: 'Read brief.md', tool: { name: 'read_file' } })).toBe('Read brief.md');
-    expect(stepTitle({ title: '', tool: { name: 'read_file' } })).toBe('read_file');
+    expect(stepTitle({ title: 'Read brief.md', tool: { name: 'read_file' } })).toBe('Reading brief.md');
+    expect(stepTitle({ title: '', tool: { name: 'read_file' } })).toBe('Reading a file');
     expect(stepTitle({})).toBeNull();
     expect(stepTitle(null)).toBeNull();
+  });
+
+  it("names the newest step as the run view does, for every agent", () => {
+    // Otterflo's own tools, with what they act on from the title or the paths.
+    expect(stepTitle({ title: 'Read /Marketing/brand.md', tool: { name: 'read_file', server: 'otterflo' } })).toBe('Reading brand.md');
+    expect(stepTitle({ title: 'Read task MKT-1', tool: { name: 'get_task', server: 'otterflo' } })).toBe('Opening MKT-1');
+    expect(stepTitle({ title: 'Get task', tool: { name: 'get_task', server: 'otterflo' }, paths: ['/Marketing/tasks/MKT-1 Find 10 videos.md'] })).toBe('Opening MKT-1');
+    // Claude Code's, Codex's and OpenCode's, as the runner names them, with the workspace paths it mapped.
+    expect(stepTitle({ title: 'Read Marketing/brand.md', tool: { name: 'read', server: 'sandbox' }, paths: ['/Marketing/brand.md'] })).toBe('Reading brand.md');
+    expect(stepTitle({ title: 'Search the web for "launch videos"', tool: { name: 'websearch', server: 'sandbox' } })).toBe('Searching the web for "launch videos"');
+    expect(stepTitle({ title: 'Run npm test', tool: { name: 'shell', server: 'sandbox' } })).toBe('Running the tests');
+    expect(stepTitle({ title: 'TodoWrite', tool: { name: 'TodoWrite', server: 'agent' } })).toBe('Updating the plan');
+    // A tool the names don't know keeps the agent's own title, never `server: tool`.
+    expect(stepTitle({ title: 'Look up the weather in Lisbon', tool: { name: 'weather', server: 'acme-weather' } })).toBe('Look up the weather in Lisbon');
+    expect(stepTitle({ title: 'acme-weather: lookup_city', tool: { name: 'lookup_city', server: 'acme-weather' } })).toBe('Lookup city');
   });
 
   it('builds a row with only the targets that apply, the step only where the viewer may read it', () => {

@@ -1,6 +1,7 @@
 // The runs at work that a person can open, as the web app's "Running" list shows them
 // (contracts/agent-runs.md, "Active runs"): who may open and stop each, and how each reads in
 // one row. Framework-free: the service gathers the facts, these decide.
+import { stepLine } from '@otterflo/agent-registry/step-names';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { RunKind, RunStatus } from './run-types.js';
 
@@ -71,13 +72,20 @@ export function firstLine(text: string | null | undefined, max = 80): string | n
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
-/** A step's line from its `step.started` event: its title, else its tool's name. */
+/**
+ * A step's line from its `step.started` event, named as the web app's run view names it
+ * (`@otterflo/agent-registry/step-names`): from its tool, its title and the paths it acts on, in the
+ * present tense, "Reading brief.md". A tool the names don't know keeps the agent's own title.
+ */
 export function stepTitle(data: Record<string, unknown> | null | undefined): string | null {
   if (!data) return null;
   const title = typeof data.title === 'string' ? data.title.trim() : '';
-  if (title) return title;
-  const tool = data.tool && typeof data.tool === 'object' ? (data.tool as Record<string, unknown>).name : null;
-  return typeof tool === 'string' && tool.trim() ? tool.trim() : null;
+  const tool = (data.tool && typeof data.tool === 'object' ? data.tool : {}) as Record<string, unknown>;
+  const name = typeof tool.name === 'string' ? tool.name.trim() : '';
+  if (!title && !name) return null;
+  const server = typeof tool.server === 'string' ? tool.server : 'otterflo';
+  const paths = Array.isArray(data.paths) ? data.paths.filter((path): path is string => typeof path === 'string') : undefined;
+  return stepLine({ tool: { name: name || title, server }, title: title || name, paths }, 'live').trim() || title || name;
 }
 
 /** The run as the list reads it. */
