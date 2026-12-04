@@ -15,7 +15,7 @@ import { Switch } from "@otterflo/ui/components/switch";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { AgentLogo } from "@/lib/agents/agent-logo";
-import { TeamFolderSquare } from "@/features/files/file-icon";
+import { FOLDER_MARK_COLOR, TeamFolderSquare } from "@/features/files/file-icon";
 import { madeByText, pathParts, summarizeChecks, watchFinished, watchStopText, type CheckSummary } from "./format";
 import type { Check, MadeBy, PullRequest, Watch } from "./types";
 
@@ -35,9 +35,9 @@ export function GithubTile({ size = 36, className, children }: { size?: 20 | 28 
   );
 }
 
-/** A repo folder's mark: the folder with code in it, as the tree and the map draw it. */
+/** A repo folder's mark: the folder with code in it, as the tree and the map draw it, in the folder blue. */
 export function RepoFolderIcon({ className }: { className?: string }) {
-  return <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className={className} />;
+  return <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className={cn(className, FOLDER_MARK_COLOR)} />;
 }
 
 /** `● acme/web` in a pill (W113d, W114a). */

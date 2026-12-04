@@ -61,6 +61,20 @@ Each team folder shows a small rounded square with its color as a gradient (`lin
 | `orange` | `#FF7A30` | `#FF9636` |
 | `saffron` | `#FFC23D` | `#FFD24D` |
 
+### File icons
+
+Folders and files look different at a glance, as in a code editor. A folder is blue with a light fill (`--folder`, `--folder-fill`); a project's folder, a repo's folder and a `tasks` folder take the same blue, and only the folder outline fills. Each file kind has its own color, which wins over the color around it: sheets green, PDFs red, images, video and audio pink, code teal, designs violet. Pages, text and other files stay gray. In a tree's selected row the icons take the selection's color, and a folder fills with its tint. `FileIcon`, `FolderIcon`, `DesignIcon` and `NodeIcon` draw this; `fileIconColor` says each kind's color.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--folder` | `#2F7FD8` | `#6AAEF0` |
+| `--folder-fill` | `#D9E9FB` | `#1C3452` |
+| `--file-sheet` | `#16A34A` | `#4ADE80` |
+| `--file-pdf` | `#DC2626` | `#F87171` |
+| `--file-media` | `#C026D3` | `#E879F9` |
+| `--file-code` | `#0D9488` | `#2DD4BF` |
+| `--file-design` | `#7C3AED` | `#A78BFA` |
+
 ### The brand blend
 
 Brand moments use one 45° linear gradient, bottom-left to top-right: indigo, then magenta, pink-coral and red-orange, with a short saffron end. It is baked into 61 sRGB stops so every renderer draws the same thing, and it is defined once, as `--otterflo-blend` (with `--otterflo-blend-fallback`, `#D63695`) in `packages/ui/src/styles/globals.css`, copied from the brand files. Use the `otterflo-blend` utility, or `otterflo-blend-grain` on large sizes, which lays a gray grain over it (overlay, about 36%). App tiles at 32px and below have no grain.
