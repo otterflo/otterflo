@@ -1,9 +1,12 @@
 "use client"
 
+import type * as React from "react"
+
 import { Tooltip as TooltipPrimitive } from "@base-ui/react/tooltip"
 import { cn } from "cn"
 
 import { usePortalContainer } from "@otterflo/ui/lib/portal-container"
+import { Kbd as KeyChip } from "@otterflo/ui/components/kbd"
 
 /*
  * Tooltip (Paper board 02): an ink chip, 24 high, 12px medium. It names the action and its
@@ -71,3 +74,22 @@ function TooltipContent({
 }
 
 export { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider }
+
+/**
+ * A control's shortcut, in a tooltip after a pause (the founder, 2026-12-03: key chips only in a
+ * few strategic places; the rest wait here, in menus and in the shortcuts sheet). `children` is
+ * the control; `keys` is a shortcut such as `mod+enter`, or its label as text.
+ */
+function KeyTooltip({ keys, label, children }: { keys: string; label?: string; children: React.ReactElement }) {
+  return (
+    <TooltipPrimitive.Root>
+      <TooltipTrigger delay={500} render={children} />
+      <TooltipContent>
+        {label}
+        <KeyChip keys={keys} />
+      </TooltipContent>
+    </TooltipPrimitive.Root>
+  )
+}
+
+export { KeyTooltip }

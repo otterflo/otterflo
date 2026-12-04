@@ -1,11 +1,11 @@
 import { childrenOf, getNode, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
-import { isDesignName } from "../new-design/names";
+import { isDesignNode } from "@/features/files/display-name";
 import { defaultSaveFolder } from "./files";
 
 /*
  * Where Save puts exported files (W110, "Save to"): `exports` beside the design first (made on
  * the first save), then the design's own folder, then the other folders of its team folder.
- * Never inside a design.
+ * Never inside a design (a folder holding design.json, or a legacy `.design` one).
  */
 
 export interface SaveFolder {
@@ -32,7 +32,7 @@ export function saveFolderChoices(state: TreeState, designNodeId: string): SaveF
   const visit = (node: TreeNode) => {
     if (others.length >= MAX_FOLDERS) return;
     for (const child of childrenOf(state, node.id)) {
-      if (child.kind !== "folder" || isDesignName(child.name)) continue;
+      if (child.kind !== "folder" || isDesignNode(child, state)) continue;
       others.push({ path: pathOf(state, child.id) ?? child.path, node: child });
       visit(child);
     }

@@ -7,4 +7,12 @@ PRODUCT_BUNDLE_IDENTIFIER = $(OTTERFLO_BUNDLE_PREFIX).drive
 INFOPLIST_FILE = Config/Extension-Info.plist
 CODE_SIGN_ENTITLEMENTS = Config/OtterfloDrive.entitlements
 SKIP_INSTALL = YES
+
+// The drive's icon in Finder's sidebar (CFBundleIcons › CFBundlePrimaryIcon › CFBundleSymbolName in
+// Config/Extension-Info.plist; contracts/desktop.md, "Marks and locks on the drive"): the otter, a
+// custom symbol in Extension/Assets.xcassets. A live check on a Mac decides: if Finder draws no
+// icon for it, the stand-in is the SF Symbol `water.waves`: uncomment the second line (the later
+// setting wins).
+OTTERFLO_DRIVE_SYMBOL = otterflo.otter
+// OTTERFLO_DRIVE_SYMBOL = water.waves
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks

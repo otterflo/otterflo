@@ -46,8 +46,10 @@ final class EnumeratorsTests: XCTestCase {
         XCTAssertEqual(root.nextPage, .some(nil), "one page")
         let marketing = await list(try h.id("Marketing"))
         XCTAssertEqual(marketing.names, ["launch-plan.md", "spring-campaign.design"])
-        let design = try XCTUnwrap(marketing.items.last)
-        XCTAssertTrue(design.contentType?.conforms(to: .package) ?? false)
+        // A design is a plain folder with the design glyph (contracts/desktop.md, "Marks and locks on the drive").
+        let design = try XCTUnwrap(marketing.items.last as? DriveItem)
+        XCTAssertEqual(design.contentType, .folder)
+        XCTAssertEqual(design.decorations?.map(\.rawValue), ["\(prefix).designFolder"])
     }
 
     func testTheWorkingSetListsTheWholeDrive() async throws {

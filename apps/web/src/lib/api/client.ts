@@ -106,6 +106,9 @@ export function createApiClient({ baseUrl, fetch: fetchImpl }: ApiClientOptions)
 
     // Storage access tokens, valid for one workspace for ten minutes.
     createStorageToken: (workspaceId: string) => request<StorageToken>("POST", `${ws(workspaceId)}/storage-token`),
+    /** A ticket to move a node into another team folder (contracts/access-token.md, "Move tickets"): send it with the move. */
+    createMoveTicket: (workspaceId: string, input: { nodeId: string; parentId: string }) =>
+      request<{ ticket: string; expiresAt: string }>("POST", `${ws(workspaceId)}/move-tickets`, input),
 
     // Chats. Persistence only for now; agent replies come in the next milestone.
     listChats: (workspaceId: string) => request<Chat[]>("GET", `${ws(workspaceId)}/chats`),

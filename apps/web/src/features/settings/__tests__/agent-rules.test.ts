@@ -155,6 +155,14 @@ describe("tool rules", () => {
     expect(workspaceRule(read, [rule("*", "off"), rule("read", "allowed")], tools)).toEqual({ rule: "allowed", own: true });
   });
 
+  it("shows git_push as Allowed with no rule, from the API's default, while a saved Ask still asks", () => {
+    // contracts/github.md, "The push rule": pushes to the conversation's own branch go by default.
+    const push: ToolInfo = { tool: "git_push", title: "Push to GitHub", source: "sandbox", readOnly: false, default: "allowed" };
+    expect(workspaceRule(push, [], [push])).toEqual({ rule: "allowed", own: false });
+    expect(workspaceRule(push, [rule("git_push", "ask")], [push])).toEqual({ rule: "ask", own: true });
+    expect(workspaceRule(push, [rule("git_push", "off")], [push])).toEqual({ rule: "off", own: true });
+  });
+
   it("ignores people's own rules for the workspace's view", () => {
     expect(workspaceRule(writeFile, [rule("write_file", "allowed", true)], tools)).toEqual({ rule: "ask", own: false });
   });

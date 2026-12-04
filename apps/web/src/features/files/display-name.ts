@@ -1,4 +1,4 @@
-import { pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { childrenOf, findChild, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 
 /*
  * Names and kinds of files (W74, "intelligent Markdown files"). Every file shows its real name,
@@ -53,21 +53,54 @@ export function fileRoleAt(name: string, path: string | null | undefined): FileR
 }
 
 const DESIGN = /\.design$/i;
+const MANIFEST = "design.json";
 
 /**
- * A design (contracts/design.md, "In Files"): a folder whose name ends in `.design`, in any case,
- * with something before it. Files shows it as one item that opens on the design canvas.
+ * A folder still named `<name>.design`, in any case, with something before it: a design made
+ * before 2026-12-03, which reads as one until the one-time rename (contracts/design.md, "Marked by
+ * design.json").
  */
-export function isDesignName(name: string): boolean {
+export function isLegacyDesignName(name: string): boolean {
   return DESIGN.test(name) && name.length > 7;
 }
 
-export function isDesignNode(node: Pick<TreeNode, "kind" | "name"> | null | undefined): boolean {
-  return Boolean(node && node.kind === "folder" && isDesignName(node.name));
+/**
+ * A design (contracts/design.md, "Marked by design.json"): a folder holding `design.json` (any
+ * case), or a legacy `<name>.design` folder. Files shows it as one item that opens on the design
+ * canvas. Without the tree only the legacy name can tell.
+ */
+export function isDesignNode(node: Pick<TreeNode, "id" | "kind" | "name"> | null | undefined, state?: TreeState | null): boolean {
+  if (!node || node.kind !== "folder") return false;
+  if (isLegacyDesignName(node.name)) return true;
+  const manifest = state ? findChild(state, node.id, MANIFEST) : undefined;
+  return manifest?.kind === "file";
 }
 
-/** How a node shows in lists: a file's role, a design, or a folder. */
-export type NodeRole = FileRole | "folder" | "design";
+/**
+ * How a node shows in lists: a file's role, a design, a folder, or one of Work's folders, drawn
+ * as Work draws them: a `tasks` folder as Tasks, a project's folder (it holds project.md) as a project.
+ */
+export type NodeRole = FileRole | "folder" | "design" | "tasks" | "projects" | "projectFolder";
+
+/** A folder of task files: one named `tasks`, below a team folder (or a project's), as the API reads them. */
+export function isTasksFolderPath(path: string): boolean {
+  const segments = segmentsOf(path);
+  return segments.length >= 2 && segments[segments.length - 1]!.toLowerCase() === TASKS_FOLDER;
+}
+
+/** What Files calls a `tasks` folder, as Work does. On disk it stays `tasks`. */
+export const TASKS_FOLDER_LABEL = "Tasks";
+
+const PROJECTS_FOLDER = "projects";
+
+/** A team's projects folder: `projects` directly in a team folder (contracts/tasks-api.md, "The projects folder"). */
+export function isProjectsFolderPath(path: string): boolean {
+  const segments = segmentsOf(path);
+  return segments.length === 2 && segments[1]!.toLowerCase() === PROJECTS_FOLDER;
+}
+
+/** What Files calls a team's `projects` folder, as Work does. On disk it stays `projects`. */
+export const PROJECTS_FOLDER_LABEL = "Projects";
 
 /** The name to show for a file at `path`: its real name, as on disk. */
 export function displayNameAt(name: string, _path?: string | null, _kind: "file" | "folder" = "file"): string {
@@ -81,11 +114,23 @@ export function currentPath(node: Pick<TreeNode, "id" | "path">, state?: TreeSta
 
 /** The name to show for a node. Pass the tree so a renamed folder's files read right. */
 export function displayName(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, state?: TreeState | null): string {
-  return displayNameAt(node.name, currentPath(node, state), node.kind);
+  const path = currentPath(node, state);
+  if (node.kind === "folder" && isTasksFolderPath(path)) return TASKS_FOLDER_LABEL;
+  if (node.kind === "folder" && isProjectsFolderPath(path)) return PROJECTS_FOLDER_LABEL;
+  return displayNameAt(node.name, path, node.kind);
 }
 
 export function fileRole(node: Pick<TreeNode, "id" | "name" | "path" | "kind">, state?: TreeState | null): NodeRole {
-  if (node.kind === "folder") return isDesignName(node.name) ? "design" : "folder";
+  if (node.kind === "folder") {
+    if (isDesignNode(node, state)) return "design";
+    const path = currentPath(node, state);
+    if (isTasksFolderPath(path)) return "tasks";
+    if (isProjectsFolderPath(path)) return "projects";
+    if (state && segmentsOf(path).length >= 2 && childrenOf(state, node.id).some((child) => child.kind === "file" && child.name.toLowerCase() === PROJECT_FILE)) {
+      return "projectFolder";
+    }
+    return "folder";
+  }
   return fileRoleAt(node.name, currentPath(node, state));
 }
 
@@ -99,17 +144,18 @@ export function displayNameOfPath(path: string): string {
 
 /**
  * What the rename field edits: the whole name, extension included (the part before it starts
- * selected). A design keeps its `.design` ending, shown after the field (contracts/design.md).
+ * selected). A legacy `.design` folder keeps its ending, shown after the field, until the one-time
+ * rename; a design marked by design.json renames like any folder (contracts/design.md).
  */
 export function renameParts(name: string): { value: string; suffix: string | null } {
-  if (isDesignName(name)) return { value: name.slice(0, -7), suffix: name.slice(-7) };
+  if (isLegacyDesignName(name)) return { value: name.slice(0, -7), suffix: name.slice(-7) };
   return { value: name, suffix: null };
 }
 
 /** The new name from what was typed in the rename field; empty when nothing was typed. */
 export function renamedName(original: string, typed: string): string {
   const name = typed.trim();
-  if (!name || !isDesignName(original) || isDesignName(name)) return name;
+  if (!name || !isLegacyDesignName(original) || isLegacyDesignName(name)) return name;
   return name + original.slice(-7);
 }
 

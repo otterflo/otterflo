@@ -32,6 +32,8 @@ export interface CommentAccess {
   agent: ActingAgent | null;
   /** The node as the caller can see it now; null when they can't. May throw StorageError. */
   see(nodeId: string): Promise<StorageNode | null>;
+  /** The node at a path as the caller sees it, or null: whether a folder holds design.json. May throw StorageError. */
+  resolve(path: string): Promise<StorageNode | null>;
   /** Comments written through the MCP tools: their agent mentions are listed, and start no run. */
   viaMcp?: boolean;
   /** A run kept to one folder (onboarding's company knowledge run) comments on files in it only. */
@@ -92,7 +94,13 @@ export class CommentsService {
   forRequest(actor: Actor, workspaceId: string): CommentAccess {
     let session: Promise<StorageSession> | null = null;
     const open = () => (session ??= this.storageAccess.issue(actor, workspaceId).then(({ token }) => this.storage.withToken(token)));
-    return { actor, workspaceId, agent: actorAgent(actor), see: async (nodeId) => (await open()).node(nodeId) };
+    return {
+      actor,
+      workspaceId,
+      agent: actorAgent(actor),
+      see: async (nodeId) => (await open()).node(nodeId),
+      resolve: async (path) => (await open()).resolve(path),
+    };
   }
 
   /** The workspace of a comment, for `/v1/comments/:commentId`: 404 unless the caller is in it. */
@@ -111,7 +119,7 @@ export class CommentsService {
   async list(access: CommentAccess, nodeId: string, status: CommentStatus = 'open'): Promise<CommentListDto> {
     await this.access.membership(access.actor, access.workspaceId);
     const node = await this.visible(access, nodeId);
-    this.commentable(node);
+    await this.commentable(access, node);
     return this.threads(access.workspaceId, node.id, status);
   }
 
@@ -144,7 +152,7 @@ export class CommentsService {
   async create(access: CommentAccess, nodeId: string, input: NewComment): Promise<CommentDto> {
     await this.access.membership(access.actor, access.workspaceId);
     const node = await this.visible(access, nodeId);
-    this.commentable(node);
+    const design = await this.commentable(access, node);
     await this.writable(access, node);
     const body = checked(() => cleanBody(input.body));
     let root: FileComment | null = null;
@@ -156,7 +164,7 @@ export class CommentsService {
       if (input.anchor !== undefined && input.anchor !== null) throw invalid("Replies have no pin: only the thread's first comment does.");
     }
     const anchor = input.anchor !== undefined && input.anchor !== null ? checked(() => cleanAnchor(input.anchor)) : null;
-    if (anchor && !isDesignNode(node)) throw invalid('Pins go on designs. Leave out anchor to comment on the whole file.');
+    if (anchor && !design) throw invalid('Pins go on designs. Leave out anchor to comment on the whole file.');
     const mentions = await this.mentionsOf(access.workspaceId, body);
     // An agent asked in a person's comment answers in a chat run; comments agents write never start one.
     const asked = access.viaMcp ? undefined : mentions.find((mention) => mention.type === 'agent');
@@ -185,7 +193,7 @@ export class CommentsService {
       const chatId = await this.runs.start(access.actor, access.workspaceId, asked.id, {
         personName: displayName(access.actor),
         path: node.path,
-        design: isDesignNode(node),
+        design,
         anchor: root?.anchor ?? anchor,
         body: renderMentions(body, mentions),
         thread,
@@ -197,7 +205,7 @@ export class CommentsService {
         saved.chatId = chatId;
       }
     }
-    this.publish(access.workspaceId, node, saved.id, root?.id ?? saved.id, 'created');
+    if (design) this.publish(access.workspaceId, node, saved.id, root?.id ?? saved.id, 'created');
     return toCommentDto(saved);
   }
 
@@ -241,7 +249,9 @@ export class CommentsService {
       await tx.update(FileComment, { id: comment.id }, { ...changes, ...(comment.parentId ? {} : { activityAt: () => 'now()' }) } as never);
       if (comment.parentId) await tx.update(FileComment, { id: comment.parentId }, { activityAt: () => 'now()' });
     });
-    for (const action of actions) this.publish(access.workspaceId, node, comment.id, comment.parentId ?? comment.id, action);
+    if (await this.isDesign(access, node)) {
+      for (const action of actions) this.publish(access.workspaceId, node, comment.id, comment.parentId ?? comment.id, action);
+    }
     return toCommentDto(await this.comments.findOneByOrFail({ id: comment.id }));
   }
 
@@ -252,7 +262,7 @@ export class CommentsService {
     await this.writable(access, node);
     if (comment.authorUserId !== access.actor.userId) throw forbidden('Only its author can delete a comment.');
     await this.comments.delete({ id: comment.id });
-    this.publish(access.workspaceId, node, comment.id, comment.parentId ?? comment.id, 'deleted');
+    if (await this.isDesign(access, node)) this.publish(access.workspaceId, node, comment.id, comment.parentId ?? comment.id, 'deleted');
   }
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -296,9 +306,16 @@ export class CommentsService {
     return node;
   }
 
-  /** Comments go on files and designs. */
-  private commentable(node: StorageNode): void {
-    if (node.kind !== 'file' && !isDesignNode(node)) throw invalid('Comments go on files and designs, not on folders.');
+  /** Whether the node is a design (it holds design.json, or is a legacy `.design` folder), as the caller sees it. */
+  private isDesign(access: CommentAccess, node: StorageNode): Promise<boolean> {
+    return isDesignNode(node, (path) => access.resolve(path).catch(() => null));
+  }
+
+  /** Comments go on files and designs. Answers whether the node is a design. */
+  private async commentable(access: CommentAccess, node: StorageNode): Promise<boolean> {
+    if (node.kind === 'file') return false;
+    if (await this.isDesign(access, node)) return true;
+    throw invalid('Comments go on files and designs, not on folders.');
   }
 
   /** A run kept to one folder writes comments on files in that folder only. */
@@ -336,9 +353,8 @@ export class CommentsService {
     });
   }
 
-  /** Tells a design's activity stream about a comment, kept for its replay. Never fails the request. */
+  /** Tells a design's activity stream about a comment, kept for its replay (call it for designs only). Never fails the request. */
   private publish(workspaceId: string, node: StorageNode, commentId: string, threadId: string, action: CommentAction): void {
-    if (!isDesignNode(node)) return;
     void this.designEvents
       .publish(workspaceId, node.id, designCommentEvent(commentId, threadId, action))
       .catch((error: unknown) => this.logger.warn(`Could not publish a comment event for ${node.id}: ${String(error)}`));

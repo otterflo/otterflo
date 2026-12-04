@@ -1,12 +1,31 @@
 // Which files are tasks and projects. Framework-free.
 //
 // - Task files: any Markdown file directly in a folder named tasks/, below a team folder:
-//   /Marketing/tasks/MKT-3 Plan.md, /Marketing/Spring launch/tasks/MKT-12 Draft.md.
-// - Projects: a folder inside a team folder with a project.md: /Marketing/Spring launch/project.md.
+//   /Marketing/tasks/MKT-3 Plan.md, /Marketing/projects/Spring launch/tasks/MKT-12 Draft.md.
+// - Projects: a folder inside a team folder with a project.md. The API makes them in the team's
+//   projects/ folder (/Marketing/projects/Spring launch/project.md), and one anywhere else in the
+//   team folder counts too (contracts/tasks-api.md, "The projects folder").
 // Names compare regardless of case, like the storage service compares them.
 import { PROJECT_FILE_NAME } from './project-file.js';
 
+/** The folder that holds a team's own tasks, and a project's. */
 export const TASKS_FOLDER = 'tasks';
+/** The folder in a team folder that holds its projects (contracts/tasks-api.md, "The projects folder"). */
+export const PROJECTS_FOLDER = 'projects';
+
+/** `tasks` and `projects`, in any case, are the team's own folders: no project takes their name. */
+export function isReservedProjectName(name: string): boolean {
+  const key = name.trim().toLowerCase();
+  return key === TASKS_FOLDER || key === PROJECTS_FOLDER;
+}
+
+/** Why a reserved name can't be a project's. */
+export const reservedProjectNameMessage = (name: string) =>
+  `"${name.trim()}" isn't a project name: tasks and projects are the team's own folders. Pick another name.`;
+
+/** Why no project can be made while a file takes the projects folder's place. */
+export const projectsFolderIsFileMessage = (path: string) =>
+  `${path} is a file, so the team has no projects folder to hold its projects. Rename or move that file, then try again.`;
 
 /** Task files and project.md files larger than this are listed with an error, never read. */
 export const MAX_TASK_FILE_BYTES = 512 * 1024;
@@ -55,4 +74,32 @@ export function isAtOrInside(path: string, folder: string): boolean {
   const a = path.toLowerCase();
   const b = folder.toLowerCase();
   return a === b || a.startsWith(`${b}/`);
+}
+
+/** A project folder right in a team folder: where projects were made before the projects folder. */
+export interface TopLevelProject {
+  folderId: string;
+  /** `/Marketing/Spring launch`. */
+  path: string;
+  name: string;
+}
+
+/**
+ * The project folders right in the team folder at `rootPath` (`/<Team>/<Project>/project.md`),
+ * from a listing of its first two levels: the projects that move into its projects folder once
+ * (contracts/tasks-api.md, "The projects folder"). By path.
+ */
+export function topLevelProjects(
+  rootPath: string,
+  nodes: ReadonlyArray<{ kind: string; path: string; parentId: string | null }>,
+): TopLevelProject[] {
+  if (segmentsOf(rootPath).length !== 1) return [];
+  const found = new Map<string, TopLevelProject>();
+  for (const node of nodes) {
+    const segments = segmentsOf(node.path);
+    if (node.kind !== 'file' || !node.parentId || segments.length !== 3 || !isProjectFilePath(node.path)) continue;
+    if (folderKey(`/${segments[0]}`) !== folderKey(rootPath)) continue;
+    found.set(node.parentId, { folderId: node.parentId, path: `/${segments[0]}/${segments[1]}`, name: segments[1]! });
+  }
+  return [...found.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }

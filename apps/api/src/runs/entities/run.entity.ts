@@ -43,6 +43,12 @@ export interface RunWriteScope {
   rootId: string;
   /** A workspace path: `/General/Company`. */
   path: string;
+  /**
+   * True when `path` is one file, the only one the run may change: a fix run's
+   * (contracts/agent-runs.md, "Fix with agent"). Its node, so one fix at a time per file holds.
+   */
+  file?: boolean;
+  nodeId?: string;
 }
 
 @Entity({ name: 'runs' })
@@ -57,6 +63,8 @@ export interface RunWriteScope {
 @Index('idx_runs_routine_id_created_at', { synchronize: false })
 // A remote runner's runs, for its work poll and the runners' sweeps (created by a migration).
 @Index('idx_runs_runner_id_status', { synchronize: false })
+// The active fix runs by the file they may change: one at a time per file (created by a migration).
+@Index('idx_runs_fix_node_active', { synchronize: false })
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
@@ -107,8 +115,9 @@ export class Run {
 
   /**
    * The one folder the run may change, or null for no such limit: onboarding's company knowledge
-   * run (contracts/onboarding.md). Its storage token writes `rootId` only, and the MCP server keeps
-   * its writes under `path` and its task, routine and web tools Off.
+   * run (contracts/onboarding.md), or the one file a fix run may change (`file`, contracts/agent-runs.md,
+   * "Fix with agent"). Its storage token writes `rootId` only, and the MCP server keeps its writes
+   * under `path` (or to it, for a file) and its task, routine and web tools Off.
    */
   @Column({ type: 'jsonb', nullable: true })
   writeScope: RunWriteScope | null;

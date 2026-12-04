@@ -37,7 +37,7 @@ export interface CreateTaskInput {
   reviewer?: string | null;
   labels?: string[];
   due?: string | null;
-  /** A .design folder's path. */
+  /** A design folder's path. */
   design?: string | null;
 }
 

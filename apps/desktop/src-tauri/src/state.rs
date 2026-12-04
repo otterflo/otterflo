@@ -170,6 +170,14 @@ pub struct DriveSyncView {
     /// Left out for a workspace folder, whose repos are `folderStatus()`'s.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repos: Option<Vec<RowView>>,
+    /// Runs' worktrees of its repos that hold uncommitted work, kept until it is committed
+    /// ("1 worktree with changes": contracts/github.md, "On a Mac", "Cleanup").
+    #[serde(skip_serializing_if = "is_zero")]
+    pub worktrees_with_changes: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 // The state ----------------------------------------------------------------------------------
@@ -689,6 +697,7 @@ impl AppState {
         let statuses = self.drives.sync_status().await?;
         let since = now_secs() - now_secs() % 86_400;
         let edits = self.edits.lock().unwrap().clone();
+        let worktrees = crate::mac_runs::repos::WorktreeStore::load(&self.config.data_dir.join(crate::mac_runs::repos::WORKTREES_FILE));
         let mut folders = Vec::new();
         for record in self.folders.records().into_iter().filter(|record| !domains.iter().any(|domain| domain.id == record.id)) {
             let (state, pending) = self.folders.sync_state(&record.id);
@@ -699,6 +708,7 @@ impl AppState {
             };
             folders.push(DriveSyncView {
                 repos: None,
+                worktrees_with_changes: worktrees.with_changes(&record.id),
                 claude_code_edits: edits.files(&record.id, since),
                 space_used,
                 conflicts: running.map(|folder| folder_actions::conflict_views(&folder.conflicts())).unwrap_or_default(),
@@ -717,6 +727,7 @@ impl AppState {
                 };
                 DriveSyncView {
                     repos: Some(self.drive_repo_rows(&status.id, no_git)),
+                    worktrees_with_changes: worktrees.with_changes(&status.id),
                     claude_code_edits: edits.files(&status.id, since),
                     space_used: domain.and_then(|d| d.on_this_mac),
                     conflicts: status

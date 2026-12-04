@@ -37,7 +37,7 @@ import { RunSpendService } from './services/run-spend.service.js';
 import { RunCloudModelsService } from './services/run-cloud-models.service.js';
 import { RunStorageService } from './services/run-storage.service.js';
 import { RunsService } from './services/runs.service.js';
-import { TaskRunsController } from './controllers/task-runs.controller.js';
+import { TaskRunsController, WorkspaceTaskRunsController } from './controllers/task-runs.controller.js';
 import { TaskRunsService } from './services/task-runs.service.js';
 import { WorkspaceRunsController } from './controllers/workspace-runs.controller.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
@@ -78,7 +78,7 @@ import { SeatsModule } from '../seats/seats.module.js';
     // Editors for billing's seats (contracts/plans-and-billing.md, "Counting editors").
     SeatsModule,
   ],
-  controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceRunsController],
+  controllers: [RunsController, RunsInternalController, RunsRemoteController, TaskRunsController, WorkspaceTaskRunsController, WorkspaceRunsController],
   providers: [
     // A remote runner's events masked again with the secrets sent to its run (the secrets module sets it).
     RemoteEventMasks,

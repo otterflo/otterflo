@@ -1,13 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { StorageError, storageJson } from '../../storage/lib/storage-http.js';
 import { StoragePublicClient, type StorageSession } from '../../storage/services/storage-public.client.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
-import { type ActingAgent, accessTokenClaims, type RootGrants } from '../../tokens/lib/access-token.js';
+import { type ActingAgent, accessTokenClaims, OTTERFLO_SYSTEM, type RootGrants, type StorageAction } from '../../tokens/lib/access-token.js';
 import { signJwt } from '../../tokens/lib/jwt.js';
 import { SigningKeysService } from '../../tokens/services/signing-keys.service.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
@@ -16,6 +19,21 @@ import { isPrivateRootId } from '../../chats/lib/chat-files.js';
 /** The index reads files with its own token: every root, read only. Nothing it does is a change. */
 export const INDEX_READER = { userId: 'otterflo-tasks-index', name: 'Otterflo tasks index' } as const;
 const INDEX_ROOTS: RootGrants = { '*': ['list', 'read'] };
+/**
+ * The one-time move of projects into their team's projects folder (contracts/tasks-api.md, "The
+ * projects folder") changes files as "Otterflo", a system identity, and as nothing else.
+ */
+export const PROJECTS_MOVER = OTTERFLO_SYSTEM;
+/**
+ * What the mover may do, in one team folder per token: see what is there, make the projects
+ * folder and move folders into it. It reads no file: it moves folders whole, unopened.
+ */
+const MOVER_ACTIONS: StorageAction[] = ['list', 'write'];
+/**
+ * Only to rewrite a task file whose `design:` names a path in a folder that moved, the mover also
+ * reads, in the team folder that holds that task file (FolderMovesService.followMove).
+ */
+const MOVER_TASK_FILE_ACTIONS: StorageAction[] = ['list', 'read', 'write'];
 /** Index tokens are reused until this long before they expire. */
 const TOKEN_REUSE_MS = 8 * 60_000;
 
@@ -46,12 +64,24 @@ export class TaskStorage {
     });
   }
 
-  /** The folder `name` inside `parent`, created when it's missing. */
-  async folderIn(parent: StorageNode, name: string): Promise<StorageNode> {
+  /** Moves a file or folder into another folder of the same share root, keeping its name. */
+  move(nodeId: string, parentId: string): Promise<StorageNode> {
+    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${nodeId}`, {
+      method: 'PATCH',
+      token: this.token,
+      json: { parentId },
+    });
+  }
+
+  /**
+   * The folder `name` inside `parent`, created when it's missing. A file of that name is a
+   * conflict, said with `fileMessage` when given.
+   */
+  async folderIn(parent: StorageNode, name: string, fileMessage?: (path: string) => string): Promise<StorageNode> {
     const path = parent.path === '/' ? `/${name}` : `${parent.path}/${name}`;
     const existing = await this.files.resolve(path);
     if (existing?.kind === 'folder') return existing;
-    if (existing) throw conflict(`${existing.path} is a file, not a folder.`);
+    if (existing) throw conflict(fileMessage ? fileMessage(existing.path) : `${existing.path} is a file, not a folder.`);
     try {
       return await this.files.createFolder(parent.id, name);
     } catch (error) {
@@ -79,6 +109,7 @@ export class TaskStorageService {
     private readonly storage: StoragePublicClient,
     private readonly keys: SigningKeysService,
     @InjectEnv() env: Env,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {
     this.baseUrl = env.STORAGE_INTERNAL_URL;
   }
@@ -111,11 +142,35 @@ export class TaskStorageService {
     }
     return new TaskStorage(this.storage.withToken(token), this.baseUrl, token);
   }
+
+  /**
+   * The projects mover's access, for the one-time move alone (ProjectsFolderMoveService): list and
+   * write in one team folder of the workspace (`rootId`), as PROJECTS_MOVER; with `readTaskFiles`,
+   * read too, for rewriting the `design:` of task files there and nothing else. Never a private
+   * root (a chat's files, a person's own), never every root, and never a root that isn't one of
+   * the workspace's team folders: those throw. Not cached: a token lives 10 minutes.
+   */
+  async forProjectsMove(workspaceId: string, rootId: string, options: { readTaskFiles?: boolean } = {}): Promise<TaskStorage> {
+    if (!isUuid(workspaceId) || !isUuid(rootId) || isPrivateRootId(rootId)) {
+      throw new Error(`The projects mover reaches team folders only, not ${rootId}.`);
+    }
+    const teams: unknown[] = await this.dataSource.query(`SELECT 1 FROM teams WHERE workspace_id = $1 AND root_id = $2`, [workspaceId, rootId]);
+    if (!teams.length) throw new Error(`The projects mover reaches team folders only, not ${rootId}.`);
+    const claims = accessTokenClaims({
+      userId: PROJECTS_MOVER.userId,
+      name: PROJECTS_MOVER.name,
+      workspaceId,
+      roots: { [rootId]: [...(options.readTaskFiles ? MOVER_TASK_FILE_ACTIONS : MOVER_ACTIONS)] },
+      jti: randomUUID(),
+    });
+    const token = signJwt({ ...claims }, await this.keys.signingKey());
+    return new TaskStorage(this.storage.withToken(token), this.baseUrl, token);
+  }
 }
 
 /**
  * A storage failure as a contract error for REST. `what` names the thing, as in
- * "/Marketing/Spring launch".
+ * "/Marketing/projects/Spring launch".
  */
 export function storageProblem(error: unknown, what: string): unknown {
   if (!(error instanceof StorageError)) return error;

@@ -21,6 +21,7 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { ProjectIcon } from "./work-icons";
 import { Calendar03Icon, Folder01Icon, HugeiconsIcon, Link01Icon, MoreHorizontalIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -35,6 +36,7 @@ import { errorMessage } from "./api";
 import { formatDay } from "./format";
 import { ListView } from "./list-view";
 import { bodyAfterBlurb, projectBlurb, ProjectFiles, splitFrontMatter } from "./project-files";
+import { ProjectProblemBanner } from "./project-problem";
 import { projectsQuery, tasksQuery, useUpdateProject } from "./queries";
 import { Breadcrumb, EmptyState, PageHeader, PersonMark, useTaskTeams } from "./task-bits";
 import type { ProjectSearch, ProjectTab } from "./task-paths";
@@ -71,7 +73,7 @@ export function ProjectPage() {
   if (!project) {
     return (
       <EmptyState
-        icon={<HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} className="size-[18px]" />}
+        icon={<ProjectIcon className="size-[18px]" />}
         title="This project isn't here"
         note={projects.isError ? errorMessage(projects.error) : "It may have been renamed into another team, or you aren't in its team."}
       />
@@ -210,6 +212,13 @@ function ProjectView({ project }: { project: Project }) {
           <h1 className="text-xl leading-7 font-semibold tracking-[-0.01em] text-foreground">{project.name}</h1>
           {blurb ? <p className="text-sm text-muted-foreground">{blurb}</p> : null}
         </div>
+        {project.error ? (
+          <ProjectProblemBanner
+            project={project}
+            rootId={projectFile?.rootId ?? null}
+            onOpenFile={projectFile ? () => openInFiles(projectFile.id, "file") : undefined}
+          />
+        ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
           <LeadMenu project={project} onPick={(lead) => update.mutate({ projectId: project.id, input: { lead } })} />
           <TargetMenu project={project} onPick={(targetDate) => update.mutate({ projectId: project.id, input: { targetDate } })} />
@@ -260,6 +269,7 @@ function ProjectView({ project }: { project: Project }) {
               projects={projectsById}
               loading={tasks.isPending}
               lane="none"
+              scopeName={project.name}
               onAdd={(status) => tasksUi.openQuickCreate({ teamId: project.teamId ?? undefined, projectId: project.id, status })}
             />
           )}

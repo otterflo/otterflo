@@ -10,13 +10,15 @@ import { MoveTicketsController } from './controllers/move-tickets.controller.js'
 import { MoveTicketsService } from './services/move-tickets.service.js';
 import { SigningKeysService } from './services/signing-keys.service.js';
 import { StorageAccessService } from './services/storage-access.service.js';
+import { StorageTokenHooks } from './services/storage-token-hooks.js';
+import { SystemStorageService } from './services/system-storage.service.js';
 import { StorageTokenController } from './controllers/storage-token.controller.js';
 
-/** Signing keys, the JWK Set, storage access tokens and move tickets. */
+/** Signing keys, the JWK Set, storage access tokens (Otterflo's own too) and move tickets. */
 @Module({
   imports: [TypeOrmModule.forFeature([SigningKey]), WorkspacesModule, TeamsModule, MyFilesModule],
   controllers: [JwksController, StorageTokenController, MoveTicketsController],
-  providers: [SigningKeysService, AccessTokensService, StorageAccessService, MoveTicketsService],
-  exports: [SigningKeysService, StorageAccessService],
+  providers: [SigningKeysService, AccessTokensService, StorageAccessService, MoveTicketsService, SystemStorageService, StorageTokenHooks],
+  exports: [SigningKeysService, StorageAccessService, SystemStorageService, StorageTokenHooks],
 })
 export class TokensModule {}

@@ -187,8 +187,8 @@ describe('task files that do not read cleanly (e2e)', () => {
 
     // Not a task file; a file the person can't see; nothing at all.
     const project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
-    const projectFile = nodeAt('/Marketing/Spring launch/project.md')!;
-    expect(project.path).toBe('/Marketing/Spring launch');
+    const projectFile = nodeAt('/Marketing/projects/Spring launch/project.md')!;
+    expect(project.path).toBe('/Marketing/projects/Spring launch');
     expect((await repair(alex, { nodeId: projectFile.id }).expect(400)).body.error.message).toMatch(/isn't a task file/);
     await repair(sam, { nodeId }).expect(404);
     await repair(alex, { nodeId: '00000000-0000-4000-8000-000000000000' }).expect(404);

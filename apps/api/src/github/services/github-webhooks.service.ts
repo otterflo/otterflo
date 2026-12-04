@@ -8,7 +8,10 @@ import { RoutineGithubService } from '../../routines/services/routine-github.ser
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { WebhookResultDto } from '../dto/github.dto.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
-import { taskIdFromBranch } from '../lib/branch-names.js';
+import { chatPrefixFromBranch, taskIdFromBranch } from '../lib/branch-names.js';
+import { cutBody } from '../lib/watch.js';
+import { GithubBranchesService } from './github-branches.service.js';
+import { GithubWatchService } from './github-watch.service.js';
 import { GITHUB_PROVIDER, type GithubProvider, type WebhookDelivery } from '../lib/github-provider.js';
 import { FAILED_CONCLUSIONS, GITHUB_AGENT, GITHUB_LIMITS, type GithubFiring } from '../lib/github-types.js';
 import type { MountEntry } from '../lib/mount-entries.js';
@@ -30,8 +33,9 @@ interface PullRef {
 
 /**
  * GitHub's webhooks (contracts/github.md, "Webhooks"), through the provider that vouches for them:
- * pull requests linked to tasks, merges that move tasks to Done, and comments and failed checks
- * that fire routines' GitHub triggers.
+ * pull requests linked to tasks and chats, merges that move tasks to Done, comments and failed
+ * checks that fire routines' GitHub triggers, and failed checks, others' reviews, review comments
+ * and conflicts that wake a watched pull request's conversation ("Watching a pull request").
  */
 @Injectable()
 export class GithubWebhooksService {
@@ -48,6 +52,8 @@ export class GithubWebhooksService {
     private readonly redis: RedisService,
     private readonly mirror: RepoMirrorClient,
     private readonly info: RepoInfoService,
+    private readonly watch: GithubWatchService,
+    private readonly conversationBranches: GithubBranchesService,
   ) {}
 
   async receive(headers: IncomingHttpHeaders, body: Buffer): Promise<WebhookResultDto> {
@@ -89,6 +95,10 @@ export class GithubWebhooksService {
         return this.pullRequest(mount, payload);
       case 'issue_comment':
         return this.comment(mount, payload);
+      case 'pull_request_review':
+        return this.review(mount, payload);
+      case 'pull_request_review_comment':
+        return this.reviewComment(mount, payload);
       case 'check_suite':
         return this.checkFailed(mount, payload.action, payload.check_suite, payload.check_suite?.app?.name ?? 'Checks');
       case 'check_run':
@@ -112,27 +122,44 @@ export class GithubWebhooksService {
     if (!row) row = await this.linkByBranch(mount, branch, pull);
     if (!row) return false;
     const merged = action === 'closed' && (pull.merged === true || !!pull.merged_at);
+    const closed = merged || pull.state === 'closed' || action === 'closed';
+    const headSha = typeof pull.head?.sha === 'string' ? (pull.head.sha as string) : row.headSha;
     await this.branches.update(
       { id: row.id },
       {
         prNumber: Number(pull.number),
         prUrl: typeof pull.html_url === 'string' ? pull.html_url : row.prUrl,
         prTitle: typeof pull.title === 'string' ? pull.title : row.prTitle,
-        prState: merged ? 'merged' : pull.state === 'closed' ? 'closed' : 'open',
+        prState: merged ? 'merged' : closed ? 'closed' : 'open',
         prDraft: pull.draft === true,
-        headSha: typeof pull.head?.sha === 'string' ? pull.head.sha : row.headSha,
+        headSha,
         mergedAt: merged ? new Date(pull.merged_at ?? Date.now()) : null,
       },
     );
-    if (merged) await this.moveToDone(mount, row);
+    if (merged && row.taskId) await this.moveToDone(mount, row);
+    // Watching stops when the pull request is merged or closed (contracts/github.md, "Watching a pull request").
+    if (closed) await this.watch.stop(row.id, merged ? 'merged' : 'closed');
+    // A conflict with the base branch wakes it, once per head and base commit.
+    else if (pull.mergeable === false && row.watch) {
+      const key = `${headSha ?? ''}:${typeof pull.base?.sha === 'string' ? pull.base.sha : ''}`;
+      if (row.watchConflict !== key) {
+        await this.branches.update({ id: row.id }, { watchConflict: key });
+        await this.watch.note(row.id, [{ kind: 'conflict', at: new Date().toISOString(), baseBranch: typeof pull.base?.ref === 'string' ? pull.base.ref : row.baseBranch, headSha }]);
+      }
+    }
+    await this.conversationBranches.updatedById(row.id);
     return true;
   }
 
   /**
    * A pull request a person opened from a branch `otterflo/<TASK-ID>-…`: linked to that task when
-   * it is in the mount's team folder.
+   * it is in the mount's team folder. One from a chat's branch, `otterflo/chat-<8 characters>-…`:
+   * linked to that chat when exactly one chat of the workspace starts so, and its person reads the
+   * mount's folder (contracts/github.md, "Chats").
    */
   private async linkByBranch(mount: MountEntry, branch: string, pull: Json): Promise<GithubTaskBranch | null> {
+    const chatPrefix = chatPrefixFromBranch(branch);
+    if (chatPrefix) return this.linkChatBranch(mount, branch, chatPrefix, pull);
     const taskId = taskIdFromBranch(branch);
     if (!taskId) return null;
     const folder = await this.tasks.folderOf(mount.workspaceId, taskId);
@@ -149,8 +176,32 @@ export class GithubWebhooksService {
     return this.branches.findOneBy({ mountId: mount.id, branch });
   }
 
+  private async linkChatBranch(mount: MountEntry, branch: string, prefix: string, pull: Json): Promise<GithubTaskBranch | null> {
+    const chats: Array<{ id: string; created_by: string }> = await this.dataSource.query(
+      `SELECT "id", "created_by" FROM "chats" WHERE "workspace_id" = $1 AND "id"::text LIKE $2 LIMIT 2`,
+      [mount.workspaceId, `${prefix}%`],
+    );
+    if (chats.length !== 1) return null;
+    const chat = chats[0]!;
+    const reads: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM "workspace_members" m JOIN "teams" t ON t."id" = $3 AND t."workspace_id" = m."workspace_id"
+       WHERE m."workspace_id" = $1 AND m."user_id" = $2
+         AND (m."role" LIKE '%owner%' OR m."role" LIKE '%admin%' OR t."is_general"
+              OR EXISTS (SELECT 1 FROM "team_members" tm WHERE tm."team_id" = t."id" AND tm."user_id" = m."user_id"))`,
+      [mount.workspaceId, chat.created_by, mount.teamId],
+    );
+    if (!reads.length) return null;
+    await this.dataSource.query(
+      `INSERT INTO "github_task_branches" ("workspace_id", "mount_id", "chat_id", "branch", "base_branch", "started_by")
+       VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING`,
+      [mount.workspaceId, mount.id, chat.id, branch, typeof pull.base?.ref === 'string' ? pull.base.ref : mount.defaultBranch, chat.created_by],
+    );
+    return this.branches.findOneBy({ mountId: mount.id, branch });
+  }
+
   /** A merged pull request moves its task to Done, as GitHub for the person whose run started the branch. */
   private async moveToDone(mount: MountEntry, row: GithubTaskBranch): Promise<void> {
+    if (!row.taskId) return;
     if (!row.startedBy) {
       this.logger.warn(`${mount.repo} ${row.branch} was merged, but nobody started ${row.taskId} in Otterflo, so it stays as it is.`);
       return;
@@ -183,13 +234,66 @@ export class GithubWebhooksService {
     const number = Number(payload.issue.number);
     const row = await this.branches.findOneBy({ mountId: mount.id, prNumber: number });
     if (!row) return false;
-    const pull: PullRef = { number, url: payload.issue.html_url ?? null, branch: row.branch };
-    const event = this.firing('pull_request.comment', mount, row, pull, {
-      comment: { author: String(payload.comment.user?.login ?? 'someone'), url: payload.comment.html_url ?? null },
-    });
     const text = typeof payload.comment.body === 'string' ? (payload.comment.body as string) : '';
+    const author = String(payload.comment.user?.login ?? 'someone');
+    // A watched pull request's conversation hears of it too (contracts/github.md, "Watching a pull request").
+    await this.watch.note(row.id, [{ kind: 'comment', at: new Date().toISOString(), author, body: cutBody(text), url: payload.comment.html_url ?? null }]);
+    // Routines' triggers fire for a task's pull request (contracts/routines.md, "GitHub").
+    if (!row.taskId) return true;
+    const pull: PullRef = { number, url: payload.issue.html_url ?? null, branch: row.branch };
+    const event = this.firing('pull_request.comment', mount, row, pull, { comment: { author, url: payload.comment.html_url ?? null } });
     await this.routines.fire(mount.workspaceId, event, text);
     return true;
+  }
+
+  /**
+   * A review of a linked pull request (`pull_request_review` `submitted`) from someone else, not a
+   * bot (the App included): a watched one's conversation wakes with it. An approval with nothing
+   * to fix doesn't.
+   */
+  private async review(mount: MountEntry, payload: Json): Promise<boolean> {
+    const review = payload.review as Json | undefined;
+    if (payload.action !== 'submitted' || !review || !payload.pull_request) return false;
+    if (isBot(payload.sender) || isBot(review.user)) return false;
+    const row = await this.linkedRow(mount, payload.pull_request);
+    if (!row) return false;
+    const state = String(review.state ?? '').toLowerCase();
+    const body = typeof review.body === 'string' ? (review.body as string).trim() : '';
+    if (state === 'approved' || (state === 'commented' && !body)) return true;
+    await this.watch.note(row.id, [
+      { kind: 'review', at: new Date().toISOString(), author: String(review.user?.login ?? 'someone'), state, body: cutBody(body), url: review.html_url ?? null },
+    ]);
+    return true;
+  }
+
+  /** A review comment on a linked pull request's lines (`pull_request_review_comment` `created`), from someone else, not a bot. */
+  private async reviewComment(mount: MountEntry, payload: Json): Promise<boolean> {
+    const comment = payload.comment as Json | undefined;
+    if (payload.action !== 'created' || !comment || !payload.pull_request) return false;
+    if (isBot(payload.sender) || isBot(comment.user)) return false;
+    const row = await this.linkedRow(mount, payload.pull_request);
+    if (!row) return false;
+    await this.watch.note(row.id, [
+      {
+        kind: 'review_comment',
+        at: new Date().toISOString(),
+        author: String(comment.user?.login ?? 'someone'),
+        body: cutBody(comment.body),
+        path: typeof comment.path === 'string' ? comment.path : null,
+        line: Number.isInteger(comment.line) ? (comment.line as number) : null,
+        url: comment.html_url ?? null,
+      },
+    ]);
+    return true;
+  }
+
+  /** The branch row a pull request in a payload is linked to: by its head branch, else its number. */
+  private async linkedRow(mount: MountEntry, pull: Json): Promise<GithubTaskBranch | null> {
+    const branch = typeof pull.head?.ref === 'string' ? (pull.head.ref as string) : null;
+    return (
+      (branch ? await this.branches.findOneBy({ mountId: mount.id, branch }) : null) ??
+      (Number.isInteger(Number(pull.number)) ? await this.branches.findOneBy({ mountId: mount.id, prNumber: Number(pull.number) }) : null)
+    );
   }
 
   private async checkFailed(mount: MountEntry, action: unknown, check: Json | undefined, name: string): Promise<boolean> {
@@ -203,10 +307,12 @@ export class GithubWebhooksService {
         (await this.branches.findOneBy({ mountId: mount.id, prNumber: Number(ref.number) }));
       if (!row) continue;
       touched = true;
-      const event = this.firing('check.failed', mount, row, { number: Number(ref.number), url: row.prUrl, branch: row.branch }, {
-        headSha: typeof check.head_sha === 'string' ? check.head_sha : null,
-        check: { name: String(name).slice(0, 200), conclusion: String(check.conclusion), url: check.html_url ?? check.details_url ?? null },
-      });
+      const headSha = typeof check.head_sha === 'string' ? (check.head_sha as string) : null;
+      const failed = { name: String(name).slice(0, 200), conclusion: String(check.conclusion), url: (check.html_url ?? check.details_url ?? null) as string | null };
+      // A watched pull request's conversation wakes to fix it (contracts/github.md, "Watching a pull request").
+      await this.watch.note(row.id, [{ kind: 'check_failed', at: new Date().toISOString(), ...failed, headSha }]);
+      if (!row.taskId) continue;
+      const event = this.firing('check.failed', mount, row, { number: Number(ref.number), url: row.prUrl, branch: row.branch }, { headSha, check: failed });
       await this.routines.fire(mount.workspaceId, event, null);
     }
     return touched;
@@ -223,7 +329,8 @@ export class GithubWebhooksService {
       event,
       repo: mount.repo,
       pullRequest: { number: pull.number, url: pull.url ?? row.prUrl ?? '', branch: pull.branch ?? row.branch },
-      taskId: row.taskId,
+      // Routines fire for a task's branch only: the callers check.
+      taskId: row.taskId ?? '',
       headSha: extra.headSha ?? row.headSha,
       check: extra.check ?? null,
       comment: extra.comment ?? null,
@@ -237,7 +344,17 @@ export class GithubWebhooksService {
     if (!ref.startsWith('refs/heads/') || typeof payload.after !== 'string') return false;
     // A push to the default branch may change its README: the repo's info is read again (contracts/github.md, "Repo info").
     if (ref.slice('refs/heads/'.length) === mount.defaultBranch) this.info.refreshSoon(mount.id);
-    const result = await this.branches.update({ mountId: mount.id, branch: ref.slice('refs/heads/'.length) }, { headSha: payload.after });
-    return !!result.affected;
+    const row = await this.branches.findOneBy({ mountId: mount.id, branch: ref.slice('refs/heads/'.length) });
+    if (!row) return false;
+    await this.branches.update({ id: row.id }, { headSha: payload.after });
+    // New commits on a watched branch, whoever pushed them, count as progress.
+    if (payload.after !== row.headSha && payload.after !== row.pushedSha && !/^0+$/.test(payload.after)) await this.watch.progress(row.id);
+    await this.conversationBranches.updatedById(row.id);
+    return true;
   }
+}
+
+/** A sender GitHub marks as a bot: Otterflo's own App included (the loop guard). */
+function isBot(user: Json | undefined): boolean {
+  return user?.type === 'Bot';
 }

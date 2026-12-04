@@ -520,13 +520,14 @@ fn run_header(headers: &HeaderMap) -> Option<String> {
         .map(|_| value.to_ascii_lowercase())
 }
 
-/// The rule `git_push` as the API says it for a server's run: None asks.
+/// The rule `git_push` as the API says it for a server's run: None follows the default, Allowed
+/// (`rules::ALLOWED_BY_DEFAULT`); a value it doesn't know asks.
 fn push_rules(git_push: Option<&str>) -> Rules {
     let rule = match git_push {
         Some("allowed") => Some(Rule::Allowed),
         Some("off") => Some(Rule::Off),
-        Some("ask") => Some(Rule::Ask),
-        _ => None,
+        Some(_) => Some(Rule::Ask),
+        None => None,
     };
     rule.map(|rule| Rules::from_iter([(GIT_PUSH, rule)]))
         .unwrap_or_default()
@@ -1690,7 +1691,8 @@ mod tests {
         assert_eq!(rule_for(&push, &push_rules(Some("allowed"))), Rule::Allowed);
         assert_eq!(rule_for(&push, &push_rules(Some("off"))), Rule::Off);
         assert_eq!(rule_for(&push, &push_rules(Some("ask"))), Rule::Ask);
-        assert_eq!(rule_for(&push, &push_rules(None)), Rule::Ask);
+        // No rule: Allowed, the default (decided 2026-12-03). A value it doesn't know asks.
+        assert_eq!(rule_for(&push, &push_rules(None)), Rule::Allowed);
         assert_eq!(rule_for(&push, &push_rules(Some("sometimes"))), Rule::Ask);
     }
 

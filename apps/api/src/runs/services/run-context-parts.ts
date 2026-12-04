@@ -23,9 +23,24 @@ type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: bool
 @Injectable()
 export class RunContextParts {
   private readonly parts = new Map<keyof RunContextExtras, Part<keyof RunContextExtras>>();
+  private readonly noteParts: Array<(run: Run, options: { remote: boolean }) => Promise<string[]>> = [];
 
   set<K extends keyof RunContextExtras>(key: K, part: Part<K>): void {
     this.parts.set(key, part as Part<keyof RunContextExtras>);
+  }
+
+  /**
+   * Lines another module adds to the run's instruction, after Otterflo's own notes: the GitHub
+   * module lists the repos a chat run didn't get (contracts/github.md, "Chats").
+   */
+  addNotes(part: (run: Run, options: { remote: boolean }) => Promise<string[]>): void {
+    this.noteParts.push(part);
+  }
+
+  async notes(run: Run, options: { remote: boolean }): Promise<string[]> {
+    const lines: string[] = [];
+    for (const part of this.noteParts) lines.push(...(await part(run, options)));
+    return lines;
   }
 
   async for(run: Run, options: { remote: boolean }): Promise<RunContextExtras> {

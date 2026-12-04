@@ -196,6 +196,17 @@ export class RunLocationDto extends PlaceRefDto {
   billing: PlaceBillingDto;
 }
 
+export class NotPushedDto {
+  @ApiProperty({ format: 'uuid' })
+  mountId: string;
+
+  @ApiProperty({ example: 'acme/app' })
+  repo: string;
+
+  @ApiProperty({ example: 'git_push is off', description: 'Why, in the old place’s words.' })
+  reason: string;
+}
+
 export class RunFallbackDto {
   @ApiProperty({ type: PlaceRefDto })
   from: PlaceRefDto;
@@ -211,6 +222,14 @@ export class RunFallbackDto {
 
   @ApiProperty({ format: 'date-time' })
   at: string;
+
+  @ApiProperty({
+    type: NotPushedDto,
+    isArray: true,
+    required: false,
+    description: "On a moved run: the repos whose changes the old place couldn't push, which stay there (contracts/github.md, \"Moving keeps the code\").",
+  })
+  notPushed?: NotPushedDto[];
 }
 
 export class RunWaitingDto {

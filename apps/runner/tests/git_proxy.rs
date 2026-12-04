@@ -299,7 +299,8 @@ async fn setup(rules: Value) -> Setup {
 
 #[tokio::test]
 async fn checks_out_the_tasks_branch_through_the_proxy_and_pushes_it_after_the_person_approves() {
-    let s = setup(json!({})).await;
+    // A push rule of Ask, as a person may save it: pushes run without asking by default.
+    let s = setup(json!({ "git_push": "ask" })).await;
     assert_eq!(s.checkout.relative, "projects/app");
     assert!(!s.checkout.sparse);
 
@@ -395,7 +396,7 @@ async fn checks_out_the_tasks_branch_through_the_proxy_and_pushes_it_after_the_p
 
 #[tokio::test]
 async fn pushes_go_to_the_runs_branch_only_and_a_no_leaves_github_as_it_was() {
-    let s = setup(json!({})).await;
+    let s = setup(json!({ "git_push": "ask" })).await;
     assert_eq!(s.check_out().await.0, 0);
     let repo = s.repo();
     ok(
@@ -579,6 +580,33 @@ async fn a_push_rule_of_off_refuses_every_push_and_full_access_asks_nobody() {
     assert!(open.upstream_tip(BRANCH).await.is_some());
 }
 
+/// With no rule, a push of the run's own branch goes without asking (decided 2026-12-03): the
+/// person reviews at the pull request (contracts/github.md, "The push rule"). Other refs are
+/// still refused.
+#[tokio::test]
+async fn with_no_push_rule_the_runs_branch_goes_without_asking() {
+    let s = setup(json!({})).await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    ok(
+        &repo,
+        "printf 'x\\n' >> README.md && git commit -qam 'X' && git push -q origin HEAD",
+    )
+    .await;
+    assert!(s.person.asked.lock().unwrap().is_empty());
+    assert_eq!(
+        s.upstream_tip(BRANCH).await,
+        Some(ok(&repo, "git rev-parse HEAD").await)
+    );
+    assert_eq!(s.api.pushes.lock().unwrap().len(), 1);
+    let (code, _, err) = sh(&repo, "git push origin HEAD:refs/heads/main", &[]).await;
+    assert_ne!(code, 0);
+    assert!(
+        err.contains(&format!("pushes go to {BRANCH} only")),
+        "{err}"
+    );
+}
+
 #[tokio::test]
 async fn a_huge_repo_is_checked_out_sparse_with_its_top_level_files_only() {
     let mut s = setup(json!({})).await;
@@ -626,7 +654,8 @@ async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the
         "runnerId": "9c0d1e2f-0000-4000-8000-000000000003",
         "agent": { "id": "claude-code", "name": "Claude Code" },
         "person": { "userId": "u1", "name": "Alex Morgan" },
-        "gitPush": null,
+        // A rule of Ask the person saved: with none, the push would go without a card.
+        "gitPush": "ask",
         "repos": [{
             "mountId": MOUNT, "path": "/Engineering/projects/app", "repo": "acme/app",
             "baseBranch": "main", "branch": BRANCH,

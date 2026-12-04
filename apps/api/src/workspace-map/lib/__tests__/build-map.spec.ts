@@ -14,6 +14,22 @@ describe('building the map from the storage tree', () => {
     expect(map).toMatchObject({ format: 1, workspaceId: WS, cursor: '42', builtAt: '2026-11-27T10:04:00.000Z', omittedFolders: 0 });
   });
 
+  it('counts a folder holding design.json as one design, and a plain folder as a folder', () => {
+    const tree = new Tree()
+      .root('Marketing')
+      .folder('/Marketing/Social posts')
+      .file('/Marketing/Social posts/Design.json', 50)
+      .file('/Marketing/Social posts/index.html', 400)
+      .folder('/Marketing/Social posts/artboards')
+      .file('/Marketing/Social posts/artboards/instagram-post.html', 900)
+      .folder('/Marketing/Plans')
+      .file('/Marketing/Plans/notes.md', 100);
+    const map = built(tree);
+    expect(folderAt(map, '/Marketing').counts).toMatchObject({ folders: 1, files: 1, designs: 1 });
+    expect(folderAt(map, '/Marketing/Social posts')).toBeUndefined();
+    expect(folderAt(map, '/Marketing').size).toBe(50 + 400 + 900 + 100);
+  });
+
   it('counts everything below a folder by type, with sizes and the newest change', () => {
     const map = built(sampleTree());
     const marketing = folderAt(map, '/Marketing');

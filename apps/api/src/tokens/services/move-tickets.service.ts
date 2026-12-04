@@ -26,10 +26,14 @@ export class MoveTicketsService {
   ) {}
 
   async issue(actor: Actor, workspaceId: string, input: { nodeId: string; parentId: string }): Promise<{ ticket: string; expiresAt: Date }> {
-    // The person's own token: a node they can't see answers 404, as it does in storage.
-    const access = await this.storageAccess.issue(actor, workspaceId);
-    const session = this.storage.withToken(access.token);
-    const [node, parent] = await Promise.all([this.find(() => session.node(input.nodeId)), this.find(() => session.node(input.parentId))]);
+    // The person's own access, as their storage token has it: a node they can't see answers 404, as
+    // it does in storage. A signed-in person's includes their own My files, so a file moves between it
+    // and a team folder (contracts/product-api.md, "My files and From chats"); a key, a run or a
+    // connected agent never reaches My files.
+    const session = !actor.apiKey && !actor.run && !actor.connection;
+    const access = await this.storageAccess.issue(actor, workspaceId, undefined, session ? { myFiles: 'write' } : {});
+    const storage = this.storage.withToken(access.token);
+    const [node, parent] = await Promise.all([this.find(() => storage.node(input.nodeId)), this.find(() => storage.node(input.parentId))]);
     if (!node) throw notFound('Node not found.');
     if (!parent) throw notFound('Folder not found.');
     if (node.parentId === null) throw invalid("Team folders can't move into other folders.");

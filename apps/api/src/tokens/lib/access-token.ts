@@ -10,6 +10,14 @@ export const TOKEN_LEEWAY_SECONDS = 30;
 export const STORAGE_ACTIONS = ['list', 'read', 'write'] as const;
 export type StorageAction = (typeof STORAGE_ACTIONS)[number];
 
+/**
+ * Otterflo itself, as a system identity: the one-time moves (projects into their team's projects
+ * folder, designs out of their `.design` names) and the files Otterflo keeps for designs
+ * (index.html, design.json's bookkeeping) are changes it makes, recorded as "Otterflo". Its tokens
+ * reach one team folder each, never "*" and never a private root.
+ */
+export const OTTERFLO_SYSTEM = { userId: 'otterflo-projects-mover', name: 'Otterflo' } as const;
+
 /** Share root id (or "*" for every root) → allowed actions. */
 export type RootGrants = Record<string, StorageAction[]>;
 

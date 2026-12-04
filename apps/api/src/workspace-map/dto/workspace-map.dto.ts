@@ -31,7 +31,7 @@ export class MapCountsDto {
   @ApiProperty() files: number;
   @ApiProperty() documents: number;
   @ApiProperty() tasks: number;
-  @ApiProperty({ description: '`.design` folders, each counted once.' }) designs: number;
+  @ApiProperty({ description: 'Designs (folders holding design.json), each counted once.' }) designs: number;
   @ApiProperty() code: number;
   @ApiProperty() data: number;
   @ApiProperty() images: number;

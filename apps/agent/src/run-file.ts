@@ -24,13 +24,20 @@ export interface HistoryMessage {
   name: string;
 }
 
+/**
+ * `fix`: repairing one file that reads as broken, for the person who asked (contracts/agent-runs.md,
+ * "Fix with agent"). It has no chat and no task.
+ */
+export type RunKind = 'chat' | 'task' | 'fix';
+const RUN_KINDS: readonly string[] = ['chat', 'task', 'fix'];
+
 export interface RunFile {
   version: 1;
   /**
    * `posts`: the run talks to people with post_message, and its own text is its session
    * (contracts/agent-runs.md, "Posts and the session"). False when the run file doesn't say.
    */
-  run: { id: string; kind: 'chat' | 'task'; taskId: string | null; agent: { name: string }; posts: boolean };
+  run: { id: string; kind: RunKind; taskId: string | null; agent: { name: string }; posts: boolean };
   history: HistoryMessage[];
   person: { name: string };
   workspace: { name: string };
@@ -77,7 +84,7 @@ export function parseRunFile(parsed: unknown): RunFile {
     throw new RunFileError(`it has no ${what}.`);
   };
   if (!run || !text(run.id)) missing('run');
-  if (run!.kind !== 'chat' && run!.kind !== 'task') missing('run kind');
+  if (!RUN_KINDS.includes(run!.kind as string)) missing('run kind');
   if (!model) missing('model');
   const api = model!.api;
   if (api !== 'anthropic' && api !== 'openai') throw new RunFileError(`its model api is ${JSON.stringify(api ?? null)}; it must be "anthropic" or "openai".`);
@@ -89,10 +96,11 @@ export function parseRunFile(parsed: unknown): RunFile {
     version: 1,
     run: {
       id: String(run!.id),
-      kind: run!.kind as 'chat' | 'task',
+      kind: run!.kind as RunKind,
       taskId: text(run!.taskId),
       agent: { name: text(agent?.name) ?? 'Otterflo' },
-      posts: run!.posts === true,
+      // A fix run has nobody to post to.
+      posts: run!.posts === true && run!.kind !== 'fix',
     },
     history: history
       .map((item) => object(item))

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { instructionsFor, messagesFor } from '../prompt.js';
+import { FIX_LINE, instructionsFor, messagesFor } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
-const file = (kind: 'chat' | 'task', posts?: boolean) =>
+const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
   parseRunFile({
     version: 1,
     run: { id: 'run-1', kind, taskId: kind === 'task' ? 'MKT-12' : null, agent: { name: 'Scout' }, ...(posts === undefined ? {} : { posts }) },
@@ -46,6 +46,20 @@ describe('the prompt', () => {
     const off = instructionsFor(posting, { now, canPost: false });
     expect(off).not.toContain('post_message');
     expect(off).toContain('People see only your final answer: the text you write after your last step.');
+  });
+
+  it('tells a fix run to change only its file, ask nothing and end with one sentence, with no posts', () => {
+    // contracts/agent-runs.md, "Fix with agent": no chat, and its last text shows where the button was.
+    const now = new Date('2026-12-03T12:00:00Z');
+    const fix = file('fix', true);
+    expect(fix.run.kind).toBe('fix');
+    expect(fix.run.posts).toBe(false);
+    const prompt = instructionsFor(fix, { now, canPost: true });
+    expect(prompt).toContain(FIX_LINE);
+    expect(prompt).toContain("don't ask any");
+    expect(prompt).toContain("End with one short, plain sentence: what you fixed, or why it can't be fixed.");
+    expect(prompt).not.toContain('post_message');
+    expect(prompt).not.toContain('Answer in the chat.');
   });
 
   it('ends with the workspace map when the run file has one', () => {

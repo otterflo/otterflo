@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
-import { Kbd } from "@otterflo/ui/components/kbd";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { AlertCircleIcon, ArrowDown01Icon, Clock01Icon, HugeiconsIcon, RepeatIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { RunnerMark } from "./runner-mark";
@@ -58,11 +58,12 @@ export function RunnerWaitNotice({
           <span className="truncate text-xs text-muted-foreground">{wait.detail}</span>
         </span>
         {onStop ? (
-          <Button variant="outline" size="sm" loading={stopping} onClick={onStop} aria-label="Stop the run" className="shrink-0 pl-2">
-            <span aria-hidden className="size-2 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
-            Stop
-            {stopKeys ? <Kbd aria-hidden keys={stopKeys} variant="quiet" size="sm" /> : null}
-          </Button>
+          <KeyTooltip keys={stopKeys ?? ""}>
+            <Button variant="outline" size="sm" loading={stopping} onClick={onStop} aria-label="Stop the run" className="shrink-0 pl-2">
+              <span aria-hidden className="size-2 shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
+              Stop
+            </Button>
+          </KeyTooltip>
         ) : null}
       </div>
       {wait.deadline ? (

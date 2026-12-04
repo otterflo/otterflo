@@ -349,19 +349,24 @@ export class WorkspaceFiles {
 
 /**
  * The files of a run kept to one folder (`writeScope`, contracts/onboarding.md): it reads as any
- * run of its person does, and writes and restores inside `folder` only.
+ * run of its person does, and writes and restores inside the folder only. A fix run's scope is one
+ * file (`file: true`, contracts/agent-runs.md, "Fix with agent"): it writes and restores that file only.
  */
 export class ScopedWorkspaceFiles extends WorkspaceFiles {
   constructor(
     storage: StorageSession,
-    private readonly scopeFolder: string,
+    private readonly scope: { path: string; file?: boolean },
   ) {
     super(storage);
   }
 
   private inside(input: string): void {
     const path = normalizePath(input);
-    if (!path.startsWith(`${this.scopeFolder}/`)) throw new ToolError(`This run can only change files in ${this.scopeFolder}.`);
+    if (this.scope.file) {
+      if (path !== this.scope.path) throw new ToolError(`This run can only change ${this.scope.path}.`);
+      return;
+    }
+    if (!path.startsWith(`${this.scope.path}/`)) throw new ToolError(`This run can only change files in ${this.scope.path}.`);
   }
 
   override async writeFile(input: WriteFileInput) {

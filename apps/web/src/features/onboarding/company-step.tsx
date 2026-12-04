@@ -1,8 +1,8 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd } from "@otterflo/ui/components/kbd";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
@@ -241,12 +241,11 @@ function OtherWebsite({
         <Button type="button" variant="ghost" onClick={onCancel}>
           Cancel
         </Button>
-        <Button type="submit" variant="outline" loading={busy}>
-          Read it
-          <Kbd variant="quiet" size="sm">
-            ↵
-          </Kbd>
-        </Button>
+        <KeyTooltip keys="enter">
+          <Button type="submit" variant="outline" loading={busy}>
+            Read it
+          </Button>
+        </KeyTooltip>
       </div>
       {problem ? <FieldError>{problem}</FieldError> : null}
     </form>

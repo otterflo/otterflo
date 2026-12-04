@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
   applyOps,
   brandCss,
+  freeArtboardFileName,
   mergeManifest,
   newId,
   parseArtboard,
@@ -21,7 +22,7 @@ import { isApiError } from "@/lib/http/errors";
 import type { StorageClient } from "@/lib/storage/client";
 import type { StorageNode } from "@/lib/storage/types";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { childrenOf, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { fileTextQuery } from "@/features/files/content";
 import { AUTOSAVE_MS, retryDelay } from "@/features/files/editor/autosave";
 import { nodeDelta, removedDelta } from "@/features/files/tree-ops";
@@ -168,6 +169,11 @@ export class DesignSession {
   #redoOrder: string[] = [];
   /** Artboard files this tab is making or removing, until the tree catches up. */
   #pendingCreate = new Set<string>();
+  /**
+   * The id each artboard file has had here, by its node id: a file Otterflo renames after its
+   * artboard keeps its id (and its edits) until design.json records the new name.
+   */
+  #known = new Map<string, string>();
   #disposed = false;
   #snapshot: DesignState;
 
@@ -225,13 +231,41 @@ export class DesignSession {
 
   // Loading ----------------------------------------------------------------------------------
 
-  /** Follows the tree: new artboards load, newer versions rebase, removed ones go. */
+  /** The ids artboard files have had here, by node id, for `designFiles` to keep them. */
+  knownIds(): ReadonlyMap<string, string> {
+    return this.#known;
+  }
+
+  /** Forgets an artboard's slot. */
+  #drop(id: string): void {
+    const slot = this.#slots.get(id);
+    this.#clearTimer(id);
+    this.#slots.delete(id);
+    if (slot && this.#known.get(slot.nodeId) === id) this.#known.delete(slot.nodeId);
+  }
+
+  /**
+   * Follows the tree: new artboards load, newer versions rebase, removed ones go. `files` comes
+   * with ids read from design.json, so no artboard is made until it has loaded: ids never flip.
+   */
   sync(files: DesignFiles): void {
     if (this.#disposed) return;
+    this.#syncManifest(files);
+    if (files.manifest && !this.#manifest.loaded) return;
     let changed = false;
     const present = new Set<string>();
+    const ids = new Map(files.artboards.map((file) => [file.node.id, file.id]));
+    for (const [id, slot] of [...this.#slots]) {
+      const now = ids.get(slot.nodeId);
+      // design.json gives the file another id than it had here: it is that artboard now.
+      if (now !== undefined && now !== id) {
+        this.#drop(id);
+        changed = true;
+      }
+    }
     for (const file of files.artboards) {
       present.add(file.id);
+      this.#known.set(file.node.id, file.id);
       const version = file.node.version ?? null;
       let slot = this.#slots.get(file.id);
       if (slot && slot.nodeId !== file.node.id) {
@@ -251,11 +285,9 @@ export class DesignSession {
     }
     for (const id of [...this.#slots.keys()]) {
       if (present.has(id) || this.#pendingCreate.has(id)) continue;
-      this.#clearTimer(id);
-      this.#slots.delete(id);
+      this.#drop(id);
       changed = true;
     }
-    this.#syncManifest(files);
     if (changed) this.#emit();
   }
 
@@ -563,14 +595,21 @@ export class DesignSession {
     }
   }
 
+  /** The design's files as the tree has them now, with the ids this session reads. */
+  #files(tree: TreeState): DesignFiles {
+    return designFiles(tree, this.#deps.folderId, { manifest: this.#manifest.mine, known: this.#known });
+  }
+
   /**
-   * Makes an artboard: its file in `artboards/`, and its id at the end of the manifest's order.
-   * Without `html`, a white artboard of the size. Answers its id.
+   * Makes an artboard: its file in `artboards/`, named after it (`instagram-post.html`, then
+   * `instagram-post-2.html`), and its id at the end of the manifest's order with its file in
+   * `files` (contracts/design.md, "Marked by design.json"). Without `html`, a white artboard of
+   * the size. Answers its id.
    */
   async createArtboard(input: { name: string; width: number; height: number; x: number; y: number; preset?: string | null; html?: string; id?: string }): Promise<string | null> {
     const tree = this.#deps.tree();
     if (!tree) return null;
-    const files = designFiles(tree, this.#deps.folderId);
+    const files = this.#files(tree);
     const taken = new Set([...this.#slots.keys(), ...files.artboards.map((file) => file.id)]);
     const id = input.id && !taken.has(input.id) ? input.id : freeArtboardId(taken, newId);
     const source =
@@ -584,7 +623,22 @@ export class DesignSession {
     try {
       const parentId = await this.#folder(ARTBOARDS_FOLDER, files.artboardsFolder);
       if (!parentId) throw new Error("The artboards folder is missing.");
-      const result = await this.#deps.storage.createFile({ parentId, name: `${id}.html`, body: html, mediaType: HTML });
+      const names = new Set(files.artboardsFolder ? childrenOf(tree, files.artboardsFolder.id).map((child) => child.name) : []);
+      // Named after the artboard as saved: pasted HTML may name it otherwise than `input.name`.
+      const artboardName = engineFor(id).parseArtboard(html).name ?? input.name;
+      let result: Awaited<ReturnType<StorageClient["createFile"]>> | null = null;
+      for (let attempt = 0; !result; attempt += 1) {
+        const name = freeArtboardFileName(artboardName, names);
+        try {
+          result = await this.#deps.storage.createFile({ parentId, name, body: html, mediaType: HTML });
+        } catch (error) {
+          // Someone named a file that way a moment ago: the next number.
+          if (!isApiError(error, "name_taken") || attempt >= 5) throw error;
+          names.add(name);
+        }
+      }
+      const fileName = result.node.name;
+      this.#known.set(result.node.id, id);
       const version = result.version.version;
       this.#slots.set(id, {
         id,
@@ -599,7 +653,7 @@ export class DesignSession {
       });
       this.#deps.applyNode(result.node);
       const order = [...this.currentOrder().filter((each) => each !== id), id];
-      this.updateManifest((manifest) => ({ ...manifest, order }));
+      this.updateManifest((manifest) => ({ ...manifest, order, files: { ...manifest.files, [id]: fileName } }));
       this.#emit();
       return id;
     } catch (error) {
@@ -632,10 +686,13 @@ export class DesignSession {
     this.#clearTimer(id);
     const ok = await this.#deps.actions.remove(slot.nodeId);
     if (!ok) return null;
-    this.#slots.delete(id);
+    this.#drop(id);
     this.#undoOrder = this.#undoOrder.filter((each) => each !== id);
     this.#redoOrder = this.#redoOrder.filter((each) => each !== id);
-    this.updateManifest((manifest) => ({ ...manifest, order: manifest.order.filter((each) => each !== id) }));
+    this.updateManifest((manifest) => {
+      const { [id]: _gone, ...files } = manifest.files ?? {};
+      return { ...manifest, order: manifest.order.filter((each) => each !== id), ...(manifest.files ? { files } : {}) };
+    });
     this.#emit();
     return kept;
   }
@@ -728,7 +785,7 @@ export interface UseDesign {
   files: DesignFiles;
 }
 
-/** Opens the `.design` folder `node` for the canvas. */
+/** Opens the design `node` (a folder holding design.json, or a legacy `.design` one) for the canvas. */
 export function useDesign(node: TreeNode): UseDesign {
   const { workspace } = useActiveWorkspace();
   const storageSession = useWorkspaceStorage();
@@ -769,10 +826,11 @@ export function useDesign(node: TreeNode): UseDesign {
     return () => session.dispose();
   }, [session]);
 
-  const files = useMemo(() => designFiles(tree, node.id), [tree, node.id]);
-  useEffect(() => session.sync(files), [session, files]);
-
   const state = useSyncExternalStore(session.subscribe, session.getSnapshot);
+
+  // Artboard ids come from design.json's `files`, and stay with their files across a rename.
+  const files = useMemo(() => designFiles(tree, node.id, { manifest: state.manifest, known: session.knownIds() }), [tree, node.id, state.manifest, session]);
+  useEffect(() => session.sync(files), [session, files]);
 
   // Warn before leaving with edits that haven't saved.
   const dirty = state.saveState !== "saved";

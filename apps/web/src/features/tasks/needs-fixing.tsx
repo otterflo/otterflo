@@ -8,9 +8,11 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn } from "@/lib/links";
 import { displayNameOfPath, pageStem } from "@/features/files/display-name";
+import { useCanWrite } from "@/features/files/use-teams";
+import { FixWithAgent } from "@/features/fixes/fix-with-agent";
 import { formatDay, timeAgo } from "./format";
 import { assigneeOf } from "./task-display";
-import { useOpenTaskFile } from "./task-files";
+import { useOpenTaskFile, useTaskNode } from "./task-files";
 import type { TaskSummary } from "./types";
 
 /*
@@ -109,17 +111,41 @@ export function BrokenTaskCard({ task, now }: { task: TaskSummary; now: Date }) 
   );
 }
 
-/** W72a: a file in the "Needs fixing" column, which never read as a task. */
+/**
+ * W72a: a file in the "Needs fixing" column, which never read as a task. The whole card opens it;
+ * Fix with agent sits above the link, beside the chip (contracts/agent-runs.md, "Fix with agent").
+ */
 export function UnplacedCard({ task, now }: { task: TaskSummary; now: Date }) {
   return (
-    <ProblemLink task={task} className={cardClass}>
-      <span className="flex items-center gap-1.5">
-        <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{unplacedTitle(task)}</span>
+    <div className={cn(cardClass, "relative has-[a:focus-visible]:border-border-focus")}>
+      <ProblemLink task={task} className="flex flex-col gap-1 outline-none after:absolute after:inset-0 after:rounded-xl after:content-['']">
+        <span className="flex items-center gap-1.5">
+          <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{unplacedTitle(task)}</span>
+        </span>
+        <span className="text-xs text-muted-foreground">{[missingLabel(task), timeAgo(task.updatedAt, now)].filter(Boolean).join(" · ")}</span>
+      </ProblemLink>
+      <span className="flex flex-wrap items-center gap-1.5">
+        <NeedsFixingChip className="self-center" />
+        <CardFix task={task} />
       </span>
-      <span className="text-xs text-muted-foreground">{[missingLabel(task), timeAgo(task.updatedAt, now)].filter(Boolean).join(" · ")}</span>
-      <NeedsFixingChip />
-    </ProblemLink>
+    </div>
+  );
+}
+
+/** Fix with agent on a card: small, above the card's link, for someone who can change the file. */
+function CardFix({ task }: { task: TaskSummary }) {
+  const node = useTaskNode(task);
+  const canWrite = useCanWrite();
+  return (
+    <FixWithAgent
+      path={task.path}
+      problem={task.error}
+      canWrite={node ? canWrite(node.rootId) : true}
+      variant="ghost"
+      size="sm"
+      className="relative z-10 -my-0.5"
+    />
   );
 }
 

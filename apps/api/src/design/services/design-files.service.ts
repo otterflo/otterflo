@@ -47,10 +47,16 @@ export class DesignFilesService {
     return new DesignFiles(session);
   }
 
-  /** As the caller, with their own access (and `agent`, when one acts for them). The caller must be a member. */
+  /**
+   * As the caller, with their own access (and `agent`, when one acts for them). The caller must be a
+   * member. A signed-in person's access includes their own My files, as their storage token's does
+   * (contracts/product-api.md, "My files and From chats"); an API key's, a run's or a connected
+   * agent's never does.
+   */
   async forActor(actor: Actor, workspaceId: string, agent?: ActingAgent): Promise<DesignFiles> {
+    const session = !actor.apiKey && !actor.run && !actor.connection;
     try {
-      const { token } = await this.storageAccess.issue(actor, workspaceId, agent);
+      const { token } = await this.storageAccess.issue(actor, workspaceId, agent, session ? { myFiles: 'write' } : {});
       return new DesignFiles(this.storage.withToken(token));
     } catch (error) {
       httpError(error);

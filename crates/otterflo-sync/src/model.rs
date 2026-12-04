@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::marks::{FolderMark, ItemLock};
+
 /// The identifier of a drive's root item, the workspace itself. Swift maps
 /// `NSFileProviderItemIdentifier.rootContainer` to it and back. Its children are the team
 /// folders.
@@ -67,6 +69,13 @@ pub struct SyncItem {
     /// A team folder (a share root): it can't be renamed, moved or deleted from a drive.
     pub is_team_folder: bool,
     pub capabilities: ItemCapabilities,
+    /// The glyph Finder draws on a folder: tasks, projects, a project or a design
+    /// (`contracts/desktop.md`, "Marks and locks on the drive"; [`crate::marks`]).
+    pub mark: Option<FolderMark>,
+    /// Otterflo's own: a design's `design.json` and `index.html`, a team's `tasks` and `projects`
+    /// folders. `capabilities` already leave out what it can't do; a change that reaches the
+    /// extension anyway is put back.
+    pub lock: Option<ItemLock>,
 }
 
 impl SyncItem {

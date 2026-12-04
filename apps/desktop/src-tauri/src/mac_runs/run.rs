@@ -10,7 +10,7 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
@@ -21,6 +21,7 @@ use super::acp::{ANTIGRAVITY_PROTOCOL_VERSION, AUTH_REQUIRED, AcpError, Connecti
 use super::agents::Harness;
 use super::events::Outbox;
 use super::limits::{self, PlanLimit, Usage};
+use super::repos::{self as repo_work, RepoSetup, RunRepo, RunRepos, Verdict};
 use super::rules::{self, Rule, Rules, ToolRef};
 use super::signal::Signal;
 
@@ -35,6 +36,9 @@ const STDERR_KEPT: usize = 4_000;
 /// A summary keeps this many characters of the agent's last message.
 const SUMMARY_CHARS: usize = 2_000;
 const DEFAULT_APPROVAL_SECONDS: f64 = 300.0;
+/// How long a move's save may take from its stop (contracts/github.md, "Moving keeps the code"):
+/// the API starts the new run 60 seconds after the stop, with or without it.
+pub const MOVE_SAVE: Duration = Duration::from_secs(50);
 
 /// What the app says when it quits while Claude Code works on a run (another agent: `quit_message_for`).
 pub fn quit_message(device: &str) -> String {
@@ -91,6 +95,19 @@ pub enum StopReason {
     Off,
     /// This Mac was turned off and the API couldn't be told: it ends as failed, saying so.
     TurnedOff,
+    /// The run moved to another place (`stop` with `reason: "moved"`): it ends as stopped once its
+    /// repos' work is committed and pushed, within `MOVE_SAVE`.
+    Moved,
+}
+
+impl StopReason {
+    /// A `stop` control item's reason: `moved` for a move, else a person's stop.
+    pub fn of_stop(control: &Value) -> Self {
+        match control.get("reason").and_then(Value::as_str) {
+            Some("moved") => Self::Moved,
+            _ => Self::Stop,
+        }
+    }
 }
 
 /// A person's answer to one of the run's cards (`resume`).
@@ -106,6 +123,8 @@ pub struct RunHandle {
     pub key: String,
     stop: Signal,
     reason: Mutex<Option<StopReason>>,
+    /// When the stop came: a move's save counts from it.
+    stopped_at: Mutex<Option<Instant>>,
     approvals: Mutex<HashMap<String, oneshot::Sender<Answer>>>,
     pub done: Signal,
 }
@@ -117,6 +136,7 @@ impl RunHandle {
             key: key.into(),
             stop: Signal::new(),
             reason: Mutex::new(None),
+            stopped_at: Mutex::new(None),
             approvals: Mutex::new(HashMap::new()),
             done: Signal::new(),
         })
@@ -131,6 +151,7 @@ impl RunHandle {
             }
             *current = Some(reason);
         }
+        *self.stopped_at.lock().unwrap() = Some(Instant::now());
         self.stop.fire();
     }
 
@@ -138,11 +159,16 @@ impl RunHandle {
         *self.reason.lock().unwrap()
     }
 
+    /// When a move's save must be done by: `MOVE_SAVE` after the stop came.
+    pub fn save_deadline(&self) -> Instant {
+        self.stopped_at.lock().unwrap().unwrap_or_else(Instant::now) + MOVE_SAVE
+    }
+
     /// A control item of the work poll for this run: `stop`, or `resume` with a card's answer.
     /// `hold` and `release` change nothing here: there is no clock to stop on a Mac.
     pub fn control(&self, control: &Value) {
         match control.get("type").and_then(Value::as_str) {
-            Some("stop") => self.end(StopReason::Stop),
+            Some("stop") => self.end(StopReason::of_stop(control)),
             Some("resume") => {
                 let Some(id) = control.get("approvalId").and_then(Value::as_str) else { return };
                 let Some(decision) = control.get("decision").and_then(Value::as_str).filter(|d| matches!(*d, "allow_once" | "always_allow" | "deny"))
@@ -198,6 +224,9 @@ pub trait RunIo: Send + Sync {
     }
     /// Antigravity found its profile signed out: the card says so.
     fn signed_out(&self) {}
+    /// A repo's branch moved on GitHub (`POST /v1/runner/runs/:runId/github/pushes`, with
+    /// `{ mountId, branch, before, after, commits, forced }`).
+    async fn pushed(&self, _push: &Value) {}
 }
 
 /// How to start an agent's ACP adapter here (`AgentInfo::command`).
@@ -267,6 +296,15 @@ pub struct RunSpec {
     pub lease: String,
     /// The context's `run`, for `run.started`.
     pub run: Value,
+    /// `task` or `chat`, and the conversation's ids (`run.chatId`, `run.taskId`).
+    pub kind: String,
+    pub chat_id: Option<String>,
+    pub task_id: Option<String>,
+    /// The person's name, for the author of a task's leftovers ("Claude Code for Alex Morgan").
+    pub person_name: String,
+    /// The repos of the run's folder (contracts/github.md, "REST for repo work": a Mac's run gets
+    /// them with no git proxy), each on the conversation's branch.
+    pub repos: Vec<RunRepo>,
 }
 
 impl RunSpec {
@@ -302,6 +340,11 @@ impl RunSpec {
             mcp_token: text("/mcp/token").ok_or("The run's context has no MCP token.")?,
             lease: lease.to_string(),
             run: context.get("run").cloned().unwrap_or(Value::Null),
+            kind: text("/run/kind").unwrap_or_default(),
+            chat_id: text("/run/chatId"),
+            task_id: text("/run/taskId"),
+            person_name: text("/person/name").or_else(|| text("/run/startedBy/name")).unwrap_or_default(),
+            repos: RunRepo::list(context),
             run_id,
         })
     }
@@ -353,6 +396,8 @@ struct Denial {
     message: Option<String>,
     by_person: bool,
     expired: bool,
+    /// Otterflo refused it itself (a repo's own folder, a push of another branch): the agent hears why.
+    by_otterflo: bool,
 }
 
 #[derive(Default)]
@@ -376,6 +421,9 @@ struct SessionState {
     output_tokens: u64,
     /// The plan's window the adapter reported last (`usage_update`).
     plan_limit: Option<PlanLimit>,
+    /// Steps that push a conversation's branch, by step id, with the repo's mount id: once one
+    /// completes, the API hears of the push.
+    push_steps: HashMap<String, String>,
 }
 
 pub struct Session {
@@ -394,6 +442,8 @@ pub struct Session {
     /// Antigravity asked to sign in (its link on its output): the run ends saying it isn't signed in.
     asked_sign_in: AtomicBool,
     connection: std::sync::OnceLock<Arc<Connection>>,
+    /// The run's repos and their worktrees (contracts/github.md, "On a Mac").
+    repos: std::sync::OnceLock<Arc<RunRepos>>,
 }
 
 /// How Claude Code's part ended.
@@ -418,7 +468,13 @@ impl Session {
             prompting: AtomicBool::new(false),
             asked_sign_in: AtomicBool::new(false),
             connection: std::sync::OnceLock::new(),
+            repos: std::sync::OnceLock::new(),
         })
+    }
+
+    /// The run's repos, once their worktrees are made.
+    pub fn set_repos(&self, repos: Arc<RunRepos>) {
+        let _ = self.repos.set(repos);
     }
 
     /// A line the agent wrote besides ACP (its standard output or error). Antigravity's sign-in
@@ -544,6 +600,10 @@ impl Session {
             if path.is_relative() {
                 path = self.folder.join(path);
             }
+            // A worktree's files are git's, like a repo folder's.
+            if self.repos.get().is_some_and(|repos| repos.worktree_holding(&repo_work::resolve(&path, &self.folder)).is_some()) {
+                continue;
+            }
             let Some(workspace) = workspace_path(&path, &self.roots) else { continue };
             if state.changed.contains(&workspace) {
                 continue;
@@ -576,7 +636,21 @@ impl Session {
             if rules::changes_files(&tool) {
                 self.record_edits(&mut state, &call);
             }
+            // A push of the conversation's branch went: the API hears of it.
+            if let Some(mount_id) = state.push_steps.remove(&id)
+                && let Some(repos) = self.repos.get().cloned()
+            {
+                let io = self.io.clone();
+                tokio::spawn(async move {
+                    if let Some(push) = repos.news(&mount_id).await {
+                        io.pushed(&push).await;
+                    }
+                });
+            }
             self.finish_step(&mut state, &id, "ok", "Done");
+        }
+        if status == "failed" {
+            state.push_steps.remove(&id);
         }
         if status == "failed" {
             let failure = call
@@ -698,14 +772,19 @@ impl Session {
 
     /// Asks the person with a card, and waits for their answer, an expiry, or the run's end.
     async fn ask(&self, tool: &ToolRef, title: &str, call: &Value) -> Option<(String, Option<String>, bool)> {
+        self.ask_for(tool, title, call, self.spec.approval_seconds, false).await
+    }
+
+    /// `ask`, waiting at most `seconds`. `while_stopping`: a move's save asks after the stop, so
+    /// the stop doesn't end the wait.
+    async fn ask_for(&self, tool: &ToolRef, title: &str, call: &Value, seconds: f64, while_stopping: bool) -> Option<(String, Option<String>, bool)> {
         if self.state.lock().unwrap().expired >= MAX_EXPIRED_APPROVALS {
             return Some(("deny".into(), Some(refused_message()), true));
         }
-        if self.handle.stop.is_set() {
+        if self.handle.stop.is_set() && !while_stopping {
             return None;
         }
         let id = uuid();
-        let seconds = self.spec.approval_seconds;
         self.complete_message();
         let now = chrono_now();
         let answered = self.handle.wait_for(&id);
@@ -748,7 +827,7 @@ impl Session {
                 state.expired = (state.expired + 1).max(counted);
                 Some(("deny".into(), Some(expired_message(seconds.round() as u64)), true))
             }
-            _ = self.handle.stop.wait() => {
+            _ = async { if while_stopping { std::future::pending::<()>().await } else { self.handle.stop.wait().await } } => {
                 self.handle.forget(&id);
                 None
             }
@@ -788,33 +867,64 @@ impl Session {
         if internal {
             return choose("allow_once");
         }
-        let rule = rules::rule_for(&tool, &self.spec.rules);
+        // The repos' own folders stay as the person left them; a push is the rule git_push's.
+        let verdict = match self.repos.get() {
+            Some(repos) => repos.judge(&tool, &step_call, &self.folder).await,
+            None => Verdict::Usual,
+        };
+        let (tool, push_mount, card_title, card_call) = match verdict {
+            Verdict::Usual => (tool, None, title.clone(), step_call.clone()),
+            Verdict::Refuse(message) => {
+                let mut state = self.state.lock().unwrap();
+                self.start_step(&mut state, &id);
+                self.deny(&mut state, &id, Denial { title, message: Some(message), by_person: false, expired: false, by_otterflo: true });
+                return choose("reject_once");
+            }
+            Verdict::Push { mount_id, branch } => {
+                let mut call = step_call.clone();
+                if let Some(input) = call.get_mut("rawInput").and_then(Value::as_object_mut) {
+                    input.insert("branch".into(), json!(branch));
+                }
+                (repo_work::git_push_tool(), Some(mount_id), format!("Push {branch}"), call)
+            }
+        };
+        let rule = match push_mount {
+            Some(_) => repo_work::push_rule(&self.spec.rules),
+            None => rules::rule_for(&tool, &self.spec.rules),
+        };
+        let allow = |state: &mut SessionState| {
+            if let Some(mount_id) = &push_mount {
+                state.push_steps.insert(id.clone(), mount_id.clone());
+            }
+            choose("allow_once")
+        };
         {
             let mut state = self.state.lock().unwrap();
             self.start_step(&mut state, &id);
             if rule == Rule::Allowed || state.always_allowed.contains(&tool.rule_key) {
-                return choose("allow_once");
+                return allow(&mut state);
             }
             if rule == Rule::Off {
-                let denial = Denial { title, message: Some("That tool is turned off in this workspace.".into()), by_person: false, expired: false };
+                let denial =
+                    Denial { title, message: Some("That tool is turned off in this workspace.".into()), by_person: false, expired: false, by_otterflo: false };
                 self.deny(&mut state, &id, denial);
                 return choose("reject_once");
             }
         }
-        let Some((decision, message, expired)) = self.ask(&tool, &title, &step_call).await else { return canceled };
+        let Some((decision, message, expired)) = self.ask(&tool, &card_title, &card_call).await else { return canceled };
         if self.handle.stop.is_set() {
             return canceled;
         }
         let mut state = self.state.lock().unwrap();
         match decision.as_str() {
             "always_allow" => {
-                state.always_allowed.insert(tool.rule_key);
-                choose("allow_once")
+                state.always_allowed.insert(tool.rule_key.clone());
+                allow(&mut state)
             }
-            "allow_once" => choose("allow_once"),
+            "allow_once" => allow(&mut state),
             _ => {
                 let message = message.map(|m| m.trim().to_string()).filter(|m| !m.is_empty());
-                self.deny(&mut state, &id, Denial { title, message, by_person: !expired, expired });
+                self.deny(&mut state, &id, Denial { title, message, by_person: !expired, expired, by_otterflo: false });
                 choose("reject_once")
             }
         }
@@ -855,7 +965,8 @@ impl Handler for Session {
 }
 
 fn follow_up(denials: &[Denial]) -> String {
-    let answered: Vec<&Denial> = denials.iter().filter(|d| !d.expired).collect();
+    let refused: Vec<&Denial> = denials.iter().filter(|d| d.by_otterflo).collect();
+    let answered: Vec<&Denial> = denials.iter().filter(|d| !d.expired && !d.by_otterflo).collect();
     let mut lines = Vec::new();
     if !answered.is_empty() {
         lines.push("The person you work for answered your requests:".to_string());
@@ -872,7 +983,13 @@ fn follow_up(denials: &[Denial]) -> String {
             None => format!("- {}: nobody answered in time, so it did not run.", denial.title),
         });
     }
-    if !answered.is_empty() {
+    if !refused.is_empty() {
+        lines.push("Otterflo refused these:".to_string());
+        for denial in &refused {
+            lines.push(format!("- {}: {}", denial.title, denial.message.as_deref().unwrap_or("refused.")));
+        }
+    }
+    if !answered.is_empty() || !refused.is_empty() {
         lines.push("Don't try those again. Carry on without them, or say what you need in your last message.".into());
     }
     lines.join("\n")
@@ -1018,7 +1135,7 @@ async fn converse(session: &Arc<Session>, connection: &Arc<Connection>) -> Resul
             session.handle.stop.wait().await;
             // Only a person's stop waits for the agent to wind down; a quitting app, or a Mac
             // turned off, ends it at once.
-            if !session.prompting.load(Ordering::SeqCst) || session.handle.reason() != Some(StopReason::Stop) {
+            if !session.prompting.load(Ordering::SeqCst) || !matches!(session.handle.reason(), Some(StopReason::Stop | StopReason::Moved)) {
                 connection.close("Stopped.");
                 return;
             }
@@ -1108,7 +1225,7 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
         }
         let denials = std::mem::take(&mut session.state.lock().unwrap().denials);
         // ACP can't carry a reason with a denial: the person's words go in the next prompt.
-        let told = denials.iter().any(|d| (d.by_person && d.message.is_some()) || d.expired);
+        let told = denials.iter().any(|d| (d.by_person && d.message.is_some()) || d.expired || d.by_otterflo);
         // Otterflo never writes Antigravity a prompt of its own: a denial ends its turn.
         if !antigravity && !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS {
             text = follow_up(&denials);
@@ -1154,12 +1271,13 @@ pub fn last_event(outcome: &Outcome, session: &Session) -> (&'static str, Value)
 /// Runs one run to its end: `run.started`, the folder, Claude Code, its last event. Returns when
 /// its events are out (or the API refused them).
 pub async fn execute(
-    spec: RunSpec,
+    mut spec: RunSpec,
     root: Option<PathBuf>,
     agent: Option<AgentCommand>,
     outbox: Arc<Outbox>,
     handle: Arc<RunHandle>,
     io: Arc<dyn RunIo>,
+    setup: Option<RepoSetup>,
 ) {
     let device = spec.device.clone();
     let harness = spec.harness;
@@ -1170,9 +1288,23 @@ pub async fn execute(
             json!({ "error": error, "usage": { "inputTokens": 0, "outputTokens": 0, "costCents": 0 }, "changedFiles": [], "conflicts": [] }),
         );
     };
-    let place = match &root {
-        Some(root) => run_folder(root, spec.folder.as_deref(), &device),
-        None => Err(format!("This workspace isn't on {device} any more. Turn it on there as a drive or a folder, then start the run again.")),
+    // The repos cloned here get the conversation's worktrees, and the agent is told where.
+    let repos = match (&root, &agent, setup) {
+        (Some(_), Some(_), Some(setup)) => prepare_repos(setup, &spec).await,
+        _ => None,
+    };
+    if let Some(text) = repos.as_ref().and_then(|repos| repos.instructions()) {
+        spec.instruction = format!("{}\n\n{text}", spec.instruction.trim_end());
+        spec.notes.push(text);
+    }
+    // A task run in a repo's folder starts in that folder of its worktree.
+    let in_worktree = repos.as_ref().and_then(|repos| spec.folder.as_deref().and_then(|folder| repos.folder_in_worktree(folder)));
+    let place = match (&root, in_worktree) {
+        (Some(root), Some(inner)) => std::fs::canonicalize(root)
+            .map(|real_root| (repo_work::resolve(&inner, &inner), real_root))
+            .map_err(|_| format!("The workspace's folder isn't on {device}. Turn it on there, then start the run again.")),
+        (Some(root), None) => run_folder(root, spec.folder.as_deref(), &device),
+        (None, _) => Err(format!("This workspace isn't on {device} any more. Turn it on there as a drive or a folder, then start the run again.")),
     };
     let (folder, real_root) = match place {
         Ok(place) => place,
@@ -1204,6 +1336,9 @@ pub async fn execute(
         return finish(&outbox, &handle).await;
     };
     let session = Session::new(spec, folder, roots, outbox.clone(), handle.clone(), io);
+    if let Some(repos) = &repos {
+        session.set_repos(repos.clone());
+    }
     let kept = keep_stderr(stderr, Some(session.clone()));
     let mut outcome = run_over(&session, stdout, stdin).await;
     // What the adapter wrote before it died says more than "the connection closed".
@@ -1219,6 +1354,20 @@ pub async fn execute(
     if let Some(temp) = &agent.temp {
         let _ = std::fs::remove_dir_all(temp);
     }
+    // Before the last event: the API opens a task's pull request at the run's end, and a moved
+    // run's next place starts from what was pushed.
+    let mut saved = None;
+    match (&repos, handle.reason()) {
+        (_, Some(StopReason::Quit | StopReason::Off | StopReason::TurnedOff)) => {}
+        (repos, Some(StopReason::Moved)) => {
+            saved = Some(match repos {
+                Some(repos) => save_for_move(&session, repos, handle.save_deadline()).await,
+                None => Saved::default(),
+            })
+        }
+        (Some(repos), _) => finish_repos(&session, repos, &outcome).await,
+        (None, _) => {}
+    }
     match handle.reason() {
         Some(StopReason::Off) => outbox.close(),
         Some(StopReason::Quit) => {
@@ -1230,11 +1379,156 @@ pub async fn execute(
             outbox.push("run.failed", data);
         }
         _ => {
-            let (kind, data) = last_event(&outcome, &session);
+            let (kind, mut data) = last_event(&outcome, &session);
+            // A move: what went to GitHub, and what stays here (the handoff note says so).
+            if let Some(saved) = saved {
+                data["pushed"] = Value::Array(saved.pushed);
+                data["unpushed"] = Value::Array(saved.unpushed);
+            }
             outbox.push(kind, data);
         }
     }
     finish(&outbox, &handle).await
+}
+
+/// What a move's save did: `pushed: [{ mountId, branch, sha }]` and `unpushed: [{ mountId,
+/// branch, reason }]`, for the stopped run's last event.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Saved {
+    pub pushed: Vec<Value>,
+    pub unpushed: Vec<Value>,
+}
+
+/// A move's save (contracts/github.md, "Moving keeps the code"), by `deadline`: in each worktree
+/// with uncommitted changes they are committed on the conversation's branch as "WIP: moved from
+/// <device>", as the agent for the person; then each branch ahead of GitHub is pushed under the
+/// rule `git_push` (Ask: a card, while the time lasts; Off: nothing), and the API hears of each
+/// push. What didn't make it is listed with why: it stays here.
+pub async fn save_for_move(session: &Session, repos: &RunRepos, deadline: Instant) -> Saved {
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let out_of_time = "There wasn't time to push it before the move.";
+    let author = format!("{} for {}", session.spec.harness.name(), session.spec.person_name.trim());
+    let message = format!("WIP: moved from {}", session.spec.device);
+    let rule = repo_work::push_rule(&session.spec.rules);
+    let tool = repo_work::git_push_tool();
+    let mut saved = Saved::default();
+    let unpushed = |saved: &mut Saved, worktree: &repo_work::Worktree, reason: &str| {
+        saved.unpushed.push(json!({ "mountId": worktree.repo.mount_id, "branch": worktree.repo.branch, "reason": reason }));
+    };
+    for worktree in &repos.worktrees {
+        if left().is_zero() {
+            unpushed(&mut saved, worktree, out_of_time);
+            continue;
+        }
+        match tokio::time::timeout(left(), repos.commit(worktree, author.trim(), &message, false)).await {
+            Ok(Ok(_)) => {}
+            Ok(Err(error)) => {
+                unpushed(&mut saved, worktree, &format!("Its changes couldn't be committed: {error}"));
+                continue;
+            }
+            Err(_) => {
+                unpushed(&mut saved, worktree, out_of_time);
+                continue;
+            }
+        }
+        let pending = match tokio::time::timeout(left(), repos.pending_in(worktree)).await {
+            Ok(Ok(Some(pending))) => pending,
+            Ok(Ok(None)) => continue,
+            Ok(Err(error)) => {
+                unpushed(&mut saved, worktree, &format!("GitHub couldn't be reached: {error}"));
+                continue;
+            }
+            Err(_) => {
+                unpushed(&mut saved, worktree, out_of_time);
+                continue;
+            }
+        };
+        let go = match rule {
+            Rule::Off => Err("Pushes to GitHub are turned off for this run.".to_string()),
+            Rule::Allowed => Ok(()),
+            Rule::Ask if session.state.lock().unwrap().always_allowed.contains(&tool.rule_key) => Ok(()),
+            Rule::Ask => {
+                let commits = if pending.commits == 1 { "1 commit".to_string() } else { format!("{} commits", pending.commits) };
+                let title = format!("Push {commits} to {}", pending.branch);
+                let call = json!({ "rawInput": { "repo": pending.repo, "branch": pending.branch, "baseBranch": pending.base_branch, "commits": pending.commits, "forced": pending.forced } });
+                let seconds = left().as_secs_f64().min(session.spec.approval_seconds);
+                match session.ask_for(&tool, &title, &call, seconds, true).await {
+                    Some((decision, _, _)) if decision == "allow_once" || decision == "always_allow" => Ok(()),
+                    Some((_, _, true)) | None => Err("Nobody allowed the push in time.".to_string()),
+                    Some((_, Some(message), false)) => Err(format!("{} didn't allow the push: {message}", session.spec.person_name.trim())),
+                    Some((_, None, false)) => Err(format!("{} didn't allow the push.", session.spec.person_name.trim())),
+                }
+            }
+        };
+        if let Err(reason) = go {
+            unpushed(&mut saved, worktree, &reason);
+            continue;
+        }
+        match tokio::time::timeout(left(), repos.push(&pending)).await {
+            Ok(Ok(())) => {
+                saved.pushed.push(json!({ "mountId": pending.mount_id, "branch": pending.branch, "sha": pending.local }));
+            }
+            Ok(Err(error)) => unpushed(&mut saved, worktree, &format!("The push failed: {error}")),
+            Err(_) => unpushed(&mut saved, worktree, out_of_time),
+        }
+    }
+    // The API hears of each push, the agent's own in this run too, while the time lasts.
+    for worktree in &repos.worktrees {
+        match tokio::time::timeout(left(), repos.news(&worktree.repo.mount_id)).await {
+            Ok(Some(push)) => session.io.pushed(&push).await,
+            Ok(None) => {}
+            Err(_) => break,
+        }
+    }
+    let _ = tokio::time::timeout(left(), repos.note_changes()).await;
+    saved
+}
+
+/// The run's worktrees, when its context has repos and names its conversation.
+async fn prepare_repos(setup: RepoSetup, spec: &RunSpec) -> Option<Arc<RunRepos>> {
+    if spec.repos.is_empty() {
+        return None;
+    }
+    let conversation = repo_work::conversation(&spec.kind, spec.chat_id.as_deref(), spec.task_id.as_deref(), &spec.repos)?;
+    Some(Arc::new(repo_work::prepare(setup, &conversation, &spec.repos, unix_seconds()).await))
+}
+
+/// The run's end for its repos (contracts/github.md, "On a Mac"): when the agent finished, a
+/// task's leftovers are committed and what is committed and not on GitHub is pushed, under the
+/// rule `git_push`; then the API hears of each branch that moved on GitHub in this run.
+pub async fn finish_repos(session: &Session, repos: &RunRepos, outcome: &Outcome) {
+    if let Outcome::Finished(summary) = outcome {
+        if session.spec.kind == "task" {
+            let author = format!("{} for {}", session.spec.harness.name(), session.spec.person_name.trim());
+            let key = repos.conversation.strip_prefix("task-").unwrap_or(&repos.conversation);
+            let line = summary.lines().find(|line| !line.trim().is_empty()).unwrap_or("Work from the run");
+            repos.commit_leftovers(author.trim(), &format!("{key} {}", rules::clip(line, 72))).await;
+        }
+        let rule = repo_work::push_rule(&session.spec.rules);
+        let tool = repo_work::git_push_tool();
+        for pending in repos.pending().await {
+            let go = match rule {
+                Rule::Off => false,
+                Rule::Allowed => true,
+                Rule::Ask if session.state.lock().unwrap().always_allowed.contains(&tool.rule_key) => true,
+                Rule::Ask => {
+                    let commits = if pending.commits == 1 { "1 commit".to_string() } else { format!("{} commits", pending.commits) };
+                    let title = format!("Push {commits} to {}", pending.branch);
+                    let call = json!({ "rawInput": { "repo": pending.repo, "branch": pending.branch, "baseBranch": pending.base_branch, "commits": pending.commits, "forced": pending.forced } });
+                    matches!(session.ask(&tool, &title, &call).await, Some((decision, _, _)) if decision == "allow_once" || decision == "always_allow")
+                }
+            };
+            if go && let Err(error) = repos.push(&pending).await {
+                tracing::warn!("{} wasn't pushed: {error}", pending.branch);
+            }
+        }
+    }
+    for mount_id in repos.worktrees.iter().map(|worktree| worktree.repo.mount_id.clone()).collect::<Vec<_>>() {
+        if let Some(push) = repos.news(&mount_id).await {
+            session.io.pushed(&push).await;
+        }
+    }
+    repos.note_changes().await;
 }
 
 /// The agent's part over its stdio, for `execute` and for tests.
@@ -1371,6 +1665,8 @@ pub mod tests {
         /// Antigravity: what its session log ends a turn with, and how often a sign-out was noted.
         pub turn_error: StdMutex<Option<String>>,
         pub signed_out: StdMutex<u32>,
+        /// The pushes the API heard of.
+        pub pushes: StdMutex<Vec<Value>>,
     }
 
     #[async_trait]
@@ -1398,6 +1694,9 @@ pub mod tests {
         }
         fn signed_out(&self) {
             *self.signed_out.lock().unwrap() += 1;
+        }
+        async fn pushed(&self, push: &Value) {
+            self.pushes.lock().unwrap().push(push.clone());
         }
     }
 
@@ -1716,7 +2015,7 @@ pub mod tests {
         let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
         let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
         let io = Arc::new(FakeIo::default());
-        tokio::time::timeout(Duration::from_secs(20), execute(antigravity_spec(json!({})), Some(root), Some(command), outbox, handle.clone(), io)).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), execute(antigravity_spec(json!({})), Some(root), Some(command), outbox, handle.clone(), io, None)).await.unwrap();
         let (kind, data) = events(&recorded).last().cloned().unwrap();
         assert_eq!((kind.as_str(), data["status"].as_str(), data["summary"].as_str()), ("run.finished", Some("finished"), Some("Done here.")));
         assert_eq!(data["usage"], json!({ "inputTokens": 51, "outputTokens": 3, "costCents": 0 }));
@@ -1837,6 +2136,158 @@ pub mod tests {
         let denied: Vec<Value> =
             events(&h.recorded).into_iter().filter(|(kind, data)| kind == "step.finished" && data["status"] == "denied").map(|(_, d)| d).collect();
         assert_eq!(denied.len(), 2);
+    }
+
+    /// A workspace folder at `<dir>/acme` with the person's checkout of acme/app at
+    /// `/Engineering/app` (on main, with a change of theirs), and the task's worktree made.
+    async fn repos_for_a_task(dir: &Path) -> Option<(Arc<RunRepos>, crate::folders::git::Git, PathBuf)> {
+        use crate::folders::git::tests_support::{local_github, origin_at};
+        let git = local_github(dir)?;
+        origin_at(dir, &dir.join("github/acme/app.git"));
+        let folder = dir.join("acme");
+        let own = folder.join("Engineering/app");
+        std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+        git.clone(dir, "git@github.com:acme/app.git", &own, |_| {}).await.unwrap();
+        std::fs::write(own.join("README.md"), "# mine\n").unwrap();
+        let repo = RunRepo {
+            mount_id: "7c9e6679-7425-40de-944b-e07fc1f90ae7".into(),
+            path: "/Engineering/app".into(),
+            repo: "acme/app".into(),
+            base_branch: "main".into(),
+            branch: "otterflo/DEV-12-fix-the-login-page".into(),
+            author: None,
+            commit_message: Some("DEV-12 Fix the login page".into()),
+        };
+        let store = Arc::new(repo_work::WorktreeStore::load(&dir.join("worktrees.json")));
+        let setup = RepoSetup { git: Some(Clone::clone(&git)), home: repo_work::RepoHome::for_folder(&folder), store, place_id: "u1.w1".into(), task_id: None, chat_id: None };
+        let repos = repo_work::prepare(setup, "task-DEV-12", &[repo], 100).await;
+        assert_eq!(repos.worktrees.len(), 1, "{:?}", repos.skipped);
+        Some((Arc::new(repos), git, own))
+    }
+
+    #[tokio::test]
+    async fn keeps_a_repos_own_folder_out_of_reach_and_lets_the_conversations_push_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, own)) = repos_for_a_task(&dir).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        h.session.set_repos(repos.clone());
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, call: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+
+        // An edit in the person's checkout, and a command there: refused with no card.
+        let edit = json!({ "toolCallId": "e1", "kind": "edit", "title": "Edit README.md", "locations": [{ "path": own.join("README.md") }] });
+        fake.send(ask(70, edit)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        let command = json!({ "toolCallId": "c1", "kind": "execute", "rawInput": { "command": "npm test", "cwd": own.join("src") } });
+        fake.send(ask(71, command)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+
+        // A push of another branch: refused. The conversation's own from its worktree: allowed
+        // with no card, and once it is done the API hears of it.
+        let main = json!({ "toolCallId": "p0", "kind": "execute", "rawInput": { "command": format!("git -C {} push origin HEAD:main", worktree.display()) } });
+        fake.send(ask(72, main)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        crate::folders::git::tests_support::run(&worktree, &["add", "-A"]);
+        crate::folders::git::tests_support::run(&worktree, &["commit", "-q", "-m", "Fix the login page"]);
+        let push = json!({ "toolCallId": "p1", "kind": "execute", "rawInput": { "command": format!("git -C {} push origin otterflo/DEV-12-fix-the-login-page", worktree.display()) } });
+        fake.send(ask(73, push)).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        git.run(&worktree, &["push", "--quiet", "origin", "otterflo/DEV-12-fix-the-login-page"], Duration::from_secs(30)).await.unwrap();
+        fake.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "p1", "status": "completed" })).await;
+        let pushed = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(push) = h.io.pushes.lock().unwrap().first().cloned() {
+                    return push;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(pushed["mountId"], "7c9e6679-7425-40de-944b-e07fc1f90ae7");
+        assert_eq!(pushed["branch"], "otterflo/DEV-12-fix-the-login-page");
+        assert_eq!((pushed["before"].as_str(), pushed["commits"].as_u64(), pushed["forced"].as_bool()), (Some(repo_work::NO_COMMIT), Some(1), Some(false)));
+        assert_eq!(events(&h.recorded).iter().filter(|(kind, _)| kind == "approval.requested").count(), 0);
+
+        // The agent hears why, with where to work.
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        let follow = fake.next().await;
+        let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("Work in {}: Otterflo keeps {} as you left it.", worktree.display(), own.display())), "{text}");
+        assert!(text.contains("Push otterflo/DEV-12-fix-the-login-page only."), "{text}");
+        fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+        let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        assert!(matches!(outcome, Outcome::Finished(_)));
+        assert_eq!(std::fs::read_to_string(own.join("README.md")).unwrap(), "# mine\n", "the person's change stays");
+    }
+
+    #[tokio::test]
+    async fn asks_before_a_push_when_the_rule_says_ask_and_refuses_it_when_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, _git, _own)) = repos_for_a_task(&dir).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        for (rule, card) in [("ask", true), ("off", false)] {
+            let (h, mut fake, read, write) = harness(json!({ "git_push": rule, "shell": "allowed" }), 30.0);
+            h.session.set_repos(repos.clone());
+            let session = h.session.clone();
+            let running = tokio::spawn(async move { run_over(&session, read, write).await });
+            let prompt = fake.open().await;
+            let push = json!({ "toolCallId": "p1", "kind": "execute", "rawInput": { "command": "git push origin otterflo/DEV-12-fix-the-login-page", "cwd": worktree } });
+            fake.send(json!({ "jsonrpc": "2.0", "id": 80, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": push, "options": [{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }] } })).await;
+            if card {
+                let card = tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        if let Some((_, data)) = events(&h.recorded).into_iter().find(|(kind, _)| kind == "approval.requested") {
+                            return data;
+                        }
+                        tokio::time::sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await
+                .unwrap();
+                assert_eq!((card["approval"]["tool"].as_str(), card["approval"]["title"].as_str()), (Some("git_push"), Some("Push otterflo/DEV-12-fix-the-login-page")));
+                h.handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "allow_once" }));
+                assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+            } else {
+                assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+            }
+            fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+            tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn the_end_of_a_task_run_commits_its_leftovers_pushes_and_tells_the_api() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, own)) = repos_for_a_task(&dir).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let mut spec = spec(json!({}), 30.0);
+        spec.person_name = "Alex Morgan".into();
+        let (h, _fake, _read, _write) = harness_with(spec);
+        h.session.set_repos(repos.clone());
+        std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+        finish_repos(&h.session, &repos, &Outcome::Finished("Fixed the login page.".into())).await;
+        let log = git.run(&worktree, &["log", "-1", "--format=%an|%ae|%s"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(log.trim(), "Claude Code for Alex Morgan|agents@otterflo.invalid|DEV-12 Fix the login page");
+        let remote = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap();
+        let pushes = h.io.pushes.lock().unwrap().clone();
+        assert_eq!(pushes.len(), 1);
+        assert_eq!((pushes[0]["after"].as_str(), pushes[0]["commits"].as_u64()), (remote.as_deref(), Some(1)));
+        // The person's checkout: still on main, their change still there.
+        let branch = git.run(&own, &["branch", "--show-current"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(branch.trim(), "main");
+        assert_eq!(std::fs::read_to_string(own.join("README.md")).unwrap(), "# mine\n");
+        // Nothing new: nothing more is told.
+        finish_repos(&h.session, &repos, &Outcome::Finished("Done.".into())).await;
+        assert_eq!(h.io.pushes.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]
@@ -2195,8 +2646,10 @@ const fs = require("fs");
 const path = require("path");
 const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\n");
 const PARENT = JSON.parse(process.env.PARENT_VARS);
+let hanging = null;
 require("readline").createInterface({ input: process.stdin }).on("line", (line) => {
   const m = JSON.parse(line);
+  if (m.method === "session/cancel" && hanging !== null) send({ id: hanging, result: { stopReason: "cancelled" } });
   if (m.method === "initialize") send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { mcpCapabilities: { http: true } } } });
   if (m.method === "session/new") {
     const inherited = PARENT.filter((name) => name in process.env);
@@ -2204,7 +2657,10 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     send({ id: m.id, result: { sessionId: "s1" } });
   }
   if (m.method === "session/prompt") {
-    if (process.env.HANG) return;
+    if (process.env.HANG) {
+      hanging = m.id;
+      return;
+    }
     if (process.env.LIMIT) {
       const info = (status, utilization) => ({ status, rateLimitType: "five_hour", utilization, resetsAt: Number(process.env.LIMIT) });
       send({ method: "session/update", params: { sessionId: "s1", update: { sessionUpdate: "usage_update", used: 900, _meta: { "_claude/rateLimit": info("allowed_warning", 0.8) } } } });
@@ -2266,7 +2722,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         }
         tokio::time::timeout(
             Duration::from_secs(20),
-            execute(spec(json!({}), 30.0), Some(root.clone()), Some(agent), outbox, handle.clone(), io.clone()),
+            execute(spec(json!({}), 30.0), Some(root.clone()), Some(agent), outbox, handle.clone(), io.clone(), None),
         )
         .await
         .unwrap();
@@ -2296,6 +2752,181 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!((last["status"].as_str(), last["summary"].as_str()), (Some("finished"), Some("Made it.")));
         assert_eq!(last["changedFiles"], json!(["/Development/made.md"]));
         assert_eq!(*io.edits.lock().unwrap(), vec![folder.join("made.md")]);
+    }
+
+    #[tokio::test]
+    async fn a_moved_run_with_no_repos_stops_saying_nothing_was_pushed() {
+        if !node() {
+            eprintln!("skipping: needs node on PATH");
+            return;
+        }
+        let (events, _, _, _) = process_run(true, Some(StopReason::Moved), None).await;
+        let (kind, last) = events.last().unwrap();
+        assert_eq!(kind, "run.finished");
+        assert_eq!((last["status"].as_str(), &last["pushed"], &last["unpushed"]), (Some("stopped"), &json!([]), &json!([])));
+    }
+
+    /// A task run on `/Development` of a workspace folder whose `/Development/app` is the person's
+    /// checkout of acme/app, through the scripted adapter, moved once the agent is working (after
+    /// it leaves work uncommitted in its worktree). Its rules are `rules`.
+    async fn moved_run(rules: Value) -> Option<(Vec<(String, Value)>, Arc<FakeIo>, crate::folders::git::Git, PathBuf, tempfile::TempDir)> {
+        if !node() {
+            eprintln!("skipping: needs node on PATH");
+            return None;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(tmp.path()).unwrap();
+        let git = crate::folders::git::tests_support::local_github(&dir)?;
+        crate::folders::git::tests_support::origin_at(&dir, &dir.join("github/acme/app.git"));
+        let root = dir.join("Code/acme");
+        git.clone(&dir, "git@github.com:acme/app.git", &root.join("Development/app"), |_| {}).await.unwrap();
+        let program = dir.join("adapter");
+        std::fs::write(&program, PROCESS_ADAPTER).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let saw = dir.join("saw.json");
+        let claude = crate::mac_runs::AgentInfo {
+            cli: Some("/Users/alex/.local/bin/claude".into()),
+            adapter: Some(program.clone()),
+            path_var: std::env::var("PATH").ok(),
+            ..crate::mac_runs::AgentInfo::none(crate::mac_runs::Harness::ClaudeCode)
+        };
+        let mut agent = claude.command().unwrap();
+        agent.env.push(("SAW".to_string(), saw.display().to_string()));
+        agent.env.push(("PARENT_VARS".to_string(), json!(crate::mac_runs::PARENT_SESSION_VARS).to_string()));
+        agent.env.push(("HANG".into(), "1".into()));
+        let spec = RunSpec::from_context(
+            &json!({
+                "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "taskId": "8c5f3b1e-0000-4000-8000-000000000001", "status": "queued", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" } },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "instruction": "Fix the login page",
+                "folder": "/Development",
+                "rules": rules,
+                "approvalTimeoutSeconds": 30,
+                "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
+                "repos": [{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "path": "/Development/app", "repo": "acme/app", "baseBranch": "main", "branch": "otterflo/DEV-12-fix-the-login-page", "gitProxyUrl": null, "gitToken": null, "commitMessage": "DEV-12 Fix the login page" }],
+            }),
+            "ofrl_lease",
+            "Alex’s Mac",
+        )
+        .unwrap();
+        let store = Arc::new(repo_work::WorktreeStore::load(&dir.join("worktrees.json")));
+        let setup = RepoSetup {
+            git: Some(Clone::clone(&git)),
+            home: repo_work::RepoHome::for_folder(&root),
+            store,
+            place_id: "u1.w1".into(),
+            task_id: spec.task_id.clone(),
+            chat_id: None,
+        };
+        let worktree = root.join(".otterflo/worktrees/task-DEV-12/Development/app");
+        let recorded = Arc::new(Recorded::default());
+        let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
+        let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
+        let io = Arc::new(FakeIo::default());
+        {
+            let (handle, saw, worktree) = (handle.clone(), saw.clone(), worktree.clone());
+            tokio::spawn(async move {
+                while !saw.exists() {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                std::fs::write(worktree.join("login.ts"), "export {}\n").unwrap();
+                // The move's stop, as the work poll brings it.
+                handle.control(&json!({ "type": "stop", "runId": "11111111-1111-4111-8111-111111111111", "reason": "moved" }));
+            });
+        }
+        tokio::time::timeout(Duration::from_secs(40), execute(spec, Some(root.clone()), Some(agent), outbox, handle.clone(), io.clone(), Some(setup))).await.unwrap();
+        assert_eq!(handle.reason(), Some(StopReason::Moved));
+        Some((events(&recorded), io, git, worktree, tmp))
+    }
+
+    #[tokio::test]
+    async fn a_moved_run_commits_its_work_pushes_it_and_says_what_went() {
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({})).await else { return };
+        let log = git.run(&worktree, &["log", "-1", "--format=%an <%ae>|%s"], Duration::from_secs(10)).await.unwrap();
+        assert_eq!(log.trim(), "Claude Code for Alex Morgan <agents@otterflo.invalid>|WIP: moved from Alex’s Mac");
+        let sha = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap().unwrap();
+        let (kind, last) = events.last().unwrap();
+        assert_eq!((kind.as_str(), last["status"].as_str()), ("run.finished", Some("stopped")));
+        assert_eq!(last["pushed"], json!([{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page", "sha": sha }]));
+        assert_eq!(last["unpushed"], json!([]));
+        let pushes = io.pushes.lock().unwrap().clone();
+        assert_eq!(pushes.len(), 1);
+        assert_eq!((pushes[0]["after"].as_str(), pushes[0]["before"].as_str()), (Some(sha.as_str()), Some(repo_work::NO_COMMIT)));
+    }
+
+    #[tokio::test]
+    async fn a_moved_run_with_pushes_off_keeps_its_work_here_and_says_so() {
+        let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" })).await else { return };
+        let (_, last) = events.last().unwrap();
+        assert_eq!(last["pushed"], json!([]));
+        assert_eq!(
+            last["unpushed"],
+            json!([{ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page", "reason": "Pushes to GitHub are turned off for this run." }])
+        );
+        assert!(io.pushes.lock().unwrap().is_empty());
+        assert_eq!(repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap(), None);
+        // Committed here, so nothing is lost.
+        assert!(git.run(&worktree, &["status", "--porcelain"], Duration::from_secs(10)).await.unwrap().trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_moves_push_asks_when_the_rule_says_ask_and_stops_waiting_when_time_runs_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let dir = std::fs::canonicalize(dir.path()).unwrap();
+        let Some((repos, git, _own)) = repos_for_a_task(&dir).await else { return };
+        let worktree = repos.worktrees[0].path.clone();
+        let mut ask = spec(json!({ "git_push": "ask" }), 30.0);
+        ask.person_name = "Alex Morgan".into();
+
+        // Nobody answers before the save's time runs out: it stays here.
+        std::fs::write(worktree.join("a.ts"), "a\n").unwrap();
+        let (h, _fake, _read, _write) = harness_with(ask.clone());
+        h.session.set_repos(repos.clone());
+        h.handle.end(StopReason::Moved);
+        let saved = save_for_move(&h.session, &repos, Instant::now() + Duration::from_millis(1500)).await;
+        assert_eq!(saved.pushed, Vec::<Value>::new());
+        assert_eq!(saved.unpushed[0]["reason"], "Nobody allowed the push in time.");
+        let card = events(&h.recorded).into_iter().find(|(kind, _)| kind == "approval.requested").unwrap().1;
+        assert_eq!((card["approval"]["tool"].as_str(), card["approval"]["title"].as_str()), (Some("git_push"), Some("Push 1 commit to otterflo/DEV-12-fix-the-login-page")));
+
+        // Answered: pushed.
+        let (h, _fake, _read, _write) = harness_with(ask);
+        h.session.set_repos(repos.clone());
+        h.handle.end(StopReason::Moved);
+        let (handle, recorded) = (h.handle.clone(), h.recorded.clone());
+        tokio::spawn(async move {
+            loop {
+                if let Some((_, card)) = events(&recorded).into_iter().find(|(kind, _)| kind == "approval.requested") {
+                    handle.control(&json!({ "type": "resume", "approvalId": card["approval"]["id"], "decision": "allow_once" }));
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+        let saved = save_for_move(&h.session, &repos, Instant::now() + Duration::from_secs(20)).await;
+        let sha = repo_work::ls_remote(&git, &worktree, "otterflo/DEV-12-fix-the-login-page").await.unwrap().unwrap();
+        assert_eq!(saved.pushed, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page", "sha": sha })]);
+        assert!(saved.unpushed.is_empty());
+
+        // No time left at all: everything with work stays, and says why.
+        std::fs::write(worktree.join("b.ts"), "b\n").unwrap();
+        let (h, _fake, _read, _write) = harness_with(spec(json!({}), 30.0));
+        let saved = save_for_move(&h.session, &repos, Instant::now()).await;
+        assert_eq!(saved.unpushed[0]["reason"], "There wasn't time to push it before the move.");
+        assert!(worktree.join("b.ts").is_file());
+    }
+
+    #[test]
+    fn a_stop_says_whether_it_is_a_move() {
+        let handle = RunHandle::new("r", "k");
+        handle.control(&json!({ "type": "stop", "runId": "r", "reason": "moved" }));
+        assert_eq!(handle.reason(), Some(StopReason::Moved));
+        assert!(handle.save_deadline() > Instant::now() + Duration::from_secs(45));
+        let handle = RunHandle::new("r", "k");
+        handle.control(&json!({ "type": "stop", "runId": "r" }));
+        assert_eq!(handle.reason(), Some(StopReason::Stop));
+        assert_eq!(StopReason::of_stop(&json!({ "reason": "workspace_suspended" })), StopReason::Stop);
     }
 
     #[tokio::test]
@@ -2400,7 +3031,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         let handle = RunHandle::new("11111111-1111-4111-8111-111111111111", "u1.w1");
         let io = Arc::new(FakeIo::default());
         let spec = spec_of("codex", "Write the notes", json!({}), 30.0);
-        tokio::time::timeout(Duration::from_secs(20), execute(spec, Some(root), Some(agent), outbox, handle.clone(), io.clone())).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(20), execute(spec, Some(root), Some(agent), outbox, handle.clone(), io.clone(), None)).await.unwrap();
         assert!(handle.done.is_set());
         let saw: Value = serde_json::from_slice(&std::fs::read(&saw).unwrap()).unwrap();
         (events(&recorded), saw, io, tmp)
@@ -2466,14 +3097,14 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
         let handle = RunHandle::new("r", "k");
         let root = tempfile::tempdir().unwrap();
-        execute(spec(json!({}), 30.0), Some(root.path().to_path_buf()), None, outbox, handle.clone(), Arc::new(FakeIo::default())).await;
+        execute(spec(json!({}), 30.0), Some(root.path().to_path_buf()), None, outbox, handle.clone(), Arc::new(FakeIo::default()), None).await;
         let last = events(&recorded).pop().unwrap();
         assert_eq!(last.0, "run.failed");
         assert_eq!(last.1["error"], "The folder /Development isn't on Alex’s Mac yet. Wait for it to sync, then start the run again.");
         std::fs::create_dir_all(root.path().join("Development")).unwrap();
         let recorded = Arc::new(Recorded::default());
         let outbox = Outbox::start_with(recorded.clone(), Duration::from_millis(1));
-        execute(spec(json!({}), 30.0), Some(root.path().to_path_buf()), None, outbox, RunHandle::new("r", "k"), Arc::new(FakeIo::default())).await;
+        execute(spec(json!({}), 30.0), Some(root.path().to_path_buf()), None, outbox, RunHandle::new("r", "k"), Arc::new(FakeIo::default()), None).await;
         assert_eq!(events(&recorded).pop().unwrap().1["error"], json!(no_adapter_message("Alex’s Mac")));
         assert!(handle.done.is_set());
     }

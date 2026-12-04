@@ -39,7 +39,11 @@ export const DEFAULT_COMMIT_EMAIL = 'agents@otterflo.invalid';
 /** The agent id the API's own task changes carry: "GitHub for <person>". */
 export const GITHUB_AGENT = { id: 'github', name: 'GitHub' } as const;
 
-/** One repo in a run's context (contracts/github.md, "Runs"). */
+/**
+ * One repo in a run's context (contracts/github.md, "Runs"). A run on a person's Mac gets no git
+ * proxy: `gitProxyUrl` and `gitToken` are null, and the app pushes with the person's own git
+ * ("On a Mac").
+ */
 export interface RunRepo {
   mountId: string;
   /** The mount's workspace path. */
@@ -47,11 +51,39 @@ export interface RunRepo {
   repo: string;
   baseBranch: string;
   branch: string;
-  gitProxyUrl: string;
-  gitToken: string;
+  gitProxyUrl: string | null;
+  gitToken: string | null;
   author: { name: string; email: string };
   commitMessage: string;
 }
+
+/** At most this many repos in a chat run's context; the instructions list the others (contracts/github.md, "Chats"). */
+export const CHAT_REPOS = 8;
+
+/** Why watching a pull request stopped (contracts/github.md, "Watching a pull request"). */
+export const WATCH_STOPS = ['merged', 'closed', 'no_progress', 'turned_off', 'no_access'] as const;
+export type WatchStop = (typeof WATCH_STOPS)[number];
+
+/** One thing GitHub said about a watched pull request, kept until it wakes the conversation. Data from outside Otterflo. */
+export type WatchEvent =
+  | { kind: 'check_failed'; at: string; name: string; conclusion: string; url: string | null; headSha: string | null }
+  | { kind: 'review'; at: string; author: string; state: string; body: string; url: string | null }
+  | { kind: 'review_comment'; at: string; author: string; body: string; path: string | null; line: number | null; url: string | null }
+  | { kind: 'comment'; at: string; author: string; body: string; url: string | null }
+  | { kind: 'conflict'; at: string; baseBranch: string; headSha: string | null };
+
+export const WATCH_LIMITS = {
+  /** Events within this long of the first wake the conversation once, with all of them. */
+  coalesceMs: 2 * 60 * 1000,
+  /** Wakes in a row with no new commits pushed before watching stops. */
+  idleWakes: 10,
+  /** Events kept for one wake; the oldest go first. */
+  pendingEvents: 20,
+  /** A review's or comment's text kept for the agent, in characters. */
+  bodyChars: 4_000,
+  /** How long a wake waits for a person's Mac that is offline before it is dropped with a note. */
+  macHoldHours: 24,
+} as const;
 
 /** A GitHub firing's event, as a routine firing keeps it (contracts/routines.md, "GitHub"). */
 export interface GithubFiring {

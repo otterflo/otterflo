@@ -11,6 +11,8 @@
 //! - [`Mirror`]: a two-way mirror into a plain folder, for testing without File Provider and as
 //!   the CLI's start (`otterflo-sync-demo`).
 //! - [`never_synced`]: the "Never synced" list, in one place.
+//! - [`marks`]: the folders a drive draws with Otterflo's glyphs, and what is Otterflo's own
+//!   (locked on a drive and in a workspace folder).
 //! - [`folder_rules`]: what else never syncs in a workspace folder (a [`Mirror`] with
 //!   [`FolderRules`], in the desktop app): repos, generated folders, `.gitignore`.
 //! - [`Engine::list_folder`], [`Engine::manifest`], [`Engine::chunk`], [`Engine::fresh_access`]
@@ -29,6 +31,8 @@ mod feed;
 mod ffi;
 pub mod folder_rules;
 mod labels;
+pub mod lock;
+pub mod marks;
 pub mod mirror;
 mod model;
 pub mod names;
@@ -45,6 +49,7 @@ pub use feed::{ChangeListener, FeedHandle, FeedStatus, start_feed};
 pub use ffi::DriveEngine;
 pub use folder_rules::{FolderRules, Skip};
 pub use labels::{LABEL_SECS, LABELS_FILE};
+pub use marks::{FolderMark, ItemLock};
 pub use mirror::{Mirror, MirrorListener, MirrorReport};
 pub use model::{
     AgentRef, Author, ChangeSet, EngineStatus, FetchedContents, ItemCapabilities, ItemChanges,

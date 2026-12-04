@@ -24,6 +24,8 @@ export interface CreateNodeInput {
 export interface UpdateNodeInput {
   name?: string;
   parentId?: string;
+  /** Needed only to move into another share root: a ticket from the product API (`createMoveTicket`). */
+  moveTicket?: string;
 }
 
 // From contracts/change-events.md.

@@ -73,7 +73,15 @@ export interface PlaceOffer extends PlaceRef {
 /** What a Run gains: where it is, why it isn't where it was meant to go, and what it waits for. */
 export interface RunLocationFields {
   location?: (PlaceRef & { kind: PlaceKind; billing: PlaceBilling }) | null;
-  fallback?: { from: PlaceRef; reason: FallbackReason; billingChanged: boolean; allowedBy: "setting" | "person" | null; at: string } | null;
+  fallback?: {
+    from: PlaceRef;
+    reason: FallbackReason;
+    billingChanged: boolean;
+    allowedBy: "setting" | "person" | null;
+    at: string;
+    /** On a moved run: repos whose changes the old place couldn't push, which stay there (contracts/github.md, "Moving keeps the code"). */
+    notPushed?: Array<{ mountId: string; repo: string; reason: string }>;
+  } | null;
   movedFrom?: { runId: string } | null;
   waiting?: { for: PlaceRef; since: string; reason: FallbackReason; offers: PlaceOffer[] } | null;
 }

@@ -5,6 +5,7 @@
 import { type ChatMapScope, chatMapScope } from '../../workspace-map/lib/chat-scope.js';
 import type { RootAccess } from '../../workspace-map/lib/view.js';
 import type { RootGrants, StorageAction } from '../../tokens/lib/access-token.js';
+import type { RunKind } from './run-types.js';
 
 /**
  * A run's narrowing, kept from its start. `roots` null: none. `shared`: a chat was shared, or a
@@ -44,7 +45,7 @@ export function teamNarrowing(personId: string, members: ReadonlyArray<{ userId:
  * narrowing.
  */
 export function runTokenOptions(
-  run: { kind: 'task' | 'chat' },
+  run: { kind: RunKind },
   input: { taskRoot?: string | null; narrowing?: RunStorageNarrowing | null },
 ): RunTokenOptions {
   const only = input.narrowing?.roots;

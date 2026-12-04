@@ -18,6 +18,7 @@ import { CreateDesignDto, DesignCreatedDto } from '../dto/designs.dto.js';
 import { streamDesignEvents } from '../lib/design-events.stream.js';
 import { DesignEventsService } from '../services/design-events.service.js';
 import { DesignFilesService, httpError } from '../services/design-files.service.js';
+import { DesignIndexService } from '../services/design-index.service.js';
 
 /** Designs (contracts/design.md): making one, and a design's activity stream. */
 @ApiTags('Designs')
@@ -28,6 +29,7 @@ export class DesignsController {
   constructor(
     private readonly designs: DesignFilesService,
     private readonly events: DesignEventsService,
+    private readonly index: DesignIndexService,
   ) {}
 
   @Post()
@@ -35,12 +37,12 @@ export class DesignsController {
   @ApiOperation({
     summary: 'Make a design',
     description:
-      'Writes `<name>.design` (with `.design` added when missing) in the folder, as the caller, with its manifest and the template’s artboards ' +
-      '(contracts/design.md, "Making a design").',
+      'Makes the folder `<name>` in the folder, as the caller, with design.json (which makes it a design), the template’s artboards named after ' +
+      'them, and index.html soon after (contracts/design.md, "Making a design", "Marked by design.json"). A `.design` ending is dropped.',
   })
   @ApiCreatedResponse({ type: DesignCreatedDto })
   @ApiNotFoundResponse({ type: ErrorResponse, description: 'No such folder, or the caller can’t see it.' })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'The name is in use.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'The name is in use, by a design or by a folder or file that isn’t one.' })
   async create(@CurrentActor() actor: Actor, @Param('id') workspaceId: string, @Body() body: CreateDesignDto): Promise<DesignCreatedDto> {
     const files = await this.designs.forActor(actor, workspaceId, actorAgent(actor) ?? undefined);
     try {
@@ -51,6 +53,7 @@ export class DesignsController {
         nodeIds: [made.design.node.id, made.manifestNode.id, ...made.artboards.map((a) => a.node.id)],
         at: new Date().toISOString(),
       });
+      this.index.schedule(workspaceId, made.design.node.id, actor.userId);
       return {
         nodeId: made.design.node.id,
         path: made.design.path,

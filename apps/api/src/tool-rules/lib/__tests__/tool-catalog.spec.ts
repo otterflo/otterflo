@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ASK_ONLY_TOOLS, defaultRule, NO_ASK_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
+import { ASK_ONLY_TOOLS, BUTTON_TOOLS, defaultRule, NO_ASK_TOOLS, OWN_BRANCH_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
 
 describe('tool groups for the agent rules page', () => {
   it('lists every tool once, by group, in the page order, leaving out empty groups', () => {
@@ -36,6 +36,7 @@ describe('tool groups for the agent rules page', () => {
       ['get_pull_request', 'Read files and tasks'],
       ['get_checks', 'Read files and tasks'],
       ['write_file', 'Write files'],
+      ['fix_file', 'Write files'],
       ['convert_document', 'Write files'],
       ['add_comment', 'Edit designs'],
       ['reply_comment', 'Edit designs'],
@@ -72,6 +73,7 @@ describe('tool groups for the agent rules page', () => {
       ['git_push', 'GitHub'],
       ['open_pull_request', 'GitHub'],
       ['comment_on_pull_request', 'GitHub'],
+      ['watch_pull_request', 'GitHub'],
       ['use_secret', 'Use secrets'],
       ['webfetch', 'Fetch web pages'],
       ['post_message', 'Post to people'],
@@ -145,6 +147,18 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('design_write_html', { '*': 'off' }, false)).toBe('off');
   });
 
+  it('takes only Allowed or Off for fix_file, Allowed when nothing is set, and Ask reads as Allowed', () => {
+    // contracts/agent-runs.md, "Fix with agent": the button is the person's ask, so it never makes a card.
+    expect([...BUTTON_TOOLS]).toEqual(['fix_file']);
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
+    expect(shown.fix_file).toEqual(['write', 'allowed', 'allowed/off']);
+    expect(ruleForTool('fix_file', {}, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { '*': 'ask' }, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { fix_file: 'ask' }, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { fix_file: 'off' }, false)).toBe('off');
+    expect(ruleForTool('fix_file', { '*': 'off' }, false)).toBe('off');
+  });
+
   it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {
     expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
     expect(settleNoAskTools({ '*': 'ask', write_file: 'allowed' })).toEqual({ '*': 'ask', write_file: 'allowed', webfetch: 'off' });
@@ -157,6 +171,19 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('webfetch', { '*': 'ask' }, false)).toBe('off');
     expect(ruleForTool('webfetch', { '*': 'allowed' }, false)).toBe('allowed');
     expect(ruleForTool('shell', {}, false)).toBe('ask');
+  });
+
+  it('lets pushes and watching run with no rule; opening and commenting on a pull request ask (contracts/github.md, "The push rule")', () => {
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, tool.default]));
+    expect(shown).toMatchObject({ git_push: 'allowed', watch_pull_request: 'allowed', open_pull_request: 'ask', comment_on_pull_request: 'ask' });
+    expect([...OWN_BRANCH_TOOLS]).toEqual(['open_pull_request']);
+    expect(ruleForTool('git_push', {}, false)).toBe('allowed');
+    // A rule a person or the workspace saved stays as it is.
+    expect(ruleForTool('git_push', { git_push: 'ask' }, false)).toBe('ask');
+    expect(ruleForTool('git_push', { git_push: 'off' }, false)).toBe('off');
+    expect(ruleForTool('git_push', { '*': 'ask' }, false)).toBe('ask');
+    // Runs' rules don't write it out: the runner's default is the same (apps/runner/src/rules.rs).
+    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
   });
 
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {

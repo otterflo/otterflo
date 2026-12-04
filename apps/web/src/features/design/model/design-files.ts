@@ -1,15 +1,19 @@
+import { isArtboardFileName, resolveArtboardFiles, type DesignManifest } from "@otterflo/design";
 import { childrenOf, findChild, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 
 /*
- * Where a design's files are (contracts/design.md, "The format"), read from the workspace tree:
+ * Where a design's files are (contracts/design.md, "Marked by design.json"), read from the
+ * workspace tree:
  *
- *   social-posts.design/
- *     design.json
- *     artboards/<id>.html
+ *   Social posts/
+ *     design.json             what makes the folder a design: order, files, bindings
+ *     index.html              every artboard side by side, kept by Otterflo: never an artboard
+ *     artboards/<name>.html   one artboard per file, named after the artboard (`<id>.html` before)
  *     assets/<name>
  *
- * The tree follows the storage change feed, so a new artboard written by an agent or a sync
- * client shows up here without asking.
+ * An artboard's id is design.json's (`files` maps ids to file names), so a file renamed after its
+ * artboard keeps its id. The tree follows the storage change feed, so a new artboard written by an
+ * agent or a sync client shows up here without asking.
  */
 
 export const MANIFEST_NAME = "design.json";
@@ -18,10 +22,8 @@ export const ASSETS_FOLDER = "assets";
 export const DEFAULT_KIT_PATH = "/General/Company/brand";
 export const TOKENS_NAME = "tokens.json";
 
-const ARTBOARD_FILE = /^(.+)\.html$/i;
-
 export interface ArtboardFile {
-  /** The artboard's id: the file name without `.html`. */
+  /** The artboard's id: design.json's for the file, else the legacy `<id>.html` name's, else one made from the file's node. */
   id: string;
   node: TreeNode;
 }
@@ -35,17 +37,24 @@ export interface DesignFiles {
   assets: TreeNode[];
 }
 
-export function designFiles(state: TreeState, folderId: string): DesignFiles {
+/** What tells artboard files their ids: design.json as read, and the ids files already had (by node id). */
+export interface ResolveIds {
+  manifest?: Pick<DesignManifest, "files"> | null;
+  known?: ReadonlyMap<string, string>;
+}
+
+export function designFiles(state: TreeState, folderId: string, resolve: ResolveIds = {}): DesignFiles {
   const manifest = findChild(state, folderId, MANIFEST_NAME);
   const artboardsFolder = findChild(state, folderId, ARTBOARDS_FOLDER);
   const assetsFolder = findChild(state, folderId, ASSETS_FOLDER);
-  const artboards: ArtboardFile[] = [];
-  if (artboardsFolder?.kind === "folder") {
-    for (const child of childrenOf(state, artboardsFolder.id)) {
-      const match = child.kind === "file" ? ARTBOARD_FILE.exec(child.name) : null;
-      if (match) artboards.push({ id: match[1]!, node: child });
-    }
-  }
+  // Every `.html` file in artboards/ is an artboard; files at the design's top (index.html) never are.
+  const files = artboardsFolder?.kind === "folder" ? childrenOf(state, artboardsFolder.id).filter((child) => child.kind === "file" && isArtboardFileName(child.name)) : [];
+  const byNode = new Map(files.map((file) => [file.id, file]));
+  const artboards: ArtboardFile[] = resolveArtboardFiles(
+    files.map((file) => ({ nodeId: file.id, name: file.name })),
+    resolve.manifest ?? {},
+    { known: resolve.known },
+  ).map((file) => ({ id: file.id, node: byNode.get(file.nodeId)! }));
   const assets = assetsFolder?.kind === "folder" ? childrenOf(state, assetsFolder.id).filter((child) => child.kind === "file") : [];
   return {
     manifest: manifest?.kind === "file" ? manifest : null,

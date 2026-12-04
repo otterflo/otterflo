@@ -4,7 +4,7 @@
 // sessions (OAuth connections and API keys) follow their person's rules the same way: LocalToolGate.
 import type { CallToolResult, InputRequiredResult, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
+import { OWN_BRANCH_TOOLS, ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { HeldRun, McpApprovalsService } from '../services/mcp-approvals.service.js';
 
 /** Decides, call by call, whether a tool runs. */
@@ -35,6 +35,11 @@ export class RunToolGate implements ToolGate {
       approvals: McpApprovalsService;
       /** Aborts when the agent hangs up. */
       signal: AbortSignal;
+      /**
+       * Whether a call of an OWN_BRANCH_TOOLS tool names the run's own conversation's branch, where
+       * it runs with no rule set (contracts/github.md, "The push rule"). Without it, it asks.
+       */
+      ownBranch?: (tool: string, args: Record<string, unknown>) => Promise<boolean>;
     },
   ) {}
 
@@ -43,7 +48,9 @@ export class RunToolGate implements ToolGate {
   }
 
   async check(tool: string, readOnly: boolean, args: Record<string, unknown>, call?: ServerContext): Promise<CallToolResult | null> {
-    const rule = ruleForTool(tool, this.options.rules, readOnly);
+    let rule = ruleForTool(tool, this.options.rules, readOnly);
+    const unset = this.options.rules[tool] === undefined && this.options.rules['*'] === undefined;
+    if (rule === 'ask' && unset && OWN_BRANCH_TOOLS.has(tool) && (await this.options.ownBranch?.(tool, args).catch(() => false))) rule = 'allowed';
     if (rule === 'off') return offResult(tool);
     if (rule === 'allowed') return null;
     // Progress every 15 seconds while it waits, when the client asked for it (contracts/agents-anywhere.md, "Waiting").

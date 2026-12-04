@@ -10,6 +10,8 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { pageStem } from "@/features/files/display-name";
 import { useFileActions } from "@/features/files/use-file-actions";
+import { useCanWrite } from "@/features/files/use-teams";
+import { FixWithAgent } from "@/features/fixes/fix-with-agent";
 import { firstName, timeAgo } from "./format";
 import { refreshTaskFile, useRepairTask } from "./queries";
 import { markFixed } from "./task-fixes";
@@ -20,7 +22,8 @@ import type { AuthorRef, TaskSummary } from "./types";
  * W73a: a task file that doesn't read cleanly says so in plain words, with three ways out:
  * "Fix it" (the API rewrites the front matter from what it can read, else the last good read),
  * "Rewind to the last good version" (storage's restore), and "Open the file". After a fix the
- * banner goes, a toast offers Undo (⌘Z), and the activity says "fixed the file" (W73b).
+ * banner goes, a toast offers Undo (⌘Z), and the activity says "fixed the file" (W73b). Beside
+ * "Fix it", "Fix with agent" asks the built-in agent to repair the file (contracts/agent-runs.md).
  */
 
 const UNDO_KEYS = "mod+z";
@@ -81,6 +84,7 @@ export function TaskProblemBanner({
   const actions = useFileActions();
   const syncNode = useSyncTaskNode();
   const node = useTaskNode(task);
+  const canWrite = useCanWrite();
   const [rewinding, setRewinding] = useState(false);
   const nodeId = task.nodeId ?? node?.id ?? null;
   const name = task.id ?? pageStem(task.title);
@@ -168,6 +172,13 @@ export function TaskProblemBanner({
         <Button loading={repair.isPending} disabled={!nodeId} onClick={() => void fix()}>
           Fix it
         </Button>
+        <FixWithAgent
+          path={task.path}
+          problem={task.error}
+          canWrite={node ? canWrite(node.rootId) : true}
+          beforeStart={beforeChange}
+          onFixed={() => refreshTaskFile(queryClient, workspace.id, task.id)}
+        />
         {task.lastGoodVersion ? (
           <Button variant="outline" loading={rewinding} disabled={!nodeId} onClick={() => void rewind()}>
             <HugeiconsIcon icon={ArrowTurnBackwardIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />

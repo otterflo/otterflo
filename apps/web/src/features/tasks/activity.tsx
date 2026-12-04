@@ -17,7 +17,8 @@ function TasksLayout() {
 }
 
 /**
- * Work (W13–W21; named "Work" since it holds projects too, not only tasks): My tasks at `/tasks`, each team's board and list, its projects, a project's
+ * Work (W13–W21; named "Work" since it holds projects too, not only tasks): My tasks at `/tasks`, All tasks at `/tasks/all`, All projects
+ * at `/tasks/projects`, each team's board and list, its projects, a project's
  * page (`/projects/…`) and a task's page (`/tasks/MKT-12/…`). Each page loads when it's first opened.
  */
 export const tasksActivity = defineActivity({
@@ -32,6 +33,18 @@ export const tasksActivity = defineActivity({
       getParentRoute: () => tasks,
       path: "/",
       component: lazyRouteComponent(() => import("./my-tasks-page"), "MyTasksPage"),
+    });
+    // Across the workspace: every task (board or list) and every project.
+    const all = createRoute({
+      getParentRoute: () => tasks,
+      path: "all",
+      validateSearch: validateTeamTasksSearch,
+      component: lazyRouteComponent(() => import("./all-tasks-page"), "AllTasksPage"),
+    });
+    const allProjects = createRoute({
+      getParentRoute: () => tasks,
+      path: "projects",
+      component: lazyRouteComponent(() => import("./all-projects-page"), "AllProjectsPage"),
     });
     // Teams and projects by `{name}-{id}`, tasks by readable ID and title (contracts/web-addresses.md).
     const team = createRoute({
@@ -60,6 +73,6 @@ export const tasksActivity = defineActivity({
       validateSearch: validateProjectSearch,
       component: lazyRouteComponent(() => import("./project-page"), "ProjectPage"),
     });
-    return [tasks.addChildren([mine, team, teamProjects, task.addChildren([titledTask])]), projects.addChildren([project])];
+    return [tasks.addChildren([mine, all, allProjects, team, teamProjects, task.addChildren([titledTask])]), projects.addChildren([project])];
   },
 });

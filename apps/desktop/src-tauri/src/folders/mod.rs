@@ -292,8 +292,12 @@ impl Folders {
     /// Keeps a new folder (replacing the workspace's old one) and starts it.
     pub fn add(&self, record: FolderRecord, workspace_name: &str) -> anyhow::Result<()> {
         if let Some(old) = self.record(&record.id).filter(|old| old.path != record.path) {
+            if let Some(folder) = self.running.lock().unwrap().remove(&old.id) {
+                folder.stop();
+            }
             self.shared.agent_files.forget(&old.id);
             let _ = crate::agent_files::generated::remove_all(&old.path);
+            release_locks(old.path.clone());
         }
         self.store.update(|list| {
             list.folders.retain(|other| other.id != record.id);
@@ -302,7 +306,8 @@ impl Folders {
         self.start(&record, workspace_name)
     }
 
-    /// Stops a folder and forgets it. Its files stay; only the generated map files go.
+    /// Stops a folder and forgets it. Its files stay, a design's own files unlocked (contracts/desktop.md,
+    /// "Marks and locks on the drive"); only the generated map files go.
     pub fn remove(&self, id: &str) -> anyhow::Result<Option<FolderRecord>> {
         if let Some(folder) = self.running.lock().unwrap().remove(id) {
             folder.stop();
@@ -313,6 +318,7 @@ impl Folders {
             // Its generated files go, its switches turn off and the app's clients for it are deleted.
             self.shared.agent_files.forget(&record.id);
             let _ = crate::agent_files::generated::remove_all(&record.path);
+            release_locks(record.path.clone());
         }
         Ok(record)
     }
@@ -487,6 +493,12 @@ impl Folders {
             let _ = self.remove(&record.id);
         }
     }
+}
+
+/// Unlocks a design's own files in a folder the app stops keeping, on a thread of its own: it reads the
+/// whole folder.
+fn release_locks(root: PathBuf) {
+    std::thread::spawn(move || otterflo_sync::mirror::release_locks(&root));
 }
 
 /// What the folder rules see of a folder on disk, for checks outside a pass.

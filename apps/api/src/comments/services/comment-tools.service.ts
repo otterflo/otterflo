@@ -69,6 +69,7 @@ export class CommentToolsService {
       agent: context.agent,
       viaMcp: true,
       see: async (nodeId) => (await context.storage()).node(nodeId),
+      resolve: async (path) => (await context.storage()).resolve(path),
       ...(context.writeScope ? { writeScope: context.writeScope } : {}),
     };
     /** The node at a path, as the person sees it. */
@@ -104,7 +105,9 @@ export class CommentToolsService {
       add: async (input) => {
         const node = await nodeAt(input.path);
         if (input.oid && !input.artboard) throw new ToolError('Give the artboard the layer is in, with oid.');
-        if (input.artboard && !isDesignNode(node)) throw new ToolError('Pins go on designs. Leave out artboard to comment on the whole file.');
+        if (input.artboard && !(await isDesignNode(node, (path) => access.resolve(path).catch(() => null)))) {
+          throw new ToolError('Pins go on designs. Leave out artboard to comment on the whole file.');
+        }
         const anchor = input.artboard ? await pinOn(node, input.artboard, input.oid) : undefined;
         return { comment: forAgent(await this.comments.create(access, node.id, { body: input.text, anchor })) };
       },

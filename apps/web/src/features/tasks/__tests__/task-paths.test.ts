@@ -7,6 +7,8 @@ const HEX = "4f0e2a77c1d14b2e9a5b6c7d8e9f0a1b";
 describe("parseTasksPath", () => {
   it("reads each task screen under the workspace, by id", () => {
     expect(parseTasksPath("/w/acme/tasks")).toEqual({ view: "my-tasks" });
+    expect(parseTasksPath("/w/acme/tasks/all")).toEqual({ view: "all-tasks" });
+    expect(parseTasksPath("/w/acme/tasks/projects")).toEqual({ view: "all-projects" });
     expect(parseTasksPath(`/w/acme/tasks/teams/marketing-${HEX}`)).toEqual({ view: "team", teamId: ID });
     expect(parseTasksPath(`/w/acme/tasks/teams/renamed-${HEX}/projects`)).toEqual({ view: "team-projects", teamId: ID });
     expect(parseTasksPath(`/w/acme/projects/spring-launch-${HEX}`)).toEqual({ view: "project", projectId: ID });

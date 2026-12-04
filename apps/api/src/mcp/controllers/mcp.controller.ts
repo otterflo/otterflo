@@ -544,6 +544,8 @@ export class McpController {
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       signal,
+      // open_pull_request runs from the run's own task's or chat's branch (contracts/github.md, "The push rule").
+      ownBranch: (_tool, args) => this.githubTools.isOwnBranch(run, args),
     });
   }
 
@@ -656,9 +658,9 @@ export class McpController {
     run: (() => Promise<Run>) | null,
   ): Promise<WorkspaceFiles> {
     const session = this.storage.withToken(await this.storageToken(actor, agent, team, run));
-    // A run kept to one folder (onboarding's company knowledge run) changes files there only.
+    // A run kept to one folder (onboarding's company knowledge run) changes files there only; a fix run, its one file.
     const scope = run ? (await run()).writeScope : null;
-    const files = scope ? new ScopedWorkspaceFiles(session, scope.path) : new WorkspaceFiles(session);
+    const files = scope ? new ScopedWorkspaceFiles(session, scope) : new WorkspaceFiles(session);
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
     if (run) files.seesImages = seesImages((await run()).model);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -696,12 +697,11 @@ function AnotherAmount({ budget, busy, onRaise, onCancel }: { budget: Pick<Budge
       <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
-      <Button type="submit" loading={busy}>
-        Raise
-        <Kbd aria-hidden variant="quiet" size="sm">
-          ↵
-        </Kbd>
-      </Button>
+      <KeyTooltip keys="enter">
+        <Button type="submit" loading={busy}>
+          Raise
+        </Button>
+      </KeyTooltip>
     </form>
   );
 }

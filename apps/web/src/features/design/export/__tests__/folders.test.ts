@@ -46,6 +46,19 @@ describe("save folders", () => {
     expect(choices.filter((choice) => choice.path.toLowerCase() === "/marketing/spring launch/exports")).toHaveLength(1);
   });
 
+  it("never offers a folder inside a design marked by its design.json", () => {
+    const marked = [
+      ...base,
+      node("posts", "root", "Social posts", "folder", "/Marketing/Social posts"),
+      node("manifest", "posts", "design.json", "file", "/Marketing/Social posts/design.json"),
+      node("assets", "posts", "assets", "folder", "/Marketing/Social posts/assets"),
+      node("plain", "root", "Mockups", "folder", "/Marketing/Mockups"),
+    ];
+    const paths = saveFolderChoices(tree(marked), "design").map((choice) => choice.path);
+    expect(paths).toContain("/Marketing/Mockups");
+    expect(paths.some((path) => path.startsWith("/Marketing/Social posts"))).toBe(false);
+  });
+
   it("has nothing for a design it doesn't know", () => {
     expect(saveFolderChoices(tree(base), "gone")).toEqual([]);
   });

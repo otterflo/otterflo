@@ -122,18 +122,21 @@ describe('team keys, projects and tasks (e2e)', () => {
         status: 'planned',
         lead: { type: 'user', id: owner.userId, name: 'Alex Morgan' },
         targetDate: '2026-12-15',
-        path: '/Marketing/Spring launch',
-        nodeId: nodeAt(workspaceId, '/Marketing/Spring launch')!.id,
+        path: '/Marketing/projects/Spring launch',
+        nodeId: nodeAt(workspaceId, '/Marketing/projects/Spring launch')!.id,
         progress: { done: 0, total: 0 },
         error: null,
       });
       project = res.body;
 
-      expect(nodeAt(workspaceId, '/Marketing/Spring launch/tasks')?.kind).toBe('folder');
-      expect(textAt(workspaceId, '/Marketing/Spring launch/project.md')).toBe(
+      // In the team's projects folder, made for it (contracts/tasks-api.md, "The projects folder").
+      expect(nodeAt(workspaceId, '/Marketing/projects')?.kind).toBe('folder');
+      expect(nodeAt(workspaceId, '/Marketing/Spring launch')).toBeUndefined();
+      expect(nodeAt(workspaceId, '/Marketing/projects/Spring launch/tasks')?.kind).toBe('folder');
+      expect(textAt(workspaceId, '/Marketing/projects/Spring launch/project.md')).toBe(
         `---\nname: Spring launch\nstatus: planned\nlead: user:${owner.userId}\ntarget_date: 2026-12-15\n---\n`,
       );
-      expect(nodeAt(workspaceId, '/Marketing/Spring launch/project.md')!.versions[0]!.createdBy).toEqual({
+      expect(nodeAt(workspaceId, '/Marketing/projects/Spring launch/project.md')!.versions[0]!.createdBy).toEqual({
         userId: owner.userId,
         name: 'Alex Morgan',
         agent: null,
@@ -169,7 +172,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         rank: 'a0',
         teamId: marketing.id,
         projectId: project.id,
-        path: '/Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md',
+        path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md',
         nodeId: expect.any(String),
         updatedAt: expect.any(String),
         error: null,
@@ -251,7 +254,7 @@ describe('team keys, projects and tasks (e2e)', () => {
     });
 
     it('changes a task by rewriting its file; a stale baseVersion gets 409 with the current task', async () => {
-      const path = '/Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md';
+      const path = '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md';
       const before = textAt(workspaceId, path)!;
 
       const moved = await owner.agent.patch('/v1/tasks/MKT-1').send({ status: 'in_progress', baseVersion: 1 }).expect(200);
@@ -269,7 +272,7 @@ describe('team keys, projects and tasks (e2e)', () => {
 
       // A new title renames the file too.
       const retitled = await owner.agent.patch('/v1/tasks/MKT-1').send({ title: 'Draft the launch emails', baseVersion: 2 }).expect(200);
-      expect(retitled.body).toMatchObject({ version: 3, path: '/Marketing/Spring launch/tasks/MKT-1 Draft the launch emails.md' });
+      expect(retitled.body).toMatchObject({ version: 3, path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft the launch emails.md' });
       expect(nodeAt(workspaceId, path)).toBeUndefined();
 
       // Ranks order a column: put MKT-1 before MKT-3.
@@ -322,7 +325,7 @@ describe('team keys, projects and tasks (e2e)', () => {
 
     it('indexes task files that anyone writes, and lists files it cannot read with an error', async () => {
       const token = await storageToken(owner.agent, workspaceId);
-      const tasksFolder = nodeAt(workspaceId, '/Marketing/Spring launch/tasks')!;
+      const tasksFolder = nodeAt(workspaceId, '/Marketing/projects/Spring launch/tasks')!;
       const written = await writeFile(
         token,
         tasksFolder.id,
@@ -353,11 +356,11 @@ describe('team keys, projects and tasks (e2e)', () => {
     it('follows renamed folders: a project rename renames its folder and keeps its tasks', async () => {
       const mark = t.storage.treeQueries.length;
       const renamed = await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'Summer launch', status: 'in_progress' }).expect(200);
-      expect(renamed.body).toMatchObject({ id: project.id, name: 'Summer launch', status: 'in_progress', path: '/Marketing/Summer launch' });
-      expect(textAt(workspaceId, '/Marketing/Summer launch/project.md')).toContain('name: Summer launch\nstatus: in_progress\n');
-      expect(nodeAt(workspaceId, '/Marketing/Spring launch')).toBeUndefined();
+      expect(renamed.body).toMatchObject({ id: project.id, name: 'Summer launch', status: 'in_progress', path: '/Marketing/projects/Summer launch' });
+      expect(textAt(workspaceId, '/Marketing/projects/Summer launch/project.md')).toContain('name: Summer launch\nstatus: in_progress\n');
+      expect(nodeAt(workspaceId, '/Marketing/projects/Spring launch')).toBeUndefined();
       expect(await idsOf(`?projectId=${project.id}`)).toEqual(['MKT-4', 'MKT-1']);
-      expect((await owner.agent.get('/v1/tasks/MKT-4').expect(200)).body.path).toBe('/Marketing/Summer launch/tasks/MKT-4 Design the banner.md');
+      expect((await owner.agent.get('/v1/tasks/MKT-4').expect(200)).body.path).toBe('/Marketing/projects/Summer launch/tasks/MKT-4 Design the banner.md');
       expect(renamed.body.progress).toEqual({ done: 0, total: 2 });
 
       // Renaming the team folder moves every path in it (from the folder's change event).
@@ -366,7 +369,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         const paths = (await tasksOf(`?teamId=${marketing.id}`)).map((task) => String(task.path));
         return paths.length && paths.every((path) => path.startsWith('/Growth/')) ? true : undefined;
       });
-      expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.path).toBe('/Growth/Summer launch');
+      expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.path).toBe('/Growth/projects/Summer launch');
       // Each folder event read only that folder's subtree, never the whole tree.
       await eventually(async () => (t.storage.treeQueries.slice(mark).includes(`under=${project.nodeId}`) ? true : undefined));
       expect(t.storage.treeQueries.slice(mark)).toEqual(expect.arrayContaining([`under=${project.nodeId}`, `under=${marketing.rootId}`]));
@@ -468,11 +471,16 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(rows[0]).toEqual({ kept: true });
     });
 
-    it('keeps the folder that holds a team\'s tasks out of project names', async () => {
+    it("keeps the team's own folders, tasks and projects, out of project names", async () => {
       const refused = await owner.agent.post(`/v1/workspaces/${workspaceId}/projects`).send({ teamId: general.id, name: 'Tasks' }).expect(400);
-      expect(refused.body.error.message).toBe(`"Tasks" is the folder that holds a team's tasks, so it can't be a project's name. Pick another name.`);
+      expect(refused.body.error.message).toBe(`"Tasks" isn't a project name: tasks and projects are the team's own folders. Pick another name.`);
+      const projects = await owner.agent.post(`/v1/workspaces/${workspaceId}/projects`).send({ teamId: general.id, name: 'PROJECTS' }).expect(400);
+      expect(projects.body.error.message).toBe(`"PROJECTS" isn't a project name: tasks and projects are the team's own folders. Pick another name.`);
       await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'tasks' }).expect(400);
+      await owner.agent.patch(`/v1/projects/${project.id}`).send({ name: 'Projects' }).expect(400);
       expect((await owner.agent.get(`/v1/projects/${project.id}`).expect(200)).body.name).toBe('Summer launch');
+      // Nothing was made for them.
+      expect(nodeAt(workspaceId, '/General/projects')).toBeUndefined();
     });
 
     it('ignores a change event older than the last one a row took', async () => {

@@ -5,7 +5,7 @@
 import { dollars } from '../../spend/lib/budget-math.js';
 import type { RunMode } from '../../runs/lib/run-types.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
+import { BUTTON_TOOLS, ruleForTool, TOOL_CATALOG } from '../../tool-rules/lib/tool-catalog.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 
 export const ACCESS_CHARS = 3_000;
@@ -68,7 +68,9 @@ interface RulePhrase {
   sandbox?: boolean;
 }
 
-const groupTools = (group: string) => TOOL_CATALOG.filter((tool) => tool.group === group && tool.source === 'otterflo').map((tool) => tool.tool);
+/** A group's tools that agents call: a button a person presses (fix_file) isn't one. */
+const groupTools = (group: string) =>
+  TOOL_CATALOG.filter((tool) => tool.group === group && tool.source === 'otterflo' && !BUTTON_TOOLS.has(tool.tool)).map((tool) => tool.tool);
 
 /** The rule groups "Rules" names, in this order. */
 export const RULE_PHRASES: readonly RulePhrase[] = [
@@ -154,9 +156,12 @@ function reposLine(facts: AccessFacts): string | null {
     MAX_REPOS,
     (n) => `… and ${n} more (workspace_map)`,
   );
+  // A run opens one from its own conversation's branch without asking when no rule is set
+  // (contracts/github.md, "The push rule"); from any other branch it asks.
+  const ownBranch = facts.sandbox && facts.rules.open_pull_request === undefined && facts.rules['*'] === undefined;
   const prs =
     facts.github === 'connected'
-      ? `pull requests through open_pull_request (${ruleWord(ruleOf('open_pull_request', facts.rules))})`
+      ? `pull requests through open_pull_request (${ownBranch ? 'runs for your own branch, asks first for others' : ruleWord(ruleOf('open_pull_request', facts.rules))})`
       : `GitHub isn't connected to ${facts.workspaceName} right now, so pull requests can't open`;
   const push = facts.sandbox ? `Pushes go through Otterflo (git_push ${ruleWord(ruleOf('git_push', facts.rules))})` : 'Push with your own git';
   return `- Repos: ${repos}. ${push}; ${prs}`;

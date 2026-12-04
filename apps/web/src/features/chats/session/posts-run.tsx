@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
-import { Kbd } from "@otterflo/ui/components/kbd";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -315,11 +315,11 @@ function StepsBar({
   model: string | null;
   modelName: string | null;
   open: boolean;
-  /** Show ⌘⇧S: the chat's newest run. */
+  /** The chat's newest run: ⌘⇧S opens it, said in the bar's tooltip. */
   shortcut: boolean;
   onToggle: () => void;
 }) {
-  return (
+  const bar = (
     <button
       type="button"
       aria-expanded={open}
@@ -349,9 +349,9 @@ function StepsBar({
           {cost}
         </span>
       ) : null}
-      {shortcut ? <Kbd variant="quiet" size="sm" keys="mod+shift+s" className="max-sm:hidden" /> : null}
     </button>
   );
+  return shortcut ? <KeyTooltip keys="mod+shift+s">{bar}</KeyTooltip> : bar;
 }
 
 /** The files the run changed: each opens in the editor, where Keep and Rewind wait. */

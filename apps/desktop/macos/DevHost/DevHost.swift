@@ -189,7 +189,8 @@ enum DevHost {
         try devEngine(domainId, container: container).serverDirectory.appendingPathComponent("files", isDirectory: true)
     }
 
-    /// Team folders with a few files, a task and a design, as on board D12. Sample data only.
+    /// Team folders with a few files, tasks, a project and a design, as on board D12, so every
+    /// folder glyph shows (contracts/desktop.md, "Marks and locks on the drive"). Sample data only.
     static func seed(_ files: URL) throws {
         let existing = (try? FileManager.default.contentsOfDirectory(atPath: files.path)) ?? []
         guard existing.isEmpty else { return }
@@ -197,8 +198,12 @@ enum DevHost {
             "General/welcome.md": "# Welcome\n\nThis drive is a dev drive: its server is a folder on this Mac.\n",
             "Marketing/launch-plan.md": "# Launch plan\n\n- Draft the announcement\n- Brief the team\n",
             "Marketing/spring-roadmap.md": "# Spring roadmap\n",
-            "Marketing/spring-campaign.design/manifest.json": "{ \"artboards\": [\"hero\"] }\n",
-            "Marketing/spring-campaign.design/artboards/hero.html": "<section>Spring campaign</section>\n",
+            "Marketing/tasks/MKT-1 Draft the announcement.md": "---\nid: MKT-1\n---\n# Draft the announcement\n",
+            "Marketing/projects/Spring launch/project.md": "---\nname: Spring launch\nstatus: active\n---\n",
+            "Marketing/projects/Spring launch/tasks/MKT-2 Brief the team.md": "---\nid: MKT-2\n---\n# Brief the team\n",
+            "Marketing/Spring campaign/design.json": "{ \"order\": [\"hero\"], \"files\": { \"hero\": \"hero.html\" } }\n",
+            "Marketing/Spring campaign/index.html": "<main><section>Spring campaign</section></main>\n",
+            "Marketing/Spring campaign/artboards/hero.html": "<section>Spring campaign</section>\n",
             "Sales/pricing-faq.md": "# Pricing FAQ\n",
             "Sales/leads.csv": "name,company\nJordan Vale,Globex\n",
             "Development/Tasks/DEV-212 Fix export timeout.md": "---\nid: DEV-212\n---\n# Fix export timeout\n",

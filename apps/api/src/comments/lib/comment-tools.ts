@@ -31,7 +31,7 @@ async function call(open: () => CommentToolset, work: (tools: CommentToolset) =>
   }
 }
 
-const path = z.string().min(1).max(4096).describe('Workspace path of the design (a .design folder) or file, such as /Marketing/Spring launch/social-posts.design');
+const path = z.string().min(1).max(4096).describe('Workspace path of the design (a folder holding design.json) or file, such as /Marketing/projects/Spring launch/Social posts');
 const text = z
   .string()
   .min(1)

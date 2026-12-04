@@ -13,6 +13,7 @@ import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import { applies, covers, narrowest, type RunPlaces, runUse, type SecretUse } from '../lib/secret-rules.js';
 import { DEFAULT_SECRETS_ON_SERVERS, type RunServer, type SecretsOnServers, serverRefusal } from '../lib/server-secrets.js';
 import { type SecretRow, SecretsService } from './secrets.service.js';
+import { runShape } from '../../runs/lib/run-types.js';
 
 /** The built-in agent works through Otterflo's MCP tools only, with no shell to use a secret in. */
 const BUILT_IN_HARNESS = 'otterflo';
@@ -201,7 +202,7 @@ export class SecretRunsService implements OnModuleInit {
    */
   private async resolve(run: Run): Promise<{ use: SecretUse; rows: SecretRow[] }> {
     // A run "Fix the failing check" started counts as fixing a check, as a routine's `check.failed` run does.
-    const use = runUse({ kind: run.kind, routineId: run.routineId, firingEvent: await this.firingEvent(run.firingId), fixesCheck: !!run.fixesCheck });
+    const use = runUse({ kind: runShape(run.kind), routineId: run.routineId, firingEvent: await this.firingEvent(run.firingId), fixesCheck: !!run.fixesCheck });
     // A Mac's run gets none (refsFor and remoteValues keep Macs out before this).
     if (run.agent.harness === BUILT_IN_HARNESS) return { use, rows: [] };
     if (use === 'chats' && ruleForTool(USE_SECRET, await this.runsService.rulesFor(run), false) === 'off') return { use, rows: [] };

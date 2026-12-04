@@ -131,29 +131,34 @@ public struct GeneratedFiles: Sendable {
 }
 
 /// The working set's anchor with what the generated files and the repo folders were when it was
-/// handed out: `g1.<generated>.<repos>.<engine cursor>`. An anchor without them (from before)
-/// counts as having seen no generated file and no repo folder.
+/// handed out: `g2.<generated>.<repos>.<engine cursor>`. An anchor without them (from before)
+/// counts as having seen no generated file and no repo folder. `g2` says its items came with their
+/// marks and locks (contracts/desktop.md, "Marks and locks on the drive"); an anchor from before
+/// them (`g1`, or none) expires once, so the system lists the drive again and every item takes them.
 public struct GeneratedAnchor: Equatable, Sendable {
     public var generated: String?
     public var repos: String
     public var inner: String
+    /// Handed out with marks and locks.
+    public var marked: Bool
 
-    public init(generated: String?, repos: String, inner: String) {
+    public init(generated: String?, repos: String, inner: String, marked: Bool = true) {
         self.generated = generated
         self.repos = repos
         self.inner = inner
+        self.marked = marked
     }
 
     public init(decoding text: String) {
         let parts = text.split(separator: ".", maxSplits: 3, omittingEmptySubsequences: false)
-        if parts.count == 4, parts[0] == "g1", parts[1].allSatisfy(\.isHexDigit), parts[2].allSatisfy(\.isHexDigit) {
-            self.init(generated: String(parts[1]), repos: String(parts[2]), inner: String(parts[3]))
+        if parts.count == 4, parts[0] == "g2" || parts[0] == "g1", parts[1].allSatisfy(\.isHexDigit), parts[2].allSatisfy(\.isHexDigit) {
+            self.init(generated: String(parts[1]), repos: String(parts[2]), inner: String(parts[3]), marked: parts[0] == "g2")
         } else {
-            self.init(generated: nil, repos: "", inner: text)
+            self.init(generated: nil, repos: "", inner: text, marked: false)
         }
     }
 
-    public var encoded: String { "g1.\(generated ?? "").\(repos).\(inner)" }
+    public var encoded: String { "\(marked ? "g2" : "g1").\(generated ?? "").\(repos).\(inner)" }
 }
 
 /// The sync engine with the generated items added at the drive's root, and the repo folders the
@@ -246,8 +251,9 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
     public func changes(since cursor: String) async throws -> EngineChanges {
         let anchor = GeneratedAnchor(decoding: cursor)
         let repos = applyRepoFolders()
-        // New repo folders change what the drive holds: the system lists it again.
-        guard anchor.repos == repos else { throw EngineError.cursorExpired }
+        // New repo folders change what the drive holds, and items listed before marks and locks
+        // lack them: the system lists the drive again.
+        guard anchor.repos == repos, anchor.marked else { throw EngineError.cursorExpired }
         var changes = try await inner.changes(since: anchor.inner)
         let snapshot = snapshot()
         if anchor.generated != snapshot.fingerprint {

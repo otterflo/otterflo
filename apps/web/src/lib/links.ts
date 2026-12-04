@@ -153,6 +153,10 @@ export const at = {
   chats: () => page("/chats"),
   chat: (chat: ChatRef) => page("/chats/$chat", { chat: chatParam(chat) }),
   tasks: () => page("/tasks"),
+  /** Every task across the workspace that the person can see. */
+  allTasks: () => page("/tasks/all"),
+  /** Every project across the workspace. */
+  allProjects: () => page("/tasks/projects"),
   task: (task: TaskRef) => {
     const title = taskTitleParam(task);
     return title ? page("/tasks/$taskId/$title", { taskId: task.id, title }) : page("/tasks/$taskId", { taskId: task.id });

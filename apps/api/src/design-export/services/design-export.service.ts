@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import { brandCss, type BindingResult, type DesignManifest, fillBindings, isDesignName, parseArtboard } from '@otterflo/design';
+import { brandCss, type BindingResult, type DesignManifest, designDisplayName, fillBindings, parseArtboard } from '@otterflo/design';
 import type { Actor } from '../../auth/lib/actor.js';
 import { AppError, forbidden, invalid, notFound } from '../../common/lib/errors.js';
-import { DesignError, type DesignFiles, type DesignListing, type DesignRef, type LoadedArtboard } from '../../design/lib/design-files.js';
+import { DesignError, type DesignFiles, type DesignListing, type DesignRef, insideDesign, type LoadedArtboard } from '../../design/lib/design-files.js';
 import { DesignFilesService, httpError } from '../../design/services/design-files.service.js';
 import { DesignDataService } from '../../design-data/services/design-data.service.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
@@ -81,7 +81,7 @@ export class DesignExportService {
     const assets = await this.assets(files, listing, drawables);
     const format = input.format as ExportFormat;
     const scale = input.scale ?? 1;
-    const designName = safeName(design.name.replace(/\.design$/i, ''), 'Design');
+    const designName = safeName(designDisplayName(design.name), 'Design');
 
     let outputs: Array<{ name: string; bytes: Buffer }>;
     if (format === 'svg') {
@@ -131,7 +131,7 @@ export class DesignExportService {
     const node = await session.resolve(clean).catch(fail);
     if (!node) throw notFound(`No folder at ${clean} that you can see.`);
     if (node.kind !== 'folder') throw invalid(`${node.path} is a file: saveTo takes a folder.`);
-    if (node.path.split('/').some((segment) => isDesignName(segment))) throw invalid(`${node.path} is inside a design: save the export in a folder beside it.`);
+    if (await insideDesign(session, node.path).catch(fail)) throw invalid(`${node.path} is a design or inside one: save the export in a folder beside it.`);
     const actions = access.roots[node.rootId] ?? access.roots['*'] ?? [];
     if (!actions.includes('write')) throw forbidden(`You can't save files in ${node.path}.`);
     return node;

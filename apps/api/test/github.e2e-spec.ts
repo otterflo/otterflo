@@ -234,7 +234,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         commitMessage: 'ENG-1 Fix the login page',
       },
     ]);
-    // The same token when the context is read again; no rule for git_push means it asks.
+    // The same token when the context is read again; no rule for git_push: the runner's default,
+    // Allowed (contracts/github.md, "The push rule").
     expect((await contextOf(firstRun)).repos[0].gitToken).toBe(ctx.repos[0].gitToken);
     expect(ctx.rules.git_push).toBeUndefined();
     const tools = (await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body.tools as Json[];
@@ -245,7 +246,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
       readOnly: false,
       // The group covers the GitHub tools too (contracts/agents-anywhere.md, "GitHub tools").
       group: { id: 'git', title: 'GitHub' },
-      default: 'ask',
+      default: 'allowed',
       takes: ['allowed', 'ask', 'off'],
     });
 
@@ -314,9 +315,18 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         // contracts/github.md, "Reads": the fake's branch is one commit ahead, with no checks yet.
         commitsAhead: 1,
         checks: [],
+        // Otterflo opened it, so it is watched (contracts/github.md, "Watching a pull request").
+        watch: { on: true, stoppedReason: null, wakes: 0, note: null },
       },
     ]);
     expect((await task('ENG-1')).status).toBe('in_review');
+    // The tests below fire routines from its webhooks: watching it would wake the task too, so Alex turns it off.
+    expect((await alex.agent.put(`/v1/tasks/ENG-1/branches/${mount.id}/watch?workspaceId=${ws}`).send({ on: false }).expect(200)).body).toEqual({
+      on: false,
+      stoppedReason: 'turned_off',
+      wakes: 0,
+      note: null,
+    });
     expect([403, 404]).toContain((await sam.agent.get(`/v1/tasks/ENG-1/pull-requests?workspaceId=${ws}`)).status);
   });
 

@@ -112,12 +112,12 @@ describe('design requests (e2e)', () => {
       await alex.agent.patch(`/v1/tasks/${id}?workspaceId=${ws}`).send({ reviewer: 'me', design: DESIGN }).expect(200);
     });
 
-    it('refuses a reviewer who is not a person in the workspace, and a design that is not a .design path', async () => {
+    it('refuses a reviewer who is not a person in the workspace, and a design that is not a folder path below a team folder', async () => {
       const stranger = await t.signUp('Peyton Mills');
       const body = { teamId: marketing.id, title: 'x' };
       await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, reviewer: 'agent:claude-code' }).expect(400);
       expect((await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, reviewer: `user:${stranger.userId}` }).expect(400)).body.error.message).toMatch(/not a member/);
-      await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, design: '/Marketing/notes.md' }).expect(400);
+      await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, design: '/Marketing' }).expect(400);
       await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ ...body, design: 'social-posts.design' }).expect(400);
       await alex.agent.patch(`/v1/tasks/${id}?workspaceId=${ws}`).send({ design: '/Marketing/../x.design' }).expect(400);
       expect(await listed(id)).toMatchObject({ reviewer: { id: alex.userId }, design: DESIGN });
@@ -145,9 +145,11 @@ describe('design requests (e2e)', () => {
       const updated = json(await call('update_task', { id: made.id, reviewer: null, design: '/Marketing/Spring launch/ads.design' }));
       expect(updated.reviewer).toBeUndefined();
       expect(updated.design).toBe('/Marketing/Spring launch/ads.design');
+      // A design made since 2026-12-03 is a plain folder (contracts/design.md, "Marked by design.json").
+      expect(json(await call('update_task', { id: made.id, design: '/Marketing/Spring launch/Ad set' })).design).toBe('/Marketing/Spring launch/Ad set');
       const refused = await call('update_task', { id: made.id, reviewer: 'agent:claude-code' });
       expect(refused.isError).toBe(true);
-      expect((await call('update_task', { id: made.id, design: '/Marketing/ads.md' })).isError).toBe(true);
+      expect((await call('update_task', { id: made.id, design: '/Marketing/../ads' })).isError).toBe(true);
     });
   });
 

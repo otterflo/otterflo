@@ -103,6 +103,9 @@ export class InboxService {
       .createQueryBuilder('r')
       .where('r.workspaceId = :workspaceId AND r.startedBy = :userId AND r.finishedAt IS NOT NULL', { workspaceId, userId })
       .andWhere(`(jsonb_array_length(r.changed_files) > 0 OR (r.kind = 'task' AND r.status = 'finished'))`)
+      // A fix run's edit is kept or rewound on its file, and the run has no chat or task to open
+      // (contracts/agent-runs.md, "Fix with agent").
+      .andWhere(`r.kind <> 'fix'`)
       .orderBy('r.finishedAt', 'DESC')
       .addOrderBy('r.id', 'DESC')
       .limit(RECENT_RUNS)

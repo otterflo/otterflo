@@ -12,7 +12,7 @@ import type { BrandKit, DesignManifest, DesignOp, ParsedArtboard } from "@otterf
 
 /** One artboard as the canvas holds it. */
 export type CanvasArtboard = {
-  /** Its id: the root's data-oid and the file name (artboards/<id>.html). */
+  /** Its id: the root's data-oid, and design.json's for its file (`files`; a legacy file is `artboards/<id>.html`). */
   id: string;
   /** Its file's node id. */
   nodeId: string;
@@ -23,11 +23,11 @@ export type CanvasArtboard = {
 };
 
 export type LoadedDesign = {
-  /** The .design folder's node id. */
+  /** The design folder's node id. */
   nodeId: string;
-  /** Its workspace path, such as /Marketing/Spring launch/social-posts.design. */
+  /** Its workspace path, such as /Marketing/Spring launch/Social posts. */
   path: string;
-  /** Its name, with .design. */
+  /** The folder's name (a legacy design's ends in .design). */
   name: string;
   /** design.json's node id; null until the first write makes one. */
   manifestNodeId: string | null;

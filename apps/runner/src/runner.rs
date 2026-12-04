@@ -231,6 +231,10 @@ pub fn apply_control(
 ) -> bool {
     match (control, local) {
         (Control::Stop { .. }, Some(segment)) => {
+            // A move's stop saves the run's code first (contracts/github.md, "Moving keeps the code").
+            if let Some(from) = control.moved_from() {
+                crate::git_worktree::mark_moved(control.run_id(), &from);
+            }
             segment.abort(StopReason::Stop);
             true
         }

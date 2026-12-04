@@ -224,6 +224,14 @@ export interface RunnerControl {
   decision?: string;
   message?: string | null;
   by?: { userId: string; name: string } | null;
+  /**
+   * `moved` on a move's stop to a place that can still answer: it commits what is uncommitted as
+   * "WIP: moved from <from>", pushes its conversation's branches under `git_push`, and reports
+   * `pushed` and `unpushed` on its `run.finished` (contracts/github.md, "Moving keeps the code").
+   */
+  reason?: 'moved';
+  /** The place the run moves from, as people know it ("Alex's MacBook Pro"). */
+  from?: string | null;
 }
 
 export const offlineMessage = (name: string) => `The runner ${name} is offline.`;

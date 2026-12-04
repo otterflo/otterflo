@@ -1,6 +1,7 @@
 // The GitHub tools on the MCP server (contracts/agents-anywhere.md, "GitHub tools"): pull requests
-// and checks of the mounted repos, for every caller. The three reads are allowed by default;
-// opening a pull request and commenting on one ask (the tool catalog's `git` group).
+// and checks of the mounted repos, for every caller. The three reads and watching are allowed by
+// default; commenting on a pull request asks, and opening one asks unless it is from the caller's
+// own conversation's branch (the tool catalog's `git` group, contracts/github.md, "The push rule").
 import { Logger } from '@nestjs/common';
 import type { CallToolResult, McpServer, RegisteredTool } from '@modelcontextprotocol/server';
 import { z } from 'zod';
@@ -21,6 +22,7 @@ export interface GithubToolset {
   checks(input: RepoTarget & { ref: string }): Promise<unknown>;
   openPull(input: RepoTarget & { branch: string; base?: string; title: string; body?: string; draft?: boolean }): Promise<unknown>;
   comment(input: RepoTarget & { number: number; body: string }): Promise<unknown>;
+  watch(input: RepoTarget & { number: number; on: boolean }): Promise<unknown>;
 }
 
 const json = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
@@ -109,5 +111,18 @@ export function registerGithubTools(server: McpServer, github: () => GithubTools
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     },
     (args) => runTool(github, (tools) => tools.comment(args)),
+  );
+
+  tools.watch_pull_request = server.registerTool(
+    'watch_pull_request',
+    {
+      title: 'Watch a pull request',
+      description:
+        "Turns watching of your conversation's pull request on or off. A watched pull request wakes this conversation when a check fails, " +
+        'when someone reviews or comments on it, or when it conflicts with its base branch. Pull requests Otterflo opened are watched from the start.',
+      inputSchema: { repo, path, number, on: z.boolean().describe('true to watch, false to stop.') },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    (args) => runTool(github, (tools) => tools.watch(args)),
   );
 }

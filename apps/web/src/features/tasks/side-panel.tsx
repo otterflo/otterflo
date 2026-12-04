@@ -20,7 +20,6 @@ import {
   ArrowDown01Icon,
   ArrowRight01Icon,
   CheckmarkSquare02Icon,
-  Folder01Icon,
   HugeiconsIcon,
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -28,8 +27,9 @@ import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { at } from "@/lib/links";
 import { OPEN_STATUSES } from "./board";
 import { useMyTasks } from "./my-tasks-data";
-import { projectsQuery, taskQuery, tasksQuery } from "./queries";
-import { BoardViewIcon, TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
+import { projectsQuery, taskQuery, tasksQuery, useWorkspaceTasks } from "./queries";
+import { TaskTeamSquare, useTaskTeams, type TaskTeam } from "./task-bits";
+import { ProjectIcon, TasksIcon } from "./work-icons";
 import { parseTasksPath, type TasksLocation } from "./task-paths";
 import { tasksUi } from "./tasks-ui";
 import type { Project } from "./types";
@@ -37,8 +37,8 @@ import type { Project } from "./types";
 const OPEN = new Set<string>(OPEN_STATUSES);
 
 /**
- * The Work side panel (W13; the activity was "Tasks"): My tasks, then each team with its board and projects, then the
- * person's projects. Teams open and close like folders, remembered on this device.
+ * The Work side panel (W13; the activity was "Tasks"): My tasks, All tasks and All projects across the workspace, then
+ * the person's projects, then each team with its board and projects. Teams open and close like folders, remembered on this device.
  */
 export function TasksSidePanel() {
   const { me, workspace } = useActiveWorkspace();
@@ -47,6 +47,9 @@ export function TasksSidePanel() {
   const { teams, loading: teamsLoading } = useTaskTeams();
   const projects = useQuery(projectsQuery(workspace.id));
   const mine = useMyTasks(workspace.id);
+  // Every task the person can see: the same query My tasks and the files tree keep current.
+  const allTasks = useWorkspaceTasks(workspace.id);
+  const allOpen = (allTasks.data ?? []).filter((task) => task.status && OPEN.has(task.status)).length;
   const viewedTask = useQuery({
     ...taskQuery(workspace.id, location.view === "task" ? location.taskId : ""),
     enabled: location.view === "task",
@@ -61,6 +64,8 @@ export function TasksSidePanel() {
   useEffect(() => {
     if (currentTeamId && !expanded.includes(currentTeamId)) setExpanded((open) => [...open, currentTeamId]);
   }, [currentTeamId]);
+
+  const activeProjects = (projects.data ?? []).filter((project) => project.status !== "completed" && project.status !== "canceled" && !project.error).length;
 
   const yourProjects = useMemo(() => {
     const active = (projects.data ?? []).filter((project) => project.status !== "completed" && project.status !== "canceled" && !project.error);
@@ -105,7 +110,44 @@ export function TasksSidePanel() {
               </SidebarMenuButton>
               {mine.count > 0 ? <SidebarMenuBadge>{mine.count}</SidebarMenuBadge> : null}
             </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={location.view === "all-tasks"} className="font-medium" render={<Link {...at.allTasks()} />}>
+                <TasksIcon />
+                <span>All tasks</span>
+              </SidebarMenuButton>
+              {allTasks.data ? <SidebarMenuBadge>{allOpen}</SidebarMenuBadge> : null}
+            </SidebarMenuItem>
+            <SidebarMenuItem>
+              <SidebarMenuButton isActive={location.view === "all-projects"} className="font-medium" render={<Link {...at.allProjects()} />}>
+                <ProjectIcon />
+                <span>All projects</span>
+              </SidebarMenuButton>
+              {projects.data ? <SidebarMenuBadge>{activeProjects}</SidebarMenuBadge> : null}
+            </SidebarMenuItem>
           </SidebarMenu>
+
+          {yourProjects.length > 0 ? (
+            <>
+              <SidebarGroupLabel>Your projects</SidebarGroupLabel>
+              <SidebarMenu>
+                {yourProjects.map((project) => (
+                  <SidebarMenuItem key={project.id}>
+                    <SidebarMenuButton
+                      isActive={location.view === "project" && location.projectId === project.id}
+                      className="font-medium"
+                      render={<Link {...at.project(project)} />}
+                    >
+                      <ProjectIcon />
+                      <span>{project.name}</span>
+                    </SidebarMenuButton>
+                    <SidebarMenuBadge>
+                      {project.progress.done}/{project.progress.total}
+                    </SidebarMenuBadge>
+                  </SidebarMenuItem>
+                ))}
+              </SidebarMenu>
+            </>
+          ) : null}
 
           <SidebarGroupLabel>Teams</SidebarGroupLabel>
           <SidebarMenu>
@@ -123,29 +165,6 @@ export function TasksSidePanel() {
                   />
                 ))}
           </SidebarMenu>
-
-          {yourProjects.length > 0 ? (
-            <>
-              <SidebarGroupLabel>Your projects</SidebarGroupLabel>
-              <SidebarMenu>
-                {yourProjects.map((project) => (
-                  <SidebarMenuItem key={project.id}>
-                    <SidebarMenuButton
-                      isActive={location.view === "project" && location.projectId === project.id}
-                      className="font-medium"
-                      render={<Link {...at.project(project)} />}
-                    >
-                      <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
-                      <span>{project.name}</span>
-                    </SidebarMenuButton>
-                    <SidebarMenuBadge>
-                      {project.progress.done}/{project.progress.total}
-                    </SidebarMenuBadge>
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </>
-          ) : null}
         </SidebarGroup>
       </SidebarContent>
     </>
@@ -208,7 +227,7 @@ function TeamRows({
         <>
           <SidebarMenuItem>
             <SidebarMenuButton isActive={boardActive} className="pl-6.5 font-medium" render={<Link {...at.team(team)} />}>
-              <BoardViewIcon />
+              <TasksIcon />
               <span>Tasks</span>
             </SidebarMenuButton>
             {tasks.data ? <SidebarMenuBadge>{openCount}</SidebarMenuBadge> : null}
@@ -219,7 +238,7 @@ function TeamRows({
               className="pl-6.5 font-medium"
               render={<Link {...at.teamProjects(team)} />}
             >
-              <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+              <ProjectIcon />
               <span>Projects</span>
             </SidebarMenuButton>
             <SidebarMenuBadge>{projectCount}</SidebarMenuBadge>

@@ -656,6 +656,9 @@ impl RemoteRunner {
                 && matches!(control, Control::Stop { .. })
                 && local.starting.contains(&run_id)
             {
+                if let Some(from) = control.moved_from() {
+                    crate::git_worktree::mark_moved(&run_id, &from);
+                }
                 local.stops.insert(run_id);
                 return;
             }
@@ -670,6 +673,7 @@ impl RemoteRunner {
             tracing::warn!("Run {run_id}: could not forget it: {error}");
         }
         self.runs.close(run_id);
+        crate::git_worktree::forget_moved(run_id);
         let mut local = self.local.lock().unwrap();
         local.starting.remove(run_id);
         local.stops.remove(run_id);

@@ -1,6 +1,7 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -67,16 +68,15 @@ import { useActiveRoutineRuns, useLastRuns, useRoutines } from "./use-routines";
 
 type Scope = { kind: "yours" } | { kind: "paused" } | { kind: "team"; team: TaskTeam | undefined; teamId: string };
 
-/** "New routine" with its C chip. The C key itself is bound once, by the Routines layout (./activity.tsx). */
+/** "New routine", its C in a tooltip. The C key itself is bound once, by the Routines layout (./activity.tsx). */
 export function NewRoutineButton({ teamId, label = "New routine", variant = "default" }: { teamId?: string; label?: string; variant?: "default" | "outline" }) {
   return (
-    <Link {...at.newRoutine()} search={teamId ? { team: teamId } : {}} aria-keyshortcuts="C" className={cn(buttonVariants({ variant }))}>
-      <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
-      {label}
-      <Kbd aria-hidden variant={variant === "default" ? "inverse" : "quiet"} size="sm">
-        C
-      </Kbd>
-    </Link>
+    <KeyTooltip keys="c">
+      <Link {...at.newRoutine()} search={teamId ? { team: teamId } : {}} aria-keyshortcuts="C" className={cn(buttonVariants({ variant }))}>
+        <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
+        {label}
+      </Link>
+    </KeyTooltip>
   );
 }
 

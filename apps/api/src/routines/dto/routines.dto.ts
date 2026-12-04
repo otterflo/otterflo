@@ -437,7 +437,7 @@ export class RoutineFolderDto {
   @ApiProperty({ example: 'Spring launch' })
   name: string;
 
-  @ApiProperty({ example: '/Marketing/Spring launch' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch' })
   path: string;
 }
 

@@ -19,6 +19,7 @@ import { DesignDataModule } from './design-data/design-data.module.js';
 import { DesignExportModule } from './design-export/design-export.module.js';
 import { DesktopModule } from './desktop/desktop.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
+import { FixesModule } from './fixes/fixes.module.js';
 import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
@@ -100,6 +101,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     DesignDataModule,
     // Design screenshots and exports, through the renderer (contracts/design.md, "Screenshots and export").
     DesignExportModule,
+    // Fix with agent: the built-in agent repairs a file that reads as broken (contracts/agent-runs.md).
+    FixesModule,
     ApiKeysModule,
     McpModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).

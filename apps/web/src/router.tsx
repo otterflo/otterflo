@@ -283,11 +283,23 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-locations",
         component: lazyRouteComponent(() => import("@/features/run-locations/dev-gallery"), "RunLocationsGallery"),
       }),
+      // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/activity-bar",
+        component: lazyRouteComponent(() => import("./shell/dev-gallery"), "ActivityBarGallery"),
+      }),
       // A person's cloud machine in every state, for review (features/machines/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/machines",
         component: lazyRouteComponent(() => import("@/features/machines/dev-gallery"), "MachinesGallery"),
+      }),
+      // A chat's branch strip and the Code card's watch in every state (features/github/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/github",
+        component: lazyRouteComponent(() => import("@/features/github/dev-gallery"), "GithubGallery"),
       }),
     ]
   : [];

@@ -104,6 +104,11 @@ export class StorageSession {
     });
   }
 
+  /** Renames a file or folder in its folder (not a team folder). A name in use is StorageError 409. */
+  rename(nodeId: string, name: string): Promise<StorageNode> {
+    return storageJson<StorageNode>(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'PATCH', token: this.token, json: { name } });
+  }
+
   /** Deletes (softly) a file, or a folder and everything in it. */
   async remove(nodeId: string): Promise<void> {
     await storageFetch(this.baseUrl, `/v1/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE', token: this.token });
