@@ -64,14 +64,29 @@ export interface ListRunsQuery {
 }
 
 export const chatsApi = {
-  /** With `file`, only chats that attached that file or whose runs changed its path (W92). */
-  listChats: (workspaceId: string, filter?: { file: string; path?: string }) =>
-    api.request<Chat[]>(
-      "GET",
-      filter
-        ? `${ws(workspaceId)}/chats?${new URLSearchParams({ file: filter.file, ...(filter.path ? { path: filter.path } : {}) })}`
-        : `${ws(workspaceId)}/chats`,
-    ),
+  /**
+   * The person's chats, pinned ones first (contracts/product-api.md, "Pin, archive and delete").
+   * With `file`, only chats that attached that file or whose runs changed its path (W92); with
+   * `archived`, only the ones they archived.
+   */
+  listChats: (workspaceId: string, filter?: { file?: string; path?: string; archived?: boolean }) => {
+    const params = new URLSearchParams();
+    if (filter?.file) {
+      params.set("file", filter.file);
+      if (filter.path) params.set("path", filter.path);
+    }
+    if (filter?.archived) params.set("archived", "true");
+    const search = params.toString();
+    return api.request<Chat[]>("GET", `${ws(workspaceId)}/chats${search ? `?${search}` : ""}`);
+  },
+  /** Pins or unpins the chat for the caller. At most 20 pinned: the 21st is `409`. */
+  pinChat: (chatId: string) => api.request<Chat>("PUT", `${chat(chatId)}/pin`),
+  unpinChat: (chatId: string) => api.request<Chat>("DELETE", `${chat(chatId)}/pin`),
+  /** Archives the chat for the caller, or brings it back. */
+  archiveChat: (chatId: string) => api.request<Chat>("PUT", `${chat(chatId)}/archive`),
+  unarchiveChat: (chatId: string) => api.request<Chat>("DELETE", `${chat(chatId)}/archive`),
+  /** Deletes the chat for everyone: its creator, owners and admins. A run at work stops first. */
+  deleteChat: (chatId: string) => api.request<void>("DELETE", chat(chatId)),
   createChat: (workspaceId: string, title?: string) =>
     api.request<Chat>("POST", `${ws(workspaceId)}/chats`, title ? { title } : {}),
   getChat: (chatId: string) => api.request<Chat>("GET", chat(chatId)),
@@ -170,6 +185,10 @@ export const chatKeys = {
 
 export const chatsListQuery = (workspaceId: string) =>
   queryOptions({ queryKey: queryKeys.chats(workspaceId), queryFn: () => chatsApi.listChats(workspaceId) });
+
+/** The chats the person archived, under the list's key: refreshing the list refreshes these too. */
+export const archivedChatsQuery = (workspaceId: string) =>
+  queryOptions({ queryKey: [...queryKeys.chats(workspaceId), "archived"], queryFn: () => chatsApi.listChats(workspaceId, { archived: true }) });
 
 export const chatQuery = (chatId: string) =>
   queryOptions({ queryKey: queryKeys.chat(chatId), queryFn: () => chatsApi.getChat(chatId) });

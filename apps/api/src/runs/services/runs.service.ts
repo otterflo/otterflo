@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, Raw, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -8,6 +8,7 @@ import { MY_FILES_NOTE } from '../../my-files/lib/my-files.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
@@ -692,6 +693,9 @@ export class RunsService {
     const isPerson = run.startedBy === actor.userId;
     if (run.kind !== 'task' || !run.taskId) {
       const chat = run.chatId ? await this.chatReaders.find(run.chatId, actor.userId) : null;
+      // A deleted chat's runs are no one's to open, its person's included: they count in spend only
+      // (contracts/product-api.md, "Pin, archive and delete").
+      if (run.chatId && !chat) throw missing;
       if (isPerson || chat?.access) {
         if (access === 'stop' && !isPerson && chat?.access !== 'owner' && membership.role === 'member') {
           throw forbidden("Only the person this run works for, the chat's creator, or an owner or admin can stop it.");
@@ -721,7 +725,13 @@ export class RunsService {
     else await this.access.requireAdmin(actor, workspaceId, "see the workspace's runs. Ask for your own with startedBy=me");
     const statuses = parseStatuses(query.status);
     const rows = await this.runs.find({
-      where: { workspaceId, ...(own ? { startedBy: actor.userId } : {}), ...(statuses ? { status: In(statuses) } : {}) },
+      where: {
+        workspaceId,
+        ...(own ? { startedBy: actor.userId } : {}),
+        ...(statuses ? { status: In(statuses) } : {}),
+        // A deleted chat's runs stay in spend only (contracts/product-api.md, "Pin, archive and delete").
+        chatId: Raw((column) => notInDeletedChat(column)),
+      },
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 100, 1), 200),
     });
@@ -783,6 +793,17 @@ export class RunsService {
     const { run } = await this.findForActor(actor, runId, 'stop');
     if (!isActiveStatus(run.status)) return;
     await this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+  }
+
+  /**
+   * Stops every active run in a chat, as a person's Stop does, recorded as stopped by `by`: the
+   * chat is being deleted (contracts/product-api.md, "Pin, archive and delete"), by someone who
+   * may. Runs in `except` (asked already) are left alone. Returns the runs it asked to stop.
+   */
+  async stopInChat(chatId: string, by: PersonRef, except: ReadonlySet<string> = new Set()): Promise<string[]> {
+    const active = (await this.runs.find({ where: { chatId, status: In([...ACTIVE_RUN_STATUSES]) } })).filter((run) => !except.has(run.id));
+    for (const run of active) await this.requestStop(run, by);
+    return active.map((run) => run.id);
   }
 
   /**

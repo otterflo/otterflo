@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -21,6 +21,8 @@ import { chatFilesRootName, privateRootId } from '../lib/chat-files.js';
  */
 @Injectable()
 export class ChatFilesService {
+  private readonly logger = new Logger(ChatFilesService.name);
+
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
     private readonly readers: ChatReadersService,
@@ -61,7 +63,7 @@ export class ChatFilesService {
     const { workspace } = await this.access.membership(actor, workspaceId);
     const rows: Array<{ id: string; title: string | null; files_root_id: string; created_at: Date; updated_at: Date }> = await this.dataSource.query(
       `SELECT c."id", c."title", c."files_root_id", c."created_at", c."updated_at" FROM "chats" c
-       WHERE c."workspace_id" = $1 AND c."files_root_id" IS NOT NULL
+       WHERE c."workspace_id" = $1 AND c."files_root_id" IS NOT NULL AND c."deleted_at" IS NULL
          AND (c."created_by" = $2 OR EXISTS (SELECT 1 FROM "chat_members" m WHERE m."chat_id" = c."id" AND m."user_id" = $2))
        ORDER BY c."updated_at" DESC, c."id"`,
       [workspace.id, actor.userId],
@@ -89,6 +91,18 @@ export class ChatFilesService {
   async rootOf(chatId: string): Promise<string | null> {
     const rows: Array<{ files_root_id: string | null }> = await this.dataSource.query(`SELECT "files_root_id" FROM "chats" WHERE "id" = $1`, [chatId]);
     return rows[0]?.files_root_id ?? null;
+  }
+
+  /**
+   * Archives a deleted chat's files root in storage, as a deleted team's folder is
+   * (contracts/product-api.md, "Pin, archive and delete"). Storage being down leaves it: nobody can
+   * be given a token for it any more, since every route reading the chat answers 404.
+   */
+  async archiveRoot(chat: Pick<Chat, 'id' | 'workspaceId' | 'filesRootId'>): Promise<void> {
+    if (!chat.filesRootId) return;
+    await this.internal.archiveRoot(chat.workspaceId, chat.filesRootId).catch((error: unknown) => {
+      this.logger.warn(`Could not archive the files of deleted chat ${chat.id}: ${error instanceof Error ? error.message : String(error)}`);
+    });
   }
 
   /** Makes the chat's root once: two callers at once agree on one id, and making it again is a no-op. */

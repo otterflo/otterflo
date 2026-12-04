@@ -15,6 +15,14 @@ describe('approval titles and details', () => {
     expect(approvalDetails('OpenCode', 'create_task', { title: 'Ship it' })).toBe('OpenCode wants to create the task "Ship it".');
     expect(approvalTitle('send_invoice', {})).toBe('Send invoice');
     expect(approvalDetails('Codex', 'send_invoice', {})).toBe('Codex wants to use Send invoice.');
+    // The chat tools (contracts/product-api.md, "Pin, archive and delete"): deleting says it is for everyone.
+    expect(approvalTitle('delete_chat', { chatId: 'x' })).toBe('Delete a chat');
+    expect(approvalDetails('Claude Code', 'delete_chat', { chatId: 'x' })).toBe("Claude Code wants to delete a chat for everyone it's shared with. It can't be undone.");
+    expect([approvalTitle('update_chat', { archived: true }), approvalTitle('update_chat', { pinned: true }), approvalTitle('update_chat', { pinned: false })]).toEqual([
+      'Archive a chat',
+      'Pin a chat',
+      'Change a chat in your lists',
+    ]);
   });
 
   it('keeps them storable and short, whatever the agent sends', () => {

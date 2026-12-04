@@ -12,6 +12,7 @@ import type { ActiveRunDto } from '../dto/active-runs.dto.js';
 import { Run } from '../entities/run.entity.js';
 import { type ChatReadAccess, opensRun, type RunAccessFacts, type RunViewer, stopsRun, toActiveRun } from '../lib/active-runs.js';
 import { ACTIVE_RUN_STATUSES } from '../lib/run-types.js';
+import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 
 /** The newest active runs read before access is checked, and the most the list returns. */
 const SCAN = 300;
@@ -48,6 +49,8 @@ export class ActiveRunsService {
            UNION SELECT m."chat_id" FROM "chat_members" m WHERE m."user_id" = :userId))`,
         { userId: actor.userId },
       )
+      // A deleted chat's runs are stopped as it is deleted, and nobody opens them (contracts/product-api.md, "Pin, archive and delete").
+      .andWhere(notInDeletedChat('r.chat_id'))
       .orderBy('r.createdAt', 'DESC')
       .addOrderBy('r.id', 'DESC')
       .take(SCAN)

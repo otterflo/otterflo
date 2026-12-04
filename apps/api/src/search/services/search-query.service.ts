@@ -113,7 +113,7 @@ export class SearchQueryService {
          UNION ALL
          SELECT m.id, m.rank, m.updated_at, 'c:' || m.chat_id::text
          FROM matched m
-         JOIN chats c ON c.id = m.chat_id AND c.workspace_id = $1::uuid
+         JOIN chats c ON c.id = m.chat_id AND c.workspace_id = $1::uuid AND c.deleted_at IS NULL
          LEFT JOIN chat_messages cm ON cm.id = m.message_id AND cm.chat_id = m.chat_id
          WHERE m.kind IN ('chat', 'message') AND $6::boolean AND ($7::uuid IS NULL OR m.chat_id = $7::uuid)
            AND (c.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members mem WHERE mem.chat_id = c.id AND mem.user_id = $8::uuid))

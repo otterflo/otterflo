@@ -63,6 +63,10 @@ export function approvalTitle(tool: string, args: Args): string {
       return title(`Read ${fileName(path)}`);
     case 'convert_document':
       return title(`Save ${fileName(str(args.outputPath))}`);
+    case 'delete_chat':
+      return 'Delete a chat';
+    case 'update_chat':
+      return args.archived === true ? 'Archive a chat' : args.pinned === true ? 'Pin a chat' : 'Change a chat in your lists';
     case 'list_tasks':
       return 'List tasks';
     case 'next_task':
@@ -86,6 +90,8 @@ export function approvalDetails(agentName: string, tool: string, args: Args): st
         return `${agentName} wants to update ${str(args.id) ?? 'a task'}.`;
       case 'convert_document':
         return `${agentName} wants to save ${str(args.outputPath) ?? 'a file'}, made from ${path ?? 'a file'}.`;
+      case 'delete_chat':
+        return `${agentName} wants to delete a chat for everyone it's shared with. It can't be undone.`;
       default:
         return `${agentName} wants to use ${humanize(tool)}.`;
     }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, LessThan, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, LessThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService, type ResolvedAgentSettings } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -565,10 +565,10 @@ export class RoutinesService {
     return chat.id;
   }
 
-  /** Whether a chat is there and its owner's. */
+  /** Whether a chat is there, not deleted, and its owner's. */
   async ownChat(manager: EntityManager, chatId: string | null, ownerId: string): Promise<boolean> {
     if (!chatId) return false;
-    return manager.existsBy(Chat, { id: chatId, createdBy: ownerId });
+    return manager.existsBy(Chat, { id: chatId, createdBy: ownerId, deletedAt: IsNull() });
   }
 
   private async dtoWith(saved: Saved, actor: Actor, reach: Reach): Promise<RoutineDto> {

@@ -19,6 +19,7 @@ export const TOOL_GROUPS = [
   { id: 'data', title: 'Query data sources' },
   { id: 'plugins', title: 'Use plugins' },
   { id: 'routines', title: 'Routines' },
+  { id: 'chats', title: 'Chats' },
   { id: 'instructions', title: 'Change agent instructions' },
   { id: 'shell', title: 'Run shell commands' },
   { id: 'code', title: 'Edit code' },
@@ -217,12 +218,25 @@ export const GITHUB_TOOLS: readonly ToolInfo[] = [
  */
 export const FIX_TOOLS: readonly ToolInfo[] = [{ tool: 'fix_file', title: 'Fix a broken file with an agent', source: 'otterflo', readOnly: false, group: 'write' }];
 
+/**
+ * The chat tools (src/chats/lib/chat-tools.ts, contracts/product-api.md, "Pin, archive and delete"),
+ * offered to API keys and sign-ins only, never to runs. Listing and reading only read; pinning and
+ * archiving touch only the person's own lists (ALLOW_BY_DEFAULT); deleting asks.
+ */
+export const CHAT_TOOLS: readonly ToolInfo[] = [
+  { tool: 'list_chats', title: 'List chats', source: 'otterflo', readOnly: true, group: 'chats' },
+  { tool: 'read_chat', title: 'Read a chat', source: 'otterflo', readOnly: true, group: 'chats' },
+  { tool: 'update_chat', title: 'Pin or archive a chat', source: 'otterflo', readOnly: false, group: 'chats' },
+  { tool: 'delete_chat', title: 'Delete a chat', source: 'otterflo', readOnly: false, group: 'chats' },
+];
+
 export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...OTTERFLO_TOOLS,
   ...FIX_TOOLS,
   ...SOURCE_TOOLS,
   ...PLUGIN_TOOLS,
   ...ROUTINE_TOOLS,
+  ...CHAT_TOOLS,
   ...INSTRUCTION_TOOLS,
   ...SANDBOX_TOOLS,
   ...POST_TOOLS,
@@ -250,6 +264,8 @@ export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
   // (contracts/github.md, "The push rule", decided 2026-12-03). Watching only wakes its own conversation.
   'git_push',
   'watch_pull_request',
+  // Pins and archives are the person's own lists, which nobody else sees (contracts/product-api.md, "Pin, archive and delete").
+  'update_chat',
 ]);
 
 /**

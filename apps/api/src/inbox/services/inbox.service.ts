@@ -4,6 +4,7 @@ import type { DataSource, Repository } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
+import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { FileReview } from '../../file-reviews/entities/file-review.entity.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
@@ -106,6 +107,8 @@ export class InboxService {
       // A fix run that changed its file is one too: it has no chat or task, and it opens in the
       // web app's run sheet (contracts/agent-runs.md, "Fix with agent").
       .andWhere(`(jsonb_array_length(r.changed_files) > 0 OR (r.kind = 'task' AND r.status = 'finished'))`)
+      // A deleted chat's runs leave the Inbox with it (contracts/product-api.md, "Pin, archive and delete").
+      .andWhere(notInDeletedChat('r.chat_id'))
       .orderBy('r.finishedAt', 'DESC')
       .addOrderBy('r.id', 'DESC')
       .limit(RECENT_RUNS)

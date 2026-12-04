@@ -57,4 +57,19 @@ export class Chat {
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'created_by' })
   creator?: Relation<User>;
+
+  /**
+   * When the chat was deleted for everyone (contracts/product-api.md, "Pin, archive and delete"):
+   * every route, list and search leaves it out from then on. The row stays, with its messages and
+   * runs, because its runs' spend still counts. Null while the chat lasts.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  deletedAt: Date | null;
+
+  /** Who deleted it: its creator, or an owner or admin. Null while it lasts, or once that person is deleted. */
+  @Column({ type: 'uuid', nullable: true })
+  deletedBy: string | null;
+  @ManyToOne(() => User, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'deleted_by' })
+  deleter?: Relation<User>;
 }

@@ -133,6 +133,14 @@ export class ListChatsQueryDto {
   @IsString()
   @MaxLength(4096)
   path?: string;
+
+  @ApiPropertyOptional({
+    enum: ['true', 'false'],
+    description: "`true`: only the chats the caller archived, most recently archived first. Default `false`: the others, pinned ones first.",
+  })
+  @IsOptional()
+  @IsIn(['true', 'false'], { message: 'archived must be true or false.' })
+  archived?: 'true' | 'false';
 }
 
 export class ListMessagesQueryDto {
@@ -203,6 +211,15 @@ export class ChatDto {
 
   @ApiProperty({ example: 2, description: 'How many people the chat is shared with, not counting its creator.' })
   memberCount: number;
+
+  @ApiProperty({ description: 'The caller pinned it: it sits at the top of their chat lists. Their own, not seen by others.' })
+  pinned: boolean;
+
+  @ApiProperty({ description: "The caller archived it: it is out of their chat lists (listed with `archived=true`). Their own, not seen by others." })
+  archived: boolean;
+
+  @ApiProperty({ description: "The caller may delete it for everyone: its creator, or an owner or admin of its workspace." })
+  canDelete: boolean;
 }
 
 class AgentDto {

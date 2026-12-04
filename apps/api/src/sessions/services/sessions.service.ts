@@ -187,6 +187,16 @@ export class SessionsService {
     );
   }
 
+  /** Ends every live session in a chat that was deleted (`deleted`), everyone's, in every place: their sandboxes go. */
+  async endChat(chatId: string): Promise<number> {
+    if (!isUuid(chatId)) return 0;
+    const live = await this.sessions.find({ where: { chatId, endedAt: IsNull() }, select: { id: true } });
+    return this.endAll(
+      live.map((session) => session.id),
+      'deleted',
+    );
+  }
+
   /** Ends every live session of a suspended workspace (`suspended`), in every place: their sandboxes go. */
   async endWorkspace(workspaceId: string): Promise<number> {
     const live = await this.sessions.find({ where: { workspaceId, endedAt: IsNull() }, select: { id: true } });
@@ -445,7 +455,7 @@ export class SessionsService {
     const deleted = [
       ...(await ids(
         `SELECT s."id" FROM "agent_sessions" s WHERE s."ended_at" IS NULL AND s."kind" = 'chat'
-         AND NOT EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = s."chat_id")`,
+         AND NOT EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = s."chat_id" AND c."deleted_at" IS NULL)`,
       )),
       ...(await ids(
         `SELECT s."id" FROM "agent_sessions" s WHERE s."ended_at" IS NULL AND s."kind" = 'task'

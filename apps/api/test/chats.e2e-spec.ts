@@ -27,6 +27,10 @@ describe('chats and messages (e2e)', () => {
       activeRun: null,
       access: 'owner',
       memberCount: 0,
+      // contracts/product-api.md, "Pin, archive and delete": test/chat-pin-archive-delete.e2e-spec.ts covers these.
+      pinned: false,
+      archived: false,
+      canDelete: true,
     });
     const titled = await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({ title: 'Launch plan' }).expect(201);
     expect(titled.body.title).toBe('Launch plan');
