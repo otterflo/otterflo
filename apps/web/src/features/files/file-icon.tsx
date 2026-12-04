@@ -14,6 +14,7 @@ import {
   ShapesIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { extensionOf } from "@/lib/files/media-types";
 import { teamIconFor } from "@/lib/teams/team-icons";
@@ -51,6 +52,35 @@ export function fileIcon(name: string, mediaType?: string | null): IconSvgElemen
   }
 }
 
+/**
+ * A file kind's color (docs/design.md, "File icons"): sheets green, PDFs red, images, video and
+ * audio pink, code teal. Pages, text and other files have none, and stay the color around them.
+ */
+export function fileIconColor(name: string, mediaType?: string | null): string | null {
+  const extension = extensionOf(name);
+  if (CODE.has(extension)) return "text-file-code";
+  if (AUDIO.has(extension) || VIDEO.has(extension)) return "text-file-media";
+  if (ARCHIVE.has(extension)) return null;
+  switch (fileKind(name, mediaType)) {
+    case "csv":
+    case "tsv":
+    case "xlsx":
+      return "text-file-sheet";
+    case "image":
+      return "text-file-media";
+    case "pdf":
+      return "text-file-pdf";
+    default:
+      return null;
+  }
+}
+
+/** A folder's look: blue with a light fill. A tree's selected row fills it with its tint instead. */
+export const FOLDER_COLOR = "text-folder [&_path]:fill-folder-fill";
+/** A folder mark with a second stroke on it (a project's tick, a repo's commit): only the folder fills. */
+export const FOLDER_MARK_COLOR = "text-folder [&_path:first-child]:fill-folder-fill";
+
+/** A file's icon in its kind's color, which wins over a color the caller gives. */
 export function FileIcon({
   name,
   mediaType,
@@ -62,16 +92,23 @@ export function FileIcon({
   className?: string;
   strokeWidth?: number;
 }) {
-  return <HugeiconsIcon icon={fileIcon(name, mediaType)} strokeWidth={strokeWidth} aria-hidden className={className} />;
+  return (
+    <HugeiconsIcon
+      icon={fileIcon(name, mediaType)}
+      strokeWidth={strokeWidth}
+      aria-hidden
+      className={cn(className, fileIconColor(name, mediaType))}
+    />
+  );
 }
 
 /** A design (contracts/design.md, "In Files"): a folder holding design.json, shown as one item. */
 export function DesignIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
-  return <HugeiconsIcon icon={ShapesIcon} strokeWidth={strokeWidth} aria-hidden className={className} />;
+  return <HugeiconsIcon icon={ShapesIcon} strokeWidth={strokeWidth} aria-hidden className={cn(className, "text-file-design")} />;
 }
 
 export function FolderIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
-  return <HugeiconsIcon icon={Folder01Icon} strokeWidth={strokeWidth} aria-hidden className={className} />;
+  return <HugeiconsIcon icon={Folder01Icon} strokeWidth={strokeWidth} aria-hidden className={cn(className, FOLDER_COLOR)} />;
 }
 
 /** A team folder's square: its color as a gradient with its icon. */

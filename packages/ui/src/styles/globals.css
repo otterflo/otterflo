@@ -74,6 +74,17 @@
   /* Behind dialogs and sheets. */
   --color-scrim: var(--scrim);
   /*
+   * File and folder icons (docs/design.md, "File icons"): folders are blue with a light fill, and
+   * each file kind has its own color. Pages and other files stay gray.
+   */
+  --color-folder: var(--folder);
+  --color-folder-fill: var(--folder-fill);
+  --color-file-sheet: var(--file-sheet);
+  --color-file-pdf: var(--file-pdf);
+  --color-file-media: var(--file-media);
+  --color-file-code: var(--file-code);
+  --color-file-design: var(--file-design);
+  /*
    * Corner radius follows control height: 16–24px → sm (6px), 26–30px → md (8px),
    * 32–48px → lg (10px), 52px and up → xl (12px).
    */
@@ -173,6 +184,14 @@
   --kbd-foreground: #6b6b74;
   --scrim: rgb(14 15 18 / 10%);
 
+  --folder: #2f7fd8;
+  --folder-fill: #d9e9fb;
+  --file-sheet: #16a34a;
+  --file-pdf: #dc2626;
+  --file-media: #c026d3;
+  --file-code: #0d9488;
+  --file-design: #7c3aed;
+
   --popover-shadow: 0 8px 24px #0e0f1214, 0 1px 2px #0e0f120f;
   --floating-shadow: 0 12px 32px #0e0f121f, 0 0 0 1px #0e0f1214;
   --dialog-shadow: 0 24px 48px #0e0f1224, 0 0 0 1px #0e0f1214;
@@ -255,6 +274,14 @@
   --kbd: rgb(255 255 255 / 12%);
   --kbd-foreground: #c4c4c9;
   --scrim: rgb(0 0 0 / 40%);
+
+  --folder: #6aaef0;
+  --folder-fill: #1c3452;
+  --file-sheet: #4ade80;
+  --file-pdf: #f87171;
+  --file-media: #e879f9;
+  --file-code: #2dd4bf;
+  --file-design: #a78bfa;
 
   --popover-shadow: 0 12px 32px #00000073;
   --floating-shadow: 0 12px 32px #00000073, 0 0 0 1px rgb(255 255 255 / 10%);

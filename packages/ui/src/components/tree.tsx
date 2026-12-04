@@ -90,7 +90,7 @@ function TreeRow({
           "group/tree-row flex h-[26px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           strong && "font-medium",
           selected &&
-            "bg-tint font-medium text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover [&_[data-slot=tree-icon]>svg]:text-tint-foreground",
+            "bg-tint font-medium text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover [--folder-fill:var(--tint-hover)] [&_[data-slot=tree-icon]>svg]:text-tint-foreground",
           dropTarget && "bg-tint hover:bg-tint",
           className
         ),
