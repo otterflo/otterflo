@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { env } from "@/env";
 import { hiddenNames, hiddenStepsLead } from "@/features/chats/hidden-text";
+import { parsePlanEntries, type PlanEntry } from "@/features/chats/run-types";
 import { readPluginApproval } from "@/features/plugins/approval";
 import { placeAfterEvent } from "@/features/run-locations/place-events";
 import type { RunLocationFields } from "@/features/run-locations/types";
@@ -18,6 +19,10 @@ export interface RunStep {
   tool: { name: string; server: string } | null;
   status: "running" | "ok" | "error" | "denied";
   summary: string | null;
+  /** The workspace paths it acts on, when the runner said (only those the reader can open). */
+  paths?: string[];
+  /** Hidden from this reader: its title names only where it worked. */
+  hidden?: boolean;
 }
 
 export interface RunApproval extends Approval {
@@ -32,6 +37,10 @@ export interface RunView {
   approvals: RunApproval[];
   /** The text since the last completed message, while it streams. */
   streaming: string;
+  /** The agent is thinking (`thought.delta`), and has done nothing else since. */
+  thinking: boolean;
+  /** The agent's plan as it last said (`plan.updated`); null before one, or when it is hidden from the reader. */
+  plan: PlanEntry[] | null;
   /** The last complete message from the agent. */
   lastMessage: string | null;
   summary: string | null;
@@ -57,6 +66,8 @@ export const emptyRunView: RunView = {
   steps: [],
   approvals: [],
   streaming: "",
+  thinking: false,
+  plan: null,
   lastMessage: null,
   summary: null,
   error: null,
@@ -74,6 +85,8 @@ export const RUN_EVENT_TYPES = [
   "run.started",
   "message.delta",
   "message.completed",
+  "thought.delta",
+  "plan.updated",
   "step.started",
   "step.finished",
   "approval.requested",
@@ -84,6 +97,9 @@ export const RUN_EVENT_TYPES = [
   "run.waiting",
   "run.rerouted",
 ] as const;
+
+/** The agent doing something else, which ends its thinking. */
+const ENDS_THINKING = new Set(["message.delta", "message.completed", "step.started", "approval.requested", "run.finished", "run.failed", "run.stopped"]);
 
 type Data = Record<string, unknown>;
 const text = (value: unknown): string | null => (typeof value === "string" ? value : null);
@@ -157,9 +173,14 @@ function hiddenCardTitle(approval: Data): string {
 export function applyRunEvent(view: RunView, type: string, data: Data): RunView {
   const seq = typeof data.seq === "number" ? data.seq : null;
   if (seq !== null && seq <= view.lastSeq) return view;
-  const next: RunView = { ...view, lastSeq: seq ?? view.lastSeq };
+  const next: RunView = { ...view, lastSeq: seq ?? view.lastSeq, thinking: view.thinking && !ENDS_THINKING.has(type) };
   const working = rank(view.status) < 1 ? "running" : view.status;
   switch (type) {
+    case "thought.delta":
+      // Hidden thinking (a part of a shared run) still says the agent thinks, never what.
+      return { ...next, status: working, thinking: true };
+    case "plan.updated":
+      return { ...next, plan: data.hidden === true ? null : parsePlanEntries(data.entries) };
     case "run.started": {
       const run = data.run as Run | undefined;
       // A run that started waits for nothing.
@@ -176,8 +197,10 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
       const stepId = text(data.stepId);
       if (!stepId) return next;
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as RunStep["tool"]) : null;
-      const title = data.hidden === true ? hiddenStepTitle(data) : (text(data.title) ?? tool?.name ?? "Working");
-      const step: RunStep = { stepId, title, tool, status: "running", summary: null };
+      const hidden = data.hidden === true;
+      const title = hidden ? hiddenStepTitle(data) : (text(data.title) ?? tool?.name ?? "Working");
+      const paths = !hidden && Array.isArray(data.paths) ? strings(data.paths).filter((path) => path.startsWith("/")) : null;
+      const step: RunStep = { stepId, title, tool: hidden ? null : tool, status: "running", summary: null, ...(paths ? { paths } : {}), ...(hidden ? { hidden } : {}) };
       return { ...next, status: working, steps: [...next.steps.filter((item) => item.stepId !== stepId), step] };
     }
     case "step.finished": {
@@ -187,7 +210,12 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
         ...next,
         steps: next.steps.map((step) =>
           step.stepId === stepId
-            ? { ...step, status: status === "error" || status === "denied" ? status : "ok", summary: text(data.summary) }
+            ? {
+                ...step,
+                status: status === "error" || status === "denied" ? status : "ok",
+                summary: text(data.summary),
+                ...(!step.hidden && Array.isArray(data.paths) ? { paths: strings(data.paths).filter((path) => path.startsWith("/")) } : {}),
+              }
             : step,
         ),
       };
