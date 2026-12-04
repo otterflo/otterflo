@@ -136,7 +136,7 @@ export class FileProblemsService {
     const { kit } = await files.readKit(manifest);
     const check = (tree: typeof loaded.tree, removed: typeof loaded.removed) => {
       const checked = designChecks([{ id, tree }], kit);
-      return artboardProblem({ name: tree.name, removed, warnings: checked.brand.byArtboard[0]?.warnings ?? [], size: checked.sizes.mismatches[0] ?? null });
+      return artboardProblem({ name: tree.name, removed, size: checked.sizes.mismatches[0] ?? null });
     };
     const problem = check(loaded.tree, loaded.removed);
     if (!problem) throw cleanly(node.path);

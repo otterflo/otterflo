@@ -1,6 +1,6 @@
 // What makes a file read as broken, in the reader's words, for Fix with agent
 // (contracts/agent-runs.md, "Fix with agent"). Framework-free.
-import { ARTBOARDS_FOLDER, type BrandWarning, MANIFEST_FILE, MAX_MANIFEST_BYTES, type Removal } from '@otterflo/design';
+import { ARTBOARDS_FOLDER, MANIFEST_FILE, MAX_MANIFEST_BYTES, type Removal } from '@otterflo/design';
 import type { SizeMismatch } from '../../design-review/lib/design-checks.js';
 import { isProjectFilePath, isTaskPath, segmentsOf } from '../../tasks/lib/task-paths.js';
 
@@ -69,25 +69,17 @@ function listOf(items: string[]): string {
 
 /**
  * Why an artboard reads as broken (contracts/design.md, "What an artboard may hold", and the checks),
- * or null when nothing is wrong: what the cleanup took out, its off-brand colors and fonts, and a
- * preset size it no longer has.
+ * or null when nothing is wrong: what the cleanup took out, and a preset size it no longer has.
+ * Colors and fonts outside the brand kit don't make it broken: people judge that themselves and ask
+ * an agent (the founder, 2026-12-04), and agents see the kit's warnings through the design tools.
  */
-export function artboardProblem(input: { name: string | null; removed: readonly Removal[]; warnings: readonly BrandWarning[]; size: SizeMismatch | null }): string | null {
+export function artboardProblem(input: { name: string | null; removed: readonly Removal[]; size: SizeMismatch | null }): string | null {
   const parts: string[] = [];
   if (input.removed.length) {
     const unique = [...new Set(input.removed.map(removedLabel))];
     const shown = unique.slice(0, REMOVED_SHOWN);
     const more = unique.length - shown.length;
     parts.push(`The cleanup took out ${listOf(more > 0 ? [...shown, `${more} more`] : shown)}, which a design can't hold.`);
-  }
-  if (input.warnings.length) {
-    const colors = input.warnings.filter((warning) => warning.kind === 'off-brand-color').map((warning) => warning.value);
-    const fonts = input.warnings.filter((warning) => warning.kind === 'off-brand-font').map((warning) => warning.value);
-    const off = [
-      colors.length ? `${colors.length === 1 ? 'a color' : `${colors.length} colors`} (${listOf([...new Set(colors)].slice(0, REMOVED_SHOWN))})` : null,
-      fonts.length ? `${fonts.length === 1 ? 'a font' : `${fonts.length} fonts`} (${listOf([...new Set(fonts)].slice(0, REMOVED_SHOWN))})` : null,
-    ].filter((part): part is string => part !== null);
-    parts.push(`It uses ${listOf(off)} the brand kit doesn't have.`);
   }
   if (input.size) {
     const { expected, actual, preset } = input.size;

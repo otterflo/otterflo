@@ -45,7 +45,7 @@ export function DesignProblemsBar({ api }: { api: DesignApi }) {
     () => (artboard && stored.data ? sanitizeArtboard(stored.data.text, { id: artboard.id }).removed.length : 0),
     [artboard, stored.data],
   );
-  const boardProblem = artboard ? artboardProblem(artboard.tree, api.design.kit, removed) : null;
+  const boardProblem = artboard ? artboardProblem(artboard.tree, removed) : null;
 
   const shown = manifest && manifestNode ? { problem: manifest, nodeId: manifestNode.id } : boardProblem && artboard ? { problem: boardProblem, nodeId: artboard.nodeId } : null;
   const path = shown ? pathOf(tree, shown.nodeId) : null;
