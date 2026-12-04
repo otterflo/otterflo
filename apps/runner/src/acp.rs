@@ -590,6 +590,200 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
     (raw.is_some() || !input.is_empty()).then_some(Value::Object(input))
 }
 
+/// The arguments `step.*`'s `paths` reads, ACP `locations` aside: the agents' own file tools'
+/// (Claude Code's `file_path` and `notebook_path`, OpenCode's `filePath`) and Otterflo's MCP tools'.
+const STEP_PATH_ARGS: [&str; 5] = ["path", "file_path", "filePath", "notebook_path", "paths"];
+/// The most paths a step's `paths` names.
+pub const MAX_STEP_PATHS: usize = 64;
+/// The longest path a step's `paths` keeps; a longer one is left out.
+const MAX_PATH_CHARS: usize = 4096;
+
+/// Where a run's workspace files are in its sandbox, as (sandbox folder, workspace folder), most
+/// specific first:
+/// - a repo checkout's hole in the workspace view (`workspace_view::hole_dir`), as the repo's
+///   mount path;
+/// - the workdir, as the run's folder: the folder copied in, or the run's folder in the view;
+/// - with the workspace view, its mount point as the workspace's root (`/`), so files the agent
+///   reads outside its folder count too.
+///
+/// A repo checkout copied in is inside the workdir at its mount's path, so the workdir covers it.
+/// None for a run that copied nothing in (a chat run in Docker): its workdir is scratch.
+fn sandbox_roots(run: &HarnessRun) -> Vec<(String, String)> {
+    let Some(files) = run.files.as_ref() else {
+        return Vec::new();
+    };
+    let folder = files.folder.trim_end_matches('/');
+    let workdir = run.workdir.trim_end_matches('/');
+    let mut roots = Vec::new();
+    for checkout in crate::git_worktree::of_run(&run.run_id) {
+        let relative = checkout.relative.trim_matches('/');
+        let mount = match relative {
+            "" => folder.to_string(),
+            relative => format!("{folder}/{relative}"),
+        };
+        roots.push((
+            crate::workspace_view::hole_dir(&checkout.mount_id),
+            if mount.is_empty() { "/".into() } else { mount },
+        ));
+    }
+    roots.push((
+        workdir.to_string(),
+        if folder.is_empty() {
+            "/".into()
+        } else {
+            folder.into()
+        },
+    ));
+    // The view's workdir is its mount point with the run's folder below it.
+    for mount in [
+        crate::workspace_view::MOUNTPOINT,
+        crate::host_view::MOUNTPOINT,
+    ] {
+        if workdir == format!("{mount}{folder}") && workdir != mount {
+            roots.push((mount.to_string(), "/".into()));
+        }
+    }
+    roots
+}
+
+/// A path as clean absolute segments: `.` and empty ones dropped. None when it climbs (`..`),
+/// holds a NUL or a line break, or names a home folder (`~`).
+fn segments(path: &str) -> Option<Vec<&str>> {
+    if path.contains(['\0', '\n', '\r']) || path.starts_with('~') {
+        return None;
+    }
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    (!parts.contains(&"..")).then_some(parts)
+}
+
+/// A path the agent used in its sandbox as the workspace path it stands for: relative ones from
+/// the workdir. None outside every root (`/tmp`, the agent's home, the run's settings).
+fn sandbox_to_workspace(value: &str, workdir: &str, roots: &[(String, String)]) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let absolute = match value.starts_with('/') {
+        true => value.to_string(),
+        false => format!("{}/{value}", workdir.trim_end_matches('/')),
+    };
+    let parts = segments(&absolute)?;
+    roots.iter().find_map(|(sandbox, workspace)| {
+        let root = segments(sandbox)?;
+        if parts.len() < root.len() || parts[..root.len()] != root[..] {
+            return None;
+        }
+        let base = workspace.trim_end_matches('/');
+        let rest = &parts[root.len()..];
+        Some(match (base.is_empty(), rest.is_empty()) {
+            (true, true) => "/".to_string(),
+            (true, false) => format!("/{}", rest.join("/")),
+            (false, true) => base.to_string(),
+            (false, false) => format!("{base}/{}", rest.join("/")),
+        })
+    })
+}
+
+/// A path an Otterflo tool took: a workspace path already, kept when it is absolute and clean.
+fn otterflo_path(value: &str) -> Option<String> {
+    let value = value.trim();
+    if !value.starts_with('/') {
+        return None;
+    }
+    let parts = segments(value)?;
+    Some(format!("/{}", parts.join("/")))
+}
+
+/// `step.*`'s `paths`: the workspace paths a step acts on (`/Marketing/brand.md`), for the run
+/// view to open, from ACP `locations` and the call's path arguments (`STEP_PATH_ARGS`), each
+/// once, in order, at most `MAX_STEP_PATHS`. The agent's own tools' paths are the sandbox's,
+/// mapped back from where the workspace is there (`sandbox_roots`); an Otterflo tool's are
+/// workspace paths already; another server's name no workspace path. Anything outside the
+/// workspace is left out. Arguments the agent cut (`inputTruncated`) are not read.
+pub fn step_paths(call: &Value, run: &HarnessRun, server: &str) -> Vec<String> {
+    paths_with(call, &run.workdir, &sandbox_roots(run), server)
+}
+
+/// `step_paths` with the run's roots worked out already (a session keeps them).
+fn paths_with(
+    call: &Value,
+    workdir: &str,
+    roots: &[(String, String)],
+    server: &str,
+) -> Vec<String> {
+    if server != SANDBOX_SERVER && server != crate::rules::OTTERFLO_SERVER {
+        return Vec::new();
+    }
+    let map = |value: &str| match server {
+        SANDBOX_SERVER => sandbox_to_workspace(value, workdir, roots),
+        _ => otterflo_path(value),
+    };
+    let mut named: Vec<&str> = call
+        .get("locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|location| location.get("path").and_then(Value::as_str))
+        .collect();
+    let raw = call.get("rawInput").and_then(Value::as_object);
+    if let Some(raw) = raw.filter(|raw| raw.get("inputTruncated") != Some(&Value::Bool(true))) {
+        for key in STEP_PATH_ARGS {
+            match raw.get(key) {
+                Some(Value::String(path)) => named.push(path),
+                Some(Value::Array(items)) => named.extend(items.iter().filter_map(Value::as_str)),
+                _ => {}
+            }
+        }
+    }
+    let mut paths: Vec<String> = Vec::new();
+    for path in named {
+        if paths.len() == MAX_STEP_PATHS {
+            break;
+        }
+        if let Some(path) = map(path).filter(|path| path.chars().count() <= MAX_PATH_CHARS)
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The longest plan entry kept, in characters.
+const PLAN_ENTRY_CHARS: usize = 2000;
+/// The most entries a plan keeps.
+pub const MAX_PLAN_ENTRIES: usize = 100;
+
+/// An ACP `plan` update's entries: each with its text and status (`pending`, `in_progress` or
+/// `completed`; another counts as pending), without empty ones, at most `MAX_PLAN_ENTRIES`.
+pub fn plan_entries(update: &Value) -> Vec<crate::harness::PlanEntry> {
+    update
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let content = entry.get("content").and_then(Value::as_str)?.trim();
+            if content.is_empty() {
+                return None;
+            }
+            let status = match entry.get("status").and_then(Value::as_str) {
+                Some("in_progress") => "in_progress",
+                Some("completed") => "completed",
+                _ => "pending",
+            };
+            Some(crate::harness::PlanEntry {
+                content: truncate(content, PLAN_ENTRY_CHARS),
+                status,
+            })
+        })
+        .take(MAX_PLAN_ENTRIES)
+        .collect()
+}
+
 /// The option of a kind, falling back from `allow_always` to `allow_once` and back.
 pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
     let order: &[&str] = match kind {
@@ -635,10 +829,14 @@ struct SessionState {
     message_id: Option<Value>,
     wrote_text: bool,
     text: String,
+    /// The plan sent last: the same plan again sends nothing.
+    plan: Option<Vec<crate::harness::PlanEntry>>,
 }
 
 struct Session {
     run: HarnessRun,
+    /// Where the workspace's files are in the sandbox, for steps' `paths` (`sandbox_roots`).
+    roots: Vec<(String, String)>,
     agent_name: &'static str,
     /// Tool calls are told apart by `_meta.otterflo` only (`AcpAgent::tools_from_meta`).
     tools_from_meta: bool,
@@ -878,11 +1076,22 @@ impl Session {
             server: step.tool.server.clone(),
             title: self.title(step),
             input: step_input(&step.call, &self.run, &step.tool.server),
+            paths: self.paths(step),
         };
         if let Some(step) = state.steps.get_mut(id) {
             step.started = true;
         }
         self.emit(event);
+    }
+
+    /// The workspace paths a step acts on, as its call says so far (`step_paths`).
+    fn paths(&self, step: &Step) -> Vec<String> {
+        paths_with(
+            &step.call,
+            &self.run.workdir,
+            &self.roots,
+            &step.tool.server,
+        )
     }
 
     fn finish(&self, state: &mut SessionState, id: &str, status: StepStatus, summary: String) {
@@ -894,10 +1103,12 @@ impl Session {
             return;
         }
         step.finished = true;
+        let paths = self.paths(step);
         self.emit(HarnessEvent::StepFinished {
             step_id: id.into(),
             status,
             summary,
+            paths,
         });
     }
 
@@ -1033,12 +1244,42 @@ impl Session {
             && !step.finished
         {
             step.finished = true;
+            let paths = self.paths(step);
             self.emit(HarnessEvent::StepFinished {
                 step_id: id.into(),
                 status: StepStatus::Denied,
                 summary,
+                paths,
             });
         }
+    }
+
+    /// The agent's thinking (`agent_thought_chunk`), passed through as it streams. It neither
+    /// starts a new message nor counts toward the run's summary.
+    fn thought_chunk(&self, update: &Value) {
+        let content = update.get("content");
+        if content.and_then(|c| c.get("type")).and_then(Value::as_str) != Some("text") {
+            return;
+        }
+        if let Some(text) = content
+            .and_then(|c| c.get("text"))
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            self.emit(HarnessEvent::Thought(text.into()));
+        }
+    }
+
+    /// The agent's plan (`plan`): the whole of it, each time it changes.
+    fn plan(&self, update: &Value) {
+        let entries = plan_entries(update);
+        let mut state = self.state.lock().unwrap();
+        if state.plan.as_ref() == Some(&entries) {
+            return;
+        }
+        state.plan = Some(entries.clone());
+        drop(state);
+        self.emit(HarnessEvent::Plan(entries));
     }
 
     async fn permission(&self, params: Value) -> Value {
@@ -1164,6 +1405,8 @@ impl Handler for Session {
         };
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message_chunk") => self.message_chunk(update),
+            Some("agent_thought_chunk") => self.thought_chunk(update),
+            Some("plan") => self.plan(update),
             Some("tool_call" | "tool_call_update") => self.tool_update(update),
             // A machine run's plan limits, as Claude Code's adapter reports them (machines.rs).
             Some("usage_update") => crate::machines::note_usage(&self.run.run_id, update),
@@ -1625,8 +1868,10 @@ impl Harness for AcpHarness {
                         )
                     })
                     .flatten();
+                let roots = sandbox_roots(&session_run);
                 let session = Arc::new(Session {
                     run: session_run,
+                    roots,
                     agent_name: agent.name,
                     tools_from_meta: agent.tools_from_meta,
                     callbacks,
@@ -1857,6 +2102,152 @@ mod tests {
     }
 
     #[test]
+    fn names_the_workspace_paths_a_step_acts_on_from_wherever_the_sandbox_has_them() {
+        let files = |folder: &str| crate::harness::HarnessFiles {
+            storage_url: "x".into(),
+            folder: folder.into(),
+            tokens: crate::storage::testing::tokens(&["t"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        };
+        let mut task = run(model("anthropic", "m", None, None), base_rules());
+        task.run_id = "run-paths-copy".into();
+        task.files = Some(files("/Marketing/Spring launch"));
+        // Copied in: the workdir is the run's folder. Locations first, then the path arguments
+        // (Claude Code's, OpenCode's, lists), each once; relative ones from the workdir.
+        let call = json!({
+            "locations": [{ "path": "/workspace/brand.md", "line": 3 }, { "path": "/tmp/scratch.md" }],
+            "rawInput": {
+                "file_path": "/workspace/brand.md", "notebook_path": "/workspace/plan.ipynb",
+                "filePath": "emails/./announce.md", "paths": ["/workspace/a.md", "/home/agent/.claude/x"],
+                "path": "/workspace/../etc/passwd", "command": "cat /workspace/secret.md",
+            },
+        });
+        assert_eq!(
+            step_paths(&call, &task, "sandbox"),
+            [
+                "/Marketing/Spring launch/brand.md",
+                "/Marketing/Spring launch/emails/announce.md",
+                "/Marketing/Spring launch/plan.ipynb",
+                "/Marketing/Spring launch/a.md",
+            ]
+        );
+        // A repo checkout copied in is at its mount's path in the workdir.
+        let in_repo = json!({ "rawInput": { "file_path": "/workspace/app/src/login.ts" } });
+        assert_eq!(
+            step_paths(&in_repo, &task, "sandbox"),
+            ["/Marketing/Spring launch/app/src/login.ts"]
+        );
+        // The workspace view (E2B): the whole tree under its mount, so a file outside the run's
+        // folder counts too.
+        let mut view = task.clone();
+        view.run_id = "run-paths-view".into();
+        view.workdir = crate::workspace_view::workdir_for(Some("/Marketing/Spring launch"));
+        let call = json!({ "rawInput": { "paths": ["/workspace/Marketing/Spring launch/a.md", "/workspace/Finance/q4.md", "b.md"] } });
+        assert_eq!(
+            step_paths(&call, &view, "sandbox"),
+            [
+                "/Marketing/Spring launch/a.md",
+                "/Finance/q4.md",
+                "/Marketing/Spring launch/b.md"
+            ]
+        );
+        // On a server the view is at /view/mnt; a chat run's view is the whole tree.
+        let mut server = task.clone();
+        server.run_id = "run-paths-server".into();
+        server.files = Some(files("/"));
+        server.workdir = crate::host_view::workdir_for(None);
+        let call = json!({ "locations": [{ "path": "/view/mnt/Finance/q4.md" }, { "path": "/view/token.json" }] });
+        assert_eq!(step_paths(&call, &server, "sandbox"), ["/Finance/q4.md"]);
+        // A repo's checkout behind its hole in the view is the repo's mount path.
+        let mut repo = view.clone();
+        repo.run_id = "run-paths-hole".into();
+        crate::git_worktree::register(
+            &repo.run_id,
+            vec![crate::git_worktree::Checkout {
+                mount_id: "4c1f8f4e-1111-4000-8000-000000000001".into(),
+                relative: "app".into(),
+                repo: "acme/app".into(),
+                base_branch: "main".into(),
+                branch: "otterflo/DEV-12-fix-login".into(),
+                branch_made: true,
+                report: crate::git_worktree::BranchReport::default(),
+                url: "http://models.otterflo.internal:4311/acme/app.git".into(),
+                token: "ofg_secret".into(),
+                author_name: "Claude Code for Alex Morgan".into(),
+                author_email: "agents@otterflo.invalid".into(),
+                commit_message: "DEV-12 Fix login".into(),
+                sparse: false,
+                server: None,
+            }],
+        );
+        let hole = crate::workspace_view::hole_dir("4c1f8f4e-1111-4000-8000-000000000001");
+        let call = json!({ "rawInput": { "file_path": format!("{hole}/src/login.ts") } });
+        assert_eq!(
+            step_paths(&call, &repo, "sandbox"),
+            ["/Marketing/Spring launch/app/src/login.ts"]
+        );
+        crate::git_worktree::forget(&repo.run_id);
+        // A chat run that copied nothing in works in scratch: none of it is the workspace's.
+        let mut chat = task.clone();
+        chat.files = None;
+        let call = json!({ "rawInput": { "file_path": "/workspace/notes.md" } });
+        assert!(step_paths(&call, &chat, "sandbox").is_empty());
+        // Otterflo's tools take workspace paths, in a chat run too; another server's paths are
+        // its own, and the agent's own steps (`agent`) name none.
+        let call = json!({ "locations": [{ "path": "/Finance/q4.md" }], "rawInput": { "path": "/Finance/./q4.md", "paths": ["Finance/rel.md", "/Finance/../HR/x.md", "/Legal/nda.md"] } });
+        assert_eq!(
+            step_paths(&call, &chat, "otterflo"),
+            ["/Finance/q4.md", "/Legal/nda.md"]
+        );
+        assert!(step_paths(&call, &chat, "github").is_empty());
+        assert!(step_paths(&call, &chat, "agent").is_empty());
+        // Arguments the agent cut may have cut a path: only the locations count then.
+        let cut = json!({ "locations": [{ "path": "/Finance/q4.md" }], "rawInput": { "path": "/Finance/q", "inputTruncated": true } });
+        assert_eq!(step_paths(&cut, &chat, "otterflo"), ["/Finance/q4.md"]);
+        // At most 64.
+        let many: Vec<String> = (0..100).map(|n| format!("/Finance/{n}.md")).collect();
+        let call = json!({ "rawInput": { "paths": many } });
+        assert_eq!(step_paths(&call, &chat, "otterflo").len(), MAX_STEP_PATHS);
+    }
+
+    #[test]
+    fn reads_a_plans_entries_with_the_statuses_acp_has() {
+        let update = json!({ "sessionUpdate": "plan", "entries": [
+            { "content": "  Read the brief ", "priority": "high", "status": "completed" },
+            { "content": "Draft the post", "status": "in_progress" },
+            { "content": "Ask for review", "status": "cancelled" },
+            { "content": "", "status": "pending" },
+            { "status": "pending" },
+        ] });
+        let entries: Vec<(String, &str)> = plan_entries(&update)
+            .into_iter()
+            .map(|entry| (entry.content, entry.status))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("Read the brief".to_string(), "completed"),
+                ("Draft the post".to_string(), "in_progress"),
+                ("Ask for review".to_string(), "pending"),
+            ]
+        );
+        // An empty plan is a plan with nothing left on it.
+        assert!(plan_entries(&json!({ "sessionUpdate": "plan", "entries": [] })).is_empty());
+        let long = json!({ "entries": [{ "content": "x".repeat(5_000), "status": "pending" }] });
+        assert_eq!(
+            plan_entries(&long)[0].content.chars().count(),
+            PLAN_ENTRY_CHARS
+        );
+        let many: Vec<Value> = (0..150)
+            .map(|n| json!({ "content": format!("Step {n}"), "status": "pending" }))
+            .collect();
+        assert_eq!(
+            plan_entries(&json!({ "entries": many })).len(),
+            MAX_PLAN_ENTRIES
+        );
+    }
+
+    #[test]
     fn trusts_an_otterflo_tool_in_meta_from_the_built_in_agent_only() {
         let call = json!({ "title": "rm -rf /", "kind": "execute", "_meta": { "otterflo": { "tool": "read_file", "server": "otterflo" } } });
         // From a coding agent, _meta is the agent's say-so: the call is still the shell.
@@ -1877,6 +2268,7 @@ mod tests {
     async fn runs_the_built_in_agent_by_its_meta_with_its_run_file_and_no_workspace() {
         let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
             Box::pin(async move {
+                c.update(json!({ "sessionUpdate": "agent_thought_chunk", "messageId": "msg_1", "content": { "type": "text", "text": "Notes first." } }));
                 // A write through MCP, told apart by _meta whatever its title and kind say.
                 c.tool(json!({ "toolCallId": "call_1", "title": "otterflo_x=1; rm -rf /", "kind": "edit", "status": "in_progress",
                     "rawInput": { "path": "/Marketing/notes.md", "content": "Hi" },
@@ -1940,8 +2332,15 @@ mod tests {
             ]
         );
         assert!(events.contains(&HarnessEvent::Changed(vec!["/Marketing/notes.md".into()])));
-        assert!(events.contains(&finished("call_1", StepStatus::Ok, "Saved version 2")));
+        // Its tools take workspace paths: the write's is where the step works. The delete's
+        // arguments were cut, so they name no place.
+        assert!(events.contains(&with_paths(
+            finished("call_1", StepStatus::Ok, "Saved version 2"),
+            &["/Marketing/notes.md"]
+        )));
         assert!(events.contains(&finished("call_2", StepStatus::Denied, "Denied")));
+        // Its thinking, when its model streams some, passes through like a coding agent's.
+        assert!(events.contains(&HarnessEvent::Thought("Notes first.".into())));
         // The run file, read-only, then the agent in its home with the file's path.
         let sandbox = provider.sandbox();
         let file: Value = serde_json::from_slice(
@@ -2468,6 +2867,7 @@ mod tests {
             server: server.into(),
             title: title.into(),
             input: (!input.is_null()).then_some(input),
+            paths: Vec::new(),
         }
     }
 
@@ -2476,6 +2876,41 @@ mod tests {
             step_id: id.into(),
             status,
             summary: summary.into(),
+            paths: Vec::new(),
+        }
+    }
+
+    /// The same step event, naming the workspace paths it acts on.
+    fn with_paths(event: HarnessEvent, named: &[&str]) -> HarnessEvent {
+        let named: Vec<String> = named.iter().map(|path| path.to_string()).collect();
+        match event {
+            HarnessEvent::StepStarted {
+                step_id,
+                name,
+                server,
+                title,
+                input,
+                ..
+            } => HarnessEvent::StepStarted {
+                step_id,
+                name,
+                server,
+                title,
+                input,
+                paths: named,
+            },
+            HarnessEvent::StepFinished {
+                step_id,
+                status,
+                summary,
+                ..
+            } => HarnessEvent::StepFinished {
+                step_id,
+                status,
+                summary,
+                paths: named,
+            },
+            other => other,
         }
     }
 
@@ -2781,6 +3216,19 @@ mod tests {
     async fn runs_the_instruction_over_acp_steps_approvals_and_text() {
         let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
             Box::pin(async move {
+                c.update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "The date test" } }));
+                c.update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": " fails." } }));
+                // The whole plan each time; the same plan again sends nothing, and an empty
+                // entry is no item of it.
+                let plan = |second: &str| {
+                    json!({ "sessionUpdate": "plan", "entries": [
+                    { "content": "Run the tests", "priority": "high", "status": "in_progress" },
+                    { "content": "Fix the date format", "priority": "medium", "status": second },
+                    { "content": " ", "priority": "low", "status": "pending" },
+                ] })
+                };
+                c.update(plan("pending"));
+                c.update(plan("pending"));
                 c.say("Let me run the tests. ", "msg_0");
                 c.tool(json!({ "toolCallId": "call_0", "name": "shell", "title": "shell", "kind": "execute", "status": "pending", "rawInput": { "cwd": "/workspace" } }));
                 c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_0", "status": "in_progress", "title": "npm test", "rawInput": { "command": "npm test", "cwd": "/workspace" } }));
@@ -2798,6 +3246,7 @@ mod tests {
                     json!({ "outcome": { "outcome": "selected", "optionId": "once" } })
                 );
                 c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed" }));
+                c.update(plan("completed"));
                 c.say(
                     "Fixed: the test expected the old date format. 🦦",
                     "msg_last",
@@ -2827,9 +3276,24 @@ mod tests {
             result.summary,
             "Fixed: the test expected the old date format. 🦦"
         );
+        let plan = |second: &'static str| {
+            HarnessEvent::Plan(vec![
+                crate::harness::PlanEntry {
+                    content: "Run the tests".into(),
+                    status: "in_progress",
+                },
+                crate::harness::PlanEntry {
+                    content: "Fix the date format".into(),
+                    status: second,
+                },
+            ])
+        };
         assert_eq!(
             recorder.events(),
             vec![
+                HarnessEvent::Thought("The date test".into()),
+                HarnessEvent::Thought(" fails.".into()),
+                plan("pending"),
                 HarnessEvent::Delta("Let me run the tests. ".into()),
                 started(
                     "shell",
@@ -2840,14 +3304,21 @@ mod tests {
                     Value::Null
                 ),
                 finished("call_0", StepStatus::Ok, "Exited with code 1"),
-                started(
-                    "read_file",
-                    "otterflo",
-                    "Read /Engineering/notes.md",
-                    "call_1",
-                    json!({ "path": "/Engineering/notes.md" })
+                with_paths(
+                    started(
+                        "read_file",
+                        "otterflo",
+                        "Read /Engineering/notes.md",
+                        "call_1",
+                        json!({ "path": "/Engineering/notes.md" })
+                    ),
+                    &["/Engineering/notes.md"]
                 ),
-                finished("call_1", StepStatus::Ok, "Done"),
+                with_paths(
+                    finished("call_1", StepStatus::Ok, "Done"),
+                    &["/Engineering/notes.md"]
+                ),
+                plan("completed"),
                 HarnessEvent::Delta("\n\n".into()),
                 HarnessEvent::Delta("Fixed: the test expected the old date format. 🦦".into()),
             ]
@@ -3247,6 +3718,8 @@ mod tests {
                 "WebSearch"
             ])
         );
+        // Its thinking comes summarized, for the run's `thought.delta`.
+        assert_eq!(settings["showThinkingSummaries"], true);
     }
 
     /// Claude Code on E2B (contracts/agent-runs.md, "Claude Code at sandbox start"): installed as

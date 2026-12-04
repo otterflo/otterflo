@@ -104,8 +104,26 @@ enum Item {
     Flush(oneshot::Sender<()>),
 }
 
+/// What streamed text is: the agent's words (`message.delta`) or its thinking (`thought.delta`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stream {
+    Message,
+    Thought,
+}
+
+impl Stream {
+    fn event(self) -> &'static str {
+        match self {
+            Stream::Message => "message.delta",
+            Stream::Thought => "thought.delta",
+        }
+    }
+}
+
 struct Pending {
     text: String,
+    /// What `text` is: text of the other kind sends it first.
+    stream: Stream,
     timer: bool,
 }
 
@@ -151,6 +169,7 @@ impl EventSink {
             queue,
             pending: Mutex::new(Pending {
                 text: String::new(),
+                stream: Stream::Message,
                 timer: false,
             }),
             failure,
@@ -160,15 +179,30 @@ impl EventSink {
 
     /// Streamed assistant text.
     pub fn delta(&self, text: &str) {
+        self.stream(Stream::Message, text);
+    }
+
+    /// The agent's streamed thinking, joined into larger pieces the same way.
+    pub fn thought(&self, text: &str) {
+        self.stream(Stream::Thought, text);
+    }
+
+    fn stream(&self, stream: Stream, text: &str) {
         if text.is_empty() {
             return;
         }
         let mut pending = self.pending.lock().unwrap();
+        // Words and thinking each go out as their own events, in the order they came.
+        if pending.stream != stream {
+            let before = (pending.stream, std::mem::take(&mut pending.text));
+            pending.stream = stream;
+            self.enqueue_text(before.0, &before.1);
+        }
         pending.text.push_str(text);
         if pending.text.chars().count() >= DELTA_MAX_CHARS {
             let text = self.sendable(&mut pending.text);
             drop(pending);
-            self.enqueue_text(&text);
+            self.enqueue_text(stream, &text);
         } else if !pending.timer {
             pending.timer = true;
             let me = self.me.clone();
@@ -223,15 +257,21 @@ impl EventSink {
     }
 
     fn flush_text(&self) {
-        let text = std::mem::take(&mut self.pending.lock().unwrap().text);
-        self.enqueue_text(&text);
+        let (stream, text) = {
+            let mut pending = self.pending.lock().unwrap();
+            (pending.stream, std::mem::take(&mut pending.text))
+        };
+        self.enqueue_text(stream, &text);
     }
 
     /// Sends the streamed text that can't be the start of a secret's value, and keeps the rest
     /// for the next piece (contracts/secrets.md, "Masking"). All of it without secrets.
     fn flush_sendable(&self) {
-        let text = self.sendable(&mut self.pending.lock().unwrap().text);
-        self.enqueue_text(&text);
+        let (stream, text) = {
+            let mut pending = self.pending.lock().unwrap();
+            (pending.stream, self.sendable(&mut pending.text))
+        };
+        self.enqueue_text(stream, &text);
     }
 
     /// Takes the part of `pending` that can go now, leaving the end that must wait.
@@ -240,11 +280,11 @@ impl EventSink {
         std::mem::replace(pending, rest)
     }
 
-    fn enqueue_text(&self, text: &str) {
+    fn enqueue_text(&self, stream: Stream, text: &str) {
         // Masked whole, before it is cut in pieces.
         let text = crate::secrets::mask_text(&self.run_id, text);
         for piece in pieces(&text, DELTA_PIECE_UNITS) {
-            self.queue_event("message.delta", json!({ "text": piece }));
+            self.queue_event(stream.event(), json!({ "text": piece }));
         }
     }
 
@@ -338,6 +378,32 @@ pub(crate) mod tests {
                 ("message.delta".into(), json!({ "text": "Hello" })),
                 ("step.started".into(), json!({ "stepId": "s1" })),
                 ("message.delta".into(), json!({ "text": " again" })),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn joins_thinking_apart_from_words_and_keeps_the_order() {
+        let memory = Arc::new(MemoryEvents::default());
+        let sink = EventSink::new(memory.clone(), "run-1");
+        sink.thought("Checking ");
+        sink.thought("the tests.");
+        sink.delta("Let me look.");
+        sink.thought("Two fail.");
+        sink.send("step.started", json!({ "stepId": "s1" }));
+        sink.thought("Fixed.");
+        sink.flush().await.unwrap();
+        assert_eq!(
+            memory.of("run-1"),
+            vec![
+                (
+                    "thought.delta".into(),
+                    json!({ "text": "Checking the tests." })
+                ),
+                ("message.delta".into(), json!({ "text": "Let me look." })),
+                ("thought.delta".into(), json!({ "text": "Two fail." })),
+                ("step.started".into(), json!({ "stepId": "s1" })),
+                ("thought.delta".into(), json!({ "text": "Fixed." })),
             ]
         );
     }

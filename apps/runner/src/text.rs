@@ -99,7 +99,7 @@ pub fn fit_event(kind: &str, data: &mut Value) {
         }
     };
     match kind {
-        "message.delta" => fit_at("/text", 64 * 1024),
+        "message.delta" | "thought.delta" => fit_at("/text", 64 * 1024),
         "message.completed" => fit_at("/text", MESSAGE_MAX_UNITS),
         "step.started" => {
             fit_at("/stepId", 200);
