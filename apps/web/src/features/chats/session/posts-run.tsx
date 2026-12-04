@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   AlertCircleIcon,
@@ -38,16 +38,16 @@ import type { Approval, ApprovalDecision } from "../run-types";
 import type { RunViewProps } from "../run-view";
 import { useNow } from "../use-now";
 import { useRun, useRunsStore } from "../use-runs";
-import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, stepCounts, type StepCount } from "./posts";
+import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, statusTone, stepCounts, type StepCount } from "./posts";
 import { ForChip } from "./session-panel";
 import { useSessionPanel } from "./session-split";
 
 /*
  * A run with posts in the conversation (W47, "Conversation, steps folded"): the agent, who it
  * works for, and what it posted, each post with its time; under the first, "Show steps" with what
- * the run did, which opens its session in the right panel. While it works, one orange line says
- * what it is doing. Approval cards show only to the person they are for; the others see whom the
- * run waits on.
+ * the run did, which opens its session in the right panel. While it works, one line with the
+ * halftone sea says what it is doing, in amber words while it waits for an approval. Approval
+ * cards show only to the person they are for; the others see whom the run waits on.
  */
 
 const COUNT_ICONS: Record<StepCount["kind"], IconSvgElement> = {
@@ -156,6 +156,7 @@ export function PostsRunBody({
   const steps = runSteps(run);
   const active = isRunActive(run);
   const status = statusLine(run, agentName, viewerId);
+  const tone = statusTone(run);
   const end = endLine(run, agentName, posts.length > 0, viewerId);
   const pending = pendingApprovals(run);
   const firstAt = posts[0]?.createdAt ?? run.run?.createdAt ?? null;
@@ -213,10 +214,15 @@ export function PostsRunBody({
         <button
           type="button"
           onClick={onOpenSession}
-          className="flex w-fit max-w-full items-center gap-2 rounded-sm text-left text-xs text-agent-foreground outline-none hover:underline focus-visible:underline"
+          data-tone={tone ?? undefined}
+          className={cn(
+            "flex w-fit max-w-full items-center gap-2 rounded-sm text-left text-xs outline-none hover:underline focus-visible:underline",
+            tone === "waiting" ? "font-medium text-warning" : tone === "queued" ? "text-muted-foreground" : "text-tint-foreground",
+          )}
           aria-label={`${status}. Show the steps`}
         >
-          {run.status === "queued" ? <span className="size-1.5 shrink-0 rounded-full bg-agent" /> : <Spinner className="size-3 shrink-0" />}
+          {/* Queued: the sea lies flat until the agent starts. Waiting for someone keeps the moving sea. */}
+          <HalftoneSea state={tone === "queued" ? "done" : "working"} size="row" />
           <span className="truncate">{status}</span>
         </button>
       ) : null}

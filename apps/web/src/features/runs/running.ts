@@ -128,7 +128,7 @@ export function runningRows(
   return [...rows.filter((row) => row.waiting), ...rows.filter((row) => !row.waiting)];
 }
 
-/** How the activity bar item looks: quiet, working (count and ring), waiting (the dot). */
+/** The runs at work, how many wait for the person, and the changes waiting for review (shown in the popover). */
 export interface RunningSummary {
   running: number;
   waiting: number;
@@ -137,6 +137,24 @@ export interface RunningSummary {
 
 export function runningSummary(rows: readonly Pick<RunningRow, "waiting">[], toReview = 0): RunningSummary {
   return { running: rows.length, waiting: rows.filter((row) => row.waiting).length, toReview };
+}
+
+/** The Running item's one badge: how many runs are at work, on amber when any waits for the person. */
+export interface RunningBadge {
+  count: number;
+  /** "3", or "99+" past 99. */
+  text: string;
+  /** A run waits for the person: the badge is amber. */
+  waiting: boolean;
+}
+
+/**
+ * The badge on the activity bar's Running item, or null when no run is at work. Only the runs at
+ * work count; the changes waiting for review show in the popover, not here.
+ */
+export function runningBadge(summary: Pick<RunningSummary, "running" | "waiting">): RunningBadge | null {
+  if (!(summary.running > 0)) return null;
+  return { count: summary.running, text: summary.running > 99 ? "99+" : String(summary.running), waiting: summary.waiting > 0 };
 }
 
 /** "2 running · 5 to review", "Nothing running". */

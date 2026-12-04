@@ -62,6 +62,7 @@ describe("seaDots", () => {
 
   it("keeps each size's pitch, and the pixel ratio at most 2", () => {
     expect(SEA_SIZES).toEqual({
+      glyph: { width: 16, height: 12, pitch: 2.2 },
       icon: { width: 22, height: 16, pitch: 2.4 },
       row: { width: 22, height: 12, pitch: 2.2 },
       header: { width: 34, height: 18, pitch: 2.8 },

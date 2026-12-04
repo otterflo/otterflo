@@ -8,13 +8,14 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { AlertCircleIcon, Tick02Icon } from "@hugeicons/core-free-icons"
 
 import { AgentTile } from "@otterflo/ui/components/agent-tile"
-import { Spinner } from "@otterflo/ui/components/spinner"
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 import type { RunStatus } from "@otterflo/ui/lib/tasks"
 
 /*
  * Run rows (Paper board 07, "Agent run"): one agent on one task, named with whose access it
- * works, in activity and My tasks. 36 high with hairlines between. Orange while the agent
- * works or waits, a green check when it finished, gray when someone stopped it.
+ * works, in activity and My tasks. 36 high with hairlines between. The halftone sea while the
+ * agent works, with indigo words, or waits for a person, with amber words; a green check when it
+ * finished, gray when someone stopped it.
  */
 
 const runStatusLabels: Record<RunStatus, string> = {
@@ -26,17 +27,12 @@ const runStatusLabels: Record<RunStatus, string> = {
   stopped: "Stopped",
 }
 
-/** The 12px mark before a run's activity line. */
+/** The 12px-high mark before a run's activity line. A run that waits for a person keeps its sea. */
 function RunStatusIcon({ status, className }: { status: RunStatus; className?: string }) {
   switch (status) {
     case "running":
-      return <Spinner className={cn("size-3", className)} aria-label={runStatusLabels.running} />
     case "waiting_approval":
-      return (
-        <span role="img" aria-label={runStatusLabels.waiting_approval} className={cn("flex size-3 shrink-0 items-center justify-center", className)}>
-          <span className="size-1.5 rounded-full bg-agent" />
-        </span>
-      )
+      return <HalftoneSea state="working" size="glyph" label={runStatusLabels[status]} className={className} />
     case "finished":
       return (
         <HugeiconsIcon
@@ -126,8 +122,8 @@ function RunRow({
             <span
               className={cn(
                 "min-w-0 flex-1 truncate",
-                status === "running" && "text-agent-foreground",
-                status === "waiting_approval" && "font-medium text-agent-foreground",
+                status === "running" && "text-tint-foreground",
+                status === "waiting_approval" && "font-medium text-warning",
                 status === "finished" && "text-foreground",
                 status === "failed" && "text-destructive",
                 (status === "stopped" || status === "queued") && "text-muted-foreground"

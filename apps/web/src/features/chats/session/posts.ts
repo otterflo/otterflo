@@ -152,6 +152,16 @@ export function statusLine(state: RunState, agentName: string, viewerId: string)
   return `${agentName} is working${doing ? `: ${doing}` : ""}${count}`;
 }
 
+/**
+ * How the live line looks: `queued` (a flat, gray sea), `working` (the moving sea, indigo words)
+ * or `waiting` for someone's approval (it keeps its sea; the words turn amber). Null once it ended.
+ */
+export function statusTone(state: RunState): "queued" | "working" | "waiting" | null {
+  if (state.ended || state.status === null || !["queued", "running", "waiting_approval"].includes(state.status)) return null;
+  if (state.status === "queued") return "queued";
+  return pendingApproval(state) ? "waiting" : "working";
+}
+
 /** "Read plan.md" → "reading plan.md"; the step's title, lower-cased at its start, otherwise. */
 function stepVerb(step: StepView): string {
   if (stepKind(step) === "post") return "posting";

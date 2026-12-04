@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { RunningMark, RunningPopoverView, runningLabel, type RunningPopoverProps } from "../running-popover";
-import { runningRows, runningSummary } from "../running";
+import { runningBadge, runningRows, runningSummary } from "../running";
 import { groupReviewFiles, reviewFiles } from "../to-review";
 import { loadTree, emptyTree } from "@/lib/tree/tree-state";
 import { ALEX, entry, fileNode, SAM } from "./helpers";
@@ -106,28 +106,49 @@ describe("the Running popover", () => {
 describe("the Running item in the activity bar", () => {
   const mark = (summary: Parameters<typeof RunningMark>[0]["summary"]) => renderToStaticMarkup(createElement(RunningMark, { summary }));
 
-  it("is quiet when nothing runs: a flat, gray sea", () => {
+  const badges = (markup: string) => markup.match(/data-slot="[a-z-]*count"/g) ?? [];
+
+  it("is quiet when nothing runs: a flat, gray sea and no badge", () => {
     const markup = mark(runningSummary([]));
     expect(markup).toContain('data-state="done"');
     expect(markup).toContain('data-size="icon"');
-    expect(markup).not.toContain("running-count");
-    expect(markup).not.toContain("running-waiting");
+    expect(badges(markup)).toEqual([]);
     expect(runningLabel(runningSummary([]))).toBe("Running: Nothing running");
   });
 
-  it("counts the runs, and its sea moves while any works", () => {
+  it("has one badge, the runs at work, and its sea moves while any works", () => {
     const markup = mark(runningSummary(rows([FIX, TASK])));
     expect(markup).toContain('data-state="working"');
+    expect(badges(markup)).toEqual(['data-slot="running-count"']);
     expect(markup).toMatch(/data-slot="running-count"[^>]*>2</);
-    expect(markup).not.toContain("running-waiting");
+    expect(markup).toContain("bg-primary");
+    expect(markup).not.toContain("data-waiting");
   });
 
-  it("shows the agent's dot when a run waits for the person, and keeps the review count apart", () => {
+  it("turns its one badge amber when a run waits for the person; the review count stays in the popover", () => {
     const summary = runningSummary(rows([WAITING, FIX]), 5);
     const markup = mark(summary);
-    expect(markup).toContain('data-slot="running-waiting"');
-    expect(markup).toMatch(/data-slot="running-count"[^>]*>2</);
-    expect(markup).toMatch(/data-slot="review-count"[^>]*>5</);
-    expect(runningLabel(summary)).toBe("Running: 2 running, 1 waits for you, 5 to review");
+    expect(badges(markup)).toEqual(['data-slot="running-count"']);
+    expect(markup).toMatch(/data-slot="running-count"[^>]*data-waiting=""[^>]*>2</);
+    expect(markup).toContain("bg-warning");
+    expect(markup).not.toContain(">5<");
+    expect(runningLabel(summary)).toBe("Running: 2 running, 1 waits for you");
+  });
+
+  it("shows nothing for changes to review alone", () => {
+    const markup = mark(runningSummary([], 3));
+    expect(badges(markup)).toEqual([]);
+    expect(markup).toContain('data-state="done"');
+  });
+});
+
+describe("the Running item's badge", () => {
+  it("counts the runs at work, amber when any waits, nothing when none works", () => {
+    expect(runningBadge({ running: 0, waiting: 0 })).toBeNull();
+    expect(runningBadge({ running: 3, waiting: 0 })).toEqual({ count: 3, text: "3", waiting: false });
+    expect(runningBadge({ running: 2, waiting: 1 })).toEqual({ count: 2, text: "2", waiting: true });
+    expect(runningBadge({ running: 140, waiting: 0 })).toEqual({ count: 140, text: "99+", waiting: false });
+    // To review never shows on the item.
+    expect(runningBadge(runningSummary([], 7))).toBeNull();
   });
 });

@@ -11,7 +11,7 @@ import {
   DropdownMenuRadioItem,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, FilterIcon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -214,9 +214,13 @@ export function FilesChatsSection() {
   );
 }
 
-/** A chat in the section, as in the Chats side panel: a spinner while an agent works, a dot while it waits for someone. */
-function ChatRow({ chat, selected, onOpen }: { chat: Chat; selected: boolean; onOpen: () => void }) {
+/**
+ * A chat in the section, as in the Chats side panel: the halftone sea while an agent works, and
+ * still while it waits for someone, with "Waiting" in amber.
+ */
+export function ChatRow({ chat, selected, onOpen }: { chat: Chat; selected: boolean; onOpen: () => void }) {
   const run = chat.activeRun;
+  const waiting = run?.status === "waiting_approval";
   return (
     <li>
       <button
@@ -228,20 +232,23 @@ function ChatRow({ chat, selected, onOpen }: { chat: Chat; selected: boolean; on
           selected && "bg-tint font-medium text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
         )}
       >
-        {run?.status === "waiting_approval" ? (
-          <span className="flex size-4 shrink-0 items-center justify-center" aria-label="An agent is waiting for you">
-            <span className="size-1.5 rounded-full bg-agent" />
-          </span>
-        ) : run ? (
-          <span className="flex size-4 shrink-0 items-center justify-center" aria-label="An agent is working">
-            <Spinner className="size-3" />
-          </span>
+        {run ? (
+          <HalftoneSea
+            state={run.status === "queued" ? "done" : "working"}
+            size="glyph"
+            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
+          />
         ) : (
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         )}
         <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-        <span className={cn("shrink-0 text-xs tabular-nums", run ? "text-agent" : "text-muted-foreground")}>
-          {run ? "now" : shortTimeAgo(chat.updatedAt)}
+        <span
+          className={cn(
+            "shrink-0 text-xs tabular-nums",
+            waiting ? "font-medium text-warning" : run ? "text-tint-foreground" : "text-muted-foreground",
+          )}
+        >
+          {waiting ? "Waiting" : run ? "now" : shortTimeAgo(chat.updatedAt)}
         </span>
       </button>
     </li>

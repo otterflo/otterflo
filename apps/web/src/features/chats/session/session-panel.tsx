@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Alert02Icon,
@@ -132,7 +132,6 @@ export function SessionPanelBody({
   onCopy: () => void;
   openPath: (path: string) => void;
 }) {
-  const active = isRunActive(run);
   const steps = runSteps(run);
   const person = run.run?.startedBy;
   const meta = [model, person ? `with ${person.userId === viewerId ? "your" : `${firstName(person.name)}'s`} access` : null, runCostLine(run, now)].filter(Boolean);
@@ -166,7 +165,14 @@ export function SessionPanelBody({
             <AgentLogo agent={agent} size={20} builtInMark="wand" />
             <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
             {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
-            <span className={cn("ml-auto shrink-0 text-xs", active ? "text-agent-foreground" : "text-muted-foreground")}>{statusWord(run)}</span>
+            <span
+              className={cn(
+                "ml-auto shrink-0 text-xs",
+                run.status === "waiting_approval" ? "font-medium text-warning" : run.status === "running" ? "text-tint-foreground" : "text-muted-foreground",
+              )}
+            >
+              {statusWord(run)}
+            </span>
           </div>
           {meta.length ? <span className="text-xs text-muted-foreground">{meta.join(" · ")}</span> : null}
         </div>
@@ -271,8 +277,8 @@ function StatusIcon({ step, waiting }: { step: StepView; waiting: boolean }) {
   switch (step.status) {
     case "running":
       return (
-        <span className="flex w-3.5 shrink-0 justify-center" aria-label="Running">
-          <Spinner className="size-3" />
+        <span className="flex w-3.5 shrink-0 justify-center">
+          <HalftoneSea state="working" size="glyph" label="Running" />
         </span>
       );
     case "ok":

@@ -35,7 +35,7 @@ import { firstName } from "@/features/chats/format";
 import { useNow } from "@/features/tasks/task-bits";
 import type { Run } from "@/features/tasks/types";
 import { errorText, routinesApi } from "./api";
-import { OutcomeIcon, TONE_TEXT } from "./bits";
+import { isAgentTone, OutcomeIcon, TONE_TEXT } from "./bits";
 import { clockSeconds, deliveryStatus, firingOutcome, formatBytes, isRunActive, runResult, whenLabel, type Tone } from "./display";
 import { SNIPPET_LANGUAGES, signingSnippet, type SnippetLanguage } from "./webhook";
 import type { Firing, Routine, WebhookTrigger } from "./types";
@@ -288,7 +288,7 @@ function DeliveryRow({ routine, firing, run, now }: { routine: Routine; firing: 
   }
   if (manual) text = `${firing.by ? `Run now by ${firstName(firing.by.name)}` : "Run now"} · ${text}`;
   return (
-    <div className={cn("flex h-8.5 items-center gap-3 border-b border-border px-3 last:border-b-0", active && "bg-agent-tint")}>
+    <div className={cn("flex h-8.5 items-center gap-3 border-b border-border px-3 last:border-b-0", active && "bg-tint")}>
       <span className="w-20 shrink-0 text-xs text-foreground tabular-nums" title={whenLabel(firing.receivedAt, now)}>
         {clockSeconds(firing.receivedAt)}
       </span>
@@ -306,7 +306,7 @@ function DeliveryRow({ routine, firing, run, now }: { routine: Routine; firing: 
             {text}
           </Link>
         ) : (
-          <span className={cn("truncate", tone === "success" ? "text-foreground" : tone === "agent" ? "font-medium text-agent-foreground" : TONE_TEXT[tone])} title={firing.error ?? undefined}>
+          <span className={cn("truncate", tone === "success" ? "text-foreground" : isAgentTone(tone) ? cn("font-medium", TONE_TEXT[tone]) : TONE_TEXT[tone])} title={firing.error ?? undefined}>
             {text}
           </span>
         )}

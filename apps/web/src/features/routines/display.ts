@@ -8,8 +8,11 @@ import type { Firing, FiringKind, LastFiring, PausedReason, Routine, SkipReason,
  * the API's shapes, tested on their own; the components pick icons and colors by `tone`.
  */
 
-/** Gray, green, the agent's orange, red, or the warning yellow. */
-export type Tone = "muted" | "success" | "agent" | "destructive" | "warning";
+/**
+ * Gray, green, an agent at work (the halftone sea, indigo words), an agent's run waiting for the
+ * person (the sea, amber words), red, or the warning yellow.
+ */
+export type Tone = "muted" | "success" | "agent" | "waiting" | "destructive" | "warning";
 
 const ACTIVE_RUN = new Set(["queued", "running", "waiting_approval"]);
 
@@ -178,7 +181,8 @@ export function firingOutcome(firing: Pick<Firing, "status" | "reason" | "error"
       return { tone: "agent", label: "Starting" };
     case "started": {
       const status = firing.run?.status;
-      if (isRunActive(status)) return { tone: "agent", label: status === "waiting_approval" ? "Started · waiting for you" : "Started · running" };
+      if (status === "waiting_approval") return { tone: "waiting", label: "Started · waiting for you" };
+      if (isRunActive(status)) return { tone: "agent", label: "Started · running" };
       if (status === "failed") return { tone: "destructive", label: "Started · failed" };
       if (status === "stopped") return { tone: "muted", label: "Started · stopped" };
       return { tone: "success", label: "Started" };
@@ -266,7 +270,7 @@ export function runResult(run: Pick<Run, "status" | "error" | "kind">): Outcome 
     case "running":
       return { tone: "agent", label: run.kind === "chat" ? "Watch in chat" : "Working" };
     case "waiting_approval":
-      return { tone: "agent", label: "Waiting for you" };
+      return { tone: "waiting", label: "Waiting for you" };
     case "finished":
       return { tone: "success", label: run.kind === "chat" ? "Posted in chat" : "In review" };
     case "failed":
@@ -293,7 +297,8 @@ export function lastRunOutcome(last: LastFiring | null, run: Pick<Run, "status" 
   if (last.status === "starting") return { tone: "agent", label: "Starting", running: true };
   if (run && isRunActive(run.status)) {
     const took = runDuration(run, now);
-    return { tone: "agent", label: run.status === "waiting_approval" ? "Waiting for you" : `Running${took !== null ? ` · ${elapsed(took)}` : ""}`, running: true };
+    if (run.status === "waiting_approval") return { tone: "waiting", label: "Waiting for you", running: true };
+    return { tone: "agent", label: `Running${took !== null ? ` · ${elapsed(took)}` : ""}`, running: true };
   }
   if (run?.status === "failed") return { tone: "destructive", label: `Failed · ${when}`, running: false };
   if (run?.status === "stopped") return { tone: "muted", label: `Stopped · ${when}`, running: false };

@@ -7,7 +7,7 @@ import { cn } from "cn"
 import { AgentTile } from "@otterflo/ui/components/agent-tile"
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar"
 import { Badge } from "@otterflo/ui/components/badge"
-import { Spinner } from "@otterflo/ui/components/spinner"
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons"
 import { initials, type TaskAssignee, type TaskPriority, type TaskStatus } from "@otterflo/ui/lib/tasks"
 
@@ -40,6 +40,8 @@ interface TaskCardRun {
   startedFor: string
   /** How long it has run, such as `4m`. */
   elapsed?: string
+  /** The run waits for a person's answer: it keeps its sea, and its words turn amber. */
+  waiting?: boolean
 }
 
 /** Waiting for a person to keep or rewind the agent's work. */
@@ -62,7 +64,7 @@ type TaskCardProps = useRender.ComponentProps<"div"> & {
   labels?: readonly string[]
   assignee?: TaskAssignee | null
   avatarUrl?: string
-  /** An agent working on it: the orange strip with the spinner and "<agent> for <person>". */
+  /** An agent working on it: the indigo strip with the halftone sea and "<agent> for <person>". */
   running?: TaskCardRun | null
   /** In review: the indigo strip with who reviews and what changed. */
   review?: TaskCardReview | null
@@ -70,8 +72,9 @@ type TaskCardProps = useRender.ComponentProps<"div"> & {
 
 /*
  * Task card (Paper board 07): radius 12, a 10% ink line, no shadow. Title first, then the ID
- * and date. The column carries the status, so cards don't repeat it. A running agent adds an
- * orange strip; a task waiting for review adds an indigo one. Done titles step back.
+ * and date. The column carries the status, so cards don't repeat it. A running agent adds a strip
+ * with the halftone sea, indigo (amber words while the run waits for a person); a task waiting
+ * for review adds an indigo one with the review mark. Done titles step back.
  */
 function TaskCard({
   className,
@@ -125,8 +128,15 @@ function TaskCard({
               </div>
             </div>
             {running ? (
-              <div className="flex h-7 items-center gap-1.5 bg-agent-tint px-3 text-xs text-agent-foreground">
-                <Spinner className="size-3" />
+              <div
+                data-slot="task-card-run"
+                data-waiting={running.waiting ? "" : undefined}
+                className={cn(
+                  "flex h-7 items-center gap-2 px-3 text-xs",
+                  running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground"
+                )}
+              >
+                <HalftoneSea state="working" size="row" />
                 <span className="min-w-0 flex-1 truncate font-medium">
                   {running.agentName} for {running.startedFor}
                 </span>

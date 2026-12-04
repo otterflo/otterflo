@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -273,7 +274,7 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
   );
 }
 
-/** Recent chats, newest first; a dot or spinner where an agent is at work. */
+/** Recent chats, newest first; the halftone sea where an agent is at work, "Waiting" in amber where one waits for the person. */
 function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: string; chatId: string | null; onOpenChat: (chatId: string) => void }) {
   const navigate = useNavigate();
   const chats = useQuery(chatsListQuery(workspaceId));
@@ -305,21 +306,29 @@ function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: str
   );
 }
 
-function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: boolean; onOpen: () => void }) {
+export function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: boolean; onOpen: () => void }) {
   const run = chat.activeRun;
+  const waiting = run?.status === "waiting_approval";
   return (
     <DropdownMenuItem onClick={onOpen} className={cn("gap-2", current && "font-medium")}>
       <span className="flex w-4 shrink-0 justify-center">
         {current ? (
           <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} className="text-foreground" />
-        ) : run?.status === "waiting_approval" ? (
-          <span aria-label="Waiting for you" className="size-1.5 rounded-full bg-agent" />
         ) : run ? (
-          <Spinner className="size-3" />
+          // An agent at work keeps its sea while it waits for the person; "Waiting" in amber says so. Queued: flat.
+          <HalftoneSea
+            state={run.status === "queued" ? "done" : "working"}
+            size="glyph"
+            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
+          />
         ) : null}
       </span>
       <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
+      {waiting ? (
+        <span className="shrink-0 text-xs font-medium text-warning">Waiting</span>
+      ) : (
+        <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
+      )}
     </DropdownMenuItem>
   );
 }

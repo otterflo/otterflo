@@ -313,6 +313,18 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/chat-items",
         component: lazyRouteComponent(() => import("@/features/chats/item-cards/dev-gallery"), "ChatItemsGallery"),
       }),
+      // An agent designing: the banner, the frame loader and the halftone build (features/design/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/design-build",
+        component: lazyRouteComponent(() => import("@/features/design/dev-gallery"), "DesignBuildGallery"),
+      }),
+      // Every place the halftone sea says an agent is working, working and waiting (routes/dev/halftone-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/halftone",
+        component: lazyRouteComponent(() => import("./routes/dev/halftone-gallery"), "HalftoneGallery"),
+      }),
     ]
   : [];
 

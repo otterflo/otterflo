@@ -12,18 +12,17 @@ import { activityItemClass } from "@/shell/activity-bar";
 import { KeepAllButtons, ReviewFileRow, RunKindIcon, SectionHeading, WaitingLine } from "./run-bits";
 import { reviewGroupLabel } from "./run-names";
 import { openRunSheet } from "./run-sheet-store";
-import { costLabel, elapsedLabel, openOf, placeLabel, runningSummary, summaryLine, type RunningRow, type RunningSummary } from "./running";
+import { costLabel, elapsedLabel, openOf, placeLabel, runningBadge, runningSummary, summaryLine, type RunningRow, type RunningSummary } from "./running";
 import type { ReviewFile, ReviewGroup } from "./to-review";
 import { useReviewActions, useToReview } from "./use-review";
 import { useRunning } from "./use-running";
 
 /*
  * Every working agent, from anywhere (the activity bar's "Running", above help and the workspace
- * square): the halftone sea while runs work, with their count; flat and gray when none does; the
- * amber dot when one waits for the person; and, apart from those, how many of the agents' changes
- * wait for their Keep. Its popover
- * lists what waits for review first (To review), then each run at work: what it is, what it does
- * now, where it runs, how long and what it cost, "Waiting for you" when it waits, and Stop.
+ * square): the halftone sea while runs work, with one badge, their count, on amber when one waits
+ * for the person; flat and gray when none does. Its popover lists what waits for review first
+ * (To review, counted only there), then each run at work: what it is, what it does now, where it
+ * runs, how long and what it cost, "Waiting for you" when it waits, and Stop.
  */
 
 // The popover's parts, with nothing of their own to fetch ----------------------------------------
@@ -145,40 +144,38 @@ export function RunningRowView({ row, now, onOpen, onStop }: { row: RunningRow; 
   );
 }
 
-/** The activity bar item's mark: the sea (moving while runs work, flat and gray when none does), the waiting dot, and the two counts. */
-export function RunningMark({ summary }: { summary: RunningSummary }) {
-  const working = summary.running > 0;
+/**
+ * The activity bar item's mark: the sea (moving while runs work, flat and gray when none does) and
+ * one badge, the number of runs at work, as the other items' badges are, on amber when any waits
+ * for the person. The changes to review show in the popover only.
+ */
+export function RunningMark({ summary, onTint = false }: { summary: RunningSummary; onTint?: boolean }) {
+  const badge = runningBadge(summary);
   return (
     <span className="relative flex h-6 w-6 items-center justify-center">
-      <HalftoneSea state={working ? "working" : "done"} size="icon" />
-      {summary.waiting > 0 ? (
-        <span data-slot="running-waiting" aria-hidden className="absolute -top-1 -left-1 size-2.5 rounded-full border-2 border-sidebar bg-warning" />
-      ) : null}
-      {working ? (
+      <HalftoneSea state={badge ? "working" : "done"} size="icon" />
+      {badge ? (
         <span
           data-slot="running-count"
-          className="absolute -top-1.5 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 border-sidebar bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums"
+          data-waiting={badge.waiting ? "" : undefined}
+          aria-hidden
+          className={cn(
+            "absolute -top-1.5 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 px-1 text-[10px] leading-3 font-bold tabular-nums",
+            onTint ? "border-tint" : "border-sidebar",
+            badge.waiting ? "bg-warning text-background" : "bg-primary text-primary-foreground",
+          )}
         >
-          {summary.running > 99 ? "99+" : summary.running}
-        </span>
-      ) : null}
-      {summary.toReview > 0 ? (
-        <span
-          data-slot="review-count"
-          className="absolute -bottom-1 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 border-sidebar bg-tint px-1 text-[10px] leading-3 font-bold text-tint-foreground tabular-nums"
-        >
-          {summary.toReview > 99 ? "99+" : summary.toReview}
+          {badge.text}
         </span>
       ) : null}
     </span>
   );
 }
 
-/** "2 running, 1 waits for you, 5 to review": the item's name for screen readers. */
+/** "2 running, 1 waits for you": the item's name for screen readers, saying what its badge says. */
 export function runningLabel(summary: RunningSummary): string {
   const parts = [summary.running ? `${summary.running} running` : "Nothing running"];
   if (summary.waiting) parts.push(summary.waiting === 1 ? "1 waits for you" : `${summary.waiting} wait for you`);
-  if (summary.toReview) parts.push(`${summary.toReview} to review`);
   return `Running: ${parts.join(", ")}`;
 }
 
@@ -186,7 +183,7 @@ export function runningLabel(summary: RunningSummary): string {
 export function RunningItemView({ summary, open = false }: { summary: RunningSummary; open?: boolean }) {
   return (
     <span data-active={open ? "" : undefined} className={activityItemClass}>
-      <RunningMark summary={summary} />
+      <RunningMark summary={summary} onTint={open} />
       <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">Running</span>
     </span>
   );
@@ -202,7 +199,7 @@ export function RunningActivityItem() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger aria-label={runningLabel(summary)} data-active={open ? "" : undefined} className={activityItemClass}>
-        <RunningMark summary={summary} />
+        <RunningMark summary={summary} onTint={open} />
         <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">Running</span>
       </PopoverTrigger>
       <PopoverContent side="right" align="end" sideOffset={8} aria-label="Running" className="w-[400px] p-0">
