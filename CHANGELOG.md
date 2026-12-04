@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/otterflo/otterflo/compare/v0.10.0...v0.11.0) (2026-12-04)
+
+
+### Features
+
+* agent work you can follow: the run view, the Running list, Keep all, the halftone sea, cards in answers, branches on first change ([#45](https://github.com/otterflo/otterflo/issues/45)) ([7290622](https://github.com/otterflo/otterflo/commit/7290622ded2b96ff36e0bada696e534e0c18ab8e))
+
 ## [0.10.0](https://github.com/otterflo/otterflo/compare/v0.9.0...v0.10.0) (2026-12-04)
 
 
