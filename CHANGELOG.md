@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.16.0](https://github.com/otterflo/otterflo/compare/v0.15.0...v0.16.0) (2026-12-05)
+
+
+### Features
+
+* **tasks:** show who created a task, and filter by it ([#58](https://github.com/otterflo/otterflo/issues/58)) ([544e6eb](https://github.com/otterflo/otterflo/commit/544e6ebde758218427d9852a0e1b39b2277d42b4))
+
+
+### Bug Fixes
+
+* **ui:** selected items keep their font weight ([#61](https://github.com/otterflo/otterflo/issues/61)) ([9d00b6d](https://github.com/otterflo/otterflo/commit/9d00b6db379ed1efcf90c003cf3d7018c1351010))
+
 ## [0.15.0](https://github.com/otterflo/otterflo/compare/v0.14.0...v0.15.0) (2026-12-04)
 
 
