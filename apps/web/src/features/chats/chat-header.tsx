@@ -27,7 +27,6 @@ import {
   Tick02Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import type { Chat } from "@/lib/api/types";
 import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
@@ -329,7 +328,7 @@ export function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: bo
   const run = chat.activeRun;
   const waiting = run?.status === "waiting_approval";
   return (
-    <DropdownMenuItem onClick={onOpen} className={cn("gap-2", current && "font-medium")}>
+    <DropdownMenuItem onClick={onOpen} className="gap-2">
       <span className="flex w-4 shrink-0 justify-center">
         {current ? (
           <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} className="text-foreground" />
