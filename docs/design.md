@@ -119,6 +119,8 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 
 Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.
 
+Selection never changes weight. A selected row, tab, menu item or activity shows it with color and its background (indigo text on the tint, or a check); its text keeps the weight it has when not selected, so nothing shifts when the selection moves.
+
 ## Sizes and density
 
 The product UI is dense, like a code editor, so the space goes to content. Marketing pages use their own, larger scale.

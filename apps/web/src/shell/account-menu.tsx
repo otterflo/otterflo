@@ -26,7 +26,6 @@ import {
   UserCircleIcon,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
-import { cn } from "@otterflo/ui/lib/utils";
 import { useSignOut } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { initials, roleLabel, useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -114,7 +113,7 @@ export function AccountMenu() {
               <Tooltip key={item.id}>
                 <TooltipTrigger render={<DropdownMenuItem onClick={() => switchTo(item)} />}>
                   <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={16} />
-                  <span className={cn("min-w-0 truncate", current && "font-medium")}>{item.name}</span>
+                  <span className="min-w-0 truncate">{item.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(item.role)}</span>
                   {current ? (
                     <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="ml-auto text-foreground" />

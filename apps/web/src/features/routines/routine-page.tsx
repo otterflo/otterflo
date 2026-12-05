@@ -675,7 +675,7 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
       <span className="flex w-3.5 shrink-0 justify-center">
         <OutcomeIcon tone={icon} />
       </span>
-      <span className={cn("w-24 shrink-0 truncate text-sm", active ? "font-medium text-tint-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
+      <span className={cn("w-24 shrink-0 truncate text-sm", active ? "text-tint-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
         <FiringMark firing={firing} />
         <span className="truncate">

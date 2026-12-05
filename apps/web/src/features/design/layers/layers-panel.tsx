@@ -193,7 +193,7 @@ function ArtboardsSection({
                   }}
                 />
               ) : (
-                <span className={cn("min-w-0 flex-1 truncate", active && "font-medium")}>{name}</span>
+                <span className="min-w-0 flex-1 truncate">{name}</span>
               )}
               {agent ? (
                 <HalftoneSea state="working" size="row" label="An agent is designing this" />

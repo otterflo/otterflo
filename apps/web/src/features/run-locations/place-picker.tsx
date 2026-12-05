@@ -83,7 +83,7 @@ export function PlaceRow({ place, selected = false, workspaceName, harness }: { 
       <PlaceMark place={place} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className={cn("truncate", blocked ? "text-muted-foreground" : selected ? "font-medium text-tint-foreground" : "text-foreground")}>{place.name}</span>
+          <span className={cn("truncate", blocked ? "text-muted-foreground" : selected ? "text-tint-foreground" : "text-foreground")}>{place.name}</span>
           {place.kind === "cloud" && tone === "ok" ? null : (
             <span className={cn("shrink-0 text-xs", tone === "ok" ? "text-success" : tone === "wait" ? "text-warning" : "text-muted-foreground")}>{STATE_WORDS[place.state].toLowerCase()}</span>
           )}
@@ -102,7 +102,7 @@ function AutomaticRow({ places, selected }: { places: readonly Place[]; selected
     <span className="flex min-w-0 flex-1 items-center gap-2" title={line.text}>
       <AutomaticMark />
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className={cn("truncate", selected ? "font-medium text-tint-foreground" : "text-foreground")}>Automatic</span>
+        <span className={cn("truncate", selected ? "text-tint-foreground" : "text-foreground")}>Automatic</span>
         <span className="truncate text-xs leading-4 text-muted-foreground">{rest ?? "Your run order decides"}</span>
       </span>
     </span>

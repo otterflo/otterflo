@@ -204,7 +204,7 @@ export function DesktopAccountMenu() {
                     size={16}
                     className="size-[18px] rounded-[5px] text-[10px] leading-3"
                   />
-                  <span className={cn("min-w-0 flex-1 truncate", row.current && "font-medium")}>{row.workspace.name}</span>
+                  <span className="min-w-0 flex-1 truncate">{row.workspace.name}</span>
                   {row.current ? (
                     <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="size-3.5 text-foreground" />
                   ) : null}

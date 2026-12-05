@@ -74,7 +74,7 @@ function ActivityBarItem({
         <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-6" />
         {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} onTint={active} /> : null}
       </span>
-      <span className={cn("max-w-full truncate text-[10px] leading-[13px] font-medium", active && "font-semibold")}>{activity.label}</span>
+      <span className={"max-w-full truncate text-[10px] leading-[13px] font-medium"}>{activity.label}</span>
     </Link>
   );
 }

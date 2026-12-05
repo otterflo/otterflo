@@ -522,7 +522,7 @@ function ColorsBody({ value, editing, onEdit }: { value: Extract<FindingValue, {
               >
                 {selected ? <HugeiconsIcon icon={Tick02Icon} strokeWidth={2.75} className="size-3.5 text-white" /> : null}
               </span>
-              <span className={cn("text-2xs leading-3 group-focus-visible/swatch:text-foreground", selected ? "font-medium text-foreground" : "text-muted-foreground")}>
+              <span className={cn("text-2xs leading-3 group-focus-visible/swatch:text-foreground", selected ? "text-foreground" : "text-muted-foreground")}>
                 {selected ? "Accent" : color}
               </span>
             </button>
