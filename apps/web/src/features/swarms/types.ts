@@ -147,7 +147,7 @@ export interface RunHelperOf {
   attempt: number;
 }
 
-/** A lead waiting for its agents (`helpersWait`): since when, until when, and for which. */
+/** A lead waiting for its agents (`helpersWait`): since when, until what (`all` or `any` of them ended), and for which. */
 export interface HelpersWait {
   since: string | null;
   until: string | null;

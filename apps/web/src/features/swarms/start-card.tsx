@@ -46,7 +46,13 @@ export function StartRowView({ row, logoFor }: { row: StartRow; logoFor: LogoFor
   );
 }
 
-export function StartAgentsView({ card, workspaceName, logoFor }: { card: StartCard; workspaceName: string; logoFor: LogoFor }) {
+/** The call was cut short (64 KiB): nobody can check all of it, so it can only be denied. */
+export interface CutInput {
+  mine: boolean;
+  agentName: string;
+}
+
+export function StartAgentsView({ card, workspaceName, logoFor, cut = null }: { card: StartCard; workspaceName: string; logoFor: LogoFor; cut?: CutInput | null }) {
   // Our own words when the card says enough to write them; else the API's.
   const summary = startSummary(card) ?? card.words;
   return (
@@ -75,15 +81,21 @@ export function StartAgentsView({ card, workspaceName, logoFor }: { card: StartC
           {note}
         </p>
       ))}
+      {cut ? (
+        <p className="flex items-start gap-1.5 text-xs text-warning">
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-0.5 size-3.5 shrink-0" />
+          <span>{cut.mine ? `Part of this call was cut, so you can't allow it. Deny it and ask ${cut.agentName} to start fewer agents at once.` : "Part of this call was cut, so it can't be allowed."}</span>
+        </p>
+      ) : null}
     </div>
   );
 }
 
 /** In the approval card's body (chats/approval-input.tsx). */
-export function StartAgentsBody({ card }: { card: StartCard }) {
+export function StartAgentsBody({ card, cut = null }: { card: StartCard; cut?: CutInput | null }) {
   const active = useContext(ActiveWorkspaceContext);
   const workspaceId = active?.workspace.id ?? "";
   const agents = useQuery({ ...workspaceAgentsQuery(workspaceId), enabled: Boolean(workspaceId), staleTime: 60_000, retry: false });
   const logoFor: LogoFor = (agentId) => agents.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
-  return <StartAgentsView card={card} workspaceName={active?.workspace.name ?? "the workspace"} logoFor={logoFor} />;
+  return <StartAgentsView card={card} workspaceName={active?.workspace.name ?? "the workspace"} logoFor={logoFor} cut={cut} />;
 }

@@ -68,7 +68,11 @@ function GroupCard({ card, viewerId, logoFor, deciding, onDecide }: Pick<AgentsG
   const agentId = card.run?.agent.id ?? "";
   const agentName = agentDisplayName({ id: agentId, name: card.run?.agent.name });
   if (isReadableDecision(card)) {
-    return <DecisionCard approval={card} agent={logoFor(agentId)} agentName={agentName} viewerId={viewerId} deciding={deciding[card.id]} onDecide={onDecide} />;
+    return (
+      <li>
+        <DecisionCard approval={card} agent={logoFor(agentId)} agentName={agentName} viewerId={viewerId} deciding={deciding[card.id]} onDecide={onDecide} />
+      </li>
+    );
   }
   const mine = card.requestedFor.userId === viewerId;
   const busy = deciding[card.id] !== undefined;

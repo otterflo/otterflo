@@ -162,7 +162,7 @@ export function InboxReviewAll({ runId, leadFiles }: { runId: string; leadFiles:
   const run = useQuery(leadRunQuery(runId));
   if (!run.data || !runSwarmFields(run.data).swarm) return null;
   return (
-    <div className="border-b border-border bg-muted px-4 pb-3 pl-14">
+    <div role="listitem" aria-label="Review all" className="border-b border-border bg-muted px-4 pb-3 pl-14">
       <ReviewAllBar run={{ ...run.data, agent: run.data.agent ?? { id: "", name: "" } }} leadFiles={leadFiles} />
     </div>
   );

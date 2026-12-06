@@ -227,6 +227,8 @@ function statusWord(run: RunState): ReactNode {
       return <WorkingWord runId={run.runId} />;
     case "waiting_approval":
       return "Waiting";
+    case "waiting_helpers":
+      return "Waiting for its agents";
     case "finished":
       return "Finished";
     case "failed":

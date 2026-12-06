@@ -96,6 +96,9 @@ export const RUN_EVENT_TYPES = [
   "run.stopped",
   "run.waiting",
   "run.rerouted",
+  // A lead waiting for the agents it started, and woken again (contracts/agent-swarms.md).
+  "run.waiting_helpers",
+  "run.woken",
 ] as const;
 
 /** The agent doing something else, which ends its thinking. */
@@ -113,9 +116,13 @@ const strings = (value: unknown): string[] => (Array.isArray(value) ? value.filt
 function rank(status: RunStatus | null): number {
   if (status === null) return -1;
   if (status === "queued") return 0;
-  if (status === "running" || status === "waiting_approval") return 1;
+  // A lead waiting for the agents it started is still going (features/swarms).
+  if (status === "running" || status === "waiting_approval" || (status as string) === WAITING_HELPERS) return 1;
   return 2;
 }
+
+/** `waiting_helpers`: a lead whose turn ended while the agents it started work. The tasks' run statuses predate it. */
+export const WAITING_HELPERS = "waiting_helpers" as RunStatus;
 
 /**
  * The status further along: what a run's events say, or what the API has stored, if that is
@@ -189,6 +196,10 @@ export function applyRunEvent(view: RunView, type: string, data: Data): RunView 
     case "run.waiting":
     case "run.rerouted":
       return { ...next, place: placeAfterEvent(next.place ?? {}, type, data) };
+    case "run.waiting_helpers":
+      return rank(next.status) === 2 ? next : { ...next, status: WAITING_HELPERS };
+    case "run.woken":
+      return next.status === WAITING_HELPERS ? { ...next, status: "queued" } : next;
     case "message.delta":
       return { ...next, status: working, streaming: next.streaming + (text(data.text) ?? "") };
     case "message.completed":

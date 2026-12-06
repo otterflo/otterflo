@@ -152,6 +152,9 @@ export const leadRunQuery = (runId: string) =>
     staleTime: 15_000,
   });
 
+/** The newest event each lead's list was read again for: several screens show one lead, one read is enough. */
+const readFor = new Map<string, number>();
+
 export interface LeadAgents {
   /** Its agents in start order: the list, with what events said since. */
   rows: HelperRow[];
@@ -172,7 +175,8 @@ export function useLeadAgents(runId: string | null | undefined, options: { enabl
   // An event about its agents: read the list again, which brings what events don't (rows hidden
   // from this reader, steps so far); until it answers, the event's own row shows.
   useEffect(() => {
-    if (!id || !options.enabled || liveSeq === 0) return;
+    if (!id || !options.enabled || liveSeq === 0 || (readFor.get(id) ?? 0) >= liveSeq) return;
+    readFor.set(id, liveSeq);
     void queryClient.invalidateQueries({ queryKey: swarmKeys.helpers(id) });
   }, [queryClient, id, options.enabled, liveSeq]);
   const rows = useMemo(

@@ -43,9 +43,10 @@ export function ApprovalInput({
   // A push to GitHub (W115a): the branch, its commits and the files they change, not raw JSON.
   const push = isGitPush(toolName(approval.tool)) ? readGitPush(approval.input) : null;
   if (push) return <GitPushBody push={push} />;
-  // A start of agents (features/swarms): each run it would start, the estimate, and what it always asks about.
-  const start = toolName(approval.tool) === "start_helpers" && !inputWasCut(approval) ? readStartCard(approval) : null;
-  if (start) return <StartAgentsBody card={start} />;
+  // A start of agents (features/swarms): each run it would start, the estimate, and what it always asks about. A cut
+  // input still shows the API's own reading of the call, never the cut call; Allow stays off.
+  const start = toolName(approval.tool) === "start_helpers" ? readStartCard(inputWasCut(approval) ? { start: approval.start, estimate: approval.estimate } : approval) : null;
+  if (start) return <StartAgentsBody card={start} cut={inputWasCut(approval) ? { mine, agentName } : null} />;
   return (
     <>
       {text && preview ? (

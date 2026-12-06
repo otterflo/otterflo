@@ -44,7 +44,7 @@ import { isPlanTool, stepName, type NamePart } from "@otterflo/agent-registry/st
 import { ChatItemsProvider } from "@/features/chats/chat-markdown";
 import { NameText, PlanLine } from "@/features/chats/work-line";
 import { WorkingWord } from "@/features/chats/working-word";
-import { furthestStatus, type RunApproval, type RunStep, type RunView } from "./run-events";
+import { furthestStatus, WAITING_HELPERS, type RunApproval, type RunStep, type RunView } from "./run-events";
 import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
@@ -148,8 +148,11 @@ export function RunCard({
   // A run on its person's own Mac (W119): teammates see "on Alex's Mac", its person sees it wait while the Mac sleeps.
   const onMac = useMacRun(run, state.status, me, steps.length);
 
-  const right =
-    state.status === "waiting_approval" ? (
+  // A lead whose turn ended while the agents it started work (features/swarms): its card below says how they do.
+  const waitingOnAgents = state.status === WAITING_HELPERS;
+  const right = waitingOnAgents ? (
+      <span className="text-xs whitespace-nowrap text-muted-foreground">Waiting for its agents</span>
+    ) : state.status === "waiting_approval" ? (
       // It keeps its sea while it waits; the words turn amber.
       <span className="flex items-center gap-1.5 text-xs font-medium whitespace-nowrap text-warning">
         <HalftoneSea state="working" size="row" />
@@ -343,7 +346,7 @@ export function RunCard({
         ) : null}
 
         {/* The agents it started, with their states (features/swarms). */}
-        <TaskAgentsCard run={run} me={me} className="my-1.5" />
+        <TaskAgentsCard run={run} me={me} waiting={waitingOnAgents} className="my-1.5" />
 
         {state.conflicts.length > 0 ? (
           <div className="flex gap-2 py-1 text-xs text-warning">

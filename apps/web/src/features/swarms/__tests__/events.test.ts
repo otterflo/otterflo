@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyRunEvent, applyRunEvents, emptyRunState, isRunActive, isTerminalStatus, withRun } from "@/features/chats/run-state";
+import { applyRunEvent as applyTaskEvent, emptyRunView, furthestStatus, RUN_EVENT_TYPES, WAITING_HELPERS } from "@/features/tasks/run-events";
 import { parseRunEvent, type Run, type RunEvent } from "@/features/chats/run-types";
 import { DONE, HIDDEN, LEAD_RUN, NEEDS_YOU, READY, WORKING } from "../fixtures";
 import { applySwarmEvent, liveRows, mergeHelperRows, parseSwarmEvent, stateCounts, type SwarmLive } from "../events";
@@ -118,5 +119,29 @@ describe("the chat's run state", () => {
     const loaded = withRun(emptyRunState("run-lead"), { ...lead, status: "waiting_helpers" } as Run);
     expect(loaded.status).toBe("waiting_helpers");
     expect(loaded.ended).toBe(false);
+  });
+});
+
+describe("a task lead's run card", () => {
+  it("listens for its lead waiting and waking", () => {
+    expect(RUN_EVENT_TYPES).toEqual(expect.arrayContaining(["run.waiting_helpers", "run.woken"]));
+  });
+
+  it("waits for its agents without ending, then works again once woken", () => {
+    const working = applyTaskEvent(emptyRunView, "step.started", { seq: 1, stepId: "s1", tool: { name: "edit", server: "acp" }, title: "Edit" });
+    const waiting = applyTaskEvent(working, "run.waiting_helpers", { seq: 2, helpers: ["DEV-13"], until: "all", turn: 1 });
+    expect(waiting.status).toBe(WAITING_HELPERS);
+    expect(waiting.ended).toBe(false);
+    const woken = applyTaskEvent(waiting, "run.woken", { seq: 3, reason: "helpers", helpers: [], turn: 2 });
+    expect(woken.status).toBe("queued");
+    expect(applyTaskEvent(woken, "run.started", { seq: 4 }).status).toBe("running");
+    const done = applyTaskEvent(working, "run.finished", { seq: 2, status: "finished", changedFiles: [], conflicts: [] });
+    expect(applyTaskEvent(done, "run.waiting_helpers", { seq: 3, helpers: [] }).status).toBe("finished");
+  });
+
+  it("takes the stored status of a waiting lead as still going, until its events move on", () => {
+    expect(furthestStatus(null, WAITING_HELPERS)).toBe(WAITING_HELPERS);
+    expect(furthestStatus("running", WAITING_HELPERS)).toBe("running");
+    expect(furthestStatus(WAITING_HELPERS, "finished")).toBe("finished");
   });
 });

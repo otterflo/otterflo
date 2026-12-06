@@ -69,7 +69,7 @@ export function useStopConfirm({ runId, leadAgent, rows }: { runId: string | nul
   const going = rows.filter((row) => isGoing(row.state));
 
   const stopNow = (stop?: () => void | Promise<unknown>) => {
-    if (stop) {
+    if (typeof stop === "function") {
       void Promise.resolve(stop()).catch(() => undefined);
       return;
     }
@@ -81,8 +81,9 @@ export function useStopConfirm({ runId, leadAgent, rows }: { runId: string | nul
   };
 
   const request = (stop?: () => void | Promise<unknown>) => {
-    if (going.length === 0) stopNow(stop);
-    else setOpen({ stop });
+    const own = typeof stop === "function" ? stop : undefined;
+    if (going.length === 0) stopNow(own);
+    else setOpen({ stop: own });
   };
 
   const dialog = (

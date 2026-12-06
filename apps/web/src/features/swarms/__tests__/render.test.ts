@@ -1,7 +1,9 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ComponentType } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { Approval } from "@/features/chats/run-types";
+import { ApprovalInput } from "@/features/chats/approval-input";
 import { AgentsCardView, poolNumbers, stillReserved, type AgentsCardViewProps } from "../agents-card";
 import { AgentsTreeView } from "../agents-tree";
 import { DecisionCard, DecisionOutcomeRow, decisionOutcome, decisionSettled } from "../decision-card";
@@ -119,6 +121,23 @@ describe("the start card", () => {
     expect(text).toContain("This runs 2 agents on your Claude plan at once, with this run: 3 sessions drawing on one plan's 5-hour limit.");
     expect(text).toContain("This chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the agents do on them.");
     expect(text).toContain("No repo checkout on Alex's MacBook Pro.");
+  });
+});
+
+describe("the start card in the approval card", () => {
+  const input = (approval: Approval) =>
+    textOf(renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(ApprovalInput, { approval, agentName: "Claude Code", mine: true }))));
+
+  it("draws the runs it would start, not the call's raw input", () => {
+    const text = input(START_CARD);
+    expect(text).toContain("Check prices against Stripe");
+    expect(text).not.toContain('"instructions"');
+  });
+
+  it("still draws the API's own reading when the call was cut, and says why it can't be allowed", () => {
+    const text = input({ ...START_CARD, inputTruncated: true, input: { helpers: [], inputTruncated: true } });
+    expect(text).toContain("Pricing table component");
+    expect(text).toContain("Part of this call was cut, so you can't allow it. Deny it and ask Claude Code to start fewer agents at once.");
   });
 });
 

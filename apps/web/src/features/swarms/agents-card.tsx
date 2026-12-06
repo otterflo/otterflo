@@ -220,7 +220,7 @@ export function AgentsCardView({ leadAgent, rows, logoFor, person, waiting, pool
             {footer}
           </span>
           {waiting && going > 0 && onStopAll ? (
-            <Button variant="ghost" size="sm" loading={stopping} onClick={onStopAll}>
+            <Button variant="ghost" size="sm" loading={stopping} onClick={() => onStopAll()}>
               Stop all
             </Button>
           ) : null}
@@ -298,8 +298,11 @@ export interface TaskLeadRun {
   usage: { costCents: number | null };
 }
 
-/** In a task lead's activity (tasks/run-card.tsx): the agents its run started, from its list. */
-export function TaskAgentsCard({ run, me, className }: { run: TaskLeadRun; me: string; className?: string }): ReactNode {
+/**
+ * In a task lead's activity (tasks/run-card.tsx): the agents its run started, from its list.
+ * `waiting`: the lead's turn ended and it waits for them, as its events say.
+ */
+export function TaskAgentsCard({ run, me, waiting, className }: { run: TaskLeadRun; me: string; waiting?: boolean; className?: string }): ReactNode {
   const { workspace } = useActiveWorkspace();
   const fields = runSwarmFields(run);
   const agents = useLeadAgents(run.id, { enabled: Boolean(fields.swarm) });
@@ -316,7 +319,7 @@ export function TaskAgentsCard({ run, me, className }: { run: TaskLeadRun; me: s
         rows={agents.rows}
         logoFor={logoFor}
         person={{ name: run.startedBy.name, isViewer: run.startedBy.userId === me }}
-        waiting={run.status === "waiting_helpers"}
+        waiting={waiting ?? run.status === "waiting_helpers"}
         pool={poolNumbers(run.budget, run.usage.costCents, fields.swarm, agents.rows)}
         onOpenTask={openTask}
         onReview={openReview}
