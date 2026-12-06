@@ -43,7 +43,7 @@ fn fast() -> LiveConfig {
     LiveConfig {
         timings: Timings {
             hello: Duration::from_secs(2),
-            reconnecting: Duration::from_millis(400),
+            reconnecting: Duration::from_secs(1),
             away_handoff: Duration::from_millis(300),
             snapshot: Duration::from_millis(100),
             tick: Duration::from_millis(50),
@@ -811,7 +811,7 @@ async fn one_seed_under_concurrent_joins() {
 #[tokio::test]
 async fn a_late_seeder_loses_the_job() {
     let mut live = fast();
-    live.timings.seed = Duration::from_millis(300);
+    live.timings.seed = Duration::from_secs(1);
     let (app, addr) = start(live).await;
     let marketing = app.root("Marketing").await;
     let plan = file(&app, marketing, "Plan.md", "Hello").await;
@@ -1385,7 +1385,7 @@ async fn token_refresh_narrows() {
 #[tokio::test]
 async fn limits_and_close_codes() {
     let mut live = fast();
-    live.timings.hello = Duration::from_millis(300);
+    live.timings.hello = Duration::from_millis(600);
     live.limits = Limits {
         rooms_per_session: 2,
         sessions_per_room: 2,
