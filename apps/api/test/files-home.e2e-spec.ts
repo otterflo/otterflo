@@ -248,7 +248,9 @@ describe('Files Home (e2e)', () => {
     expect(await seen(sam)).toEqual({ since: null, lastSeenAt: expect.any(String) });
     expect((await home(sam)).since).toBeNull();
 
-    // Two hours later, a new visit: everything up to the last look is old news.
+    // Two hours later, a new visit: everything up to the last look is old news. (The comments came
+    // before that look too.)
+    await t.db.query(`UPDATE file_comments SET created_at = created_at - interval '3 hours' WHERE workspace_id = $1`, [ws]);
     await t.db.query(`UPDATE files_home_visits SET last_seen_at = now() - interval '2 hours' WHERE workspace_id = $1 AND user_id = $2`, [ws, sam.userId]);
     const lastLook = (await t.db.query<{ last_seen_at: Date }>(`SELECT last_seen_at FROM files_home_visits WHERE workspace_id = $1 AND user_id = $2`, [ws, sam.userId])).rows[0]!.last_seen_at;
     const away = await home(sam);
