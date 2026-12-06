@@ -88,8 +88,10 @@ describe("targets", () => {
     expect(pathIn("acme", at.teamProjects({ id: ID, name: "Marketing" }))).toBe(`/w/acme/tasks/teams/marketing-${HEX}/projects`);
     expect(pathIn("acme", at.database({ id: ID, name: "Larkspur" }))).toBe(`/w/acme/plugins/larkspur-${HEX}`);
     expect(pathIn("acme", at.plugins())).toBe("/w/acme/plugins");
-    expect(pathIn("acme", at.pluginAccount({ id: ID, handle: "hello@acme.example" }))).toBe(`/w/acme/settings/plugins/accounts/hello-acme-example-${HEX}`);
-    expect(pathIn("acme", at.settings("plugins/postgres"))).toBe("/w/acme/settings/plugins/postgres");
+    expect(pathIn("acme", at.pluginAccount({ id: ID, handle: "hello@acme.example" }))).toBe(`/w/acme/plugins/accounts/hello-acme-example-${HEX}`);
+    expect(pathIn("acme", at.githubPlugin())).toBe("/w/acme/plugins/github");
+    expect(pathIn("acme", at.connectPostgres())).toBe("/w/acme/plugins/postgres/new");
+    expect(pathIn("acme", at.settings("plugins"))).toBe("/w/acme/settings/plugins");
     expect(pathIn("acme", at.table({ id: ID, name: "Larkspur" }, "public.contacts"))).toBe(`/w/acme/tables/larkspur-${HEX}/public.contacts`);
     expect(pathIn("acme", at.settings("members"))).toBe("/w/acme/settings/members");
     expect(pathIn("acme", at.settings())).toBe("/w/acme/settings");

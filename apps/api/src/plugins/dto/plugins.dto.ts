@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 
 /** One entry of who can use a workspace account: a team, whole (`folder` null) or one folder in it. */
 export class UsedByEntryDto {
@@ -123,4 +123,71 @@ export class ListAccountsQueryDto {
   @IsString()
   @MaxLength(40)
   provider?: string;
+}
+
+/** GET …/plugins/activity: Lately (contracts/plugins.md, "Activity"). */
+export class ActivityQueryDto {
+  @ApiPropertyOptional({ format: 'uuid', description: "One plugin's id (an account, the GitHub link or a database), for its page." })
+  @IsOptional()
+  @IsString()
+  plugin?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'The `next` of the previous page: items before it.' })
+  @IsOptional()
+  @IsISO8601()
+  before?: string;
+}
+
+/** POST …/plugins/requests: Ask an admin (contracts/plugins.md, "Asking an admin"). */
+export class RequestPluginDto {
+  @ApiProperty({ example: 'notion', description: "A catalog entry's provider." })
+  @IsString()
+  @Matches(/^[a-z0-9][a-z0-9-]{0,39}$/, { message: 'provider is a provider id, such as notion' })
+  provider: string;
+}
+
+export const PLUGIN_REQUEST_FILTERS = ['open', 'handled', 'all'] as const;
+
+/** GET …/inbox/plugin-requests. */
+export class ListPluginRequestsQueryDto {
+  @ApiPropertyOptional({ enum: PLUGIN_REQUEST_FILTERS, default: 'all' })
+  @IsOptional()
+  @IsIn(PLUGIN_REQUEST_FILTERS)
+  status?: (typeof PLUGIN_REQUEST_FILTERS)[number];
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only items made (handled ones: marked done or connected) at or after it.' })
+  @IsOptional()
+  @IsISO8601()
+  since?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+/** POST …/inbox/plugin-requests/done. */
+export class MarkPluginRequestsDoneDto {
+  @ApiPropertyOptional({ type: [String], format: 'uuid' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  requestIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Every item still open.' })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
 }

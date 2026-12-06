@@ -103,7 +103,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
 
     const back = await alex.agent.get(`/v1/github/setup?installation_id=${INSTALLATION}&setup_action=install&state=${encodeURIComponent(state)}`).expect(302);
     const { slug } = (await alex.agent.get(`/v1/workspaces/${ws}`).expect(200)).body;
-    expect(back.headers.location).toBe(`http://localhost:4301/w/${slug}/settings/plugins?github=connected`);
+    expect(back.headers.location).toBe(`http://localhost:4301/w/${slug}/plugins/github?github=connected`);
     const status = (await alex.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body;
     expect(status.installation).toMatchObject({ id: INSTALLATION, account: { login: 'acme', type: 'Organization' }, suspended: false, installedBy: { userId: alex.userId } });
     await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(409);

@@ -15,7 +15,7 @@ export interface ReturnPage {
   provider: string | null;
   title: string;
   line: string;
-  /** Back to Otterflo: the workspace's Settings › Plugins, or Otterflo's home. */
+  /** Back to Otterflo: the workspace's Plugins, or Otterflo's home. */
   back: string;
 }
 
@@ -31,7 +31,7 @@ export function returnPage(search: string): ReturnPage {
   const given = (query.get("name") ?? "").trim();
   const name = given && given.length <= 60 && !/[\u0000-\u001f<>]/.test(given) ? given : provider ? capitalize(provider) : "The account";
   const slug = query.get("workspace") ?? "";
-  const back = SLUG_PATTERN.test(slug) ? `/w/${slug}/settings/plugins` : "/";
+  const back = SLUG_PATTERN.test(slug) ? `/w/${slug}/plugins` : "/";
   if (status === "connected") return { kind: "connected", provider, title: `${name} is connected`, line: "Otterflo has it. You can close this tab.", back };
   if (status === "failed" || status === "expired" || status === "canceled") {
     return { kind: "failed", provider, title: `${name} didn’t connect`, line: "Nothing was saved. Try again in Otterflo.", back };

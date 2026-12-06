@@ -61,10 +61,10 @@ const caller = (links?: PluginCaller['links']): PluginCaller => ({
 });
 
 describe('list_plugins gives each account and database its page in the app (url)', () => {
-  it("links an app account to its page in Settings › Plugins, a database to its page in Plugins", async () => {
+  it("links an app account to its page in Plugins, a database to its page in Plugins", async () => {
     const listed = (await service().toolsetFor(caller(async () => workspaceLinks(WEB, 'acme'))).list({})) as { plugins: Array<{ kind: string; name: string; url?: string }> };
     expect(listed.plugins.map((plugin) => [plugin.kind, plugin.name, plugin.url])).toEqual([
-      ['account', 'hello@acme.example', `${WEB}/w/acme/settings/plugins/accounts/hello-acme-example-9a8b7c6d111142228333944455556666`],
+      ['account', 'hello@acme.example', `${WEB}/w/acme/plugins/accounts/hello-acme-example-9a8b7c6d111142228333944455556666`],
       ['database', 'Prod database', `${WEB}/w/acme/plugins/prod-database-6f1c3d20111142228333944455556666`],
     ]);
   });

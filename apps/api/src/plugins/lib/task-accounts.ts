@@ -38,8 +38,8 @@ export function outsideTaskText(account: OutsideAccount, folderPath: string | nu
 /** `find_plugin_apis`'s `notConnected` words for a provider the run has no account of. */
 export function notConnectedText(providerName: string, task: { shared: boolean } | null): string {
   return task?.shared
-    ? `This run has no ${providerName} account the whole team of this task can use. An owner or admin can connect one for the team in Settings › Plugins.`
-    : `This run has no ${providerName} account to use. Ask the person you work for to connect one in Settings › Plugins.`;
+    ? `This run has no ${providerName} account the whole team of this task can use. An owner or admin can connect one for the team in Plugins.`
+    : `This run has no ${providerName} account to use. Ask the person you work for to connect one in Plugins.`;
 }
 
 /** An action's `reason` (contracts/plugins.md, "Actions"): why an approved call was canceled without running, or null. */

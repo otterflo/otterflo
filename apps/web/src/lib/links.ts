@@ -112,10 +112,8 @@ export type SettingsPage =
   | "members"
   | "teams"
   | "api-keys"
-  // Settings › Plugins (W120, W124a–b; contracts/plugins.md), Connect Postgres (W37) and GitHub (W113a–b).
+  // Settings › Plugins: the owner parts (contracts/plugins.md, "Settings › Plugins"). Its other pages moved to the Plugins activity.
   | "plugins"
-  | "plugins/postgres"
-  | "plugins/github"
   // Settings › Secrets (W117a–c, contracts/secrets.md).
   | "secrets"
   | "models"
@@ -176,13 +174,17 @@ export const at = {
   newRoutine: () => page("/routines/new"),
   routine: (routine: NamedRef) => page("/routines/$routine", { routine: namedParam(routine) }),
   editRoutine: (routine: NamedRef) => page("/routines/$routine/edit", { routine: namedParam(routine) }),
-  /** The Plugins activity (W38, W39): the databases in the person's team folders. */
+  /** The Plugins activity's home (W142): what is connected, lately, asked for, and the catalog (`?category=`). */
   plugins: () => page("/plugins"),
   /** A database's page in the Plugins activity: `/plugins/prod-database-4f0e…`. */
   database: (source: NamedRef) => page("/plugins/$source", { source: namedParam(source) }),
-  /** An app account in Settings › Plugins (W122): `/settings/plugins/accounts/hello-acme-example-4f0e…`. */
+  /** An app account's page in the Plugins activity (W122, W142b): `/plugins/accounts/hello-acme-example-4f0e…`. */
   pluginAccount: (account: { id: string; handle?: string | null }) =>
-    page("/settings/plugins/accounts/$account", { account: slugWithId(account.handle, account.id) }),
+    page("/plugins/accounts/$account", { account: slugWithId(account.handle, account.id) }),
+  /** GitHub's page in the Plugins activity (W113a, W113b, W142b). */
+  githubPlugin: () => page("/plugins/github"),
+  /** Connect Postgres (W37), in the Plugins activity. */
+  connectPostgres: () => page("/plugins/postgres/new"),
   settings: (which?: SettingsPage) => page(which ? `/settings/${which}` : "/settings"),
   /** A remote runner's page in Settings › Runners (W101): `/settings/runners/alexs-mac-4f0e…`. */
   runner: (runner: NamedRef) => page("/settings/runners/$runner", { runner: namedParam(runner) }),

@@ -416,6 +416,7 @@ The API deletes what the Privacy Policy says it keeps for a limited time (`contr
 - **Sign-in sessions** within 90 days after they end (expire). Signing out deletes one at once.
 - **Company lookups' email address and client address** within 30 days after the lookup: cleared on a lookup a workspace was made from, and any other lookup deleted.
 - **Plugin actions** (what an agent did with an app account, in a line: `contracts/plugins.md`, "Actions") 90 days after the call.
+- **Agents' asks for plugins and members' requests to an admin** (`contracts/plugins.md`, "Agents asked for", "Asking an admin") 90 days after they were last made.
 
 The sweep takes what is a day short of each limit (89, 29 and 89 days), since it runs once a day.
 

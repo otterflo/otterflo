@@ -31,7 +31,7 @@ import type { Ability, Account, Rule } from "./types";
  * rules the account changes it here; everyone else sees the chips without the menu.
  */
 
-const ABILITY_ICONS: Record<string, IconSvgElement> = {
+export const ABILITY_ICONS: Record<string, IconSvgElement> = {
   read: ViewIcon,
   draft: PencilEdit02Icon,
   send: SentIcon,

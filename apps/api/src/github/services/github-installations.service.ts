@@ -139,12 +139,12 @@ export class GithubInstallationsService {
    * can), and the installation, then saves it. Returns where the browser goes next.
    */
   async setup(actor: Actor, query: SetupQuery): Promise<string> {
-    // Settings › Plugins of the state's workspace once it is known; before that, the web app's
-    // old `/settings/…` address, which it sends to the last workspace this browser used
-    // (contracts/web-addresses.md, "Redirects").
+    // GitHub's page in the Plugins activity of the state's workspace once it is known; before that,
+    // the web app's old `/settings/plugins` address, which it sends to the last workspace this
+    // browser used and on to GitHub's page (contracts/web-addresses.md, "Redirects").
     let slug: string | null = null;
     const back = (outcome: string) =>
-      slug ? workspaceUrl(this.env.WEB_URL, slug, `/settings/plugins?${outcome}`) : `${this.env.WEB_URL.replace(/\/+$/, '')}/settings/plugins?${outcome}`;
+      slug ? workspaceUrl(this.env.WEB_URL, slug, `/plugins/github?${outcome}`) : `${this.env.WEB_URL.replace(/\/+$/, '')}/settings/plugins?${outcome}`;
     const failed = (reason: string) => back(`github=error&reason=${encodeURIComponent(reason)}`);
     if (!(await this.provider.isConfigured())) return failed("GitHub isn't set up on this server.");
     const installationId = query.installation_id?.trim() ?? '';

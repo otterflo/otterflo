@@ -398,7 +398,7 @@ export class ConnectFlowsService {
       flow = (await this.flowRow(flow.id))!;
     }
     // What the tab shows if it stays open (W150): the provider, how it ended, and the way back to
-    // the workspace's Settings › Plugins. No handle and nothing secret.
+    // the workspace's Plugins activity. No handle and nothing secret.
     const workspace: Array<{ slug: string }> = await this.db.query(`SELECT "slug" FROM "workspaces" WHERE "id" = $1`, [flow.workspace_id]);
     const url = new URL(`${this.env.WEB_URL}/plugins/connected`);
     url.searchParams.set('flow', flow.id);

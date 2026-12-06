@@ -232,7 +232,7 @@ export function DatabaseItem({ sourceId, shape, fallback }: ShapeProps & { sourc
   return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={() => items.go(href)} />;
 }
 
-/** An app account in Settings › Plugins: its handle; its provider. */
+/** An app account in Plugins: its handle; its provider. */
 export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accountId: string }) {
   const items = useItems();
   const account = useQuery({ ...accountQuery(accountId), ...ONCE });

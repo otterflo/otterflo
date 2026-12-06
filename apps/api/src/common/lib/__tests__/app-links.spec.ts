@@ -90,7 +90,7 @@ describe('links into the app', () => {
     expect(routineUrl(WEB, 'acme', { id: ID, name: 'Weekly digest' })).toBe(`${WEB}/w/acme/routines/weekly-digest-${COMPACT}`);
     expect(databaseUrl(WEB, 'acme', { id: ID, name: 'Prod database' })).toBe(`${WEB}/w/acme/plugins/prod-database-${COMPACT}`);
     expect(tableUrl(WEB, 'acme', { id: ID, name: 'Prod database' }, 'public.contacts')).toBe(`${WEB}/w/acme/tables/prod-database-${COMPACT}/public.contacts`);
-    expect(pluginAccountUrl(WEB, 'acme', { id: ID, handle: 'hello@acme.example' })).toBe(`${WEB}/w/acme/settings/plugins/accounts/hello-acme-example-${COMPACT}`);
+    expect(pluginAccountUrl(WEB, 'acme', { id: ID, handle: 'hello@acme.example' })).toBe(`${WEB}/w/acme/plugins/accounts/hello-acme-example-${COMPACT}`);
   });
 
   it("binds one workspace's links, for the MCP tools' url fields", async () => {
@@ -102,7 +102,7 @@ describe('links into the app', () => {
     expect(links.routine({ id: ID, name: 'Weekly digest' })).toBe(`${WEB}/w/acme/routines/weekly-digest-${COMPACT}`);
     expect(links.database({ id: ID, name: 'Prod' })).toBe(`${WEB}/w/acme/plugins/prod-${COMPACT}`);
     expect(links.table({ id: ID, name: 'Prod' }, 'sales.orders')).toBe(`${WEB}/w/acme/tables/prod-${COMPACT}/sales.orders`);
-    expect(links.pluginAccount({ id: ID, handle: '@acme' })).toBe(`${WEB}/w/acme/settings/plugins/accounts/acme-${COMPACT}`);
+    expect(links.pluginAccount({ id: ID, handle: '@acme' })).toBe(`${WEB}/w/acme/plugins/accounts/acme-${COMPACT}`);
     // A source that fails, or none, gives no links: tools then answer without url.
     expect(await linksFrom(async () => links)).toBe(links);
     expect(await linksFrom(() => Promise.reject(new Error('No workspace.')))).toBeNull();

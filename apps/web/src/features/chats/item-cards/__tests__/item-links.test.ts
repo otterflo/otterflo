@@ -32,6 +32,8 @@ describe("which links are the workspace's items", () => {
   it("matches the addresses the API builds (apps/api/src/common/lib/app-links.ts)", () => {
     expect(itemFromHref(`${ORIGIN}/w/acme/tasks/MKT-1/find-10-social-media-videos`, place)).toEqual({ kind: "task", taskId: "MKT-1" });
     expect(itemFromHref(`${ORIGIN}/w/acme/files/social-posts-${COMPACT}`, place)).toEqual({ kind: "node", nodeId: ID });
+    expect(itemFromHref(`${ORIGIN}/w/acme/plugins/accounts/hello-acme-example-${COMPACT}`, place)).toEqual({ kind: "account", accountId: ID });
+    // An account's address from before it moved to the Plugins activity.
     expect(itemFromHref(`${ORIGIN}/w/acme/settings/plugins/accounts/hello-acme-example-${COMPACT}`, place)).toEqual({ kind: "account", accountId: ID });
     expect(itemFromHref(`${ORIGIN}/w/acme/tables/prod-${COMPACT}/sales.orders`, place)).toEqual({ kind: "table", sourceId: ID, tableId: "sales.orders" });
     // A path without the origin, and an old link's whole UUID, are the same items.
@@ -41,7 +43,7 @@ describe("which links are the workspace's items", () => {
   });
 
   it("leaves lists, other pages and addresses without an id as links", () => {
-    for (const target of [at.home(), at.tasks(), at.allTasks(), at.allProjects(), at.team({ id: ID, name: "Marketing" }), at.chats(), at.routines(), at.pausedRoutines(), at.newRoutine(), at.plugins(), at.inbox(), at.settings("members"), at.map()]) {
+    for (const target of [at.home(), at.tasks(), at.allTasks(), at.allProjects(), at.team({ id: ID, name: "Marketing" }), at.chats(), at.routines(), at.pausedRoutines(), at.newRoutine(), at.plugins(), at.githubPlugin(), at.connectPostgres(), at.inbox(), at.settings("members"), at.map()]) {
       expect(itemFromHref(url(target), place), pathIn("acme", target)).toBeNull();
     }
     expect(itemFromHref(`${ORIGIN}/w/acme/files/launch-plan`, place)).toBeNull();

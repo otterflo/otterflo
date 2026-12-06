@@ -55,6 +55,7 @@ import { NoAccess, NoAccessHeader } from "./no-access";
 import { shownRefusal } from "./no-access-view";
 import { PeopleDialog } from "./people-dialog";
 import { Composer, type ComposerSubmit } from "./composer";
+import { takeNewChatText } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
@@ -179,6 +180,12 @@ export function ChatPanel({
   const [people, setPeople] = useState(false);
   // A queued message taken back to edit (W31) goes back into the composer.
   const [restore, setRestore] = useState<{ key: number; text: string } | null>(null);
+  // A new chat another screen started with words of its own (the Plugins activity's "Use in a chat").
+  useEffect(() => {
+    if (chatId) return;
+    const text = takeNewChatText();
+    if (text) setRestore({ key: Date.now(), text });
+  }, [chatId]);
   // A refused message asked about (W44) leaves the composer and waits above it until it is sent.
   const [release, setRelease] = useState<{ key: number; content: string } | null>(null);
   const asks = useChatAsks(workspaceId, chatId);

@@ -45,7 +45,7 @@ export function installationUrl(installation: GithubInstallation): string {
 const DAY = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
 
 /**
- * Settings › Plugins, GitHub (W113a, W113b): install the app, then each repo it can see,
+ * The Plugins activity, GitHub (W113a, W113b): install the app, then each repo it can see,
  * where it is in Files, and "Add to Files" for the ones that aren't. Through Otterflo Cloud,
  * the same card installs Otterflo's App (W134), and an account another workspace has comes back
  * as a card under it.
@@ -99,7 +99,7 @@ export function useInstallResult({ onInUse }: { onInUse?: (inUse: { login: strin
         onInUse({ login: result.login });
         void navigate({ to: ".", search: {}, replace: true });
       } else {
-        void navigate({ ...at.settings("plugins/github"), search: { github: "error", code: "installation_in_use", ...(result.login ? { account: result.login } : {}) }, replace: true });
+        void navigate({ ...at.githubPlugin(), search: { github: "error", code: "installation_in_use", ...(result.login ? { account: result.login } : {}) }, replace: true });
       }
       return;
     }

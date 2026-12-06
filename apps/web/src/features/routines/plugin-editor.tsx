@@ -143,7 +143,7 @@ export function PluginPicker({
           <p className="px-4 py-6 text-xs text-muted-foreground">Plugin events come through Otterflo Cloud. A server admin can link this server in Settings › Otterflo Cloud.</p>
         ) : list.length === 0 ? (
           <p className="px-4 py-6 text-xs text-muted-foreground">
-            {query ? "No plugin by that name." : "No plugin here sends events yet. Connect an email account in Settings › Plugins."}
+            {query ? "No plugin by that name." : "No plugin here sends events yet. Connect an email account in Plugins."}
           </p>
         ) : (
           <div className="flex min-h-0">

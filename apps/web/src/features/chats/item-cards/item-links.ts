@@ -18,7 +18,7 @@ export type ItemRef =
   | { kind: "routine"; routineId: string }
   /** A plugin: a database's page in Plugins. */
   | { kind: "database"; sourceId: string }
-  /** A plugin: an app account's page in Settings › Plugins. */
+  /** A plugin: an app account's page in Plugins (in Settings › Plugins before 2026-12-06). */
   | { kind: "account"; accountId: string }
   | { kind: "table"; sourceId: string; tableId: string };
 
@@ -61,10 +61,13 @@ export function itemFromPath(parts: readonly string[]): ItemRef | null {
       // `/routines/{name}-{id}` and its `/edit`; `/routines/paused`, `/teams/…` and `/new` have no id.
       return withId(second, parts.length === 2 || (parts.length === 3 && third === "edit"), (routineId) => ({ kind: "routine", routineId }));
     case "plugins":
+      // `/plugins/accounts/{handle}-{id}`: an app account; `/plugins/{name}-{id}`: a database.
+      if (second === "accounts") return withId(third, parts.length === 3, (accountId) => ({ kind: "account", accountId }));
       return withId(second, parts.length === 2, (sourceId) => ({ kind: "database", sourceId }));
     case "tables":
       return withId(second, parts.length === 3 && Boolean(third), (sourceId) => ({ kind: "table", sourceId, tableId: third! }));
     case "settings":
+      // An account's old address, in links from before 2026-12-06.
       return second === "plugins" && third === "accounts" ? withId(fourth, parts.length === 4, (accountId) => ({ kind: "account", accountId })) : null;
     default:
       return null;

@@ -224,7 +224,7 @@ export class RepoMountsService {
   async refresh(actor: Actor, mountId: string): Promise<RepoMountDto> {
     await this.get(actor, mountId);
     const outcome = await this.info.refresh(mountId);
-    if (outcome === 'not_connected') throw unavailable("GitHub isn't connected for this repo right now. An owner or admin installs the App again in Settings › Plugins.");
+    if (outcome === 'not_connected') throw unavailable("GitHub isn't connected for this repo right now. An owner or admin installs the App again in Plugins.");
     if (outcome === 'failed') throw unavailable("GitHub can't be read right now, so the repo's info wasn't refreshed. What was kept stays.");
     return this.get(actor, mountId);
   }

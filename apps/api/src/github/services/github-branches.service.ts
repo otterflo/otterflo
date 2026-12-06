@@ -188,7 +188,7 @@ export class GithubBranchesService {
     if (!row?.mount) throw notFound('This chat has no branch in that repo.');
     const mount = row.mount;
     const installation = await this.installations.requireConnected(chat.workspaceId);
-    if (!this.installations.connected(installation, mount.installationId)) throw conflict(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);
+    if (!this.installations.connected(installation, mount.installationId)) throw conflict(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
     const link = linkOf(installation);
     try {
       if (!(await this.provider.branchExists(link, mount.repo, row.branch))) throw conflict(`Push ${row.branch} first: it isn't on GitHub yet.`);

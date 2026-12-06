@@ -18,13 +18,13 @@ import { filesActivity } from "@/features/files/activity";
 import { fileCommands } from "@/features/files/commands";
 import { inboxActivity } from "@/features/inbox/activity";
 import { FirstResultAside } from "@/features/onboarding/first-result";
+import { pluginsActivity } from "@/features/plugins/activity";
 import { routinesActivity } from "@/features/routines/activity";
 import { RunsOverlay } from "@/features/runs/runs-overlay";
 import { searchActivity } from "@/features/search/activity";
 import { searchCommands } from "@/features/search/commands";
 import { SearchHotkey } from "@/features/search/hotkey";
 import { settingsActivity } from "@/features/settings/activity";
-import { sourcesActivity } from "@/features/sources/activity";
 import { sourceCommands } from "@/features/sources/commands";
 import { tasksActivity } from "@/features/tasks/activity";
 import { taskCommands } from "@/features/tasks/commands";
@@ -43,7 +43,7 @@ export const activities: readonly ActivityDefinition[] = [
   designActivity,
   tasksActivity,
   routinesActivity,
-  sourcesActivity,
+  pluginsActivity,
   settingsActivity,
 ];
 

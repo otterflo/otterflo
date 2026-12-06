@@ -107,7 +107,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
           }
           text="Mount a database, repo or drive"
           action={
-            <Button variant="outline" onClick={() => void navigate(at.settings("plugins"))}>
+            <Button variant="outline" onClick={() => void navigate({ ...at.plugins(), search: {} })}>
               Connect a tool
             </Button>
           }
