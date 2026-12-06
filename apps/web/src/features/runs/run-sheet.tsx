@@ -16,6 +16,7 @@ import { isRunActive, pendingApprovalFor, type RunState } from "@/features/chats
 import { RunView } from "@/features/chats/run-view";
 import { useNow } from "@/features/chats/use-now";
 import { useRun, useRunsStore } from "@/features/chats/use-runs";
+import { SpokenAs } from "@/features/chats/working-word";
 import { displayNameOfPath } from "@/features/files/display-name";
 import { runningQuery, type ActiveRunEntry, type ActiveRunKind } from "./api";
 import { KeepAllButtons, RunKindIcon } from "./run-bits";
@@ -49,8 +50,10 @@ export interface RunSheetModel {
   /** "Otterflo · Otterflo cloud · 2 min · $0.04". */
   meta: string[];
   outcome: RunOutcome;
-  /** "Working", whom it waits for, or how it ended. The step it is on is its work line's to say. */
+  /** The run's otter word while it works ("Paddling"), whom it waits for, or how it ended. The step it is on is its work line's to say. */
   line: string;
+  /** What screen readers hear instead of the otter word: "Working". */
+  spoken?: string;
   waiting: RunningRow["waiting"];
   /** The run's own words when it couldn't fix the file or failed. */
   reason: string | null;
@@ -87,12 +90,14 @@ export function runSheetModel(input: {
   const place = entry ? placeLabel(entry.place) : run?.location ? run.location.name : null;
   const elapsed = elapsedLabel(startedAt, outcome === "working" ? now : endedAt);
   const reason = outcome === "unfixed" || outcome === "failed" ? (state.summary ?? state.error ?? run?.summary ?? run?.error ?? null) : null;
+  const line = outcomeLine(outcome, null, waiting, target.runId);
   return {
     kind,
     title,
     meta: [agent, place, elapsed || null, cost].filter((part): part is string => Boolean(part)),
     outcome,
-    line: outcomeLine(outcome, null, waiting),
+    line: line.text,
+    spoken: line.spoken,
     waiting,
     reason: reason?.trim() || null,
   };
@@ -137,7 +142,9 @@ function OutcomeLine({ model }: { model: RunSheetModel }) {
       ) : (
         <HalftoneSea state={model.outcome === "working" ? "working" : "done"} size="header" label={model.outcome === "working" ? "Working" : "Done"} />
       )}
-      <span className="min-w-0 truncate">{model.line}</span>
+      <span className="min-w-0 truncate">
+        <SpokenAs spoken={model.spoken}>{model.line}</SpokenAs>
+      </span>
     </p>
   );
 }

@@ -123,7 +123,7 @@ function Panel({ children, width = 520 }: { children: ReactNode; width?: number 
 function ChatBoard() {
   return (
     <div className="flex flex-col gap-6">
-      <Specimen label="The run before its first step: Working">
+      <Specimen label="The run before its first step: its otter word">
         <Panel>
           <RunView
             runId={STARTED.runId}
@@ -172,7 +172,7 @@ function ChatBoard() {
           </div>
         </Panel>
       </Specimen>
-      <Specimen label="The steps beside the chat: Working, a running step; Waiting, in amber">
+      <Specimen label="The steps beside the chat: its otter word, a running step; Waiting, in amber">
         <div className="flex gap-3">
           {[WORKING, WAITING].map((state) => (
             <div key={state.status} className="flex h-[300px] w-[300px] overflow-hidden rounded-xl border border-border">

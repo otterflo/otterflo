@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { readStored, writeStored } from "@/lib/local-storage";
+import { workingText } from "@/features/chats/working-words";
 import { taskKeys } from "./queries";
 import type { Run, RunMode, StartRunInput } from "./types";
 
@@ -116,14 +117,16 @@ export function groupLine(list: readonly PlacedRun[], count = list.length): stri
 
 export type RunStateTone = "working" | "waiting" | "done" | "failed" | "stopped";
 
-/** A run's state in a word or two, and its tone for the dot. */
-export function runState(run: Pick<Run, "status" | "waiting">): { label: string; tone: RunStateTone } {
+/** A run's state in a word or two, and its tone for the dot. A working run says its otter word ("Paddling"), which screen readers hear as `spoken`. */
+export function runState(run: Pick<Run, "id" | "status" | "waiting">): { label: string; tone: RunStateTone; spoken?: string } {
   switch (run.status) {
     case "queued":
       // The place it waits for is in the row already.
       return run.waiting ? { label: "Waiting", tone: "waiting" } : { label: "Queued", tone: "waiting" };
-    case "running":
-      return { label: "Working", tone: "working" };
+    case "running": {
+      const word = workingText(run.id);
+      return { label: word.text, tone: "working", spoken: word.spoken };
+    }
     case "waiting_approval":
       return { label: "Needs you", tone: "waiting" };
     case "finished":
@@ -141,7 +144,7 @@ export function isMovable(run: Pick<Run, "status">): boolean {
 }
 
 /** "5 working · 3 done": how the group is doing, busiest first. */
-export function progressText(list: ReadonlyArray<Pick<Run, "status" | "waiting">>): string {
+export function progressText(list: ReadonlyArray<Pick<Run, "id" | "status" | "waiting">>): string {
   const order: RunStateTone[] = ["working", "waiting", "done", "failed", "stopped"];
   const words: Record<RunStateTone, string> = { working: "working", waiting: "waiting", done: "done", failed: "failed", stopped: "stopped" };
   const counts = new Map<RunStateTone, number>();

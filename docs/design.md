@@ -42,6 +42,7 @@ The halftone sea (`HalftoneSea` in `packages/ui`) is Otterflo's mark for "an age
 - One meaning only: never a texture, a divider, a background or a loader for data.
 - Small and contained, never behind text: `glyph` (16×12) in an icon's slot, `row` (22×12) beside 12px text, `icon` (22×16) on the activity bar, `header` (34×18) in a header or banner, `frame` (64×28) beside an artboard's name on the design canvas.
 - Indigo while working (the theme's selection color in a color theme: it draws in the tint foreground), flat and gray when done. Words that sit with a working sea in a strip, chip or status line are indigo (tint foreground); step titles in a list stay ink.
+- A run at work with nothing more exact to say shows its otter word instead of "Working" ("Paddling", "Paddling for 42s · $0.04"): one of 32, picked from the run's id, so everyone watching sees the same word (`apps/web/src/features/chats/working-words.ts`). Labels that say more stay: "Thinking", a step's name, "Waiting for you", "Worked for 1m 12s". Screen readers hear "Working".
 - A run waiting for the person keeps its sea, and its words turn amber (the warning color). The Running item's one badge is amber then.
 - The tide rises with progress only where the steps are known.
 - Under reduced motion it is one still frame; the words carry the state.

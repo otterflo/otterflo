@@ -22,6 +22,7 @@ import { PathItem, TaskItem } from "./item-cards/item-resolve";
 import type { RunState, StepView, ThoughtBlock } from "./run-state";
 import type { Approval, PlanEntry } from "./run-types";
 import { deniedReason, StepIcon } from "./tool-steps";
+import { SpokenAs } from "./working-word";
 import {
   approvalStepParts,
   groupLabel,
@@ -103,7 +104,7 @@ export function WorkLineView({
 }) {
   const [open, setOpen] = useState(defaultOpen);
   const toggle = () => setOpen((value) => !value);
-  const live = line.live ? liveLabel(line, viewerId) : null;
+  const live = line.live ? liveLabel(line, viewerId, run.runId) : null;
   const label = live ? live.parts : lineSummary(line, viewerId, run.decidedBy);
   const count = stepCountLabel(line.stepCount);
   const stopped = !line.live && line.items.some((item) => item.kind === "step" && item.step.status === "interrupted");
@@ -134,7 +135,9 @@ export function WorkLineView({
             live?.tone === "waiting" ? "font-medium text-warning" : line.live && "text-foreground",
           )}
         >
-          <NameText parts={label} />
+          <SpokenAs spoken={live?.spoken}>
+            <NameText parts={label} />
+          </SpokenAs>
         </span>
         {count ? <span className="shrink-0 pt-px text-xs leading-5 text-muted-foreground tabular-nums">{count}</span> : null}
         {canOpen ? <Chevron open={open} label={open ? "Hide the steps" : "Show every step"} onToggle={toggle} className="mt-px" /> : null}

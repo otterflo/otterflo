@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workingWord } from "@/features/chats/working-words";
 import { parseActiveRuns } from "../api";
 import {
   costLabel,
@@ -158,8 +159,10 @@ describe("the Running list's words", () => {
     expect(outcomeOf("fix", { status: "failed", ended: true, changedFiles: [] })).toBe("unfixed");
     expect(outcomeOf("chat", { status: "failed", ended: true, changedFiles: [] })).toBe("failed");
     expect(outcomeOf("task", { status: "stopped", ended: true, changedFiles: [] })).toBe("stopped");
-    expect(outcomeLine("working", "Read the Acme brand kit", null)).toBe("Read the Acme brand kit");
-    expect(outcomeLine("working", null, { kind: "approval", label: "Save plan.md" })).toBe("Waiting for you · Save plan.md");
-    expect(outcomeLine("unfixed", null, null)).toBe("Couldn't fix it");
+    expect(outcomeLine("working", "Read the Acme brand kit", null)).toEqual({ text: "Read the Acme brand kit" });
+    expect(outcomeLine("working", null, { kind: "approval", label: "Save plan.md" })).toEqual({ text: "Waiting for you · Save plan.md" });
+    // With nothing more to say, the run's otter word, which screen readers hear as "Working".
+    expect(outcomeLine("working", null, null, "run-1")).toEqual({ text: workingWord("run-1"), spoken: "Working" });
+    expect(outcomeLine("unfixed", null, null)).toEqual({ text: "Couldn't fix it" });
   });
 });
