@@ -81,7 +81,7 @@ $dev remove u7Qm2Kx9.4f0e2a77-c1d1-4b2e-9a5b-6c7d8e9f0a1b
 
 ## Marks in Finder: a check by hand
 
-The sidebar's icon and the folder glyphs (`contracts/desktop.md`, "Marks and locks on the drive") are drawn by Finder, so no test sees them. After a change to them, look on a Mac with a dev build (signed, as in "Trying it in Finder without the app"):
+The sidebar's icon and the folder glyphs (`contracts/desktop.md`, "Marks and locks on the drive") are drawn by Finder, so no test sees how they look. `ActionsTests` does compile the asset catalog and draw the otter at every weight and scale: Finder asks for the small and large scales, and in 0.13.0 the otter had only one drawing, so Finder crashed each time a window opened. After a change to them, look on a Mac with a dev build (signed, as in "Trying it in Finder without the app"):
 
 1. `apps/desktop/macos/scripts/build-dev-host.sh`, then `add` a dev drive (its sample files have a tasks folder, a project and a design). The first time, turn the provider on in System Settings › General › Login Items & Extensions › File Providers.
 2. **Sidebar:** the drive's row under Locations shows the otter (the `otterflo.otter` symbol), in the sidebar's tint, at the size of its neighbors' icons. If it shows a blank or generic icon, uncomment the `water.waves` line in `Config/Extension.xcconfig`, build again and look once more; note which one shipped. A sidebar icon can stay cached: removing the drive and adding it again, or `killall Finder`, shows the new one.
