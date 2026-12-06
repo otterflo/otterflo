@@ -563,6 +563,6 @@ export async function probeLive(storageUrl: string, fetchImpl: typeof fetch = fe
 /** A tab id: 8 to 64 characters, made once per page load. */
 export function newTabId(): string {
   const crypto = globalThis.crypto;
-  if (crypto?.randomUUID) return crypto.randomUUID();
-  return `tab-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
+  if (crypto.randomUUID) return crypto.randomUUID();
+  return `tab-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (value) => value.toString(16).padStart(2, "0")).join("")}`;
 }

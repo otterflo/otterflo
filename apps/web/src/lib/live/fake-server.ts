@@ -200,13 +200,17 @@ interface Session {
 
 const PAGE_NAME = /\.(?:md|markdown|mdx)$/i;
 
-let ids = 0;
-const nextId = (prefix: string) => `${prefix}_${(++ids).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+/** Hex from the platform's cryptographic random source (browsers and Node have `crypto.getRandomValues`). */
+function randomHex(bytes: number): string {
+  const values = globalThis.crypto.getRandomValues(new Uint8Array(bytes));
+  return Array.from(values, (value) => value.toString(16).padStart(2, "0")).join("");
+}
+
+const nextId = (prefix: string) => `${prefix}_${randomHex(8)}`;
 
 function uuid(): string {
-  const crypto = globalThis.crypto;
-  if (crypto?.randomUUID) return crypto.randomUUID();
-  const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join("");
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  const hex = randomHex(16);
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
