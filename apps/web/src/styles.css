@@ -1,1 +1,7 @@
 @import "@otterflo/ui/globals.css";
+
+/* The passage an answer cited, or a result's snippet, in Search's preview (features/search/passage.ts). */
+::highlight(search-passage) {
+  background-color: var(--tint);
+  color: var(--tint-foreground);
+}

@@ -179,7 +179,8 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
   const spent = budget ? budget.spentCents : totals.costCents;
   const level = budget && limit ? budgetLevel(budget.spentCents, limit, budget.heldCents) : "ok";
   const left = daysLeft(month);
-  const average = totals.runs ? totals.costCents / totals.runs : 0;
+  // Search answers count in the total, never in runs (contracts/spend.md, "Search answers").
+  const average = totals.runs ? Math.max(0, totals.costCents - usage.answers.costCents) / totals.runs : 0;
   return (
     <section aria-label="Total" className="flex flex-col rounded-xl border border-border">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3 px-4 pt-4 pb-3.5">
@@ -194,6 +195,7 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
         </div>
         <Stat label="Runs" value={totals.runs.toLocaleString("en-US")} />
         <Stat label="Average run" value={formatCents(average)} />
+        {usage.answers.count > 0 ? <Stat label="Search answers" value={formatCents(usage.answers.costCents)} /> : null}
         {pace !== null ? <Stat label="On pace for" value={formatCents(Math.round(pace / 100) * 100, { whole: true })} /> : null}
       </div>
       {budget && limit ? (

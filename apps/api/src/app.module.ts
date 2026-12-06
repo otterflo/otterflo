@@ -45,6 +45,7 @@ import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { SwarmsModule } from './swarms/swarms.module.js';
 import { SearchModule } from './search/search.module.js';
+import { SearchAnswersModule } from './search-answers/search-answers.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
 import { SignupsModule } from './signups/signups.module.js';
@@ -108,6 +109,7 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     McpModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).
     SearchModule,
+    SearchAnswersModule,
     // The workspace map (contracts/workspace-map.md).
     WorkspaceMapModule,
     ActivityModule,

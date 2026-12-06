@@ -2,7 +2,8 @@
 // real model is called. It needs only Node.
 // - :9999 answers OpenAI-style streaming chat completions. Each turn it calls the next tool:
 //   the shell, when the agent has one (writes hello.txt), then the MCP read_file tool, then it
-//   answers in text.
+//   answers in text. A search answer's call (no tools, its sources in the last message) gets the
+//   first source's first sentence, cited.
 // - :9998 is a minimal MCP server (Streamable HTTP, JSON answers) with read_file.
 //
 // The smoke test runs it in the `app` container, behind the runner's model proxy and with the
@@ -42,6 +43,18 @@ http
     const done = (body.messages ?? []).filter((message) => message.role === 'tool').length;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const usage = { prompt_tokens: 1200, completion_tokens: 40, total_tokens: 1240, prompt_tokens_details: { cached_tokens: 200 } };
+    // A search answer (apps/api/src/search-answers): the first source's first sentence, cited.
+    const last = (body.messages ?? []).at(-1)?.content;
+    const source = typeof last === 'string' && last.startsWith('Sources:') ? /<source n="1"[^>]*>\n([\s\S]*?)\n<\/source>/.exec(last) : null;
+    if (tools.length === 0 && source) {
+      const sentence = (source[1].replace(/^…/, '').match(/[^.!?]+[.!?]?/) ?? [''])[0].trim();
+      chunk(res, { role: 'assistant', content: `From what you can open: ${sentence.replace(/[.!?]$/, '')} ` });
+      chunk(res, { content: '[1].' });
+      chunk(res, {}, 'stop');
+      chunk(res, null, null, { prompt_tokens: 900, completion_tokens: 30, total_tokens: 930 });
+      res.end('data: [DONE]\n\n');
+      return;
+    }
     if (tools.length === 0) {
       chunk(res, { role: 'assistant', content: 'Title' });
       chunk(res, {}, 'stop');
