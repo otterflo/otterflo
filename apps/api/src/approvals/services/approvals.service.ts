@@ -72,7 +72,50 @@ export class ApprovalsService {
     if (statuses) rows.andWhere('a.status IN (:...statuses)', { statuses });
     if (query.since) rows.andWhere(`${at} >= :since`, { since: new Date(query.since) });
     const name = displayName(actor);
-    return (await rows.getMany()).filter((row) => row.run || !row.runId).map((row) => toApprovalDto(row, row.run ?? null, name));
+    const shown = (await rows.getMany()).filter((row) => row.run || !row.runId);
+    const leads = await this.leadsOf(shown.flatMap((row) => (row.run?.swarmId ? [row.run.id] : [])));
+    return shown.map((row) => ({ ...toApprovalDto(row, row.run ?? null, name), lead: (row.runId && leads.get(row.runId)) || null }));
+  }
+
+  /**
+   * The leads of helpers' runs, by run (contracts/agent-swarms.md, "Approvals"): the lead run (or a
+   * local agent), its agent, and its chat or task with its title. The cards are their person's own,
+   * so the chat may be named here.
+   */
+  private async leadsOf(runIds: string[]): Promise<Map<string, ApprovalDto['lead']>> {
+    if (!runIds.length) return new Map();
+    const rows: Array<{
+      run_id: string;
+      lead_run_id: string | null;
+      lead_connection_id: string | null;
+      lead_agent: { id: string; name: string };
+      kind: string | null;
+      chat_id: string | null;
+      task_id: string | null;
+      title: string | null;
+    }> = await this.approvals.manager.query(
+      `SELECT r."id" AS "run_id", s."lead_run_id", s."lead_connection_id", s."lead_agent", l."kind", l."chat_id", l."task_id",
+         COALESCE(c."title", (SELECT ti."title" FROM "task_index" ti WHERE ti."workspace_id" = l."workspace_id" AND ti."task_id" = l."task_id" LIMIT 1)) AS "title"
+       FROM "runs" r JOIN "swarms" s ON s."id" = r."swarm_id"
+       LEFT JOIN "runs" l ON l."id" = s."lead_run_id"
+       LEFT JOIN "chats" c ON c."id" = l."chat_id"
+       WHERE r."id" = ANY($1::uuid[])`,
+      [[...new Set(runIds)]],
+    );
+    return new Map(
+      rows.map((row) => [
+        row.run_id,
+        {
+          runId: row.lead_run_id,
+          connectionId: row.lead_connection_id,
+          agent: { id: row.lead_agent.id, name: row.lead_agent.name },
+          kind: row.lead_run_id ? (row.kind === 'task' ? 'task' : 'chat') : 'local',
+          chatId: row.chat_id,
+          taskId: row.kind === 'task' ? row.task_id : null,
+          title: row.title,
+        },
+      ]),
+    );
   }
 
   /**
@@ -87,7 +130,8 @@ export class ApprovalsService {
     });
     // A deleted chat's runs are no one's to open (contracts/product-api.md, "Pin, archive and delete").
     if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
-    return toApprovalDto(approval, approval.run ?? null, displayName(actor));
+    const leads = approval.run?.swarmId ? await this.leadsOf([approval.run.id]) : new Map<string, ApprovalDto['lead']>();
+    return { ...toApprovalDto(approval, approval.run ?? null, displayName(actor)), lead: (approval.runId && leads.get(approval.runId)) || null };
   }
 
   private async inDeletedChat(chatId: string): Promise<boolean> {

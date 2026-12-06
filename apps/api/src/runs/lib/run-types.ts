@@ -208,6 +208,16 @@ export interface RunTurnEnded {
   turn: number;
   answer: TurnAnswer;
   at: string;
+  /** The run's working time so far, all turns together, as the runner reported it. */
+  workingSeconds?: number;
+}
+
+/** Where a run sits in a tree of runs started by runs (contracts/agent-swarms.md, "Run"). */
+export interface RunTree {
+  parentRunId: string | null;
+  rootRunId: string | null;
+  depth: number;
+  swarmId: string | null;
 }
 
 export const DEFAULT_BUDGET: RunBudget = { maxCostCents: 500, maxMinutes: 30 };

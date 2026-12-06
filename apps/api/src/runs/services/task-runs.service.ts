@@ -9,7 +9,7 @@ import { type TaskFolder, TasksService } from '../../tasks/services/tasks.servic
 import { Run } from '../entities/run.entity.js';
 import type { RunEndedEvent } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
-import { macIdOf, runnerIdOf } from '../lib/run-types.js';
+import { macIdOf, runnerIdOf, type RunTree } from '../lib/run-types.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
 import { CheckFixes } from './check-fixes.js';
@@ -129,6 +129,11 @@ export class TaskRunsService implements OnModuleInit {
        * lane's run reaches"): its storage narrowing is that folder's root alone, saved with the run.
        */
       ownFolderOnly?: boolean;
+      /**
+       * A helper a lead started (contracts/agent-swarms.md): its place in the tree, acting for the
+       * lead's person. Its lines (`extraInstruction`) come after its task's instruction.
+       */
+      helper?: RunTree;
     } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
@@ -162,6 +167,7 @@ export class TaskRunsService implements OnModuleInit {
       where: input.where ?? null,
       taskId: task.id,
       routine: options.routine ?? null,
+      tree: options.helper ?? null,
     });
 
     // Starts on one task take turns, so two at once can't both pass the check.
