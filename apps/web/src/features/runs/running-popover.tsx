@@ -13,6 +13,7 @@ import { openHere } from "@/features/chats/item-cards/item-card";
 import { useNow } from "@/features/chats/use-now";
 import { useRunsStore } from "@/features/chats/use-runs";
 import { NameText } from "@/features/chats/work-line";
+import { WorkingWord } from "@/features/chats/working-word";
 import { activityItemClass } from "@/shell/activity-bar";
 import { KeepAllButtons, ReviewFileRow, RunKindIcon, SectionHeading, WaitingLine } from "./run-bits";
 import { reviewGroupLabel } from "./run-names";
@@ -160,7 +161,7 @@ export function RunningRowView({ row, now, onOpen, onStop, href }: { row: Runnin
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <HalftoneSea state={row.status === "queued" ? "done" : "working"} size="row" />
               <span className={cn("relative z-10 min-w-0 truncate", row.status !== "queued" && "text-foreground")}>
-                {row.stepParts ? <NameText parts={row.stepParts} /> : (row.step ?? (row.status === "queued" ? "Queued" : "Working"))}
+                {row.stepParts ? <NameText parts={row.stepParts} /> : (row.step ?? (row.status === "queued" ? "Queued" : <WorkingWord runId={row.id} />))}
               </span>
             </span>
           )}

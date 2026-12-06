@@ -43,6 +43,7 @@ import { useAnswerApproval } from "./queries";
 import { isPlanTool, stepName, type NamePart } from "@otterflo/agent-registry/step-names";
 import { ChatItemsProvider } from "@/features/chats/chat-markdown";
 import { NameText, PlanLine } from "@/features/chats/work-line";
+import { WorkingWord } from "@/features/chats/working-word";
 import { furthestStatus, type RunApproval, type RunStep, type RunView } from "./run-events";
 import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
@@ -268,7 +269,7 @@ export function RunCard({
 
         {state.status === "running" && !current && asking.length === 0 && !wait && !onMac.wait ? (
           <Line icon={<HalftoneSea state="working" size="glyph" />} className="text-tint-foreground">
-            {live?.thinking ? "Thinking" : live?.streaming ? "Writing" : "Working"}
+            {live?.thinking ? "Thinking" : live?.streaming ? "Writing" : <WorkingWord runId={run.id} />}
           </Line>
         ) : null}
 

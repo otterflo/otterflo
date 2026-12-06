@@ -2,6 +2,7 @@ import { isPlanTool } from "@otterflo/agent-registry/step-names";
 import { duration } from "@/features/chats/format";
 import { isRunActive, pendingApprovalFor, type RunState, type StepView } from "@/features/chats/run-state";
 import { stepNameOf, stepTextOf, type NamePart } from "@/features/chats/work-lines";
+import { workingText } from "@/features/chats/working-words";
 import { isActiveRunStatus, type RunKind, type RunStatus } from "@/features/chats/run-types";
 import { displayNameOfPath } from "@/features/files/display-name";
 import type { ActiveRunEntry, ActiveRunKind, ActiveRunStatus } from "./api";
@@ -245,21 +246,24 @@ export function outcomeOf(
   return status === "failed" ? "failed" : "finished";
 }
 
-/** The sheet's line under its title: what it is doing now, or how it ended. */
-export function outcomeLine(outcome: RunOutcome, step: string | null, waiting: RunningRow["waiting"]): string {
+/**
+ * The sheet's line under its title: what it is doing now, or how it ended. While it works with
+ * nothing more to say, the run's otter word ("Paddling"), which screen readers hear as `spoken`.
+ */
+export function outcomeLine(outcome: RunOutcome, step: string | null, waiting: RunningRow["waiting"], runId?: string | null): { text: string; spoken?: string } {
   switch (outcome) {
     case "working":
-      if (waiting) return `Waiting for you · ${waiting.label}`;
-      return step ?? "Working";
+      if (waiting) return { text: `Waiting for you · ${waiting.label}` };
+      return step !== null ? { text: step } : workingText(runId);
     case "fixed":
-      return "Fixed it";
+      return { text: "Fixed it" };
     case "unfixed":
-      return "Couldn't fix it";
+      return { text: "Couldn't fix it" };
     case "finished":
-      return "Finished";
+      return { text: "Finished" };
     case "failed":
-      return "Failed";
+      return { text: "Failed" };
     case "stopped":
-      return "Stopped";
+      return { text: "Stopped" };
   }
 }

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
@@ -43,6 +43,7 @@ import { useRun } from "../use-runs";
 import { ChatItemsProvider } from "../chat-markdown";
 import { NameText } from "../work-line";
 import { stepNameOf, thoughtLabel } from "../work-lines";
+import { WorkingWord } from "../working-word";
 import { runCostLine, runSteps, sessionLog, sessionSummary, stepKind, type StepKind } from "./posts";
 
 /*
@@ -209,12 +210,12 @@ export function ForChip({ name, mine }: { name: string; mine: boolean }) {
   );
 }
 
-function statusWord(run: RunState): string {
+function statusWord(run: RunState): ReactNode {
   switch (run.status) {
     case "queued":
       return "Queued";
     case "running":
-      return "Working";
+      return <WorkingWord runId={run.runId} />;
     case "waiting_approval":
       return "Waiting";
     case "finished":

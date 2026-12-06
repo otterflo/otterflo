@@ -1,4 +1,5 @@
 import type { Run } from "@/features/tasks/types";
+import { workingText } from "@/features/chats/working-words";
 import { describeSchedule } from "./cron";
 import type { Firing, FiringKind, LastFiring, PausedReason, Routine, SkipReason, Trigger } from "./types";
 
@@ -172,6 +173,8 @@ export const SKIP_WORDS: Record<SkipReason, string> = {
 export interface Outcome {
   tone: Tone;
   label: string;
+  /** What screen readers hear instead of a run's otter word: "Working". */
+  spoken?: string;
 }
 
 /** A firing's outcome: "Started · running", "Skipped · still running", "Failed to start · runner busy". */
@@ -262,13 +265,16 @@ export function deliveryStatus(firing: Pick<Firing, "status" | "reason">): 202 |
 
 // Runs ----------------------------------------------------------------------------------------
 
-/** A finished run's result, for the runs table: "Posted in chat", "In review", "Failed · <why>". */
-export function runResult(run: Pick<Run, "status" | "error" | "kind">): Outcome {
+/** A finished run's result, for the runs table: "Posted in chat", "In review", "Failed · <why>". A task run at work says its otter word. */
+export function runResult(run: Pick<Run, "id" | "status" | "error" | "kind">): Outcome {
   switch (run.status) {
     case "queued":
       return { tone: "agent", label: "Queued" };
-    case "running":
-      return { tone: "agent", label: run.kind === "chat" ? "Watch in chat" : "Working" };
+    case "running": {
+      if (run.kind === "chat") return { tone: "agent", label: "Watch in chat" };
+      const word = workingText(run.id);
+      return { tone: "agent", label: word.text, spoken: word.spoken };
+    }
     case "waiting_approval":
       return { tone: "waiting", label: "Waiting for you" };
     case "finished":

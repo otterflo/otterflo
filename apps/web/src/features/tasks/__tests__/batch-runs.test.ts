@@ -17,6 +17,7 @@ import {
   type TaskRunsResult,
 } from "../batch-runs";
 import type { Run } from "../types";
+import { workingWord } from "@/features/chats/working-words";
 
 const MAC = { where: "mac:m1", kind: "mac" as const, name: "Alex's MacBook Pro", billing: { model: "plan" as const, compute: "own" as const } };
 const CLOUD = { where: "cloud", kind: "cloud" as const, name: "Otterflo cloud", billing: { model: "keys" as const, compute: "otterflo" as const } };
@@ -79,7 +80,9 @@ describe("starting several runs (\"Running several at once\")", () => {
   });
 
   it("reads each run's state, and which can move", () => {
-    expect(runState(run("1", { status: "running" }))).toEqual({ label: "Working", tone: "working" });
+    // At work, the run's otter word, which screen readers hear as "Working".
+    expect(runState(run("1", { status: "running" }))).toEqual({ label: workingWord("1"), tone: "working", spoken: "Working" });
+    expect(runState(run("2", { status: "running" })).label).toBe(workingWord("2"));
     expect(runState(run("1", { status: "queued" })).label).toBe("Queued");
     expect(runState(run("1", { status: "queued", waiting: { for: { where: MAC.where, name: MAC.name }, since: "", reason: "asleep", offers: [] } })).label).toBe("Waiting");
     expect(runState(run("1", { status: "waiting_approval" })).label).toBe("Needs you");

@@ -55,6 +55,8 @@ import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at, idFromSlug, namedParam } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { firstName } from "@/features/chats/format";
+import { SpokenAs } from "@/features/chats/working-word";
+import { workingText } from "@/features/chats/working-words";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { formatCents, monthLabel, currentMonth } from "@/features/spend/money";
 import { modelLabel } from "@/features/tasks/format";
@@ -79,6 +81,7 @@ import {
   runResult,
   whenLabel,
   type FiringTab,
+  type Outcome,
   type Tone,
 } from "./display";
 import { nextTimes } from "./cron";
@@ -662,10 +665,16 @@ function RunsTable({
 function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firing; run: Run | null; now: Date }) {
   const status = run?.status ?? firing.run?.status ?? "queued";
   const active = isRunActive(status);
-  const plain = run ? runResult(run) : { tone: (active ? "agent" : status === "failed" ? "destructive" : "success") as Tone, label: active ? "Working" : status === "failed" ? "Failed" : "Done" };
+  // Before its run is read, the firing's word for it: at work, the run's otter word.
+  const working = workingText(firing.run?.id);
+  const plain: Outcome = run
+    ? runResult(run)
+    : active
+      ? { tone: "agent", label: working.text, spoken: working.spoken }
+      : { tone: status === "failed" ? "destructive" : "success", label: status === "failed" ? "Failed" : "Done" };
   // A plugin's run that failed on its account: what to do, in W154's words ("Reconnect sales@").
   const account = firing.plugin?.events[0]?.account.handle;
-  const result = account && run?.status === "failed" && /connected again|reconnect/i.test(run.error ?? "") ? { tone: "destructive" as Tone, label: `Reconnect ${shortHandle(account)}` } : plain;
+  const result: Outcome = account && run?.status === "failed" && /connected again|reconnect/i.test(run.error ?? "") ? { tone: "destructive", label: `Reconnect ${shortHandle(account)}` } : plain;
   const took = run ? runDuration(run, now) : null;
   const cost = run?.usage.costCents;
   const waiting = status === "waiting_approval";
@@ -698,22 +707,23 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
         {typeof cost === "number" ? formatCents(cost) : "–"}
       </span>
       <span className="flex w-40 shrink-0 items-center gap-1.5 text-xs">
-        <RunResultLink routine={routine} run={run} tone={result.tone} label={result.label} />
+        <RunResultLink routine={routine} run={run} tone={result.tone} label={result.label} spoken={result.spoken} />
       </span>
     </div>
   );
 }
 
-function RunResultLink({ routine, run, tone, label }: { routine: Routine; run: Run | null; tone: Tone; label: string }) {
+function RunResultLink({ routine, run, tone, label, spoken }: { routine: Routine; run: Run | null; tone: Tone; label: string; spoken?: string }) {
   const chatId = run?.chatId ?? (routine.action.kind === "chat" ? routine.action.chatId : null);
   const textClass = cn("truncate", tone === "destructive" ? TONE_TEXT.destructive : isAgentTone(tone) ? cn(TONE_TEXT[tone], "font-medium") : "text-foreground");
   const icon = run?.kind === "task" ? CheckmarkSquare02Icon : BubbleChatIcon;
+  const text = <SpokenAs spoken={spoken}>{label}</SpokenAs>;
   if (run?.taskId) {
     return (
       <Link {...at.task({ id: run.taskId })} title={run.error ?? undefined} className="flex min-w-0 items-center gap-1.5 outline-none hover:underline focus-visible:underline">
         <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 text-foreground">{run.taskId}</span>
-        <span className={textClass}>{label}</span>
+        <span className={textClass}>{text}</span>
       </Link>
     );
   }
@@ -721,12 +731,12 @@ function RunResultLink({ routine, run, tone, label }: { routine: Routine; run: R
     return (
       <Link {...at.chat({ id: chatId, title: routine.name })} className="flex min-w-0 items-center gap-1.5 outline-none hover:underline focus-visible:underline">
         {isAgentTone(tone) ? null : <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
-        <span className={textClass}>{label}</span>
+        <span className={textClass}>{text}</span>
         {isAgentTone(tone) ? <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3 shrink-0", TONE_TEXT[tone])} /> : null}
       </Link>
     );
   }
-  return <span className={textClass} title={run?.error ?? undefined}>{label}</span>;
+  return <span className={textClass} title={run?.error ?? undefined}>{text}</span>;
 }
 
 // Firings -------------------------------------------------------------------------------------

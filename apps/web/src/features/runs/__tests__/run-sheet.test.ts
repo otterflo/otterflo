@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { applyRunEvents, emptyRunState, withRun } from "@/features/chats/run-state";
 import { parseRunEvent, type Run, type RunEvent } from "@/features/chats/run-types";
+import { workingWord } from "@/features/chats/working-words";
 import { RunSheetReviewFooter, runSheetModel } from "../run-sheet";
 import { AD_PATH, ALEX, card, entry, run } from "./helpers";
 
@@ -23,13 +24,15 @@ const model = (state: ReturnType<typeof stateOf>, listed = false) =>
 describe("the run sheet", () => {
   it("shows a working run live, how long and what it cost, leaving the step to its work line", () => {
     const shown = model(stateOf(run(), STARTED), true);
-    expect(shown).toMatchObject({ kind: "fix", title: "Fixing Instagram feed ad 4:5", outcome: "working", line: "Working", waiting: null, reason: null });
+    // The run's otter word, which screen readers hear as "Working".
+    expect(shown).toMatchObject({ kind: "fix", title: "Fixing Instagram feed ad 4:5", outcome: "working", line: workingWord("run-fix"), spoken: "Working", waiting: null, reason: null });
     expect(shown.meta).toEqual(["Otterflo", "Otterflo cloud", "58 s", "$0.02"]);
   });
 
   it("says the run waits for the person, with what it asks", () => {
     const shown = model(stateOf(run(), [...STARTED, ["approval.requested", { approval: card() }]]));
     expect(shown).toMatchObject({ outcome: "working", line: "Waiting for you · Save Instagram feed ad 4:5.html", waiting: { kind: "approval" } });
+    expect(shown.spoken).toBeUndefined();
   });
 
   it("says it fixed the file once the run changed it", () => {

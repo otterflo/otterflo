@@ -13,6 +13,7 @@ import {
   type RunPiece,
   type WorkLine,
 } from "../work-lines";
+import { workingWord } from "../working-words";
 
 /*
  * The approved chat flow, as plain data: everything between two of the agent's messages folds into
@@ -73,7 +74,7 @@ const finished: Raw = ["run.finished", { status: "finished", summary: null, usag
 
 const lines = (pieces: RunPiece[]): WorkLine[] => pieces.flatMap((piece) => (piece.kind === "work" ? [piece.line] : []));
 const summaryOf = (line: WorkLine) => partsText(lineSummary(line, ALEX.userId));
-const liveOf = (line: WorkLine) => partsText(liveLabel(line, ALEX.userId).parts);
+const liveOf = (line: WorkLine) => partsText(liveLabel(line, ALEX.userId, "run-1").parts);
 
 describe("one work line between messages", () => {
   it("folds every step between two messages into one line, closed into what it did once the agent writes", () => {
@@ -149,7 +150,13 @@ describe("one work line between messages", () => {
 
   it("shows a live line while the agent works before its first step, and none for a queued run", () => {
     expect(lines(runPieces(stateOf([started])))).toEqual([expect.objectContaining({ live: true, items: [] })]);
-    expect(liveOf(lines(runPieces(stateOf([started])))[0]!)).toBe("Working");
+    // The run's otter word, which screen readers hear as "Working".
+    const [line] = lines(runPieces(stateOf([started])));
+    expect(liveLabel(line!, ALEX.userId, "run-1")).toEqual({ parts: [workingWord("run-1")], tone: "working", spoken: "Working" });
+    expect(workingWord("run-1")).not.toBe("Working");
+    // Between steps it has nothing more exact to say either.
+    const between = lines(runPieces(stateOf([started, step("s1", "read_file", "otterflo", "Read /Marketing/brand.md"), done("s1")])))[0]!;
+    expect(liveOf(between)).toBe(workingWord("run-1"));
     expect(runPieces({ ...emptyRunState("run-1"), status: "queued" })).toEqual([]);
   });
 
@@ -350,12 +357,15 @@ describe("the new events", () => {
 });
 
 describe("the run's status line", () => {
-  const base = { startedAt: "2026-12-03T10:00:00.000Z", finishedAt: null, now: T0 + 42_000, costCents: 4, planText: null };
+  const base = { runId: "run-1", startedAt: "2026-12-03T10:00:00.000Z", finishedAt: null, now: T0 + 42_000, costCents: 4, planText: null };
+  const word = workingWord("run-1");
 
   it("says how long it has worked and what it cost, live and once it ended", () => {
-    expect(runStatusLine({ ...base, active: true })).toEqual({ text: "Working for 42s · $0.04", tone: "working" });
+    // While it works, the run's otter word, which screen readers hear as "Working".
+    expect(runStatusLine({ ...base, active: true })).toEqual({ text: `${word} for 42s · $0.04`, tone: "working", spoken: "Working for 42s · $0.04" });
     expect(runStatusLine({ ...base, active: false, finishedAt: "2026-12-03T10:01:12.000Z", costCents: 6 })).toEqual({ text: "Worked for 1m 12s · $0.06", tone: "ended" });
-    expect(runStatusLine({ ...base, active: true, costCents: null }).text).toBe("Working for 42s");
+    expect(runStatusLine({ ...base, active: true, costCents: null }).text).toBe(`${word} for 42s`);
+    expect(runStatusLine({ ...base, active: true, startedAt: null, costCents: null })).toEqual({ text: word, tone: "working", spoken: "Working" });
   });
 
   it("says the person's own Claude plan instead of a cost", () => {
@@ -368,7 +378,7 @@ describe("the run's status line", () => {
       "Your Claude plan",
     );
     expect(planText(run())).toBeNull();
-    expect(runStatusLine({ ...base, active: true, planText: planText(onPlan) }).text).toBe("Working for 42s · Your Claude plan");
+    expect(runStatusLine({ ...base, active: true, planText: planText(onPlan) }).text).toBe(`${word} for 42s · Your Claude plan`);
   });
 
   it("says whom it waits for, in amber, while a card waits", () => {

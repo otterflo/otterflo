@@ -50,6 +50,7 @@ import { useNow } from "./use-now";
 import { useRun, useRunsStore } from "./use-runs";
 import { PlanLine, WorkLineView } from "./work-line";
 import { planText, runPieces, runStatusLine } from "./work-lines";
+import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 
 /*
@@ -143,6 +144,7 @@ export function RunView({
     .at(-1);
   const statusLine = run.run
     ? runStatusLine({
+        runId,
         active: ticking,
         startedAt: run.run.startedAt ?? (ticking ? run.run.createdAt : null),
         finishedAt: run.run.finishedAt,
@@ -162,7 +164,7 @@ export function RunView({
         title={run.ended ? usageLine(run.usage) || undefined : undefined}
         className={cn("ml-auto min-w-0 truncate text-xs tabular-nums", statusLine.tone === "waiting" ? "font-medium text-warning" : "text-muted-foreground")}
       >
-        {statusLine.text}
+        <SpokenAs spoken={statusLine.spoken}>{statusLine.text}</SpokenAs>
       </span>
     ) : null;
 
@@ -264,7 +266,7 @@ export function RunView({
         // Before its events load: the sea says it works (once they do, the work line says what).
         <span className="flex items-center gap-2 text-xs text-tint-foreground">
           <HalftoneSea state="working" size="row" />
-          Working
+          <WorkingWord runId={runId} />
         </span>
       ) : null}
 

@@ -14,6 +14,7 @@ const { SelectionBarView, RunButton } = await import("../batch-bar");
 const { batchContext } = await import("../agent-picker");
 const { runKeys } = await import("../batch-runs");
 const { githubKeys } = await import("@/features/github/api");
+const { workingWord } = await import("@/features/chats/working-words");
 
 const MAC = { where: "mac:m1", kind: "mac" as const, name: "Alex's MacBook Pro", billing: { model: "plan" as const, compute: "own" as const } };
 const CLOUD = { where: "cloud", kind: "cloud" as const, name: "Otterflo cloud", billing: { model: "keys" as const, compute: "otterflo" as const } };
@@ -69,9 +70,11 @@ describe("the board's group of runs (\"One view of them\")", () => {
 
   it("opened: each run with its task, place, state and pull request; working or waiting ones can be picked", () => {
     const html = render(createElement(RunGroupCard, { ...props, defaultOpen: true }), seeded);
-    for (const text of ["ENG-12", "Add CSV export to orders", "on Alex&#x27;s MacBook Pro", "in Otterflo cloud", "Working", "Needs you", "Done", "#491"]) {
+    for (const text of ["ENG-12", "Add CSV export to orders", "on Alex&#x27;s MacBook Pro", "in Otterflo cloud", "Needs you", "Done", "#491"]) {
       expect(html).toContain(text);
     }
+    // The working run says its otter word, and "Working" to screen readers.
+    expect(html).toContain(`<span aria-hidden="true">${workingWord("r1")}</span><span class="sr-only">Working</span>`);
     expect(checkboxes(html)).toBe(2);
     expect(html).toContain("Pick runs that are working or waiting to move them");
     expect(html).toContain("Pick all");

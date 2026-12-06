@@ -12,6 +12,7 @@ import { baseName, firstName } from "./format";
 import { hiddenStepsLead, type HiddenPlace } from "./hidden-text";
 import { isRunActive, type RunBlock, type RunState, type StepView, type ThoughtBlock } from "./run-state";
 import type { Approval, PersonRef, PlanEntry, Run } from "./run-types";
+import { workingText } from "./working-words";
 import { isMacRun, macPlanText } from "@/features/runners/macs";
 import { planName } from "@/features/run-locations/words";
 
@@ -71,7 +72,7 @@ const holdsRun = (approval: Approval) => approval.status === "pending" && !appro
 /**
  * The run as pieces: a work line for each stretch of work between the agent's messages, the
  * messages, and cards that stand alone below their line. The last line is live while the run goes;
- * a run that goes and has shown nothing yet gets one empty live line ("Working").
+ * a run that goes and has shown nothing yet gets one empty live line (its otter word, "Paddling").
  */
 export function runPieces(state: RunState): RunPiece[] {
   const pieces: RunPiece[] = [];
@@ -269,9 +270,10 @@ function lineSteps(line: Pick<WorkLine, "items">): StepView[] {
 /**
  * What a live line says now: "Waiting for you" while a card below it waits, "Thinking" while the
  * agent thinks, else the step it is on ("Reading brand.md"), or, when it started many of one kind
- * at once, which of them ("Reading page 4 of 10").
+ * at once, which of them ("Reading page 4 of 10"). With no step on, the run's otter word
+ * ("Paddling", ./working-words.ts), which screen readers hear as `spoken`: "Working".
  */
-export function liveLabel(line: WorkLine, viewerId: string): { parts: NamePart[]; tone: "working" | "waiting" } {
+export function liveLabel(line: WorkLine, viewerId: string, runId?: string | null): { parts: NamePart[]; tone: "working" | "waiting"; spoken?: string } {
   if (line.waitingOn) {
     const mine = line.waitingOn.requestedFor.userId === viewerId;
     return { parts: [mine ? "Waiting for you" : `Waiting for ${firstName(line.waitingOn.requestedFor.name) || "an answer"}`], tone: "waiting" };
@@ -280,7 +282,10 @@ export function liveLabel(line: WorkLine, viewerId: string): { parts: NamePart[]
   if (last?.kind === "thought" && !last.thought.done) return { parts: ["Thinking"], tone: "working" };
   const steps = lineSteps(line);
   const running = [...steps].reverse().find((step) => step.status === "running");
-  if (!running) return { parts: ["Working"], tone: "working" };
+  if (!running) {
+    const word = workingText(runId);
+    return { parts: [word.text], tone: "working", spoken: word.spoken };
+  }
   if (running.hidden !== undefined) return { parts: [hiddenLive(running)], tone: "working" };
   // The stretch of steps of its kind it is in: several started at once count ("4 of 10").
   const kind = stepKind(running.tool);
@@ -403,6 +408,8 @@ export function groupLabel(steps: readonly StepView[]): NamePart[] {
 // The run's status line -----------------------------------------------------------------------
 
 export interface RunStatusFacts {
+  /** The run, whose otter word says it works ("Paddling for 42s"). */
+  runId?: string | null;
   /** The run may still act (queued, running, waiting). */
   active: boolean;
   /** When it started (or was created), and when it ended, as ISO 8601. */
@@ -434,11 +441,12 @@ export function costText(cents: number | null | undefined): string | null {
 }
 
 /**
- * The run header's status: "Working for 42s · $0.04" while it goes, "Worked for 1m 12s · $0.06"
- * once it ended, "Your Claude plan" instead of a cost on the person's own plan, and "Waiting for
- * you · Save plan.md" while a card waits. The work line says the step, so this never does.
+ * The run header's status: "Paddling for 42s · $0.04" while it goes (the run's otter word, which
+ * screen readers hear as `spoken`: "Working for 42s · $0.04"), "Worked for 1m 12s · $0.06" once it
+ * ended, "Your Claude plan" instead of a cost on the person's own plan, and "Waiting for you · Save
+ * plan.md" while a card waits. The work line says the step, so this never does.
  */
-export function runStatusLine(facts: RunStatusFacts): { text: string; tone: "working" | "waiting" | "ended" } {
+export function runStatusLine(facts: RunStatusFacts): { text: string; tone: "working" | "waiting" | "ended"; spoken?: string } {
   if (facts.active && facts.waiting) {
     const lead = facts.waiting.mine ? "Waiting for you" : `Waiting for ${facts.waiting.who}`;
     return { text: facts.waiting.title ? `${lead} · ${facts.waiting.title}` : lead, tone: "waiting" };
@@ -446,9 +454,12 @@ export function runStatusLine(facts: RunStatusFacts): { text: string; tone: "wor
   const start = facts.startedAt ? Date.parse(facts.startedAt) : Number.NaN;
   const end = facts.active ? facts.now : facts.finishedAt ? Date.parse(facts.finishedAt) : Number.NaN;
   const ms = Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : null;
-  const time = ms === null ? (facts.active ? "Working" : "Worked") : `${facts.active ? "Working" : "Worked"} for ${shortDuration(ms)}`;
+  const time = ms === null ? "" : ` for ${shortDuration(ms)}`;
   const pays = facts.planText ?? costText(facts.costCents);
-  return { text: pays ? `${time} · ${pays}` : time, tone: facts.active ? "working" : "ended" };
+  const rest = pays ? `${time} · ${pays}` : time;
+  if (!facts.active) return { text: `Worked${rest}`, tone: "ended" };
+  const word = workingText(facts.runId, rest);
+  return { text: word.text, tone: "working", spoken: word.spoken };
 }
 
 // The plan ------------------------------------------------------------------------------------
