@@ -10,7 +10,7 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -38,6 +38,9 @@ const TAKEOVER_AFTER: Duration = Duration::from_secs(30);
 
 /// Journal entries read at a time when the hub's notices don't line up.
 const JOURNAL_PAGE: i64 = 500;
+
+/// Longest the change follower waits for a busy room.
+const DISPATCH_WAIT: Duration = Duration::from_secs(1);
 
 /// The file a session has open, with the root it's in (for the cut) and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -121,6 +124,8 @@ struct Inner {
     sessions: HashMap<Arc<str>, Entry>,
     /// Person (user id) → color index, while any of their sessions is listed.
     colors: HashMap<String, u8>,
+    /// Person (user id) → rooms their sockets are in together.
+    rooms_held: HashMap<String, usize>,
 }
 
 impl Inner {
@@ -210,7 +215,17 @@ pub struct Workspace {
     inner: Mutex<Inner>,
     rooms: Mutex<HashMap<Uuid, RoomHandle>>,
     stopped: CancellationToken,
+    /// Yjs state the workspace's pages hold, about (`Limits::workspace_state_bytes`).
+    pub(crate) state_held: AtomicUsize,
 }
+
+/// Why a session couldn't be listed.
+#[derive(Debug)]
+pub struct TooManySockets;
+
+/// The workspace holds as many rooms as it may; empty ones were asked to close.
+#[derive(Debug)]
+pub struct RoomsFull;
 
 impl Workspace {
     /// A workspace, following its changes until it retires.
@@ -220,6 +235,7 @@ impl Workspace {
             inner: Mutex::default(),
             rooms: Mutex::default(),
             stopped: state.shutdown.child_token(),
+            state_held: AtomicUsize::new(0),
         });
         tokio::spawn(follow_changes(state.clone(), workspace.clone()));
         workspace
@@ -246,23 +262,46 @@ impl Workspace {
     }
 
     /// Lists a session: a new one, or the same entry again for a tab that comes back within the
-    /// grace period (or whose old socket has gone silent), so faces don't flicker.
-    pub(crate) fn arrive(&self, arrival: Arrival, config: &LiveConfig) -> Registered {
+    /// grace period (or whose old socket has gone silent), so faces don't flicker. Refused past
+    /// the sockets a person, or the workspace, may have open.
+    pub(crate) fn arrive(
+        &self,
+        arrival: Arrival,
+        config: &LiveConfig,
+    ) -> Result<Registered, TooManySockets> {
         let mut inner = self.inner();
         let now = Instant::now();
         let silent = |entry: &Entry| {
             clock_ms().saturating_sub(entry.heard.load(Ordering::Relaxed))
                 >= TAKEOVER_AFTER.as_millis() as u64
         };
+        let user_id = &arrival.access.author.user_id;
         let resumed = inner
             .sessions
             .values()
             .find(|entry| {
-                entry.author.user_id == arrival.access.author.user_id
+                &entry.author.user_id == user_id
                     && entry.tab == arrival.tab
                     && (entry.link.is_none() || silent(entry))
             })
             .map(|entry| entry.id.clone());
+        // Open sockets besides the one this arrival replaces.
+        let open = inner
+            .sessions
+            .values()
+            .filter(|entry| entry.link.is_some() && Some(&entry.id) != resumed.as_ref());
+        let (mut workspace_open, mut person_open) = (0, 0);
+        for entry in open {
+            workspace_open += 1;
+            if &entry.author.user_id == user_id {
+                person_open += 1;
+            }
+        }
+        if person_open >= config.limits.sockets_per_person
+            || workspace_open >= config.limits.sockets_per_workspace
+        {
+            return Err(TooManySockets);
+        }
         let id = match resumed {
             Some(id) => {
                 if let Some(entry) = inner.sessions.get_mut(&id)
@@ -306,9 +345,31 @@ impl Workspace {
             .into_iter()
             .map(|entry| entry.person(inner.color(&entry.author.user_id), &viewer.access))
             .collect();
-        Registered {
+        Ok(Registered {
             session: id,
             people,
+        })
+    }
+
+    /// Takes one of the rooms a person may be in. `false` when they're in as many as they may.
+    pub(crate) fn take_room(&self, user_id: &str, limit: usize) -> bool {
+        let mut inner = self.inner();
+        let held = inner.rooms_held.entry(user_id.to_string()).or_insert(0);
+        if *held >= limit {
+            return false;
+        }
+        *held += 1;
+        true
+    }
+
+    /// Gives a room back (the person's socket left it, or never got in).
+    pub(crate) fn give_room(&self, user_id: &str) {
+        let mut inner = self.inner();
+        if let Some(held) = inner.rooms_held.get_mut(user_id) {
+            *held = held.saturating_sub(1);
+            if *held == 0 {
+                inner.rooms_held.remove(user_id);
+            }
         }
     }
 
@@ -454,15 +515,33 @@ impl Workspace {
     // Rooms
     // -----------------------------------------------------------------------------------------
 
-    /// The node's room, opened if it isn't.
-    pub(crate) fn room(self: &Arc<Self>, state: &AppState, node: Uuid) -> RoomHandle {
+    /// The node's room, opened if it isn't. A workspace holding as many rooms as it may asks its
+    /// empty ones to close, and opens no new one until they have.
+    pub(crate) fn room(
+        self: &Arc<Self>,
+        state: &AppState,
+        node: Uuid,
+    ) -> Result<RoomHandle, RoomsFull> {
         let mut rooms = self.rooms_map();
         if let Some(handle) = rooms.get(&node) {
-            return handle.clone();
+            return Ok(handle.clone());
+        }
+        if rooms.len() >= state.live.config.limits.rooms_per_workspace {
+            for handle in rooms.values() {
+                handle.evict_if_empty();
+            }
+            return Err(RoomsFull);
         }
         let handle = room::spawn(state.clone(), self.clone(), node);
         rooms.insert(node, handle.clone());
-        handle
+        Ok(handle)
+    }
+
+    /// Asks every empty room to close now, to free memory for pages that need it.
+    pub(crate) fn evict_empty_rooms(&self) {
+        for handle in self.rooms_map().values() {
+            handle.evict_if_empty();
+        }
     }
 
     /// Takes a closing room out of the registry, unless `busy` says a message is waiting for
@@ -495,11 +574,15 @@ impl Workspace {
         // event of their own: every room checks its file again.
         let wide = event.node_kind == NodeKind::Folder
             && (event.kind == ChangeKind::Delete || event.from_root_id.is_some());
+        // A room too busy to take a change within the wait misses it; an outside write it
+        // missed reaches it anyway, as the conflict on its next save.
         for (node, handle) in rooms {
             if node == event.node_id {
-                handle.send(RoomMsg::Event(event.clone())).await;
+                handle
+                    .send_within(RoomMsg::Event(event.clone()), DISPATCH_WAIT)
+                    .await;
             } else if wide {
-                handle.send(RoomMsg::Recheck).await;
+                handle.send_within(RoomMsg::Recheck, DISPATCH_WAIT).await;
             }
         }
         match event.kind {

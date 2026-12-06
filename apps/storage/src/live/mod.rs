@@ -35,7 +35,8 @@ pub use rate::{Rate, Rates};
 /// The subprotocol the live view speaks, and the only one the server answers with.
 pub const PROTOCOL: &str = "otterflo.live";
 
-/// What one session, room and page may hold (sent in `welcome.limits`).
+/// What one session, person, room, page and workspace may hold. The first six go to clients in
+/// `welcome.limits`; the rest keep one workspace, or one person, from taking the server's memory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
     pub rooms_per_session: usize,
@@ -48,6 +49,20 @@ pub struct Limits {
     pub state_bytes: usize,
     /// Sessions listed in `welcome`, the most recently active.
     pub people_listed: usize,
+    /// Sockets one person may have open in a workspace; more close with 1013.
+    pub sockets_per_person: usize,
+    /// Sockets a workspace may have open on this instance; more close with 1013.
+    pub sockets_per_workspace: usize,
+    /// Rooms one person may be in at once, all their sockets together.
+    pub rooms_per_person: usize,
+    /// Rooms a workspace may hold in memory, empty ones included (they close early to make way).
+    pub rooms_per_workspace: usize,
+    /// Yjs state a workspace's pages may hold in memory together.
+    pub workspace_state_bytes: usize,
+    /// Yjs state every page on this instance may hold together.
+    pub instance_state_bytes: usize,
+    /// Bytes waiting for one socket; a session further behind is closed (1013).
+    pub queued_bytes: usize,
 }
 
 impl Default for Limits {
@@ -59,6 +74,13 @@ impl Default for Limits {
             page_bytes: 2 * 1024 * 1024,
             state_bytes: 8 * 1024 * 1024,
             people_listed: 500,
+            sockets_per_person: 10,
+            sockets_per_workspace: 1000,
+            rooms_per_person: 40,
+            rooms_per_workspace: 64,
+            workspace_state_bytes: 32 * 1024 * 1024,
+            instance_state_bytes: 512 * 1024 * 1024,
+            queued_bytes: 16 * 1024 * 1024,
         }
     }
 }
@@ -89,6 +111,8 @@ pub struct Timings {
     pub tick: Duration,
     /// Edits from others this close before a flush may not be in its text: they stay unsaved.
     pub flush_window: Duration,
+    /// A socket that takes longer than this to accept a frame is dropped.
+    pub write_timeout: Duration,
 }
 
 impl Default for Timings {
@@ -106,6 +130,7 @@ impl Default for Timings {
             linger: Duration::from_secs(60),
             tick: Duration::from_millis(250),
             flush_window: Duration::from_secs(2),
+            write_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -161,6 +186,8 @@ pub struct Live {
     next_id: AtomicU64,
     rooms_running: AtomicUsize,
     room_ended: Notify,
+    /// Yjs state every page on this instance holds, about (`Limits::instance_state_bytes`).
+    pub(crate) state_held: AtomicUsize,
 }
 
 impl Live {
@@ -171,6 +198,7 @@ impl Live {
             next_id: AtomicU64::new(1),
             rooms_running: AtomicUsize::new(0),
             room_ended: Notify::new(),
+            state_held: AtomicUsize::new(0),
         }
     }
 
@@ -191,19 +219,20 @@ impl Live {
 
     /// Registers a session in its workspace, starting the workspace if it's the first. Both
     /// happen under the registry's lock, so a workspace never retires under a new session.
+    /// Refused past the sockets a person, or the workspace, may have open.
     pub(crate) fn arrive(
         &self,
         state: &AppState,
         workspace_id: Uuid,
         arrival: presence::Arrival,
-    ) -> (Arc<presence::Workspace>, presence::Registered) {
+    ) -> Result<(Arc<presence::Workspace>, presence::Registered), presence::TooManySockets> {
         let mut workspaces = self.workspaces();
         let workspace = workspaces
             .entry(workspace_id)
             .or_insert_with(|| presence::Workspace::start(state, workspace_id))
             .clone();
-        let registered = workspace.arrive(arrival, &self.config);
-        (workspace, registered)
+        let registered = workspace.arrive(arrival, &self.config)?;
+        Ok((workspace, registered))
     }
 
     /// Forgets a workspace with no sessions and no rooms left, and stops following its changes.

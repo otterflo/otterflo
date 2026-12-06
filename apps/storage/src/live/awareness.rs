@@ -2,9 +2,11 @@
 //! positions in the y-protocols awareness format.
 //!
 //! The server never reads what an entry says, only whose it is: an entry's `user.userId` must be
-//! its session's person, and a session may only update the client ids it introduced. Entries go
-//! for everyone when their session leaves or drops. Clocks follow y-protocols: an entry replaces
-//! one with a lower clock, and a `null` state with the same clock removes it.
+//! its session's person, its `session` (when it names one) the session itself, and a session may
+//! only update the client ids it introduced, at most [`CLIENTS_PER_SESSION`] of them, with states
+//! of at most [`STATE_BYTES`]. Entries go for everyone when their session leaves or drops. Clocks
+//! follow y-protocols: an entry replaces one with a lower clock, and a `null` state with the same
+//! clock removes it.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -21,6 +23,12 @@ const NULL: &str = "null";
 /// Clients renew their entries every 15 seconds and drop others' after 30 without one; entries
 /// older than this aren't sent to a session that joins.
 pub const STALE_AFTER: Duration = Duration::from_secs(30);
+
+/// Client ids one session may introduce in a room (a tab has one per room; a few for reloads).
+pub const CLIENTS_PER_SESSION: usize = 4;
+
+/// The largest state an entry may carry, as JSON.
+pub const STATE_BYTES: usize = 16 * 1024;
 
 struct Entry {
     clock: u32,
@@ -51,7 +59,8 @@ impl Awareness {
         let mut accepted = HashMap::new();
         for (client, entry) in update.clients {
             let removal = entry.json.as_ref() == NULL;
-            if !removal && !names(&entry.json, user_id) {
+            if !removal && (entry.json.len() > STATE_BYTES || !names(&entry.json, user_id, session))
+            {
                 continue;
             }
             let take = match self.entries.get(&client) {
@@ -60,8 +69,9 @@ impl Awareness {
                     current.clock < entry.clock
                         || (removal && current.clock == entry.clock && current.state.is_some())
                 }
-                // A removal of something the room never had: nothing to pass on.
-                None => !removal,
+                // A removal of something the room never had: nothing to pass on. A new client
+                // id only while the session has fewer than it may.
+                None => !removal && self.owned_by(session) < CLIENTS_PER_SESSION,
             };
             if !take {
                 continue;
@@ -125,24 +135,41 @@ impl Awareness {
     pub fn clear(&mut self) {
         self.entries.clear();
     }
+
+    fn owned_by(&self, session: &str) -> usize {
+        self.entries
+            .values()
+            .filter(|entry| &*entry.owner == session)
+            .count()
+    }
 }
 
-/// Whether an entry's state says it is `user_id`'s (`{"user": {"userId": …}}`).
-fn names(state: &str, user_id: &str) -> bool {
+/// Whether an entry's state is `user_id`'s (`{"user": {"userId": …}}`) and, when it names a
+/// session (`"session": …`), that it's this one.
+fn names(state: &str, user_id: &str, session: &str) -> bool {
     #[derive(Deserialize)]
     struct State {
         user: Option<User>,
+        #[serde(default)]
+        session: Option<serde_json::Value>,
     }
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     struct User {
         user_id: Option<String>,
     }
-    serde_json::from_str::<State>(state)
-        .ok()
-        .and_then(|state| state.user)
+    let Ok(state) = serde_json::from_str::<State>(state) else {
+        return false;
+    };
+    let person = state
+        .user
         .and_then(|user| user.user_id)
-        .is_some_and(|id| id == user_id)
+        .is_some_and(|id| id == user_id);
+    let own_session = match &state.session {
+        None | Some(serde_json::Value::Null) => true,
+        Some(named) => named.as_str() == Some(session),
+    };
+    person && own_session
 }
 
 #[cfg(test)]
@@ -179,6 +206,33 @@ mod tests {
 
     const SAM: &str = r#"{"user":{"userId":"u_sam","name":"Sam Taylor"},"cursor":null}"#;
     const ALEX: &str = r#"{"user":{"userId":"u_alex","name":"Alex Morgan"}}"#;
+
+    #[test]
+    fn a_session_holds_a_few_small_entries() {
+        let now = Instant::now();
+        let mut room = Awareness::default();
+        let sam: Arc<str> = Arc::from("s_sam");
+        let many: Vec<(u64, u32, &str)> = (1..=6).map(|client| (client, 1, SAM)).collect();
+        let passed = clients(room.apply(&sam, "u_sam", update(&many), now));
+        assert_eq!(passed.len(), CLIENTS_PER_SESSION);
+        // Once one is removed and forgotten, another may come in.
+        let big = format!(
+            r#"{{"user":{{"userId":"u_sam"}},"pad":"{}"}}"#,
+            "x".repeat(STATE_BYTES)
+        );
+        assert!(
+            room.apply(&sam, "u_sam", update(&[(1, 2, &big)]), now)
+                .is_none()
+        );
+        assert_eq!(
+            room.remove_session("s_sam").map(|u| u.clients.len()),
+            Some(4)
+        );
+        assert_eq!(
+            clients(room.apply(&sam, "u_sam", update(&[(9, 1, SAM)]), now)).len(),
+            1
+        );
+    }
 
     #[test]
     fn only_a_sessions_own_entries_for_its_own_person() {
@@ -232,6 +286,19 @@ mod tests {
             [(1, 2, NULL.to_string())]
         );
         assert_eq!(clients(room.current(now)), [(2, 1, ALEX.to_string())]);
+
+        // An entry naming another session is dropped; naming its own is fine.
+        let elsewhere = r#"{"user":{"userId":"u_sam"},"session":"s_alex"}"#;
+        assert!(
+            room.apply(&sam, "u_sam", update(&[(4, 1, elsewhere)]), now)
+                .is_none()
+        );
+        let own = r#"{"user":{"userId":"u_sam"},"session":"s_sam"}"#;
+        assert_eq!(
+            clients(room.apply(&sam, "u_sam", update(&[(4, 1, own)]), now)),
+            [(4, 1, own.to_string())]
+        );
+        room.apply(&sam, "u_sam", update(&[(4, 1, NULL)]), now);
 
         // Leaving removes the rest, one clock on, and frees the client ids.
         assert_eq!(

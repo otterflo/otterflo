@@ -27,7 +27,7 @@ use yrs::sync::SyncMessage;
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{
-    Doc, GetString, Map, ReadTxn, StateVector, Text, Transact, Update, XmlElementPrelim,
+    Doc, GetString, Map, ReadTxn, StateVector, Text, Transact, Update, Xml, XmlElementPrelim,
     XmlFragment, XmlOut, XmlTextPrelim,
 };
 
@@ -1682,4 +1682,456 @@ async fn snapshot_rows_lease_and_sweep() {
         }
     }
     assert_eq!(kept, ["clean-new.md", "dirty-old.md", "held.md"]);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The security review's findings (each test fails without its fix)
+// ---------------------------------------------------------------------------------------------
+
+/// The page a security review's crafted update was made against: two clients' paragraphs,
+/// headings, a map and a text, merged.
+fn crafted_against() -> Vec<u8> {
+    let one = |client: u64, who: &str| {
+        let doc = Doc::with_client_id(client);
+        let page = doc.get_or_insert_xml_fragment("page");
+        let meta = doc.get_or_insert_map("meta");
+        let text = doc.get_or_insert_text("t");
+        {
+            let mut txn = doc.transact_mut();
+            let paragraph = page.insert(&mut txn, 0, XmlElementPrelim::empty("paragraph"));
+            let words = paragraph.insert(
+                &mut txn,
+                0,
+                XmlTextPrelim::new(format!("hello {who} world")),
+            );
+            words.insert(&mut txn, 2, "zz");
+            words.remove_range(&mut txn, 1, 3);
+            meta.insert(&mut txn, "generation", format!("g-{who}"));
+            meta.insert(&mut txn, "n", 3);
+            text.insert(&mut txn, 0, "abcdef");
+            text.remove_range(&mut txn, 2, 2);
+            let heading = page.insert(&mut txn, 1, XmlElementPrelim::empty("heading"));
+            heading.insert_attribute(&mut txn, "level", "2");
+        }
+        whole(&doc)
+    };
+    let merged = Doc::new();
+    apply(&merged, &one(11, "a"));
+    apply(&merged, &one(22, "b"));
+    whole(&merged)
+}
+
+/// 152 bytes that decode, wait on changes the page doesn't have, and made yrs 0.28.2 panic the
+/// next time the room encoded its document (a step 2, a snapshot).
+const CRAFTED: &str = "010d0b000701047061670a030970617261677261706807000b000604000b010168810b0201840b030b6c6c6f206120776f726c64c1fe0b6172616772030b04022801046d6574610a67656e65726174696f6e017703672d612801046d657461016e017d0304010174026162810b1402840b16026566870b00030706656164696e6728000b19056c6576656c01770132010b0303010f021502";
+
+fn unhex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// Finding 1: a crafted update never takes the room down. Its waiting part is refused, and the
+/// room answers step 1, writes its snapshot and takes new sessions as before.
+#[tokio::test]
+async fn a_crafted_update_never_breaks_the_room() {
+    let (app, addr) = start(fast()).await;
+    let marketing = app.root("Marketing").await;
+    let plan = file(&app, marketing, "Plan.md", "hello").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    let generation = room["generation"].clone();
+    let page = crafted_against();
+    alex.send(json!({ "t": "seed", "node": plan, "generation": generation, "update": STANDARD.encode(&page) }))
+        .await;
+    assert_eq!(alex.json_for("room", plan).await["seeding"], false);
+    let alex_doc = Doc::new();
+    sync(&mut alex, &alex_doc, plan).await;
+
+    alex.send_frame(SYNC, plan, &update(unhex(CRAFTED))).await;
+    assert_eq!(alex.error().await["code"], "invalid");
+
+    // A new session joins and syncs; a member asks for everything again.
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    sam.join(plan, "page").await;
+    let sam_doc = Doc::new();
+    sync(&mut sam, &sam_doc, plan).await;
+    assert_eq!(whole(&sam_doc), whole(&alex_doc));
+    alex.send_frame(SYNC, plan, &step1(&Doc::new())).await;
+    let answer = alex.frame(SYNC, plan).await;
+    assert!(matches!(
+        SyncMessage::decode_v1(&answer).unwrap(),
+        SyncMessage::SyncStep2(_)
+    ));
+    // Edits still pass, and the snapshot is written.
+    let typed = type_in(&alex_doc, 0, "Still ");
+    alex.send_frame(SYNC, plan, &update(typed)).await;
+    receive(&mut sam, &sam_doc, plan).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (stored,): (Vec<u8>,) =
+        sqlx::query_as("SELECT state FROM storage.live_rooms WHERE node_id = $1")
+            .bind(plan)
+            .fetch_one(&app.db.pool)
+            .await
+            .unwrap();
+    let reloaded = Doc::new();
+    apply(&reloaded, &stored);
+    assert_eq!(page_text(&reloaded), page_text(&alex_doc));
+}
+
+/// Finding 2: a session that stops reading is dropped once it falls behind, rather than holding
+/// frames and blocking its pings and token checks.
+#[tokio::test]
+async fn a_session_that_stops_reading_is_dropped() {
+    let mut live = fast();
+    live.limits.queued_bytes = 256 * 1024;
+    live.limits.state_bytes = 64 * 1024 * 1024;
+    live.limits.workspace_state_bytes = 64 * 1024 * 1024;
+    live.timings.write_timeout = Duration::from_millis(500);
+    let (app, addr) = start(live).await;
+    let marketing = app.root("Marketing").await;
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    let sam_session = sam.session.clone();
+    let room = alex.join(plan, "page").await;
+    let alex_doc = seed(&mut alex, &room, "Hello").await;
+    sam.join(plan, "page").await;
+    let sam_doc = Doc::new();
+    sync(&mut sam, &sam_doc, plan).await;
+
+    // Sam reads nothing more; Alex types 24 MiB.
+    for _ in 0..24 {
+        let typed = type_in(&alex_doc, 0, &"x".repeat(1024 * 1024));
+        alex.send_frame(SYNC, plan, &update(typed)).await;
+    }
+    alex.about(|p| p["session"] == sam_session.as_str() && p["state"] == "reconnecting")
+        .await;
+    drop(sam);
+}
+
+/// Finding 2: a person's sockets, and the rooms they're in, are capped; so are the rooms a
+/// workspace holds, where empty ones close early to make way.
+#[tokio::test]
+async fn sockets_and_rooms_are_capped() {
+    let mut live = fast();
+    live.limits.sockets_per_person = 2;
+    live.limits.rooms_per_person = 2;
+    live.limits.rooms_per_workspace = 3;
+    let (app, addr) = start(live).await;
+    let marketing = app.root("Marketing").await;
+    let one = file(&app, marketing, "One.md", "1").await;
+    let two = file(&app, marketing, "Two.md", "2").await;
+    let three = file(&app, marketing, "Three.md", "3").await;
+    let four = file(&app, marketing, "Four.md", "4").await;
+    let alex_token = person(&app, "u_alex", "Alex Morgan", &everywhere());
+    let mut alex = Client::connect(addr, &alex_token, "tab-alex-1", view(None)).await;
+    let mut second = Client::connect(addr, &alex_token, "tab-alex-2", view(None)).await;
+    assert_eq!(
+        close_code(&mut open_hello(addr, &alex_token, "tab-alex-3").await).await,
+        1013
+    );
+
+    // Two rooms for Alex, across both sockets; the workspace could still open a third.
+    alex.join(one, "presence").await;
+    second.join(two, "presence").await;
+    alex.send(json!({ "t": "join", "node": three, "kind": "presence" }))
+        .await;
+    assert_eq!(alex.error().await["code"], "too_many_rooms");
+
+    // The workspace holds three rooms, all in use: a fourth waits, then gives up.
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    sam.join(three, "presence").await;
+    sam.send(json!({ "t": "join", "node": four, "kind": "presence" }))
+        .await;
+    assert_eq!(sam.error().await["code"], "too_many_rooms");
+    // Once one is empty, it closes early and the fourth opens.
+    second.send(json!({ "t": "leave", "node": two })).await;
+    assert_eq!(sam.join(four, "presence").await["kind"], "presence");
+}
+
+/// Opens a socket and says hello, for a connection the server may refuse after it.
+async fn open_hello(addr: SocketAddr, token: &str, tab: &str) -> Socket {
+    let mut socket = open(addr, token).await;
+    socket
+        .send(Message::text(
+            json!({ "t": "hello", "tab": tab, "app": "web", "state": "active", "view": { "activity": "files" } })
+                .to_string(),
+        ))
+        .await
+        .unwrap();
+    socket
+}
+
+/// Finding 2: a workspace's pages share a memory budget; a page that takes it past the budget
+/// stops taking edits.
+#[tokio::test]
+async fn pages_share_a_memory_budget() {
+    let mut live = fast();
+    live.limits.workspace_state_bytes = 8 * 1024;
+    let (app, addr) = start(live).await;
+    let marketing = app.root("Marketing").await;
+    let one = file(&app, marketing, "One.md", "1").await;
+    let two = file(&app, marketing, "Two.md", "2").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let room = alex.join(one, "page").await;
+    seed(&mut alex, &room, &"a".repeat(5000)).await;
+    let room = alex.join(two, "page").await;
+    let generation = room["generation"].as_str().unwrap();
+    let big = built(&"b".repeat(5000), generation, 1);
+    alex.send(json!({ "t": "seed", "node": two, "generation": generation, "update": STANDARD.encode(whole(&big)) }))
+        .await;
+    assert_eq!(alex.json_for("left", two).await["reason"], "too_large");
+}
+
+/// Finding 3: a room writes its snapshot when it changed, not every time its last session
+/// leaves, so leaving and joining again doesn't write the page over and over.
+#[tokio::test]
+async fn leaving_writes_only_what_changed() {
+    let (app, addr) = start(fast()).await;
+    let marketing = app.root("Marketing").await;
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    let generation = room["generation"].clone();
+    seed(&mut alex, &room, "Hello").await;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    let written = || async {
+        let (at,): (chrono::DateTime<chrono::Utc>,) =
+            sqlx::query_as("SELECT updated_at FROM storage.live_rooms WHERE node_id = $1")
+                .bind(plan)
+                .fetch_one(&app.db.pool)
+                .await
+                .unwrap();
+        at
+    };
+    let before = written().await;
+    for _ in 0..5 {
+        alex.send(json!({ "t": "leave", "node": plan })).await;
+        alex.send(json!({ "t": "join", "node": plan, "kind": "page", "body": "whole", "have": { "generation": generation } }))
+            .await;
+        alex.json_for("room", plan).await;
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert_eq!(written().await, before);
+}
+
+/// Finding 4: when a join finds the file in another root, the room checks everyone in it again,
+/// even with no move event (here, an instance that hears no change events at all).
+#[tokio::test]
+async fn a_room_rechecks_everyone_when_its_file_moves() {
+    let app = TestApp::with(Options {
+        live: fast(),
+        ..Options::default()
+    })
+    .await;
+    let marketing = app.root("Marketing").await;
+    let private = uuid::Builder::from_custom_bytes(*Uuid::new_v4().as_bytes()).into_uuid();
+    let made = app
+        .internal(
+            Method::POST,
+            &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
+            json!({ "rootId": private, "name": "My files", "private": true }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+
+    // An instance without the change listener: only its rooms' own lookups see the move.
+    let tokens = TokenVerifier::fixed(&app.signer.jwks_json(), ISSUER, AUDIENCE).unwrap();
+    let mut quiet = AppState::new(
+        app.db.pool.clone(),
+        Arc::new(InMemory::new()),
+        tokens,
+        SERVICE_TOKEN,
+        false,
+    );
+    quiet.live = Arc::new(Live::new(fast()));
+    let addr = serve(router(quiet.clone())).await;
+
+    let alex_token = person(
+        &app,
+        "u_alex",
+        "Alex Morgan",
+        &[("*".into(), ALL), (private.to_string(), ALL)],
+    );
+    let mut alex = Client::connect(addr, &alex_token, "tab-alex-1", view(None)).await;
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    seed(&mut alex, &room, "Hello").await;
+    sam.join(plan, "page").await;
+
+    // Into Alex's private root; Sam's "*" never reaches it.
+    let mut spec = app.spec();
+    spec.roots = [
+        ("*".to_string(), ALL.iter().map(|a| a.to_string()).collect()),
+        (
+            private.to_string(),
+            ALL.iter().map(|a| a.to_string()).collect(),
+        ),
+    ]
+    .into();
+    let mover = app.signer.mint(&spec).unwrap();
+    let ticket = app.ticket(plan, marketing, private, private);
+    let moved = app.move_node(&mover, plan, private, Some(&ticket)).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+
+    alex.send(json!({ "t": "join", "node": plan, "kind": "page", "body": "whole", "have": { "generation": room["generation"] } }))
+        .await;
+    assert_eq!(alex.json_for("room", plan).await["readOnly"], false);
+    assert_eq!(sam.json_for("left", plan).await["reason"], "forbidden");
+    quiet.shutdown.cancel();
+}
+
+/// Finding 5: every frame counts against a rate: unknown messages, ones that don't parse, and
+/// binary frames on no channel.
+#[tokio::test]
+async fn every_frame_counts_against_a_rate() {
+    let mut live = fast();
+    live.rates = Rates {
+        other: Rate::new(1.0, 3.0),
+        ..Rates::default()
+    };
+    let (app, addr) = start(live).await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    alex.send(json!({ "t": "wave" })).await;
+    alex.socket.send(Message::text("not json")).await.unwrap();
+    alex.socket
+        .send(Message::binary(vec![9u8; 20]))
+        .await
+        .unwrap();
+    alex.send(json!({ "t": "wave" })).await;
+    assert_eq!(alex.json("error").await["code"], "invalid");
+    assert_eq!(alex.json("error").await["code"], "invalid");
+    assert_eq!(alex.json("error").await["code"], "rate_limited");
+    assert_eq!(alex.close_code().await, 4429);
+}
+
+/// Finding 6: a session that may only read never starts an idle page over with another body.
+#[tokio::test]
+async fn a_reader_never_restarts_a_page() {
+    let (app, addr) = start(fast()).await;
+    let marketing = app.root("Marketing").await;
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let alex_token = person(&app, "u_alex", "Alex Morgan", &everywhere());
+    let mut alex = Client::connect(addr, &alex_token, "tab-alex-1", view(None)).await;
+    let room = alex.join(plan, "page").await;
+    let generation = room["generation"].clone();
+    seed(&mut alex, &room, "Hello").await;
+    alex.send(json!({ "t": "leave", "node": plan })).await;
+
+    let mut dana = Client::connect(
+        addr,
+        &person(
+            &app,
+            "u_dana",
+            "Dana Brooks",
+            &[(marketing.to_string(), READ)],
+        ),
+        "tab-dana-1",
+        view(None),
+    )
+    .await;
+    dana.send(json!({ "t": "join", "node": plan, "kind": "page", "body": "description" }))
+        .await;
+    assert_eq!(dana.error().await["code"], "body_mismatch");
+    alex.send(json!({ "t": "join", "node": plan, "kind": "page", "body": "whole", "have": { "generation": generation } }))
+        .await;
+    let back = alex.json_for("room", plan).await;
+    assert_eq!(
+        (back["generation"].clone(), back["seeding"].clone()),
+        (generation, json!(false))
+    );
+}
+
+/// Finding 8: an awareness entry may name only its own session.
+#[tokio::test]
+async fn awareness_names_only_its_own_session() {
+    let (app, addr) = start(fast()).await;
+    let marketing = app.root("Marketing").await;
+    let design = file(&app, marketing, "Home.design.json", "{}").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    alex.join(design, "presence").await;
+    sam.join(design, "presence").await;
+    let posing =
+        json!({ "user": { "userId": "u_alex", "name": "Alex Morgan" }, "session": sam.session });
+    alex.send_frame(AWARENESS, design, &awareness(&[(21, 1, posing)]))
+        .await;
+    sam.quiet("awareness", Duration::from_millis(300), |m| {
+        matches!(m, Message::Binary(_))
+    })
+    .await;
+    let own =
+        json!({ "user": { "userId": "u_alex", "name": "Alex Morgan" }, "session": alex.session });
+    alex.send_frame(AWARENESS, design, &awareness(&[(22, 1, own)]))
+        .await;
+    sam.frame(AWARENESS, design).await;
 }

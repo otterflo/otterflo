@@ -7,11 +7,17 @@
 //! room didn't save reach it from the change feed and go to the writer to merge. The document is
 //! kept in `storage.live_rooms` while the room is open and for a while after.
 //!
+//! Everything yrs does with what a client sent runs under `catch_unwind`. The room never keeps
+//! changes that wait on others it doesn't have (yrs can't always encode those again), and a
+//! document yrs fails on is let go without being saved: its sessions rejoin from the last
+//! snapshot, and a drop guard takes the room out of the registry however its task ends.
+//!
 //! Logs name nodes and sessions, never what a document or an awareness entry says.
 
 use std::collections::HashSet;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
@@ -22,7 +28,7 @@ use uuid::Uuid;
 use yrs::sync::{AwarenessUpdate, SyncMessage};
 use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
+use yrs::{Doc, ReadTxn, StateVector, Transact, Update, WriteTxn};
 
 use super::Live;
 use super::awareness::Awareness;
@@ -50,6 +56,8 @@ pub struct RoomHandle {
     /// Tells this room apart from a later one for the same node.
     pub id: u64,
     tx: mpsc::Sender<RoomMsg>,
+    /// Set while nobody is in the room.
+    empty: Arc<AtomicBool>,
 }
 
 impl RoomHandle {
@@ -57,15 +65,18 @@ impl RoomHandle {
     pub async fn send(&self, message: RoomMsg) -> bool {
         self.tx.send(message).await.is_ok()
     }
-}
 
-/// What a session found out about the node before joining.
-#[derive(Debug, Clone, Copy)]
-pub struct NodeInfo {
-    pub root: Uuid,
-    pub version: Option<i32>,
-    /// Inside a repo folder, where nothing is written through the API.
-    pub in_repo: bool,
+    /// Sends a message, waiting at most `wait` for room in the inbox.
+    pub async fn send_within(&self, message: RoomMsg, wait: Duration) -> bool {
+        self.tx.send_timeout(message, wait).await.is_ok()
+    }
+
+    /// Asks an empty room to close now rather than at the end of its linger.
+    pub fn evict_if_empty(&self) {
+        if self.empty.load(Ordering::Relaxed) {
+            let _ = self.tx.try_send(RoomMsg::Evict);
+        }
+    }
 }
 
 pub struct JoinRequest {
@@ -78,7 +89,6 @@ pub struct JoinRequest {
     pub body: Option<Body>,
     pub have: Option<Have>,
     pub state: PresenceState,
-    pub info: NodeInfo,
     pub reply: oneshot::Sender<JoinReply>,
 }
 
@@ -125,6 +135,8 @@ pub enum RoomMsg {
     /// A folder above may have been deleted or moved: look at the node again.
     Recheck,
     Saved(Box<SaveDone>),
+    /// Close now if empty: the workspace needs the room for another file.
+    Evict,
 }
 
 /// A save the room started, finished.
@@ -138,7 +150,15 @@ pub fn spawn(state: AppState, workspace: Arc<Workspace>, node: Uuid) -> RoomHand
     let (tx, rx) = mpsc::channel(INBOX);
     let live = state.live.clone();
     let id = live.next_id();
+    let empty = Arc::new(AtomicBool::new(true));
     live.room_started();
+    let exit = Exit {
+        live: live.clone(),
+        workspace: workspace.clone(),
+        node,
+        id,
+        charged: Arc::new(AtomicUsize::new(0)),
+    };
     let room = Room {
         me: tx.downgrade(),
         workspace_id: workspace.id,
@@ -149,6 +169,7 @@ pub fn spawn(state: AppState, workspace: Arc<Workspace>, node: Uuid) -> RoomHand
         node,
         root: node,
         in_repo: false,
+        looked_up: false,
         known_version: None,
         members: Vec::new(),
         next_order: 0,
@@ -156,10 +177,37 @@ pub fn spawn(state: AppState, workspace: Arc<Workspace>, node: Uuid) -> RoomHand
         page: None,
         // Empty from the start: a room nobody gets into (a refused join) closes after the linger.
         empty_since: Some(Instant::now()),
+        empty: empty.clone(),
+        evicted: false,
         done: false,
+        exit,
     };
     tokio::spawn(room.run(rx));
-    RoomHandle { id, tx }
+    RoomHandle { id, tx, empty }
+}
+
+/// Whatever ends a room's task, a return or a panic, this takes the room out of the registry,
+/// gives back the memory budget its page held, and counts the room as gone.
+struct Exit {
+    live: Arc<Live>,
+    workspace: Arc<Workspace>,
+    node: Uuid,
+    id: u64,
+    /// The bytes of state budget the page holds.
+    charged: Arc<AtomicUsize>,
+}
+
+impl Drop for Exit {
+    fn drop(&mut self) {
+        self.workspace.unregister_if(self.node, self.id, || false);
+        let charged = self.charged.swap(0, Ordering::Relaxed);
+        self.workspace
+            .state_held
+            .fetch_sub(charged, Ordering::Relaxed);
+        self.live.state_held.fetch_sub(charged, Ordering::Relaxed);
+        self.live.room_finished();
+        self.live.retire_if_idle(&self.workspace);
+    }
 }
 
 struct Member {
@@ -234,7 +282,8 @@ struct Page {
     /// The snapshot is behind.
     changed: bool,
     last_write: Instant,
-    /// About how big the document is as one update.
+    /// About how big the document is as one update: every byte the room took since it last
+    /// measured.
     estimate: usize,
     lease_until: DateTime<Utc>,
     renewed: Instant,
@@ -296,48 +345,95 @@ impl Page {
     }
 }
 
+/// Runs `work`, turning a panic into `None`.
+fn guarded<T>(work: impl FnOnce() -> T) -> Option<T> {
+    catch_unwind(AssertUnwindSafe(work)).ok()
+}
+
 /// A Yjs update, read without ever panicking on what a client sent.
 fn decode_update(bytes: &[u8]) -> Option<Update> {
-    catch_unwind(AssertUnwindSafe(|| Update::decode_v1(bytes)))
-        .ok()?
-        .ok()
+    guarded(|| Update::decode_v1(bytes))?.ok()
 }
 
 fn decode_sync(bytes: &[u8]) -> Option<SyncMessage> {
-    catch_unwind(AssertUnwindSafe(|| SyncMessage::decode_v1(bytes)))
-        .ok()?
-        .ok()
+    guarded(|| SyncMessage::decode_v1(bytes))?.ok()
 }
 
 fn decode_awareness(bytes: &[u8]) -> Option<AwarenessUpdate> {
-    catch_unwind(AssertUnwindSafe(|| AwarenessUpdate::decode_v1(bytes)))
-        .ok()?
-        .ok()
+    guarded(|| AwarenessUpdate::decode_v1(bytes))?.ok()
 }
 
-/// A document built from one update.
+/// What applying an update did.
+#[derive(Debug, PartialEq, Eq)]
+enum Applied {
+    /// What it changed, as one update (`None`: nothing new). `partly`: yrs refused part of it,
+    /// or part of it waited on changes the document doesn't have, which the room dropped.
+    Done {
+        changes: Option<Vec<u8>>,
+        partly: bool,
+    },
+    /// yrs refused it and nothing changed.
+    Refused,
+    /// yrs panicked: the document can't be trusted any more.
+    Broken,
+}
+
+/// Applies an update. yrs keeps what waits on missing changes and can't always encode it again
+/// (a crafted update once made the next encode panic), so the room drops it at once:
+/// `prune_pending` takes it out of the store before merging it, so even a panic there leaves the
+/// document clean. A client's updates arrive in order on one socket, so nothing it sends
+/// honestly ever waits.
+fn apply(doc: &Doc, update: Update) -> Applied {
+    guarded(|| {
+        let mut txn = doc.transact_mut();
+        let refused = txn.apply_update(update).is_err();
+        let waiting = txn.has_missing_updates();
+        if waiting {
+            guarded(|| {
+                txn.prune_pending();
+            });
+        }
+        let changes = txn.has_changes().then(|| txn.encode_update_v1());
+        if refused && changes.is_none() {
+            Applied::Refused
+        } else {
+            Applied::Done {
+                changes,
+                partly: refused || waiting,
+            }
+        }
+    })
+    .unwrap_or(Applied::Broken)
+}
+
+/// A document built from one whole update (a seed, a snapshot): nothing in it may be missing.
 fn document(state: &[u8]) -> Option<Doc> {
     let update = decode_update(state)?;
     let doc = Doc::new();
-    doc.transact_mut().apply_update(update).ok()?;
+    match apply(&doc, update) {
+        Applied::Done { partly: false, .. } => {}
+        _ => return None,
+    }
+    full_state(&doc)?;
     Some(doc)
 }
 
-/// Applies an update; what it changed, as one update, if anything.
-fn apply(doc: &Doc, update: Update) -> Result<Option<Vec<u8>>, ()> {
-    let mut txn = doc.transact_mut();
-    txn.apply_update(update).map_err(|_| ())?;
-    Ok(txn.has_changes().then(|| txn.encode_update_v1()))
+/// The document as one update; `None` when yrs fails on it.
+fn full_state(doc: &Doc) -> Option<Vec<u8>> {
+    guarded(|| {
+        doc.transact()
+            .encode_state_as_update_v1(&StateVector::default())
+    })
 }
 
-fn full_state(doc: &Doc) -> Vec<u8> {
-    doc.transact()
-        .encode_state_as_update_v1(&StateVector::default())
+/// What a session with `state_vector` is missing (sync step 2); `None` when yrs fails.
+fn missing(doc: &Doc, state_vector: &StateVector) -> Option<Vec<u8>> {
+    guarded(|| doc.transact().encode_state_as_update_v1(state_vector))
 }
 
-fn step1(node: Uuid, doc: &Doc) -> Bytes {
-    let message = SyncMessage::SyncStep1(doc.transact().state_vector());
-    wire::frame(wire::SYNC, node, &message.encode_v1())
+fn step1(node: Uuid, doc: &Doc) -> Option<Bytes> {
+    let message = guarded(|| SyncMessage::SyncStep1(doc.transact().state_vector()).encode_v1())?;
+    Some(wire::frame(wire::SYNC, node, &message))
 }
 
 struct Room {
@@ -349,8 +445,10 @@ struct Room {
     me: mpsc::WeakSender<RoomMsg>,
     id: u64,
     node: Uuid,
+    /// Where the node is, from the room's own lookups.
     root: Uuid,
     in_repo: bool,
+    looked_up: bool,
     /// The file's newest version the room knows of.
     known_version: Option<i32>,
     members: Vec<Member>,
@@ -358,8 +456,12 @@ struct Room {
     awareness: Awareness,
     page: Option<Page>,
     empty_since: Option<Instant>,
+    empty: Arc<AtomicBool>,
+    /// Asked to close early, to make way for another room.
+    evicted: bool,
     /// The room is finished (its file was deleted).
     done: bool,
+    exit: Exit,
 }
 
 impl Room {
@@ -379,6 +481,7 @@ impl Room {
                     break;
                 }
             }
+            self.empty.store(self.members.is_empty(), Ordering::Relaxed);
             if self.done {
                 break;
             }
@@ -387,12 +490,11 @@ impl Room {
             }
         }
         // Out of the registry first, so sessions open a new room; what's still queued here is
-        // dropped (a join gets no answer, and its session opens the room again).
+        // dropped (a join gets no answer, and its session opens the room again). The drop guard
+        // does the rest.
         self.workspace.unregister_if(self.node, self.id, || false);
         rx.close();
         while rx.try_recv().is_ok() {}
-        self.live.room_finished();
-        self.live.retire_if_idle(&self.workspace);
     }
 
     async fn handle(&mut self, message: RoomMsg) {
@@ -431,11 +533,52 @@ impl Room {
             RoomMsg::Event(event) => self.event(event).await,
             RoomMsg::Recheck => self.recheck().await,
             RoomMsg::Saved(done) => self.saved(*done).await,
+            RoomMsg::Evict => self.evicted = self.members.is_empty(),
         }
     }
 
     fn index(&self, session: &Arc<str>) -> Option<usize> {
         self.members.iter().position(|m| &m.session == session)
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Where the node is
+    // -----------------------------------------------------------------------------------------
+
+    /// Looks the node up: its root, whether it's in a repo folder, its version. When the room
+    /// already knew where it was and anything changed, every member's access is checked again.
+    /// `Ok(false)` when the node is gone.
+    async fn refresh_node(&mut self) -> Result<bool, sqlx::Error> {
+        let found = {
+            let mut conn = self.state.db.acquire().await?;
+            match db::live_node(&mut conn, self.workspace_id, self.node).await? {
+                Some(node) => {
+                    let in_repo = node.is_file()
+                        && repo_folders::refuse_inside(&mut conn, self.workspace_id, node.id)
+                            .await
+                            .is_err();
+                    Some((node.root_id, in_repo, node.version))
+                }
+                None => None,
+            }
+        };
+        let Some((root, in_repo, version)) = found else {
+            return Ok(false);
+        };
+        if let Some(version) = version {
+            self.known_version = Some(self.known_version.map_or(version, |k| k.max(version)));
+        }
+        let moved = self.looked_up && (root != self.root || in_repo != self.in_repo);
+        self.root = root;
+        self.in_repo = in_repo;
+        self.looked_up = true;
+        if moved {
+            let sessions: Vec<Arc<str>> = self.members.iter().map(|m| m.session.clone()).collect();
+            for session in sessions {
+                self.check_access(&session).await;
+            }
+        }
+        Ok(true)
     }
 
     // -----------------------------------------------------------------------------------------
@@ -454,18 +597,45 @@ impl Room {
             ));
             return;
         }
-        self.root = request.info.root;
-        self.in_repo = request.info.in_repo;
-        if let Some(version) = request.info.version {
-            self.known_version = Some(self.known_version.map_or(version, |k| k.max(version)));
+        // The room's own lookup, never the joiner's: the node may have moved since.
+        match self.refresh_node().await {
+            Ok(true) => {}
+            Ok(false) => {
+                let _ = request
+                    .reply
+                    .send(JoinReply::Refused(Code::NotFound, "Node not found".into()));
+                self.deleted().await;
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, node = %self.node, "could not look a live room's file up");
+                let _ = request.reply.send(JoinReply::Refused(
+                    Code::Unavailable,
+                    "The database is not reachable; try again".into(),
+                ));
+                return;
+            }
         }
+        if !request.access.can(self.root, Action::List) {
+            let _ = request
+                .reply
+                .send(JoinReply::Refused(Code::NotFound, "Node not found".into()));
+            return;
+        }
+        if !request.access.can(self.root, Action::Read) {
+            let _ = request.reply.send(JoinReply::Refused(
+                Code::Forbidden,
+                "You can't read files in this team folder".into(),
+            ));
+            return;
+        }
+        let can_write = !self.in_repo && request.access.can(self.root, Action::Write);
         if request.kind == Kind::Page
-            && let Err(reply) = self.open_page(&request).await
+            && let Err(reply) = self.open_page(&request, can_write).await
         {
             let _ = request.reply.send(reply);
             return;
         }
-        let can_write = !self.in_repo && request.access.can(self.root, Action::Write);
         let order = self.next_order;
         self.next_order += 1;
         self.members.push(Member {
@@ -482,6 +652,7 @@ impl Room {
             last_edit: None,
         });
         self.empty_since = None;
+        self.evicted = false;
         let i = self.members.len() - 1;
         if request.reply.send(JoinReply::Joined).is_err() {
             // The session went away while it waited.
@@ -490,25 +661,36 @@ impl Room {
         }
         // A page waiting for its document: the first joiner who may write builds it.
         self.offer_seed(i);
-        self.introduce(i);
+        if !self.introduce(i) {
+            self.broken().await;
+            return;
+        }
         tracing::info!(node = %self.node, session = %request.session, kind = ?request.kind, "joined a live room");
         self.elect();
     }
 
-    /// Opens the page if the room has none, and checks the join's body and generation.
-    async fn open_page(&mut self, request: &JoinRequest) -> Result<(), JoinReply> {
+    /// Opens the page if the room has none, and checks the join's body and generation. Only a
+    /// joiner who may write starts an idle page over with another body.
+    async fn open_page(&mut self, request: &JoinRequest, can_write: bool) -> Result<(), JoinReply> {
         let body = request.body.unwrap_or(Body::Whole);
         if self.page.is_none() {
-            self.page = Some(self.load_page(body).await?);
+            let page = self.load_page(body).await?;
+            self.charge(page.estimate);
+            self.page = Some(page);
+            if self.over_budget() {
+                self.drop_page_for_budget().await;
+                return Err(budget_refusal());
+            }
         }
         let page_members = self.members.iter().filter(|m| m.kind == Kind::Page).count();
         let Some(page) = self.page.as_mut() else {
             return Err(JoinReply::Refused(Code::Unavailable, "Try again".into()));
         };
         if page.body != body {
-            if page_members == 0 && !page.dirty && page.saving.is_none() {
+            if can_write && page_members == 0 && !page.dirty && page.saving.is_none() {
                 // Nobody is in the page and nothing is unsaved: start over with the new body.
                 page.restart(body);
+                self.charge(0);
             } else {
                 return Err(JoinReply::Refused(
                     Code::BodyMismatch,
@@ -516,6 +698,7 @@ impl Room {
                 ));
             }
         }
+        let page = self.page.as_ref().expect("opened above");
         if let Some(have) = request.have
             && (page.doc.is_none() || have.generation != page.generation)
         {
@@ -535,6 +718,11 @@ impl Room {
                 "The database is not reachable; try again".into(),
             )
         };
+        // No new page while the workspace's (or the instance's) pages hold all they may.
+        if self.over_budget() {
+            self.workspace.evict_empty_rooms();
+            return Err(budget_refusal());
+        }
         // Read now that the room is registered: every later version reaches it as an event.
         let (version, latest) = {
             let mut conn = self.state.db.acquire().await.map_err(|_| unavailable())?;
@@ -626,8 +814,9 @@ impl Room {
     }
 
     /// Tells a member where the room stands: `room`, then (pages with a document) the server's
-    /// sync step 1, the awareness entries and an outside write waiting to be merged.
-    fn introduce(&mut self, i: usize) {
+    /// sync step 1, the awareness entries and an outside write waiting to be merged. `false`
+    /// when yrs fails on the document.
+    fn introduce(&mut self, i: usize) -> bool {
         let node = self.node;
         let room = self.room_out(&self.members[i]);
         let member = &self.members[i];
@@ -637,7 +826,10 @@ impl Room {
             && let Some(page) = &self.page
             && let Some(doc) = &page.doc
         {
-            member.link.send(Out::Binary(step1(node, doc)));
+            let Some(frame) = step1(node, doc) else {
+                return false;
+            };
+            member.link.send(Out::Binary(frame));
             attached = true;
         }
         if let Some(update) = self.awareness.current(Instant::now()) {
@@ -658,6 +850,7 @@ impl Room {
             });
         }
         self.members[i].attached = attached;
+        true
     }
 
     fn room_out(&self, member: &Member) -> RoomOut {
@@ -735,23 +928,30 @@ impl Room {
         self.elect();
         if self.members.is_empty() {
             self.empty_since = Some(Instant::now());
-            // The room closes: its snapshot now, then it stays in memory for a while.
-            if self.page.is_some() {
+            // The room closes: its snapshot when something changed, no more often than a
+            // changing room's. Anything held back goes at the next tick, or when it closes.
+            let interval = self.live.config.timings.snapshot;
+            let due = self
+                .page
+                .as_ref()
+                .is_some_and(|page| page.changed && page.last_write.elapsed() >= interval);
+            if due {
                 self.write_snapshot(true).await;
             }
         }
     }
 
     fn linger_over(&self) -> bool {
+        let lingered = self
+            .empty_since
+            .is_some_and(|since| since.elapsed() >= self.live.config.timings.linger);
         self.members.is_empty()
-            && self
-                .empty_since
-                .is_some_and(|since| since.elapsed() >= self.live.config.timings.linger)
+            && (lingered || self.evicted)
             && self.page.as_ref().is_none_or(|page| page.saving.is_none())
     }
 
-    /// Closes an empty room that has lingered long enough. `false` when a message is waiting
-    /// for it, which may be a join.
+    /// Closes an empty room that has lingered long enough (or was asked to make way). `false`
+    /// when a message is waiting for it, which may be a join.
     async fn close(&mut self, rx: &mpsc::Receiver<RoomMsg>) -> bool {
         if self.page.as_ref().is_some_and(|page| page.changed) {
             self.write_snapshot(true).await;
@@ -795,6 +995,98 @@ impl Room {
     }
 
     // -----------------------------------------------------------------------------------------
+    // Memory
+    // -----------------------------------------------------------------------------------------
+
+    /// Holds `bytes` of the workspace's and the instance's state budgets for this room's page.
+    fn charge(&mut self, bytes: usize) {
+        let before = self.exit.charged.swap(bytes, Ordering::Relaxed);
+        let (workspace, instance) = (&self.workspace.state_held, &self.live.state_held);
+        if bytes >= before {
+            workspace.fetch_add(bytes - before, Ordering::Relaxed);
+            instance.fetch_add(bytes - before, Ordering::Relaxed);
+        } else {
+            workspace.fetch_sub(before - bytes, Ordering::Relaxed);
+            instance.fetch_sub(before - bytes, Ordering::Relaxed);
+        }
+    }
+
+    /// Whether the workspace's pages, or every page on this instance, hold more than they may.
+    fn over_budget(&self) -> bool {
+        let limits = self.live.config.limits;
+        self.workspace.state_held.load(Ordering::Relaxed) > limits.workspace_state_bytes
+            || self.live.state_held.load(Ordering::Relaxed) > limits.instance_state_bytes
+    }
+
+    /// Lets go of a page that would take the state budget past its limit, keeping its snapshot.
+    async fn drop_page_for_budget(&mut self) {
+        self.workspace.evict_empty_rooms();
+        if let Some(page) = self.page.take()
+            && let Err(err) = snapshots::release(
+                &self.state.db,
+                self.node,
+                &self.live.config.host,
+                page.lease_until,
+            )
+            .await
+        {
+            tracing::warn!(error = %err, node = %self.node, "could not let a live room's lease go");
+        }
+        self.charge(0);
+    }
+
+    /// Counts `bytes` the page took in. `true` when the document is past `stateBytes`, or the
+    /// state budgets are spent: then the page has to go. The running estimate only ever adds, so
+    /// past either limit the document is measured before the room decides.
+    fn took_in(&mut self, bytes: usize) -> Result<bool, ()> {
+        let limit = self.live.config.limits.state_bytes;
+        let Some(page) = &mut self.page else {
+            return Ok(false);
+        };
+        page.estimate += bytes;
+        let estimate = page.estimate;
+        self.charge(estimate);
+        if estimate <= limit && !self.over_budget() {
+            return Ok(false);
+        }
+        let exact = match self.page.as_ref().and_then(|page| page.doc.as_ref()) {
+            Some(doc) => full_state(doc).ok_or(())?.len(),
+            None => estimate,
+        };
+        if let Some(page) = &mut self.page {
+            page.estimate = exact;
+        }
+        self.charge(exact);
+        Ok(exact > limit || self.over_budget())
+    }
+
+    /// The page grew past its limits: it stops taking edits, and the file stays editable as
+    /// versions.
+    async fn too_large(&mut self) {
+        tracing::info!(node = %self.node, "a live page passed its size limits; the room let it go");
+        if self.page.take().is_some()
+            && let Err(err) = snapshots::forget(&self.state.db, self.node).await
+        {
+            tracing::warn!(error = %err, node = %self.node, "could not drop a live room's snapshot");
+        }
+        self.charge(0);
+        while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
+            self.remove(i, Some(Reason::TooLarge)).await;
+        }
+    }
+
+    /// yrs failed on the document: the room lets it go without saving it. The last snapshot
+    /// stays, and the page's sessions rejoin from it with what they hold.
+    async fn broken(&mut self) {
+        tracing::error!(node = %self.node, "a live page's document failed; the room let it go unsaved");
+        self.page = None;
+        self.charge(0);
+        while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
+            Box::pin(self.remove(i, Some(Reason::Closed))).await;
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
     // Frames
     // -----------------------------------------------------------------------------------------
 
@@ -819,7 +1111,10 @@ impl Room {
         };
         let update = match message {
             SyncMessage::SyncStep1(state_vector) => {
-                let missing = doc.transact().encode_state_as_update_v1(&state_vector);
+                let Some(missing) = missing(doc, &state_vector) else {
+                    self.broken().await;
+                    return;
+                };
                 let reply = SyncMessage::SyncStep2(missing).encode_v1();
                 link.send(Out::Binary(wire::frame(wire::SYNC, node, &reply)));
                 return;
@@ -834,13 +1129,27 @@ impl Room {
             link.error(Some(node), Code::Invalid, "Not a Yjs update", None);
             return;
         };
-        let changes = match apply(doc, decoded) {
-            Ok(Some(changes)) => changes,
-            Ok(None) => return,
-            Err(()) => {
+        let (changes, partly) = match apply(doc, decoded) {
+            Applied::Done { changes, partly } => (changes, partly),
+            Applied::Refused => {
                 link.error(Some(node), Code::Invalid, "That update doesn't apply", None);
                 return;
             }
+            Applied::Broken => {
+                self.broken().await;
+                return;
+            }
+        };
+        if partly {
+            link.error(
+                Some(node),
+                Code::Invalid,
+                "Part of that update didn't apply: it depends on changes the room doesn't have",
+                None,
+            );
+        }
+        let Some(changes) = changes else {
+            return;
         };
         let frame = wire::frame(wire::SYNC, node, &SyncMessage::Update(changes).encode_v1());
         for (j, other) in self.members.iter().enumerate() {
@@ -848,13 +1157,15 @@ impl Room {
                 other.link.send(Out::Binary(frame.clone()));
             }
         }
-        self.record_edit(i, frame.len());
-        if self.over_limit() {
-            self.too_large().await;
+        self.record_edit(i);
+        match self.took_in(update.len().max(frame.len())) {
+            Ok(false) => {}
+            Ok(true) => self.too_large().await,
+            Err(()) => self.broken().await,
         }
     }
 
-    fn record_edit(&mut self, i: usize, size: usize) {
+    fn record_edit(&mut self, i: usize) {
         let now = Instant::now();
         let member = &mut self.members[i];
         member.last_edit = Some(now);
@@ -866,7 +1177,6 @@ impl Room {
         page.edits += 1;
         page.dirty = true;
         page.changed = true;
-        page.estimate += size;
         page.editors
             .retain(|entry| entry.author.user_id != author.user_id);
         page.editors.insert(
@@ -908,37 +1218,6 @@ impl Room {
         }
     }
 
-    /// Whether the document has grown past `stateBytes`. Measured exactly only when the running
-    /// estimate says it may have.
-    fn over_limit(&mut self) -> bool {
-        let limit = self.live.config.limits.state_bytes;
-        let Some(page) = &mut self.page else {
-            return false;
-        };
-        if page.estimate <= limit {
-            return false;
-        }
-        let Some(doc) = &page.doc else {
-            return false;
-        };
-        page.estimate = full_state(doc).len();
-        page.estimate > limit
-    }
-
-    /// The page grew past its limits: it stops taking edits, and the file stays editable as
-    /// versions.
-    async fn too_large(&mut self) {
-        tracing::info!(node = %self.node, "a live page passed its size limits; the room let it go");
-        if self.page.take().is_some()
-            && let Err(err) = snapshots::forget(&self.state.db, self.node).await
-        {
-            tracing::warn!(error = %err, node = %self.node, "could not drop a live room's snapshot");
-        }
-        while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
-            self.remove(i, Some(Reason::TooLarge)).await;
-        }
-    }
-
     // -----------------------------------------------------------------------------------------
     // Seeding and the writer
     // -----------------------------------------------------------------------------------------
@@ -968,7 +1247,7 @@ impl Room {
             link.error(
                 Some(node),
                 Code::Invalid,
-                "seed.update is not a Yjs update",
+                "seed.update is not a whole Yjs document",
                 None,
             );
             return;
@@ -977,23 +1256,29 @@ impl Room {
         page.seeder = None;
         page.seed_deadline = None;
         page.failed.clear();
-        page.estimate = bytes.len();
+        page.estimate = 0;
         page.changed = true;
         tracing::info!(node = %node, session = %session, generation = %page.generation, "seeded a live page");
-        if self.over_limit() {
-            self.too_large().await;
-            return;
+        match self.took_in(bytes.len()) {
+            Ok(false) => {}
+            Ok(true) => return self.too_large().await,
+            Err(()) => return self.broken().await,
         }
         // Everyone in the page syncs with it now.
         for member in self.members.iter_mut().filter(|m| m.kind == Kind::Page) {
             member.attached = true;
         }
         self.tell_page();
-        if let Some(doc) = self.page.as_ref().and_then(|page| page.doc.as_ref()) {
-            let frame = step1(node, doc);
-            for member in self.members.iter().filter(|m| m.kind == Kind::Page) {
-                member.link.send(Out::Binary(frame.clone()));
-            }
+        let frame = self
+            .page
+            .as_ref()
+            .and_then(|page| page.doc.as_ref())
+            .and_then(|doc| step1(node, doc));
+        let Some(frame) = frame else {
+            return self.broken().await;
+        };
+        for member in self.members.iter().filter(|m| m.kind == Kind::Page) {
+            member.link.send(Out::Binary(frame.clone()));
         }
         self.elect();
     }
@@ -1018,6 +1303,23 @@ impl Room {
         page.seed_deadline = page.seeder.as_ref().map(|_| Instant::now() + seed_timeout);
         page.changed = true;
         self.tell_page();
+    }
+
+    /// Makes member `i` the seeder if the page waits for one and it may write (and hasn't let a
+    /// seed run out of time).
+    fn offer_seed(&mut self, i: usize) {
+        let seed_timeout = self.live.config.timings.seed;
+        let member = &self.members[i];
+        if member.kind == Kind::Page
+            && member.can_write
+            && let Some(page) = &mut self.page
+            && page.doc.is_none()
+            && page.seeder.is_none()
+            && !page.failed.contains(&member.session)
+        {
+            page.seeder = Some(member.session.clone());
+            page.seed_deadline = Some(Instant::now() + seed_timeout);
+        }
     }
 
     /// Picks the page's writer: the one it has while it can write and hasn't been away too
@@ -1102,7 +1404,7 @@ impl Room {
         let readable = member.access.can(self.root, Action::List)
             && member.access.can(self.root, Action::Read);
         if !readable {
-            self.remove(i, Some(Reason::Forbidden)).await;
+            Box::pin(self.remove(i, Some(Reason::Forbidden))).await;
             return;
         }
         let can_write = !self.in_repo && member.access.can(self.root, Action::Write);
@@ -1125,23 +1427,6 @@ impl Room {
             self.members[i].link.text(&ServerMessage::Room(&room));
         }
         self.elect();
-    }
-
-    /// Makes member `i` the seeder if the page waits for one and it may write (and hasn't let a
-    /// seed run out of time).
-    fn offer_seed(&mut self, i: usize) {
-        let seed_timeout = self.live.config.timings.seed;
-        let member = &self.members[i];
-        if member.kind == Kind::Page
-            && member.can_write
-            && let Some(page) = &mut self.page
-            && page.doc.is_none()
-            && page.seeder.is_none()
-            && !page.failed.contains(&member.session)
-        {
-            page.seeder = Some(member.session.clone());
-            page.seed_deadline = Some(Instant::now() + seed_timeout);
-        }
     }
 
     // -----------------------------------------------------------------------------------------
@@ -1388,9 +1673,23 @@ impl Room {
                 return;
             };
             match apply(doc, update) {
-                Ok(changes) => changes,
-                Err(()) => {
+                Applied::Done { changes, partly } => {
+                    if partly {
+                        link.error(
+                            Some(node),
+                            Code::Invalid,
+                            "Part of that merge didn't apply: it depends on changes the room doesn't have",
+                            None,
+                        );
+                    }
+                    changes
+                }
+                Applied::Refused => {
                     link.error(Some(node), Code::Invalid, "That update doesn't apply", None);
+                    return;
+                }
+                Applied::Broken => {
+                    self.broken().await;
                     return;
                 }
             }
@@ -1404,15 +1703,16 @@ impl Room {
         page.changed = true;
         tracing::info!(node = %node, session = %session, version = merged.version, "merged an outside version into a live page");
         if let Some(changes) = changes {
-            page.estimate += changes.len();
             let frame = wire::frame(wire::SYNC, node, &SyncMessage::Update(changes).encode_v1());
             for (j, other) in self.members.iter().enumerate() {
                 if j != i && other.kind == Kind::Page && other.attached {
                     other.link.send(Out::Binary(frame.clone()));
                 }
             }
-            if self.over_limit() {
-                self.too_large().await;
+            match self.took_in(bytes.len().max(frame.len())) {
+                Ok(false) => {}
+                Ok(true) => self.too_large().await,
+                Err(()) => self.broken().await,
             }
         }
     }
@@ -1481,34 +1781,9 @@ impl Room {
 
     /// The node may have moved, into another root or a repo folder, or gone with a folder.
     async fn recheck(&mut self) {
-        let found = match self.state.db.acquire().await {
-            Ok(mut conn) => match db::live_node(&mut conn, self.workspace_id, self.node).await {
-                Ok(Some(node)) => {
-                    let in_repo = node.is_file()
-                        && repo_folders::refuse_inside(&mut conn, self.workspace_id, node.id)
-                            .await
-                            .is_err();
-                    Ok(Some((node.root_id, in_repo)))
-                }
-                Ok(None) => Ok(None),
-                Err(err) => Err(err),
-            },
-            Err(err) => Err(err),
-        };
-        match found {
-            Ok(None) => self.deleted().await,
-            Ok(Some((root, in_repo))) => {
-                if root == self.root && in_repo == self.in_repo {
-                    return;
-                }
-                self.root = root;
-                self.in_repo = in_repo;
-                let sessions: Vec<Arc<str>> =
-                    self.members.iter().map(|m| m.session.clone()).collect();
-                for session in sessions {
-                    self.check_access(&session).await;
-                }
-            }
+        match self.refresh_node().await {
+            Ok(true) => {}
+            Ok(false) => self.deleted().await,
             Err(err) => {
                 tracing::warn!(error = %err, node = %self.node, "could not look a live room's file up again")
             }
@@ -1522,8 +1797,9 @@ impl Room {
         {
             tracing::warn!(error = %err, node = %self.node, "could not drop a live room's snapshot");
         }
+        self.charge(0);
         while let Some(i) = self.members.len().checked_sub(1) {
-            self.remove(i, Some(Reason::Deleted)).await;
+            Box::pin(self.remove(i, Some(Reason::Deleted))).await;
         }
         self.awareness.clear();
         self.done = true;
@@ -1567,10 +1843,20 @@ impl Room {
     }
 
     async fn write_snapshot(&mut self, closed: bool) {
+        // No page: nothing to write. No document yet: the row holds the lease alone.
+        let encoded = self
+            .page
+            .as_ref()
+            .map(|page| page.doc.as_ref().map(full_state));
+        let state = match encoded {
+            None => return,
+            Some(None) => None,
+            Some(Some(None)) => return Box::pin(self.broken()).await,
+            Some(Some(Some(state))) => Some(state),
+        };
         let Some(page) = &mut self.page else {
             return;
         };
-        let state = page.doc.as_ref().map(full_state);
         let editors: Vec<Author> = page.editors.iter().map(|e| e.author.clone()).collect();
         let written = snapshots::write(
             &self.state.db,
@@ -1593,6 +1879,7 @@ impl Room {
                 page.changed = false;
                 if let Some(state) = &state {
                     page.estimate = state.len();
+                    self.charge(state.len());
                 }
             }
             Ok(false) => self.lost_lease().await,
@@ -1629,12 +1916,20 @@ impl Room {
     async fn lost_lease(&mut self) {
         tracing::warn!(node = %self.node, "another storage instance took this live room");
         self.page = None;
+        self.charge(0);
         while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
             // Boxed: leaving can write a snapshot, which can find the lease gone. Without a page
             // that never happens again here.
             Box::pin(self.remove(i, Some(Reason::Closed))).await;
         }
     }
+}
+
+fn budget_refusal() -> JoinReply {
+    JoinReply::Refused(
+        Code::TooLarge,
+        "Live pages here hold all the memory they may; try again later".into(),
+    )
 }
 
 /// A save, run beside the room so its sessions keep syncing meanwhile.
@@ -1696,7 +1991,7 @@ impl SaveJob {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use yrs::{GetString, Text};
+    use yrs::{GetString, Map, Text, Xml, XmlElementPrelim, XmlFragment, XmlTextPrelim};
 
     fn author(user_id: &str) -> Author {
         Author {
@@ -1780,23 +2075,31 @@ mod tests {
             text.insert(&mut txn, 0, "Hello");
             txn.encode_update_v1()
         };
-        let doc = document(&full_state(&source)).unwrap();
+        let doc = document(&full_state(&source).unwrap()).unwrap();
         assert_eq!(
             doc.get_or_insert_text("t").get_string(&doc.transact()),
             "Hello"
         );
         // Already there: nothing changes.
-        assert_eq!(apply(&doc, decode_update(&update).unwrap()), Ok(None));
+        assert_eq!(
+            apply(&doc, decode_update(&update).unwrap()),
+            Applied::Done {
+                changes: None,
+                partly: false
+            }
+        );
         let more = {
             let mut txn = source.transact_mut();
             text.insert(&mut txn, 5, ", Sam");
             txn.encode_update_v1()
         };
-        assert!(
-            apply(&doc, decode_update(&more).unwrap())
-                .unwrap()
-                .is_some()
-        );
+        assert!(matches!(
+            apply(&doc, decode_update(&more).unwrap()),
+            Applied::Done {
+                changes: Some(_),
+                partly: false
+            }
+        ));
         assert_eq!(
             doc.get_or_insert_text("t").get_string(&doc.transact()),
             "Hello, Sam"
@@ -1807,5 +2110,70 @@ mod tests {
         );
         assert!(decode_sync(&[9, 9, 9]).is_none());
         assert!(document(b"nope").is_none());
+    }
+
+    /// The page the crafted update below was made against: two clients' paragraphs, headings,
+    /// a map and a text.
+    pub(crate) fn crafted_against() -> Vec<u8> {
+        let one = |client: u64, who: &str| {
+            let doc = Doc::with_client_id(client);
+            let page = doc.get_or_insert_xml_fragment("page");
+            let meta = doc.get_or_insert_map("meta");
+            let text = doc.get_or_insert_text("t");
+            {
+                let mut txn = doc.transact_mut();
+                let paragraph = page.insert(&mut txn, 0, XmlElementPrelim::empty("paragraph"));
+                let words = paragraph.insert(
+                    &mut txn,
+                    0,
+                    XmlTextPrelim::new(format!("hello {who} world")),
+                );
+                words.insert(&mut txn, 2, "zz");
+                words.remove_range(&mut txn, 1, 3);
+                meta.insert(&mut txn, "generation", format!("g-{who}"));
+                meta.insert(&mut txn, "n", 3);
+                text.insert(&mut txn, 0, "abcdef");
+                text.remove_range(&mut txn, 2, 2);
+                let heading = page.insert(&mut txn, 1, XmlElementPrelim::empty("heading"));
+                heading.insert_attribute(&mut txn, "level", "2");
+            }
+            full_state(&doc).unwrap()
+        };
+        let merged = Doc::new();
+        for state in [one(11, "a"), one(22, "b")] {
+            apply(&merged, decode_update(&state).unwrap());
+        }
+        full_state(&merged).unwrap()
+    }
+
+    /// A security review's crafted update: it decodes, waits on changes the document doesn't
+    /// have, and yrs 0.28.2 panics encoding it again (`Malformed(Utf8)`).
+    pub(crate) const CRAFTED: &str = "010d0b000701047061670a030970617261677261706807000b000604000b010168810b0201840b030b6c6c6f206120776f726c64c1fe0b6172616772030b04022801046d6574610a67656e65726174696f6e017703672d612801046d657461016e017d0304010174026162810b1402840b16026566870b00030706656164696e6728000b19056c6576656c01770132010b0303010f021502";
+
+    pub(crate) fn hex(text: &str) -> Vec<u8> {
+        (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn an_update_that_waits_on_missing_changes_is_never_kept() {
+        let doc = document(&crafted_against()).unwrap();
+        let crafted = decode_update(&hex(CRAFTED)).expect("it decodes");
+        assert_eq!(
+            apply(&doc, crafted),
+            Applied::Done {
+                changes: None,
+                partly: true
+            }
+        );
+        // Nothing waits, so the document encodes as before: a step 2 and a snapshot.
+        assert!(!doc.transact().has_missing_updates());
+        assert!(full_state(&doc).is_some());
+        assert!(missing(&doc, &StateVector::default()).is_some());
+        assert!(step1(Uuid::nil(), &doc).is_some());
+        // As a seed or a snapshot, it isn't a whole document.
+        assert!(document(&hex(CRAFTED)).is_none());
     }
 }

@@ -1,9 +1,13 @@
 //! One tab's socket (contracts/live.md, "Connecting"): its `hello`, its rates, its token, and the
 //! rooms it joined.
+//!
+//! Every frame the client sends counts against a rate, whatever it holds. What the server sends
+//! waits in a queue bounded in frames and in bytes, and a socket that doesn't take a frame within
+//! the write timeout is dropped: a client that stops reading never holds the server's memory.
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket};
@@ -15,18 +19,23 @@ use uuid::Uuid;
 
 use super::presence::{Arrival, ViewNode, Workspace};
 use super::rate::Bucket;
-use super::room::{JoinReply, JoinRequest, NodeInfo, RoomHandle, RoomMsg};
+use super::room::{JoinReply, JoinRequest, RoomHandle, RoomMsg};
 use super::wire::{self, ClientMessage, Code, Kind, Parsed, PresenceState, Reason, ServerMessage};
 use super::{Live, clock_ms};
 use crate::AppState;
 use crate::auth::{Access, Action};
 use crate::db;
 use crate::ops::{self, Caller};
-use crate::repo_folders;
 
-/// Frames waiting for a session's socket. A session this far behind is closed (1013) and
-/// reconnects, rather than holding up its rooms.
+/// Frames waiting for a session's socket, at most (`Limits::queued_bytes` bounds their bytes).
 const OUTBOUND: usize = 1024;
+
+/// Text frames up to this size are read before choosing their rate: a `view` is always small.
+const SMALL_TEXT: usize = 4 * 1024;
+
+/// How often, and how long, a join waits for the workspace's empty rooms to close.
+const ROOMS_FULL_RETRIES: u32 = 10;
+const ROOMS_FULL_WAIT: Duration = Duration::from_millis(100);
 
 /// What rooms and the workspace send a session.
 #[derive(Debug)]
@@ -46,26 +55,50 @@ pub enum Out {
     },
 }
 
+impl Out {
+    fn bytes(&self) -> usize {
+        match self {
+            Out::Text(text) => text.len(),
+            Out::Binary(data) => data.len(),
+            Out::Left { .. } | Out::Close { .. } => 0,
+        }
+    }
+}
+
 /// How rooms and the workspace reach a session.
 #[derive(Debug, Clone)]
 pub struct SessionLink {
     tx: mpsc::Sender<Out>,
     behind: CancellationToken,
+    queued: Arc<AtomicUsize>,
+    max_queued: usize,
 }
 
 impl SessionLink {
-    fn new(tx: mpsc::Sender<Out>) -> Self {
+    fn new(tx: mpsc::Sender<Out>, max_queued: usize) -> Self {
         Self {
             tx,
             behind: CancellationToken::new(),
+            queued: Arc::new(AtomicUsize::new(0)),
+            max_queued,
         }
     }
 
-    /// Queues a frame without waiting. A session whose queue is full has fallen behind: it is
-    /// closed, and its client reconnects and syncs again.
+    /// Queues a frame without waiting. A session whose queue is full, in frames or in bytes,
+    /// has fallen behind: it is closed, and its client reconnects and syncs again.
     pub fn send(&self, out: Out) {
-        if let Err(mpsc::error::TrySendError::Full(_)) = self.tx.try_send(out) {
+        let size = out.bytes();
+        let queued = self.queued.fetch_add(size, Ordering::Relaxed) + size;
+        if queued > self.max_queued {
+            self.queued.fetch_sub(size, Ordering::Relaxed);
             self.behind.cancel();
+            return;
+        }
+        if let Err(err) = self.tx.try_send(out) {
+            self.queued.fetch_sub(size, Ordering::Relaxed);
+            if matches!(err, mpsc::error::TrySendError::Full(_)) {
+                self.behind.cancel();
+            }
         }
     }
 
@@ -92,7 +125,7 @@ struct Joined {
 enum Flow {
     Continue,
     Close(u16, &'static str),
-    /// The client went away.
+    /// The client went away, or stopped taking frames.
     Ended,
 }
 
@@ -105,37 +138,29 @@ pub async fn run(state: AppState, access: Access, mut socket: WebSocket) {
         Ok(Some(text)) => match wire::parse(&text) {
             Parsed::Message(ClientMessage::Hello(hello)) => match hello.check() {
                 Ok(()) => hello,
-                Err(why) => return close(&mut socket, wire::CLOSE_BAD_HELLO, &why).await,
+                Err(why) => return close(&mut socket, wire::CLOSE_BAD_HELLO, &why, timings).await,
             },
             Parsed::Message(_) => {
-                return close(
-                    &mut socket,
-                    wire::CLOSE_BAD_HELLO,
-                    "the first frame must be hello",
-                )
-                .await;
+                let why = "the first frame must be hello";
+                return close(&mut socket, wire::CLOSE_BAD_HELLO, why, timings).await;
             }
             Parsed::Invalid { message, .. } => {
-                return close(&mut socket, wire::CLOSE_BAD_HELLO, &message).await;
+                return close(&mut socket, wire::CLOSE_BAD_HELLO, &message, timings).await;
             }
         },
         Ok(None) => return,
         Err(_) => {
-            return close(
-                &mut socket,
-                wire::CLOSE_BAD_HELLO,
-                "no hello within 10 seconds",
-            )
-            .await;
+            let why = "no hello within 10 seconds";
+            return close(&mut socket, wire::CLOSE_BAD_HELLO, why, timings).await;
         }
     };
     let access = Arc::new(access);
     let node = view_node(&state, &access, hello.view.node).await;
     let (tx, rx) = mpsc::channel(OUTBOUND);
-    let link = SessionLink::new(tx);
+    let link = SessionLink::new(tx, live.config.limits.queued_bytes);
     let heard = Arc::new(AtomicU64::new(clock_ms()));
     let conn = live.next_id();
-    let (workspace, registered) = live.arrive(
+    let arrived = live.arrive(
         &state,
         access.workspace_id,
         Arrival {
@@ -150,13 +175,23 @@ pub async fn run(state: AppState, access: Access, mut socket: WebSocket) {
             heard: heard.clone(),
         },
     );
+    let Ok((workspace, registered)) = arrived else {
+        let why = "too many connections; try again later";
+        return close(&mut socket, wire::CLOSE_OVERLOADED, why, timings).await;
+    };
     tracing::info!(session = %registered.session, "live session started");
     let welcome = ServerMessage::Welcome {
         session: &registered.session,
         people: &registered.people,
         limits: live.config.limits.into(),
     };
-    if socket.send(Message::Text(welcome.text())).await.is_err() {
+    if !write(
+        &mut socket,
+        Message::Text(welcome.text()),
+        timings.write_timeout,
+    )
+    .await
+    {
         finish(&live, &state, &workspace, &registered.session, conn);
         return;
     }
@@ -222,18 +257,25 @@ async fn first_text(socket: &mut WebSocket) -> Option<Utf8Bytes> {
     }
 }
 
-async fn close(socket: &mut WebSocket, code: u16, reason: &str) {
+/// Sends a frame; `false` when the socket fails or doesn't take it within `wait`.
+async fn write(socket: &mut WebSocket, message: Message, wait: Duration) -> bool {
+    matches!(
+        tokio::time::timeout(wait, socket.send(message)).await,
+        Ok(Ok(()))
+    )
+}
+
+async fn close(socket: &mut WebSocket, code: u16, reason: &str, timings: super::Timings) {
     // A close reason is at most 123 bytes.
     let mut end = reason.len().min(123);
     while !reason.is_char_boundary(end) {
         end -= 1;
     }
-    let _ = socket
-        .send(Message::Close(Some(CloseFrame {
-            code,
-            reason: Utf8Bytes::from(&reason[..end]),
-        })))
-        .await;
+    let frame = Message::Close(Some(CloseFrame {
+        code,
+        reason: Utf8Bytes::from(&reason[..end]),
+    }));
+    write(socket, frame, timings.write_timeout).await;
 }
 
 /// When the token stops working, with the verifier's leeway.
@@ -305,13 +347,14 @@ impl Session {
                     Some(Err(_)) | None => Flow::Ended,
                 },
                 Some(out) = outbound.recv() => match self.outbound(out) {
-                    Ok(Some(message)) => {
-                        if socket.send(message).await.is_err() {
-                            Flow::Ended
-                        } else {
-                            Flow::Continue
+                    // A write that waits on a client that stopped reading ends when the session
+                    // falls behind, or at the write timeout.
+                    Ok(Some(message)) => tokio::select! {
+                        sent = write(&mut socket, message, timings.write_timeout) => {
+                            if sent { Flow::Continue } else { Flow::Ended }
                         }
-                    }
+                        _ = behind.cancelled() => Flow::Ended,
+                    },
                     Ok(None) => Flow::Continue,
                     Err((code, reason)) => Flow::Close(code, reason),
                 },
@@ -321,8 +364,8 @@ impl Session {
                     // The text ping is for the client's own check; the WebSocket ping makes a
                     // browser answer, so a socket that went away goes quiet.
                     let alive = silent < timings.silence.as_millis() as u64
-                        && socket.send(Message::Text(ServerMessage::Ping.text())).await.is_ok()
-                        && socket.send(Message::Ping(Bytes::new())).await.is_ok();
+                        && write(&mut socket, Message::Text(ServerMessage::Ping.text()), timings.write_timeout).await
+                        && write(&mut socket, Message::Ping(Bytes::new()), timings.write_timeout).await;
                     if alive { Flow::Continue } else { Flow::Ended }
                 }
                 _ = tokio::time::sleep_until(self.expires_at) => {
@@ -334,11 +377,14 @@ impl Session {
                 Flow::Continue => {}
                 Flow::Ended => return,
                 Flow::Close(code, reason) => {
-                    // Frames already queued for the client (an error, say) go before the close.
-                    while let Ok(out) = outbound.try_recv() {
+                    // Frames already queued for the client (an error, say) go before the close,
+                    // unless it's behind on them.
+                    while code != wire::CLOSE_OVERLOADED
+                        && let Ok(out) = outbound.try_recv()
+                    {
                         match self.outbound(out) {
                             Ok(Some(message)) => {
-                                if socket.send(message).await.is_err() {
+                                if !write(&mut socket, message, timings.write_timeout).await {
                                     return;
                                 }
                             }
@@ -346,7 +392,7 @@ impl Session {
                             Err(_) => break,
                         }
                     }
-                    close(&mut socket, code, reason).await;
+                    close(&mut socket, code, reason, timings).await;
                     return;
                 }
             }
@@ -355,6 +401,7 @@ impl Session {
 
     /// A frame for the socket, if any; an `Err` closes it.
     fn outbound(&mut self, out: Out) -> Result<Option<Message>, (u16, &'static str)> {
+        self.link.queued.fetch_sub(out.bytes(), Ordering::Relaxed);
         match out {
             Out::Text(text) => Ok(Some(Message::Text(text))),
             Out::Binary(data) => Ok(Some(Message::Binary(data))),
@@ -363,7 +410,7 @@ impl Session {
                     // From a room the session already left.
                     return Ok(None);
                 }
-                self.rooms.remove(&node);
+                self.forget_room(node);
                 Ok(Some(Message::Text(
                     ServerMessage::Left { node, reason }.text(),
                 )))
@@ -381,15 +428,35 @@ impl Session {
         Flow::Close(wire::CLOSE_TOO_MANY, "too many messages")
     }
 
+    /// Takes the room out of the session's list, giving the person's room back.
+    fn forget_room(&mut self, node: Uuid) -> Option<Joined> {
+        let joined = self.rooms.remove(&node)?;
+        self.workspace.give_room(&self.access.author.user_id);
+        Some(joined)
+    }
+
+    /// Every frame counts against a rate: sync and awareness frames against theirs, a small
+    /// `view` against its own, and everything else (other messages, unknown or invalid ones,
+    /// oversized frames, bad channels, pings) against the rest.
     async fn inbound(&mut self, message: Message) -> Flow {
         let frame_bytes = self.live.config.limits.frame_bytes;
         match message {
             Message::Text(text) => {
+                let parsed = (text.len() <= SMALL_TEXT).then(|| wire::parse(&text));
+                let view = matches!(parsed, Some(Parsed::Message(ClientMessage::View(_))));
+                let allowed = if view {
+                    self.view_rate.take()
+                } else {
+                    self.other_rate.take()
+                };
+                if !allowed {
+                    return self.rate_limited();
+                }
                 if text.len() > frame_bytes {
                     self.error(None, Code::TooLarge, "A frame is at most frameBytes");
                     return Flow::Continue;
                 }
-                match wire::parse(&text) {
+                match parsed.unwrap_or_else(|| wire::parse(&text)) {
                     Parsed::Message(message) => self.handle(message).await,
                     Parsed::Invalid { node, message } => {
                         self.error(node, Code::Invalid, &message);
@@ -398,13 +465,28 @@ impl Session {
                 }
             }
             Message::Binary(data) => {
+                let allowed = match data.first() {
+                    Some(&wire::SYNC) => self.sync_rate.take(),
+                    Some(&wire::AWARENESS) => self.awareness_rate.take(),
+                    _ => self.other_rate.take(),
+                };
+                if !allowed {
+                    return self.rate_limited();
+                }
                 if data.len() > frame_bytes {
                     self.error(None, Code::TooLarge, "A frame is at most frameBytes");
                     return Flow::Continue;
                 }
                 self.binary(data).await
             }
-            Message::Ping(_) | Message::Pong(_) => Flow::Continue,
+            Message::Ping(_) => {
+                if self.other_rate.take() {
+                    Flow::Continue
+                } else {
+                    self.rate_limited()
+                }
+            }
+            Message::Pong(_) => Flow::Continue,
             Message::Close(_) => Flow::Ended,
         }
     }
@@ -418,20 +500,13 @@ impl Session {
             );
             return Flow::Continue;
         };
-        let allowed = match channel {
-            wire::SYNC => self.sync_rate.take(),
-            wire::AWARENESS => self.awareness_rate.take(),
-            _ => {
-                self.error(
-                    Some(node),
-                    Code::Invalid,
-                    "Channels are 0 (sync) and 1 (awareness)",
-                );
-                return Flow::Continue;
-            }
-        };
-        if !allowed {
-            return self.rate_limited();
+        if channel != wire::SYNC && channel != wire::AWARENESS {
+            self.error(
+                Some(node),
+                Code::Invalid,
+                "Channels are 0 (sync) and 1 (awareness)",
+            );
+            return Flow::Continue;
         }
         let Some(joined) = self.rooms.get(&node) else {
             self.error(Some(node), Code::Invalid, "Join the room first");
@@ -457,7 +532,7 @@ impl Session {
             return;
         };
         if !joined.handle.send(message).await {
-            self.rooms.remove(&node);
+            self.forget_room(node);
             self.link.text(&ServerMessage::Left {
                 node,
                 reason: Reason::Closed,
@@ -466,14 +541,6 @@ impl Session {
     }
 
     async fn handle(&mut self, message: ClientMessage) -> Flow {
-        let rate = match &message {
-            ClientMessage::View(_) => self.view_rate.take(),
-            ClientMessage::Unknown => true,
-            _ => self.other_rate.take(),
-        };
-        if !rate {
-            return self.rate_limited();
-        }
         match message {
             ClientMessage::Hello(_) => {
                 self.error(None, Code::Invalid, "hello comes once, first");
@@ -513,7 +580,7 @@ impl Session {
                 Flow::Continue
             }
             ClientMessage::Leave(leave) => {
-                if let Some(joined) = self.rooms.remove(&leave.node) {
+                if let Some(joined) = self.forget_room(leave.node) {
                     joined
                         .handle
                         .send(RoomMsg::Leave {
@@ -622,7 +689,7 @@ impl Session {
             return;
         }
         // Joining again starts over.
-        if let Some(joined) = self.rooms.remove(&node) {
+        if let Some(joined) = self.forget_room(node) {
             joined
                 .handle
                 .send(RoomMsg::Leave {
@@ -639,16 +706,71 @@ impl Session {
             );
             return;
         }
-        let info = match self.look_up(node, join.kind).await {
-            Ok(info) => info,
-            Err((code, message)) => {
-                self.error(Some(node), code, &message);
-                return;
+        if let Err((code, message)) = self.look_up(node, join.kind).await {
+            self.error(Some(node), code, &message);
+            return;
+        }
+        let user_id = self.access.author.user_id.clone();
+        if !self.workspace.take_room(&user_id, limits.rooms_per_person) {
+            self.error(
+                Some(node),
+                Code::TooManyRooms,
+                &format!(
+                    "One person is in at most {} rooms at once",
+                    limits.rooms_per_person
+                ),
+            );
+            return;
+        }
+        match self.enter(node, &join).await {
+            Ok(handle) => {
+                self.rooms.insert(
+                    node,
+                    Joined {
+                        handle,
+                        kind: join.kind,
+                    },
+                );
             }
-        };
-        // A room that closes between the lookup and the join is opened again.
-        for _ in 0..3 {
-            let handle = self.workspace.room(&self.state, node);
+            Err(Some((code, message))) => {
+                self.workspace.give_room(&user_id);
+                self.error(Some(node), code, &message);
+            }
+            Err(None) => {
+                self.workspace.give_room(&user_id);
+                self.link.send(Out::Close {
+                    code: wire::CLOSE_HELD_ELSEWHERE,
+                    reason: "another storage instance holds this workspace's rooms",
+                });
+            }
+        }
+    }
+
+    /// Asks the node's room to take the session. A room that closes in between is opened again;
+    /// with the workspace's rooms full, it waits a moment for empty ones to close. `Err(None)`:
+    /// another instance holds the room.
+    async fn enter(
+        &mut self,
+        node: Uuid,
+        join: &wire::Join,
+    ) -> Result<RoomHandle, Option<(Code, String)>> {
+        let mut gone = 0;
+        let mut full = 0;
+        loop {
+            let handle = match self.workspace.room(&self.state, node) {
+                Ok(handle) => handle,
+                Err(_) if full < ROOMS_FULL_RETRIES => {
+                    full += 1;
+                    tokio::time::sleep(ROOMS_FULL_WAIT).await;
+                    continue;
+                }
+                Err(_) => {
+                    return Err(Some((
+                        Code::TooManyRooms,
+                        "This workspace has as many rooms open as it may; try again later".into(),
+                    )));
+                }
+            };
             let (reply, replied) = oneshot::channel();
             let request = JoinRequest {
                 session: self.id.clone(),
@@ -659,46 +781,29 @@ impl Session {
                 body: join.body,
                 have: join.have,
                 state: self.presence,
-                info,
                 reply,
             };
-            if !handle.send(RoomMsg::Join(Box::new(request))).await {
-                continue;
+            if handle.send(RoomMsg::Join(Box::new(request))).await {
+                match replied.await {
+                    Ok(JoinReply::Joined) => return Ok(handle),
+                    Ok(JoinReply::Refused(code, message)) => return Err(Some((code, message))),
+                    Ok(JoinReply::HeldElsewhere) => return Err(None),
+                    Err(_) => {}
+                }
             }
-            match replied.await {
-                Ok(JoinReply::Joined) => {
-                    self.rooms.insert(
-                        node,
-                        Joined {
-                            handle,
-                            kind: join.kind,
-                        },
-                    );
-                    return;
-                }
-                Ok(JoinReply::Refused(code, message)) => {
-                    self.error(Some(node), code, &message);
-                    return;
-                }
-                Ok(JoinReply::HeldElsewhere) => {
-                    self.link.send(Out::Close {
-                        code: wire::CLOSE_HELD_ELSEWHERE,
-                        reason: "another storage instance holds this workspace's rooms",
-                    });
-                    return;
-                }
-                Err(_) => continue,
+            gone += 1;
+            if gone == 3 {
+                return Err(Some((
+                    Code::Unavailable,
+                    "The room could not be opened; try again".into(),
+                )));
             }
         }
-        self.error(
-            Some(node),
-            Code::Unavailable,
-            "The room could not be opened; try again",
-        );
     }
 
-    /// The node, if the session may read it (and, for a page room, if it is one).
-    async fn look_up(&self, node: Uuid, kind: Kind) -> Result<NodeInfo, (Code, String)> {
+    /// Whether the session may read the node (and, for a page room, whether it is one). The
+    /// room checks again with its own lookup.
+    async fn look_up(&self, node: Uuid, kind: Kind) -> Result<(), (Code, String)> {
         let unavailable = || {
             (
                 Code::Unavailable,
@@ -725,28 +830,21 @@ impl Session {
                 ));
             }
         }
-        // Nothing inside a repo folder is written through the API (`repo_folders.rs`): a page
-        // there is read only for everyone.
-        let in_repo = row.is_file()
-            && repo_folders::refuse_inside(&mut conn, self.access.workspace_id, row.id)
-                .await
-                .is_err();
-        Ok(NodeInfo {
-            root: row.root_id,
-            version: row.version,
-            in_repo,
-        })
+        Ok(())
     }
 
     async fn leave_rooms(&mut self) {
-        for (_, joined) in self.rooms.drain() {
-            joined
-                .handle
-                .send(RoomMsg::Leave {
-                    session: self.id.clone(),
-                    conn: self.conn,
-                })
-                .await;
+        let nodes: Vec<Uuid> = self.rooms.keys().copied().collect();
+        for node in nodes {
+            if let Some(joined) = self.forget_room(node) {
+                joined
+                    .handle
+                    .send(RoomMsg::Leave {
+                        session: self.id.clone(),
+                        conn: self.conn,
+                    })
+                    .await;
+            }
         }
     }
 }
@@ -766,5 +864,19 @@ mod tests {
         assert!(is_markdown("README", Some("text/markdown; charset=utf-8")));
         assert!(!is_markdown("photo.png", Some("image/png")));
         assert!(!is_markdown("plan.md.txt", Some("text/plain")));
+    }
+
+    #[tokio::test]
+    async fn the_queue_is_bounded_in_bytes() {
+        let (tx, mut rx) = mpsc::channel(OUTBOUND);
+        let link = SessionLink::new(tx, 10);
+        link.send(Out::Binary(Bytes::from_static(b"12345")));
+        link.send(Out::Binary(Bytes::from_static(b"12345")));
+        assert!(!link.behind.is_cancelled());
+        // One byte past the bound: dropped, and the session is behind.
+        link.send(Out::Binary(Bytes::from_static(b"x")));
+        assert!(link.behind.is_cancelled());
+        assert_eq!(link.queued.load(Ordering::Relaxed), 10);
+        assert!(rx.try_recv().is_ok() && rx.try_recv().is_ok() && rx.try_recv().is_err());
     }
 }
