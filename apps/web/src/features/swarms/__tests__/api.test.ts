@@ -24,6 +24,9 @@ describe("the agents API, before and after it ships", () => {
     expect(await swarmsApi.runHelpers("run-1")).toEqual({ swarm: null, helpers: [] });
     request.mockRejectedValueOnce(error(403, "forbidden"));
     expect(await swarmsApi.runHelpers("run-1")).toEqual({ swarm: null, helpers: [] });
+    // A server whose supervisor isn't built yet answers 503 `unavailable`.
+    request.mockRejectedValueOnce(error(503, "unavailable"));
+    expect(await swarmsApi.runHelpers("run-1")).toEqual({ swarm: null, helpers: [] });
     request.mockRejectedValueOnce(error(500, "server_error"));
     await expect(swarmsApi.runHelpers("run-1")).rejects.toThrow();
   });

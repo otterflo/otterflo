@@ -21,8 +21,11 @@ const ws = (workspaceId: string) => `/v1/workspaces/${enc(workspaceId)}`;
 
 const NO_AGENTS: LeadHelpers = { swarm: null, helpers: [] };
 
-/** Not there yet (404), or not for this reader (403): no agents to show. */
-const missing = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 403);
+/**
+ * Not there yet (404, or 503 `unavailable` while the API's supervisor isn't built), or not for this
+ * reader (403): no agents to show.
+ */
+const missing = (error: unknown) => isApiError(error) && (error.status === 404 || error.status === 403 || (error.status === 503 && error.code === "unavailable"));
 
 export interface ReviewAllResult {
   files: Array<{ path: string; nodeId: string | null; runId: string | null; decision: string; result: "kept" | "rewound" | "conflict" | "not_found" }>;
