@@ -181,6 +181,9 @@ describe('team keys, projects and tasks (e2e)', () => {
         unreadFields: [],
         running: null,
         lastRun: null,
+        // Agents a run starts (contracts/agent-swarms.md): this task has no lead.
+        parent: null,
+        helperOf: null,
         description: 'Three emails.',
         version: 1,
         startedBy: null,
