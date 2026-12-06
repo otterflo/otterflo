@@ -168,7 +168,7 @@ describe('routines with lanes (e2e)', () => {
     // A lane is a folder its owner opens.
     await refused(sam, reportBody({ lanes: [{ name: 'Coppervale', folder: { teamId: coppervale.id } }], keeper: null }), 403, "You can't open /Coppervale, so it can't be a lane of a routine of yours.");
     // A keeper reviews tasks: a chat routine can't have one.
-    await refused(alex, { name: 'Digest', folder: { teamId: studio.id }, instruction: 'Sum up.', triggers: weekly(), keeper: { userId: sam.userId } }, 400, 'A keeper reviews the tasks a routine makes. Pick a task under Then.');
+    await refused(alex, { name: 'Digest', folder: { teamId: studio.id }, instruction: 'Sum up.', triggers: weekly(), keeper: { userId: sam.userId } }, 400, 'A keeper reviews the tasks a routine makes, so its action is a task.');
   });
 
   it('makes one that lives in /Studio, with a lane per client and a keeper', async () => {

@@ -98,7 +98,7 @@ function normalizeInputs(lane: string, inputs: ReadonlyArray<{ name: string; val
 export function checkLanedRoutine(lanes: readonly Lane[], action: Action, triggers: readonly Trigger[], maxRunsPerDay: number): void {
   if (!lanes.length) return;
   if (action.kind !== 'task') {
-    throw new LaneError("A routine with lanes makes a task in each lane's folder. Pick a task under Then, or remove the lanes.");
+    throw new LaneError("A routine with lanes makes a task in each lane's folder, so its action is a task. Remove the lanes to post in a chat.");
   }
   if (triggers.some((trigger) => trigger.kind !== 'schedule' && trigger.kind !== 'webhook')) {
     throw new LaneError('A routine with lanes starts on a schedule, a webhook or Run now.');

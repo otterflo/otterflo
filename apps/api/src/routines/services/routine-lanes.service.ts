@@ -85,7 +85,7 @@ export class RoutineLanesService {
       if (error instanceof LaneError) throw invalid(error.message);
       throw error;
     }
-    if (input.keeper && input.action.kind !== 'task') throw invalid('A keeper reviews the tasks a routine makes. Pick a task under Then.');
+    if (input.keeper && input.action.kind !== 'task') throw invalid('A keeper reviews the tasks a routine makes, so its action is a task.');
     const pathOf = new Map<string, string>();
     for (const lane of input.lanes) {
       const team = input.teams.get(lane.teamId);
