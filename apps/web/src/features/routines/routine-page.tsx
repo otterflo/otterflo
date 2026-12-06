@@ -198,7 +198,12 @@ function RoutineView({ routine }: { routine: Routine }) {
         switch (outcome.kind) {
           case "started":
             toast.success(paused ? "Running once" : "Running now", {
-              description: routine.action.kind === "chat" ? "It posts in its chat." : "It makes a task and starts it.",
+              description:
+                routine.action.kind === "chat"
+                  ? "It posts in its chat."
+                  : routine.lanes.length
+                    ? `It makes a task in each of its ${routine.lanes.length} lanes.`
+                    : "It makes a task and starts it.",
             });
             break;
           case "still_running":
@@ -259,7 +264,7 @@ function RoutineView({ routine }: { routine: Routine }) {
                 <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.75} className="size-3.5" />
                 Its chat
               </Link>
-            ) : routine.action.kind === "task" && team ? (
+            ) : routine.action.kind === "task" && team && !routine.lanes.length ? (
               <Link {...at.team(team)} className={headerLink}>
                 <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.75} className="size-3.5" />
                 Its tasks
