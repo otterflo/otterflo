@@ -397,7 +397,7 @@ export class PageRoom implements RoomListener {
     for (const key of ["outbox", "flush", "writer"] as const) this.#clearTimer(key);
     this.#channel.destroy();
     this.#awareness.destroy();
-    this.#doc.destroy();
+    // The document isn't destroyed: an editor bound to it lets go of it a moment later.
     this.#listeners.clear();
     this.#peopleListeners.clear();
   }
@@ -773,7 +773,7 @@ export class PageRoom implements RoomListener {
     this.#channel.destroy();
     this.#awareness.off("change", this.#onAwarenessChange);
     this.#awareness.destroy();
-    this.#doc.destroy();
+    // The old document goes with the editor bound to it (a new `docKey` makes a new one).
     this.#unsentLocal = false;
     this.#pendingFlush = null;
     this.#outbox = [];
