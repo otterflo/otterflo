@@ -17,9 +17,8 @@ import { Swarm } from '../entities/swarm.entity.js';
 import { cut, messagesPrompt, type WakeHelper, wakeText } from '../lib/helper-instruction.js';
 import { decideTurn, HELPERS_WAIT_HOURS, wakeDue } from '../lib/helper-state.js';
 import { canLead } from '../lib/leading.js';
-import { sliceAsSpent, sumSpent } from '../lib/slices.js';
 import { RUN_FOLLOW_UP, RUN_WAITING_HELPERS, RUN_WOKEN } from '../lib/swarm-events.js';
-import { type HelperState, isEndedHelper, isGoingHelper, NO_SPEND, type SwarmContext, type TurnEndedInput, type WakeReason } from '../lib/swarm-types.js';
+import { type HelperState, isEndedHelper, isGoingHelper, type SwarmContext, type TurnEndedInput, type WakeReason } from '../lib/swarm-types.js';
 import { RoutineHelperLimits } from './swarm-seams.js';
 import { SwarmViewsService } from './swarm-views.service.js';
 
@@ -254,18 +253,18 @@ export class SwarmTurnsService implements OnModuleInit {
     };
   }
 
-  /** A lead's own budget: what its pool has left for its own work once its helpers' slices and spend are out. */
+  /**
+   * A lead's own budget (contracts/agent-swarms.md, "Runner protocol"): what its pool has left for its
+   * own work, past what it spent already and its helpers' slices and spend. The runner counts a claim
+   * from zero, so this is what is left, not the whole.
+   */
   async leadBudget(run: Run): Promise<RunBudget | undefined> {
     const swarm = await this.dataSource.getRepository(Swarm).findOne({ where: { leadRunId: run.id } });
     if (!swarm) return undefined;
     const helpers = await this.views.rowsOf(swarm.id);
     if (!helpers.length) return undefined;
-    const reserved = sumSpent(helpers.filter((helper) => !isEndedHelper(helper.state)).map((helper) => sliceAsSpent(helper.slice)));
-    const ended = sumSpent(helpers.map((helper) => helper.spent ?? NO_SPEND));
-    return {
-      maxCostCents: Math.max(1, Math.floor(run.budget.maxCostCents - reserved.costCents - ended.costCents)),
-      maxMinutes: Math.max(1, Math.floor(run.budget.maxMinutes - reserved.minutes - ended.minutes)),
-    };
+    const { left } = await this.views.pool(swarm, helpers);
+    return { maxCostCents: Math.max(1, left.costCents), maxMinutes: Math.max(1, left.minutes) };
   }
 
   /**
