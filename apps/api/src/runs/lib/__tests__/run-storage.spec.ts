@@ -69,6 +69,18 @@ describe("a run's storage token", () => {
     expect(minted(owner, options)).toEqual({ [MARKETING]: ['list', 'read', 'write'] });
   });
 
+  it("for a routine lane's run, reads and writes its lane's folder alone, whoever its person is", () => {
+    // TaskRunsService saves a lane run's narrowing as its folder's root when it makes the run
+    // (contracts/routines.md, "What a lane's run reaches"): General and the other lanes are out.
+    const lane = { shared: true, roots: [MARKETING] };
+    const options = runTokenOptions({ kind: 'task' }, { taskRoot: MARKETING, narrowing: lane });
+    expect(options).toEqual({ onlyRoots: [MARKETING], writeRoots: [MARKETING] });
+    expect(minted(owner, options)).toEqual({ [MARKETING]: ['list', 'read', 'write'] });
+    expect(minted(member, options)).toEqual({ [MARKETING]: ['list', 'read', 'write'] });
+    expect(allows(minted(owner, options), FINANCE, 'read')).toBe(false);
+    expect(allows(minted(owner, options), GENERAL, 'read')).toBe(false);
+  });
+
   it('for a chat only its person reads, reads every root they can open and writes nothing', () => {
     const narrowing = narrowingOf(chatMapScope('u-alex', [{ userId: 'u-alex', access: { all: false, roots: new Set([GENERAL, MARKETING, FINANCE]) } }]));
     expect(narrowing).toEqual({ shared: false, roots: null });

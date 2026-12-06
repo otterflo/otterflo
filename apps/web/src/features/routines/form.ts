@@ -1,4 +1,5 @@
 import { formatCents, parseDollars } from "@/features/spend/money";
+import { emptyKeeper, keeperDraft, keeperInput, LANE_LIMITS, laneChanges, laneDraft, laneProblems, lanesInput, type KeeperDraft, type LaneDraft } from "./lanes";
 import type { TemplateId } from "./paths";
 import {
   MAX_TRIGGERS,
@@ -45,6 +46,11 @@ export interface RoutineDraft {
    */
   where: `runner:${string}` | "auto" | null;
   triggers: TriggerDraft[];
+  /** The folders it works for, one run each per firing (W141b); empty without (contracts/routines.md, "Lanes"). */
+  lanes: LaneDraft[];
+  /** Who keeps what it makes, by when, and the backup. */
+  keeper: KeeperDraft;
+  maxLanesAtOnce: number;
   action: "chat" | "task";
   taskTitle: string;
   taskDescription: string;
@@ -68,6 +74,9 @@ export function emptyDraft(options: { teamId?: string | null; projectId?: string
     modelKey: null,
     where: null,
     triggers: [newTrigger("schedule", options.timeZone)],
+    lanes: [],
+    keeper: emptyKeeper(options.timeZone ?? "UTC"),
+    maxLanesAtOnce: LANE_LIMITS.defaultLanesAtOnce,
     action: "chat",
     taskTitle: "{{routine}} {{date}}",
     taskDescription: "",
@@ -100,6 +109,9 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
     modelKey: `${routine.agent.model.provider}/${routine.agent.model.id}`,
     where: savedWhere(routine),
     triggers: routine.triggers.map(triggerDraft),
+    lanes: routine.lanes.map(laneDraft),
+    keeper: keeperDraft(routine.keeper, routine.triggers.find((trigger) => trigger.kind === "schedule")?.timeZone ?? "UTC"),
+    maxLanesAtOnce: routine.limits.maxLanesAtOnce,
     action: routine.action.kind,
     taskTitle: routine.action.kind === "task" ? routine.action.title : "{{routine}} {{date}}",
     taskDescription: routine.action.kind === "task" ? routine.action.description : "",
@@ -169,12 +181,14 @@ export function draftFromTemplate(id: TemplateId, base: RoutineDraft, folderName
 
 // Checks --------------------------------------------------------------------------------------
 
-export type DraftField = "name" | "folder" | "instruction" | "triggers" | "taskTitle" | "budget" | "maxRunsPerDay" | "description" | "taskDescription";
+export type DraftField = "name" | "folder" | "instruction" | "triggers" | "taskTitle" | "budget" | "maxRunsPerDay" | "description" | "taskDescription" | "lanes" | "keeper";
 
 export interface DraftProblem {
   field: DraftField;
   /** For a trigger's own problem. */
   triggerKey?: string;
+  /** For a lane's own problem. */
+  laneKey?: string;
   message: string;
 }
 
@@ -209,6 +223,7 @@ export function draftProblems(draft: RoutineDraft): DraftProblem[] {
   if (!Number.isInteger(draft.maxRunsPerDay) || draft.maxRunsPerDay < 1 || draft.maxRunsPerDay > LIMITS.maxRunsPerDay) {
     problems.push({ field: "maxRunsPerDay", message: `From 1 to ${LIMITS.maxRunsPerDay} runs a day.` });
   }
+  problems.push(...laneProblems(draft));
   return problems;
 }
 
@@ -247,7 +262,9 @@ export function createInput(draft: RoutineDraft): CreateRoutineInput {
     instruction: draft.instruction,
     action: actionInput(draft),
     triggers: draft.triggers.map(triggerInput),
-    limits: { maxRunsPerDay: draft.maxRunsPerDay },
+    limits: { maxRunsPerDay: draft.maxRunsPerDay, ...(draft.lanes.length ? { maxLanesAtOnce: draft.maxLanesAtOnce } : {}) },
+    ...(draft.lanes.length ? { lanes: lanesInput(draft.lanes) } : {}),
+    ...(draft.keeper.userId ? { keeper: keeperInput(draft.keeper) } : {}),
   };
 }
 
@@ -288,7 +305,9 @@ export function updateInput(draft: RoutineDraft, routine: Routine): UpdateRoutin
   const triggers = draft.triggers.map(triggerInput);
   if (!same(triggers, routine.triggers.map(savedTriggerInput))) input.triggers = triggers;
   if (draft.maxRunsPerDay !== routine.limits.maxRunsPerDay) input.limits = { maxRunsPerDay: draft.maxRunsPerDay };
-  return input;
+  const { maxLanesAtOnce, ...lanes } = laneChanges(draft, routine);
+  if (maxLanesAtOnce !== undefined) input.limits = { ...input.limits, maxLanesAtOnce };
+  return Object.assign(input, lanes);
 }
 
 // Cost cap ------------------------------------------------------------------------------------

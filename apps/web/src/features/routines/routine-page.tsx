@@ -88,6 +88,8 @@ import { nextTimes } from "./cron";
 import { describeTrigger } from "./triggers";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { eventLine, firedByLine, listeningLine, problemWords, shortHandle, triggerFact } from "./plugin-triggers";
+import { keeperLine } from "./lanes";
+import { LanesFact, LanesTable, LaneStates } from "./lanes-section";
 import { shownSecrets } from "./secret-store";
 import type { Firing, FiringPluginEvent, Routine } from "./types";
 import { useActiveRoutineRuns, useRuns } from "./use-routines";
@@ -190,6 +192,8 @@ function RoutineView({ routine }: { routine: Routine }) {
   );
   const monthCost = thisMonth.reduce((sum, firing) => sum + (runs.get(firing.run!.id)?.usage.costCents ?? 0), 0);
   const running = activeRun ?? withRuns.map((firing) => runs.get(firing.run!.id)).find((run) => run && isRunActive(run.status)) ?? null;
+  // A routine with lanes: its lanes' runs going now (contracts/routines.md, "Results").
+  const lanesRunning = routine.lanes.length ? list.flatMap((firing) => firing.results ?? []).filter((result) => result.lane && result.state === "running").length : 0;
 
   const doRunNow = () =>
     runNow.mutate(routine.id, {
@@ -197,7 +201,12 @@ function RoutineView({ routine }: { routine: Routine }) {
         switch (outcome.kind) {
           case "started":
             toast.success(paused ? "Running once" : "Running now", {
-              description: routine.action.kind === "chat" ? "It posts in its chat." : "It makes a task and starts it.",
+              description:
+                routine.action.kind === "chat"
+                  ? "It posts in its chat."
+                  : routine.lanes.length
+                    ? `It makes a task in each of its ${routine.lanes.length} lanes.`
+                    : "It makes a task and starts it.",
             });
             break;
           case "still_running":
@@ -258,7 +267,7 @@ function RoutineView({ routine }: { routine: Routine }) {
                 <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.75} className="size-3.5" />
                 Its chat
               </Link>
-            ) : routine.action.kind === "task" && team ? (
+            ) : routine.action.kind === "task" && team && !routine.lanes.length ? (
               <Link {...at.team(team)} className={headerLink}>
                 <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.75} className="size-3.5" />
                 Its tasks
@@ -333,6 +342,11 @@ function RoutineView({ routine }: { routine: Routine }) {
             <HalftoneSea state="working" size="row" />
             {running.status === "waiting_approval" ? "Waiting for you" : `Running · ${runClock(runDuration(running, now) ?? 0)}`}
           </span>
+        ) : lanesRunning ? (
+          <span className="flex h-5 shrink-0 items-center gap-1.5 rounded-sm bg-tint px-1.5 text-xs font-medium text-tint-foreground">
+            <HalftoneSea state="working" size="row" />
+            Running · {lanesRunning} {lanesRunning === 1 ? "lane" : "lanes"}
+          </span>
         ) : null}
       </PageHeader>
 
@@ -361,9 +375,12 @@ function RoutineView({ routine }: { routine: Routine }) {
               />
             ) : null}
             <Instruction routine={routine} />
+            {routine.lanes.length ? <LanesTable routine={routine} firings={list} viewerId={me.user.id} loading={firings.isPending} /> : null}
             {!webhookOnly ? (
               <>
-                <RunsTable routine={routine} firings={withRuns} runs={runs} thisMonth={thisMonth.length} monthCost={monthCost} now={now} loading={firings.isPending} />
+                {routine.lanes.length ? null : (
+                  <RunsTable routine={routine} firings={withRuns} runs={runs} thisMonth={thisMonth.length} monthCost={monthCost} now={now} loading={firings.isPending} />
+                )}
                 <FiringsList routine={routine} firings={list} tab={search.tab ?? "all"} loading={firings.isPending} />
               </>
             ) : null}
@@ -499,6 +516,15 @@ function PausedBanner({ routine, lastError }: { routine: Routine; lastError: str
             <span className="min-w-0 truncate text-foreground" title={lastError}>
               {lastError}
             </span>
+          ) : null}
+          {/* A combined copy says where its lane went (contracts/routines.md, "Combining copies"). */}
+          {reason === "combined" && routine.combinedInto?.name ? (
+            <Link
+              {...at.routine({ id: routine.combinedInto.id, name: routine.combinedInto.name })}
+              className="min-w-0 truncate font-medium text-link outline-none hover:underline focus-visible:underline"
+            >
+              {routine.combinedInto.name}
+            </Link>
           ) : null}
           <span className="shrink-0 text-xs text-muted-foreground">
             {when ? `${when} · ` : ""}
@@ -840,6 +866,7 @@ function FiringChip({ tone, label }: { tone: Tone; label: string }) {
 }
 
 function FiringRow({ routine, firing, now }: { routine: Routine; firing: Firing; now: Date }) {
+  const { me } = useActiveWorkspace();
   const problem = firing.status === "failed_to_start" ? problemWords(firing) : null;
   const outcome = problem ? { tone: "destructive" as Tone, label: `Failed to start · ${problem}` } : firingOutcome(firing);
   const event = firing.plugin?.events[0];
@@ -858,7 +885,8 @@ function FiringRow({ routine, firing, now }: { routine: Routine; firing: Firing;
           sender and subject for {firstName(routine.owner.name)} only
         </span>
       ) : null}
-      <FiringChip tone={outcome.tone} label={outcome.label} />
+      {/* Which lanes are done, waiting for review, failed or late (contracts/routines.md, "Results"). */}
+      {firing.status === "started" && firing.results?.length ? <LaneStates results={firing.results} viewerId={me.user.id} /> : <FiringChip tone={outcome.tone} label={outcome.label} />}
     </div>
   );
 }
@@ -981,11 +1009,17 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
               </span>
               <span className="flex items-center gap-2">
                 <HugeiconsIcon icon={InboxIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
-                In review for {mine ? "you" : firstName(routine.owner.name)}
+                In review for {routine.keeper ? (routine.keeper.userId === me.user.id ? "you" : firstName(routine.keeper.name)) : mine ? "you" : firstName(routine.owner.name)}
               </span>
             </span>
           )}
         </Fact>
+        {routine.lanes.length ? (
+          <Fact label="Lanes">
+            <LanesFact routine={routine} />
+          </Fact>
+        ) : null}
+        {routine.keeper ? <Fact label="Keeper">{keeperLine(routine.keeper, me.user.id)}</Fact> : null}
       </dl>
       <div className="my-4 h-px bg-border" />
       <dl className="flex flex-col gap-3">
@@ -994,8 +1028,8 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
         </Fact>
         <Fact label="Budget">
           <span>
-            {routine.budget.maxCostCents !== null ? `${formatCents(routine.budget.maxCostCents)} a run` : "Workspace default"}
-            <span className="text-muted-foreground"> · one at a time</span>
+            {routine.budget.maxCostCents !== null ? `${formatCents(routine.budget.maxCostCents)} ${routine.lanes.length ? "a lane" : "a run"}` : "Workspace default"}
+            <span className="text-muted-foreground"> · {routine.lanes.length ? "one at a time in each lane" : "one at a time"}</span>
           </span>
         </Fact>
         <Fact label={monthLabel(currentMonth())}>

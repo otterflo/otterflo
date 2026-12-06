@@ -3,8 +3,10 @@ import { api } from "@/lib/api";
 import { isApiError } from "@/lib/http/errors";
 import type { Run } from "@/features/tasks/types";
 import type {
+  CopyGroup,
   CreateRoutineInput,
   Firing,
+  KeeperInput,
   PluginCondition,
   PluginEvent,
   PluginPreview,
@@ -53,6 +55,11 @@ export function createRoutinesApi(request: Requester) {
       return request<Firing[]>("GET", one(routineId, `/firings${query ? `?${query}` : ""}`));
     },
     firing: (routineId: string, firingId: string) => request<Firing>("GET", one(routineId, `/firings/${encodeURIComponent(firingId)}`)),
+    /** The caller's routines that differ only by their folder (contracts/routines.md, "Combining copies"). */
+    combinable: (workspaceId: string) => request<CopyGroup[]>("GET", `${ws(workspaceId)}/routines/combinable`),
+    /** One routine with a lane per copy, in `folder`; the copies are paused, never deleted. */
+    combine: (workspaceId: string, input: { routineIds: string[]; name?: string; folder: { teamId: string; projectId?: string | null }; keeper?: KeeperInput | null }) =>
+      request<Routine>("POST", `${ws(workspaceId)}/routines/combine`, input),
     /** W152's picker: the accounts a routine of the caller's in this folder could start on. */
     pluginAccounts: (workspaceId: string, folder: { teamId: string; projectId?: string | null }, action: "chat" | "task" = "chat") => {
       const params = new URLSearchParams({ teamId: folder.teamId, action });
@@ -166,7 +173,17 @@ export const routineKeys = {
   pluginAccounts: (workspaceId: string, teamId: string, projectId: string | null, action: string) => ["routines", workspaceId, "plugin-accounts", teamId, projectId, action] as const,
   pluginPreview: (workspaceId: string, input: unknown) => ["routines", workspaceId, "plugin-preview", JSON.stringify(input)] as const,
   firing: (routineId: string, firingId: string) => ["routines", "firing", routineId, firingId] as const,
+  combinable: (workspaceId: string) => ["routines", workspaceId, "combinable"] as const,
 };
+
+/** Groups of the caller's copies, for the list's "Combine into one routine with lanes". */
+export const combinableQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: routineKeys.combinable(workspaceId),
+    queryFn: () => routinesApi.combinable(workspaceId),
+    staleTime: 30_000,
+    retry: false,
+  });
 
 /** W152's picker, for a folder and an action. */
 export const pluginAccountsQuery = (workspaceId: string, folder: { teamId: string; projectId?: string | null }, action: "chat" | "task") =>
@@ -274,6 +291,15 @@ export function useRoutineAction(workspaceId: string, action: "pause" | "resume"
           .finally(() => void queryClient.invalidateQueries({ queryKey: routineKeys.notices(workspaceId) }));
       }
     },
+  });
+}
+
+/** Combines copies into one routine with lanes; the copies are paused (`combined`). */
+export function useCombineRoutines(workspaceId: string) {
+  const store = useStoreRoutine(workspaceId);
+  return useMutation({
+    mutationFn: (input: Parameters<ReturnType<typeof createRoutinesApi>["combine"]>[1]) => routinesApi.combine(workspaceId, input),
+    onSuccess: (routine) => store(routine),
   });
 }
 

@@ -6,6 +6,9 @@ import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import {
   type Action,
+  type Keeper,
+  type Lane,
+  LIMITS,
   ROUTINE_STATES,
   type RoutineAgent,
   type RoutineBudget,
@@ -27,6 +30,7 @@ const among = (column: string, values: readonly string[]) => `"${column}" IN (${
 @Check(`"paused_reason" IS NULL OR ${among('paused_reason', PAUSED_REASONS)}`)
 @Check(among('mode', RUN_MODES))
 @Check(`"max_runs_per_day" BETWEEN 1 AND 288`)
+@Check(`"max_lanes_at_once" BETWEEN 1 AND ${LIMITS.maxLanesAtOnce}`)
 @Index(['workspaceId', 'name'])
 // The scheduler's claim, created by the migration: active routines by their next slot.
 @Index('idx_routines_next_run_at_active', { synchronize: false })
@@ -89,6 +93,25 @@ export class Routine {
 
   @Column({ type: 'integer', default: 24 })
   maxRunsPerDay: number;
+
+  /** The folders it works for, one run each per firing (contracts/routines.md, "Lanes"); `[]` without. */
+  @Column({ type: 'jsonb', default: () => "'[]'" })
+  lanes: Lane[];
+
+  /** Who keeps what it makes, by when, and the backup (contracts/routines.md, "Keeper"); null: its owner. */
+  @Column({ type: 'jsonb', nullable: true })
+  keeper: Keeper | null;
+
+  /** Lane runs going at once, at most. */
+  @Column({ type: 'integer', default: LIMITS.defaultLanesAtOnce })
+  maxLanesAtOnce: number;
+
+  /** The routine with lanes this copy was combined into (contracts/routines.md, "Combining copies"). */
+  @Column({ type: 'uuid', nullable: true })
+  combinedIntoId: string | null;
+  @ManyToOne(() => Routine, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'combined_into_id' })
+  combinedInto?: Relation<Routine>;
 
   @Column({ type: 'text', default: 'active' })
   state: RoutineState;

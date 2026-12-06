@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { localDateTime, slotText } from './cron.js';
 import { pluginSummary, readCallFor } from './plugin-triggers.js';
-import { type FiringChange, type FiringKind, type FiringPayload, type FiringPlugin, type GithubFiring, LIMITS } from './routine-types.js';
+import { type FiringChange, type FiringKind, type FiringPayload, type FiringPlugin, type GithubFiring, LIMITS, type Trigger } from './routine-types.js';
 
 /** What fired one firing, as the run and the firing's summary read it. */
 export interface FiringContext {
@@ -24,6 +24,38 @@ export interface FiringContext {
   github?: GithubFiring | null;
   /** For a plugin trigger: its events, what Otterflo read of them and why they matched. */
   plugin?: FiringPlugin | null;
+}
+
+/** A recorded firing, as far as what its runs are told goes. */
+export interface RecordedFiring {
+  triggerId: string | null;
+  triggerKind: FiringKind;
+  receivedAt: Date;
+  scheduledFor: Date | null;
+  changes: FiringChange[] | null;
+  total: number | null;
+  payload: FiringPayload | null;
+  github: GithubFiring | null;
+  plugin: FiringPlugin | null;
+}
+
+/** A recorded firing's context: its schedule's cron and time zone come from the routine's trigger. */
+export function firingContext(firing: RecordedFiring, routine: { name: string; triggers: readonly Trigger[] }, byName: string | null): FiringContext {
+  const schedule = firing.triggerId ? routine.triggers.find((trigger) => trigger.id === firing.triggerId && trigger.kind === 'schedule') : undefined;
+  return {
+    kind: firing.triggerKind,
+    routineName: routine.name,
+    receivedAt: firing.receivedAt,
+    scheduledFor: firing.scheduledFor,
+    cron: schedule?.kind === 'schedule' ? schedule.cron : null,
+    timeZone: schedule?.kind === 'schedule' ? schedule.timeZone : null,
+    changes: firing.changes,
+    total: firing.total,
+    by: byName,
+    payload: firing.payload,
+    github: firing.github,
+    plugin: firing.plugin,
+  };
 }
 
 /**

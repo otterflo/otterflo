@@ -136,4 +136,42 @@ export class InboxReviewDto {
     description: 'When it left "Needs you": `doneAt` or `reviewedAt`, whichever came first. Null while it is open.',
   })
   handledAt: Date | null;
+
+  @ApiProperty({
+    type: () => ReviewRoutineDto,
+    nullable: true,
+    description: "For a routine's result the caller holds (contracts/routines.md, \"Keeper\"): the routine, its lane, the deadline and the backup. Null for every other review.",
+  })
+  routine: ReviewRoutineDto | null;
+}
+
+class ReviewPersonDto {
+  @ApiProperty({ format: 'uuid' })
+  userId: string;
+
+  @ApiProperty({ example: 'Sam Taylor' })
+  name: string;
+}
+
+export class ReviewRoutineDto {
+  @ApiProperty({ format: 'uuid' })
+  id: string;
+
+  @ApiProperty({ example: 'Monday client report' })
+  name: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Fernway', description: "The lane's name; null for a routine without lanes." })
+  lane: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  dueAt: Date | null;
+
+  @ApiProperty({ description: 'Its deadline passed before it was handled.' })
+  late: boolean;
+
+  @ApiProperty({ type: ReviewPersonDto })
+  holder: ReviewPersonDto;
+
+  @ApiProperty({ type: ReviewPersonDto, nullable: true, description: 'Who gets it at the deadline, while the keeper holds it.' })
+  backup: ReviewPersonDto | null;
 }

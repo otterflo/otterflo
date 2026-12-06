@@ -352,6 +352,8 @@ export function pausedText(
       };
     case "plugin_disconnected":
       return { title: "Paused because a plugin it uses was disconnected", chip: "Plugin disconnected" };
+    case "combined":
+      return { title: "Paused: combined into a routine with lanes", chip: "Combined" };
     case "manual":
       return { title: by ? `Paused by ${by}` : "Paused", chip: by ? `Paused by ${by === "you" ? "you" : by.split(/\s+/)[0]}` : "Paused" };
   }

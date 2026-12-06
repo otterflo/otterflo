@@ -6,7 +6,7 @@ import type { RunModel } from '../../runs/lib/run-types.js';
 export const ROUTINE_STATES = ['active', 'paused'] as const;
 export type RoutineState = (typeof ROUTINE_STATES)[number];
 
-export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected'] as const;
+export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected', 'combined'] as const;
 export type PausedReason = (typeof PAUSED_REASONS)[number];
 
 export const TRIGGER_KINDS = ['schedule', 'event', 'webhook', 'github', 'plugin'] as const;
@@ -52,7 +52,32 @@ export const LIMITS = {
   changesListed: 50,
   /** Older slots recorded as missed after downtime. */
   missedRecorded: 20,
+  /** Lanes a routine may have (contracts/routines.md, "Lanes"), and their parts. */
+  lanes: 50,
+  laneName: 60,
+  laneInputs: 10,
+  laneInputName: 40,
+  laneInputValue: 2_000,
+  /** Lane runs of one routine going at once: at most, and by default. */
+  maxLanesAtOnce: 10,
+  defaultLanesAtOnce: 3,
 } as const;
+
+/**
+ * Where a result's start stands (`routine_results.status`, contracts/routines.md, "Results"):
+ * `queued` waits for a free slot, `starting` is being started, then `started`, `skipped` or
+ * `failed_to_start`. What people see (`state`) is worked out from it and the run.
+ */
+export const RESULT_STATUSES = ['queued', 'starting', 'started', 'skipped', 'failed_to_start'] as const;
+export type ResultStatus = (typeof RESULT_STATUSES)[number];
+
+/** A result as people see it (contracts/routines.md, "Results"). */
+export const RESULT_STATES = ['queued', 'running', 'review', 'done', 'failed', 'skipped'] as const;
+export type ResultState = (typeof RESULT_STATES)[number];
+
+/** Why a result went to someone other than its keeper: they couldn't take it, or its deadline passed. */
+export const HANDED_REASONS = ['away', 'late'] as const;
+export type HandedReason = (typeof HANDED_REASONS)[number];
 
 /** How long changes to one routine coalesce into one firing. */
 export const DEBOUNCE_MS = 60_000;
@@ -121,6 +146,43 @@ export interface RoutineAgent {
    * workspace sends runs Otterflo starts, at each firing (contracts/run-locations.md). Absent: the deployment's runners.
    */
   where?: `runner:${string}` | 'auto' | null;
+}
+
+/** One input a lane's run gets after the instruction: "Project: Spring launch". */
+export interface LaneInputValue {
+  name: string;
+  value: string;
+}
+
+/** One folder a routine with lanes works for (contracts/routines.md, "Lanes"), as `routines.lanes` stores it. */
+export interface Lane {
+  /** `ln_` and 10 characters, unique within the routine. */
+  id: string;
+  name: string;
+  /** Its team folder: a share root, which the lane's run is kept to. */
+  teamId: string;
+  /** The lane's own keeper, or null for the routine's. */
+  keeperId: string | null;
+  inputs: LaneInputValue[];
+}
+
+export const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+/** By when a keeper keeps a firing's results: the first such moment after the firing (contracts/routines.md, "Keeper"). */
+export interface Deadline {
+  /** `HH:MM`, 24-hour. */
+  time: string;
+  /** Null: any day. */
+  day: Weekday | null;
+  timeZone: string;
+}
+
+/** Who keeps what a routine makes, by when, and who gets it otherwise (`routines.keeper`). */
+export interface Keeper {
+  userId: string;
+  backupUserId: string | null;
+  deadline: Deadline | null;
 }
 
 /** The budget as set: null fields take the workspace's default. */

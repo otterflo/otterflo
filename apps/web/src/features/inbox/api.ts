@@ -39,6 +39,38 @@ export interface InboxReview {
   reviewedAt: string | null;
   /** The earlier of the two; null while the review is open. */
   handledAt: string | null;
+  /**
+   * For a routine's result the person holds (contracts/routines.md, "Keeper"): the routine, its lane,
+   * the deadline and the backup who gets it then. Null for every other review.
+   */
+  routine: InboxReviewRoutine | null;
+}
+
+export interface InboxReviewRoutine {
+  id: string;
+  name: string;
+  lane: string | null;
+  dueAt: string | null;
+  late: boolean;
+  backup: { userId: string; name: string } | null;
+}
+
+function parseReviewRoutine(value: unknown): InboxReviewRoutine | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Data;
+  const id = str(data.id);
+  const name = str(data.name);
+  if (!id || !name) return null;
+  const backup = data.backup && typeof data.backup === "object" ? (data.backup as Data) : null;
+  const backupId = str(backup?.userId);
+  return {
+    id,
+    name,
+    lane: str(data.lane),
+    dueAt: str(data.dueAt),
+    late: data.late === true,
+    backup: backupId ? { userId: backupId, name: str(backup?.name) ?? "" } : null,
+  };
 }
 
 type Data = Record<string, unknown>;
@@ -71,6 +103,7 @@ export function parseInboxReview(value: unknown): InboxReview | null {
     doneAt: str(data.doneAt),
     reviewedAt: str(data.reviewedAt),
     handledAt: str(data.handledAt),
+    routine: parseReviewRoutine(data.routine),
   };
 }
 
