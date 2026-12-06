@@ -30,13 +30,13 @@ import { isBoolean, useStoredState } from "@/lib/local-storage";
 import type { StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath, type TreeNode } from "@/lib/tree/tree-state";
-import { at } from "@/lib/links";
 import { fileTextQuery } from "@/features/files/content";
 import { useAgentReview } from "@/features/files/editor/use-review";
 import { displayNameAt, displayNameOfPath, fileRoleAt } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
 import { fileKind, isTextKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
+import { nodeTarget } from "@/features/files/open-node";
 import type { AgentChanges } from "@/features/files/review";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { baseName, plural } from "./format";
@@ -207,6 +207,7 @@ function ChangedFileRow({
   const session = useWorkspaceStorage();
   const files = useFilesState(workspace.id);
   const navigate = useNavigate();
+  const tree = useTreeState();
   const fileName = node?.name ?? baseName(path);
   // The name Files shows (W74); the kind still comes from the real name.
   const name = displayNameAt(fileName, path);
@@ -264,7 +265,7 @@ function ChangedFileRow({
                   size="icon-sm"
                   aria-label={`Open ${name}`}
                   className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-                  onClick={() => void navigate(at.file(node))}
+                  onClick={() => void navigate(nodeTarget(tree, node))}
                 />
               }
             >

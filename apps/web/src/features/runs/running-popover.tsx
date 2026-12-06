@@ -8,7 +8,9 @@ import { TaskDone01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ChatItemsProvider } from "@/features/chats/chat-markdown";
+import { nodeTarget } from "@/features/files/open-node";
 import { openHere } from "@/features/chats/item-cards/item-card";
 import { useNow } from "@/features/chats/use-now";
 import { useRunsStore } from "@/features/chats/use-runs";
@@ -279,6 +281,7 @@ function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[
   const review = useToReview();
   const actions = useReviewActions();
   const { workspace } = useActiveWorkspace();
+  const tree = useTreeState();
   const now = useNow(1_000, rows.length > 0);
   const hrefOf = (row: RunningRow) => {
     const target = openOf(row);
@@ -296,7 +299,7 @@ function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[
       now={now}
       loading={loading}
       hrefOf={hrefOf}
-      fileHref={(file) => pathIn(workspace.slug, at.file(file.node))}
+      fileHref={(file) => pathIn(workspace.slug, nodeTarget(tree, file.node))}
       onOpen={(row) => {
         onClose();
         const target = openOf(row);
@@ -314,7 +317,8 @@ function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[
       onRewindAll={(files) => void actions.rewindAll(files)}
       onOpenFile={(file) => {
         onClose();
-        void navigate(at.file(file.node));
+        // A design's file opens its design in Design (features/files/open-node.ts).
+        void navigate(nodeTarget(tree, file.node));
       }}
     />
     </ChatItemsProvider>

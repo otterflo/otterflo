@@ -70,6 +70,11 @@ export function fileSlugText(name: string): string {
   return name.replace(/\.md$/i, "");
 }
 
+/** A design's readable text: its folder's name without a legacy `.design` ending. */
+export function designSlugText(name: string): string {
+  return name.replace(/\.design$/i, "");
+}
+
 // Address parts -------------------------------------------------------------------------------
 
 /** What a link needs of each item. Names are the ones the reader sees: they may see the item. */
@@ -92,6 +97,7 @@ export interface NamedRef {
 }
 
 export const fileParam = (file: FileRef) => slugWithId(file.name ? fileSlugText(file.name) : "", file.id);
+export const designParam = (design: FileRef) => slugWithId(design.name ? designSlugText(design.name) : "", design.id);
 export const chatParam = (chat: ChatRef) => slugWithId(chat.title, chat.id);
 export const namedParam = (item: NamedRef) => slugWithId(item.name, item.id);
 /** A task's title part, or undefined when the title leaves nothing. */
@@ -148,6 +154,15 @@ export const at = {
   table: (source: NamedRef, tableId: string) => page("/tables/$source/$table", { source: namedParam(source), table: tableId }),
   /** The workspace map, open in Files (W116, contracts/workspace-map.md). */
   map: () => page("/map"),
+  /** Design: every design the person can open. */
+  designs: () => page("/design"),
+  /**
+   * A design, open full width in Design (contracts/design.md, "Where a design opens"). Its file
+   * address, `at.file`, redirects here; features/files/open-node.ts says which a node takes.
+   */
+  design: (design: FileRef) => page("/design/$design", { design: designParam(design) }),
+  /** A design's preview in Files, the tab Files shows while the design is selected there. */
+  designPreview: (design: FileRef) => page("/files/$file/preview", { file: designParam(design) }),
   chats: () => page("/chats"),
   chat: (chat: ChatRef) => page("/chats/$chat", { chat: chatParam(chat) }),
   tasks: () => page("/tasks"),

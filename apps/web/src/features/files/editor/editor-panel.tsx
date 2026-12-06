@@ -43,7 +43,7 @@ import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
 import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
 import { KitFolderView } from "@/features/design/brand-kit/kit-view";
-import { DesignView } from "@/features/design/design-view";
+import { DesignPreview } from "@/features/design/preview/design-preview";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
@@ -206,8 +206,8 @@ export function EditorPanel({
             // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
             <RepoFolderView key={node.id} node={node} mount={repoMount} />
           ) : node && session && isDesignNode(node, state) ? (
-            // A design opens on its canvas, full width (contracts/design.md, "In Files").
-            <DesignView key={node.id} node={node} />
+            // A design shows its preview here; it opens full width in Design (contracts/design.md, "Where a design opens").
+            <DesignPreview key={node.id} node={node} />
           ) : node && session && node.kind === "folder" && !isDesignNode(node, state) ? (
             // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
             <KitFolderView key={node.id} node={node} />

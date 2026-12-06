@@ -16,7 +16,8 @@ import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
 import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
 import { AgentBanner } from "./activity/agent-banner";
@@ -47,11 +48,12 @@ import { engineFor, useDesign } from "./use-design";
 import.meta.glob("./*/register.ts", { eager: true });
 
 /*
- * A design open in Files (W105–W112, contracts/design.md): the file bar, the toolbar, the
- * Artboards and Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom
- * the Keep and Rewind bar and the plug-ins' bars. While an agent designs, a banner with the
- * halftone sea sits over the canvas with Stop, the sea moves beside the name of the artboard it
- * writes, and the layers it writes build in as a dot screen.
+ * A design open full width in Design (W105–W112, W136b; contracts/design.md, "Where a design
+ * opens"): the bar with the way back and the design's place, the toolbar, the Artboards and
+ * Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom the Keep and
+ * Rewind bar and the plug-ins' bars. While an agent designs, a banner with the halftone sea sits
+ * over the canvas with Stop, the sea moves beside the name of the artboard it writes, and the
+ * layers it writes build in as a dot screen.
  */
 
 const EMPTY: DesignSelection = { artboard: null, oids: [] };
@@ -59,11 +61,21 @@ const NARROW = 820;
 
 /**
  * Where each open design was left, for this page's life: the view and the selection come back
- * when its tab is shown again, or when the chat is shown or hidden beside it.
+ * when it is opened again, after a trip to Files or a chat.
  */
 const remembered = new Map<string, { view: Viewport; selection: DesignSelection }>();
 
-export function DesignView({ node }: { node: TreeNode }) {
+export function DesignView({
+  node,
+  leading,
+  onAncestor,
+}: {
+  node: TreeNode;
+  /** Before the design's place in the bar: the way back (designs/design-page.tsx). */
+  leading?: ReactNode;
+  /** A folder in the design's place was clicked: show it in Files. */
+  onAncestor?: (folder: TreeNode) => void;
+}) {
   const { session, state, design, css, fontsLoaded, readOnly, files } = useDesign(node);
   const controller = useMemo(() => new CanvasController(), []);
   const extensions = useMemo(() => designExtensions(), []);
@@ -115,7 +127,7 @@ export function DesignView({ node }: { node: TreeNode }) {
   }, [node.id, selection, state.artboards]);
   useEffect(() => () => setDesignFocus(node.id, null), [node.id]);
 
-  // Narrow (the chat or a task beside it): the canvas keeps the room, the layers panel goes.
+  // Narrow (a small window): the canvas keeps the room, the layers panel goes.
   useLayoutEffect(() => {
     const element = rootRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -472,7 +484,9 @@ export function DesignView({ node }: { node: TreeNode }) {
     >
       <Breadcrumb
         node={node}
-        className="border-b border-border pr-2 pl-4"
+        leading={leading}
+        onAncestor={onAncestor}
+        className={cn("border-b border-border pr-2", leading ? "pl-2" : "pl-4")}
         trailing={
           <>
             {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}

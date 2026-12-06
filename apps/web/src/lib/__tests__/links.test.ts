@@ -3,6 +3,8 @@ import {
   at,
   chatParam,
   compactId,
+  designParam,
+  designSlugText,
   expandId,
   fileParam,
   fileSlugText,
@@ -100,6 +102,20 @@ describe("targets", () => {
     expect(pathIn("acme", at.routines())).toBe("/w/acme/routines");
     expect(pathIn("acme", at.routine({ id: ID, name: "Morning brief" }))).toBe(`/w/acme/routines/morning-brief-${HEX}`);
     expect(pathIn("acme", at.teamRoutines({ id: ID, name: "Sales" }))).toBe(`/w/acme/routines/teams/sales-${HEX}`);
+    expect(pathIn("acme", at.designs())).toBe("/w/acme/design");
+    expect(pathIn("acme", at.design({ id: ID, name: "Social posts" }))).toBe(`/w/acme/design/social-posts-${HEX}`);
+    expect(pathIn("acme", at.designPreview({ id: ID, name: "Social posts.design" }))).toBe(`/w/acme/files/social-posts-${HEX}/preview`);
+  });
+
+  it("names a design after its folder, without a legacy .design ending (contracts/web-addresses.md)", () => {
+    expect(designSlugText("Social posts.design")).toBe("Social posts");
+    expect(designSlugText("Q4.DESIGN")).toBe("Q4");
+    expect(designSlugText("Social posts")).toBe("Social posts");
+    expect(designParam({ id: ID, name: "social-posts.design" })).toBe(`social-posts-${HEX}`);
+    // A design's name keeps a final .md: only files drop it.
+    expect(designParam({ id: ID, name: "Notes.md" })).toBe(`notes-md-${HEX}`);
+    expect(designParam({ id: ID })).toBe(HEX);
+    expect(idFromSlug(designParam({ id: ID, name: "Social posts" }))).toBe(ID);
   });
 
   it("encodes what it puts in", () => {

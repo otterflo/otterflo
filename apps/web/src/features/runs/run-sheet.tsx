@@ -18,6 +18,7 @@ import { useNow } from "@/features/chats/use-now";
 import { useRun, useRunsStore } from "@/features/chats/use-runs";
 import { SpokenAs } from "@/features/chats/working-word";
 import { displayNameOfPath } from "@/features/files/display-name";
+import { nodeTarget } from "@/features/files/open-node";
 import { runningQuery, type ActiveRunEntry, type ActiveRunKind } from "./api";
 import { KeepAllButtons, RunKindIcon } from "./run-bits";
 import { closeRunSheet, useRunSheet, type RunSheetTarget } from "./run-sheet-store";
@@ -219,7 +220,8 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
       return;
     }
     closeRunSheet();
-    void navigate(at.file(node));
+    // A design, or a file inside one, opens in Design (features/files/open-node.ts).
+    void navigate(nodeTarget(tree, node));
   };
   const canStop = entry?.canStop ?? (state.run ? state.run.startedBy.userId === me.user.id || workspace.role !== "member" || state.run.kind === "chat" : true);
   const stop = () =>
@@ -239,7 +241,7 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
         </Link>
       ) : null}
       {fileNode && !state.run?.taskId && !chatId ? (
-        <Link {...at.file(fileNode)} onClick={closeRunSheet} className={buttonVariants({ variant: "outline" })}>
+        <Link {...nodeTarget(tree, fileNode)} onClick={closeRunSheet} className={buttonVariants({ variant: "outline" })}>
           Open {displayNameOfPath(path!)}
         </Link>
       ) : null}

@@ -27,6 +27,9 @@ describe("which links are the workspace's items", () => {
       tableId: "public.contacts",
     });
     expect(itemFromHref(url(at.pluginAccount({ id: ID, handle: "hello@acme.example" })), place)).toEqual({ kind: "account", accountId: ID });
+    // A design open in Design is its node, as its file address and its preview's are.
+    expect(itemFromHref(url(at.design({ id: ID, name: "Social posts" })), place)).toEqual({ kind: "node", nodeId: ID });
+    expect(itemFromHref(url(at.designPreview({ id: ID, name: "Social posts" })), place)).toEqual({ kind: "node", nodeId: ID });
   });
 
   it("matches the addresses the API builds (apps/api/src/common/lib/app-links.ts)", () => {
@@ -47,6 +50,10 @@ describe("which links are the workspace's items", () => {
       expect(itemFromHref(url(target), place), pathIn("acme", target)).toBeNull();
     }
     expect(itemFromHref(`${ORIGIN}/w/acme/files/launch-plan`, place)).toBeNull();
+    expect(itemFromHref(url(at.designs()), place)).toBeNull();
+    expect(itemFromHref(`${ORIGIN}/w/acme/design/social-posts`, place)).toBeNull();
+    expect(itemFromHref(`${ORIGIN}/w/acme/design/social-posts-${COMPACT}/more`, place)).toBeNull();
+    expect(itemFromHref(`${ORIGIN}/w/acme/files/social-posts-${COMPACT}/history`, place)).toBeNull();
     expect(itemFromHref(`${ORIGIN}/w/acme/tasks/MKT-1/title/more`, place)).toBeNull();
     expect(itemFromHref(`${ORIGIN}/w/acme/routines/teams/marketing-${COMPACT}`, place)).toBeNull();
     expect(itemFromHref(null, place)).toBeNull();

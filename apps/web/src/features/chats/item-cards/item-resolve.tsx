@@ -9,6 +9,7 @@ import { emptyTree, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree
 import { currentPath, fileRole } from "@/features/files/display-name";
 import { FileIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
+import { designOf, nodeTarget } from "@/features/files/open-node";
 import { accountQuery } from "@/features/plugins/api";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { routineQuery } from "@/features/routines/api";
@@ -126,20 +127,25 @@ export function ProjectItem({ projectId, shape, fallback }: ShapeProps & { proje
 
 // Files, folders and designs ------------------------------------------------------------------
 
-/** A file, a folder or a design as itself: NodeIcon and name; its path (a design: its artboards). */
+/**
+ * A file, a folder or a design as itself: NodeIcon and name; its path (a design: its artboards).
+ * A design, or a file inside one, opens full width in Design, without the chat beside it
+ * (features/files/open-node.ts).
+ */
 function NodeShape({ node, shape, label }: { node: TreeNode; shape: ItemShape; label?: ReactNode }) {
   const items = useItems();
   const tree = useTree();
   const role = fileRole(node, tree);
-  const href = pathIn(items.place.slug, at.file(node));
+  const inDesign = designOf(tree, node.id) !== null;
+  const href = pathIn(items.place.slug, nodeTarget(tree, node));
   const open = () => {
-    if (nodeKind(role) === "folder") {
+    if (nodeKind(role) === "folder" && !inDesign) {
       // A folder opens nowhere: Files shows it in the explorer, the chat still beside the file.
       items.revealFolder(node.id);
       items.go(besideChat(pathIn(items.place.slug, at.home()), items.chatId));
       return;
     }
-    items.go(besideChat(href, items.chatId));
+    items.go(inDesign ? href : besideChat(href, items.chatId));
   };
   return (
     <ItemShaped

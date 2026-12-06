@@ -54,6 +54,10 @@ export function itemFromPath(parts: readonly string[]): ItemRef | null {
     case "projects":
       return withId(second, parts.length === 2, (projectId) => ({ kind: "project", projectId }));
     case "files":
+      // `/files/{name}-{id}`, and a design's preview at `/files/{name}-{id}/preview`.
+      return withId(second, parts.length === 2 || (parts.length === 3 && third === "preview"), (nodeId) => ({ kind: "node", nodeId }));
+    // A design open in Design (`/design/{name}-{id}`); `/design` alone is the list.
+    case "design":
       return withId(second, parts.length === 2, (nodeId) => ({ kind: "node", nodeId }));
     case "chats":
       return withId(second, parts.length === 2, (chatId) => ({ kind: "chat", chatId }));
