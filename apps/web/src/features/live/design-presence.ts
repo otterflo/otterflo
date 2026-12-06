@@ -67,15 +67,26 @@ export function useDesignPresence(nodeId: string, selection: { artboard: string 
 
   useEffect(() => {
     if (!session) return;
-    const { room: next, release } = session.presenceRoom(nodeId);
-    setRoom(next);
-    const update = () => setPeople(designMarks(next.awareness.getStates() as Map<number, Record<string, unknown> | null>, next.awareness.clientID));
-    next.awareness.on("change", update);
-    update();
+    const { room: loading, release } = session.presenceRoom(nodeId);
+    let next: PresenceRoom | null = null;
+    let canceled = false;
+    const update = () => {
+      if (next) setPeople(designMarks(next.awareness.getStates() as Map<number, Record<string, unknown> | null>, next.awareness.clientID));
+    };
+    void loading.then((room) => {
+      if (canceled) return;
+      next = room;
+      setRoom(room);
+      room.awareness.on("change", update);
+      update();
+    });
     return () => {
-      next.awareness.off("change", update);
+      canceled = true;
       if (timer.current) clearTimeout(timer.current);
-      next.awareness.setLocalStateField("design", null);
+      if (next) {
+        next.awareness.off("change", update);
+        next.awareness.setLocalStateField("design", null);
+      }
       release();
       setRoom(null);
       setPeople([]);

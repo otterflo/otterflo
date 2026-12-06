@@ -1,5 +1,5 @@
 import { LiveClient, newTabId, probeLive, type LiveSocket, type LiveStatus, type LiveTokenSource } from "@/lib/live/live-client";
-import { PresenceRoom } from "@/lib/live/presence-room";
+import type { PresenceRoom } from "@/lib/live/presence-room";
 import { PresenceStore } from "@/lib/live/presence";
 import type { ClientView, PresenceState } from "@/lib/live/protocol";
 import { AgentPresenceStore } from "./agent-presence";
@@ -43,7 +43,7 @@ export class LiveSession {
   #lastInput: number;
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #started = false;
-  readonly #presenceRooms = new Map<string, { room: PresenceRoom; users: number }>();
+  readonly #presenceRooms = new Map<string, { room: Promise<PresenceRoom>; users: number }>();
 
   constructor(options: LiveSessionOptions) {
     this.workspaceId = options.workspaceId;
@@ -108,7 +108,7 @@ export class LiveSession {
     }
     if (this.#idleTimer) clearTimeout(this.#idleTimer);
     this.#idleTimer = null;
-    for (const { room } of this.#presenceRooms.values()) room.destroy();
+    for (const { room } of this.#presenceRooms.values()) void room.then((each) => each.destroy());
     this.#presenceRooms.clear();
     this.client.stop();
     this.agents.dispose();
@@ -124,11 +124,14 @@ export class LiveSession {
     this.#emit();
   }
 
-  /** A presence room for a file, shared by everyone in this tab who shows it. */
-  presenceRoom(node: string): { room: PresenceRoom; release: () => void } {
+  /**
+   * A presence room for a file, shared by everyone in this tab who shows it. Its code (Yjs's
+   * awareness) loads with the first one, out of the app's first bundle.
+   */
+  presenceRoom(node: string): { room: Promise<PresenceRoom>; release: () => void } {
     let entry = this.#presenceRooms.get(node);
     if (!entry) {
-      entry = { room: new PresenceRoom(this.client, node), users: 0 };
+      entry = { room: import("@/lib/live/presence-room").then(({ PresenceRoom }) => new PresenceRoom(this.client, node)), users: 0 };
       this.#presenceRooms.set(node, entry);
     }
     entry.users++;
@@ -141,7 +144,7 @@ export class LiveSession {
         released = true;
         held.users--;
         if (held.users > 0) return;
-        held.room.destroy();
+        void held.room.then((room) => room.destroy());
         if (this.#presenceRooms.get(node) === held) this.#presenceRooms.delete(node);
       },
     };

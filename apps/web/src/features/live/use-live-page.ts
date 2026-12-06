@@ -1,6 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { createPageKit } from "@/features/files/editor/page/extensions";
 import { fileTextQuery } from "@/features/files/content";
 import { filesStore } from "@/features/files/files-store";
 import { personColor } from "@/lib/live/colors";
@@ -8,8 +7,7 @@ import type { PageBody } from "@/lib/live/protocol";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
 import { useLiveSession, useLiveStatus, usePresence } from "./hooks";
-import { PageRoom, type PageRoomSnapshot } from "./page-room";
-import { PageText } from "./page-text";
+import type { PageRoom, PageRoomSnapshot } from "./page-room";
 
 /*
  * A page's room for the file editor (contracts/live.md, "The web app"): versions first. The file
@@ -17,9 +15,6 @@ import { PageText } from "./page-text";
  * once the room is ready and nothing waits to be saved as a version. Live off, unreachable or a
  * room refused: no room, and nothing changes.
  */
-
-let sharedText: PageText | null = null;
-const pageText = () => (sharedText ??= new PageText(createPageKit()));
 
 export interface LivePage {
   room: PageRoom;
@@ -41,23 +36,29 @@ export function useLivePage(options: { nodeId: string; body: PageBody; enabled: 
   useEffect(() => {
     if (!canJoin || !session || !storage) return;
     const workspaceId = session.workspaceId;
-    const next = new PageRoom({
-      client: session.client,
-      node: nodeId,
-      body,
-      text: pageText(),
-      loadText: async (version) => (await queryClient.fetchQuery(fileTextQuery(storage.storage, workspaceId, nodeId, version))).text,
-      latestVersion: () => getNode(storage.tree.getState(), nodeId)?.version ?? null,
-      // Edits the room never got stay as the file's draft, saved as a version like any other.
-      onLeftover: (text, baseVersion) => {
-        const files = filesStore(workspaceId);
-        if (!files.getSnapshot().drafts[nodeId]) files.setDraft(nodeId, { text, baseVersion });
-      },
+    let next: PageRoom | null = null;
+    let canceled = false;
+    // Yjs and the editor's schema load with the first page that joins a room.
+    void import("./page-room-factory").then(({ createPageRoom }) => {
+      if (canceled) return;
+      next = createPageRoom({
+        client: session.client,
+        node: nodeId,
+        body,
+        loadText: async (version) => (await queryClient.fetchQuery(fileTextQuery(storage.storage, workspaceId, nodeId, version))).text,
+        latestVersion: () => getNode(storage.tree.getState(), nodeId)?.version ?? null,
+        // Edits the room never got stay as the file's draft, saved as a version like any other.
+        onLeftover: (text, baseVersion) => {
+          const files = filesStore(workspaceId);
+          if (!files.getSnapshot().drafts[nodeId]) files.setDraft(nodeId, { text, baseVersion });
+        },
+      });
+      setRoom(next);
     });
-    setRoom(next);
     return () => {
+      canceled = true;
       setRoom(null);
-      next.dispose();
+      next?.dispose();
     };
   }, [canJoin, session, storage, nodeId, body, queryClient]);
 

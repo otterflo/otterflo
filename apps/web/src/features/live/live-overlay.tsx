@@ -10,12 +10,11 @@ import { useFilesState } from "@/features/files/files-store";
 import { isCodeTab } from "@/features/github/format";
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
-import { createDevLiveServer } from "./dev-fake";
 import { FollowFrame } from "./doc-presence";
 import { isScrollKey, isTypingKey } from "./follow";
 import { useAgentPresence, useFollow, useLiveSession, usePresence } from "./hooks";
 import { ACTIVITIES, canOpen, placeOf } from "./presence-model";
-import { LiveSession, registerLiveSession } from "./session";
+import { LiveSession, registerLiveSession, type LiveSessionOptions } from "./session";
 
 /*
  * The live view's part of every signed-in screen (shell slot `overlays`): it keeps the workspace's
@@ -31,17 +30,31 @@ export function LiveOverlay() {
   useEffect(() => {
     if (!storage || env.live === "off") return;
     const user = { userId: me.user.id, name: me.user.name };
-    const fake = env.live === "fake" ? createDevLiveServer(storage, user) : null;
-    const session = new LiveSession({ workspaceId: workspace.id, me: user, tokens: storage.tokens, createSocket: fake?.createSocket });
-    const unregister = registerLiveSession(session);
-    session.start();
-    // Agents present: 30 s after each change they make (contracts/live.md, "Presence", Agents).
-    const unsubscribe = storage.sync.subscribeEvents((event) => session.agents.reportChange(event));
+    let stop: (() => void) | null = null;
+    let canceled = false;
+    const begin = (fake: { createSocket: LiveSessionOptions["createSocket"]; dispose: () => void } | null) => {
+      if (canceled) {
+        fake?.dispose();
+        return;
+      }
+      const session = new LiveSession({ workspaceId: workspace.id, me: user, tokens: storage.tokens, createSocket: fake?.createSocket });
+      const unregister = registerLiveSession(session);
+      session.start();
+      // Agents present: 30 s after each change they make (contracts/live.md, "Presence", Agents).
+      const unsubscribe = storage.sync.subscribeEvents((event) => session.agents.reportChange(event));
+      stop = () => {
+        unsubscribe();
+        unregister();
+        session.stop();
+        fake?.dispose();
+      };
+    };
+    // `VITE_LIVE=fake`: the in-tab server, loaded only then.
+    if (env.live === "fake") void import("./dev-fake").then(({ createDevLiveServer }) => begin(createDevLiveServer(storage, user)));
+    else begin(null);
     return () => {
-      unsubscribe();
-      unregister();
-      session.stop();
-      fake?.dispose();
+      canceled = true;
+      stop?.();
     };
   }, [storage, workspace.id, me.user.id, me.user.name]);
 
