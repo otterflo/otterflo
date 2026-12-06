@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.17.0](https://github.com/otterflo/otterflo/compare/v0.16.0...v0.17.0) (2026-12-06)
+
+
+### Features
+
+* **chats:** otter words while an agent works ([#63](https://github.com/otterflo/otterflo/issues/63)) ([8df1536](https://github.com/otterflo/otterflo/commit/8df153671fea141d1bf006b6683f30d853da551b))
+* **routines:** one routine, a lane per client ([#68](https://github.com/otterflo/otterflo/issues/68)) ([667a34e](https://github.com/otterflo/otterflo/commit/667a34e3e9a9a55c70823d8fae88906255750f94))
+* **search:** answers with sources above the results, readable results, a preview pane ([#67](https://github.com/otterflo/otterflo/issues/67)) ([e6624d8](https://github.com/otterflo/otterflo/commit/e6624d80c2a7ff999084254afebc453ea30bf147))
+* **swarms:** the foundation for runs that start runs ([#64](https://github.com/otterflo/otterflo/issues/64)) ([8b70353](https://github.com/otterflo/otterflo/commit/8b70353945ae27ceca4efe3f3958679be2d07b6a))
+
 ## [0.16.0](https://github.com/otterflo/otterflo/compare/v0.15.0...v0.16.0) (2026-12-06)
 
 
