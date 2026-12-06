@@ -32,6 +32,7 @@ import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, chatParam, idFromSlug } from "@/lib/links";
 import { useStoredState } from "@/lib/local-storage";
 import { defineActivity } from "@/shell/activity";
+import { standingText, withStandingLeads } from "@/features/swarms/standing-lead";
 import { archivedChatsQuery, chatQuery, chatsListQuery, membersQuery } from "./api";
 import { chatGroups, type ChatAction } from "./chat-actions";
 import { ChatMenuItems, ChatRowMenu, useChatActions } from "./chat-menu";
@@ -66,7 +67,7 @@ function ChatsSidePanel() {
   // W08's side panel: pinned chats, chats others shared with the person, then their own.
   const groups: Array<{ id: string; label: string | null; chats: Chat[] }> = archivedView
     ? [{ id: "archived", label: null, chats: chats.data ?? [] }]
-    : chatGroups(chats.data ?? []);
+    : withStandingLeads(chatGroups(chats.data ?? []));
   const creatorName = (chat: Chat) => members.data?.find((member) => member.userId === chat.createdBy)?.name ?? "";
   return (
     <>
@@ -160,6 +161,8 @@ export function ChatRow({
 }) {
   const run = chat.activeRun;
   const waiting = run?.status === "waiting_approval";
+  // A lead that stays: its state, "Waiting on 2 of 5", "Needs you", "Working" or "Idle" (features/swarms).
+  const standing = standingText(chat);
   const [menuOpen, setMenuOpen] = useState(false);
   // The … button sits where the time is: the time steps aside while it shows.
   const covered = onAction ? cn("group-hover/menu-item:invisible group-focus-within/menu-item:invisible", menuOpen && "invisible") : undefined;
@@ -182,7 +185,9 @@ export function ChatRow({
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden />
         )}
         <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-        {waiting ? (
+        {standing ? (
+          <span className={cn("shrink-0 pl-2 text-xs", standing === "Needs you" ? "font-medium text-warning" : "text-muted-foreground", covered)}>{standing}</span>
+        ) : waiting ? (
           <span className={cn("shrink-0 pl-2 text-xs font-medium text-warning", covered)}>Waiting</span>
         ) : (
           <span className={cn("shrink-0 pl-2 text-xs text-muted-foreground tabular-nums", covered)}>{shortTimeAgo(chat.updatedAt)}</span>

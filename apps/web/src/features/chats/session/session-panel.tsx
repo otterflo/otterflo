@@ -32,6 +32,7 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { workspaceAgentsQuery } from "@/features/settings/api";
+import { AgentsTree } from "@/features/swarms/agents-tree";
 import { answerMeta, maskedFor } from "@/features/sources/step-answer";
 import { StepAnswerView } from "@/features/sources/step-answer-view";
 import { baseName, firstName } from "../format";
@@ -64,7 +65,7 @@ const KIND_ICONS: Record<StepKind, IconSvgElement> = {
 };
 
 export function SessionPanel({
-  runId,
+  runId: leadRunId,
   workspaceId,
   viewerId,
   openPath,
@@ -79,6 +80,9 @@ export function SessionPanel({
   /** Over the chat (too narrow for both, or a narrow screen) rather than beside it. */
   covering: boolean;
 }) {
+  // A lead's agents in a tree above its steps; picking one shows its own session here (features/swarms).
+  const [picked, setPicked] = useState<{ lead: string; run: string } | null>(null);
+  const runId = picked?.lead === leadRunId ? picked.run : leadRunId;
   const run = useRun(runId);
   const agentList = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
   const agentId = run.run?.agent.id ?? null;
@@ -107,6 +111,7 @@ export function SessionPanel({
       onClose={onClose}
       onCopy={copy}
       openPath={openPath}
+      tree={<AgentsTree leadRunId={leadRunId} shownRunId={runId} onPick={(run) => setPicked({ lead: leadRunId, run })} />}
     />
   );
 }
@@ -123,6 +128,7 @@ export function SessionPanelBody({
   onClose,
   onCopy,
   openPath,
+  tree,
 }: {
   run: RunState;
   agent: AgentLogoProps["agent"];
@@ -135,6 +141,8 @@ export function SessionPanelBody({
   onClose: () => void;
   onCopy: () => void;
   openPath: (path: string) => void;
+  /** A lead's agents, above its steps. */
+  tree?: ReactNode;
 }) {
   const steps = runSteps(run);
   const person = run.run?.startedBy;
@@ -164,6 +172,7 @@ export function SessionPanelBody({
       </header>
 
       <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-1 pt-1 pb-4">
+        {tree}
         <div className="flex flex-col gap-1 px-1">
           <div className="flex min-w-0 items-center gap-2">
             <AgentLogo agent={agent} size={20} builtInMark="wand" />

@@ -76,6 +76,7 @@ import { PluginPicker, PluginTriggerCard } from "./plugin-editor";
 import { Segmented, TriggerEditor } from "./trigger-editors";
 import { MAX_TRIGGERS, newTrigger, type TriggerDraft } from "./triggers";
 import type { Routine, RunMode } from "./types";
+import { AgentsItMayStart } from "@/features/swarms/routine-field";
 
 /*
  * A new routine, and its owner's editor (W49): a name and its folder, the instruction, the agent
@@ -525,6 +526,8 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                   <Stepper value={draft.maxRunsPerDay} min={1} max={LIMITS.maxRunsPerDay} onChange={(maxRunsPerDay) => set({ maxRunsPerDay })} />
                 </LimitRow>
                 {problemFor("maxRunsPerDay") ? <p className="border-t border-border px-3 py-1.5 text-xs text-destructive">{problemFor("maxRunsPerDay")}</p> : null}
+                {/* Agents each run may start (features/swarms): none until its owner says. */}
+                <AgentsItMayStart value={draft.maxHelpers ?? 0} onChange={(maxHelpers) => set({ maxHelpers })} />
               </div>
             </Section>
           </div>

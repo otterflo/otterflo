@@ -59,6 +59,8 @@ import { takeNewChatText } from "./new-chat-text";
 import { approvalKeyDecision } from "./keys";
 import { chatAgents, modelChoices, pickAgent } from "./picker";
 import { canStopRun, isRunActive, pendingApprovalFor, stopBlock, whoCanStop } from "./run-state";
+import { useRunStopConfirm } from "@/features/swarms/stop-confirm";
+import { isDecisionCard } from "@/features/swarms/group";
 import { ChatRun } from "./session/chat-run";
 import { SessionSplit } from "./session/session-split";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
@@ -189,7 +191,9 @@ export function ChatPanel({
   // A refused message asked about (W44) leaves the composer and waits above it until it is sent.
   const [release, setRelease] = useState<{ key: number; content: string } | null>(null);
   const asks = useChatAsks(workspaceId, chatId);
-  const myApproval = pendingApprovalFor(run, me.user.id);
+  // A decision card takes its own keys, inside it: a choice, or Merge (features/swarms/decision-card.tsx).
+  const waitingOnMe = pendingApprovalFor(run, me.user.id);
+  const myApproval = waitingOnMe && !isDecisionCard(waitingOnMe) ? waitingOnMe : null;
   const [denyingId, setDenyingId] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
 
@@ -325,9 +329,11 @@ export function ChatPanel({
     setAgentMenuOpen(true);
   };
 
+  // A lead's Stop stops the agents it started too, so it asks first, listing them (features/swarms).
+  const stopAgents = useRunStopConfirm(run);
   const stop = () => {
     if (!latest) return;
-    store.stop(latest).catch((error: unknown) => toast.error("Couldn't stop the agent", { description: errorText(error) }));
+    stopAgents.request(() => store.stop(latest).catch((error: unknown) => toast.error("Couldn't stop the agent", { description: errorText(error) })));
   };
 
   const openPath = useCallback(
@@ -540,6 +546,7 @@ export function ChatPanel({
           viewerId={me.user.id}
         />
       ) : null}
+      {stopAgents.dialog}
       {chatId && !missing ? (
         <ShareDialog
           open={sharing}

@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Input } from "@otterflo/ui/components/input";
@@ -38,6 +38,10 @@ import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
+import { inLeadGroup } from "@/features/swarms/group";
+import { isReadableDecision } from "@/features/swarms/decision-card";
+import { InboxDecisionItem } from "@/features/swarms/inbox-rows";
+import { InboxReviewAll } from "@/features/swarms/review-all";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
@@ -71,7 +75,9 @@ export function InboxPage() {
   const registeredNeedsYou = filter === "all" ? registered.needsYou.filter(fromKind) : [];
   const registeredHandled = filter === "all" || filter === "done" ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
 
-  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
+  // Under All, an agent's card sits in its lead's group (features/swarms/inbox-rows.tsx); filters list it on its own.
+  const grouped = (item: InboxItem) => filter === "all" && !search.from && item.kind === "approval" && inLeadGroup(item.approval);
+  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from) && !grouped(item));
   const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
   const showHandled = inbox.historyAvailable && (filter === "all" || filter === "done");
   // One list by time, whatever kind each row is.
@@ -206,6 +212,11 @@ export function InboxPage() {
         />
       );
     }
+    // An agent asking with buttons, or to merge: the decision card itself (features/swarms).
+    if (!isHandled && item.kind === "approval" && isSelected && isReadableDecision(item.approval)) {
+      const answer = (decision: ApprovalDecision, message?: string) => void decide(item.approval, decision, message);
+      return <InboxDecisionItem key={item.key} itemKey={item.key} approval={item.approval} agent={item.agent} agentName={item.agentName} viewerId={me.user.id} deciding={deciding[item.approval.id]} onDecide={answer} />;
+    }
     if (!isHandled && item.kind === "approval" && isSelected) {
       return (
         <ExpandedApproval
@@ -221,7 +232,16 @@ export function InboxPage() {
         />
       );
     }
-    return <CollapsedRow key={item.key} item={item} selected={isSelected} onSelect={select} onOpen={() => open(row)} viewerId={me.user.id} handled={isHandled} />;
+    const collapsed = <CollapsedRow key={item.key} item={item} selected={isSelected} onSelect={select} onOpen={() => open(row)} viewerId={me.user.id} handled={isHandled} />;
+    // A lead's review, selected: Keep all and Rewind all with the files its agents changed (features/swarms).
+    if (!isSelected || isHandled || item.kind !== "review") return collapsed;
+    const leadFiles = Math.max(0, (item.review.files ?? 0) - (item.review.kept ?? 0) - (item.review.rewound ?? 0));
+    return (
+      <Fragment key={item.key}>
+        {collapsed}
+        <InboxReviewAll runId={item.review.runId} leadFiles={leadFiles} />
+      </Fragment>
+    );
   };
 
   return (

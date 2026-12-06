@@ -36,6 +36,8 @@ export interface RunOrder {
   whenItCosts: WhenItCosts;
   whenAway: WhenAway;
   moveAfterSeconds: number;
+  /** Agents the person's runs start may use their own plan (contracts/agent-swarms.md, "Plans"); older servers leave it out. */
+  helpersOnMyPlan?: boolean;
 }
 
 export interface RunOrderInput {
@@ -43,6 +45,7 @@ export interface RunOrderInput {
   whenItCosts?: WhenItCosts;
   whenAway?: WhenAway;
   moveAfterSeconds?: number;
+  helpersOnMyPlan?: boolean;
 }
 
 export interface RunLocationSettings {

@@ -25,6 +25,7 @@ import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
 import { PluginApprovalCard } from "@/features/plugins/approval-card";
+import { DecisionCard, DecisionOutcomeRow, isReadableDecision } from "@/features/swarms/decision-card";
 import { ApprovalInput } from "./approval-input";
 import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
 import { baseName, clockTime, firstName, timeLeft } from "./format";
@@ -86,6 +87,8 @@ export function ApprovalCard({
   /** `inputs`: a write card's edited calls (W125's Edit the draft). */
   onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
 }) {
+  // An agent asking with buttons, or to merge a pull request (features/swarms/decision-card.tsx).
+  if (isReadableDecision(approval)) return <DecisionCard approval={approval} agent={agent} agentName={agentName} viewerId={viewerId} deciding={deciding} onDecide={onDecide} />;
   // A write to an app account shows what goes out, with Send, Edit and Not now (W125).
   if (approval.plugin) {
     return (
@@ -438,6 +441,7 @@ export function ApprovalOutcomeRow({
   expired?: boolean;
 }) {
   const status = expired && approval.status === "pending" ? "expired" : approval.status;
+  if (isReadableDecision(approval)) return <DecisionOutcomeRow approval={{ ...approval, status }} by={by} viewerId={viewerId} />;
   const icon =
     status === "allowed" ? Tick02Icon : status === "denied" ? UnavailableIcon : status === "expired" ? Clock01Icon : MinusSignCircleIcon;
   return (

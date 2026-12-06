@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { Link, useSearch } from "@tanstack/react-router";
+import { Link, useLocation, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { SidebarContent, SidebarGroupLabel, SidebarHeader, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarTitle } from "@otterflo/ui/components/sidebar";
@@ -12,6 +12,7 @@ import { markAllReviewsDone } from "./mark-done";
 import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import type { InboxFilter, InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
+import { InFlightMenu, isInFlightPath } from "@/features/swarms/in-flight-link";
 
 /*
  * The Inbox's side panel (W24): Mark all done, the filters with their counts, and the agents
@@ -38,6 +39,8 @@ export function InboxSidePanel() {
     return [...byKind.values()];
   }, [registeredRows]);
   const filter: InboxFilter = search.show ?? "all";
+  // In flight sits beside the Inbox, in its activity (features/swarms/in-flight-page.tsx).
+  const onInFlight = useLocation({ select: (location) => isInFlightPath(location.pathname) });
   const [marking, setMarking] = useState(false);
   const markAll = () => {
     setMarking(true);
@@ -60,7 +63,7 @@ export function InboxSidePanel() {
   const row = (value: InboxFilter, label: string, icon: typeof InboxIcon, count: number | null) => (
     <SidebarMenuItem key={value}>
       <SidebarMenuButton
-        isActive={filter === value && !search.from}
+        isActive={filter === value && !search.from && !onInFlight}
         render={<Link {...at.inbox()} search={value === "all" ? {} : { show: value }} />}
       >
         <HugeiconsIcon icon={icon} strokeWidth={1.5} />
@@ -102,6 +105,7 @@ export function InboxSidePanel() {
           {inbox.reviewsAvailable ? row("review", "To review", FileValidationIcon, reviews) : null}
           {inbox.historyAvailable ? row("done", "Done", CheckmarkCircle02Icon, null) : null}
         </SidebarMenu>
+        <InFlightMenu active={onInFlight} />
         {agents.length > 0 || senders.length > 0 ? (
           <>
             <SidebarGroupLabel>From</SidebarGroupLabel>

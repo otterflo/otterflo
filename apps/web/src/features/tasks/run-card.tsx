@@ -48,6 +48,7 @@ import { furthestStatus, type RunApproval, type RunStep, type RunView } from "./
 import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
+import { TaskAgentsCard } from "@/features/swarms/agents-card";
 
 /*
  * An agent run in a task's activity (W17 working, W18 finished): who works for whom, the steps,
@@ -340,6 +341,9 @@ export function RunCard({
             ) : null}
           </div>
         ) : null}
+
+        {/* The agents it started, with their states (features/swarms). */}
+        <TaskAgentsCard run={run} me={me} className="my-1.5" />
 
         {state.conflicts.length > 0 ? (
           <div className="flex gap-2 py-1 text-xs text-warning">

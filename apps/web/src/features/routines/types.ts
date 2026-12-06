@@ -197,7 +197,8 @@ export interface Routine {
   instruction: string;
   action: RoutineAction;
   triggers: Trigger[];
-  limits: { maxLanesAtOnce: number; maxRunsPerDay: number };
+  /** `maxHelpers`: agents each of its runs may start (contracts/agent-swarms.md, "Routines"); 0 or left out: none. */
+  limits: { maxLanesAtOnce: number; maxRunsPerDay: number; maxHelpers?: number };
   /** `[]` for a routine without lanes. */
   lanes: RoutineLane[];
   keeper: RoutineKeeper | null;
@@ -230,7 +231,7 @@ export interface CreateRoutineInput {
   instruction: string;
   action?: RoutineActionInput;
   triggers: TriggerInput[];
-  limits?: { maxLanesAtOnce?: number; maxRunsPerDay?: number };
+  limits?: { maxLanesAtOnce?: number; maxRunsPerDay?: number; maxHelpers?: number };
   lanes?: LaneInput[];
   keeper?: KeeperInput | null;
 }

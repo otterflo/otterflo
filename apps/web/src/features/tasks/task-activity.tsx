@@ -24,6 +24,7 @@ import { isGitPush } from "@/features/github/push-body";
 import { TaskGitPushCard, TaskRunGithub } from "@/features/github/task-code";
 import { PluginApprovalCard, type PluginDecision } from "@/features/plugins/approval-card";
 import { fixNote, wasFixed } from "./task-fixes";
+import { isTaskDecision, TaskDecisionCard } from "@/features/swarms/task-decision-card";
 import type { RunApproval, RunView } from "./run-events";
 import { AgentTile, PersonMark } from "./task-bits";
 import type { ActivityItem, AuthorRef, Change, Run } from "./types";
@@ -348,6 +349,9 @@ function RunItem({
         ) : // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
         isGitPush(approval.tool) ? (
           <TaskGitPushCard key={approval.id} approval={approval} run={run} workspaceId={workspaceId} taskId={taskId} />
+        ) : // An agent asking with buttons, or to merge (features/swarms).
+        isTaskDecision(approval) ? (
+          <TaskDecisionCard key={approval.id} approval={approval} agent={run.agent} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
         ) : (
           <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
         ),
