@@ -648,7 +648,7 @@ function RunsTable({
           <span className="min-w-0 flex-1">Fired by</span>
           <span className="w-12 shrink-0 text-right">Time</span>
           <span className="w-12 shrink-0 text-right">Cost</span>
-          <span className="w-40 shrink-0">Result</span>
+          <span className="w-48 shrink-0">Result</span>
         </div>
         {loading ? (
           <div className="flex h-9 items-center px-3 text-xs text-muted-foreground">Loading runs</div>
@@ -706,7 +706,7 @@ function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firin
       <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-tint-foreground" : "text-foreground")}>
         {typeof cost === "number" ? formatCents(cost) : "–"}
       </span>
-      <span className="flex w-40 shrink-0 items-center gap-1.5 text-xs">
+      <span className="flex w-48 shrink-0 items-center gap-1.5 text-xs">
         <RunResultLink routine={routine} run={run} tone={result.tone} label={result.label} spoken={result.spoken} />
       </span>
     </div>
