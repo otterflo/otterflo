@@ -1,0 +1,69 @@
+import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
+import { ConnectIcon } from "@otterflo/ui/lib/icons";
+import { defineActivity } from "@/shell/activity";
+import { validateSourceSearch } from "@/features/sources/search";
+import { isCategory } from "./home";
+import { PluginsSidePanel } from "./side-panel";
+import type { PluginGroup } from "./types";
+
+/** The home's query (contracts/web-addresses.md): the catalog filtered to a group, a search, a provider to connect at once. */
+export interface PluginsHomeSearch {
+  /** One group of the catalog, or `all`: the catalog alone. */
+  category?: PluginGroup | "all";
+  q?: string;
+  /** Starts connecting this provider once the catalog loads: the Inbox's Connect on a request. */
+  connect?: string;
+}
+
+export function validatePluginsHomeSearch(search: Record<string, unknown>): PluginsHomeSearch {
+  return {
+    ...(isCategory(search.category) || search.category === "all" ? { category: search.category } : {}),
+    ...(typeof search.q === "string" && search.q.trim() ? { q: search.q.slice(0, 100) } : {}),
+    ...(typeof search.connect === "string" && /^[a-z0-9][a-z0-9-]{0,39}$/.test(search.connect) ? { connect: search.connect } : {}),
+  };
+}
+
+/**
+ * Plugins (W142, W142b; contracts/plugins.md, "The Plugins activity"): the home (what is connected,
+ * lately, what agents asked for, the catalog by group), each plugin's page, and Connect Postgres.
+ * Settings › Plugins keeps the owner parts.
+ */
+export const pluginsActivity = defineActivity({
+  id: "plugins",
+  label: "Plugins",
+  icon: ConnectIcon,
+  path: "/plugins",
+  sidePanel: PluginsSidePanel,
+  routes: (parent: AnyRoute) => [
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins",
+      validateSearch: validatePluginsHomeSearch,
+      component: lazyRouteComponent(() => import("./home-page"), "PluginsHomePage"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      // `{handle}-{id}` (contracts/web-addresses.md).
+      path: "/plugins/accounts/$account",
+      component: lazyRouteComponent(() => import("./account-page"), "AccountPage"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      // GitHub's install page comes back here with `?github=` (contracts/github.md).
+      path: "/plugins/github",
+      component: lazyRouteComponent(() => import("./github-page"), "GithubPluginPage"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/plugins/postgres/new",
+      component: lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage"),
+    }),
+    createRoute({
+      getParentRoute: () => parent,
+      // A database: `{name}-{id}` (contracts/web-addresses.md).
+      path: "/plugins/$source",
+      validateSearch: validateSourceSearch,
+      component: lazyRouteComponent(() => import("@/features/sources/source-page"), "SourcePage"),
+    }),
+  ],
+});

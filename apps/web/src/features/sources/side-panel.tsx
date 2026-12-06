@@ -1,37 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import { useEffect, type KeyboardEvent } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@otterflo/ui/components/dropdown-menu";
-import { SidebarContent, SidebarHeader, SidebarMenuSkeleton, SidebarTitle } from "@otterflo/ui/components/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Tree, TreeReadOnly, TreeRow } from "@otterflo/ui/components/tree";
-import {
-  Add01Icon,
-  ArrowReloadHorizontalIcon,
-  DatabaseAddIcon,
-  HugeiconsIcon,
-  MoreHorizontalIcon,
-  GridTableIcon,
-} from "@otterflo/ui/lib/icons";
+import type { KeyboardEvent } from "react";
+import { TreeReadOnly, TreeRow } from "@otterflo/ui/components/tree";
+import { GridTableIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { isStringArray, useStoredState } from "@/lib/local-storage";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, idFromSlug } from "@/lib/links";
-import { rulesQuery, schemaQuery, sourcesQuery, type Source } from "./api";
+import { at } from "@/lib/links";
+import { rulesQuery, schemaQuery, type Source } from "./api";
 import { isQueryable } from "./connect";
 import { maskedCount } from "./rules";
 import { DatabaseTile, MaskedIcon, StatusDot } from "./source-bits";
 import { UnreachableBadge } from "./runner-source-bits";
 import { tableId } from "./table-query";
 
-/** Connect Postgres (W37), in Settings. */
-export const CONNECT = () => at.settings("plugins/postgres");
+/** Connect Postgres (W37), in the Plugins activity. */
+export const CONNECT = () => at.connectPostgres();
 
 /** The tables of a source as a list for the tree: every table for its managers, the caller's view for others. */
 export function useSourceTables(source: Source, enabled: boolean, manage: boolean) {
@@ -78,112 +59,6 @@ export function onTreeKeys(event: KeyboardEvent<HTMLElement>) {
     event.preventDefault();
     if ((event.key === "ArrowRight") !== (expanded === "true")) row.querySelector<HTMLElement>("[data-slot=tree-chevron]")?.click();
   }
-}
-
-/**
- * The Plugins side panel (W38): each database, and its tables under it with how many columns
- * are masked. Owners and admins see every table; others see the tables their audience can read.
- */
-export function SourcesSidePanel() {
-  const { workspace } = useActiveWorkspace();
-  const manage = workspace.role !== "member";
-  const sources = useQuery(sourcesQuery(workspace.id));
-  const navigate = useNavigate();
-  const params = useParams({ strict: false }) as { source?: string };
-  const openSourceId = idFromSlug(params.source);
-  const search = useSearch({ strict: false }) as { table?: string };
-  const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.${workspace.id}.sources.expanded`, [], isStringArray);
-  const open = new Set(expanded);
-
-  // The source open on the right opens in the tree, once, as it is opened.
-  useEffect(() => {
-    const id = openSourceId;
-    if (id) setExpanded((previous) => (previous.includes(id) ? previous : [...previous, id]));
-  }, [openSourceId, setExpanded]);
-
-  return (
-    <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Plugins
-          <div className="flex items-center gap-0.5">
-            {manage ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label="Connect a database" onClick={() => void navigate(CONNECT())} />}
-                >
-                  <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-                </TooltipTrigger>
-                <TooltipContent>Connect a database</TooltipContent>
-              </Tooltip>
-            ) : null}
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
-                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem onClick={() => void sources.refetch()}>
-                  <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
-                  Refresh
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => setExpanded([])}>Close all</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </SidebarTitle>
-      </SidebarHeader>
-      <SidebarContent className="px-2 pb-2">
-        {sources.isPending ? (
-          <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading plugins">
-            {Array.from({ length: 4 }, (_, index) => (
-              <SidebarMenuSkeleton key={index} showIcon />
-            ))}
-          </div>
-        ) : sources.isError ? (
-          <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
-            Can't load the plugins.
-            <Button size="sm" variant="outline" onClick={() => void sources.refetch()}>
-              Try again
-            </Button>
-          </div>
-        ) : sources.data.length === 0 ? (
-          <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
-            {manage ? "No databases yet." : "No databases in your folders yet."}
-            {manage ? (
-              <Button size="sm" variant="outline" onClick={() => void navigate(CONNECT())}>
-                <HugeiconsIcon icon={DatabaseAddIcon} strokeWidth={1.5} data-icon="inline-start" />
-                Connect Postgres
-              </Button>
-            ) : null}
-          </div>
-        ) : (
-          <Tree aria-label="Plugins" onKeyDown={onTreeKeys}>
-            {sources.data.map((source, index) => (
-              <SourceRows
-                key={source.id}
-                source={source}
-                depth={0}
-                manage={manage}
-                expanded={open.has(source.id)}
-                selected={openSourceId === source.id && !search.table}
-                selectedTable={openSourceId === source.id ? (search.table ?? null) : null}
-                focusable={openSourceId ? openSourceId === source.id : index === 0}
-                onToggle={() =>
-                  setExpanded((previous) =>
-                    previous.includes(source.id) ? previous.filter((item) => item !== source.id) : [...previous, source.id],
-                  )
-                }
-                onOpen={() => void navigate({ ...at.database(source), search: {} })}
-                onOpenTable={(table) =>
-                  void navigate({ ...at.database(source), search: (previous: { tab?: string }) => ({ tab: previous.tab, table }) })
-                }
-              />
-            ))}
-          </Tree>
-        )}
-      </SidebarContent>
-    </>
-  );
 }
 
 /**

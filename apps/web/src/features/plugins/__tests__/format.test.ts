@@ -168,6 +168,8 @@ describe("W122, an account", () => {
       text: "Dana Brooks said no",
       tone: "destructive",
     });
+    // An Off rule refused it: nothing reached the account.
+    expect(actionOutcome({ outcome: "refused", decidedBy: null, waitingFor: null }, ME.id)).toEqual({ text: "Off · didn’t run", tone: "muted" });
     expect(actionPlace(ACTIONS[0]!)).toBe("Claude Code for Sam · task SUP-41");
     expect(actionPlace(ACTIONS[1]!)).toBe("Routine · Sort the support inbox");
     expect(actionPlace({ ...ACTIONS[0]!, person: { userId: "u-dana", name: "Dana Brooks" }, where: { kind: "folder", path: "/Sales/Leads" } })).toBe(

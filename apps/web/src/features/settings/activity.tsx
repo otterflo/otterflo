@@ -1,6 +1,6 @@
 import { createRoute, lazyRouteComponent, redirect, type AnyRoute, type RouteComponent } from "@tanstack/react-router";
 import { Settings01Icon } from "@otterflo/ui/lib/icons";
-import { at } from "@/lib/links";
+import { at, type Target } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { validateUsageSearch } from "@/features/spend/usage";
 import { desktopSettingsRoutes } from "@/features/desktop/routes";
@@ -9,6 +9,8 @@ import { validateMachineSearch } from "@/features/machines/search";
 import { validateCloudSearch, validateStorageSearch } from "@/features/cloud/banners";
 import { validateBillingSearch } from "@/features/billing/format";
 import { SettingsLayout } from "./settings-layout";
+
+const workspaceOf = (params: unknown): string => (params as { workspace: string }).workspace;
 
 /** `/settings/teams?team=<id>`: the team open on the right. */
 function validateTeamsSearch(search: Record<string, unknown>): { team?: string } {
@@ -30,6 +32,23 @@ export const settingsActivity = defineActivity({
     const settings = createRoute({ getParentRoute: () => parent, path: "/settings", component: SettingsLayout });
     const page = (path: string, component: RouteComponent) =>
       createRoute({ getParentRoute: () => settings, path, component });
+    /** An old Settings › Plugins page, now in the Plugins activity: the same page there, its query kept. */
+    const moved = (path: string, target: (params: Record<string, string | undefined>) => Target) =>
+      createRoute({
+        getParentRoute: () => settings,
+        path,
+        beforeLoad: ({ params, search }) => {
+          const goal = target(params as Record<string, string | undefined>);
+          // The account's own part of the address stays as it was: `{handle}-{id}` reads the same.
+          const own = (params as { account?: string }).account;
+          throw redirect({
+            to: goal.to,
+            params: { ...goal.params, ...(own ? { account: own } : {}), workspace: workspaceOf(params) },
+            search: search as Record<string, unknown>,
+            replace: true,
+          });
+        },
+      });
     return [
       settings.addChildren([
         createRoute({
@@ -49,14 +68,22 @@ export const settingsActivity = defineActivity({
           component: lazyRouteComponent(() => import("./teams-page"), "TeamsPage"),
         }),
         page("api-keys", lazyRouteComponent(() => import("./api-keys-page"), "ApiKeysPage")),
-        // Plugins (W120 to W124b): features/plugins. `?github=` comes back from GitHub's install page.
-        page("plugins", lazyRouteComponent(() => import("@/features/plugins/plugins-page"), "PluginsPage")),
-        // Connect Postgres (W37): features/sources.
-        page("plugins/postgres", lazyRouteComponent(() => import("@/features/sources/connect-page"), "ConnectSourcePage")),
-        // GitHub's section (W113a, W113b): features/github.
-        page("plugins/github", lazyRouteComponent(() => import("@/features/plugins/github-page"), "GithubPluginPage")),
-        // An app account (W122): `{handle}-{id}`.
-        page("plugins/accounts/$account", lazyRouteComponent(() => import("@/features/plugins/account-page"), "AccountPage")),
+        // Plugins: the owner parts (contracts/plugins.md, "Settings › Plugins"): features/plugins. Its
+        // other pages moved to the Plugins activity, and their old addresses go there
+        // (contracts/web-addresses.md, "Redirects"): GitHub's install return from before
+        // 2026-12-06 (`?github=`) goes on to GitHub's page.
+        createRoute({
+          getParentRoute: () => settings,
+          path: "plugins",
+          beforeLoad: ({ params, search }) => {
+            const query = search as Record<string, unknown>;
+            if (typeof query.github === "string") throw redirect({ ...at.githubPlugin(), params: { workspace: workspaceOf(params) }, search: query, replace: true });
+          },
+          component: lazyRouteComponent(() => import("@/features/plugins/plugins-page"), "PluginsPage"),
+        }),
+        moved("plugins/postgres", () => at.connectPostgres()),
+        moved("plugins/github", () => at.githubPlugin()),
+        moved("plugins/accounts/$account", (params) => at.pluginAccount({ id: params.account ?? "" })),
         // Secrets (W117a–c): features/secrets. `?secret=<id>` opens one on the right.
         createRoute({
           getParentRoute: () => settings,

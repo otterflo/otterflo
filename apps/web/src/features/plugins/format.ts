@@ -303,6 +303,8 @@ export function actionOutcome(action: Pick<PluginAction, "outcome" | "decidedBy"
       return { text: "Nobody answered", tone: "muted" };
     case "failed":
       return { text: "Failed", tone: "destructive" };
+    case "refused":
+      return { text: "Off · didn’t run", tone: "muted" };
     default:
       return { text: "Canceled", tone: "muted" };
   }

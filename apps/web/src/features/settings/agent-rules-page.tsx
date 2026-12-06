@@ -151,7 +151,7 @@ export function AgentRulesPage() {
   );
 }
 
-function ToolsTable({
+export function ToolsTable({
   tools,
   rules,
   overrides,

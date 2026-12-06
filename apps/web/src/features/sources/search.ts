@@ -1,5 +1,5 @@
-/** The source page's search (`/plugins/:sourceId?tab=masking&table=public.contacts`). */
-export type SourceTab = "tables" | "masking" | "access";
+/** The source page's search (`/plugins/:sourceId?tab=masking&table=public.contacts`). Without `tab`: Overview, or Tables with a `table`. */
+export type SourceTab = "overview" | "tables" | "masking" | "access";
 
 /** What Masking opens with: an Inbox item's new columns (`notice`), or the recommended rules (`recommend`, from Connect). */
 export interface MaskingSearch {
@@ -16,7 +16,7 @@ export interface SourceSearch extends MaskingSearch {
 }
 
 export function validateSourceSearch(search: Record<string, unknown>): SourceSearch {
-  const tab = search.tab === "tables" || search.tab === "masking" || search.tab === "access" ? search.tab : undefined;
+  const tab = search.tab === "overview" || search.tab === "tables" || search.tab === "masking" || search.tab === "access" ? search.tab : undefined;
   return {
     tab,
     table: typeof search.table === "string" && search.table ? search.table : undefined,
