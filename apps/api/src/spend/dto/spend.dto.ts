@@ -308,6 +308,13 @@ export class UsageDto {
 
   @ApiProperty({ type: UsageRunDto, isArray: true, description: 'The 10 runs that cost most.' })
   topRuns: UsageRunDto[];
+
+  @ApiProperty({
+    type: Object,
+    description:
+      'Search answers in the month, with the same scope: `{ count, costCents, heldCents, inputTokens, outputTokens }`. Their cost is in `totals.costCents` and their person\'s `byPerson` row, never in runs\' counts (contracts/spend.md, "Search answers").',
+  })
+  answers: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
 }
 
 export const NOTICE_FILTERS = ['open', 'handled', 'all'] as const;

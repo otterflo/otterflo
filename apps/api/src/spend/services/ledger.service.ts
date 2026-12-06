@@ -45,6 +45,36 @@ export interface BorrowResult {
   heldCents: number;
 }
 
+/**
+ * A search answer about to call its model (contracts/spend.md, "Search answers"): charged like a
+ * chat run, to its person and the workspace, and on included models to the included caps.
+ */
+export interface AnswerHold {
+  answerId: string;
+  workspaceId: string;
+  userId: string;
+  parentId: string | null;
+  model: RunModel;
+  /** The month it counts in (its first day, UTC). */
+  month: string;
+  included: boolean;
+  /** Its worst case, in cents: what its budgets must have room for, held until it settles. 0 when unpriced. */
+  worstCents: number;
+  /** False for a model without a price: no budget may charge it. */
+  priced: boolean;
+}
+
+/** How a search answer ended, for settling it. */
+export interface AnswerOutcome {
+  status: 'finished' | 'failed' | 'canceled';
+  /** What to charge: its cost, its worst case when its counts never came, nothing when no call went out. */
+  chargeCents: number;
+  /** What the provider's counts cost; null when unpriced or unknown. */
+  costCents: number | null;
+  inputTokens: number;
+  outputTokens: number;
+}
+
 /** How a run ended, for settling it. */
 export interface RunOutcome {
   /** The last event carried the run's usage. False when the runner stopped in the middle of it. */
@@ -610,6 +640,135 @@ export class LedgerService {
         await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = GREATEST("plugin_held_cents" - $2, 0), "plugin_spent_cents" = "plugin_spent_cents" + $3 WHERE "run_id" = $1`, [run.run_id, held, spent]);
       }
     });
+  }
+
+  /**
+   * Holds a search answer's worst case from every budget that charges it, and records the answer
+   * (contracts/spend.md, "Search answers"), under the locks and in the order a slice takes them.
+   * Refuses, recording nothing, when a budget or an included cap has no room for it: `budget_spent`
+   * (not requestable), `included_spent`; and `model_unpriced` when a budget would charge a model
+   * without a price.
+   */
+  async holdAnswer(hold: AnswerHold): Promise<void> {
+    const worst = cents(Math.max(0, hold.worstCents));
+    const charge = { userId: hold.userId, teamId: null };
+    if (!hold.priced) {
+      if (hold.included) {
+        throw spendError('model_unpriced', `${hold.model.id} is one of this deployment's included models but has no price, so Otterflo can't keep answers inside the included allowance.`, 400, {
+          provider: hold.model.provider,
+          model: hold.model.id,
+        });
+      }
+      if ((await this.budgetsFor(hold.workspaceId, hold.month, charge)).length) {
+        throw spendError(
+          'model_unpriced',
+          `${hold.model.id} has no price, and a spending budget charges you, so Otterflo can't keep answers inside it. An owner or admin can set its price under model providers.`,
+          400,
+          { provider: hold.model.provider, model: hold.model.id },
+        );
+      }
+    }
+    const day = dayOf(new Date());
+    const refused = await this.dataSource.transaction(async (tx) => {
+      const subjects = subjectsOf({ workspaceId: hold.workspaceId, userId: hold.userId, teamId: null });
+      await this.lockTotals(tx, hold.workspaceId, hold.month, subjects);
+      const budgets = await this.budgetsFor(hold.workspaceId, hold.month, charge, tx);
+      const short = worst > 0 ? bindingBudget(budgets, worst) : null;
+      if (short) return { kind: 'budget' as const, budget: short };
+      if (hold.included && this.included) {
+        const state = await this.lockIncluded(tx, hold.workspaceId, hold.month, day);
+        for (const limit of ['month', 'day'] as const) {
+          const limitCents = limit === 'month' ? this.included.monthlyCents : this.included.dailyCents;
+          const { spent, held } = state[limit];
+          if (spent + held + worst > limitCents || spent + held >= limitCents) return { kind: 'included' as const, limit, limitCents, spent, held };
+        }
+        await this.addToIncluded(tx, hold.workspaceId, hold.month, day, 0, worst);
+      }
+      await this.addToTotals(tx, hold.workspaceId, hold.month, subjects, 0, worst);
+      await tx.query(
+        `INSERT INTO "search_answers" ("id", "workspace_id", "user_id", "parent_id", "model", "status", "month", "included", "included_day", "worst_cents", "held_cents", "priced")
+         VALUES ($1, $2, $3, $4, $5, 'answering', $6, $7, $8, $9, $9, $10)`,
+        [hold.answerId, hold.workspaceId, hold.userId, hold.parentId, JSON.stringify({ provider: hold.model.provider, id: hold.model.id }), hold.month, hold.included, hold.included ? day : null, worst, hold.priced],
+      );
+      return null;
+    });
+    if (refused?.kind === 'included') {
+      const { limit, limitCents, spent, held } = refused;
+      throw spendError('included_spent', INCLUDED_MESSAGES[limit].summary, 403, { limit, limitCents, spentCents: spent, heldCents: held });
+    }
+    if (refused) {
+      const budget = refused.budget;
+      await this.notices.reached(hold.workspaceId, hold.month, [budget], budget.budgetId);
+      throw spendError('budget_spent', `Answers are paused: ${refusalSummary(budget, hold.month)}`, 403, {
+        budget: budgetRef(budget),
+        month: monthKey(hold.month),
+        limitCents: budget.limitCents,
+        spentCents: budget.spentCents,
+        heldCents: budget.heldCents,
+      });
+    }
+  }
+
+  /**
+   * Settles a search answer, once: charges `chargeCents` to every budget that charges it, lets go
+   * of its hold, and records its counts. False when it was settled already.
+   */
+  async settleAnswer(answerId: string, outcome: AnswerOutcome): Promise<boolean> {
+    if (!isUuid(answerId)) return false;
+    const done = await this.dataSource.transaction(async (tx) => {
+      const rows: Array<{ workspace_id: string; user_id: string; month: string; included: boolean; included_day: string | null; held_cents: string; settled_at: Date | null }> =
+        await tx.query(
+          `SELECT "workspace_id", "user_id", "month"::text AS "month", "included", "included_day"::text AS "included_day", "held_cents", "settled_at"
+           FROM "search_answers" WHERE "id" = $1 FOR UPDATE`,
+          [answerId],
+        );
+      const row = rows[0];
+      if (!row || row.settled_at) return null;
+      const charge = cents(Math.max(0, outcome.chargeCents));
+      const release = num(row.held_cents);
+      const subjects = subjectsOf({ workspaceId: row.workspace_id, userId: row.user_id, teamId: null });
+      if (charge > 0 || release > 0) {
+        await this.lockTotals(tx, row.workspace_id, row.month, subjects);
+        await this.addToTotals(tx, row.workspace_id, row.month, subjects, charge, -release);
+        if (row.included && this.included) {
+          const day = row.included_day ?? dayOf(new Date());
+          await this.lockIncluded(tx, row.workspace_id, row.month, day);
+          await this.addToIncluded(tx, row.workspace_id, row.month, day, charge, -release);
+        }
+      }
+      await tx.query(
+        `UPDATE "search_answers" SET "status" = $2, "spent_cents" = $3, "held_cents" = 0, "cost_cents" = $4, "input_tokens" = $5, "output_tokens" = $6, "settled_at" = now()
+         WHERE "id" = $1`,
+        [answerId, outcome.status, charge, outcome.costCents === null ? null : cents(outcome.costCents), Math.max(0, Math.round(outcome.inputTokens)), Math.max(0, Math.round(outcome.outputTokens))],
+      );
+      return { row, charge };
+    });
+    if (!done) return false;
+    if (done.charge > 0) {
+      const budgets = await this.budgetsFor(done.row.workspace_id, done.row.month, { userId: done.row.user_id, teamId: null });
+      await this.notices.reached(done.row.workspace_id, done.row.month, budgets);
+    }
+    return true;
+  }
+
+  /**
+   * Settles a workspace's answers left holding money (their API instance stopped while they ran):
+   * those unsettled `minutes` after they started, each at its worst case. Returns how many.
+   */
+  async settleStaleAnswers(workspaceId: string, minutes = 10): Promise<number> {
+    if (!isUuid(workspaceId)) return 0;
+    const rows: Array<{ id: string; worst_cents: string }> = await this.dataSource.query(
+      `SELECT "id", "worst_cents" FROM "search_answers"
+       WHERE "workspace_id" = $1 AND "settled_at" IS NULL AND "created_at" < now() - make_interval(mins => $2)
+       ORDER BY "created_at" LIMIT 50`,
+      [workspaceId, minutes],
+    );
+    let settled = 0;
+    for (const row of rows) {
+      const charged = await this.settleAnswer(row.id, { status: 'failed', chargeCents: num(row.worst_cents), costCents: null, inputTokens: 0, outputTokens: 0 });
+      if (charged) settled++;
+    }
+    return settled;
   }
 
   private async lockRun(tx: EntityManager, runId: string): Promise<RunSpendRow> {

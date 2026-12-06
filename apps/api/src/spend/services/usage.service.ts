@@ -71,13 +71,66 @@ export class UsageService {
        WHERE s."workspace_id" = $1 AND s."month" = $2 AND ($3::uuid IS NULL OR s."user_id" = $3::uuid)`,
       [workspaceId, month, own ? actor.userId : null],
     );
-    const usage = summarize(rows, { month: monthKey(month), own, viewer: actor.userId });
+    const answers: AnswerRow[] = await this.dataSource.query(
+      `SELECT a."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "person_name", count(*)::int AS "count",
+              COALESCE(sum(a."spent_cents"), 0) AS "spent_cents", COALESCE(sum(a."held_cents"), 0) AS "held_cents",
+              COALESCE(sum(a."input_tokens"), 0)::bigint AS "input_tokens", COALESCE(sum(a."output_tokens"), 0)::bigint AS "output_tokens"
+       FROM "search_answers" a LEFT JOIN "users" u ON u."id" = a."user_id"
+       WHERE a."workspace_id" = $1 AND a."month" = $2 AND ($3::uuid IS NULL OR a."user_id" = $3::uuid)
+       GROUP BY a."user_id", u."name", u."email"`,
+      [workspaceId, month, own ? actor.userId : null],
+    );
+    const usage = withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers);
     // Otterflo's sandbox time, where this server counts it (contracts/run-locations.md, "What people see").
     if (this.sandboxTime.on) withSandboxTime(usage, await this.sandboxTime.month(workspaceId, monthKey(month), own ? actor.userId : null));
     // While the deployment includes models: the workspace's included allowance and what used it (contracts/spend.md, "Included AI").
     const included = await this.ledger.includedUsage(workspaceId, month);
     return included ? { ...usage, included } : usage;
   }
+}
+
+/** A month's search answers, by person. */
+interface AnswerRow {
+  user_id: string;
+  person_name: string | null;
+  count: number;
+  spent_cents: string;
+  held_cents: string;
+  input_tokens: string;
+  output_tokens: string;
+}
+
+/**
+ * Adds a month's search answers to its usage (contracts/spend.md, "Search answers"): `answers`, and
+ * their cost and tokens in the totals and their person's row, never in runs' counts. Exported for unit tests.
+ */
+export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[]): UsageDto {
+  const answers = { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 };
+  for (const row of rows) {
+    const spent = Number(row.spent_cents);
+    const held = Number(row.held_cents);
+    const input = Number(row.input_tokens);
+    const output = Number(row.output_tokens);
+    answers.count += row.count;
+    answers.costCents = cents(answers.costCents + spent);
+    answers.heldCents = cents(answers.heldCents + held);
+    answers.inputTokens += input;
+    answers.outputTokens += output;
+    usage.totals.costCents = cents(usage.totals.costCents + spent);
+    usage.totals.heldCents = cents(usage.totals.heldCents + held);
+    usage.totals.inputTokens += input;
+    usage.totals.outputTokens += output;
+    let person = usage.byPerson.find((group) => group.person?.userId === row.user_id);
+    if (!person) {
+      person = { person: { userId: row.user_id, name: row.person_name ?? 'Former member' }, costCents: 0, inputTokens: 0, outputTokens: 0, runs: 0 };
+      usage.byPerson.push(person);
+    }
+    person.costCents = cents(person.costCents + spent);
+    person.inputTokens += input;
+    person.outputTokens += output;
+  }
+  usage.byPerson.sort((a, b) => b.costCents - a.costCents || b.runs - a.runs);
+  return { ...usage, answers };
 }
 
 /** Adds a month's sandbox time to its usage: the month's seconds, and each group's. Exported for unit tests. */
@@ -157,6 +210,7 @@ export function summarize(rows: UsageRow[], options: { month: string; own: boole
     byAgent: sorted(groups.agent),
     byModel: sorted(groups.model),
     topRuns: runs.slice(0, TOP_RUNS),
+    answers: { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 },
   };
 }
 

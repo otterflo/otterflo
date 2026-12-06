@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import { describeRefusal, modelRequest, ModelStreamReader } from '../model-stream.js';
+import type { Prompt } from '../prompt.js';
+
+const prompt: Prompt = { system: 'Answer from the sources.', messages: [{ role: 'user', content: 'Sources: …\n\nQuestion: When?' }] };
+
+/** Feeds a stream in awkward pieces, as the network does. */
+function read(reader: ModelStreamReader, stream: string): string {
+  let text = '';
+  for (let i = 0; i < stream.length; i += 7) {
+    for (const item of reader.push(stream.slice(i, i + 7))) if (item.type === 'text') text += item.text;
+  }
+  return text;
+}
+
+describe('an answer’s model call', () => {
+  it('asks Anthropic’s Messages API for a streamed, capped answer, with the key in its header', () => {
+    const request = modelRequest({ api: 'anthropic', provider: 'anthropic', model: 'claude-haiku-5-5', baseUrl: 'https://api.anthropic.com/', apiKey: 'sk-test' }, prompt);
+    expect(request.url).toBe('https://api.anthropic.com/v1/messages');
+    expect(request.headers).toMatchObject({ 'x-api-key': 'sk-test', 'anthropic-version': '2023-06-01' });
+    expect(JSON.parse(request.body)).toEqual({ model: 'claude-haiku-5-5', max_tokens: 1024, system: prompt.system, messages: prompt.messages, stream: true });
+    // A gateway's base already ends in /v1.
+    expect(modelRequest({ api: 'anthropic', provider: 'anthropic', model: 'm', baseUrl: 'https://cloud.example/models/anthropic/v1', apiKey: 't' }, prompt).url).toBe(
+      'https://cloud.example/models/anthropic/v1/messages',
+    );
+  });
+
+  it('asks Chat Completions for the others, with the usage in the last chunk', () => {
+    const openai = modelRequest({ api: 'chat', provider: 'openai', model: 'gpt-6-luna', baseUrl: 'https://api.openai.com/v1', apiKey: 'sk-test' }, prompt);
+    expect(openai.url).toBe('https://api.openai.com/v1/chat/completions');
+    expect(openai.headers.authorization).toBe('Bearer sk-test');
+    const body = JSON.parse(openai.body);
+    expect(body).toMatchObject({ model: 'gpt-6-luna', stream: true, stream_options: { include_usage: true }, max_completion_tokens: 1024 });
+    expect(body.messages[0]).toEqual({ role: 'system', content: prompt.system });
+    // A local server with no key.
+    const local = modelRequest({ api: 'chat', provider: 'openai-compatible', model: 'llama', baseUrl: 'http://localhost:11434/v1', apiKey: null }, prompt);
+    expect(local.headers.authorization).toBeUndefined();
+    expect(JSON.parse(local.body).max_tokens).toBe(1024);
+  });
+
+  it('reads Anthropic’s stream: text, then the counts', () => {
+    const reader = new ModelStreamReader('anthropic');
+    const stream = [
+      'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":1200,"cache_read_input_tokens":0,"output_tokens":1}}}\n\n',
+      'event: ping\ndata: {"type":"ping"}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Launch day is "}}\n\n',
+      'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Dec 25 [1]."}}\r\n\r\n',
+      'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":12}}\n\n',
+      'event: message_stop\ndata: {"type":"message_stop"}\n\n',
+    ].join('');
+    expect(read(reader, stream)).toBe('Launch day is Dec 25 [1].');
+    expect(reader.usage).toEqual({ inputTokens: 1200, outputTokens: 12, cachedInputTokens: 0 });
+    expect(reader.done).toBe(true);
+  });
+
+  it('has no counts for a stream cut short, so it is charged its worst case', () => {
+    const reader = new ModelStreamReader('anthropic');
+    read(reader, 'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":1200}}}\n\nevent: content_block_delta\ndata: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Launch"}}\n\n');
+    expect(reader.usage).toBeNull();
+  });
+
+  it('reads Chat Completions: text, the counts with Gemini’s thinking, an error inside the stream', () => {
+    const reader = new ModelStreamReader('chat');
+    const stream = [
+      'data: {"choices":[{"index":0,"delta":{"role":"assistant","content":"Dec 25"}}]}\n\n',
+      'data: {"choices":[{"index":0,"delta":{"content":" [1]."},"finish_reason":"stop"}]}\n\n',
+      'data: {"choices":[],"usage":{"prompt_tokens":900,"completion_tokens":5,"total_tokens":950,"prompt_tokens_details":{"cached_tokens":100}}}\n\n',
+      'data: [DONE]\n\n',
+    ].join('');
+    expect(read(reader, stream)).toBe('Dec 25 [1].');
+    expect(reader.usage).toEqual({ inputTokens: 900, outputTokens: 50, cachedInputTokens: 100 });
+    expect(reader.done).toBe(true);
+    const failing = new ModelStreamReader('chat');
+    expect(failing.push('data: {"error":{"message":"overloaded"}}\n\n')).toEqual([{ type: 'error', message: 'overloaded' }]);
+  });
+
+  it('says a refused call plainly, with the provider named and never a key', () => {
+    expect(describeRefusal('Anthropic', 'claude-haiku-5-5', 401, '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}')).toBe(
+      'Anthropic refused the call: invalid x-api-key',
+    );
+    expect(describeRefusal('OpenAI', 'gpt-6-luna', 401, '')).toBe('OpenAI refused the key saved for this workspace. An owner or admin can check it in Settings.');
+    expect(describeRefusal('Mistral', 'mistral-small-2603', 404, 'not json')).toBe("Mistral doesn't know the model mistral-small-2603.");
+    expect(describeRefusal('Google', 'gemini-3.8-flash', 429, '')).toBe('Google is limiting requests for this key. Try again later.');
+    expect(describeRefusal('Otterflo Cloud', 'claude-haiku-5-5', 403, '{"error":{"code":"plan_limit","message":"This month\'s allowance is used up.\\nMore."}}')).toBe(
+      "Otterflo Cloud refused the call: This month's allowance is used up.",
+    );
+  });
+});

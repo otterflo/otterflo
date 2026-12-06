@@ -120,6 +120,8 @@ export interface Usage {
   topRuns: UsageRun[];
   /** While the deployment includes models: the workspace's included allowance this month (contracts/spend.md). */
   included?: { allowanceCents: number; spentCents: number; heldCents: number } | null;
+  /** Search answers this month (contracts/spend.md, "Search answers"): their cost is in the totals and `byPerson`, never in runs. */
+  answers: { count: number; costCents: number; heldCents: number; inputTokens: number; outputTokens: number };
 }
 
 export interface ModelPrice {
@@ -256,7 +258,14 @@ export function parseUsage(value: unknown): Usage {
       } satisfies UsageRun;
     }),
     included: parseIncluded(data.included),
+    answers: parseAnswers(data.answers),
   };
+}
+
+/** Search answers' month (contracts/spend.md, "Search answers"); none from an API from before them. */
+function parseAnswers(value: unknown): Usage["answers"] {
+  const data = obj(value) ?? {};
+  return { count: num(data.count), costCents: num(data.costCents), heldCents: num(data.heldCents), inputTokens: num(data.inputTokens), outputTokens: num(data.outputTokens) };
 }
 
 /** The included allowance (contracts/spend.md, "Included AI"), or null without included models. */
