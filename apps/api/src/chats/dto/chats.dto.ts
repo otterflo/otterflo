@@ -170,7 +170,7 @@ export class ChatActiveRunDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ enum: ['queued', 'running', 'waiting_approval'] })
+  @ApiProperty({ enum: ['queued', 'running', 'waiting_approval', 'waiting_helpers'] })
   status: string;
 }
 

@@ -16,8 +16,8 @@ import { GITHUB_AGENT, WATCH_LIMITS, type WatchEvent, type WatchStop } from '../
 import { failedCheckOf, macAwayNote, wakeInstruction, withEvents } from '../lib/watch.js';
 import { GithubBranchesService } from './github-branches.service.js';
 
-/** A run of the conversation that is still going. */
-const ACTIVE = ['queued', 'running', 'waiting_approval'];
+/** A run of the conversation that is still going: a lead waiting for the agents it started too. */
+const ACTIVE = ['queued', 'running', 'waiting_approval', 'waiting_helpers'];
 
 /** Why a wake didn't start a run now: it waits, or it was dropped (with a note), or watching stopped. */
 type WakeOutcome = { started: string } | { waiting: 'busy' | 'not_due' | 'retry' } | { dropped: string } | { stopped: WatchStop } | { skipped: true };

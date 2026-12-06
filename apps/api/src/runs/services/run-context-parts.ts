@@ -9,11 +9,20 @@ export interface RunContextExtras {
   secrets: unknown[];
   /** The generated AGENTS.md and CLAUDE.md for the run's person and reach (contracts/agents-anywhere.md, "In a run"), or null. */
   agentFiles: { files: Array<{ path: string; content: string }>; generation: number } | null;
+  /**
+   * A lead's or a helper's part (contracts/agent-swarms.md, "Runner protocol"): `{ role, depth,
+   * canStartHelpers, helper?, wake? }`, or null for a run that neither leads nor helps.
+   */
+  swarm: Record<string, unknown> | null;
+  /** A woken lead's: the conversation before the run, then the run's own turns. Left out: the run's own `history`. */
+  history?: Array<{ role: 'user' | 'assistant'; content: string; name: string }>;
+  /** A lead's: what its pool has left for its own work. Left out: the run's own `budget`. */
+  budget?: { maxCostCents: number; maxMinutes: number };
 }
 
-export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null };
+export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, swarm: null };
 
-type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K]>;
+type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K] | undefined>;
 
 /**
  * Lets modules that depend on RunsModule add to the runner's context without RunsModule
@@ -45,7 +54,11 @@ export class RunContextParts {
 
   async for(run: Run, options: { remote: boolean }): Promise<RunContextExtras> {
     const extras: RunContextExtras = { ...NO_EXTRAS };
-    for (const [key, part] of this.parts) (extras as Record<keyof RunContextExtras, unknown>)[key] = await part(run, options);
+    for (const [key, part] of this.parts) {
+      const value = await part(run, options);
+      // A part with nothing to say leaves the run's own value (the woken lead's `history` and `budget`).
+      if (value !== undefined) (extras as Record<keyof RunContextExtras, unknown>)[key] = value;
+    }
     return extras;
   }
 }

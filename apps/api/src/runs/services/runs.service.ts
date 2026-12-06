@@ -64,13 +64,15 @@ import { toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
+import { RunCascades, type StopKind } from './run-cascades.js';
+import { RunFields } from './run-fields.js';
 import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
 import {
-  ACTIVE_RUN_STATUSES,
   BUDGET_LIMITS,
   DEFAULT_RUN_MODE,
-  isActiveStatus,
+  GOING_RUN_STATUSES,
+  isGoingStatus,
   type PersonRef,
   RUN_STATUSES,
   type RunBudget,
@@ -292,6 +294,12 @@ export interface RunContext {
   secrets: RunContextExtras['secrets'];
   /** The person's cloud machine a run works on (`where: "machine"`, contracts/agent-runs.md, "Which runs"), or null. */
   machine: { id: string } | null;
+  /**
+   * A lead's or a helper's part, `{ role, depth, canStartHelpers, helper?, wake? }`, or null
+   * (contracts/agent-swarms.md, "Runner protocol"), from RunContextParts. A run with it calls
+   * `turn-ended` when each of its agent's prompts ends.
+   */
+  swarm: RunContextExtras['swarm'];
 }
 
 /** A file attached to the run's chat message, as the run's context carries it. */
@@ -370,6 +378,10 @@ export class RunsService {
     private readonly suspensions: SuspensionGate,
     // Who started it is an editor that day (contracts/plans-and-billing.md, "Counting editors").
     private readonly seats: SeatsService,
+    // Stopping a lead stops the agents it started (contracts/agent-swarms.md, "Stopping"): the swarms module sets it.
+    private readonly cascades: RunCascades,
+    // A Run's `helper`, `swarm` and `helpersWait` (contracts/agent-swarms.md, "Run"): the swarms module fills them.
+    private readonly fields: RunFields,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -591,7 +603,11 @@ export class RunsService {
 
   async get(actor: Actor, runId: string): Promise<RunDto> {
     const { run, contentHidden, sharedChat, taskRun } = await this.findForActor(actor, runId);
-    const dto: RunDto = { ...toRunDto(run, await this.personName(run, actor), { contentHidden }), ...(await this.runLocations.fieldsFor([run])).get(run.id) };
+    const dto: RunDto = {
+      ...toRunDto(run, await this.personName(run, actor), { contentHidden }),
+      ...(await this.runLocations.fieldsFor([run])).get(run.id),
+      ...(await this.fields.for([run], actor)).get(run.id),
+    };
     if (this.sandboxTime.on) dto.usage = { ...dto.usage, sandboxSeconds: run.runnerId ? null : ((await this.sandboxTime.runSeconds([run.id])).get(run.id) ?? 0) };
     if (taskRun) {
       // Its person sees it all; anyone else, nothing of what it said once it used someone's own account.
@@ -757,9 +773,14 @@ export class RunsService {
     // Someone else's task runs that used someone's own account: no summary or error (contracts/plugins.md, "Task runs").
     const hidden = await taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, rows);
     const placed = await this.runLocations.fieldsFor(rows);
+    const extra = await this.fields.for(rows, actor);
     const seconds = this.sandboxTime.on ? await this.sandboxTime.runSeconds(rows.map((row) => row.id)) : null;
     return rows.map((row) => {
-      const dto = { ...placed.get(row.id), ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }) };
+      const dto = {
+        ...placed.get(row.id),
+        ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }),
+        ...extra.get(row.id),
+      };
       if (seconds) dto.usage = { ...dto.usage, sandboxSeconds: row.runnerId ? null : (seconds.get(row.id) ?? 0) };
       return hidden.has(row.id) ? { ...dto, summary: null, error: null } : dto;
     });
@@ -770,9 +791,9 @@ export class RunsService {
     return isUuid(runId) ? this.runs.findOneBy({ id: runId }) : null;
   }
 
-  /** Whether a run is still going on a task, and which one. */
+  /** Whether a run is still going on a task (a lead waiting for its helpers too), and which one. */
   async activeOnTask(workspaceId: string, taskId: string, manager: EntityManager = this.dataSource.manager): Promise<Run | null> {
-    return manager.findOne(Run, { where: { workspaceId, taskId, status: In([...ACTIVE_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
+    return manager.findOne(Run, { where: { workspaceId, taskId, status: In([...GOING_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
   }
 
   /** The display name of the person a run acts for. */
@@ -782,9 +803,9 @@ export class RunsService {
     return user ? displayName(user) : run.startedBy;
   }
 
-  /** Whether a run is still going in a chat. */
+  /** Whether a run is still going in a chat (a lead waiting for its helpers too). */
   async activeInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
-    return manager.existsBy(Run, { chatId, status: In([...ACTIVE_RUN_STATUSES]) });
+    return manager.existsBy(Run, { chatId, status: In([...GOING_RUN_STATUSES]) });
   }
 
   /** The run still going in each of these chats (the newest, if several): chat id → run. */
@@ -792,7 +813,7 @@ export class RunsService {
     const active = new Map<string, { id: string; status: RunStatus }>();
     if (!chatIds.length) return active;
     const rows = await this.runs.find({
-      where: { chatId: In(chatIds), status: In([...ACTIVE_RUN_STATUSES]) },
+      where: { chatId: In(chatIds), status: In([...GOING_RUN_STATUSES]) },
       select: { id: true, chatId: true, status: true, createdAt: true },
       order: { createdAt: 'DESC' },
     });
@@ -802,12 +823,24 @@ export class RunsService {
 
   /**
    * Asks a run to stop. The person is recorded right away (`run.stopped`); the runner ends the
-   * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once.
+   * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once,
+   * and so does a lead waiting for its helpers, which no runner holds. Stopping a lead stops the
+   * agents it started too: `helpersStopping` says how many (contracts/agent-swarms.md, "Stopping").
    */
-  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<void> {
+  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<{ helpersStopping: number }> {
     const { run } = await this.findForActor(actor, runId, 'stop');
-    if (!isActiveStatus(run.status)) return;
-    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+    if (!isGoingStatus(run.status)) return { helpersStopping: 0 };
+    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+  }
+
+  /**
+   * Stops a run for the swarms module, without access checks: a helper whose lead was stopped or
+   * ended (`reason`), or one its lead stopped (contracts/agent-swarms.md, "Stopping"). As a person's
+   * stop: it saves back, and its run ends `stopped`.
+   */
+  async stopFor(run: Run, by: PersonRef, reason?: 'lead_stopped' | 'lead_ended'): Promise<void> {
+    if (!isGoingStatus(run.status)) return;
+    await this.requestStop(run, by, undefined, undefined, undefined, reason);
   }
 
   /**
@@ -816,7 +849,7 @@ export class RunsService {
    * may. Runs in `except` (asked already) are left alone. Returns the runs it asked to stop.
    */
   async stopInChat(chatId: string, by: PersonRef, except: ReadonlySet<string> = new Set()): Promise<string[]> {
-    const active = (await this.runs.find({ where: { chatId, status: In([...ACTIVE_RUN_STATUSES]) } })).filter((run) => !except.has(run.id));
+    const active = (await this.runs.find({ where: { chatId, status: In([...GOING_RUN_STATUSES]) } })).filter((run) => !except.has(run.id));
     for (const run of active) await this.requestStop(run, by);
     return active.map((run) => run.id);
   }
@@ -831,12 +864,12 @@ export class RunsService {
       `SELECT r."id", c."deleted_by", u."name", u."email" FROM "runs" r
        JOIN "chats" c ON c."id" = r."chat_id" AND c."deleted_at" IS NOT NULL
        LEFT JOIN "users" u ON u."id" = c."deleted_by"
-       WHERE r."status" IN (${ACTIVE_RUN_STATUSES.map((status) => `'${status}'`).join(', ')})
+       WHERE r."status" IN (${GOING_RUN_STATUSES.map((status) => `'${status}'`).join(', ')})
        ORDER BY r."created_at" LIMIT ${Math.max(1, Math.floor(limit))}`,
     );
     for (const row of rows) {
       const run = await this.runs.findOneBy({ id: row.id });
-      if (!run || !isActiveStatus(run.status)) continue;
+      if (!run || !isGoingStatus(run.status)) continue;
       const by = row.deleted_by ? { userId: row.deleted_by, name: displayName({ name: row.name ?? '', email: row.email ?? '' }) } : SUSPENSION_STOPPER;
       await this.requestStop(run, by);
     }
@@ -848,7 +881,7 @@ export class RunsService {
    * their sessions there: for someone who leaves or is removed. Returns how many runs were asked to stop.
    */
   async stopStartedBy(workspaceId: string, userId: string, by: PersonRef): Promise<number> {
-    const active = await this.runs.find({ where: { workspaceId, startedBy: userId, status: In([...ACTIVE_RUN_STATUSES]) } });
+    const active = await this.runs.find({ where: { workspaceId, startedBy: userId, status: In([...GOING_RUN_STATUSES]) } });
     for (const run of active) await this.requestStop(run, by);
     await this.sessions.endPerson(workspaceId, userId);
     return active.length;
@@ -861,7 +894,7 @@ export class RunsService {
    * Returns how many were asked to stop.
    */
   async stopSuspended(workspaceId: string, workspaceName: string): Promise<number> {
-    const active = await this.runs.find({ where: { workspaceId, status: In([...ACTIVE_RUN_STATUSES]), stoppedBy: IsNull() } });
+    const active = await this.runs.find({ where: { workspaceId, status: In([...GOING_RUN_STATUSES]), stoppedBy: IsNull() } });
     for (const run of active) await this.requestStop(run, SUSPENSION_STOPPER, undefined, stoppedBeforeStartSummary(workspaceName));
     return active.length;
   }
@@ -870,26 +903,47 @@ export class RunsService {
    * `saveFirst`: a move's stop to a place that can still answer, which commits and pushes the
    * run's branches before it ends (contracts/github.md, "Moving keeps the code").
    */
-  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }, suspended?: string, saveFirst?: { from: string }): Promise<void> {
+  private async requestStop(
+    run: Run,
+    by: PersonRef,
+    movedTo?: { where: string; name: string },
+    suspended?: string,
+    saveFirst?: { from: string },
+    cascade?: 'lead_stopped' | 'lead_ended',
+  ): Promise<{ helpersStopping: number }> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
-    // (it may be starting it now), the stop goes to the runner, which ends the run.
-    const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
-    await this.streams.appendEvent(run.id, 'run.stopped', movedTo ? { by, reason: 'moved', movedTo } : suspended ? { by, reason: 'workspace_suspended' } : { by });
+    // (it may be starting it now), the stop goes to the runner, which ends the run. A lead waiting
+    // for its helpers is held by no runner: it ends at once too.
+    const waiting = run.status === 'waiting_helpers';
+    const stoppedHere = (run.status === 'queued' && (await this.stopQueued(run.id, by))) || (waiting && (await this.stopWaiting(run.id, by)));
+    const reason = movedTo ? { reason: 'moved', movedTo } : suspended ? { reason: 'workspace_suspended' } : cascade ? { reason: cascade } : {};
+    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason });
+    // The agents a lead started stop with it, pending ones included.
+    const kind: StopKind = movedTo ? 'moved' : suspended ? 'suspended' : 'stopped';
+    const helpersStopping = await this.cascades.stopped(run, by, kind);
     if (!stoppedHere) {
       await this.streams.stop(run.id, saveFirst);
-      return;
+      return { helpersStopping };
     }
     await this.streams.appendEvent(run.id, 'run.finished', {
       status: 'stopped',
-      summary: suspended ?? `Stopped by ${by.name} before it started.`,
+      summary: suspended ?? (waiting ? `Stopped by ${by.name}.` : `Stopped by ${by.name} before it started.`),
       usage: run.usage,
-      changedFiles: [],
+      changedFiles: waiting ? (run.changedFiles ?? []) : [],
+      ...(waiting ? { conflicts: run.conflicts ?? [] } : {}),
     });
+    return { helpersStopping };
   }
 
   /** Stops a run that is still queued and that no runner has read. False when a runner has it. */
   private async stopQueued(runId: string, by: PersonRef): Promise<boolean> {
     const result = await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { status: 'stopped', stoppedBy: by });
+    return (result.affected ?? 0) > 0;
+  }
+
+  /** Stops a lead waiting for its helpers, which no runner holds. False when it was woken meanwhile. */
+  private async stopWaiting(runId: string, by: PersonRef): Promise<boolean> {
+    const result = await this.runs.update({ id: runId, status: 'waiting_helpers' }, { status: 'stopped', stoppedBy: by });
     return (result.affected ?? 0) > 0;
   }
 
@@ -1248,7 +1302,8 @@ function clamp(value: number, min: number, max: number): number {
 function parseStatuses(value: string | undefined): RunStatus[] | null {
   const text = value?.trim();
   if (!text || text === 'all') return null;
-  if (text === 'active') return [...ACTIVE_RUN_STATUSES];
+  // A lead waiting for its helpers is still going (contracts/agent-swarms.md, "Run").
+  if (text === 'active') return [...GOING_RUN_STATUSES];
   const statuses = text.split(',').map((status) => status.trim());
   const unknown = statuses.filter((status) => !(RUN_STATUSES as readonly string[]).includes(status));
   if (unknown.length) throw invalid(`status must be active, all, or one or more of ${RUN_STATUSES.join(', ')}.`);
