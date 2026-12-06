@@ -22,6 +22,9 @@ import type { TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
 import { AgentBanner } from "./activity/agent-banner";
 import { useDesignActivity } from "./activity/use-activity";
+import { useDesignPresence } from "@/features/live/design-presence";
+import { DocPresence } from "@/features/live/doc-presence";
+import { useLiveSession } from "@/features/live/hooks";
 import { useDesignBuild } from "./activity/use-build";
 import { useFrameLoaders } from "./activity/use-frame-loaders";
 import { useDesignReview } from "./activity/use-review";
@@ -99,6 +102,15 @@ export function DesignView({
   }, [node.id, view, selection]);
 
   const activity = useDesignActivity(node.id);
+  // The live view: people's pointers and selections here, and agents at work here as present.
+  const designPresence = useDesignPresence(node.id, selection);
+  const live = useLiveSession();
+  useEffect(() => {
+    if (!live) return;
+    const source = `design:${node.id}`;
+    live.agents.setDesign(source, node.id, activity.runs);
+    return () => live.agents.setDesign(source, node.id, []);
+  }, [live, node.id, activity.runs]);
   const order = useMemo(() => state.artboards.map((artboard) => artboard.id), [state.artboards]);
   const review = useDesignReview(files, order);
 
@@ -489,6 +501,8 @@ export function DesignView({
         className={cn("border-b border-border pr-2", leading ? "pl-2" : "pl-4")}
         trailing={
           <>
+            {/* Who's here, and the follow chip (the live view). */}
+            <DocPresence nodeId={node.id} />
             {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
             <span aria-hidden className="h-4 w-px bg-border" />
             <KeyTooltip keys="shift+mod+m">
@@ -593,6 +607,8 @@ export function DesignView({
               canvasClicks={extensions.canvasClicks}
               overlays={extensions.overlays}
               agents={activity.targets.map((target) => ({ artboard: target.artboard, oids: target.oids, name: target.run.agent.name }))}
+              people={designPresence.people}
+              onPointer={designPresence.setPointer}
               badges={badges}
               frameLoaders={frameLoaders}
               buildOf={build.phasesOf}

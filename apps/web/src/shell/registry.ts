@@ -17,6 +17,7 @@ import { chatCommands } from "@/features/chats/commands";
 import { filesActivity } from "@/features/files/activity";
 import { fileCommands } from "@/features/files/commands";
 import { inboxActivity } from "@/features/inbox/activity";
+import { LiveOverlay } from "@/features/live/live-overlay";
 import { FirstResultAside } from "@/features/onboarding/first-result";
 import { pluginsActivity } from "@/features/plugins/activity";
 import { routinesActivity } from "@/features/routines/activity";
@@ -51,7 +52,8 @@ export const slots: ShellSlots = {
   // In the Otterflo app the chat column can show "Changes from this Mac" (D14) instead.
   chatPanel: withChangesFromThisMac(ChatPanel),
   // RunsOverlay: the run sheet any screen opens by a run's id, and the notices when a run ends.
-  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay, RunsOverlay],
+  // LiveOverlay: the live view's session (presence, following) and the follow frame (features/live).
+  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay, RunsOverlay, LiveOverlay],
   asides: [FirstResultAside],
 };
 

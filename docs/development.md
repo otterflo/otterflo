@@ -305,6 +305,9 @@ The suite plays the browser: app.otterflo.com's link and approval pages through 
 | `VITE_STORAGE_URL` | `http://storage.otterflo.localhost:4300` | `http://localhost:4303` |
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 | `VITE_DOWNLOADS_URL` | unset | unset |
+| `VITE_LIVE` | `on` | unset (`on`) |
+
+`VITE_LIVE` turns the live view on (the default: presence and editing together through storage's `/v1/live`, `contracts/live.md`, whenever it answers), `off`, or `fake`: a live server inside the tab that speaks the same messages, saves versions through storage and hears outside writes from the change feed, for trying live editing without the storage service's own. Pages keep working on versions whenever live is off or unreachable.
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 

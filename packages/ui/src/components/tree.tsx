@@ -50,6 +50,8 @@ type TreeRowProps = useRender.ComponentProps<"div"> & {
   icon?: React.ReactNode
   /** One signal at the right: `TreeAgentDot`, `TreeAgentWorking`, `TreeSyncing` or `TreeReadOnly`. */
   trailing?: React.ReactNode
+  /** Who else has the file open (the live view's tiny faces), before the trailing signal. */
+  presence?: React.ReactNode
   /** Called when the chevron is clicked. Without it, the chevron is only drawn. */
   onToggle?: (event: React.MouseEvent) => void
 }
@@ -63,6 +65,7 @@ function TreeRow({
   strong = false,
   icon,
   trailing,
+  presence,
   onToggle,
   children,
   render,
@@ -123,6 +126,11 @@ function TreeRow({
             <span data-slot="tree-label" className="flex min-w-0 flex-1 items-center truncate">
               {children}
             </span>
+            {presence ? (
+              <span data-slot="tree-presence" className="flex shrink-0 items-center empty:hidden">
+                {presence}
+              </span>
+            ) : null}
             <span data-slot="tree-trailing" className="flex w-4 shrink-0 items-center justify-center">
               {trailing}
             </span>
