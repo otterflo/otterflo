@@ -218,6 +218,18 @@ export interface RunTree {
   rootRunId: string | null;
   depth: number;
   swarmId: string | null;
+  /** A helper on its person's own plan: the Mac's and the cloud machine's check 2 let it through. */
+  plan?: RunPlanHelper | null;
+}
+
+/**
+ * A helper on its person's own plan (contracts/agent-swarms.md, "Plans"): started from a
+ * `start_helpers` card its person answered (`answeredBy`), for its lead run (`leadRunId`), which
+ * runs at the same Mac or cloud machine. The place's check 2 checks the lead again at that moment.
+ */
+export interface RunPlanHelper {
+  leadRunId: string;
+  answeredBy: string;
 }
 
 export const DEFAULT_BUDGET: RunBudget = { maxCostCents: 500, maxMinutes: 30 };

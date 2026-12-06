@@ -134,7 +134,7 @@ export class SwarmViewsService {
         agent: { id: helper.agent.id, name: helper.agent.name },
         model: helper.model ? { provider: helper.model.provider, id: helper.model.id } : null,
         mode: helper.mode,
-        where: location ? { where: location.where, name: location.name, billing: { ...location.billing } } : this.askedPlace(helper.where),
+        where: location ? { where: location.where, name: location.name, billing: { ...location.billing } } : this.askedPlace(helper),
         scope: { write: [...helper.scope.write], shared: [...helper.scope.shared] },
         combine: helper.combine,
         slice: { maxCostCents: helper.slice.maxCostCents, maxMinutes: helper.slice.maxMinutes },
@@ -156,8 +156,10 @@ export class SwarmViewsService {
     return rows.reverse().map((row) => ({ title: row.title ?? '', at: new Date(row.created_at).toISOString() }));
   }
 
-  /** Where a helper waiting for a place will go, from what the call asked. */
-  private askedPlace(where: string): HelperPlace {
+  /** Where a helper waiting for a place will go: its lead's own Mac or cloud machine for a plan helper, else what the call asked. */
+  private askedPlace(helper: Pick<SwarmHelper, 'where' | 'plan'>): HelperPlace {
+    if (helper.plan) return { where: helper.plan.where, name: helper.plan.name, billing: billingOf(helper.plan.where === 'machine' ? 'machine' : 'mac') };
+    const where = helper.where;
     if (where.startsWith('runner:')) return { where, name: 'A runner', billing: billingOf('runner') };
     return { where: 'cloud', name: CLOUD_NAME, billing: billingOf('cloud', { sandboxTime: this.sandboxTime.on }) };
   }

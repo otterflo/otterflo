@@ -1,9 +1,9 @@
 import { forwardRef, Inject, Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import type { DataSource, Repository } from 'typeorm';
+import { type DataSource, In, type Repository } from 'typeorm';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
-import { conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
+import { AppError, conflict, forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { Run } from '../../runs/entities/run.entity.js';
 import { RunContextParts } from '../../runs/services/run-context-parts.js';
@@ -11,13 +11,17 @@ import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import type { LeaseContext } from '../../runners/services/runners.service.js';
+import type { HelperScope } from '../../swarms/lib/swarm-types.js';
+import { HelperRepoResults, type HelperRepoResult } from '../../swarms/services/swarm-seams.js';
+import { SwarmsService } from '../../swarms/services/swarms.service.js';
 import type { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGithubBranchDto, RunGithubBranchRequestDto, RunGithubPushDto, RunGitUpstreamDto } from '../dto/github.dto.js';
 import { McpApprovalsService } from '../../mcp/services/mcp-approvals.service.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { type BranchConversation, CHAT_ID_CHARS, chatBranch, conversationBranchPrefix, isConversationBranch, taskBranch } from '../lib/branch-names.js';
 import { GITHUB_PROVIDER, type GithubProvider, ProviderError } from '../lib/github-provider.js';
 import { gitProxyToken } from '../lib/github-tokens.js';
-import { CHAT_REPOS, type RunRepo } from '../lib/github-types.js';
+import { CHAT_REPOS, GITHUB_AGENT, type RunRepo } from '../lib/github-types.js';
+import { type CombinedHelper, combinedLines, pushScopeRefusal, repoWritePaths } from '../lib/helper-repos.js';
 import type { MountEntry } from '../lib/mount-entries.js';
 import { providerProblem } from '../lib/provider-errors.js';
 import { GithubBranchesService } from './github-branches.service.js';
@@ -35,6 +39,21 @@ interface RunMounts {
   mounts: MountEntry[];
   others: MountEntry[];
   mac: boolean;
+}
+
+/**
+ * A helper run's part in its lead's repo work (contracts/github.md, "Agents a run starts"): its
+ * scope, and its lead's task when it combines on the lead's branch (`lead_branch`).
+ */
+interface HelperRepoWork {
+  scope: HelperScope;
+  leadTaskId: string | null;
+}
+
+/** The lead's branch in one repo: as its context names it, and whether it is on GitHub. */
+interface LeadBranch {
+  branch: string;
+  pushed: boolean;
 }
 
 /**
@@ -62,12 +81,16 @@ export class GithubRunsService implements OnModuleInit {
     @Inject(forwardRef(() => McpApprovalsService)) private readonly approvals: McpApprovalsService,
     private readonly conversationBranches: GithubBranchesService,
     private readonly watch: GithubWatchService,
+    private readonly swarms: SwarmsService,
+    private readonly repoResults: HelperRepoResults,
   ) {}
 
   onModuleInit(): void {
     this.contextParts.set('repos', (run, options) => this.reposFor(run, options));
     this.contextParts.addNotes((run, options) => this.notesFor(run, options));
     this.runsService.onRunEnded((event) => this.ended(event));
+    // A helper's result lists its task's branches and pull requests (contracts/agent-swarms.md, "HelperResult").
+    this.repoResults.set((runId) => this.helperRepos(runId));
     // The MCP guard points a chat run's agent to its checkouts: the repos this rule gives the run.
     this.mounts.useRunMounts(async (run) => (await this.mountsFor(run, { remote: !!run.runnerId }))?.mounts ?? []);
   }
@@ -93,21 +116,26 @@ export class GithubRunsService implements OnModuleInit {
     if (!target.mac && !proxy) {
       throw invalid(`${(await this.runnerName(run)) ?? 'This server'} can't check repos out: this Otterflo server's git proxy has no public address.`);
     }
-    const [title, person, made] = await Promise.all([this.conversationTitle(run), this.personName(run.startedBy), this.conversationRows(run)]);
+    const [title, person, made, helper] = await Promise.all([this.conversationTitle(run), this.personName(run.startedBy), this.conversationRows(run), this.helperWork(run)]);
     const named = this.branchName(run, title);
+    // A helper that combines on its lead's branch starts from it once it is on GitHub (contracts/github.md, "Agents a run starts").
+    const leads = helper?.leadTaskId ? await this.leadBranches(run.workspaceId, helper.leadTaskId, target.mounts) : null;
     return target.mounts.map((mount) => {
       const row = made.get(mount.id);
+      const lead = leads?.get(mount.id);
+      const writePaths = helper ? repoWritePaths(helper.scope.write, mount.path) : null;
       return {
         mountId: mount.id,
         path: mount.path,
         repo: mount.repo,
-        baseBranch: row?.baseBranch ?? mount.defaultBranch,
+        baseBranch: lead ? (lead.pushed ? lead.branch : mount.defaultBranch) : (row?.baseBranch ?? mount.defaultBranch),
         branch: row?.branch ?? named,
         branchMade: !!row,
         gitProxyUrl: proxy ? gitProxyUrl(proxy, run.id, mount.repo) : null,
         gitToken: proxy ? gitProxyToken(this.env.AGENTS_SERVICE_TOKEN!, run.id, mount.id) : null,
         author: { name: `${run.agent.name} for ${person}`, email: this.env.GIT_COMMIT_EMAIL },
         commitMessage: this.commitMessage(run, title),
+        ...(writePaths ? { writePaths } : {}),
       };
     });
   }
@@ -133,6 +161,9 @@ export class GithubRunsService implements OnModuleInit {
     if (run.agent.harness === BUILT_IN_HARNESS) return null;
     if (run.kind === 'task' ? !run.taskId : run.kind !== 'chat' || !run.chatId) return null;
     const mac = options.remote && (await this.onMac(run));
+    // A helper on a person's Mac gets no repos: the app pushes with the person's own git, which
+    // can't hold it to its scope (contracts/github.md, "Agents a run starts").
+    if (mac && run.swarmId) return null;
     if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return null;
     if (!(await this.provider.isConfigured())) return null;
     const installation = await this.installations.forWorkspace(run.workspaceId);
@@ -229,6 +260,9 @@ export class GithubRunsService implements OnModuleInit {
   async pushApproval(runId: string, input: PushApprovalRequestDto, signal: AbortSignal): Promise<PushApprovalDto> {
     const remote = await this.remoteRun(runId);
     const run = (await this.runs.findOneBy({ id: remote.runId }))!;
+    // A helper's push outside its repo scope never reaches its person (contracts/github.md, "Agents a run starts").
+    const outside = this.outsideScope(remote.repos as RunRepo[], input.input);
+    if (outside) return { decision: 'deny', message: outside, expired: false };
     await this.madeByPush(run, remote.repos as RunRepo[], input.input);
     const held = await this.approvals.hold({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
@@ -253,6 +287,13 @@ export class GithubRunsService implements OnModuleInit {
           )
         : [];
     return { decision: 'deny', message: rows[0]?.message ?? null, expired: refusal === 'expired' };
+  }
+
+  /** Why a helper's push is refused at once: it changes files outside its scope in that repo. Null for any other push. */
+  private outsideScope(repos: readonly RunRepo[], push: Record<string, unknown>): string | null {
+    const name = typeof push.repo === 'string' ? push.repo.toLowerCase() : '';
+    const repo = repos.find((each) => each.repo.toLowerCase() === name);
+    return repo ? pushScopeRefusal(repo, push) : null;
   }
 
   /**
@@ -305,12 +346,15 @@ export class GithubRunsService implements OnModuleInit {
         throw invalid(`${branch} isn't this ${run.kind}'s branch: its branches start with ${conversationBranchPrefix(conversation)}.`);
       }
       const chat = run.kind === 'chat';
+      // A helper that combines on its lead's branch records it as its base: where its work goes.
+      const helper = chat ? null : await this.helperWork(run);
+      const base = helper?.leadTaskId ? ((await this.leadBranches(run.workspaceId, helper.leadTaskId, [mount])).get(mount.id)?.branch ?? mount.defaultBranch) : mount.defaultBranch;
       const inserted: unknown[] = await this.dataSource.query(
         `INSERT INTO "github_task_branches" ("workspace_id", "mount_id", "${chat ? 'chat_id' : 'task_id'}", "branch", "base_branch", "started_by", "last_run_id")
          VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT DO NOTHING
          RETURNING "id"`,
-        [run.workspaceId, mount.id, chat ? run.chatId : run.taskId, branch, mount.defaultBranch, run.startedBy, run.id],
+        [run.workspaceId, mount.id, chat ? run.chatId : run.taskId, branch, base, run.startedBy, run.id],
       );
       row = await this.conversationRow(run, mount.id);
       // The name is taken in that repo by another conversation's branch.
@@ -473,6 +517,16 @@ export class GithubRunsService implements OnModuleInit {
    */
   async ended(event: RunEndedEvent): Promise<void> {
     if (event.kind !== 'task' || !event.taskId || !(await this.provider.isConfigured())) return;
+    // A helper that combines on its lead's branch opens none: its lead merges its branch and opens
+    // one pull request (contracts/github.md, "Agents a run starts").
+    const run = await this.runs.findOneBy({ id: event.runId });
+    if (run && (await this.helperWork(run))?.leadTaskId) return;
+    await this.openPulls(event);
+  }
+
+  /** Opens the pull requests a task run's end opens. Safe to repeat: one open already is linked, not opened again. */
+  private async openPulls(event: RunEndedEvent): Promise<void> {
+    if (!event.taskId) return;
     const rows = await this.branches.find({ where: { workspaceId: event.workspaceId, lastRunId: event.runId }, relations: { mount: true } });
     if (!rows.length) return;
     const installation = await this.installations.forWorkspace(event.workspaceId);
@@ -494,7 +548,7 @@ export class GithubRunsService implements OnModuleInit {
               title: `${event.taskId} ${title}`.trim().slice(0, 250),
               head: row.branch,
               base: row.baseBranch,
-              body: this.pullBody(event),
+              body: await this.pullBody(event, row.mountId),
               draft: event.status !== 'finished',
             },
             { userId: event.startedBy.userId },
@@ -507,9 +561,111 @@ export class GithubRunsService implements OnModuleInit {
     }
   }
 
-  private pullBody(event: RunEndedEvent): string {
+  /**
+   * The summary, a draft's reason, the agents the task's runs combined on its branch in that repo
+   * (contracts/github.md, "Agents a run starts"), and where it came from.
+   */
+  private async pullBody(event: RunEndedEvent, mountId: string): Promise<string> {
     const summary = event.summary?.trim() || 'The agent left no summary.';
     const status = event.status === 'finished' ? '' : `\n\nThe run ${event.status === 'failed' ? 'failed' : 'was stopped'}, so this is a draft.`;
-    return `${summary.slice(0, 60_000)}${status}\n\n---\nOtterflo task ${event.taskId}. Opened by Otterflo for ${event.startedBy.name}.`;
+    const run = await this.runs.findOneBy({ id: event.runId });
+    const helpers = combinedLines(run?.agent.name ?? 'Otterflo', await this.combinedIn(event.workspaceId, event.taskId!, mountId));
+    return `${summary.slice(0, 60_000)}${status}${helpers ? `\n\n${helpers}` : ''}\n\n---\nOtterflo task ${event.taskId}. Opened by Otterflo for ${event.startedBy.name}.`;
+  }
+
+  // --- the agents a run starts -----------------------------------------------------------------
+
+  /** A helper run's scope, and its lead's task when it combines on the lead's branch; null for any other run. */
+  private async helperWork(run: Run): Promise<HelperRepoWork | null> {
+    if (!run.swarmId) return null;
+    const helper = await this.swarms.helperOf(run.id);
+    if (!helper) return null;
+    const leadTaskId = helper.combine === 'lead_branch' && helper.lead.kind === 'task' ? helper.lead.taskId : null;
+    return { scope: helper.scope, leadTaskId };
+  }
+
+  /**
+   * The lead task's branch in each repo: its name once a run of it made it, else the name its
+   * context gives it, and whether it is on GitHub (pushed, or seen there by a webhook).
+   */
+  private async leadBranches(workspaceId: string, leadTaskId: string, mounts: readonly MountEntry[]): Promise<Map<string, LeadBranch>> {
+    const rows = mounts.length ? await this.branches.find({ where: { workspaceId, taskId: leadTaskId, mountId: In(mounts.map((mount) => mount.id)) } }) : [];
+    const named = rows.length === mounts.length ? '' : taskBranch(leadTaskId, await this.taskTitle(workspaceId, leadTaskId));
+    return new Map(
+      mounts.map((mount) => {
+        const row = rows.find((candidate) => candidate.mountId === mount.id);
+        return [mount.id, row ? { branch: row.branch, pushed: !!(row.pushedSha ?? row.headSha) } : { branch: named, pushed: false }];
+      }),
+    );
+  }
+
+  /** The agents a task's runs started that combined on its branch, with their branches in one repo, in start order. */
+  private async combinedIn(workspaceId: string, taskId: string, mountId: string): Promise<CombinedHelper[]> {
+    const helpers = await this.swarms.combinedOnTask(workspaceId, taskId);
+    if (!helpers.length) return [];
+    const rows = await this.branches.find({ where: { workspaceId, mountId, taskId: In(helpers.map((helper) => helper.taskId)) } });
+    return helpers.flatMap((helper) => {
+      const row = rows.find((candidate) => candidate.taskId === helper.taskId);
+      return row ? [{ taskId: helper.taskId, title: helper.title, agent: helper.agent.name, state: helper.state, branch: row.branch }] : [];
+    });
+  }
+
+  /**
+   * A merged pull request of a task's branch moves the tasks of the agents its runs combined on it
+   * in that repo from In review to Done, as GitHub for the person their branches were started for
+   * (contracts/github.md, "Agents a run starts"). Others stay as they are.
+   */
+  async combinedMerged(mount: MountEntry, merged: GithubTaskBranch): Promise<void> {
+    if (!merged.taskId) return;
+    const helpers = await this.swarms.combinedOnTask(mount.workspaceId, merged.taskId);
+    if (!helpers.length) return;
+    const rows = await this.branches.find({ where: { workspaceId: mount.workspaceId, mountId: mount.id, taskId: In(helpers.map((helper) => helper.taskId)) } });
+    for (const row of rows) {
+      const userId = row.startedBy ?? merged.startedBy;
+      if (!row.taskId || !userId) continue;
+      try {
+        await this.tasks.setStatusAs({ workspaceId: mount.workspaceId, taskId: row.taskId, userId, status: 'done', agent: { ...GITHUB_AGENT }, onlyFrom: ['in_review'] });
+      } catch (error) {
+        // Storage being down passes: GitHub delivers again. A person who left, or a broken file, won't.
+        if (error instanceof AppError && error.code !== 'storage_unavailable') {
+          this.logger.warn(`${row.taskId} could not move to Done after ${mount.repo}#${merged.prNumber} was merged: ${error.message}`);
+          continue;
+        }
+        throw error;
+      }
+    }
+  }
+
+  /**
+   * A helper run's branches and pull requests, for its result (contracts/agent-swarms.md,
+   * "HelperResult"): its task's, in every repo. A helper whose end opens pull requests has them
+   * opened first, so its lead reads them whichever run-ended listener comes first.
+   */
+  async helperRepos(runId: string): Promise<HelperRepoResult> {
+    const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
+    if (!run || run.kind !== 'task' || !run.taskId) return { branches: [], pullRequests: [] };
+    if (run.finishedAt && !(await this.helperWork(run))?.leadTaskId && (await this.provider.isConfigured())) {
+      await this.openPulls({
+        runId: run.id,
+        workspaceId: run.workspaceId,
+        kind: run.kind,
+        taskId: run.taskId,
+        status: run.status,
+        summary: run.summary,
+        changedFiles: run.changedFiles ?? [],
+        startedBy: { userId: run.startedBy, name: await this.personName(run.startedBy) },
+      });
+    }
+    const [rows, mounts] = await Promise.all([this.branches.find({ where: { workspaceId: run.workspaceId, taskId: run.taskId } }), this.mounts.forWorkspace(run.workspaceId)]);
+    const result: HelperRepoResult = { branches: [], pullRequests: [] };
+    for (const row of rows) {
+      const mount = mounts.find((entry) => entry.id === row.mountId);
+      if (!mount) continue;
+      result.branches.push({ repo: mount.repo, path: mount.path, branch: row.branch, headSha: row.pushedSha ?? row.headSha ?? null, pushed: !!row.pushedSha });
+      if (row.prNumber && row.prUrl && row.prState) {
+        result.pullRequests.push({ repo: mount.repo, number: row.prNumber, url: row.prUrl, state: row.prState, draft: row.prDraft });
+      }
+    }
+    return result;
   }
 }

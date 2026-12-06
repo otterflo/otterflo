@@ -62,6 +62,12 @@ export interface RunRepo {
   gitToken: string | null;
   author: { name: string; email: string };
   commitMessage: string;
+  /**
+   * A helper's only (contracts/github.md, "Agents a run starts"): the paths inside the repo it may
+   * change, relative to its root, or `[]` for none. Left out for every other run, and for a helper
+   * whose scope holds the whole repo. The git proxy refuses a push that changes any other file.
+   */
+  writePaths?: string[];
 }
 
 /** At most this many repos in a chat run's context; the instructions list the others (contracts/github.md, "Chats"). */

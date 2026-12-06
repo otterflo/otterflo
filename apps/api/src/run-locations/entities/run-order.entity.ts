@@ -38,6 +38,10 @@ export class RunOrder {
   @Column({ type: 'int', default: 120 })
   moveAfterSeconds: number;
 
+  /** "Agents my runs start may use my plan": off by default (contracts/run-locations.md, "Agents a run starts on your plan"). */
+  @Column({ type: 'boolean', default: false })
+  helpersOnMyPlan: boolean;
+
   /**
    * The person's own places (`mac:<id>`, `server:<id>`) the order has seen: one set up since joins
    * the order once ("Adding a place adds it to the order"); one the person took out stays out.

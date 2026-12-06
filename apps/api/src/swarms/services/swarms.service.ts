@@ -8,7 +8,7 @@ import { AppError, conflict, forbidden, invalid, notFound } from '../../common/l
 import { isUuid } from '../../common/lib/ids.js';
 import { locationFromSandbox } from '../../run-locations/services/run-locations.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
-import { DEFAULT_RUN_MODE, type PersonRef, type RunBudget, type RunMode, type RunModel, isGoingStatus, RUN_MODES, whereOf } from '../../runs/lib/run-types.js';
+import { DEFAULT_RUN_MODE, type PersonRef, type RunBudget, type RunMode, type RunModel, type RunTree, isGoingStatus, RUN_MODES, whereOf } from '../../runs/lib/run-types.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import { RunCascades, type StopKind } from '../../runs/services/run-cascades.js';
 import { RunEventListeners } from '../../runs/services/run-event-listeners.js';
@@ -37,7 +37,8 @@ import { helperError, isHelperToolError } from '../lib/helper-errors.js';
 import { cut, helperInstruction, retryInstruction, startNote } from '../lib/helper-instruction.js';
 import { canLead, typesOnly } from '../lib/leading.js';
 import { limitsFor } from '../lib/limits.js';
-import { checkScope, firstOverlap, heldBy } from '../lib/scope.js';
+import { type HelperPlan, type PlanSpot } from '../lib/plans.js';
+import { checkScope, firstOverlap, heldBy, isInside } from '../lib/scope.js';
 import { planSlices, spentOfRun } from '../lib/slices.js';
 import { HELPER_ENDED, HELPER_STARTED, HELPER_UPDATED, RUN_FOLLOW_UP } from '../lib/swarm-events.js';
 import {
@@ -80,6 +81,7 @@ import {
   type WaitForHelpersAnswer,
   type WaitForHelpersInput,
 } from '../lib/swarm-types.js';
+import { PlanHelpersService, type PlannedOnPlan } from './plan-helpers.service.js';
 import { SwarmEstimateService } from './swarm-estimate.service.js';
 import { HelperRepoResults, RoutineHelperLimits } from './swarm-seams.js';
 import { SwarmTurnsService } from './swarm-turns.service.js';
@@ -131,6 +133,8 @@ interface CheckedHelper {
   combine: Combine;
   slice: HelperSlice;
   place: HelperPlace;
+  /** On its person's own plan, at its lead's Mac or cloud machine (PlanHelpersService); null on keys. */
+  plan: PlannedOnPlan | null;
 }
 
 interface CheckedStart {
@@ -139,6 +143,8 @@ interface CheckedStart {
   limits: SwarmLimits;
   items: CheckedHelper[];
   pool: RunBudget;
+  /** The lead's own Mac or cloud machine, when its helpers may use its person's plan. */
+  spot: PlanSpot | null;
 }
 
 /**
@@ -180,6 +186,7 @@ export class SwarmsService implements OnModuleInit {
     private readonly listeners: RunEventListeners,
     private readonly routineLimits: RoutineHelperLimits,
     private readonly repoResults: HelperRepoResults,
+    private readonly plans: PlanHelpersService,
   ) {}
 
   onModuleInit(): void {
@@ -207,6 +214,10 @@ export class SwarmsService implements OnModuleInit {
     const checked = await this.check(caller, input);
     const estimate = await this.estimates.estimate(checked.lead.workspaceId, checked.items.map((item) => ({ slice: item.slice, place: item.place })));
     const workspaceName = await this.workspaceName(checked.lead);
+    // Helpers on the person's own plan: the card warns of the sessions drawing on it (contracts/agent-swarms.md, "Plans").
+    const warning = this.plans.warning(checked.items.map((item) => item.plan), checked.spot);
+    if (warning) estimate.plan = warning.plan;
+    const notes = [warning?.words, ...(await this.noRepoNotes(checked))].filter(Boolean);
     return {
       helpers: checked.items.map((item) => ({
         title: item.title,
@@ -221,8 +232,17 @@ export class SwarmsService implements OnModuleInit {
         combine: item.combine,
       })),
       estimate,
-      words: `${startQuestion(estimate, checked.pool, checked.lead.run ? 'run' : 'pool')} ${estimateWords(estimate, workspaceName)}.`,
+      words: [`${startQuestion(estimate, checked.pool, checked.lead.run ? 'run' : 'pool')} ${estimateWords(estimate, workspaceName)}.`, ...notes].join(' '),
     };
+  }
+
+  /** "No repo checkout on Alex's MacBook Pro.": plan helpers on a Mac whose task folders hold repos get none (contracts/github.md, "Agents a run starts"). */
+  private async noRepoNotes(checked: CheckedStart): Promise<string[]> {
+    const onMac = checked.items.filter((item) => item.plan?.place.where.startsWith('mac:'));
+    if (!onMac.length) return [];
+    const repos = await this.repoFolders(checked.lead.workspaceId);
+    const names = new Set(onMac.filter((item) => repos.some((repo) => isInside(repo, item.folder))).map((item) => item.plan!.place.name));
+    return [...names].map((name) => `No repo checkout on ${name}.`);
   }
 
   /**
@@ -234,13 +254,18 @@ export class SwarmsService implements OnModuleInit {
     const lead = await this.leadOf(caller);
     return this.withTreeLock(lead.treeKey, async () => {
       const checked = await this.check(caller, input, lead);
+      // Helpers on the person's own plan start only from a card the person answered (contracts/agent-swarms.md, "Plans", 6).
+      const answeredBy = checked.items.some((item) => item.plan) ? this.plans.answeredBy(lead, caller) : null;
       const estimate = await this.estimates.estimate(lead.workspaceId, checked.items.map((item) => ({ slice: item.slice, place: item.place })));
+      const warning = this.plans.warning(checked.items.map((item) => item.plan), checked.spot);
+      if (warning) estimate.plan = warning.plan;
       const swarm = checked.swarm ?? (await this.newSwarm(lead, checked.limits, checked.pool));
       if (checked.swarm) await this.swarms.update({ id: swarm.id }, { limits: checked.limits });
       const rows: SwarmHelper[] = [];
       let position = (await this.helpers.maximum('position', { swarmId: swarm.id })) ?? 0;
       for (const item of checked.items) {
-        rows.push(item.retry ? await this.prepareRetry(item.retry, item) : await this.newHelper(lead, swarm, item, ++position));
+        const plan: HelperPlan | null = item.plan && answeredBy ? { ...item.plan.plan, answeredBy } : null;
+        rows.push(item.retry ? await this.prepareRetry(item.retry, { instructions: item.instructions, slice: item.slice, plan }) : await this.newHelper(lead, swarm, item, ++position, plan));
       }
       for (const [index, row] of rows.entries()) {
         const type = checked.items[index]!.retry ? HELPER_UPDATED : HELPER_STARTED;
@@ -352,11 +377,14 @@ export class SwarmsService implements OnModuleInit {
       const limits = limitsFor(settings, { routine: !!lead.routine, routineMaxHelpers: lead.routine ? await this.routineLimits.maxHelpers(lead.routine.routineId) : null });
       await this.checkRetry(row, limits);
       if ((await this.treeRuns(lead, swarm)) + 1 > limits.maxPerLead) throw this.limitTotal(limits);
+      // On its person's plan again only as start_helpers' checks say now, from a card the person answered.
+      const planned = await this.planFor(lead, row.where === 'lead' ? await this.plans.candidate(lead, row.where) : null, row.agent);
+      const plan: HelperPlan | null = planned ? { ...planned.plan, answeredBy: this.plans.answeredBy(lead, caller) } : null;
       // Its new run takes a default share of what the pool has left.
       const pool = await this.views.pool(swarm, await this.views.rowsOf(swarm.id));
-      const sliced = planSlices(pool, [undefined], { money: true, who: lead.run ? 'run' : 'pool' });
+      const sliced = planSlices(pool, [undefined], { money: !plan, who: lead.run ? 'run' : 'pool' });
       if ('problem' in sliced) throw helperError('helper_budget', sliced.problem.message, { left: sliced.problem.left });
-      await this.prepareRetry(row, { instructions: `${lead.agent.name} (lead) says:\n\n${text}`, slice: sliced.slices[0]! });
+      await this.prepareRetry(row, { instructions: `${lead.agent.name} (lead) says:\n\n${text}`, slice: sliced.slices[0]!, plan });
       await this.startPending(swarm.id);
     });
     const started = await this.helpers.findOneBy({ id: row.id });
@@ -404,6 +432,27 @@ export class SwarmsService implements OnModuleInit {
     const run = isUuid(runId) ? await this.runRows.findOneBy({ id: runId }) : null;
     if (!run) return null;
     return ((await this.runFields([run])).get(run.id)?.helper as RunHelperField | null | undefined) ?? null;
+  }
+
+  /**
+   * The helpers that combine on a task lead's branch (`lead_branch`), of every swarm a run on that
+   * task led, in start order: what its pull request lists, and what its merge moves to Done
+   * (contracts/github.md, "Agents a run starts").
+   */
+  async combinedOnTask(workspaceId: string, taskId: string): Promise<Array<{ taskId: string; title: string; agent: { id: string; name: string }; state: HelperState }>> {
+    if (!isUuid(workspaceId) || !taskId) return [];
+    const rows = await this.helpers
+      .createQueryBuilder('h')
+      .innerJoin(Swarm, 's', 's.id = h.swarmId')
+      .innerJoin(Run, 'r', 'r.id = s.leadRunId')
+      .where('s.workspaceId = :workspaceId', { workspaceId })
+      .andWhere("r.kind = 'task'")
+      .andWhere('upper(r.taskId) = upper(:taskId)', { taskId })
+      .andWhere("h.combine = 'lead_branch'")
+      .orderBy('s.createdAt', 'ASC')
+      .addOrderBy('h.position', 'ASC')
+      .getMany();
+    return rows.map((row) => ({ taskId: row.taskId, title: row.title, agent: { id: row.agent.id, name: row.agent.name }, state: row.state }));
   }
 
   // --- REST ----------------------------------------------------------------------------------------
@@ -561,9 +610,11 @@ export class SwarmsService implements OnModuleInit {
     const existing = swarm ? await this.views.rowsOf(swarm.id) : [];
     const repoFolders = await this.repoFolders(lead.workspaceId);
     const goingInTree = await this.goingScopes(lead, swarm);
+    // The lead's own Mac or cloud machine, when its person lets its helpers use their plan (contracts/agent-swarms.md, "Plans").
+    const spot = await this.plans.candidate(lead, DEFAULT_HELPER_WHERE);
     const checked: Array<Omit<CheckedHelper, 'slice' | 'place'> & { budget?: Partial<RunBudget> }> = [];
     for (const item of items) {
-      const one = isRetry(item) ? await this.checkRetryItem(lead, existing, item, limits) : await this.checkNewItem(lead, item);
+      const one = isRetry(item) ? await this.checkRetryItem(lead, existing, item, limits, spot) : await this.checkNewItem(lead, item, spot);
       const overlap = firstOverlap(one.scope, [...goingInTree, ...checked.map((done) => ({ helper: done.retry?.taskId ?? done.title, scope: done.scope }))], repoFolders);
       if (overlap) throw helperError('scope_overlap', overlap.message, { path: overlap.path, helper: overlap.helper });
       checked.push(one);
@@ -575,10 +626,11 @@ export class SwarmsService implements OnModuleInit {
       : lead.run
         ? await this.views.pool({ leadRunId: lead.run.id, pool: null } as Swarm, [])
         : await this.newPool(lead, input.pool);
+    // A helper on its person's plan reserves minutes and no money: a plan pays nothing in Otterflo's budgets.
     const sliced = planSlices(
       { budget: pool.budget, own: pool.own, reserved: pool.reserved, ended: pool.ended },
       checked.map((item) => item.budget),
-      { money: true, who: lead.run ? 'run' : 'pool' },
+      { money: checked.map((item) => !item.plan), who: lead.run ? 'run' : 'pool' },
     );
     if ('problem' in sliced) throw helperError('helper_budget', sliced.problem.message, { left: sliced.problem.left });
 
@@ -590,11 +642,19 @@ export class SwarmsService implements OnModuleInit {
       const { budget: _budget, ...rest } = item;
       done.push({ ...rest, slice, place });
     }
-    return { lead, swarm, limits, items: done, pool: pool.budget };
+    return { lead, swarm, limits, items: done, pool: pool.budget, spot };
   }
 
-  /** A new helper of a call: its title and instructions, team and project, folder, scope, agent, model, mode, place and how it combines. */
-  private async checkNewItem(lead: Lead, item: NewHelperInput): Promise<Omit<CheckedHelper, 'slice' | 'place'> & { budget?: Partial<RunBudget> }> {
+  /**
+   * A new helper of a call: its title and instructions, team and project, folder, scope, agent,
+   * model, mode, place and how it combines. `spot`: its lead's Mac or cloud machine, where an agent
+   * that place runs goes on its person's plan.
+   */
+  private async checkNewItem(
+    lead: Lead,
+    item: NewHelperInput,
+    spot: PlanSpot | null,
+  ): Promise<Omit<CheckedHelper, 'slice' | 'place'> & { budget?: Partial<RunBudget> }> {
     const title = typeof item.title === 'string' ? item.title.trim() : '';
     if (!title || title.length > MAX_TITLE_CHARS || /[\r\n]/.test(title)) throw invalid(`A helper's title is 1 to ${MAX_TITLE_CHARS} characters, on one line.`);
     const instructions = typeof item.instructions === 'string' ? item.instructions.trim() : '';
@@ -605,13 +665,23 @@ export class SwarmsService implements OnModuleInit {
       if (scoped.problem.code === 'scope_outside') throw helperError('scope_outside', scoped.problem.message, { path: scoped.problem.path });
       throw invalid(scoped.problem.message);
     }
-    const agent = await this.helperAgent(lead, item.agent);
-    const mode = this.helperMode(lead, item.mode);
     const where = item.where ?? DEFAULT_HELPER_WHERE;
     if (typeof where !== 'string' || !HELPER_WHERE_PATTERN.test(where)) throw invalid('where must be lead, auto, cloud or runner:<id>.');
+    const at = where === 'lead' ? spot : null;
+    const agent = await this.helperAgent(lead, item.agent, at);
+    const plan = await this.planFor(lead, at, agent);
+    const mode = this.helperMode(lead, item.mode);
     const combine = this.combineOf(lead, item.combine);
-    const model = item.model ? { provider: item.model.provider, id: item.model.id } : this.leadModelFor(lead, agent.id);
-    return { retry: null, title, instructions, team, projectId, folder, scope: scoped.scope, agent, model, mode, where, combine, budget: item.budget };
+    const model = plan ? null : item.model ? { provider: item.model.provider, id: item.model.id } : this.leadModelFor(lead, agent.id);
+    return { retry: null, title, instructions, team, projectId, folder, scope: scoped.scope, agent, model, mode, where, combine, budget: item.budget, plan };
+  }
+
+  /** A helper's place on its person's plan, when its agent runs at its lead's Mac or cloud machine; null: on keys. */
+  private async planFor(lead: Lead, spot: PlanSpot | null, agent: { id: string; name: string }): Promise<PlannedOnPlan | null> {
+    if (!spot) return null;
+    const found = await this.availability.find(agent.id);
+    const withHarness = { ...agent, harness: found?.harness ?? null };
+    return this.plans.runsAgent(spot, withHarness) ? this.plans.place(lead, spot, withHarness) : null;
   }
 
   /** A retry of a helper of this swarm that ended: its task, scope and agent, with its own checks. */
@@ -620,6 +690,7 @@ export class SwarmsService implements OnModuleInit {
     existing: readonly SwarmHelper[],
     item: { retry: string; instructions?: string; budget?: Partial<RunBudget> },
     limits: SwarmLimits,
+    spot: PlanSpot | null,
   ): Promise<Omit<CheckedHelper, 'slice' | 'place'> & { budget?: Partial<RunBudget> }> {
     const id = typeof item.retry === 'string' ? item.retry.trim().toUpperCase() : '';
     const row = existing.find((helper) => helper.taskId.toUpperCase() === id);
@@ -641,6 +712,8 @@ export class SwarmsService implements OnModuleInit {
       where: row.where,
       combine: row.combine,
       budget: item.budget,
+      // On its person's plan only as this call's checks say now.
+      plan: await this.planFor(lead, row.where === 'lead' ? spot : null, row.agent),
     };
   }
 
@@ -695,14 +768,18 @@ export class SwarmsService implements OnModuleInit {
     return `/${name}`;
   }
 
-  /** A helper's agent: the call's, else the lead's own when it can run, else the workspace's default. Never an assistant over MCP, nor Antigravity. */
-  private async helperAgent(lead: Lead, asked: string | undefined): Promise<{ id: string; name: string }> {
+  /**
+   * A helper's agent: the call's, else the lead's own when it can run, else the workspace's default.
+   * Never an assistant over MCP, nor Antigravity. At its lead's own Mac or cloud machine (`spot`), an
+   * agent that place runs on its person's plan needn't run in Otterflo cloud.
+   */
+  private async helperAgent(lead: Lead, asked: string | undefined, spot: PlanSpot | null = null): Promise<{ id: string; name: string }> {
     const settings = await this.settings.resolved(lead.workspaceId);
     const pick = async (id: string) => {
       const agent = await this.availability.find(id);
       if (!agent || agent.kind === 'mcp' || typesOnly({ id: agent.id, harness: agent.harness })) return { refused: agent ? 'unavailable' : 'unknown', agent } as const;
       if (settings.disabledAgents.includes(agent.id)) return { refused: 'off', agent } as const;
-      if (!agent.available) return { refused: 'unavailable', agent } as const;
+      if (!agent.available && !(spot && this.plans.runsAgent(spot, agent))) return { refused: 'unavailable', agent } as const;
       return { agent } as const;
     };
     if (asked) {
@@ -762,11 +839,14 @@ export class SwarmsService implements OnModuleInit {
         instruction: item.title,
         agent: item.agent.id,
         model: item.model,
-        budget: slice,
+        // A plan pays nothing in Otterflo's budgets: its run keeps the workspace's default money budget, unspent.
+        budget: item.plan ? { maxMinutes: slice.maxMinutes } : slice,
         mode: item.mode,
-        where: this.placeWhere(lead, item.where) as never,
+        where: (item.plan ? item.plan.plan.where : this.placeWhere(lead, item.where)) as never,
         chargeTeamId: item.team.id || null,
         routine: lead.routine,
+        // The card this check pictures is the person's to answer (contracts/agent-swarms.md, "Plans", 6).
+        ...(item.plan && lead.run ? { tree: this.planTree(lead, null, lead.personId) } : {}),
       });
       const location = prepared.placement?.location ?? locationFromSandbox({ sandbox: prepared.sandbox, runnerId: prepared.runnerId }, []);
       return location ? { where: location.where, name: location.name, billing: { ...location.billing } } : { where: 'cloud', name: 'Otterflo cloud', billing: { model: 'keys', compute: 'own' } };
@@ -787,8 +867,20 @@ export class SwarmsService implements OnModuleInit {
     if (!lead.run) return 'auto';
     if (!at || at === 'docker' || at === 'hosted' || at === 'runner' || at === 'desktop') return 'cloud';
     if (at.startsWith('runner:')) return at;
-    // A person's own place: helpers there are plan helpers (contracts/agent-swarms.md, "Plans"), not built yet.
+    // A person's own place takes only plan helpers (PlanHelpersService), which name it themselves;
+    // any other helper of such a lead goes where any agent's start goes.
     return 'auto';
+  }
+
+  /** A helper's place in its lead's tree, with its plan pass: the Mac's and the machine's check 2 let it through. */
+  private planTree(lead: Lead, swarmId: string | null, answeredBy: string): RunTree {
+    return {
+      parentRunId: lead.run?.id ?? null,
+      rootRunId: lead.rootRunId,
+      depth: (lead.run?.depth ?? 0) + 1,
+      swarmId,
+      plan: { leadRunId: lead.run!.id, answeredBy },
+    };
   }
 
   // --- making helpers ------------------------------------------------------------------------------
@@ -819,8 +911,8 @@ export class SwarmsService implements OnModuleInit {
     }
   }
 
-  /** A new helper: its task, made as "<lead agent> for <person>", and its row, pending. */
-  private async newHelper(lead: Lead, swarm: Swarm, item: CheckedHelper, position: number): Promise<SwarmHelper> {
+  /** A new helper: its task, made as "<lead agent> for <person>", and its row, pending. `plan`: on its person's plan, from their card. */
+  private async newHelper(lead: Lead, swarm: Swarm, item: CheckedHelper, position: number, plan: HelperPlan | null): Promise<SwarmHelper> {
     const task = await this.tasks.create(
       { actor: lead.actor, agent: lead.agent },
       lead.workspaceId,
@@ -839,6 +931,7 @@ export class SwarmsService implements OnModuleInit {
         scope: item.scope,
         combine: item.combine,
         where: item.where,
+        plan,
         agent: item.agent,
         model: item.model,
         mode: item.mode,
@@ -856,12 +949,15 @@ export class SwarmsService implements OnModuleInit {
     );
   }
 
-  /** A retry or a follow-up: the ended helper waits again, with a new slice when the call gives one. */
-  private async prepareRetry(row: SwarmHelper, item: { instructions: string | null; slice?: HelperSlice }): Promise<SwarmHelper> {
+  /**
+   * A retry or a follow-up: the ended helper waits again, with a new slice when the call gives one,
+   * and on its person's plan only when this call's checks and card put it there.
+   */
+  private async prepareRetry(row: SwarmHelper, item: { instructions: string | null; slice?: HelperSlice; plan: HelperPlan | null }): Promise<SwarmHelper> {
     await this.helpers.update(
       { id: row.id },
       // Its old run stays in `runIds`; the new one is claimed and started as a pending helper's.
-      { state: 'pending', runId: null, stoppedBy: null, endedAt: null, nextInstruction: item.instructions ?? null, ...(item.slice ? { slice: item.slice } : {}) },
+      { state: 'pending', runId: null, stoppedBy: null, endedAt: null, nextInstruction: item.instructions ?? null, plan: item.plan, ...(item.slice ? { slice: item.slice } : {}) },
     );
     return (await this.helpers.findOneBy({ id: row.id }))!;
   }
@@ -901,15 +997,21 @@ export class SwarmsService implements OnModuleInit {
       attempt > 1 || row.nextInstruction ? retryInstruction({ attempt, extra: row.nextInstruction }) : null,
     ].filter(Boolean);
     try {
+      // On its person's plan: checked again now, at its lead's place (contracts/agent-swarms.md, "Plans": at each start).
+      if (row.plan) await this.planStillHolds(lead, row);
       const run = await this.taskRuns.start(
         lead.actor,
         row.taskId,
-        { agent: row.agent.id, model: row.model ?? undefined, mode: row.mode, budget: row.slice, where: this.placeWhere(lead, row.where) as never },
+        row.plan
+          ? { agent: row.agent.id, mode: row.mode, budget: { maxMinutes: row.slice.maxMinutes }, where: row.plan.where as never }
+          : { agent: row.agent.id, model: row.model ?? undefined, mode: row.mode, budget: row.slice, where: this.placeWhere(lead, row.where) as never },
         swarm.workspaceId,
         {
           ...(lead.routine ? { routine: lead.routine } : {}),
           extraInstruction: lines.join('\n\n'),
-          helper: { parentRunId: lead.run?.id ?? null, rootRunId: lead.rootRunId, depth: (lead.run?.depth ?? 0) + 1, swarmId: swarm.id },
+          helper: row.plan
+            ? this.planTree(lead, swarm.id, row.plan.answeredBy)
+            : { parentRunId: lead.run?.id ?? null, rootRunId: lead.rootRunId, depth: (lead.run?.depth ?? 0) + 1, swarmId: swarm.id },
         },
       );
       await this.helpers.update(
@@ -926,6 +1028,17 @@ export class SwarmsService implements OnModuleInit {
       const fresh = await this.helpers.findOneByOrFail({ id: row.id });
       await this.leadEvent(swarm, HELPER_ENDED, { helper: (await this.views.views([fresh]))[0], result: shortResult(result) });
       if (swarm.leadRunId) await this.turns.wakeIfDue(swarm.leadRunId);
+    }
+  }
+
+  /** A plan helper's start, checked again: its lead still lends its person's plan at the same place, with its agent signed in there. */
+  private async planStillHolds(lead: Lead, row: SwarmHelper): Promise<void> {
+    const spot = await this.plans.candidate(lead, row.where);
+    const planned = spot && spot.where.toLowerCase() === row.plan!.where.toLowerCase() ? await this.planFor(lead, spot, row.agent) : null;
+    if (!planned) {
+      throw helperError('plan_not_allowed', `${row.taskId} can't use its person's plan any more: it is no longer turned on for the helpers their runs start, or its lead moved.`, {
+        rule: 'person',
+      });
     }
   }
 

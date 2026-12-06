@@ -104,13 +104,18 @@ export interface RunOrderValue {
   whenItCosts: WhenItCosts;
   whenAway: WhenAway;
   moveAfterSeconds: number;
+  /**
+   * "Agents my runs start may use my plan" (contracts/run-locations.md, "Agents a run starts on your
+   * plan"): off by default, so helpers use the workspace's keys.
+   */
+  helpersOnMyPlan: boolean;
 }
 
 export const CLOUD_PLACE: OrderPlace = { where: 'cloud' };
 
 /** The order of someone who never set one, with the workspace's `defaultOrder`. */
 export function defaultRunOrder(defaultOrder: readonly OrderPlace[] = [CLOUD_PLACE]): RunOrderValue {
-  return { order: defaultOrder.map((place) => ({ where: place.where })), whenItCosts: 'wait', whenAway: 'move', moveAfterSeconds: MOVE_AFTER_SECONDS.default };
+  return { order: defaultOrder.map((place) => ({ where: place.where })), whenItCosts: 'wait', whenAway: 'move', moveAfterSeconds: MOVE_AFTER_SECONDS.default, helpersOnMyPlan: false };
 }
 
 /** An order's places, read: each a place, no repeats, 1 to 5. A message for the first problem. */
