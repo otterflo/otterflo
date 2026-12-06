@@ -1,6 +1,7 @@
 import type { StorageTokenSource } from "@/lib/storage/client";
 import type { StorageCredentials } from "@/lib/storage/token-manager";
 import {
+  cleanView,
   decodeFrame,
   encodeFrame,
   LIVE_CLOSE,
@@ -137,7 +138,7 @@ export class LiveClient {
   #viewTimer: ReturnType<typeof setTimeout> | null = null;
   #unsubscribeTokens: (() => void) | null = null;
   #freshToken: string | null = null;
-  #presence: { state: PresenceState; view: ClientView } = { state: "active", view: { activity: "" } };
+  #presence: { state: PresenceState; view: ClientView } = { state: "active", view: { activity: "files" } };
   #sentPresence: string | null = null;
   readonly #rooms = new Map<string, RoomListener>();
 
@@ -218,7 +219,7 @@ export class LiveClient {
 
   /** Where this tab is and whether the person is active. Sent after a short wait, and with every `hello`. */
   setPresence(state: PresenceState, view: ClientView): void {
-    this.#presence = { state, view: { activity: view.activity, ...(view.node ? { node: view.node } : {}) } };
+    this.#presence = { state: state === "reconnecting" ? "active" : state, view: cleanView(view) };
     if (!this.ready) return;
     if (this.#viewTimer) return;
     this.#viewTimer = setTimeout(() => {

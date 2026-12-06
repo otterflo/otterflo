@@ -14,8 +14,49 @@ import { followReducer, IDLE, type FollowEffect, type FollowEvent, type FollowSt
 /** Input in the last minute keeps a visible tab `active`. */
 export const IDLE_AFTER_MS = 60_000;
 
-/** One tab id for the page's life: a reconnect keeps the presence entry. */
-const TAB = newTabId();
+const TAB_KEY = "otterflo.live.tab";
+let tab: string | null = null;
+
+/**
+ * The id a page load takes from what sessionStorage holds: the stored one when its page let go of
+ * it (a reload), else a fresh one (a first visit, or a duplicated tab whose first tab still holds
+ * the id).
+ */
+export function pickTabId(stored: string | null, fresh: () => string): string {
+  try {
+    const parsed = stored ? (JSON.parse(stored) as { id?: unknown; held?: unknown }) : null;
+    if (parsed && typeof parsed.id === "string" && parsed.id.length >= 8 && parsed.id.length <= 64 && parsed.held !== true) return parsed.id;
+  } catch {
+    // Unreadable: a fresh one.
+  }
+  return fresh();
+}
+
+/**
+ * This tab's id for the live socket: kept in sessionStorage, so a reload comes back as the same
+ * session (faces don't flicker). A duplicated browser tab copies sessionStorage while the first
+ * tab still holds the id, so it takes a fresh one: the id is marked held while a page has it, and
+ * released when the page goes (`pagehide`).
+ */
+export function liveTabId(): string {
+  if (tab) return tab;
+  const storage = typeof sessionStorage === "undefined" ? null : sessionStorage;
+  let id: string;
+  try {
+    id = pickTabId(storage?.getItem(TAB_KEY) ?? null, newTabId);
+    const hold = (held: boolean) => storage?.setItem(TAB_KEY, JSON.stringify({ id, held }));
+    hold(true);
+    if (typeof window !== "undefined") {
+      window.addEventListener("pagehide", () => hold(false));
+      window.addEventListener("pageshow", () => hold(true));
+    }
+  } catch {
+    // No sessionStorage: one id for this page load.
+    id = newTabId();
+  }
+  tab = id;
+  return id;
+}
 
 export interface LiveSessionOptions {
   workspaceId: string;
@@ -54,7 +95,7 @@ export class LiveSession {
     this.agents = new AgentPresenceStore({ now: this.#now });
     this.client = new LiveClient({
       tokens: options.tokens,
-      tab: TAB,
+      tab: liveTabId(),
       createSocket: options.createSocket,
       probe: options.probe ?? ((url) => probeLive(url)),
       onStatusChange: (status) => {

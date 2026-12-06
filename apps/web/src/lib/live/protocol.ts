@@ -90,6 +90,8 @@ export interface LiveEditor {
 export type LeftReason = "forbidden" | "deleted" | "too_large" | "closed";
 
 export type LiveErrorCode =
+  /** The database or object storage couldn't be reached, or the workspace was busy: try again later. */
+  | "unavailable"
   | "invalid"
   | "forbidden"
   | "not_found"
@@ -113,12 +115,19 @@ export type ClientMessage =
   | { t: "flush"; node: string; generation: string; base: number; text: string }
   | { t: "merged"; node: string; generation: string; version: number; update: string };
 
+/**
+ * Where a room stands for this session. Sent after `join`, and again whenever that changes: the
+ * seed landed, the seeding moved to someone else, or the session's write access changed. Each one
+ * is the room's whole current state.
+ */
 export interface RoomMessage {
   t: "room";
   node: string;
   kind: RoomKind;
-  generation: string;
-  version: number;
+  /** The page's document generation; null for presence rooms. */
+  generation: string | null;
+  /** The room's version; null when a presence room doesn't know one. */
+  version: number | null;
   role: "seed" | "sync";
   seeding: boolean;
   writer: boolean;
@@ -131,7 +140,8 @@ export type ServerMessage =
   | { t: "welcome"; session: string; people: Person[]; limits: LiveLimits }
   | { t: "people"; upsert?: Person[]; remove?: string[] }
   | RoomMessage
-  | { t: "writer"; node: string; writer: boolean }
+  /** `version`: the room's version, the `base` of the writer's next flush. */
+  | { t: "writer"; node: string; writer: boolean; version?: number }
   | { t: "outside"; node: string; version: number; kind: "update" | "restore"; by: LiveAuthor }
   | { t: "saved"; node: string; version: number; by: LiveAuthor; editors: LiveEditor[] }
   | { t: "left"; node: string; reason: LeftReason }
@@ -221,14 +231,17 @@ export function parseServerMessage(data: string): ServerMessage | null {
       return { t: "people", ...(upsert ? { upsert } : {}), ...(remove ? { remove } : {}) };
     }
     case "room": {
-      if (!node || !isString(value.generation) || !isNumber(value.version)) return null;
-      if (value.kind !== "presence" && value.kind !== "page") return null;
+      if (!node || (value.kind !== "presence" && value.kind !== "page")) return null;
+      const generation = isString(value.generation) ? value.generation : null;
+      const version = isNumber(value.version) ? value.version : null;
+      // A page room always has its document's generation and version.
+      if (value.kind === "page" && (generation === null || version === null)) return null;
       return {
         t: "room",
         node,
         kind: value.kind,
-        generation: value.generation,
-        version: value.version,
+        generation,
+        version,
         role: value.role === "seed" ? "seed" : "sync",
         seeding: value.seeding === true,
         writer: value.writer === true,
@@ -238,7 +251,7 @@ export function parseServerMessage(data: string): ServerMessage | null {
       };
     }
     case "writer":
-      return node ? { t: "writer", node, writer: value.writer === true } : null;
+      return node ? { t: "writer", node, writer: value.writer === true, ...(isNumber(value.version) ? { version: value.version } : {}) } : null;
     case "outside": {
       const by = parseAuthor(value.by);
       if (!node || !isNumber(value.version) || !by) return null;
@@ -315,6 +328,17 @@ export function decodeFrame(data: Uint8Array): LiveFrame | null {
 /** A Yjs update for `seed` and `merged`, which carry it inside the message. */
 export const updateToBase64 = (update: Uint8Array): string => toBase64(update);
 export const updateFromBase64 = (text: string): Uint8Array => (text ? fromBase64(text) : new Uint8Array(0));
+
+const ACTIVITY = /^[a-z0-9_-]{1,32}$/;
+
+/**
+ * A view the server accepts: an activity id of 1 to 32 lower-case letters, digits, `-` and `_`
+ * (anything else is refused with 4400 in `hello`), and a node only when it is a UUID.
+ */
+export function cleanView(view: ClientView): ClientView {
+  const activity = ACTIVITY.test(view.activity) ? view.activity : "files";
+  return view.node && uuidToBytes(view.node) ? { activity, node: view.node } : { activity };
+}
 
 /** `ws(s)://…/v1/live`. The token never goes in the URL, which proxies log. */
 export function liveUrl(storageUrl: string): string {

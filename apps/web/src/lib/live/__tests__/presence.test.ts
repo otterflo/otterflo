@@ -132,3 +132,35 @@ describe("presence over the fake server", () => {
     expect(samAsAlexSeesHim.color).toBe(1);
   });
 });
+
+describe("what the server accepts", () => {
+  it("sends an activity id the server's check takes, and a node only when it is a UUID", async () => {
+    const { cleanView } = await import("../protocol");
+    expect(cleanView({ activity: "" })).toEqual({ activity: "files" });
+    expect(cleanView({ activity: "Files Home" })).toEqual({ activity: "files" });
+    expect(cleanView({ activity: "design", node: PRICING })).toEqual({ activity: "design", node: PRICING });
+    expect(cleanView({ activity: "files", node: "table:public.contacts" })).toEqual({ activity: "files" });
+  });
+
+  it("closes an agent's token with 4403: agents don't join live", async () => {
+    const files = new FakeFiles();
+    const server = new FakeLiveServer({
+      authenticate: () => ({ userId: "u_jordan", name: "Jordan Lee", workspaceId: "w_acme", agent: { id: "claude-code", name: "Claude Code" }, canRead: () => true, canWrite: () => true }),
+      files,
+    });
+    const problems: Array<number | string> = [];
+    const client = new LiveClient({
+      tokens: { getToken: async () => ({ token: "agent", storageUrl: "http://storage.test", expiresAt: Infinity, refreshAt: Infinity }), invalidate: () => {} },
+      tab: "tab-agent-000001",
+      createSocket: server.createSocket,
+      onProblem: (problem) => problems.push(problem.code),
+    });
+    client.start();
+    const start = Date.now();
+    while (client.status !== "failed" && Date.now() - start < 2_000) await new Promise((resolve) => setTimeout(resolve, 3));
+    expect(client.status).toBe("failed");
+    expect(problems).toEqual([4403]);
+    client.stop();
+    server.dispose();
+  });
+});

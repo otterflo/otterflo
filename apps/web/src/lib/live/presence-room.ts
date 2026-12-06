@@ -10,9 +10,9 @@ import { CHANNEL_AWARENESS, type LiveChannel, type RoomServerMessage } from "./p
  * file works as it does without live.
  */
 
-export type PresenceRoomStatus = "joining" | "joined" | "offline" | "closed";
+export type PresenceRoomStatus = "joining" | "joined" | "closed";
 
-type RoomClient = Pick<LiveClient, "openRoom" | "sendFrame">;
+type RoomClient = Pick<LiveClient, "openRoom" | "send" | "sendFrame">;
 
 export class PresenceRoom implements RoomListener {
   readonly node: string;
@@ -22,9 +22,13 @@ export class PresenceRoom implements RoomListener {
   readonly #listeners = new Set<() => void>();
   #status: PresenceRoomStatus = "joining";
   #close: (() => void) | null = null;
+  readonly #client: RoomClient;
+  #retry: ReturnType<typeof setTimeout> | null = null;
+  #retries = 0;
 
   constructor(client: RoomClient, node: string) {
     this.node = node;
+    this.#client = client;
     // Its local state starts empty; the screen that shows the file says who this tab is.
     this.awareness = new awarenessProtocol.Awareness(this.#doc);
     this.#channel = new AwarenessChannel(this.awareness, (payload) => client.sendFrame(CHANNEL_AWARENESS, node, payload));
@@ -41,9 +45,19 @@ export class PresenceRoom implements RoomListener {
 
   onMessage(message: RoomServerMessage): void {
     if (message.t === "room") {
+      // Sent again when this session's access changes: the same room, still joined.
+      if (this.#status !== "joined") this.#channel.connected();
+      this.#retries = 0;
       this.#setStatus("joined");
-      this.#channel.connected();
-    } else if (message.t === "left" || message.t === "error") {
+    } else if (message.t === "error" && message.code === "unavailable" && this.#status === "joining") {
+      // The server is busy: ask again shortly.
+      const wait = Math.min(30_000, 2_000 * 2 ** this.#retries++);
+      if (this.#retry) clearTimeout(this.#retry);
+      this.#retry = setTimeout(() => {
+        this.#retry = null;
+        if (this.#status === "joining") this.#client.send({ t: "join", node: this.node, ...this.joinRequest() });
+      }, wait);
+    } else if (message.t === "left" || (message.t === "error" && message.code !== "rate_limited" && message.code !== "invalid" && message.code !== "unavailable")) {
       this.#channel.disconnected();
       this.#setStatus("closed");
     }
@@ -55,7 +69,7 @@ export class PresenceRoom implements RoomListener {
 
   onDisconnect(): void {
     this.#channel.disconnected();
-    if (this.#status !== "closed") this.#setStatus("offline");
+    if (this.#status !== "closed") this.#setStatus("joining");
   }
 
   subscribe(listener: () => void): () => void {
@@ -64,6 +78,8 @@ export class PresenceRoom implements RoomListener {
   }
 
   destroy(): void {
+    if (this.#retry) clearTimeout(this.#retry);
+    this.#retry = null;
     this.#close?.();
     this.#close = null;
     this.#channel.destroy();

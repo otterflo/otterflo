@@ -25,6 +25,7 @@ const IDENTITIES: Record<string, FakeIdentity> = {
   "token-alex": identity("u_alex", "Alex Morgan"),
   "token-sam": identity("u_sam", "Sam Taylor"),
   "token-dana": identity("u_dana", "Dana Brooks", false),
+  "token-dana-writes": identity("u_dana", "Dana Brooks"),
 };
 
 const cleanup: Array<() => void> = [];
@@ -280,5 +281,70 @@ describe("page rooms over the fake server", () => {
     const alex = join("token-alex", "tab-alex-0010", { node: "2b3c4d5e-6f70-4812-9a3b-4c5d6e7f8091" });
     await until(() => phase(alex.room) === "closed", "a refused room");
     expect(alex.room.getSnapshot().closedBy).toBe("not_page");
+  });
+});
+
+describe("page rooms with the server's later rules", () => {
+  it("lets a read-only first joiner wait until someone who can write seeds the page", async () => {
+    const { server, join } = setup();
+    const dana = join("token-dana", "tab-dana-0011");
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(phase(dana.room)).toBe("waiting");
+    expect(server.sent.filter((each) => each.message.t === "room" && each.message.role === "seed")).toHaveLength(0);
+    const alex = join("token-alex", "tab-alex-0011");
+    await until(() => phase(alex.room) === "ready" && phase(dana.room) === "ready", "both ready after Alex seeds");
+    expect(textOf(dana.room)).toBe(BASE);
+  });
+
+  it("joins again when the server is busy (`unavailable`)", async () => {
+    const { server, join } = setup();
+    server.failNext("join");
+    const alex = join("token-alex", "tab-alex-0012");
+    await until(() => server.sent.some((each) => each.message.t === "error" && each.message.code === "unavailable"), "the busy answer");
+    expect(phase(alex.room)).toBe("joining");
+    await until(() => phase(alex.room) === "ready", "the second join", 4_000);
+  });
+
+  it("saves again when the server is busy (`unavailable`)", async () => {
+    const { files, server, join } = setup();
+    const alex = join("token-alex", "tab-alex-0013");
+    await until(() => phase(alex.room) === "ready" && alex.room.getSnapshot().writer, "Alex writing");
+    server.failNext("flush");
+    type(alex.room, BASE.replace("Dec 25: launch.", "Dec 27: launch."));
+    await until(() => files.latest(NODE)!.text.includes("Dec 27"), "the retried save", 4_000);
+    expect(alex.room.getSnapshot().version).toBe(2);
+  });
+
+  it("stays live when `room` comes again with new write access, and takes the writer's version", async () => {
+    const { server, join } = setup();
+    const alex = join("token-alex", "tab-alex-0014");
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const dana = join("token-dana", "tab-dana-0014");
+    await until(() => phase(dana.room) === "ready", "Dana's room");
+    expect(dana.room.getSnapshot().readOnly).toBe(true);
+    const phases: string[] = [];
+    dana.room.subscribe(() => phases.push(phase(dana.room)));
+
+    dana.client.send({ t: "token", token: "token-dana-writes" });
+    await until(() => dana.room.getSnapshot().readOnly === false, "Dana can write");
+    expect(phases.every((each) => each === "ready")).toBe(true);
+    type(dana.room, BASE.replace("# Spring launch brief", "# Spring launch brief, by Dana"));
+    await until(() => textOf(alex.room).includes("by Dana"), "Dana's edit at Alex's");
+
+    const writers = server.sent.filter((each) => each.message.t === "writer");
+    for (const each of writers) expect(each.message).toHaveProperty("version");
+  });
+
+  it("joins a presence room, which has no generation", async () => {
+    const { files, server, join } = setup();
+    const alex = join("token-alex", "tab-alex-0015");
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const { PresenceRoom } = await import("@/lib/live/presence-room");
+    files.create("2b3c4d5e-6f70-4812-9a3b-4c5d6e7f8091", "Social posts", "", ALEX);
+    const presence = new PresenceRoom(alex.client, "2b3c4d5e-6f70-4812-9a3b-4c5d6e7f8091");
+    cleanup.push(() => presence.destroy());
+    await until(() => presence.status === "joined", "the presence room");
+    const room = server.sent.find((each) => each.message.t === "room" && each.message.kind === "presence")!.message;
+    expect(room).toMatchObject({ generation: null });
   });
 });

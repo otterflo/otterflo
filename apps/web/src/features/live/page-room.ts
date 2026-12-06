@@ -156,6 +156,9 @@ export class PageRoom implements RoomListener {
   #outboxTimer: ReturnType<typeof setTimeout> | null = null;
   #flushTimer: ReturnType<typeof setTimeout> | null = null;
   #writerTimer: ReturnType<typeof setTimeout> | null = null;
+  #rejoinTimer: ReturnType<typeof setTimeout> | null = null;
+  /** `unavailable` answers in a row, for the backoff. */
+  #joinRetries = 0;
   #pendingFlush: { base: number; text: string; changes: number } | null = null;
   #flushAgain = false;
   #flushing = false;
@@ -274,6 +277,8 @@ export class PageRoom implements RoomListener {
         this.#onRoom(message);
         return;
       case "writer":
+        // The room's version comes with it: the base of the writer's next flush.
+        if (typeof message.version === "number") this.#update({ version: message.version });
         this.#setWriter(message.writer);
         return;
       case "outside":
@@ -394,7 +399,7 @@ export class PageRoom implements RoomListener {
     if (this.#snapshot.writer && this.#snapshot.phase === "ready") void this.#flushOnLeave();
     this.#close?.();
     this.#close = null;
-    for (const key of ["outbox", "flush", "writer"] as const) this.#clearTimer(key);
+    for (const key of ["outbox", "flush", "writer", "rejoin"] as const) this.#clearTimer(key);
     this.#channel.destroy();
     this.#awareness.destroy();
     // The document isn't destroyed: an editor bound to it lets go of it a moment later.
@@ -457,31 +462,40 @@ export class PageRoom implements RoomListener {
     return typeof generation === "string" ? generation : null;
   }
 
+  /**
+   * `room` is the room's whole current state, each time it comes: after a join, and again when
+   * the seed lands, the seeding moves to someone else, or this session's write access changes.
+   */
   #onRoom(message: RoomMessage): void {
-    if (message.kind !== "page") {
+    if (message.kind !== "page" || message.generation === null || message.version === null) {
       this.#onClosed("not_page", false);
       return;
     }
+    const { generation, version } = message;
     const held = this.#seededGeneration();
-    if (held && held !== message.generation) {
+    if (held && held !== generation) {
       // The room built another document while this tab held one: start over, as for `wrong_generation`.
       this.#restartFresh();
       return;
     }
+    const phase = this.#snapshot.phase;
+    const afterJoin = phase === "joining" || phase === "offline";
+    if (afterJoin) {
+      this.#gotStep2 = false;
+      this.#joinRetries = 0;
+    }
     this.#roomDirty = message.dirty;
-    this.#gotStep2 = false;
-    this.#update({
-      generation: message.generation,
-      version: message.version,
-      readOnly: message.readOnly,
-      closedBy: null,
-    });
-    this.#channel.connected();
+    this.#update({ generation, version, readOnly: message.readOnly, closedBy: null });
+    if (afterJoin) this.#channel.connected();
     if (message.role === "seed") {
-      this.#update({ phase: "seeding" });
-      void this.#seed(message.version, message.generation);
-    } else {
-      this.#update({ phase: held ? (this.#snapshot.phase === "offline" ? "offline" : "syncing") : message.seeding ? "waiting" : "syncing" });
+      // Asked to seed (once per job: a repeated `room` doesn't start a second build).
+      if (phase !== "seeding") {
+        this.#update({ phase: "seeding" });
+        void this.#seed(version, generation);
+      }
+    } else if (phase !== "ready") {
+      // Fetching the document, or waiting for its seed (which may have moved away from this tab).
+      this.#update({ phase: held ? (phase === "offline" ? "offline" : "syncing") : message.seeding ? "waiting" : "syncing" });
       this.#sendStep1();
       this.#checkReady();
     }
@@ -631,6 +645,7 @@ export class PageRoom implements RoomListener {
     const version = this.#snapshot.version === null ? message.version : Math.max(this.#snapshot.version, message.version);
     this.#update({ version, saved: { version: message.version, by: message.by, editors: message.editors } });
     this.#roomDirty = false;
+    this.#joinRetries = 0;
     this.#settleUnsaved();
     if (this.#pendingOutside && this.#pendingOutside.version > version) {
       void this.#merge();
@@ -718,6 +733,9 @@ export class PageRoom implements RoomListener {
 
   #onError(code: string, version: number | undefined): void {
     switch (code) {
+      case "unavailable":
+        this.#onUnavailable();
+        return;
       case "wrong_generation":
         this.#restartFresh();
         return;
@@ -751,6 +769,35 @@ export class PageRoom implements RoomListener {
     }
   }
 
+  /**
+   * The server couldn't reach its database or storage, or the workspace was busy: whatever was
+   * asked goes again shortly (a join, a save or a merge), backing off to 30 s.
+   */
+  #onUnavailable(): void {
+    const wait = Math.min(30_000, 2_000 * 2 ** this.#joinRetries);
+    this.#joinRetries++;
+    if (this.#pendingFlush) {
+      this.#pendingFlush = null;
+      this.#scheduleFlush(wait);
+      return;
+    }
+    if (this.#snapshot.phase === "joining") {
+      this.#clearTimer("rejoin");
+      this.#rejoinTimer = setTimeout(() => {
+        this.#rejoinTimer = null;
+        if (!this.#disposed && this.#snapshot.phase === "joining") this.#client.send({ t: "join", node: this.node, ...this.joinRequest() });
+      }, wait);
+      return;
+    }
+    if (this.#pendingOutside && this.#snapshot.writer) {
+      this.#clearTimer("writer");
+      this.#writerTimer = setTimeout(() => {
+        this.#writerTimer = null;
+        void this.#merge();
+      }, wait);
+    }
+  }
+
   /** The room went (`left`) or refused this tab: back to versions. */
   #onClosed(reason: string, left: boolean): void {
     if (this.#snapshot.phase === "closed") return;
@@ -758,7 +805,7 @@ export class PageRoom implements RoomListener {
     if (left && (reason === "too_large" || reason === "closed")) this.#offerLeftover(true);
     this.#channel.disconnected();
     this.#pendingFlush = null;
-    for (const key of ["outbox", "flush", "writer"] as const) this.#clearTimer(key);
+    for (const key of ["outbox", "flush", "writer", "rejoin"] as const) this.#clearTimer(key);
     this.#update({ phase: "closed", closedBy: reason, writer: false });
   }
 
@@ -833,7 +880,11 @@ export class PageRoom implements RoomListener {
     return loading;
   }
 
-  #clearTimer(key: "outbox" | "flush" | "writer"): void {
+  #clearTimer(key: "outbox" | "flush" | "writer" | "rejoin"): void {
+    if (key === "rejoin" && this.#rejoinTimer) {
+      clearTimeout(this.#rejoinTimer);
+      this.#rejoinTimer = null;
+    }
     if (key === "outbox" && this.#outboxTimer) {
       clearTimeout(this.#outboxTimer);
       this.#outboxTimer = null;

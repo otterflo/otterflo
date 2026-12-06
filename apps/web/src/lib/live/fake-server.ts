@@ -40,6 +40,8 @@ export interface FakeIdentity {
   name: string;
   workspaceId: string;
   device?: string | null;
+  /** A token with an agent (`act`): closed with 4403, agents don't join live in v1. */
+  agent?: { id: string; name: string } | null;
   canRead(node: string): boolean;
   canWrite(node: string): boolean;
 }
@@ -57,6 +59,8 @@ export interface FakeVersion {
 export interface LiveFilesBackend {
   name(node: string): string | null;
   latest(node: string): { version: number; size?: number; text?: string } | null;
+  /** Every version, to tell the room's own saves from outside writes; optional. */
+  versions?(node: string): ReadonlyArray<{ version: number; fromRoom: boolean }>;
   save(node: string, text: string, base: number, by: LiveAuthor, editors: LiveEditor[], fromRoom: boolean): { version: number } | { conflict: number };
   /** Versions that came from outside a room. */
   onOutside(listener: (node: string, version: { version: number; createdBy: LiveAuthor }, kind: "update" | "restore") => void): () => void;
@@ -142,11 +146,14 @@ export interface FakeLiveServerOptions {
   helloTimeoutMs?: number;
   /** Writer choice ignores a session away this long. */
   awayGraceMs?: number;
+  /** How often an open socket gets `{ "t": "ping" }`. */
+  pingMs?: number;
 }
 
 interface ServerSocket {
   client: FakeClientSocket;
   open: boolean;
+  ping: ReturnType<typeof setInterval> | null;
 }
 
 interface Member {
@@ -223,6 +230,8 @@ export class FakeLiveServer {
   readonly #seedTimeout: number;
   readonly #helloTimeout: number;
   readonly #awayGrace: number;
+  readonly #pingMs: number;
+  readonly #failNext = new Map<string, string>();
   readonly #sessions = new Map<string, Session>();
   readonly #rooms = new Map<string, Room>();
   readonly #pending = new Set<ServerSocket>();
@@ -241,6 +250,7 @@ export class FakeLiveServer {
     this.#seedTimeout = options.seedTimeoutMs ?? 10_000;
     this.#helloTimeout = options.helloTimeoutMs ?? 10_000;
     this.#awayGrace = options.awayGraceMs ?? 10_000;
+    this.#pingMs = options.pingMs ?? 25_000;
     this.#unsubscribe = this.#files.onOutside((node, version, kind) => this.#announceOutside(node, version, kind));
   }
 
@@ -253,10 +263,15 @@ export class FakeLiveServer {
     return this.#live;
   }
 
+  /** The next `join` or `flush` from anyone is answered with this error code (`unavailable`), for tests. */
+  failNext(message: "join" | "flush", code = "unavailable"): void {
+    this.#failNext.set(message, code);
+  }
+
   /** For `LiveClient`'s `createSocket`. */
   readonly createSocket = (url: string, protocols: string[]): LiveSocket => {
     const client = new FakeClientSocket(this, url, protocols);
-    const end: ServerSocket = { client, open: false };
+    const end: ServerSocket = { client, open: false, ping: null };
     client.server = end;
     queueMicrotask(() => this.#accept(end, protocols));
     return client;
@@ -301,7 +316,10 @@ export class FakeLiveServer {
   dispose(): void {
     this.#unsubscribe();
     for (const room of [...this.#rooms.values()]) this.#disposeRoom(room);
-    for (const session of this.#sessions.values()) if (session.dropTimer) clearTimeout(session.dropTimer);
+    for (const session of this.#sessions.values()) {
+      if (session.dropTimer) clearTimeout(session.dropTimer);
+      if (session.socket?.ping) clearInterval(session.socket.ping);
+    }
   }
 
   // Connections --------------------------------------------------------------------------------
@@ -314,8 +332,13 @@ export class FakeLiveServer {
     const token = protocols.find((p) => p.startsWith("bearer."))?.slice("bearer.".length) ?? "";
     end.open = true;
     end.client.deliverOpen();
-    if (!protocols.includes(LIVE_PROTOCOL) || !this.#authenticate(token)) {
+    const identity = protocols.includes(LIVE_PROTOCOL) ? this.#authenticate(token) : null;
+    if (!identity) {
       this.#close(end, LIVE_CLOSE.token, "token");
+      return;
+    }
+    if (identity.agent) {
+      this.#close(end, LIVE_CLOSE.forbidden, "agents don't join live");
       return;
     }
     this.#pending.add(end);
@@ -395,6 +418,7 @@ export class FakeLiveServer {
   disconnect(end: ServerSocket): void {
     if (!end.open) return;
     end.open = false;
+    if (end.ping) clearInterval(end.ping);
     this.#pending.delete(end);
     if (end.client.helloTimer) clearTimeout(end.client.helloTimer);
     const session = this.#sessionOf(end);
@@ -437,6 +461,8 @@ export class FakeLiveServer {
     session.state = hello.state;
     session.view = { activity: hello.view.activity, ...(hello.view.node ? { node: hello.view.node } : {}) };
     end.client.sessionId = session.id;
+    // A text ping every 25 s, so the client sees a frame.
+    end.ping = setInterval(() => this.#sendTo(end, session.id, { t: "ping" }), this.#pingMs);
     const people = [...this.#sessions.values()].map((each) => this.#personFor(each, identity));
     this.#sendTo(end, session.id, { t: "welcome", session: session.id, people, limits: DEFAULT_LIMITS });
     this.#broadcastPerson(session);
@@ -471,6 +497,15 @@ export class FakeLiveServer {
       if (!identity.canRead(node)) {
         this.#leave(session, node);
         this.#sendTo(end, session.id, { t: "left", node, reason: "forbidden" });
+        continue;
+      }
+      // Write access changed: `room` again, and the writer chosen again.
+      const room = this.#rooms.get(node);
+      const member = room?.members.get(session.id);
+      if (room && member && member.readOnly !== !identity.canWrite(node)) {
+        member.readOnly = !identity.canWrite(node);
+        this.#sendRoom(room, session.id);
+        this.#chooseWriter(room);
       }
     }
     const people = [...this.#sessions.values()].map((each) => this.#personFor(each, identity));
@@ -521,6 +556,12 @@ export class FakeLiveServer {
   #join(session: Session, join: Extract<ClientMessage, { t: "join" }>): void {
     const end = session.socket!;
     const fail = (code: string, message: string) => this.#sendTo(end, session.id, { t: "error", node: join.node, code, message });
+    const injected = this.#failNext.get("join");
+    if (injected) {
+      this.#failNext.delete("join");
+      fail(injected, "Try again.");
+      return;
+    }
     const latest = this.#files.latest(join.node);
     if (!latest || !session.identity.canRead(join.node)) {
       fail(latest ? "forbidden" : "not_found", "Not found.");
@@ -557,11 +598,12 @@ export class FakeLiveServer {
     room.members.set(session.id, { joinedAt: this.#now(), readOnly, clients: new Map() });
     session.rooms.add(join.node);
 
-    if (room.kind === "page" && !room.seeded && room.seeder === null) this.#askToSeed(room, session.id);
+    // Only a session that can write seeds: a read-only one waits for a writer.
+    if (room.kind === "page" && !room.seeded && room.seeder === null && !readOnly) this.#askToSeed(room, session.id);
     // The joiner learns whether it writes from `room`; a writer it replaced hears `writer`.
     const previous = room.writer;
     this.#chooseWriter(room, false);
-    if (previous && previous !== room.writer) this.#sendToSession(previous, { t: "writer", node: room.node, writer: false });
+    if (previous && previous !== room.writer) this.#sendToSession(previous, { t: "writer", node: room.node, writer: false, version: room.version });
     this.#sendRoom(room, session.id);
     if (room.writer === session.id && room.pendingOutside) this.#sendToSession(session.id, { t: "outside", node: room.node, ...room.pendingOutside });
     if (room.kind === "page" && room.seeder !== session.id) this.#sendSyncStep1(room, session);
@@ -627,8 +669,8 @@ export class FakeLiveServer {
       t: "room",
       node: room.node,
       kind: room.kind,
-      generation: room.generation,
-      version: room.version,
+      generation: room.kind === "page" ? room.generation : null,
+      version: room.kind === "page" ? room.version : (this.#files.latest(room.node)?.version ?? null),
       role: room.seeder === sessionId ? "seed" : "sync",
       seeding: room.kind === "page" && !room.seeded && room.seeder !== sessionId,
       writer: room.writer === sessionId,
@@ -655,10 +697,15 @@ export class FakeLiveServer {
   #seedLost(room: Room, sessionId: string): void {
     if (room.seeder !== sessionId || room.seeded) return;
     room.seeder = null;
-    const next = [...room.members.entries()].filter(([id]) => id !== sessionId).sort((a, b) => a[1].joinedAt - b[1].joinedAt)[0];
-    if (!next) return;
-    this.#askToSeed(room, next[0]);
-    this.#sendRoom(room, next[0]);
+    const next = [...room.members.entries()].filter(([id, member]) => id !== sessionId && !member.readOnly).sort((a, b) => a[1].joinedAt - b[1].joinedAt)[0];
+    if (next) this.#askToSeed(room, next[0]);
+    // The seeding moved: every page session hears the room's state again.
+    this.#tellPage(room);
+  }
+
+  /** `room` again for every member: the seed landed, or the seeding moved. */
+  #tellPage(room: Room): void {
+    for (const memberId of room.members.keys()) this.#sendRoom(room, memberId);
   }
 
   #seed(session: Session, seed: Extract<ClientMessage, { t: "seed" }>): void {
@@ -676,6 +723,7 @@ export class FakeLiveServer {
     room.seeder = null;
     // Not anyone's typing: it never makes the sender an editor.
     Y.applyUpdate(room.doc, updateFromBase64(seed.update), { except: session.id });
+    this.#tellPage(room);
   }
 
   #leave(session: Session, node: string): void {
@@ -723,9 +771,9 @@ export class FakeLiveServer {
     const previous = room.writer;
     room.writer = next;
     if (!announce) return;
-    if (previous) this.#sendToSession(previous, { t: "writer", node: room.node, writer: false });
+    if (previous) this.#sendToSession(previous, { t: "writer", node: room.node, writer: false, version: room.version });
     if (next) {
-      this.#sendToSession(next, { t: "writer", node: room.node, writer: true });
+      this.#sendToSession(next, { t: "writer", node: room.node, writer: true, version: room.version });
       // Outside versions still waiting survive a change of writer.
       if (room.pendingOutside) this.#sendToSession(next, { t: "outside", node: room.node, ...room.pendingOutside });
     }
@@ -809,14 +857,24 @@ export class FakeLiveServer {
       this.#sendTo(end, session.id, { t: "error", node: room.node, code: "wrong_generation", message: "Another generation." });
       return;
     }
+    const injected = this.#failNext.get("flush");
+    if (injected) {
+      this.#failNext.delete("flush");
+      this.#sendTo(end, session.id, { t: "error", node: room.node, code: injected, message: "Try again." });
+      return;
+    }
     const latest = this.#files.latest(room.node);
-    if (flush.base !== room.version || !latest || latest.version !== room.version) {
+    // A base older only by the room's own saves is fine; an outside version waiting is a conflict.
+    const ownSavesOnly =
+      flush.base < room.version &&
+      Boolean(this.#files.versions?.(room.node).filter((each) => each.version > flush.base && each.version <= room.version).every((each) => each.fromRoom));
+    if ((flush.base !== room.version && !ownSavesOnly) || !latest || latest.version !== room.version) {
       this.#sendTo(end, session.id, { t: "error", node: room.node, code: "conflict", message: "A newer version.", version: room.version });
       return;
     }
     const createdBy = room.lastAuthor ?? { userId: session.identity.userId, name: session.identity.name, agent: null, device: session.identity.device ?? null };
     const editors = room.editors;
-    const result = this.#files.save(room.node, flush.text, flush.base, createdBy, editors, true);
+    const result = this.#files.save(room.node, flush.text, room.version, createdBy, editors, true);
     if ("conflict" in result) {
       this.#sendTo(end, session.id, { t: "error", node: room.node, code: "conflict", message: "A newer version.", version: room.version });
       return;
@@ -884,6 +942,7 @@ export class FakeLiveServer {
   #close(end: ServerSocket, code: number, reason: string): void {
     if (!end.open) return;
     end.open = false;
+    if (end.ping) clearInterval(end.ping);
     this.#pending.delete(end);
     if (end.client.helloTimer) clearTimeout(end.client.helloTimer);
     const session = this.#sessionOf(end);
