@@ -31,6 +31,7 @@ const among = (column: string, values: readonly string[]) => `"${column}" IN (${
 @Check(among('mode', RUN_MODES))
 @Check(`"max_runs_per_day" BETWEEN 1 AND 288`)
 @Check(`"max_lanes_at_once" BETWEEN 1 AND ${LIMITS.maxLanesAtOnce}`)
+@Check(`"max_helpers" BETWEEN 0 AND ${LIMITS.maxHelpers}`)
 @Index(['workspaceId', 'name'])
 // The scheduler's claim, created by the migration: active routines by their next slot.
 @Index('idx_routines_next_run_at_active', { synchronize: false })
@@ -105,6 +106,13 @@ export class Routine {
   /** Lane runs going at once, at most. */
   @Column({ type: 'integer', default: LIMITS.defaultLanesAtOnce })
   maxLanesAtOnce: number;
+
+  /**
+   * Agents each of its runs may start (contracts/routines.md, "Agents its runs start"): 0, the
+   * default, keeps the helper tools from its runs until its owner turns them on.
+   */
+  @Column({ type: 'integer', default: 0 })
+  maxHelpers: number;
 
   /** The routine with lanes this copy was combined into (contracts/routines.md, "Combining copies"). */
   @Column({ type: 'uuid', nullable: true })

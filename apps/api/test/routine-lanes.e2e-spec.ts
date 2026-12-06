@@ -314,7 +314,7 @@ describe('routines with lanes (e2e)', () => {
   });
 
   it('runs at most maxLanesAtOnce lanes at once: the next starts when one ends', async () => {
-    expect((await alex.agent.patch(`/v1/routines/${report.id}`).send({ limits: { maxLanesAtOnce: 1 } }).expect(200)).body.limits).toEqual({ maxLanesAtOnce: 1, maxRunsPerDay: 24 });
+    expect((await alex.agent.patch(`/v1/routines/${report.id}`).send({ limits: { maxLanesAtOnce: 1 } }).expect(200)).body.limits).toEqual({ maxLanesAtOnce: 1, maxRunsPerDay: 24, maxHelpers: 0 });
     const now = (await runNow(report.id).expect(202)).body as Json;
     expect(lanesOf(now)).toEqual([
       ['Fernway', 'running'],

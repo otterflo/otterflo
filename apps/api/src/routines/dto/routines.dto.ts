@@ -239,6 +239,19 @@ export class RoutineLimitsInputDto {
   @Min(1)
   @Max(LIMITS.maxRunsPerDay)
   maxRunsPerDay?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: LIMITS.maxHelpers,
+    default: 0,
+    description:
+      "Agents each of its runs may start, at most the workspace's `helpers.routines.maxPerLead` (contracts/routines.md, \"Agents its runs start\"). 0 turns them off.",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(LIMITS.maxHelpers)
+  maxHelpers?: number;
 }
 
 export class CreateRoutineDto {
@@ -595,6 +608,9 @@ export class RoutineLimitsDto {
 
   @ApiProperty({ example: 24 })
   maxRunsPerDay: number;
+
+  @ApiProperty({ example: 0, description: 'Agents each of its runs may start; 0: none (contracts/routines.md, "Agents its runs start").' })
+  maxHelpers: number;
 }
 
 export class LastFiringDto {

@@ -201,7 +201,7 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     for (const firing of stale) {
       await this.dataSource.transaction(async (tx) => {
         await lockRoutine(tx, firing.routine_id);
-        const runs: Array<{ id: string }> = await tx.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 LIMIT 1`, [firing.id]);
+        const runs: Array<{ id: string }> = await tx.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 AND "parent_run_id" IS NULL LIMIT 1`, [firing.id]);
         const run = runs[0];
         await tx.query(
           `UPDATE "routine_firings" SET "status" = $2, "run_id" = $3, "error" = $4 WHERE "id" = $1 AND "status" = 'starting'`,
