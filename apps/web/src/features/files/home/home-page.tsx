@@ -13,7 +13,8 @@ import type { Team } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { useStoredState } from "@/lib/local-storage";
-import { useTreeState } from "@/lib/storage/workspace-storage";
+import type { StorageClient } from "@/lib/storage/client";
+import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, type TreeState } from "@/lib/tree/tree-state";
 import { useNow } from "@/features/chats/use-now";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
@@ -22,8 +23,8 @@ import { FirstRun } from "../first-run";
 import { MyFilesSquare } from "../from-chats";
 import { isMyFilesRoot } from "../my-files";
 import { useTeamsByRoot } from "../use-teams";
-import { filesHomeQuery, markHomeSeen, type HomeSuggestion } from "./api";
-import { CardPreview } from "./home-previews";
+import { filesHomeQuery, markHomeSeen, type FilesHome as FilesHomeData, type HomeSuggestion } from "./api";
+import { CardPreview, type PreviewSource } from "./home-previews";
 import { filterRows, homeCards, homeRows, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
 import { actorName, forWhom, othersText, reasonText, rowAction, runStateView, sinceText, whenText, whereText } from "./reasons";
 import { startSeenTimer } from "./seen";
@@ -90,31 +91,79 @@ export function FilesHome() {
   const { workspace, me } = useActiveWorkspace();
   const navigate = useNavigate();
   const state = useTreeState();
+  const session = useWorkspaceStorage();
   const home = useQuery(filesHomeQuery(workspace.id));
   const { byRoot } = useTeamsByRoot();
   const seen = useHomeSeen(workspace.id);
-  const now = new Date(useNow(60_000));
+  const now = useNow(60_000);
   const [who, setWho] = useStoredState<HomeWho>("otterflo.files.home.who", "everyone", isWho);
+  return (
+    <FilesHomeView
+      workspaceName={workspace.name}
+      me={me.user.id}
+      state={state}
+      storage={session?.storage ?? null}
+      workspaceId={workspace.id}
+      byRoot={byRoot}
+      home={home.data ?? null}
+      loading={!state.loaded || home.isPending}
+      error={home.isError}
+      onRetry={() => void home.refetch()}
+      now={new Date(now)}
+      who={who}
+      onWho={setWho}
+      onNewChat={() => void navigate(at.chats())}
+      onSeen={seen}
+      onOpen={(file) => {
+        if (file.gone) return;
+        seen();
+        void navigate(at.file({ id: file.nodeId, name: file.name }));
+      }}
+      onReview={(runId) => {
+        seen();
+        openRunSheet({ runId });
+      }}
+    />
+  );
+}
+
+export interface FilesHomeViewProps {
+  workspaceName: string;
+  /** The person reading. */
+  me: string;
+  state: TreeState;
+  /** What previews read with; null shows each file's icon. */
+  storage: StorageClient | null;
+  workspaceId: string;
+  byRoot: ReadonlyMap<string, Team>;
+  home: FilesHomeData | null;
+  loading: boolean;
+  error: boolean;
+  onRetry: () => void;
+  now: Date;
+  who: HomeWho;
+  onWho: (who: HomeWho) => void;
+  onNewChat: () => void;
+  /** A link on Home was followed: Home was seen. */
+  onSeen: () => void;
+  /** Opens a file from a click on a row itself. */
+  onOpen: (file: HomeFile) => void;
+  /** Opens a run's review (the run sheet). */
+  onReview: (runId: string) => void;
+}
+
+/** Home as it shows: data in, nothing fetched here, so every state can be drawn on its own (`/dev/files-home`). */
+export function FilesHomeView(props: FilesHomeViewProps) {
+  const { home, state, now, who } = props;
   const [showAll, setShowAll] = useState(false);
-
-  const rows = useMemo(() => (home.data ? homeRows(home.data, state) : []), [home.data, state]);
+  const rows = useMemo(() => (home ? homeRows(home, state) : []), [home, state]);
   const shown = useMemo(() => filterRows(rows, who), [rows, who]);
-
-  // Links open files (at.file): a click says Home was seen; the row's own click opens its first file.
-  const open = (file: HomeFile) => {
-    if (file.gone) return;
-    seen();
-    void navigate(at.file({ id: file.nodeId, name: file.name }));
-  };
-  const review = (runId: string) => {
-    seen();
-    openRunSheet({ runId });
-  };
+  const source: PreviewSource = { storage: props.storage, workspaceId: props.workspaceId, state };
 
   const header = (
     <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-4 pl-6">
       <h1 className="min-w-0 flex-1 truncate text-sm font-semibold">Home</h1>
-      <Button variant="outline" size="sm" onClick={() => void navigate(at.chats())}>
+      <Button variant="outline" size="sm" onClick={props.onNewChat}>
         <HugeiconsIcon icon={Message01Icon} strokeWidth={1.75} data-icon="inline-start" aria-hidden />
         New chat
       </Button>
@@ -122,33 +171,32 @@ export function FilesHome() {
   );
 
   // A workspace with no files yet: the three ways in, for General.
-  const general = useMemo(() => childrenOf(state, null).find((root) => byRoot.get(root.id)?.isGeneral) ?? null, [state, byRoot]);
+  const general = useMemo(() => childrenOf(state, null).find((root) => props.byRoot.get(root.id)?.isGeneral) ?? null, [state, props.byRoot]);
   if (state.loaded && general && !hasFiles(state)) {
     return (
       <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {header}
-        <FirstRun folder={general} team={byRoot.get(general.id)} title={`Welcome to ${workspace.name}`} />
+        <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} />
       </section>
     );
   }
 
-  const loading = !state.loaded || home.isPending;
   return (
     <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       {header}
       <div className="@container flex min-h-0 flex-1 flex-col gap-9 overflow-y-auto px-8 pt-7 pb-6">
-        {loading ? (
+        {props.loading ? (
           <HomeSkeleton />
         ) : (
           <>
-            <JumpBackIn suggestions={home.data?.suggestions ?? []} state={state} me={me.user.id} since={home.data?.since ?? null} now={now} onOpen={seen} />
+            <JumpBackIn suggestions={home?.suggestions ?? []} me={props.me} since={home?.since ?? null} now={now} source={source} onOpen={props.onSeen} />
             <section aria-labelledby="files-home-since" className="flex flex-col gap-2">
               <div className="flex h-6 shrink-0 items-center gap-2">
                 <h2 id="files-home-since" className="text-sm font-semibold">
                   Since you were here
                 </h2>
-                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{home.data ? sinceText(home.data.since, now) : null}</span>
-                <Tabs value={who} onValueChange={(value) => isWho(value) && setWho(value)}>
+                <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{home ? sinceText(home.since, now) : null}</span>
+                <Tabs value={who} onValueChange={(value) => isWho(value) && props.onWho(value)}>
                   <TabsList aria-label="Whose changes">
                     <TabsTrigger value="everyone">Everyone</TabsTrigger>
                     <TabsTrigger value="people">People</TabsTrigger>
@@ -156,20 +204,20 @@ export function FilesHome() {
                   </TabsList>
                 </Tabs>
               </div>
-              {home.isError ? (
+              {props.error ? (
                 <div className="flex items-center gap-3 border-t border-border px-2 py-3 text-xs text-muted-foreground">
                   Can't load what changed.
-                  <Button size="sm" variant="outline" onClick={() => void home.refetch()}>
+                  <Button size="sm" variant="outline" onClick={props.onRetry}>
                     Try again
                   </Button>
                 </div>
               ) : shown.length === 0 ? (
-                <p className="border-t border-border px-2 py-3 text-xs text-muted-foreground">{emptyNote(who, home.data?.since ?? null)}</p>
+                <p className="border-t border-border px-2 py-3 text-xs text-muted-foreground">{emptyNote(who, home?.since ?? null)}</p>
               ) : (
                 <>
                   <ul aria-label="Changes" className="flex flex-col">
                     {(showAll ? shown : shown.slice(0, FIRST_ROWS)).map((row) => (
-                      <ChangeRow key={row.key} row={row} me={me.user.id} now={now} byRoot={byRoot} onOpen={open} onSeen={seen} onReview={review} />
+                      <ChangeRow key={row.key} row={row} me={props.me} now={now} byRoot={props.byRoot} onOpen={props.onOpen} onSeen={props.onSeen} onReview={props.onReview} />
                     ))}
                   </ul>
                   {!showAll && shown.length > FIRST_ROWS ? (
@@ -180,7 +228,7 @@ export function FilesHome() {
                     >
                       Show {shown.length - FIRST_ROWS} more
                     </button>
-                  ) : home.data?.more ? (
+                  ) : home?.more ? (
                     <p className="border-t border-border py-2 pl-10 text-xs text-muted-foreground">Older changes aren't listed here.</p>
                   ) : null}
                 </>
@@ -204,21 +252,22 @@ function emptyNote(who: HomeWho, since: string | null): string {
 
 function JumpBackIn({
   suggestions,
-  state,
   me,
   since,
   now,
+  source,
   onOpen,
 }: {
   suggestions: readonly HomeSuggestion[];
-  state: TreeState;
   me: string;
   since: string | null;
   now: Date;
+  source: PreviewSource;
   /** A card was opened: Home was seen. */
   onOpen: () => void;
 }) {
   const [grid, columns] = useCardColumns();
+  const { state } = source;
   // As many as the row holds; the newest files others changed fill it when there are fewer suggestions.
   const cards = useMemo(() => homeCards(suggestions, state, { me, minimum: columns, limit: columns }), [suggestions, state, me, columns]);
   return (
@@ -232,18 +281,18 @@ function JumpBackIn({
         {cards.length === 0 ? (
           <p className="col-span-full text-xs text-muted-foreground">Files you and your agents work on show up here.</p>
         ) : (
-          cards.map((card) => <FileCard key={card.file.nodeId} card={card} since={since} now={now} onOpen={onOpen} />)
+          cards.map((card) => <FileCard key={card.file.nodeId} card={card} since={since} now={now} source={source} onOpen={onOpen} />)
         )}
       </div>
     </section>
   );
 }
 
-function FileCard({ card, since, now, onOpen }: { card: HomeCard; since: string | null; now: Date; onOpen: () => void }) {
+function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since: string | null; now: Date; source: PreviewSource; onOpen: () => void }) {
   const reason = reasonText(card, { since, now });
   return (
     <Link {...at.file({ id: card.file.nodeId, name: card.file.name })} onClick={onOpen} className="group flex min-w-0 flex-col gap-2.5 outline-none" aria-label={`${card.file.name}: ${reason}`}>
-      <CardPreview card={card} className="group-hover:border-border-focus/60 group-focus-visible:border-border-focus" />
+      <CardPreview card={card} source={source} className="group-hover:border-border-focus/60 group-focus-visible:border-border-focus" />
       <span className="flex min-w-0 flex-col gap-0.5 px-0.5">
         <span className="flex h-[18px] min-w-0 items-center gap-1.5">
           <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5">
@@ -367,12 +416,12 @@ function ChangeRow({
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-2">
         {first.gone ? (
-          <span className="min-w-0 truncate whitespace-pre text-foreground">{summary}</span>
+          <span className="max-w-full min-w-0 shrink-0 truncate whitespace-pre text-foreground">{summary}</span>
         ) : (
           <Link
             {...at.file({ id: first.nodeId, name: first.name })}
             onClick={onSeen}
-            className="min-w-0 truncate whitespace-pre text-foreground outline-none hover:underline focus-visible:underline"
+            className="max-w-full min-w-0 shrink-0 truncate whitespace-pre text-foreground outline-none hover:underline focus-visible:underline"
           >
             {summary}
           </Link>

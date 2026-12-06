@@ -2,9 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { brandCss, parseArtboard, parseManifest, parseTokens, serializeArtboard } from "@otterflo/design";
 import { cn } from "@otterflo/ui/lib/utils";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import type { StorageClient } from "@/lib/storage/client";
-import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import type { TreeState } from "@/lib/tree/tree-state";
 import { withAssetUrls } from "@/features/design/canvas/artboard-html";
 import { DEFAULT_KIT_PATH, designFiles, kitFiles, orderArtboards } from "@/features/design/model/design-files";
 import { useBlobUrls, type BlobSource } from "@/features/design/model/use-blob-urls";
@@ -26,16 +25,22 @@ import { pageLines, previewKind, sheetCorner } from "./previews";
 /** The preview's frame: 176 high, the muted gray with its border, rounded like a card. */
 const FRAME = "relative flex h-[176px] shrink-0 overflow-hidden rounded-xl border border-border bg-muted transition-colors";
 
-export function CardPreview({ card, className }: { card: HomeCard; className?: string }) {
+/** What a preview reads with: the workspace's storage session and its tree. Null storage shows the icon. */
+export interface PreviewSource {
+  storage: StorageClient | null;
+  workspaceId: string;
+  state: TreeState;
+}
+
+export function CardPreview({ card, source, className }: { card: HomeCard; source: PreviewSource; className?: string }) {
   const kind = previewKind(card.file, card.size);
-  const session = useWorkspaceStorage();
-  const storage = session?.storage ?? null;
+  const { storage } = source;
   let body: ReactNode;
   if (!storage || kind === "icon") body = <IconTile card={card} />;
-  else if (kind === "page") body = <PagePreview storage={storage} card={card} />;
-  else if (kind === "sheet") body = <SheetPreview storage={storage} card={card} />;
-  else if (kind === "image") body = <ImagePreview storage={storage} card={card} />;
-  else body = <DesignCover storage={storage} card={card} />;
+  else if (kind === "page") body = <PagePreview storage={storage} workspaceId={source.workspaceId} card={card} />;
+  else if (kind === "sheet") body = <SheetPreview storage={storage} workspaceId={source.workspaceId} card={card} />;
+  else if (kind === "image") body = <ImagePreview storage={storage} workspaceId={source.workspaceId} card={card} />;
+  else body = <DesignCover storage={storage} workspaceId={source.workspaceId} state={source.state} card={card} />;
   return <div className={cn(FRAME, className)}>{body}</div>;
 }
 
@@ -48,9 +53,8 @@ function IconTile({ card }: { card: HomeCard }) {
 }
 
 /** A page's first lines on a sheet of paper, as in the mocks: the paper runs off the bottom. */
-function PagePreview({ storage, card }: { storage: StorageClient; card: HomeCard }) {
-  const { workspace } = useActiveWorkspace();
-  const text = useQuery({ ...fileTextQuery(storage, workspace.id, card.file.nodeId, card.version), retry: false });
+function PagePreview({ storage, workspaceId, card }: { storage: StorageClient; workspaceId: string; card: HomeCard }) {
+  const text = useQuery({ ...fileTextQuery(storage, workspaceId, card.file.nodeId, card.version), retry: false });
   const lines = useMemo(() => (text.data ? pageLines(text.data.text) : null), [text.data]);
   if (!lines) return text.isError ? <IconTile card={card} /> : null;
   return (
@@ -61,7 +65,7 @@ function PagePreview({ storage, card }: { storage: StorageClient; card: HomeCard
             <p
               key={index}
               className={cn(
-                "truncate",
+                "shrink-0 truncate",
                 line.kind === "heading" ? "pt-0.5 text-[11px] leading-[14px] font-semibold text-foreground first:pt-0" : "text-[10px] leading-[14px] text-muted-foreground",
               )}
             >
@@ -77,10 +81,9 @@ function PagePreview({ storage, card }: { storage: StorageClient; card: HomeCard
 }
 
 /** A sheet's first rows and columns, the first row as its header. */
-function SheetPreview({ storage, card }: { storage: StorageClient; card: HomeCard }) {
-  const { workspace } = useActiveWorkspace();
+function SheetPreview({ storage, workspaceId, card }: { storage: StorageClient; workspaceId: string; card: HomeCard }) {
   const kind = fileKind(card.file.name, card.file.mediaType);
-  const rows = useQuery({ ...sheetRowsQuery(storage, workspace.id, card.file.nodeId, card.version, kind), retry: false });
+  const rows = useQuery({ ...sheetRowsQuery(storage, workspaceId, card.file.nodeId, card.version, kind), retry: false });
   const corner = useMemo(() => (rows.data ? sheetCorner(rows.data) : null), [rows.data]);
   if (!corner) return rows.isError ? <IconTile card={card} /> : null;
   return (
@@ -106,9 +109,8 @@ function SheetPreview({ storage, card }: { storage: StorageClient; card: HomeCar
 }
 
 /** An image, filling the frame. An `<img>` never runs scripts, whatever the blob holds. */
-function ImagePreview({ storage, card }: { storage: StorageClient; card: HomeCard }) {
-  const { workspace } = useActiveWorkspace();
-  const content = useQuery({ ...fileBlobQuery(storage, workspace.id, card.file.nodeId, card.version), retry: false });
+function ImagePreview({ storage, workspaceId, card }: { storage: StorageClient; workspaceId: string; card: HomeCard }) {
+  const content = useQuery({ ...fileBlobQuery(storage, workspaceId, card.file.nodeId, card.version), retry: false });
   const preview = content.data ? blobPreview(card.file.name, content.data) : null;
   const url = useObjectUrl(preview?.kind === "image" ? preview.blob : null);
   if (content.isError || (preview && preview.kind !== "image")) return <IconTile card={card} />;
@@ -136,25 +138,23 @@ function useBoxSize(): [React.RefObject<HTMLDivElement | null>, { width: number;
  * with the brand kit's variables and the images it uses, scaled to fit the frame. Fonts are the
  * page's: a glance doesn't load the kit's.
  */
-function DesignCover({ storage, card }: { storage: StorageClient; card: HomeCard }) {
-  const { workspace } = useActiveWorkspace();
-  const state = useTreeState();
+function DesignCover({ storage, workspaceId, state, card }: { storage: StorageClient; workspaceId: string; state: TreeState; card: HomeCard }) {
   const [box, size] = useBoxSize();
   const folderId = card.file.nodeId;
   const plain = useMemo(() => designFiles(state, folderId), [state, folderId]);
   const manifestText = useQuery({
-    ...fileTextQuery(storage, workspace.id, plain.manifest?.id ?? "", plain.manifest?.version ?? null),
+    ...fileTextQuery(storage, workspaceId, plain.manifest?.id ?? "", plain.manifest?.version ?? null),
     enabled: Boolean(plain.manifest),
     retry: false,
   });
   const manifest = useMemo(() => parseManifest(manifestText.data?.text ?? null), [manifestText.data]);
   const files = useMemo(() => designFiles(state, folderId, { manifest }), [state, folderId, manifest]);
   const first = useMemo(() => orderArtboards(files.artboards, manifest.order, (artboard) => artboard.node.name)[0] ?? null, [files.artboards, manifest.order]);
-  const html = useQuery({ ...fileTextQuery(storage, workspace.id, first?.node.id ?? "", first?.node.version ?? null), enabled: Boolean(first), retry: false });
+  const html = useQuery({ ...fileTextQuery(storage, workspaceId, first?.node.id ?? "", first?.node.version ?? null), enabled: Boolean(first), retry: false });
 
   const kitNodes = useMemo(() => kitFiles(state, manifest.brandKit ?? DEFAULT_KIT_PATH), [state, manifest.brandKit]);
   const tokens = useQuery({
-    ...fileTextQuery(storage, workspace.id, kitNodes.tokens?.id ?? "", kitNodes.tokens?.version ?? null),
+    ...fileTextQuery(storage, workspaceId, kitNodes.tokens?.id ?? "", kitNodes.tokens?.version ?? null),
     enabled: Boolean(kitNodes.tokens),
     retry: false,
   });
@@ -186,7 +186,7 @@ function DesignCover({ storage, card }: { storage: StorageClient; card: HomeCard
       .slice(0, 6)
       .map((asset) => ({ key: asset.name, nodeId: asset.id, version: asset.version ?? null }));
   }, [artboard, files.assets]);
-  const assetUrls = useBlobUrls(storage, workspace.id, assetSources);
+  const assetUrls = useBlobUrls(storage, workspaceId, assetSources);
 
   const width = artboard?.width ?? null;
   const height = artboard?.height ?? (width ? width * 0.75 : null);

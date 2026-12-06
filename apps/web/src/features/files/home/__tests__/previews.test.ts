@@ -37,6 +37,7 @@ describe("pageLines", () => {
       "const hidden = true;",
       "```",
       "---",
+      "<!-- a note for editors -->",
       "Plain `code` and ~~gone~~ words, file_name stays",
     ].join("\n");
     expect(pageLines(text)).toEqual([

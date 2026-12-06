@@ -337,6 +337,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/halftone",
         component: lazyRouteComponent(() => import("./routes/dev/halftone-gallery"), "HalftoneGallery"),
       }),
+      // Files Home (W139) with made-up files and changes, every state (features/files/home/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/files-home",
+        component: lazyRouteComponent(() => import("@/features/files/home/dev-gallery"), "FilesHomeGallery"),
+      }),
     ]
   : [];
 

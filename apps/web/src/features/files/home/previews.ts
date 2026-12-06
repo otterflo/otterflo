@@ -48,7 +48,8 @@ export function pageLines(text: string, max = 12): PageLine[] {
       fenced = !fenced;
       continue;
     }
-    if (!line || fenced || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || /^<!--.*-->$/.test(line)) continue;
+    // Rules, and lines that are only a Markdown comment, show nothing at a glance.
+    if (!line || fenced || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || (line.startsWith("<!--") && line.endsWith("-->"))) continue;
     const heading = /^#{1,6}\s+(.*)$/.exec(line);
     const plain = (heading ? heading[1]! : line)
       .replace(/^>\s?/, "")
