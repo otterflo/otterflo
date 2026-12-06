@@ -27,7 +27,7 @@ import {
   type FiringStatus,
   type GithubFiring,
   LIMITS,
-  type PausedReason,
+  type NoticeReason,
   type SkipReason,
 } from '../lib/routine-types.js';
 import { routineInstruction, type FiringContext, firingContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
@@ -500,7 +500,7 @@ export class RoutineFiringService implements OnModuleInit {
    * Pauses a routine for a reason other than `manual`, with its Inbox item. A routine
    * whose owner left is paused for that even when it was paused already.
    */
-  async pause(manager: EntityManager, routine: Pick<Routine, 'id' | 'workspaceId' | 'ownerId'>, reason: Exclude<PausedReason, 'manual'>, message: string): Promise<boolean> {
+  async pause(manager: EntityManager, routine: Pick<Routine, 'id' | 'workspaceId' | 'ownerId'>, reason: Exclude<NoticeReason, 'manual'>, message: string): Promise<boolean> {
     const rows: Array<{ id: string }> = await manager.query(
       `UPDATE "routines" SET "state" = 'paused', "paused_reason" = $2, "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
        WHERE "id" = $1 AND ("state" = 'active' OR ($2 = 'owner_left' AND "paused_reason" IS DISTINCT FROM 'owner_left'))

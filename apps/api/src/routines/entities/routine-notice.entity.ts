@@ -1,7 +1,7 @@
 import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryGeneratedColumn, type Relation } from 'typeorm';
 import { User } from '../../users/entities/user.entity.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
-import { PAUSED_REASONS, type PausedReason } from '../lib/routine-types.js';
+import { NOTICE_REASONS, type NoticeReason } from '../lib/routine-types.js';
 import { Routine } from './routine.entity.js';
 
 /**
@@ -9,7 +9,7 @@ import { Routine } from './routine.entity.js';
  * person it is for; null means the workspace's owners and admins, worked out when the Inbox is read.
  */
 @Entity({ name: 'routine_notices' })
-@Check(`"reason" IN (${PAUSED_REASONS.map((reason) => `'${reason}'`).join(', ')})`)
+@Check(`"reason" IN (${NOTICE_REASONS.map((reason) => `'${reason}'`).join(', ')})`)
 @Index(['workspaceId', 'createdAt'])
 export class RoutineNotice {
   @PrimaryGeneratedColumn('uuid')
@@ -35,7 +35,7 @@ export class RoutineNotice {
   recipient?: Relation<User>;
 
   @Column({ type: 'text' })
-  reason: PausedReason;
+  reason: NoticeReason;
 
   /** One plain sentence. */
   @Column({ type: 'text' })

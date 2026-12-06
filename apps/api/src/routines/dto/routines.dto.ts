@@ -36,6 +36,8 @@ import {
   type FiringKind,
   type FiringStatus,
   LIMITS,
+  NOTICE_REASONS,
+  type NoticeReason,
   PAUSED_REASONS,
   type PausedReason,
   SKIP_REASONS,
@@ -836,8 +838,8 @@ export class InboxRoutineNoticeDto {
   @ApiProperty({ enum: ['routine_paused'] })
   kind: 'routine_paused';
 
-  @ApiProperty({ enum: PAUSED_REASONS })
-  reason: PausedReason;
+  @ApiProperty({ enum: NOTICE_REASONS })
+  reason: NoticeReason;
 
   @ApiProperty()
   message: string;
