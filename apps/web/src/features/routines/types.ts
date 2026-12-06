@@ -12,7 +12,7 @@ export interface PersonRef {
 
 export type RoutineState = "active" | "paused";
 
-export type PausedReason = "manual" | "failures" | "owner_left" | "lost_access" | "taken_over" | "plugin_disconnected";
+export type PausedReason = "manual" | "failures" | "owner_left" | "lost_access" | "taken_over" | "plugin_disconnected" | "combined";
 
 export type EventKind = "file.created" | "file.updated" | "file.deleted" | "task.created" | "task.status_changed";
 
@@ -123,6 +123,67 @@ export interface LastFiring {
   runId: string | null;
 }
 
+/** One folder a routine works for (contracts/routines.md, "Lanes"): a team folder, its run kept to it. */
+export interface RoutineLane {
+  id: string;
+  name: string;
+  /** Null once its team folder is gone. */
+  folder: { teamId: string; projectId: null; name: string; path: string } | null;
+  /** Its own keeper; null: the routine's. */
+  keeper: PersonRef | null;
+  inputs: Array<{ name: string; value: string }>;
+}
+
+export type Weekday = "sunday" | "monday" | "tuesday" | "wednesday" | "thursday" | "friday" | "saturday";
+
+/** By when a keeper keeps a firing's results: the first such moment after the firing. */
+export interface RoutineDeadline {
+  /** `HH:MM`. */
+  time: string;
+  /** Null: any day. */
+  day: Weekday | null;
+  timeZone: string;
+}
+
+/** Who keeps what a routine makes, by when, and who gets it otherwise (contracts/routines.md, "Keeper"). */
+export interface RoutineKeeper extends PersonRef {
+  backup: PersonRef | null;
+  deadline: RoutineDeadline | null;
+}
+
+export type ResultState = "queued" | "running" | "review" | "done" | "failed" | "skipped";
+
+/** What one firing made for one lane (contracts/routines.md, "Results"). */
+export interface RoutineResult {
+  id: string;
+  firingId: string;
+  /** Null for a routine without lanes. */
+  lane: { id: string; name: string } | null;
+  folder: { teamId: string | null; name: string; path: string } | null;
+  state: ResultState;
+  /** Its deadline passed before it was handled. */
+  late: boolean;
+  reason: SkipReason | null;
+  error: string | null;
+  run: { id: string; status: string } | null;
+  taskId: string | null;
+  keeper: PersonRef | null;
+  /** Who has it in their Inbox now. */
+  holder: PersonRef | null;
+  handedOver: { at: string; why: "away" | "late" } | null;
+  dueAt: string | null;
+  review: { files: number; kept: number | null; rewound: number | null; handledAt: string | null } | null;
+  createdAt: string;
+}
+
+/** Copies of one routine, one per team folder, that can become one routine with lanes. */
+export interface CopyGroup {
+  name: string;
+  routineIds: string[];
+  lanes: Array<{ routineId: string; name: string; folder: { teamId: string; projectId: null; name: string; path: string } }>;
+  instruction: string;
+}
+
 export interface Routine {
   id: string;
   workspaceId: string;
@@ -136,7 +197,12 @@ export interface Routine {
   instruction: string;
   action: RoutineAction;
   triggers: Trigger[];
-  limits: { maxRunsPerDay: number };
+  limits: { maxLanesAtOnce: number; maxRunsPerDay: number };
+  /** `[]` for a routine without lanes. */
+  lanes: RoutineLane[];
+  keeper: RoutineKeeper | null;
+  /** The routine with lanes this copy was combined into; `name` null when the caller can't see it. */
+  combinedInto: { id: string; name: string | null } | null;
   state: RoutineState;
   pausedReason: PausedReason | null;
   pausedAt: string | null;
@@ -164,7 +230,24 @@ export interface CreateRoutineInput {
   instruction: string;
   action?: RoutineActionInput;
   triggers: TriggerInput[];
-  limits?: { maxRunsPerDay?: number };
+  limits?: { maxLanesAtOnce?: number; maxRunsPerDay?: number };
+  lanes?: LaneInput[];
+  keeper?: KeeperInput | null;
+}
+
+/** A lane as a create or a change sends it: an `id` it has keeps it. */
+export interface LaneInput {
+  id?: string;
+  name: string;
+  folder: { teamId: string };
+  keeperId?: string | null;
+  inputs?: Array<{ name: string; value: string }>;
+}
+
+export interface KeeperInput {
+  userId: string;
+  backupUserId?: string | null;
+  deadline?: { time: string; day?: Weekday | null; timeZone?: string } | null;
 }
 
 export type UpdateRoutineInput = Partial<Omit<CreateRoutineInput, "description">> & { description?: string | null };
@@ -207,6 +290,8 @@ export interface Firing {
   by: PersonRef | null;
   /** A plugin event's firing: what Otterflo read of each event, and why it matched, to the owner only. */
   plugin?: FiringPlugin | null;
+  /** One per lane (then `run` is null), or one for a routine with a keeper; null otherwise. */
+  results?: RoutineResult[] | null;
   createdAt: string;
 }
 

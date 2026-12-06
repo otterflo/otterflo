@@ -7,6 +7,7 @@ import { Input } from "@otterflo/ui/components/input";
 import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
+  Alert02Icon,
   ArrowRight01Icon,
   CheckmarkCircle02Icon,
   Clock01Icon,
@@ -317,6 +318,33 @@ function ReviewLine({ review, agentName, handled }: { review: InboxReview; agent
             −{review.lines.removed}
           </span>
         </>
+      ) : null}
+      {review.routine ? <RoutineKeep routine={review.routine} handled={handled} /> : null}
+    </span>
+  );
+}
+
+/** A routine's result the person keeps: "Monday client report · Fernway · keep by 11:30, then Sam", or late (contracts/routines.md, "Keeper"). */
+function RoutineKeep({ routine, handled }: { routine: NonNullable<InboxReview["routine"]>; handled: boolean }) {
+  const by = routine.dueAt ? new Date(routine.dueAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }) : null;
+  const then = routine.backup ? `, then ${routine.backup.name.split(/\s+/)[0]}` : "";
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+      <span aria-hidden>·</span>
+      <span className="truncate">
+        {routine.name}
+        {routine.lane ? ` · ${routine.lane}` : ""}
+      </span>
+      {!handled && routine.late ? (
+        <span className="flex shrink-0 items-center gap-1 font-medium text-warning">
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3" />
+          late
+        </span>
+      ) : !handled && by ? (
+        <span className="shrink-0">
+          · keep by {by}
+          {then}
+        </span>
       ) : null}
     </span>
   );

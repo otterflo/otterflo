@@ -1,6 +1,6 @@
 // Lanes, keepers, results and copies of a routine (contracts/routines.md, "Lanes", "Keeper",
 // "Results" and "Combining copies"): the rules that need no database. Framework-free.
-import { randomBytes } from 'node:crypto';
+import { randomInt } from 'node:crypto';
 import { isTimeZone, nextSlot } from './cron.js';
 import {
   type Action,
@@ -27,10 +27,9 @@ const ONE_LINE = /^[^\r\n]*$/;
 const LANE_ID = /^ln_[A-Za-z0-9]{10}$/;
 const ID_CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 
-/** A new lane id: `ln_` and 10 characters. */
+/** A new lane id: `ln_` and 10 characters, each drawn evenly. */
 export function newLaneId(): string {
-  const bytes = randomBytes(10);
-  return `ln_${[...bytes].map((byte) => ID_CHARS[byte % ID_CHARS.length]).join('')}`;
+  return `ln_${Array.from({ length: 10 }, () => ID_CHARS[randomInt(ID_CHARS.length)]).join('')}`;
 }
 
 /** A lane as create and PATCH take it. */
