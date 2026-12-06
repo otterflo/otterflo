@@ -440,6 +440,7 @@ async fn commit_now(
                     content: &content,
                     media_type: Some(&media_type),
                     restored_from: None,
+                    editors: &[],
                 },
             )
             .await?;

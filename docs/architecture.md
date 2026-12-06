@@ -39,6 +39,7 @@ The **storage service** (Rust) owns bytes, the file tree and its history. The **
 | File contents (chunks) | Owns them | Never stores bytes |
 | Versions and Rewind | Owns them | Shows them in the UI |
 | Live change feed | Owns it | Consumes it as events |
+| Live view: who is where, and pages edited together ([contracts/live.md](../contracts/live.md)) | Owns it: sessions, rooms, their Yjs documents and snapshots | Mints the tokens it checks |
 | Share roots (the permission unit, below) | Records which root each node is under | Owns who can access each root |
 | People, workspaces, teams, roles | No | Owns them |
 | Chats, approvals, inbox | No | Owns them |
@@ -72,6 +73,18 @@ Permissions attach to **share roots**, not to individual files. A share root is 
 - With `STORAGE_ENCRYPTION=on` (the default with Otterflo Cloud) the storage service encrypts every chunk before it leaves the server, with a key only it holds (`STORAGE_ENCRYPTION_KEY_FILE`): the store sees ciphertext under HMAC names. The key never goes to the product API, the runner or the cloud.
 - Chunks are kept per workspace. There is no deduplication across workspaces, so nothing about one workspace's files can be learned from another's.
 - Every change adds a version and an event. Rewind adds a version with the old content, so history is never rewritten.
+
+## Live view
+
+**Built 2026-12-06: [contracts/live.md](../contracts/live.md).** Who is in the workspace and where, and pages several people edit at once. Files stay plain versions: the live layer sits in front of them, so Keep, Rewind, history, search, agents and the Mac drive work as before, and with `LIVE=off` nothing else changes.
+
+- **One socket per tab** to the storage service, `GET /v1/live`, with the access token offered as a WebSocket subprotocol as on the change feed. It carries the workspace's presence and the rooms the tab joins.
+- **Presence is cut by access.** Every session sees the others, but which file someone has open (its id and name) goes only to sessions whose token can list its share root, so a private root's files reach only tokens that name it. Each person present gets a color index, the same on every client.
+- **A room per open file.** Any file gets awareness: carets, pointers, selections. A page (a markdown file of at most 2 MiB) also gets a Yjs document, which the storage service holds with `yrs`: the first tab that may write builds it from the latest version, every tab syncs with it, and one tab, the writer, turns it back into markdown and saves it through the room. That save is an ordinary version by the person who edited most recently, with everyone who edited in its `editors`.
+- **Outside writes** (an agent's version, a run's save-back, a Mac edit, a Rewind) reach the room through the change feed's hub, and the writer merges them into the document.
+- **Snapshots:** each page room's document is kept in `storage.live_rooms` while the room is open and for a day after it closes (30 days with unsaved edits), so a restart or a tab that slept neither loses nor duplicates anything.
+- **One instance holds a room**, by a lease in that table. Hosted Otterflo and the default self-hosted setup run one storage instance; several would need the edge to route `/v1/live` by workspace (later).
+- Agents don't join rooms: they keep writing versions, and the web app shows them as present from the change feed.
 
 ## Agents
 
@@ -188,7 +201,7 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 ## Deploying
 
 - Both services start on one Postgres cluster, in separate schemas with no cross-schema queries. Either can move to its own database later without code changes.
-- The storage service keeps no state of its own, so it scales by adding instances. Instances share live events through Postgres `LISTEN`/`NOTIFY`.
+- The storage service keeps no state of its own, so it scales by adding instances. Instances share live events through Postgres `LISTEN`/`NOTIFY`. The live view is the exception: a workspace's live rooms are held in memory by one instance at a time (a lease in `storage.live_rooms`), so more than one instance needs the edge to send each workspace's `/v1/live` to the same one.
 
 ## Build order
 
