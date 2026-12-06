@@ -53,7 +53,7 @@ export function registerPluginTools(server: McpServer, toolset: () => PluginTool
       title: 'Find plugin APIs',
       description:
         "The APIs this run's app accounts offer, best match first, with whether each writes and what it costs in credits. " +
-        "notConnected names providers whose APIs match but that this run has no account for: ask your person to connect one in Settings › Plugins.",
+        "notConnected names providers whose APIs match but that this run has no account for: ask your person to connect one in Plugins.",
       inputSchema: {
         query: z.string().min(1).max(200).optional().describe('What you want to do, such as "send an email" or "campaign spend"'),
         plugin: plugin.optional(),

@@ -168,7 +168,7 @@ describe('task runs use only the accounts their whole team could use (e2e)', () 
     expect((found.notConnected as Json[]).find((entry) => entry.provider === 'notion')).toEqual({ provider: 'notion', providerName: 'Notion', apis: 1, reason: 'task_team', message: SAMS_OWN });
     expect((found.notConnected as Json[]).find((entry) => entry.provider === 'imap')).toMatchObject({
       reason: 'not_connected',
-      message: 'This run has no Email (IMAP) account the whole team of this task can use. An owner or admin can connect one for the team in Settings › Plugins.',
+      message: 'This run has no Email (IMAP) account the whole team of this task can use. An owner or admin can connect one for the team in Plugins.',
     });
     // Describing an API reads nothing from an account, so it still works.
     expect((await tool(client, 'describe_plugin_api', { api: 'notion.pages.create' })).body).toMatchObject({ api: 'notion.pages.create', writes: 'always' });

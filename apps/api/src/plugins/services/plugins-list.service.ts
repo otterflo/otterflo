@@ -10,7 +10,10 @@ import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { groupOf, groupOrder, PLUGIN_GROUPS, type PluginGroup } from '../lib/abilities.js';
-import type { ConnectProvider } from '../lib/connect-client.js';
+import { type AbilityCounts, countsOf, DATABASE_COUNTS, GITHUB_COUNTS } from '../lib/catalog-counts.js';
+import type { ConnectApi, ConnectProvider } from '../lib/connect-client.js';
+import { MAIL_APIS } from '../lib/mail/mail-client.js';
+import { eventsFor } from '../../routines/lib/plugin-triggers.js';
 import { ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { PluginAccountsService, type PluginView, providerName } from './plugin-accounts.service.js';
@@ -48,6 +51,8 @@ export interface CatalogEntry {
   reason: CatalogReason | null;
   authMethods: string[];
   connected: number;
+  /** How many of its APIs read and change, and its triggers: the home's cards. Null when the connect service can't be asked. */
+  counts: AbilityCounts | null;
 }
 
 /** The connect service's auth methods this server connects with, in Otterflo's words; any other is left out. */
@@ -101,7 +106,7 @@ export class PluginsListService {
     const membership = await this.access.membership(actor, workspaceId);
     const manager = membership.role !== 'member';
     const plugins: Array<PluginView | OtherPlugin> = (await this.accounts.list(actor, workspaceId)).map((view) => {
-      const { handle: _handle, accountKind: _kind, abilities: _abilities, canManage: _manage, cantSee: _cantSee, routinesUsing: _routines, connectedAt: _connected, mail: _mail, ...plugin } = view;
+      const { handle: _handle, accountKind: _kind, abilities: _abilities, apis: _apis, triggers: _triggers, canManage: _manage, cantSee: _cantSee, routinesUsing: _routines, connectedAt: _connected, mail: _mail, ...plugin } = view;
       return plugin;
     });
 
@@ -226,6 +231,7 @@ export class PluginsListService {
     const canLink = mode === 'self_hosted' && !actor.apiKey && (await this.cloud.isServerAdmin(actor));
     let block = await this.connect.block();
     let providers: ConnectProvider[] = [];
+    let apis: ConnectApi[] | null = null;
     if (!block) {
       try {
         providers = await this.connect.client.providers(workspaceId);
@@ -233,6 +239,8 @@ export class PluginsListService {
         block = 'cloud_unreachable';
       }
     }
+    // Counts for the home's cards: the API list is cached like the providers; without it, no counts.
+    if (!block) apis = await this.connect.client.apis(workspaceId).catch(() => null);
     const imapHere = this.mail.direct || this.env.IMAP_PLUGIN === 'off';
     const entries: CatalogEntry[] = [];
     if (mode !== 'off') {
@@ -246,6 +254,7 @@ export class PluginsListService {
         reason,
         authMethods: authMethods.flatMap((method) => (METHOD[method] ? [METHOD[method]] : [])),
         connected: count(id),
+        counts: apis ? countsOf(apis, id, eventsFor(id).length) : null,
       });
       if (block) {
         for (const known of KNOWN_PROVIDERS) entries.push(account(known.id, groupOf(known.id), known.authMethods, false, block));
@@ -263,7 +272,9 @@ export class PluginsListService {
       }
     }
     if (this.mail.direct) {
-      entries.push({ kind: 'account', provider: 'imap', name: providerName('imap'), group: 'email', via: 'direct', available: true, reason: null, authMethods: ['credentials'], connected: count('imap') });
+      // This server's own mail client sends no events, so no triggers.
+      const counts = countsOf(MAIL_APIS.map((api) => ({ provider: 'imap', writes: api.writes })), 'imap', 0);
+      entries.push({ kind: 'account', provider: 'imap', name: providerName('imap'), group: 'email', via: 'direct', available: true, reason: null, authMethods: ['credentials'], connected: count('imap'), counts });
     }
     const github = await this.github();
     entries.push({
@@ -276,8 +287,9 @@ export class PluginsListService {
       reason: github.reason,
       authMethods: ['install'],
       connected: count('github'),
+      counts: GITHUB_COUNTS,
     });
-    entries.push({ kind: 'database', provider: 'postgres', name: 'Postgres', group: 'files_and_data', via: 'direct', available: true, reason: null, authMethods: ['credentials'], connected: count('postgres') });
+    entries.push({ kind: 'database', provider: 'postgres', name: 'Postgres', group: 'files_and_data', via: 'direct', available: true, reason: null, authMethods: ['credentials'], connected: count('postgres'), counts: DATABASE_COUNTS });
     entries.sort((a, b) => groupOrder(a.group) - groupOrder(b.group));
     return { cloud: { mode, ready: mode !== 'off' && !block, canLink }, entries };
   }

@@ -19,9 +19,9 @@ describe('what a task run hears about accounts outside its set (contracts/plugin
 
   it("tells a task run in a shared team that only the whole team's accounts help", () => {
     expect(notConnectedText('Gmail', { shared: true })).toBe(
-      'This run has no Gmail account the whole team of this task can use. An owner or admin can connect one for the team in Settings › Plugins.',
+      'This run has no Gmail account the whole team of this task can use. An owner or admin can connect one for the team in Plugins.',
     );
-    expect(notConnectedText('Gmail', null)).toBe('This run has no Gmail account to use. Ask the person you work for to connect one in Settings › Plugins.');
+    expect(notConnectedText('Gmail', null)).toBe('This run has no Gmail account to use. Ask the person you work for to connect one in Plugins.');
     expect(notConnectedText('Gmail', { shared: false })).toBe(notConnectedText('Gmail', null));
   });
 

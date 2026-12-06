@@ -91,9 +91,9 @@ export function tableUrl(webUrl: string, slug: string, source: { id: string; nam
   return workspaceUrl(webUrl, slug, `/tables/${encodeURIComponent(slugWithId(source.name, source.id))}/${encodeURIComponent(tableId)}`);
 }
 
-/** `WEB_URL/w/{slug}/settings/plugins/accounts/{handle}-{id}`: an app account in Settings › Plugins. */
+/** `WEB_URL/w/{slug}/plugins/accounts/{handle}-{id}`: an app account's page in the Plugins activity. */
 export function pluginAccountUrl(webUrl: string, slug: string, account: { id: string; handle: string }): string {
-  return workspaceUrl(webUrl, slug, `/settings/plugins/accounts/${encodeURIComponent(slugWithId(account.handle, account.id))}`);
+  return workspaceUrl(webUrl, slug, `/plugins/accounts/${encodeURIComponent(slugWithId(account.handle, account.id))}`);
 }
 
 /** `WEB_URL/invite/{invitationId}`: no workspace, since the invitee isn't in it yet. */

@@ -6,6 +6,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
+import { eventsFor } from '../../routines/lib/plugin-triggers.js';
 import { parseFolderPath, ScopePathError } from '../../secrets/lib/secret-rules.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import {
@@ -104,6 +105,10 @@ export interface AccountView extends PluginView {
   handle: string;
   accountKind: string | null;
   abilities: AbilityView[];
+  /** What it can do, for who sees it whole (contracts/plugins.md, "Accounts"): its provider's APIs, as a call of each counts. */
+  apis: Array<{ api: string; title: string; ability: AbilityId; writes: 'never' | 'always' | 'sometimes' }>;
+  /** The events it can start a routine on, for who sees it whole; none on this server's own mail client. */
+  triggers: Array<{ event: string; label: string; hint: string }>;
   canManage: boolean;
   cantSee: Array<{ teamId: string; name: string }> | null;
   routinesUsing: Array<{ id: string; name: string; owner: { userId: string; name: string } }>;
@@ -139,6 +144,22 @@ export function entriesReach(entries: readonly AccessEntry[], reach: Reach): boo
   }
   const manager = reach.role !== 'member';
   return entries.some((entry) => entry.subpath === null && (manager || entry.isGeneral || reach.teamIds.has(entry.teamId)));
+}
+
+/**
+ * Whether a person sees an account whole (contracts/plugins.md, "Who sees which plugin"): its
+ * person for their own; owners and admins, and members its `usedBy` reaches, for the workspace's.
+ */
+export function seesWhole(account: Pick<AccountRow, 'owner_kind' | 'owner_user_id'>, entries: readonly AccessEntry[], reach: Reach): boolean {
+  if (account.owner_kind === 'person') return account.owner_user_id === reach.userId;
+  if (reach.role !== 'member') return true;
+  return entries.some((entry) => entry.isGeneral || reach.teamIds.has(entry.teamId));
+}
+
+/** The events an account can start a routine on: only accounts through the connect service send events (contracts/routines.md, "Plugin"). */
+export function triggersOf(account: Pick<AccountRow, 'provider' | 'via'>): AccountView['triggers'] {
+  if (account.via !== 'cloud') return [];
+  return eventsFor(account.provider).map((spec) => ({ event: spec.event, label: spec.label, hint: spec.hint }));
 }
 
 /** Whether a run (or a key's owner) can use an account now. */
@@ -207,12 +228,6 @@ export class PluginAccountsService {
     return { workspaceId, userId, role, teamIds: new Set(rows.map((row) => row.id)), kind: 'chat', folder: null };
   }
 
-  private seesWhole(account: AccountRow, entries: readonly AccessEntry[], reach: Reach): boolean {
-    if (account.owner_kind === 'person') return account.owner_user_id === reach.userId;
-    if (reach.role !== 'member') return true;
-    return entries.some((entry) => entry.isGeneral || reach.teamIds.has(entry.teamId));
-  }
-
   private manages(account: AccountRow, reach: Reach): boolean {
     return account.owner_kind === 'person' ? account.owner_user_id === reach.userId : reach.role !== 'member';
   }
@@ -226,7 +241,7 @@ export class PluginAccountsService {
     });
     const reach = await this.personReach(account.workspace_id, actor.userId, membership.role);
     const entries = (await this.entries([account.id])).get(account.id) ?? [];
-    if (!this.seesWhole(account, entries, reach)) throw notFound('Account not found.');
+    if (!seesWhole(account, entries, reach)) throw notFound('Account not found.');
     return { account, entries, reach };
   }
 
@@ -331,6 +346,8 @@ export class PluginAccountsService {
       handle: account.handle,
       accountKind: account.account_kind,
       abilities: whole ? abilities : [],
+      apis: whole ? (apis ?? []).map((api) => ({ api: api.api, title: api.title, ability: abilityOf(api), writes: api.writes })) : [],
+      triggers: whole ? triggersOf(account) : [],
       canManage,
       cantSee,
       routinesUsing: whole ? await this.routinesUsing(account.id) : [],
@@ -355,7 +372,7 @@ export class PluginAccountsService {
     const views: AccountView[] = [];
     for (const account of accounts) {
       const list = entries.get(account.id) ?? [];
-      const whole = this.seesWhole(account, list, reach);
+      const whole = seesWhole(account, list, reach);
       // Someone else's own account: owners and admins see its row, nothing more.
       if (!whole && !(account.owner_kind === 'person' && reach.role !== 'member')) continue;
       const view = await this.view(account, list, reach, false);
@@ -505,7 +522,7 @@ export class PluginAccountsService {
     });
     const reach = await this.personReach(account.workspace_id, actor.userId, membership.role);
     const entries = (await this.entries([account.id])).get(account.id) ?? [];
-    const visible = this.seesWhole(account, entries, reach) || (account.owner_kind === 'person' && reach.role !== 'member');
+    const visible = seesWhole(account, entries, reach) || (account.owner_kind === 'person' && reach.role !== 'member');
     if (!visible) throw notFound('Account not found.');
     if (!this.manages(account, reach) && reach.role === 'member') throw forbidden('Only owners and admins can disconnect the workspace’s accounts.');
     return this.remove(account);

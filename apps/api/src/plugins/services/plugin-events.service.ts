@@ -28,7 +28,7 @@ const RECONNECT_DEFAULT = 'The provider asks for the account to be connected aga
 export function reconnectMessage(reason: string | null | undefined, provider: string): string {
   if (reason === 'engine_changed') {
     const name = providerName(provider);
-    return `Otterflo Cloud changed how it connects ${name}, so this sign-in ended. Reconnect ${name} when it’s back in Settings › Plugins.`;
+    return `Otterflo Cloud changed how it connects ${name}, so this sign-in ended. Reconnect ${name} when it’s back in Plugins.`;
   }
   // The provider refused to refresh the sign-in (`invalid_grant`, or its own revoked answer).
   if (reason === 'revoked') return `${providerName(provider)} stopped this sign-in. Reconnect it.`;
@@ -39,7 +39,7 @@ const DISCONNECTED = 'It was disconnected in Otterflo Cloud. Reconnect it, or re
 /**
  * The connect service's events (contracts/plugins.md, "Events from Otterflo Cloud"), handed over by
  * the cloud module's reader, and keeping accounts' status current without them ("Keeping status"):
- * the floor's sync, at most once a minute when someone opens Settings › Plugins, and every hour.
+ * the floor's sync, at most once a minute when someone opens Plugins, and every hour.
  */
 @Injectable()
 export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap, OnApplicationShutdown {
@@ -148,7 +148,7 @@ export class PluginEventsService implements OnModuleInit, OnApplicationBootstrap
     }
   }
 
-  /** At most once a minute per workspace, when someone opens Settings › Plugins. */
+  /** At most once a minute per workspace, when someone opens Plugins. */
   async syncSoon(workspaceId: string): Promise<void> {
     const first = await this.redis.client.set(`otterflo:plugins:synced:${workspaceId}`, '1', 'EX', 60, 'NX').catch(() => null);
     if (first === 'OK') void this.syncWorkspace(workspaceId).catch(() => undefined);

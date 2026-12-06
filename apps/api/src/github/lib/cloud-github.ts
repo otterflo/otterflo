@@ -71,7 +71,7 @@ export function installErrorMessage(error: string | null | undefined, login: str
 const NOT_LINKED = "This server isn't linked to Otterflo Cloud, so GitHub through it is off. A server admin can link it again in Settings › Otterflo Cloud.";
 const SERVICE_OFF = 'GitHub through Otterflo Cloud is off on this server. A server admin can turn it on in Settings › Otterflo Cloud.';
 const PLAN_LIMIT = "This server's plan has used its GitHub calls for the month. A server admin can change the plan on app.otterflo.com.";
-const LINK_GONE = "GitHub isn't connected for this workspace through Otterflo Cloud any more. An owner or admin installs the App again in Settings › Plugins.";
+const LINK_GONE = "GitHub isn't connected for this workspace through Otterflo Cloud any more. An owner or admin installs the App again in Plugins.";
 const UNREACHABLE = "Otterflo Cloud can't be reached right now. Try again shortly.";
 
 /**

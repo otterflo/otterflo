@@ -668,7 +668,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
     });
 
     it('asks for an account whose connector changed to be reconnected once its provider is back, from the event and from the hourly sync', async () => {
-      const ENGINE_CHANGED = 'Otterflo Cloud changed how it connects Notion, so this sign-in ended. Reconnect Notion when it’s back in Settings › Plugins.';
+      const ENGINE_CHANGED = 'Otterflo Cloud changed how it connects Notion, so this sign-in ended. Reconnect Notion when it’s back in Plugins.';
       fake.setStatus(accountId, 'needs_reconnect', 'engine_changed');
       await cloud.events.pollOnce();
       expect((await sam.agent.get(`/v1/plugins/accounts/${accountId}`).expect(200)).body).toMatchObject({ status: 'needs_reconnect', statusMessage: ENGINE_CHANGED });
@@ -678,7 +678,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       const client = await keyClient(sam);
       const refused = await tool(client, 'run_plugin_api', { api: 'notion.search', plugin: 'Acme', input: { query: 'launch' } });
       expect(refused.result.isError).toBe(true);
-      expect(refused.result.content[0]!.text).toBe('Acme needs to be connected again. An owner or admin can reconnect it in Settings › Plugins.');
+      expect(refused.result.content[0]!.text).toBe('Acme needs to be connected again. An owner or admin can reconnect it in Plugins.');
 
       // Back, then changed again with no event: the hourly sync (the floor) reads it from the connect service.
       fake.setStatus(accountId, 'active');

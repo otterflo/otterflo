@@ -1,4 +1,4 @@
-import { CreateDateColumn, Entity, JoinColumn, ManyToOne, PrimaryColumn, type Relation } from 'typeorm';
+import { CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, PrimaryColumn, type Relation } from 'typeorm';
 import { Run } from '../../runs/entities/run.entity.js';
 
 /**
@@ -7,6 +7,8 @@ import { Run } from '../../runs/entities/run.entity.js';
  * levels now aren't at least as open gets the run's steps on that source, and what followed, hidden.
  */
 @Entity({ name: 'run_source_calls' })
+// A database's runs, newest first, for the Plugins activity's Lately (contracts/plugins.md, "Activity").
+@Index('idx_run_source_calls_source_id_created_at', ['sourceId', 'createdAt'])
 export class RunSourceCall {
   @PrimaryColumn({ type: 'uuid' })
   runId: string;

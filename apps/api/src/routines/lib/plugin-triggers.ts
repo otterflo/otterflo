@@ -347,7 +347,7 @@ export function notUsable(account: RuleAccount, routine: RuleRoutine): { short: 
     short: `${only} · ${routine.folder.teamName} can’t use it`,
     message: names.length
       ? `${account.handle} is for ${names.join(', ')} only, so a routine in ${where} can't start on it.`
-      : `Nobody can use ${account.handle} yet, so a routine in ${where} can't start on it. An owner or admin can choose who uses it in Settings › Plugins.`,
+      : `Nobody can use ${account.handle} yet, so a routine in ${where} can't start on it. An owner or admin can choose who uses it in Plugins.`,
   };
 }
 

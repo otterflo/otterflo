@@ -239,7 +239,7 @@ export class CloudEventsService implements OnApplicationBootstrap, OnApplication
   /**
    * The floor (contracts/cloud-services.md, "The floor"): the instance, every workspace's
    * registration, and each part's own sync (accounts, installations). `opened` runs at most once a
-   * minute, when someone opens Settings › Plugins or Otterflo Cloud.
+   * minute, when someone opens Plugins or Otterflo Cloud.
    */
   async floor(why: 'hourly' | 'resync' | 'opened'): Promise<void> {
     if (this.cloud.mode === 'off' || !(await this.cloud.credentials())) return;

@@ -245,7 +245,7 @@ export class GithubToolsService {
     await this.installations.requireConfigured();
     const installation = await this.installations.forWorkspace(mount.workspaceId);
     if (!installation || !this.installations.connected(installation, mount.installationId)) {
-      throw new ToolError(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);
+      throw new ToolError(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
     }
     return linkOf(installation);
   }
