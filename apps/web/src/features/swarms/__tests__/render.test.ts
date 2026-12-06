@@ -30,7 +30,7 @@ import { InFlightView } from "../in-flight-page";
 import { AgentsGroupView, MergeAllView } from "../inbox-rows";
 import { parseInFlightRaw, readStartCard, runSwarmFields } from "../parse";
 import { ReviewAllBarView, reviewAllLines, reviewAllOutcome } from "../review-all";
-import { AgentsItMayStartView, helperChoices } from "../routine-field";
+import { AgentsItMayStartView, helperChoices, routineTakesHelpers } from "../routine-field";
 import { HelpersSettingsView, numberChoices } from "../settings-section";
 import { StartAgentsView } from "../start-card";
 import { StopConfirmList } from "../stop-confirm";
@@ -322,6 +322,12 @@ describe("settings", () => {
     expect(helperChoices(4, 0)).toEqual([0, 1, 2, 3, 4]);
     // A value above the workspace's limit stays visible until its owner lowers it.
     expect(helperChoices(2, 4)).toEqual([0, 1, 2, 4]);
+  });
+
+  it("offers a routine's agents only once the API keeps the limit", () => {
+    expect(routineTakesHelpers(null)).toBe(false);
+    expect(routineTakesHelpers({ limits: { maxRunsPerDay: 24 } })).toBe(false);
+    expect(routineTakesHelpers({ limits: { maxRunsPerDay: 24, maxHelpers: 0 } })).toBe(true);
   });
 
   it("starts a routine's agents at none", () => {

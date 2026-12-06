@@ -527,7 +527,7 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                 </LimitRow>
                 {problemFor("maxRunsPerDay") ? <p className="border-t border-border px-3 py-1.5 text-xs text-destructive">{problemFor("maxRunsPerDay")}</p> : null}
                 {/* Agents each run may start (features/swarms): none until its owner says. */}
-                <AgentsItMayStart value={draft.maxHelpers ?? 0} onChange={(maxHelpers) => set({ maxHelpers })} />
+                <AgentsItMayStart value={draft.maxHelpers ?? 0} onChange={(maxHelpers) => set({ maxHelpers })} routine={routine} />
               </div>
             </Section>
           </div>

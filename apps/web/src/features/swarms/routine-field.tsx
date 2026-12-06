@@ -8,8 +8,14 @@ import { hasHelpersSettings, parseHelpersSettings } from "./parse";
  * A routine's "Agents it may start" (contracts/agent-swarms.md, "Routines"): up to how many
  * agents each of its runs may start, 0 by default, so a routine fans out only once its owner says
  * so. At most the workspace's routines limit. Hidden where the workspace turned agents that start
- * agents off, and on a server without them.
+ * agents off, and until the API says the routine has the limit (`limits.maxHelpers`): the routes
+ * refuse fields they don't know, so a routine from before it, or a new one, waits for that.
  */
+
+/** Whether the API keeps a routine's `limits.maxHelpers`: it sends it on every routine once it does. */
+export function routineTakesHelpers(routine: { limits: object } | null): boolean {
+  return typeof (routine?.limits as { maxHelpers?: unknown } | undefined)?.maxHelpers === "number";
+}
 
 export function helperChoices(most: number, current: number): number[] {
   return [...new Set([...Array.from({ length: Math.max(0, most) + 1 }, (_, index) => index), current])].sort((a, b) => a - b);
@@ -41,10 +47,10 @@ export function AgentsItMayStartView({ value, most, onChange }: { value: number;
 }
 
 /** In a routine's form, under Limits (routines/form-page.tsx). */
-export function AgentsItMayStart({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+export function AgentsItMayStart({ value, onChange, routine }: { value: number; onChange: (value: number) => void; routine: { limits: object } | null }) {
   const { workspace } = useActiveWorkspace();
   const settings = useQuery({ ...agentSettingsQuery(workspace.id), staleTime: 30_000 });
-  if (!settings.data || !hasHelpersSettings(settings.data)) return null;
+  if (!routineTakesHelpers(routine) || !settings.data || !hasHelpersSettings(settings.data)) return null;
   const helpers = parseHelpersSettings((settings.data as { helpers?: unknown }).helpers);
   if (!helpers.enabled && value === 0) return null;
   return <AgentsItMayStartView value={value} most={helpers.enabled ? helpers.routines.maxPerLead : 0} onChange={onChange} />;
