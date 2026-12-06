@@ -47,6 +47,7 @@ import {
   PLUGIN_EVENTS,
 } from '../lib/routine-types.js';
 import { GITHUB_TRIGGER_EVENTS } from '../../github/lib/github-types.js';
+import { CombinedIntoDto, RoutineKeeperDto, RoutineKeeperInputDto, RoutineLaneDto, RoutineLaneInputDto, RoutineResultDto } from './routine-lanes.dto.js';
 
 /** What `on` takes: changes for event triggers, GitHub's events for GitHub triggers. */
 const TRIGGER_ON = [...EVENT_KINDS, ...GITHUB_TRIGGER_EVENTS];
@@ -223,6 +224,13 @@ export class PluginConditionDto {
 }
 
 export class RoutineLimitsInputDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: LIMITS.maxLanesAtOnce, default: LIMITS.defaultLanesAtOnce, description: 'Lane runs going at once, at most (contracts/routines.md, "Lanes").' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(LIMITS.maxLanesAtOnce)
+  maxLanesAtOnce?: number;
+
   @ApiPropertyOptional({ minimum: 1, maximum: LIMITS.maxRunsPerDay, default: LIMITS.defaultRunsPerDay })
   @IsOptional()
   @IsInt()
@@ -292,6 +300,21 @@ export class CreateRoutineDto {
   @ValidateNested()
   @Type(() => RoutineLimitsInputDto)
   limits?: RoutineLimitsInputDto;
+
+  @ApiPropertyOptional({ type: RoutineLaneInputDto, isArray: true, maxItems: LIMITS.lanes, description: 'One run per lane at each firing, each in its own team folder (contracts/routines.md, "Lanes").' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(LIMITS.lanes)
+  @ValidateNested({ each: true })
+  @Type(() => RoutineLaneInputDto)
+  lanes?: RoutineLaneInputDto[];
+
+  @ApiPropertyOptional({ type: RoutineKeeperInputDto, nullable: true, description: 'Who keeps what it makes, by when, and the backup (contracts/routines.md, "Keeper").' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => RoutineKeeperInputDto)
+  keeper?: RoutineKeeperInputDto | null;
 }
 
 export class UpdateRoutineDto {
@@ -360,6 +383,21 @@ export class UpdateRoutineDto {
   @ValidateNested()
   @Type(() => RoutineLimitsInputDto)
   limits?: RoutineLimitsInputDto;
+
+  @ApiPropertyOptional({ type: RoutineLaneInputDto, isArray: true, maxItems: LIMITS.lanes, description: 'One run per lane at each firing, each in its own team folder (contracts/routines.md, "Lanes").' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(LIMITS.lanes)
+  @ValidateNested({ each: true })
+  @Type(() => RoutineLaneInputDto)
+  lanes?: RoutineLaneInputDto[];
+
+  @ApiPropertyOptional({ type: RoutineKeeperInputDto, nullable: true, description: 'Who keeps what it makes, by when, and the backup (contracts/routines.md, "Keeper").' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => RoutineKeeperInputDto)
+  keeper?: RoutineKeeperInputDto | null;
 }
 
 export class ListRoutinesQueryDto {
@@ -550,6 +588,9 @@ export class PluginTriggerAccountRefDto {
 }
 
 export class RoutineLimitsDto {
+  @ApiProperty({ example: 3 })
+  maxLanesAtOnce: number;
+
   @ApiProperty({ example: 24 })
   maxRunsPerDay: number;
 }
@@ -613,6 +654,15 @@ export class RoutineDto {
 
   @ApiProperty({ type: RoutineLimitsDto })
   limits: RoutineLimitsDto;
+
+  @ApiProperty({ type: RoutineLaneDto, isArray: true, description: '`[]` for a routine without lanes.' })
+  lanes: RoutineLaneDto[];
+
+  @ApiProperty({ type: RoutineKeeperDto, nullable: true })
+  keeper: RoutineKeeperDto | null;
+
+  @ApiProperty({ type: CombinedIntoDto, nullable: true, description: 'The routine with lanes this copy was combined into.' })
+  combinedInto: CombinedIntoDto | null;
 
   @ApiProperty({ enum: ROUTINE_STATES })
   state: RoutineState;
@@ -749,6 +799,9 @@ export class FiringDto {
       'For `plugin`: `{ events: [{ triggerId, event, account: { id, handle, provider }, resource, at, item, matched, hidden }], total, problem }`. `item` and `matched` to the owner only.',
   })
   plugin: Record<string, unknown> | null;
+
+  @ApiProperty({ type: RoutineResultDto, isArray: true, nullable: true, description: 'One per lane (then `run` is null), or one for a routine with a keeper; null otherwise.' })
+  results: RoutineResultDto[] | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;

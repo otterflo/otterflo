@@ -30,6 +30,18 @@ function lockTask(manager: EntityManager, workspaceId: string, taskId: string): 
   return manager.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [TASK_LOCK, `${workspaceId}:${taskId}`]);
 }
 
+/**
+ * Saves a run's storage narrowing as its task's folder's root alone, before anything asks for it
+ * (RunStorageService.narrowingFor keeps the first one stored): its tokens then list, read and
+ * write that root only. Shared, as a task's run is seen by its team. Its app accounts are worked
+ * out at its first plugin call, as for any task run.
+ */
+async function keepToOwnFolder(tx: EntityManager, runId: string, workspaceId: string, taskId: string, tasks: TasksService): Promise<void> {
+  const folder = await tasks.folderOf(workspaceId, taskId);
+  if (!folder) throw invalid(`${taskId}'s file was not found, so the run has no folder to work in.`);
+  await tx.query(`INSERT INTO "run_storage_scopes" ("run_id", "shared", "roots") VALUES ($1, true, $2) ON CONFLICT DO NOTHING`, [runId, [folder.rootId]]);
+}
+
 /** What a task run is asked to do: the task, its file, and the folder to work in. */
 export function taskInstruction(task: Pick<TaskDto, 'title' | 'description' | 'path'> & { id: string }, folder: TaskFolder): string {
   const where = folder.kind === 'project' ? 'the project folder' : folder.kind === 'team' ? 'the team folder' : 'the folder';
@@ -112,6 +124,11 @@ export class TaskRunsService implements OnModuleInit {
        * `extraInstruction` says what to fix.
        */
       checkedFix?: RunFixesCheck;
+      /**
+       * Keep the run to its task's own folder (a routine lane's run, contracts/routines.md, "What a
+       * lane's run reaches"): its storage narrowing is that folder's root alone, saved with the run.
+       */
+      ownFolderOnly?: boolean;
     } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
@@ -151,7 +168,10 @@ export class TaskRunsService implements OnModuleInit {
     const outcome = await this.dataSource.transaction(async (tx): Promise<{ created: Run } | { busy: Run }> => {
       await lockTask(tx, target.workspaceId, task.id);
       const active = await this.runs.activeOnTask(target.workspaceId, task.id, tx);
-      return active ? { busy: active } : { created: await this.runs.insert(prepared, tx) };
+      if (active) return { busy: active };
+      const created = await this.runs.insert(prepared, tx);
+      if (options.ownFolderOnly) await keepToOwnFolder(tx, created.id, target.workspaceId, task.id, this.tasks);
+      return { created };
     });
     if ('busy' in outcome) {
       const { busy } = outcome;

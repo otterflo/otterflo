@@ -30,12 +30,13 @@ import {
   type PausedReason,
   type SkipReason,
 } from '../lib/routine-types.js';
-import { routineInstruction, type FiringContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
+import { routineInstruction, type FiringContext, firingContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { RoutineFoldersService, type FolderRef } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
+import { RoutineLaneRunsService } from './routine-lane-runs.service.js';
 import { actorFor, RoutinesService, lockRoutine } from './routines.service.js';
 
 /** A firing to record: what fired, and when. */
@@ -85,25 +86,6 @@ class Skip extends Error {
   }
 }
 
-/** The firing's slot of the RoutineFiring row as the agent's text needs it. */
-function contextOf(firing: RoutineFiring, routine: Routine, byName: string | null): FiringContext {
-  const schedule = firing.triggerId ? routine.triggers.find((trigger) => trigger.id === firing.triggerId && trigger.kind === 'schedule') : undefined;
-  return {
-    kind: firing.triggerKind,
-    routineName: routine.name,
-    receivedAt: firing.receivedAt,
-    scheduledFor: firing.scheduledFor,
-    cron: schedule?.kind === 'schedule' ? schedule.cron : null,
-    timeZone: schedule?.kind === 'schedule' ? schedule.timeZone : null,
-    changes: firing.changes,
-    total: firing.total,
-    by: byName,
-    payload: firing.payload,
-    github: firing.github,
-    plugin: firing.plugin,
-  };
-}
-
 /**
  * Firing routines (contracts/routines.md): recording a firing, then, one firing of a
  * routine at a time, the checks and the run, which acts for the owner as any run they start.
@@ -125,6 +107,7 @@ export class RoutineFiringService implements OnModuleInit {
     private readonly searchIndex: SearchIndexService,
     private readonly streams: RunStreamsService,
     private readonly listening: RoutineListeningService,
+    private readonly laneRuns: RoutineLaneRunsService,
   ) {}
 
   onModuleInit(): void {
@@ -211,7 +194,7 @@ export class RoutineFiringService implements OnModuleInit {
    * The run is made, saved and queued before the lock goes.
    */
   async start(firingId: string): Promise<RoutineFiring | null> {
-    return this.dataSource.transaction(async (tx) => {
+    const started = await this.dataSource.transaction(async (tx) => {
       const pending = await tx.findOneBy(RoutineFiring, { id: firingId });
       if (!pending) return null;
       await lockRoutine(tx, pending.routineId);
@@ -231,7 +214,23 @@ export class RoutineFiringService implements OnModuleInit {
         { status: outcome.status, reason: outcome.reason ?? null, error: outcome.error ?? null, runId: outcome.runId ?? null },
       );
       if (outcome.status === 'failed_to_start') await this.countFailure(tx, routine.id, outcome.error ?? null);
+      // A routine with a keeper and no lanes: its run is the keeper's result (contracts/routines.md, "Keeper").
+      if (outcome.runId) await this.laneRuns.recordKept(tx, routine, firing, outcome.runId);
       return tx.findOneBy(RoutineFiring, { id: firing.id });
+    });
+    // A firing with lanes recorded them; as many as fit start now (contracts/routines.md, "A firing with lanes").
+    if (started?.status !== 'started' || started.runId) return started;
+    await this.startLanes(started.routineId);
+    return this.dataSource.manager.findOneBy(RoutineFiring, { id: firingId });
+  }
+
+  /** Starts a routine's queued lanes while it has free slots; each one that fails to start counts toward the three failures. */
+  async startLanes(routineId: string): Promise<void> {
+    const failures = await this.laneRuns.startQueued(routineId);
+    if (!failures.length) return;
+    await this.dataSource.transaction(async (tx) => {
+      await lockRoutine(tx, routineId);
+      for (const failure of failures) await this.countFailure(tx, routineId, failure.error);
     });
   }
 
@@ -248,8 +247,8 @@ export class RoutineFiringService implements OnModuleInit {
     return { status: 'failed_to_start', error: 'Something went wrong while starting the run.', runId: rows[0]?.id ?? null };
   }
 
-  /** The checks, in order, then the run. Returns the run's id; throws Skip or the start's error. */
-  private async startRun(tx: EntityManager, routine: Routine, firing: RoutineFiring): Promise<string> {
+  /** The checks, in order, then the run. Returns the run's id (null for a firing with lanes); throws Skip or the start's error. */
+  private async startRun(tx: EntityManager, routine: Routine, firing: RoutineFiring): Promise<string | null> {
     if (routine.state === 'paused' && firing.triggerKind !== 'manual') throw new Skip('paused');
     const owner = await tx.findOneBy(User, { id: routine.ownerId });
     const reach = await this.folders.reach(routine.workspaceId, routine.ownerId, tx);
@@ -267,19 +266,30 @@ export class RoutineFiringService implements OnModuleInit {
       await this.pause(tx, routine, 'lost_access', `Paused: ${ownerName} can no longer open ${folder.path}.`);
       throw new Skip('lost_access', `${ownerName} can no longer open ${folder.path}.`);
     }
-    const busy: unknown[] = await tx.query(
-      `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ('queued', 'running', 'waiting_approval')
-       UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ('queued', 'running', 'waiting_approval')
-       LIMIT 1`,
-      [routine.id, routine.action.kind === 'chat' ? routine.chatId : null],
-    );
+    // A routine with lanes is one run at a time per lane (RoutineLaneRunsService.fanOut).
+    const busy: unknown[] = routine.lanes.length
+      ? []
+      : await tx.query(
+          `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ('queued', 'running', 'waiting_approval')
+           UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ('queued', 'running', 'waiting_approval')
+           LIMIT 1`,
+          [routine.id, routine.action.kind === 'chat' ? routine.chatId : null],
+        );
     if (busy.length) throw new Skip('still_running');
     const today: Array<{ count: number }> = await tx.query(
       `SELECT count(*)::int AS "count" FROM "runs"
        WHERE "routine_id" = $1 AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
       [routine.id],
     );
-    if ((today[0]?.count ?? 0) >= routine.maxRunsPerDay) throw new Skip('daily_limit');
+    // Every lane's run counts, and the lanes still waiting to start: all of a firing's lanes fit, or none start.
+    const lanes = routine.lanes.length ? routine.lanes.length + (await this.laneRuns.waitingToStart(tx, routine.id)) : 1;
+    if ((today[0]?.count ?? 0) + lanes > routine.maxRunsPerDay) throw new Skip('daily_limit');
+    if (routine.lanes.length) {
+      // One result per lane; they start once this firing is saved (start, above).
+      const { skipped } = await this.laneRuns.fanOut(tx, routine, firing);
+      if (skipped) throw new Skip(skipped.reason, skipped.reason === 'still_running' ? '' : skipped.error);
+      return null;
+    }
 
     const settings = await this.settings.resolved(routine.workspaceId);
     const mode = cappedMode(routine.mode, settings.maxRunMode);
@@ -291,7 +301,7 @@ export class RoutineFiringService implements OnModuleInit {
     };
     const actor = actorFor(owner, routine.workspaceId);
     const byName = firing.byUserId ? (firing.byUserId === owner.id ? ownerName : await this.nameOf(firing.byUserId)) : null;
-    const ctx = contextOf(firing, routine, byName);
+    const ctx = firingContext(firing, routine, byName);
     const origin = { routineId: routine.id, firingId: firing.id };
     // A GitHub trigger follows up on its pull request's task, whatever the action (contracts/routines.md, "GitHub").
     if (firing.triggerKind === 'github') return this.startFollowUp(routine, actor, folder, firing, ctx, { mode, budget, origin });
@@ -539,11 +549,19 @@ export class RoutineFiringService implements OnModuleInit {
     );
     const run = runs[0];
     if (!run?.routine_id || !run.firing_id) return;
+    let lane = false;
     await this.dataSource.transaction(async (tx) => {
       await lockRoutine(tx, run.routine_id!);
-      const marked: unknown[] = await tx
-        .query(`UPDATE "routine_firings" SET "run_status" = $2 WHERE "id" = $1 AND "run_status" IS NULL RETURNING "id"`, [run.firing_id, event.status])
-        .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as unknown[]) : result));
+      // A lane's run is noted on its lane's result; any other on its firing (contracts/routines.md, "A firing with lanes").
+      const laneMark = await this.laneRuns.markEnded(tx, event.runId, event.status);
+      lane = laneMark !== null;
+      const marked: unknown[] = lane
+        ? laneMark === 'marked'
+          ? [event.runId]
+          : []
+        : await tx
+            .query(`UPDATE "routine_firings" SET "run_status" = $2 WHERE "id" = $1 AND "run_status" IS NULL RETURNING "id"`, [run.firing_id, event.status])
+            .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as unknown[]) : result));
       if (!marked.length) return;
       if (event.status === 'finished') {
         await tx.query(`UPDATE "routines" SET "consecutive_failures" = 0 WHERE "id" = $1`, [run.routine_id]);
@@ -551,6 +569,8 @@ export class RoutineFiringService implements OnModuleInit {
         await this.countFailure(tx, run.routine_id!, run.error ?? event.summary);
       }
     });
+    // Its slot is free: the routine's next queued lane starts.
+    if (lane) await this.startLanes(run.routine_id);
   }
 }
 

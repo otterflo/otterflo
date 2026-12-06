@@ -39,6 +39,9 @@ export function routineForAgent(dto: RoutineDto, links: WorkspaceLinks | null) {
     action: dto.action,
     triggers: dto.triggers,
     maxRunsPerDay: dto.limits.maxRunsPerDay,
+    // Shown, never changed by agents in v1 (contracts/routines.md, "MCP tools").
+    lanes: dto.lanes.map((lane) => ({ name: lane.name, folder: lane.folder?.path ?? null })),
+    keeper: dto.keeper ? { name: dto.keeper.name, backup: dto.keeper.backup?.name ?? null, deadline: dto.keeper.deadline } : null,
     state: dto.state,
     pausedReason: dto.pausedReason,
     runsToday: dto.runsToday,

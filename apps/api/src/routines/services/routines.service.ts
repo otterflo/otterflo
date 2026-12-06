@@ -36,13 +36,16 @@ import type {
 } from '../dto/routines.dto.js';
 import { RoutineFiring } from '../entities/routine-firing.entity.js';
 import { Routine } from '../entities/routine.entity.js';
-import { type Action, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
+import type { RoutineKeeperInputDto, RoutineLaneInputDto } from '../dto/routine-lanes.dto.js';
+import { defaultDeadlineZone, LANE_TASK_ACTION, LaneError, normalizeKeeper, normalizeLanes } from '../lib/lanes.js';
+import { type Action, type Keeper, type Lane, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
 import { newHookId, newWebhookSecret } from '../lib/signature.js';
 import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, type TriggerInput, withNextSlots } from '../lib/triggers.js';
 import { RoutineFoldersService, type FolderRef, type Reach, type TeamFolder } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RoutinePluginsService } from './routine-plugins.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
+import { RoutineLanesService } from './routine-lanes.service.js';
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import type { FiringPlugin, PluginTrigger } from '../lib/routine-types.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
@@ -108,6 +111,7 @@ export class RoutinesService {
     private readonly plugins: RoutinePluginsService,
     private readonly listening: RoutineListeningService,
     private readonly runLocations: RunLocationSettingsService,
+    private readonly lanes: RoutineLanesService,
   ) {
     this.sealer = keyring.sealer('routine-webhook-secret');
     this.publicUrl = env.API_PUBLIC_URL;
@@ -208,6 +212,8 @@ export class RoutinesService {
     ]);
     const runStatus = new Map(runs.map((run) => [run.id, run.status]));
     const names = new Map(users.map((user) => [user.id, displayName(user)]));
+    // Each lane's result, and a kept routine's (contracts/routines.md, "Results").
+    const results = await this.lanes.resultsOf(rows.map((row) => row.id));
     return rows.map((row) => ({
       id: row.id,
       routineId: row.routineId,
@@ -225,13 +231,20 @@ export class RoutinesService {
       by: row.byUserId ? { userId: row.byUserId, name: names.get(row.byUserId) ?? 'Former member' } : null,
       github: (row.github as unknown as Record<string, unknown> | null) ?? null,
       plugin: row.plugin ? pluginFor(row.plugin, isOwner) : null,
+      results: results.get(row.id) ?? null,
       createdAt: row.createdAt,
     }));
   }
 
   // --- changing --------------------------------------------------------------------------------
 
-  async create(actor: Actor, workspaceId: string, input: CreateRoutineDto): Promise<RoutineDto> {
+  /** `inTransaction`: more to do in the transaction that saves it (combining copies pauses them). */
+  async create(
+    actor: Actor,
+    workspaceId: string,
+    input: CreateRoutineDto,
+    options: { inTransaction?: (tx: EntityManager, saved: Routine) => Promise<void> } = {},
+  ): Promise<RoutineDto> {
     const reach = await this.reachIn(actor, workspaceId);
     const id = randomUUID();
     const teams = await this.folders.teams(workspaceId);
@@ -241,10 +254,15 @@ export class RoutinesService {
     const agent = await this.agentFor(workspaceId, input.agent, settings, null, reach.role);
     const mode = this.modeFor(input.mode ?? DEFAULT_RUN_MODE, settings);
     const budget = this.budgetFor(input.budget, reach, settings, { maxCostCents: null, maxMinutes: null });
-    const action = this.actionFor(input.action, null);
+    // Lanes run as tasks: with lanes and no action, a task in each lane's folder (contracts/routines.md, "Lanes").
+    const action = this.actionFor(input.action ?? (input.lanes?.length ? { ...LANE_TASK_ACTION } : undefined), null);
     const now = new Date();
     const triggers = this.triggersFor(input.triggers, [], now);
     await this.plugins.checkTriggers(workspaceId, actor.userId, folder, action.kind, triggers);
+    const lanes = this.lanesFor(input.lanes ?? [], []);
+    const keeper = this.keeperFor(input.keeper, triggers);
+    const maxRunsPerDay = input.limits?.maxRunsPerDay ?? Math.max(LIMITS.defaultRunsPerDay, lanes.length);
+    await this.lanes.check({ workspaceId, ownerReach: reach, folder, lanes, keeper, action, triggers, maxRunsPerDay, teams });
     const secret = hasWebhook(triggers) ? newWebhookSecret() : null;
 
     const saved = await this.dataSource.transaction(async (tx) => {
@@ -254,7 +272,7 @@ export class RoutinesService {
         throw conflict(`This workspace has ${LIMITS.perWorkspace} routines, the most it can have. Delete one before you add another.`);
       }
       const chatId = action.kind === 'chat' ? await this.newChat(tx, workspaceId, actor.userId, input.name, agent.id) : null;
-      return tx.save(
+      const routine = await tx.save(
         tx.create(Routine, {
           id,
           workspaceId,
@@ -269,7 +287,10 @@ export class RoutinesService {
           instruction: input.instruction,
           action,
           triggers,
-          maxRunsPerDay: input.limits?.maxRunsPerDay ?? LIMITS.defaultRunsPerDay,
+          maxRunsPerDay,
+          lanes,
+          keeper,
+          maxLanesAtOnce: input.limits?.maxLanesAtOnce ?? LIMITS.defaultLanesAtOnce,
           state: 'active',
           pausedReason: null,
           pausedAt: null,
@@ -281,6 +302,8 @@ export class RoutinesService {
           consecutiveFailures: 0,
         }),
       );
+      await options.inTransaction?.(tx, routine);
+      return routine;
     });
     if (saved.chatId) this.searchIndex.chatChanged(saved.chatId);
     this.pluginsChanged(saved.triggers);
@@ -313,6 +336,8 @@ export class RoutinesService {
     if (input.instruction !== undefined) patch.instruction = input.instruction;
     if (input.action !== undefined) patch.action = this.actionFor(input.action, current.action);
     if (input.limits?.maxRunsPerDay !== undefined) patch.maxRunsPerDay = input.limits.maxRunsPerDay;
+    if (input.limits?.maxLanesAtOnce !== undefined) patch.maxLanesAtOnce = input.limits.maxLanesAtOnce;
+    if (input.lanes !== undefined) patch.lanes = this.lanesFor(input.lanes, current.lanes);
     let secret: string | null = null;
     if (input.triggers) {
       const triggers = this.triggersFor(input.triggers, current.triggers, now);
@@ -326,6 +351,22 @@ export class RoutinesService {
         patch.hookId = null;
         patch.webhookSecretSealed = null;
       }
+    }
+    if (input.keeper !== undefined) patch.keeper = this.keeperFor(input.keeper, patch.triggers ?? current.triggers);
+    // Lanes and a keeper hold with what it does now: its action, triggers, runs a day and folders (contracts/routines.md, "Lanes", "Keeper").
+    if (input.lanes !== undefined || input.keeper !== undefined || input.action !== undefined || input.triggers || input.limits?.maxRunsPerDay !== undefined || input.folder) {
+      const folder = movedTo ?? (await this.folderFor(workspaceId, current.teamId, current.projectId));
+      await this.lanes.check({
+        workspaceId,
+        ownerReach: view.reach,
+        folder,
+        lanes: patch.lanes ?? current.lanes,
+        keeper: patch.keeper !== undefined ? patch.keeper : current.keeper,
+        action: patch.action ?? current.action,
+        triggers: patch.triggers ?? current.triggers,
+        maxRunsPerDay: patch.maxRunsPerDay ?? current.maxRunsPerDay,
+        teams: await this.folders.teams(workspaceId),
+      });
     }
     // Its plugin triggers' accounts must be ones its runs could use, in its folder with its action.
     if (input.triggers || input.folder || input.action !== undefined) {
@@ -559,6 +600,27 @@ export class RoutinesService {
     }
   }
 
+  /** The lanes as sent, tidied; who may open their folders is RoutineLanesService.check's. */
+  private lanesFor(inputs: RoutineLaneInputDto[], existing: readonly Lane[]): Lane[] {
+    try {
+      return normalizeLanes(inputs, existing);
+    } catch (error) {
+      if (error instanceof LaneError) throw invalid(error.message);
+      throw error;
+    }
+  }
+
+  /** The keeper as sent (null: none); its deadline's time zone defaults to the first schedule's. */
+  private keeperFor(input: RoutineKeeperInputDto | null | undefined, triggers: readonly Trigger[]): Keeper | null {
+    if (!input) return null;
+    try {
+      return normalizeKeeper(input, defaultDeadlineZone(triggers));
+    } catch (error) {
+      if (error instanceof LaneError) throw invalid(error.message);
+      throw error;
+    }
+  }
+
   /** A chat of the owner's for a `chat` action, named after the routine, with its agent. */
   async newChat(manager: EntityManager, workspaceId: string, ownerId: string, name: string, agentId: string): Promise<string> {
     const chat = await manager.save(manager.create(Chat, { workspaceId, createdBy: ownerId, title: name, agentId }));
@@ -576,12 +638,21 @@ export class RoutinesService {
     return saved.webhookSecret ? { ...dto!, webhookSecret: saved.webhookSecret } : dto!;
   }
 
+  /** The names of the routines these copies were combined into, for a caller who can see them. */
+  private async combinedNames(rows: Routine[], reach: Reach): Promise<Map<string, string>> {
+    const ids = [...new Set(rows.flatMap((row) => (row.combinedIntoId ? [row.combinedIntoId] : [])))];
+    if (!ids.length) return new Map();
+    const found = await this.routines.findBy({ id: In(ids) });
+    return new Map(found.filter((row) => this.folders.canRead(reach, row.teamId)).map((row) => [row.id, row.name]));
+  }
+
   /** Routines as the caller sees them, with names, folders, today's runs and the last firing, in a few queries. */
   async toDtos(rows: Routine[], actor: Pick<Actor, 'userId'>, reach: Reach): Promise<RoutineDto[]> {
     if (!rows.length) return [];
     const workspaceId = rows[0]!.workspaceId;
     const ids = rows.map((row) => row.id);
-    const userIds = [...new Set(rows.flatMap((row) => [row.ownerId, ...(row.pausedBy ? [row.pausedBy] : [])]))];
+    const userIds = [...new Set(rows.flatMap((row) => [row.ownerId, ...(row.pausedBy ? [row.pausedBy] : []), ...keepersOf(row)]))];
+    const combined = await this.combinedNames(rows, reach);
     const pluginIds = rows.flatMap((row) => row.triggers.flatMap((trigger) => (trigger.kind === 'plugin' ? [trigger.accountId] : [])));
     const pluginAccounts = pluginIds.length ? await this.plugins.accountsByIds(workspaceId, pluginIds) : new Map();
     const [teams, projects, users, today, last] = await Promise.all([
@@ -649,7 +720,9 @@ export class RoutinesService {
             }
           }
         }),
-        limits: { maxRunsPerDay: row.maxRunsPerDay },
+        limits: { maxLanesAtOnce: row.maxLanesAtOnce, maxRunsPerDay: row.maxRunsPerDay },
+        ...lanesOf(row, teams, names),
+        combinedInto: row.combinedIntoId ? { id: row.combinedIntoId, name: combined.get(row.combinedIntoId) ?? null } : null,
         state: row.state,
         pausedReason: row.pausedReason,
         pausedAt: row.pausedAt,
@@ -666,6 +739,36 @@ export class RoutinesService {
       };
     });
   }
+}
+
+/** The people a routine's lanes and keeper name. */
+function keepersOf(row: Routine): string[] {
+  const keeper = row.keeper ? [row.keeper.userId, ...(row.keeper.backupUserId ? [row.keeper.backupUserId] : [])] : [];
+  return [...keeper, ...row.lanes.flatMap((lane) => (lane.keeperId ? [lane.keeperId] : []))];
+}
+
+/** A routine's lanes and keeper as clients see them (contracts/routines.md, "Lanes", "Keeper"). */
+function lanesOf(row: Routine, teams: Map<string, TeamFolder>, names: Map<string, string>): Pick<RoutineDto, 'lanes' | 'keeper'> {
+  const person = (userId: string) => ({ userId, name: names.get(userId) ?? 'Former member' });
+  return {
+    lanes: row.lanes.map((lane) => {
+      const team = teams.get(lane.teamId);
+      return {
+        id: lane.id,
+        name: lane.name,
+        folder: team ? { teamId: lane.teamId, projectId: null, name: team.name, path: `/${team.name}` } : null,
+        keeper: lane.keeperId ? person(lane.keeperId) : null,
+        inputs: lane.inputs.map((input) => ({ name: input.name, value: input.value })),
+      };
+    }),
+    keeper: row.keeper
+      ? {
+          ...person(row.keeper.userId),
+          backup: row.keeper.backupUserId ? person(row.keeper.backupUserId) : null,
+          deadline: row.keeper.deadline ? { time: row.keeper.deadline.time, day: row.keeper.deadline.day, timeZone: row.keeper.deadline.timeZone } : null,
+        }
+      : null,
+  };
 }
 
 /**
