@@ -55,7 +55,8 @@ import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunStorageService } from './run-storage.service.js';
-import { isActiveStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
+import { RunSweeps } from './run-sweeps.js';
+import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
 
@@ -216,6 +217,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
     private readonly runStorage: RunStorageService,
+    // Other modules' sweeps, with this one's: the swarms module's (contracts/agent-swarms.md, "Stuck helpers").
+    private readonly extraSweeps: RunSweeps,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -643,11 +646,23 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'run.rerouted':
       case 'run.waiting':
         return { data };
+      // Runs that start runs (contracts/agent-swarms.md, "Events"): the API writes them as they are
+      // kept. The swarms module changes the runs' status itself (a park, a wake), under its own locks.
+      case 'helper.started':
+      case 'helper.updated':
+      case 'helper.ended':
+      case 'run.waiting_helpers':
+      case 'run.woken':
+      case 'run.follow_up':
+        return { data };
       case 'run.stopped': {
         await this.cancelApprovals(client, run.id);
         const by = cleanPerson(data.by);
-        const changes: Record<string, ColumnValue> = isActiveStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
+        // A lead waiting for its helpers is still going: it stops too.
+        const changes: Record<string, ColumnValue> = isGoingStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
         if (data.reason === 'moved') return { changes, data: { by, reason: 'moved', movedTo: data.movedTo } };
+        // A helper its lead's stop or end stopped (contracts/agent-swarms.md, "Stopping").
+        if (data.reason === 'lead_stopped' || data.reason === 'lead_ended') return { changes, data: { by, reason: data.reason } };
         // Its workspace was suspended (contracts/product-api.md, "Suspended workspaces").
         return { changes, data: data.reason === 'workspace_suspended' ? { by, reason: 'workspace_suspended' } : { by } };
       }
@@ -928,6 +943,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     await this.sweepHooks(client);
     await this.sweepMcpCards(client);
     await this.sweepResumes(client);
+    await this.extraSweeps.run();
   }
 
   /**
@@ -992,11 +1008,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   /**
    * Fails runs no runner picked up in time, so they don't wait forever. Runs sent to a remote runner
    * are the runners' sweep's, which names the runner (src/runners/services/runner-sweeps.service.ts).
+   * A lead woken from waiting for its helpers counts from its wake.
    */
   private async sweepQueued(client: pg.Client): Promise<void> {
     const { rows } = await client.query<{ id: string }>(
       `SELECT "id" FROM "runs" WHERE "status" = 'queued' AND "finished_at" IS NULL AND "runner_id" IS NULL
-       AND "created_at" < now() - make_interval(mins => $1) LIMIT 100`,
+       AND COALESCE("woken_at", "created_at") < now() - make_interval(mins => $1) LIMIT 100`,
       [QUEUE_TIMEOUT_MINUTES],
     );
     for (const { id } of rows) {

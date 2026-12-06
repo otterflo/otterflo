@@ -44,6 +44,14 @@ export const RUN_EVENT_TYPES = [
   // The API's own, from placing (contracts/run-locations.md, "Fields and events").
   'run.rerouted',
   'run.waiting',
+  // The API's own, for runs that start runs (contracts/agent-swarms.md, "Events"): a lead's helpers
+  // on its events, its park and wake, and a lead's message on a helper's events.
+  'helper.started',
+  'helper.updated',
+  'helper.ended',
+  'run.waiting_helpers',
+  'run.woken',
+  'run.follow_up',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

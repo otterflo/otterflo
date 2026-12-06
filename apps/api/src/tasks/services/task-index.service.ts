@@ -5,7 +5,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { safeJson, safeText } from '../../common/lib/safe-text.js';
 import { decodeText } from '../../mcp/lib/paths.js';
 import { type ParsedProjectFile, parseProjectFile } from '../lib/project-file.js';
-import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
+import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { Author, StorageNode } from '../../storage/lib/storage.types.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
@@ -186,7 +186,8 @@ const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path,
   ar.person_email AS running_person_email, ar.created_at AS running_created_at,
   lr.status AS last_run_status, lr.changed_files AS last_run_changed_files`;
 
-const ACTIVE_STATUSES = `ARRAY[${ACTIVE_RUN_STATUSES.map((s) => `'${s}'`).join(',')}]::text[]`;
+// A lead waiting for the agents it started is still on its task (contracts/agent-swarms.md, "Run").
+const ACTIVE_STATUSES = `ARRAY[${GOING_RUN_STATUSES.map((s) => `'${s}'`).join(',')}]::text[]`;
 
 // An ID is bound to one team folder (`task_ids`): the one whose key issued it. The file that owns
 // it there is its registered file, or, when that one is gone, the file there that claimed the ID

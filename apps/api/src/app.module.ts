@@ -43,6 +43,7 @@ import { SeatsModule } from './seats/seats.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
+import { SwarmsModule } from './swarms/swarms.module.js';
 import { SearchModule } from './search/search.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
@@ -113,6 +114,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     TasksModule,
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
     RunsModule,
+    // Runs that start runs: a lead's helpers, supervised from the database (contracts/agent-swarms.md).
+    SwarmsModule,
     ApprovalsModule,
     // The Inbox's reviews and each person's "done" state.
     InboxModule,

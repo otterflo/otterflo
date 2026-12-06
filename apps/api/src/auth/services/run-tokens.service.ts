@@ -93,6 +93,8 @@ export class RunTokensService {
     )) as Array<Record<string, unknown> & RunPerson>;
     const row = rows[0];
     if (!row || row.started_by !== claims.sub || row.workspace_id !== claims.ws) throw unauthorized('This run token is not valid.');
+    // A lead waiting for the agents it started holds nothing: its token works again once it is woken (contracts/agent-swarms.md, "Run").
+    if (String(row.status) === 'waiting_helpers') throw unauthorized('This run is waiting for the agents it started.');
     if (!isActiveStatus(String(row.status))) throw unauthorized('This run has ended, so its token no longer works.');
     const record = rowToRun(row);
     record.workspace = {

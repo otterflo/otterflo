@@ -66,6 +66,7 @@ const RUN_STATUS_TEXT: Record<string, string> = {
   queued: 'waiting to start',
   running: 'working',
   waiting_approval: 'waiting for an approval',
+  waiting_helpers: 'waiting for the agents it started',
   finished: 'finished',
   failed: 'failed',
   stopped: 'stopped',

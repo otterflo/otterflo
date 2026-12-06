@@ -35,7 +35,11 @@ export type ErrorCode =
   | 'plan_limit'
   | 'storage_in_use'
   // Billing (contracts/plans-and-billing.md): a top-up the card declined.
-  | 'payment_failed';
+  | 'payment_failed'
+  // Runs that start runs (contracts/agent-swarms.md, "Errors"): the helper tools' codes, also on REST.
+  | 'helpers_off' | 'depth' | 'limit_total' | 'limit_retries' | 'helper_budget'
+  | 'scope_overlap' | 'scope_outside' | 'scope_held' | 'agent_unavailable' | 'agent_off' | 'mode_above_lead'
+  | 'team' | 'place' | 'plan_not_allowed' | 'ended' | 'stopped_by_person';
 
 /** An error with a contract code. Extra `details` are added next to `code` and `message`. */
 export class AppError extends HttpException {

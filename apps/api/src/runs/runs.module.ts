@@ -23,6 +23,9 @@ import { RunEventsConsumer } from './services/run-events.consumer.js';
 import { RunEventsHub } from './services/run-events.hub.js';
 import { RunHoldsService } from './services/run-holds.service.js';
 import { RunHooks } from './services/run-hooks.js';
+import { RunSweeps } from './services/run-sweeps.js';
+import { RunCascades } from './services/run-cascades.js';
+import { RunFields } from './services/run-fields.js';
 import { RunStreamsService } from './services/run-streams.service.js';
 import { RunContextParts } from './services/run-context-parts.js';
 import { CheckFixes } from './services/check-fixes.js';
@@ -102,10 +105,15 @@ import { SeatsModule } from '../seats/seats.module.js';
     CheckFixes,
     // The runs at work a person can open: the web app's Running list.
     ActiveRunsService,
+    // Seams for runs that start runs (contracts/agent-swarms.md): the swarms module's sweep, stop cascade and Run fields.
+    RunSweeps,
+    RunCascades,
+    RunFields,
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).
   // RunStorageService: the plugins module keeps a task run to its team's accounts (contracts/plugins.md, "Task runs").
-  exports: [RemoteEventMasks, RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes, RunStorageService],
+  // RunSweeps, RunCascades, RunFields: the swarms module sweeps, stops a lead's helpers with it, and fills in a Run's swarm fields.
+  exports: [RemoteEventMasks, RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes, RunStorageService, RunSweeps, RunCascades, RunFields],
 })
 export class RunsModule {}

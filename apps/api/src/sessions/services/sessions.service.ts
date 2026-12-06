@@ -10,7 +10,7 @@ import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
-import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
+import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { parseTaskId } from '../../tasks/lib/task-file.js';
 import { namedTaskWorkspace, onlyWorkspace } from '../../tasks/lib/task-workspace.js';
@@ -412,7 +412,7 @@ export class SessionsService {
   private async drop(keys: string[]): Promise<void> {
     const sessions = await this.sessions.find({ where: { key: In(keys), endedAt: IsNull() }, select: { id: true } });
     if (!sessions.length) return;
-    if (await this.runs.exists({ where: { sessionId: In(sessions.map((session) => session.id)), status: In([...ACTIVE_RUN_STATUSES]) } })) {
+    if (await this.runs.exists({ where: { sessionId: In(sessions.map((session) => session.id)), status: In([...GOING_RUN_STATUSES]) } })) {
       throw conflict('A run is still working in this session. Wait for it to finish, or stop it, then start fresh.');
     }
     for (const session of sessions) await this.end(session.id, 'start_fresh');

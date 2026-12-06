@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RunEventsConsumer, isPoisonError, isTransientError } from '../run-events.consumer.js';
 import { RunHooks } from '../run-hooks.js';
+import { RunSweeps } from '../run-sweeps.js';
 
 const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const userId = '0b9c6c1e-1111-4222-8333-944455556666';
@@ -98,6 +99,7 @@ function consumerWith(deliveries = 1) {
     { personUses: vi.fn(async () => []), recordedPersonUses: vi.fn(async () => []) } as never,
     { forStep: vi.fn(async () => ({ accounts: [], unplaced: true })), ownAmong: vi.fn(async () => []), forTaskStep: vi.fn(async () => null) } as never,
     { pluginAccountsNow: vi.fn(async () => []) } as never,
+    new RunSweeps(),
   );
   const redis = {
     xack: vi.fn(async () => 1),

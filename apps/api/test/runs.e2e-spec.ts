@@ -136,6 +136,8 @@ describe('agent runs (e2e)', () => {
       runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
       // Posts and the session (contracts/agent-runs.md): off until an owner or admin turns it on.
       agentPosts: false,
+      // Runs that start runs (contracts/agent-swarms.md, "Limits"): the decided defaults.
+      helpers: { enabled: true, maxPerLead: 8, maxAtOnce: 4, maxDepth: 1, retries: 2, routines: { maxPerLead: 4, maxAtOnce: 2 }, plans: 'allowed' },
       agents: expect.arrayContaining([
         { id: 'otterflo', name: 'Otterflo', harness: 'otterflo', builtIn: true, enabled: true },
         { id: 'codex', name: 'Codex', harness: 'codex', builtIn: false, enabled: false },
@@ -154,6 +156,14 @@ describe('agent runs (e2e)', () => {
     const off = await owner.agent.patch(path).send({ defaultAgent: 'codex' }).expect(400);
     expect(off.body.error.message).toMatch(/Codex isn't available/);
     await owner.agent.patch(path).send({ defaultBudget: { maxCostCents: 0, maxMinutes: 10 } }).expect(400);
+    // Runs that start runs: a value left out stays, values above a column's most answer 400, null goes back to the defaults.
+    const limited = await owner.agent.patch(path).send({ helpers: { maxPerLead: 20, routines: { maxAtOnce: 3 }, plans: 'off' } }).expect(200);
+    expect(limited.body.helpers).toEqual({ enabled: true, maxPerLead: 20, maxAtOnce: 4, maxDepth: 1, retries: 2, routines: { maxPerLead: 4, maxAtOnce: 3 }, plans: 'off' });
+    const over = await owner.agent.patch(path).send({ helpers: { maxAtOnce: 17 } }).expect(400);
+    expect(over.body.error.message).toBe('helpers.maxAtOnce can be at most 16.');
+    await member.agent.patch(path).send({ helpers: { enabled: false } }).expect(403);
+    expect((await member.agent.get(path).expect(200)).body.helpers.maxPerLead).toBe(20);
+    expect((await owner.agent.patch(path).send({ helpers: null }).expect(200)).body.helpers).toMatchObject({ maxPerLead: 8, plans: 'allowed', routines: { maxAtOnce: 2 } });
     // Back to the built-in model, for the runs below.
     await owner.agent.patch(path).send({ defaultModel: null }).expect(200);
   });
