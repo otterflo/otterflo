@@ -7,6 +7,7 @@ import { RunnersModule } from '../runners/runners.module.js';
 import { Run } from '../runs/entities/run.entity.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SandboxTimeModule } from '../sandbox-time/sandbox-time.module.js';
+import { SpendModule } from '../spend/spend.module.js';
 import { StorageModule } from '../storage/storage.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
@@ -48,6 +49,8 @@ import { SwarmsService } from './services/swarms.service.js';
     RunnersModule,
     // A plan helper's cloud machine (PlanHelpersService).
     MachinesModule,
+    // A lead run's pool is on its ledger row: reserved slices, and what a park gives back (contracts/spend.md).
+    SpendModule,
   ],
   controllers: [RunHelpersController, SwarmsController, SwarmTurnsInternalController, SwarmTurnsRemoteController],
   providers: [SwarmsService, SwarmTurnsService, SwarmSweepService, SwarmEstimateService, SwarmViewsService, RoutineHelperLimits, HelperRepoResults, PlanHelpersService],

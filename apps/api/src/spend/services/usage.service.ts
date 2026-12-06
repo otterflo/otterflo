@@ -81,12 +81,50 @@ export class UsageService {
       [workspaceId, month, own ? actor.userId : null],
     );
     const usage = withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers);
+    // A lead's row rolls up the runs its tree started (contracts/spend.md, "Usage").
+    withTrees(usage, await this.trees(usage.topRuns.map((run) => run.runId)));
     // Otterflo's sandbox time, where this server counts it (contracts/run-locations.md, "What people see").
     if (this.sandboxTime.on) withSandboxTime(usage, await this.sandboxTime.month(workspaceId, monthKey(month), own ? actor.userId : null));
     // While the deployment includes models: the workspace's included allowance and what used it (contracts/spend.md, "Included AI").
     const included = await this.ledger.includedUsage(workspaceId, month);
     return included ? { ...usage, included } : usage;
   }
+
+  /**
+   * The runs each of these started, at any depth (its helpers, their retries and follow-ups, and
+   * theirs), with what all of them and the run itself cost, whatever month each started in.
+   */
+  private async trees(runIds: readonly string[]): Promise<Map<string, TreeTotals>> {
+    if (!runIds.length) return new Map();
+    const rows: Array<{ top: string; helpers: number; cost: string | null }> = await this.dataSource.query(
+      `WITH RECURSIVE "tree" AS (
+         SELECT r."id" AS "top", r."id" FROM "runs" r WHERE r."id" = ANY($1::uuid[])
+         UNION ALL
+         SELECT t."top", c."id" FROM "runs" c JOIN "tree" t ON c."parent_run_id" = t."id"
+       )
+       SELECT t."top", (count(*) - 1)::int AS "helpers", sum(CASE WHEN s."money" THEN s."spent_cents" ELSE 0 END) AS "cost"
+       FROM "tree" t LEFT JOIN "run_spend" s ON s."run_id" = t."id"
+       GROUP BY t."top"`,
+      [runIds],
+    );
+    return new Map(rows.map((row) => [row.top, { helpers: row.helpers, costCents: Number(row.cost ?? 0) }]));
+  }
+}
+
+/** What a run's tree started and cost. */
+export interface TreeTotals {
+  helpers: number;
+  costCents: number;
+}
+
+/** Puts each top run's tree on its row: 0 and its own cost for a run that started none. Exported for unit tests. */
+export function withTrees(usage: UsageDto, trees: ReadonlyMap<string, TreeTotals>): UsageDto {
+  for (const run of usage.topRuns) {
+    const tree = trees.get(run.runId);
+    run.helpers = tree?.helpers ?? 0;
+    run.treeCostCents = tree && tree.helpers > 0 ? cents(Math.max(tree.costCents, run.costCents)) : run.costCents;
+  }
+  return usage;
 }
 
 /** A month's search answers, by person. */
@@ -197,6 +235,9 @@ export function summarize(rows: UsageRow[], options: { month: string; own: boole
       outputTokens: run.outputTokens,
       createdAt: row.created_at,
       contentHidden,
+      // Filled in for the top runs, from their trees (withTrees).
+      helpers: 0,
+      treeCostCents: run.costCents,
     });
   }
   const sorted = (map: Map<string, UsageGroupDto>) => [...map.values()].sort((a, b) => b.costCents - a.costCents || b.runs - a.runs);

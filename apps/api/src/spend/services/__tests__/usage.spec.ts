@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarize, type UsageRow } from '../usage.service.js';
+import { summarize, type UsageRow, withTrees } from '../usage.service.js';
 
 const row = (over: Partial<UsageRow>): UsageRow => ({
   id: 'r-1',
@@ -72,5 +72,39 @@ describe('usage totals', () => {
     });
     expect(usage.scope).toBe('own');
     expect(usage.totals).toMatchObject({ costCents: 0, inputTokens: 1_000, outputTokens: 200, unpricedRuns: 0 });
+  });
+});
+
+describe("a lead's row in topRuns", () => {
+  it('rolls up the runs its tree started, at any depth and in any month, and leaves the others as they cost', () => {
+    const usage = summarize(
+      [
+        row({ id: 'lead', spent_cents: '120.0000' }),
+        row({ id: 'helper', task_id: 'MKT-2', spent_cents: '41.5000' }),
+        row({ id: 'alone', task_id: 'MKT-3', spent_cents: '30.0000' }),
+      ],
+      { month: '2026-11', own: false, viewer: 'u-alex' },
+    );
+    // Every row starts as a run that started none.
+    expect(usage.topRuns.map((run) => [run.runId, run.helpers, run.treeCostCents])).toEqual([
+      ['lead', 0, 120],
+      ['helper', 0, 41.5],
+      ['alone', 0, 30],
+    ]);
+    // The tree's numbers: the lead started 3 runs (a retry and a helper's own helper among them), one in December.
+    withTrees(
+      usage,
+      new Map([
+        ['lead', { helpers: 3, costCents: 254.25 }],
+        ['helper', { helpers: 0, costCents: 41.5 }],
+      ]),
+    );
+    expect(usage.topRuns.map((run) => [run.runId, run.helpers, run.treeCostCents])).toEqual([
+      ['lead', 3, 254.25],
+      ['helper', 0, 41.5],
+      ['alone', 0, 30],
+    ]);
+    // Each helper still counts as its own run, and the list stays sorted by what each run cost itself.
+    expect(usage.totals).toMatchObject({ costCents: 191.5, runs: 3 });
   });
 });

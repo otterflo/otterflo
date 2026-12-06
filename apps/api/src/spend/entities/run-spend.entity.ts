@@ -29,9 +29,24 @@ export class RunSpend {
   @Column({ type: 'uuid', nullable: true })
   teamId: string | null;
 
-  /** The run that started this one (child runs, not built yet). */
+  /**
+   * A helper's lead: the run whose pool reserved its slice (contracts/spend.md, "Runs that start
+   * runs"). When the helper settles, its reservation there becomes what it was charged.
+   */
   @Column({ type: 'uuid', nullable: true })
   parentRunId: string | null;
+
+  /** A lead's: the slices its helpers going reserve from its pool, waiting ones included. */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  reservedCents: string;
+
+  /** A lead's: what its ended helpers were charged, out of its pool. */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  helpersSpentCents: string;
+
+  /** What the run spent before its last park: a woken lead's runner counts from zero, and the ledger adds this. */
+  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
+  claimBaseCents: string;
 
   /** False for runs on a person's own plan: they count tokens, never money. */
   @Column({ type: 'boolean', default: true })
@@ -49,7 +64,7 @@ export class RunSpend {
   @Column({ type: 'integer' })
   limitCents: number;
 
-  /** Every slice granted to the run, in cents. */
+  /** Every slice granted to the run, in cents, less what a park gave back unspent. */
   @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
   borrowedCents: string;
 

@@ -180,6 +180,15 @@ export function runUse(origin: RunOrigin): SecretUse {
   return origin.kind === 'chat' ? 'chats' : 'tasks_that_change_it';
 }
 
+/**
+ * A helper's kind of use is its lead's, the top lead's in a tree, never more (contracts/secrets.md,
+ * "Which runs"): a task lead's helpers change tasks, a chat lead's ask as in chats, a routine's are
+ * the routine's. `lead` is the top lead's origin, or null for a run no run started.
+ */
+export function treeUse(own: RunOrigin, lead: RunOrigin | null): SecretUse {
+  return runUse(lead ?? own);
+}
+
 /** Whether a secret's `uses` (and routines) cover a run of that use. */
 export function covers(secret: { uses: readonly string[]; routineIds: readonly string[] | null }, use: SecretUse, routineId: string | null): boolean {
   if (!secret.uses.includes(use)) return false;

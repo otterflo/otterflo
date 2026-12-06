@@ -299,4 +299,52 @@ describe("a lead's helpers in its events", () => {
     });
     expect(new RunEventsView(owner, [GENERAL]).view(event('helper.ended', { helper: finance, result: { status: 'finished' } })).data).toMatchObject({ result: { status: 'finished' } });
   });
+
+  it('count what the helpers used once the lead is woken with their results, and never send it on', () => {
+    // contracts/chat-sharing.md, "Results of the agents a run started": the API records their uses on `run.woken`.
+    const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');
+    const before = event('message.completed', { messageId: 'm1', text: 'Waiting for the numbers.' });
+    const woken = event('run.woken', {
+      reason: 'helpers',
+      helpers: [finance],
+      turn: 2,
+      roots: [FINANCE],
+      sourceUses: [{ sourceId: 's-ledger', audienceId: null, levelsId: 'l-1' }],
+      pluginUses: ['acc-stripe'],
+    });
+    const after = event('message.completed', { messageId: 'm2', text: 'Q4 is up 12%.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(before).data).toEqual(before.data);
+    expect(forMember.view(woken).data).toEqual({ reason: 'helpers', helpers: [{ hidden: true, team: 'Finance' }], turn: 2 });
+    expect(forMember.view(after).data).toMatchObject({ messageId: 'm2', hidden: true, sources: ['Finance'] });
+    expect(forMember.usedRoots()).toEqual([FINANCE]);
+    // A reader who opens Finance, sees the source and can use the account sees it all, without what the API recorded.
+    const ledgerSeen = { reader: { canSee: () => true, nameOf: () => 'Ledger' }, personUses: [], calls: [] };
+    const forOwner = new RunEventsView(owner, [], ledgerSeen, { canUse: () => true, nameOf: () => 'Acme' });
+    expect(forOwner.view(woken).data).toEqual({ reason: 'helpers', helpers: [finance], turn: 2 });
+    expect(forOwner.view(after).data).toEqual(after.data);
+    // An account the reader couldn't use hides what follows too, named.
+    const noAccount = new RunEventsView(owner, [], ledgerSeen, { canUse: () => false, nameOf: () => 'stripe@acme.example' });
+    noAccount.view(woken);
+    expect(noAccount.view(after).data).toMatchObject({ messageId: 'm2', hidden: true, plugins: ['stripe@acme.example'] });
+    // A wake stored before uses were recorded counts nothing.
+    const plain = new RunEventsView(member, [GENERAL, FINANCE]);
+    plain.view(event('run.woken', { reason: 'message', helpers: [], turn: 3 }));
+    expect(plain.view(after).data).toEqual(after.data);
+  });
+
+  it("hide a step that read a helper's result, and what follows, from a reader who couldn't open what the helper used", () => {
+    const tool = { name: 'get_helper_result', server: 'otterflo' };
+    const read = event('step.started', { stepId: 's1', tool, title: 'Read FIN-3', roots: [FINANCE], pluginUses: ['acc-stripe'] });
+    const after = event('message.completed', { messageId: 'm3', text: 'FIN-3 says Q4 is up 12%.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(read).data).toEqual({ stepId: 's1', hidden: true, source: 'Finance' });
+    expect(forMember.view(after).data).toMatchObject({ messageId: 'm3', hidden: true, sources: ['Finance'] });
+    const forOwner = new RunEventsView(owner, [], undefined, { canUse: () => false, nameOf: () => 'stripe@acme.example' });
+    expect(forOwner.view(read).data).toEqual({ stepId: 's1', hidden: true, plugin: 'stripe@acme.example' });
+    expect(forOwner.view(after).data).toMatchObject({ hidden: true, plugins: ['stripe@acme.example'] });
+    const everyone = new RunEventsView(owner, [], undefined, { canUse: () => true, nameOf: () => 'stripe@acme.example' });
+    expect(everyone.view(read).data).toEqual({ stepId: 's1', tool, title: 'Read FIN-3' });
+    expect(everyone.view(after).data).toEqual(after.data);
+  });
 });
