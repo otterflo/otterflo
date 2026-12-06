@@ -569,8 +569,12 @@ export class SwarmsService implements OnModuleInit {
       checked.push(one);
     }
 
-    // The slices, from the lead's pool.
-    const pool = swarm ? await this.views.pool(swarm, existing) : await this.newPool(lead, input.pool);
+    // The slices, from the lead's pool: a run's budget (its swarm's, or its own before its first helper), or a local agent's pool.
+    const pool = swarm
+      ? await this.views.pool(swarm, existing)
+      : lead.run
+        ? await this.views.pool({ leadRunId: lead.run.id, pool: null } as Swarm, [])
+        : await this.newPool(lead, input.pool);
     const sliced = planSlices(
       { budget: pool.budget, own: pool.own, reserved: pool.reserved, ended: pool.ended },
       checked.map((item) => item.budget),

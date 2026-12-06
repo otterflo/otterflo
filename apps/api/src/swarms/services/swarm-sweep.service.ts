@@ -70,13 +70,14 @@ export class SwarmSweepService implements OnModuleInit {
 
   /** Helpers whose run ended but whose row didn't hear (a lost hook), and claims whose start was lost. */
   private async reconcile(now: Date): Promise<number> {
-    const ended = await this.helpers
-      .createQueryBuilder('h')
-      .innerJoin('runs', 'r', 'r.id = h.run_id')
-      .where(`h.state IN ('pending', 'queued') AND r.finished_at IS NOT NULL`)
-      .take(BATCH)
-      .getMany();
-    for (const row of ended) await this.supervisor.helperEnded(row, row.runId!);
+    const ended: Array<{ id: string; run_id: string }> = await this.dataSource.query(
+      `SELECT h."id", h."run_id" FROM "swarm_helpers" h JOIN "runs" r ON r."id" = h."run_id"
+       WHERE h."state" IN ('pending', 'queued') AND r."finished_at" IS NOT NULL LIMIT ${BATCH}`,
+    );
+    for (const row of ended) {
+      const helper = await this.helpers.findOneBy({ id: row.id });
+      if (helper) await this.supervisor.helperEnded(helper, row.run_id);
+    }
     const lost = await this.dataSource.query(
       `UPDATE "swarm_helpers" SET "state" = 'pending' WHERE "state" = 'queued' AND "run_id" IS NULL AND "updated_at" < $1 RETURNING "id"`,
       [new Date(now.getTime() - LOST_START_MS)],
