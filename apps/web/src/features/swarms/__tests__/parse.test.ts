@@ -223,6 +223,11 @@ describe("In flight", () => {
     expect(raw.runs).toHaveLength(3);
   });
 
+  it("reads a local agent's swarm, which has no lead run", () => {
+    const raw = parseInFlightRaw({ leads: [{ swarm: { id: "swarm-9" }, lead: null, agent: { id: "claude-code", name: "Claude Code" }, device: "Alex's MacBook Pro", helpers: [] }] });
+    expect(raw.leads[0]).toMatchObject({ swarmId: "swarm-9", device: "Alex's MacBook Pro", run: { id: null, agent: { id: "claude-code", name: "Claude Code" }, budget: null }, spent: null });
+  });
+
   it("reads anything else as empty lists", () => {
     expect(parseInFlightRaw(null)).toEqual({ cards: [], leads: [], pullRequests: [], runs: [] });
     expect(parseInFlightRaw({ leads: [{ swarm: {} }], pullRequests: [{ number: 3 }] })).toEqual({ cards: [], leads: [], pullRequests: [], runs: [] });

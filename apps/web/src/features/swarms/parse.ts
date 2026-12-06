@@ -477,7 +477,7 @@ function inFlightLead(value: unknown): InFlightLead | null {
     swarmId,
     run: {
       id: str(lead?.id),
-      agent: agentRef(lead?.agent) ?? { id: "", name: "" },
+      agent: agentRef(lead?.agent) ?? agentRef(data.agent) ?? { id: "", name: "" },
       title: str(lead?.title) ?? str(data.title) ?? "",
       chatId: str(lead?.chatId),
       taskId: str(lead?.taskId),
