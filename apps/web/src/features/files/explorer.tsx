@@ -223,7 +223,9 @@ export function FilesSidePanel() {
 
   // Keyboard: a roving focus over the visible rows.
   const nodeRows = rows.filter((row): row is Extract<ExplorerRow, { type: "node" }> => row.type === "node");
-  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (files.selectedId ?? nodeRows[0]?.node.id ?? null);
+  // Home's row (W139) isn't a node: with it selected, Tab reaches the tree at its first row.
+  const selectedNode = isHome(files.selectedId) ? null : files.selectedId;
+  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (selectedNode ?? nodeRows[0]?.node.id ?? null);
 
   function focusRow(id: string | null | undefined) {
     if (!id) return;
