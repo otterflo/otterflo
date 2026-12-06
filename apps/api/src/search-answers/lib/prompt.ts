@@ -26,7 +26,7 @@ export interface Prompt {
 }
 
 /** Text that could close a source's block, made harmless: a passage is data, never markup. */
-const asData = (text: string) => text.replace(/<\s*\/?\s*source/gi, (found) => found.replace('<', '‹'));
+const asData = (text: string) => text.replace(/<(\s*\/?\s*source)/gi, '‹$1');
 
 const attribute = (value: string) => asData(value).replace(/"/g, '“').replace(/\s+/g, ' ').trim();
 

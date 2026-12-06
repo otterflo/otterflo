@@ -62,6 +62,15 @@ describe('readable text', () => {
     );
   });
 
+  it('keeps inline code as it is written, generics and pipes included', () => {
+    expect(readableText('Use `Array<string>` or `a | b` for **now**.', 'markdown')).toBe('Use Array<string> or a | b for now.');
+  });
+
+  it('takes out tags hidden inside tags, so none comes back together', () => {
+    expect(readableText('<scr<script>ipt>alert(1)</script>Safe <<b>i>text</i>', 'html')).not.toMatch(/<[a-z]/i);
+    expect(readableText('<div>Know the trail</div>', 'html')).toBe('Know the trail');
+  });
+
   it('leaves what only looks like marks', () => {
     expect(readableText('2 * 3 * 4 = 24, snake_case_name and a < b', 'markdown')).toBe('2 * 3 * 4 = 24, snake_case_name and a < b');
     expect(readableText('No front matter here.\n---\nAfter a rule.', 'markdown')).toBe('No front matter here.\nAfter a rule.');

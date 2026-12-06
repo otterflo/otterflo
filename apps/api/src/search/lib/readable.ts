@@ -42,16 +42,25 @@ const BLOCK_TAGS =
 const BLOCK_TAG = new RegExp(`<\\/?(?:${BLOCK_TAGS})\\b[^>]*>`, 'gi');
 const ANY_TAG = /<\/?[a-z][a-z0-9-]*\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 
-/** HTML as its words: no comments, scripts, styles or tags; entities decoded. */
+/**
+ * HTML as its words: no comments, scripts, styles or tags; entities decoded. Tags are taken out
+ * until none is left, so one hidden inside another (`<<b>i>`) can't come back together. The words
+ * are only ever shown as text, never as HTML.
+ */
 function readableHtml(text: string): string {
-  return decodeEntities(
-    text
+  let words = text;
+  for (let pass = 0; pass < 8; pass++) {
+    const before = words;
+    words = words
       .replace(/<!--[\s\S]*?(?:-->|$)/g, ' ')
       .replace(/<(script|style|template|noscript)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, ' ')
       .replace(/<!doctype[^>]*>/gi, ' ')
       .replace(BLOCK_TAG, '\n')
-      .replace(ANY_TAG, ''),
-  );
+      .replace(ANY_TAG, '');
+    if (words === before) break;
+  }
+  // What is left of a tag after eight passes is markup still: its opening bracket goes.
+  return decodeEntities(words.replace(/<(?=[a-z!/?])/gi, ''));
 }
 
 /** A table's divider row: `| --- | :---: |`. */
@@ -60,9 +69,12 @@ const FENCE = /^\s{0,3}(`{3,}|~{3,})/;
 const RULE = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 const SETEXT = /^\s{0,3}(=+|-+)\s*$/;
 
-/** One line of Markdown, outside code blocks, as its words. */
+/** One line of Markdown, outside code blocks, as its words. Inline code stays as it is written. */
 function markdownLine(line: string): string {
+  // Inline code is set aside first, so `Array<string>` is never read as a tag. NUL never reaches the index's text.
+  const codes: string[] = [];
   let text = line
+    .replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_whole, _ticks: string, code: string) => `\u0000${codes.push(code.trim()) - 1}\u0000`)
     // Headings, quotes, list markers and checklist boxes at the start.
     .replace(/^\s{0,3}#{1,6}\s+/, '')
     .replace(/\s+#+\s*$/, '')
@@ -89,14 +101,14 @@ function markdownLine(line: string): string {
   }
   return (
     text
-      // Emphasis, strikethrough and inline code marks; the words stay.
+      // Emphasis and strikethrough marks; the words stay.
       .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
       .replace(/(?<![\p{L}\p{N}*\\])\*(?=\S)([^*\n]*?\S)\*(?![\p{L}\p{N}*])/gu, '$1')
       .replace(/(?<![\p{L}\p{N}_\\])_(?=\S)([^_\n]*?\S)_(?![\p{L}\p{N}_])/gu, '$1')
       .replace(/~~(?=\S)([\s\S]*?\S)~~/g, '$1')
-      .replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_whole, _ticks: string, code: string) => code.trim())
       // Backslash escapes.
       .replace(/\\([\\`*_{}[\]()#+\-.!|>~])/g, '$1')
+      .replace(/\u0000(\d+)\u0000/g, (_whole, index: string) => codes[Number(index)] ?? '')
   );
 }
 
