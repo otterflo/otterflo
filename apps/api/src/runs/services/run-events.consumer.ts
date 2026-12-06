@@ -56,6 +56,7 @@ import { rowToRun, toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunStorageService } from './run-storage.service.js';
 import { RunSweeps } from './run-sweeps.js';
+import { RunEventListeners } from './run-event-listeners.js';
 import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
@@ -219,6 +220,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly runStorage: RunStorageService,
     // Other modules' sweeps, with this one's: the swarms module's (contracts/agent-swarms.md, "Stuck helpers").
     private readonly extraSweeps: RunSweeps,
+    // Other modules hear some stored events: the swarms module's helpers (contracts/agent-swarms.md, "Events").
+    private readonly listeners: RunEventListeners,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -361,6 +364,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     }
     await this.redis!.xack(RUN_EVENTS_STREAM, RUN_EVENTS_GROUP, streamId);
     if (stored.event) await this.hub.publish(liveEvent(stored.event)).catch((error: unknown) => this.logger.warn(`Run events: ${describe(error)}`));
+    if (stored.event) this.listeners.stored(stored.event);
     if (stored.ended) this.queueHook(stored.ended);
   }
 

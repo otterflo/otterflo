@@ -13,11 +13,16 @@ export interface RunContextExtras {
    * A lead's or a helper's part (contracts/agent-swarms.md, "Runner protocol"): `{ role, depth,
    * canStartHelpers, helper?, wake? }`, or null for a run that neither leads nor helps.
    */
-  swarm: Record<string, unknown> | null;
-  /** A woken lead's: the conversation before the run, then the run's own turns. Left out: the run's own `history`. */
-  history?: Array<{ role: 'user' | 'assistant'; content: string; name: string }>;
+  swarm: object | null;
   /** A lead's: what its pool has left for its own work. Left out: the run's own `budget`. */
   budget?: { maxCostCents: number; maxMinutes: number };
+}
+
+/** A `history` entry, as the run context carries it. */
+export interface HistoryEntry {
+  role: 'user' | 'assistant';
+  content: string;
+  name: string;
 }
 
 export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, swarm: null };
@@ -33,6 +38,19 @@ type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: bool
 export class RunContextParts {
   private readonly parts = new Map<keyof RunContextExtras, Part<keyof RunContextExtras>>();
   private readonly noteParts: Array<(run: Run, options: { remote: boolean }) => Promise<string[]>> = [];
+  private historyPart: ((run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>) | null = null;
+
+  /**
+   * What another module adds to a run's `history`, after the run's own (the chat's earlier
+   * messages): a woken lead's earlier turns (contracts/agent-swarms.md, "Runner protocol").
+   */
+  setHistory(part: (run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>): void {
+    this.historyPart = part;
+  }
+
+  async history(run: Run, base: HistoryEntry[]): Promise<HistoryEntry[]> {
+    return this.historyPart ? this.historyPart(run, base) : base;
+  }
 
   set<K extends keyof RunContextExtras>(key: K, part: Part<K>): void {
     this.parts.set(key, part as Part<keyof RunContextExtras>);

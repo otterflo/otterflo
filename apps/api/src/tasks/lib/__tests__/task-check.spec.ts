@@ -8,7 +8,13 @@ describe('checkTaskText', () => {
       task: true,
       error: null,
       recovered: true,
-      fields: { id: 'MKT-12', title: 'Fix: login', status: 'in_progress', priority: 'none', assignee: 'agent:claude-code', reviewer: null, labels: [], due: null, design: null },
+      fields: { id: 'MKT-12', title: 'Fix: login', status: 'in_progress', priority: 'none', assignee: 'agent:claude-code', reviewer: null, labels: [], due: null, design: null, parent: null },
+    });
+    // The task whose run started this one's agent, as the check reads it.
+    expect(checkTaskText('/Engineering/tasks/DEV-13 Table.md', '---\nid: DEV-13\ntitle: Table\nparent: dev-12\n---\n').fields).toMatchObject({ parent: 'DEV-12' });
+    expect(checkTaskText('/Engineering/tasks/DEV-13 Table.md', '---\nid: DEV-13\ntitle: Table\nparent: soon\n---\n')).toMatchObject({
+      error: 'The parent "soon" isn\'t a task ID. Write it like DEV-12, or remove the line.',
+      fields: { parent: null },
     });
     const broken = checkTaskText('/Marketing/Spring launch/tasks/Notes.md', '---\ntitle: Notes\nstatus: whenever\n---\n');
     expect(broken).toMatchObject({ task: true, recovered: false, fields: { id: null, title: 'Notes', status: null } });

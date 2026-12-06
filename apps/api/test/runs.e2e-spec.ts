@@ -276,6 +276,8 @@ describe('agent runs (e2e)', () => {
         run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
         // A local session's card names its agent here instead (contracts/agents-anywhere.md, "Attribution").
         agent: null,
+        // Not a card of an agent another run started (contracts/agent-swarms.md, "Approvals").
+        lead: null,
       },
     ]);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/approvals`).expect(200)).body).toEqual([]);

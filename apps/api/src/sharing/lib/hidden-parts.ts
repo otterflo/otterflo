@@ -414,6 +414,14 @@ export class RunEventsView {
     return { ...data, paths: strings(data.paths).filter((path) => canOpenPath(path, this.reader)) };
   }
 
+  /** A helper row as this reader may see it: whole, or `{ hidden: true, team }` when they can't open its task. */
+  private helperFor(value: unknown): Record<string, unknown> {
+    const helper = (value && typeof value === 'object' ? value : {}) as { task?: { path?: unknown; team?: unknown } };
+    const path = typeof helper.task?.path === 'string' ? helper.task.path : '';
+    if (path && canOpenPath(path, this.reader)) return helper as Record<string, unknown>;
+    return { hidden: true, team: typeof helper.task?.team === 'string' ? helper.task.team : '' };
+  }
+
   view(event: StoredRunEvent): StoredRunEvent {
     const data = event.data;
     switch (event.type) {
@@ -509,6 +517,19 @@ export class RunEventsView {
         const run = data.run && typeof data.run === 'object' ? (data.run as RunDto) : null;
         const shown = withoutRoots(data);
         return run ? { ...event, data: { ...shown, run: runFor(run, this.used, this.reader, this.contentHidden()) } } : { ...event, data: shown };
+      }
+      // A lead's helpers (contracts/agent-swarms.md, "Who sees a helper"): a reader who can't open a
+      // helper's task gets its row as `{ hidden: true, team }`, and nothing of what it brought back.
+      case 'helper.started':
+      case 'helper.updated':
+      case 'helper.ended': {
+        const helper = this.helperFor(data.helper);
+        if (!helper.hidden) return event;
+        return { ...event, data: { helper } };
+      }
+      case 'run.woken': {
+        const helpers = Array.isArray(data.helpers) ? data.helpers.map((helper) => this.helperFor(helper)) : [];
+        return { ...event, data: { ...data, helpers } };
       }
       case 'run.finished':
       case 'run.failed': {

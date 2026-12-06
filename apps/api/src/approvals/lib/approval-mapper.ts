@@ -21,6 +21,8 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
     plugin: approval.plugin ?? null,
     run: run ? { kind: run.kind, chatId: run.chatId, taskId: run.taskId, agent: { id: run.agent.id, name: run.agent.name } } : null,
     agent: run ? null : (approval.agent ?? null),
+    // A helper's card is grouped under its lead in the Inbox: ApprovalsService fills it in.
+    lead: null,
   };
 }
 

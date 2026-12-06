@@ -80,6 +80,7 @@ import {
   type RunMode,
   type RunModel,
   type RunStatus,
+  type RunTree,
   type RunWhere,
   macIdOf,
   serverIdOf,
@@ -208,6 +209,8 @@ export interface StartRunInput {
    * and My files"). Ignored for every other kind of run.
    */
   myFiles?: boolean;
+  /** A helper's place in its tree: the run that started it, the top lead, its depth and its swarm (contracts/agent-swarms.md). */
+  tree?: RunTree | null;
 }
 
 /** A run that was checked and filled in with the workspace's defaults, ready to save, with who it charges. */
@@ -233,6 +236,10 @@ export type PreparedRun = Pick<
   | 'runnerId'
   | 'writeScope'
   | 'myFiles'
+  | 'parentRunId'
+  | 'rootRunId'
+  | 'depth'
+  | 'swarmId'
 > & { charge: RunCharge; placement?: PlacementRecord | null };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
@@ -536,6 +543,10 @@ export class RunsService {
       posts: input.kind === 'fix' ? false : settings.agentPosts,
       writeScope: input.writeScope ?? null,
       myFiles: input.kind === 'chat' && input.myFiles === true,
+      parentRunId: input.tree?.parentRunId ?? null,
+      rootRunId: input.tree?.rootRunId ?? null,
+      depth: input.tree?.depth ?? 0,
+      swarmId: input.tree?.swarmId ?? null,
       charge,
       placement: placed.placement,
     };
@@ -803,6 +814,11 @@ export class RunsService {
     return user ? displayName(user) : run.startedBy;
   }
 
+  /** The run still going in a chat (the newest, if several), a lead waiting for its helpers included, or null. */
+  async goingInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<Run | null> {
+    return manager.findOne(Run, { where: { chatId, status: In([...GOING_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
+  }
+
   /** Whether a run is still going in a chat (a lead waiting for its helpers too). */
   async activeInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
     return manager.existsBy(Run, { chatId, status: In([...GOING_RUN_STATUSES]) });
@@ -1047,6 +1063,8 @@ export class RunsService {
     // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
     if (run.myFiles && run.kind === 'chat') parts.notes.push(MY_FILES_NOTE);
     const extras = await this.contextParts.for(run, { remote });
+    // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
+    const fullHistory = await this.contextParts.history(run, history);
     // Other modules' lines: the repos a chat run didn't get (contracts/github.md, "Chats").
     parts.notes.push(...(await this.contextParts.notes(run, { remote })));
     return {
@@ -1054,7 +1072,7 @@ export class RunsService {
       instruction: instructionOf(parts),
       instructionParts: parts,
       attachments: attached,
-      history,
+      history: fullHistory,
       model: { ...runModel, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
       // a remote runner's sandbox reaches the public relay path through its runner.

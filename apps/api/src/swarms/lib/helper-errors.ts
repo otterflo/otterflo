@@ -54,7 +54,7 @@ export function helperError(code: HelperErrorCode, message: string, details?: Re
 }
 
 /** Whether an error carries one of the codes a helper tool answers with (its own, or a start check's). */
-export function isHelperToolError(error: unknown): error is AppError {
+export function isHelperToolError(error: unknown): boolean {
   return (
     error instanceof AppError &&
     ((HELPER_ERROR_CODES as readonly string[]).includes(error.code) || (PASSED_START_CODES as readonly string[]).includes(error.code))

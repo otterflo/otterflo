@@ -49,6 +49,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskChangeHooks,
   ],
   // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
-  exports: [TasksService, TaskToolsFactory, TaskChangeHooks],
+  // TaskAccessService, ProjectsService: the swarms module puts a lead's helper tasks in a team and project it names (contracts/agent-swarms.md).
+  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService],
 })
 export class TasksModule {}

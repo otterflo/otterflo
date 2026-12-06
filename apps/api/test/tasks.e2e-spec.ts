@@ -181,6 +181,9 @@ describe('team keys, projects and tasks (e2e)', () => {
         unreadFields: [],
         running: null,
         lastRun: null,
+        // Agents a run starts (contracts/agent-swarms.md): this task has no lead.
+        parent: null,
+        helperOf: null,
         description: 'Three emails.',
         version: 1,
         startedBy: null,
@@ -232,7 +235,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Alex Morgan' });
       expect(Object.keys(board[0]!).sort()).toEqual(
         [
-          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'path', 'priority',
+          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'helperOf', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'parent', 'path', 'priority',
           'projectId', 'rank', 'recovered', 'reviewer', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
         ].sort(),
       );

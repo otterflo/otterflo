@@ -26,6 +26,8 @@ import { RunHooks } from './services/run-hooks.js';
 import { RunSweeps } from './services/run-sweeps.js';
 import { RunCascades } from './services/run-cascades.js';
 import { RunFields } from './services/run-fields.js';
+import { RunEventListeners } from './services/run-event-listeners.js';
+import { WaitingRuns } from './services/waiting-runs.js';
 import { RunStreamsService } from './services/run-streams.service.js';
 import { RunContextParts } from './services/run-context-parts.js';
 import { CheckFixes } from './services/check-fixes.js';
@@ -109,11 +111,27 @@ import { SeatsModule } from '../seats/seats.module.js';
     RunSweeps,
     RunCascades,
     RunFields,
+    RunEventListeners,
+    WaitingRuns,
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).
   // RunStorageService: the plugins module keeps a task run to its team's accounts (contracts/plugins.md, "Task runs").
   // RunSweeps, RunCascades, RunFields: the swarms module sweeps, stops a lead's helpers with it, and fills in a Run's swarm fields.
-  exports: [RemoteEventMasks, RunsService, RunStreamsService, TaskRunsService, RunContextParts, CheckFixes, RunStorageService, RunSweeps, RunCascades, RunFields],
+  // RunEventListeners: the swarms module hears its helpers' events. WaitingRuns: the chats module wakes a waiting lead with a message.
+  exports: [
+    RemoteEventMasks,
+    RunsService,
+    RunStreamsService,
+    TaskRunsService,
+    RunContextParts,
+    CheckFixes,
+    RunStorageService,
+    RunSweeps,
+    RunCascades,
+    RunFields,
+    RunEventListeners,
+    WaitingRuns,
+  ],
 })
 export class RunsModule {}

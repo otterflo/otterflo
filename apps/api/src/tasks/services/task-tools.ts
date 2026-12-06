@@ -276,6 +276,8 @@ export class TaskTools {
       labels: task.labels,
       due: task.due,
       ...(task.design ? { design: task.design } : {}),
+      // The task whose run started this one's agent (contracts/agent-swarms.md, "Task").
+      ...(task.parent ? { parent: task.parent.id } : {}),
       team: task.teamId ? (names.teams.get(task.teamId) ?? null) : null,
       project: task.projectId ? (names.projects.get(task.projectId) ?? null) : null,
       path: task.path,

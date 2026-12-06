@@ -8,6 +8,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { WaitingRuns } from '../../runs/services/waiting-runs.js';
 import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
 import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
@@ -124,6 +125,8 @@ export class ChatsService {
     private readonly myFiles: MyFilesService,
     private readonly sessions: SessionsService,
     private readonly chatFiles: ChatFilesService,
+    // A message to a lead waiting for the agents it started wakes it (contracts/agent-swarms.md, "Waiting and waking").
+    private readonly waitingRuns: WaitingRuns,
   ) {}
 
   /**
@@ -421,12 +424,15 @@ export class ChatsService {
     const myFiles = input.agent?.myFiles === true || attachments.some((attachment) => attachment.myFile);
     const agentId =
       input.agent?.id ?? chat.agentId ?? (await this.agentSettings.resolved(chat.workspaceId)).defaultAgent ?? null;
-    const { message, run } = await this.dataSource.transaction(async (tx) => {
+    const { message, run, waiting } = await this.dataSource.transaction(async (tx) => {
       let run: Run | null = null;
       // Two messages sent at once take turns here, so only one starts a run; so does a deletion.
       const locked = await tx.findOne(Chat, { where: { id: chat.id }, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.deletedAt) throw notFound('Chat not found.');
-      if (agentId && (await this.runs.activeInChat(chat.id, tx))) {
+      // A lead waiting for the agents it started takes the message, and wakes with it.
+      const going = await this.runs.goingInChat(chat.id, tx);
+      const waiting = going?.status === 'waiting_helpers' ? going : null;
+      if (agentId && going && !waiting) {
         throw conflict('The agent is still working on the last message. Wait for it to finish, or stop it.');
       }
       const saved = await tx.save(
@@ -440,7 +446,10 @@ export class ChatsService {
           authorAgent: actorAgent(actor),
         }),
       );
-      if (agentId) {
+      if (waiting) {
+        saved.runId = waiting.id;
+        await tx.update(ChatMessage, { id: saved.id }, { runId: waiting.id });
+      } else if (agentId) {
         run = await this.runs.create(
           {
             workspaceId: chat.workspaceId,
@@ -465,10 +474,11 @@ export class ChatsService {
       // A chat its sender archived comes back to their list (contracts/product-api.md, "Pin, archive and delete").
       await tx.query(`UPDATE "chat_marks" SET "archived_at" = NULL WHERE "chat_id" = $1 AND "user_id" = $2 AND "archived_at" IS NOT NULL`, [chat.id, actor.userId]);
       await tx.query(`DELETE FROM "chat_marks" WHERE "chat_id" = $1 AND "user_id" = $2 AND "pinned_at" IS NULL AND "archived_at" IS NULL`, [chat.id, actor.userId]);
-      return { message: saved, run };
+      return { message: saved, run, waiting };
     });
     this.searchIndex.messagePosted(message.id);
     if (run) await this.runs.enqueue(run);
+    if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: input.content });
     return toMessageDto(message);
   }
 

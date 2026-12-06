@@ -80,6 +80,8 @@ export interface TaskRow {
   labels: string[];
   due: string | null;
   design: string | null;
+  /** The front matter's `parent`: the task whose run started this one's agent. */
+  parent: string | null;
   rank: string | null;
   error: string | null;
   /** The file read only by recovering a slip. */
@@ -112,6 +114,16 @@ export interface TaskRow {
   /** The task's newest agent run, of any status, and how many files it changed. */
   last_run_status: string | null;
   last_run_changed_files: number | string | null;
+  /** The parent task's title and team folder, from the file that owns its ID (the caller checks it may see it). */
+  parent_title: string | null;
+  parent_root_id: string | null;
+  /** The task's newest run that a lead started (contracts/agent-swarms.md, "Task"), if any. */
+  helper_run_id: string | null;
+  helper_swarm_id: string | null;
+  helper_lead_agent: { id?: string; name?: string } | null;
+  helper_lead_task_id: string | null;
+  helper_person_name: string | null;
+  helper_person_email: string | null;
   /** With `withTotal`: how many rows match, before the limit. */
   total_count?: number | string;
 }
@@ -153,6 +165,8 @@ export interface TaskQuery {
   assignee?: string;
   startedBy?: string;
   q?: string;
+  /** A task ID: only the tasks whose front matter names it as `parent` (a task lead's helper tasks). */
+  parent?: string;
   /** Only files that own their ID (not files without one, nor copies of another file's). */
   ownsId?: boolean;
   /** Only tasks without an agent run going on them (queued, running or waiting for approval). */
@@ -178,13 +192,16 @@ const PRIORITY_ORDER = `array_position(ARRAY[${TASK_PRIORITIES.map((p) => `'${p}
 
 // Lists leave the description out: it can be long, and no list shows it (`q` still searches it).
 const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path, t.version, t.task_id, t.task_number,
-  t.title, t.status, t.priority, t.assignee, t.reviewer, t.started_by, t.labels, t.due, t.design, t.rank, t.error,
+  t.title, t.status, t.priority, t.assignee, t.reviewer, t.started_by, t.labels, t.due, t.design, t.parent, t.rank, t.error,
   t.recovered, t.last_good_version, t.unread_fields, t.created_at, t.created_by, t.updated_at, t.updated_by, tm.id AS team_id, p.id AS project_id,
   COALESCE(own.node_id = t.node_id, false) AS owns_id,
   CASE WHEN own.node_id IS DISTINCT FROM t.node_id AND ti.root_id = t.root_id THEN own.path END AS duplicate_of,
   ar.id AS running_run_id, ar.agent_name AS running_agent_name, ar.person_name AS running_person_name,
   ar.person_email AS running_person_email, ar.created_at AS running_created_at,
-  lr.status AS last_run_status, lr.changed_files AS last_run_changed_files`;
+  lr.status AS last_run_status, lr.changed_files AS last_run_changed_files,
+  pt.title AS parent_title, pt.root_id AS parent_root_id,
+  hr.id AS helper_run_id, hr.swarm_id AS helper_swarm_id, hr.lead_agent AS helper_lead_agent, hr.lead_task_id AS helper_lead_task_id,
+  hr.person_name AS helper_person_name, hr.person_email AS helper_person_email`;
 
 // A lead waiting for the agents it started is still on its task (contracts/agent-swarms.md, "Run").
 const ACTIVE_STATUSES = `ARRAY[${GOING_RUN_STATUSES.map((s) => `'${s}'`).join(',')}]::text[]`;
@@ -216,7 +233,22 @@ const TASK_JOINS = `LEFT JOIN teams tm ON tm.root_id = t.root_id AND tm.workspac
     FROM runs r
     WHERE own.node_id = t.node_id AND r.workspace_id = t.workspace_id AND r.task_id = t.task_id
     ORDER BY r.created_at DESC, r.id DESC LIMIT 1
-  ) lr ON true`;
+  ) lr ON true
+  LEFT JOIN LATERAL (
+    SELECT po.title, po.root_id FROM task_ids pi
+    JOIN task_index po ON po.workspace_id = pi.workspace_id AND po.task_id = pi.task_id AND po.root_id = pi.root_id
+    WHERE t.parent IS NOT NULL AND pi.workspace_id = t.workspace_id AND pi.task_id = t.parent
+    ORDER BY (po.node_id = pi.node_id) DESC NULLS LAST, po.id_claimed_at NULLS LAST, po.node_id
+    LIMIT 1
+  ) pt ON true
+  LEFT JOIN LATERAL (
+    SELECT r.id, r.swarm_id, s.lead_agent, lead_run.task_id AS lead_task_id, u.name AS person_name, u.email AS person_email
+    FROM runs r JOIN users u ON u.id = r.started_by
+    JOIN swarms s ON s.id = r.swarm_id
+    LEFT JOIN runs lead_run ON lead_run.id = s.lead_run_id
+    WHERE own.node_id = t.node_id AND r.workspace_id = t.workspace_id AND r.task_id = t.task_id AND r.swarm_id IS NOT NULL
+    ORDER BY r.created_at DESC, r.id DESC LIMIT 1
+  ) hr ON true`;
 
 /** Runs a task's activity shows at most: the newest ones. */
 const ACTIVITY_RUNS = 200;
@@ -312,9 +344,9 @@ export class TaskIndexService {
          INSERT INTO task_index (node_id, workspace_id, root_id, parent_id, path, project_key, version, task_id, task_number,
            title, status, priority, assignee, started_by, labels, due, rank, description, error,
            created_at, created_by, updated_at, updated_by, indexed_at, id_claimed_at, event_seq,
-           recovered, last_good, last_good_version, unread_fields, reviewer, design)
+           recovered, last_good, last_good_version, unread_fields, reviewer, design, parent)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(),
-           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[], $32::text, $33::text)
+           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[], $32::text, $33::text, $34::text)
          ON CONFLICT (node_id) DO UPDATE SET
            root_id = EXCLUDED.root_id, parent_id = EXCLUDED.parent_id, path = EXCLUDED.path,
            project_key = EXCLUDED.project_key, version = EXCLUDED.version, task_id = EXCLUDED.task_id,
@@ -328,7 +360,7 @@ export class TaskIndexService {
              THEN COALESCE(task_index.id_claimed_at, EXCLUDED.id_claimed_at) ELSE EXCLUDED.id_claimed_at END,
            event_seq = GREATEST(task_index.event_seq, EXCLUDED.event_seq),
            recovered = EXCLUDED.recovered, last_good = EXCLUDED.last_good, last_good_version = EXCLUDED.last_good_version,
-           unread_fields = EXCLUDED.unread_fields, reviewer = EXCLUDED.reviewer, design = EXCLUDED.design
+           unread_fields = EXCLUDED.unread_fields, reviewer = EXCLUDED.reviewer, design = EXCLUDED.design, parent = EXCLUDED.parent
          WHERE task_index.version <= EXCLUDED.version
            AND (NOT $31::boolean OR task_index.last_good_version IS NOT DISTINCT FROM $30::int)
          RETURNING version`,
@@ -366,6 +398,7 @@ export class TaskIndexService {
           checked,
           clean(view.reviewer),
           clean(view.design),
+          clean(view.parent),
         ],
       );
       if (!(Array.isArray(stored) && stored.length)) {
@@ -795,6 +828,7 @@ export class TaskIndexService {
     if (query.assignee === 'none') add('t.assignee IS NULL');
     else if (query.assignee) add('t.assignee = $1', query.assignee);
     if (query.startedBy) add('t.started_by = $1', query.startedBy);
+    if (query.parent) add('t.parent = $1', query.parent);
     if (query.ownsId) add('own.node_id = t.node_id');
     if (query.idle) add('ar.id IS NULL');
     if (query.q?.trim()) {

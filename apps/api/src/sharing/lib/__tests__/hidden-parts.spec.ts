@@ -280,3 +280,23 @@ describe('My files in a shared chat (contracts/chat-sharing.md, "My files")', ()
     expect(attachmentFor(attachment, withMyFiles(owner, { own: null, names }), false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
   });
 });
+
+describe("a lead's helpers in its events", () => {
+  const helper = (path: string, team: string) => ({ helper: 'FIN-3', task: { id: 'FIN-3', title: 'Q4 numbers', path, team }, state: 'finished' });
+
+  it("show to readers who can open the helper's task, and as `{ hidden: true, team }` with nothing it brought back to the others", () => {
+    const view = new RunEventsView(member, [GENERAL]);
+    const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');
+    const design = helper('/Design/tasks/DES-4 Logo.md', 'Design');
+    expect(view.view(event('helper.started', { helper: design })).data).toEqual({ helper: design });
+    expect(view.view(event('helper.ended', { helper: finance, result: { status: 'finished', summary: 'Q4 is up 12%.' } })).data).toEqual({
+      helper: { hidden: true, team: 'Finance' },
+    });
+    expect(view.view(event('run.woken', { reason: 'helpers', helpers: [design, finance], turn: 2 })).data).toEqual({
+      reason: 'helpers',
+      helpers: [design, { hidden: true, team: 'Finance' }],
+      turn: 2,
+    });
+    expect(new RunEventsView(owner, [GENERAL]).view(event('helper.ended', { helper: finance, result: { status: 'finished' } })).data).toMatchObject({ result: { status: 'finished' } });
+  });
+});
