@@ -1534,3 +1534,152 @@ async fn live_off_answers_404() {
         other => panic!("expected 404, got {other:?}"),
     }
 }
+
+/// The rows behind rooms: one host holds a lease at a time, writes need the lease, and the sweep
+/// keeps what the contract keeps.
+#[tokio::test]
+async fn snapshot_rows_lease_and_sweep() {
+    use otterflo_storage::live::snapshots::{self, Snapshot};
+    let (app, _addr) = start(fast()).await;
+    let pool = &app.db.pool;
+    let marketing = app.root("Marketing").await;
+    let lease = Duration::from_secs(30);
+    let ws = app.workspace_id;
+
+    // One host at a time; the holder renews; a released lease goes to whoever asks.
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let held = snapshots::take_lease(pool, plan, ws, "a:4303", lease, 1, "whole")
+        .await
+        .unwrap()
+        .expect("a new room's lease");
+    assert!(held.state.is_none() && held.generation.is_none());
+    assert!(
+        snapshots::take_lease(pool, plan, ws, "b:4303", lease, 1, "whole")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let until = snapshots::renew(pool, plan, "a:4303", lease)
+        .await
+        .unwrap()
+        .expect("the holder renews");
+    assert!(until >= held.lease_until);
+    assert!(
+        snapshots::renew(pool, plan, "b:4303", lease)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let generation = Uuid::new_v4();
+    let written = |host: &'static str| {
+        snapshots::write(
+            pool,
+            plan,
+            host,
+            Snapshot {
+                generation: Some(generation),
+                version: 3,
+                body: "whole",
+                state: Some(b"\x00\x00"),
+                dirty: true,
+                editors: &[],
+                closed: true,
+            },
+        )
+    };
+    assert!(written("a:4303").await.unwrap());
+    assert!(!written("b:4303").await.unwrap());
+    // A release with a stale lease changes nothing; with the current one, the room is free.
+    snapshots::release(
+        pool,
+        plan,
+        "a:4303",
+        held.lease_until - chrono::Duration::seconds(1),
+    )
+    .await
+    .unwrap();
+    assert!(
+        snapshots::take_lease(pool, plan, ws, "b:4303", lease, 1, "whole")
+            .await
+            .unwrap()
+            .is_none()
+    );
+    snapshots::release(pool, plan, "a:4303", until)
+        .await
+        .unwrap();
+    let taken = snapshots::take_lease(pool, plan, ws, "b:4303", lease, 1, "whole")
+        .await
+        .unwrap()
+        .expect("a released room");
+    assert_eq!(
+        (taken.generation, taken.version, taken.dirty),
+        (Some(generation), 3, true)
+    );
+
+    // The sweep: clean rooms a day after closing, dirty ones after 30 days, unseeded and
+    // deleted files' rows once nobody holds them, never a held room.
+    let mut rows = Vec::new();
+    for (name, state, dirty, closed_ago, held) in [
+        ("clean-old.md", true, false, "25 hours", false),
+        ("clean-new.md", true, false, "1 hour", false),
+        ("dirty-old.md", true, true, "25 hours", false),
+        ("dirty-older.md", true, true, "31 days", false),
+        ("unseeded.md", false, false, "1 minute", false),
+        ("held.md", true, false, "40 days", true),
+    ] {
+        let node = file(&app, marketing, name, "x").await;
+        sqlx::query(
+            "INSERT INTO storage.live_rooms (node_id, workspace_id, generation, version, body, state, dirty, host, \
+                 lease_until, updated_at, closed_at) \
+             VALUES ($1, $2, CASE WHEN $3 THEN gen_random_uuid() END, 1, 'whole', CASE WHEN $3 THEN '\\x0000'::bytea END, \
+                 $4, 'a:4303', CASE WHEN $6 THEN now() + interval '30 seconds' END, now() - $5::interval, now() - $5::interval)",
+        )
+        .bind(node)
+        .bind(ws)
+        .bind(state)
+        .bind(dirty)
+        .bind(closed_ago)
+        .bind(held)
+        .execute(pool)
+        .await
+        .unwrap();
+        rows.push((name, node));
+    }
+    let gone = file(&app, marketing, "Deleted.md", "x").await;
+    sqlx::query(
+        "INSERT INTO storage.live_rooms (node_id, workspace_id, generation, version, body, state, closed_at) \
+         VALUES ($1, $2, gen_random_uuid(), 1, 'whole', '\\x0000'::bytea, now())",
+    )
+    .bind(gone)
+    .bind(ws)
+    .execute(pool)
+    .await
+    .unwrap();
+    let deleted = app
+        .send(
+            Method::DELETE,
+            &format!("/v1/nodes/{gone}"),
+            Some(&app.token()),
+            None,
+            axum::body::Body::empty(),
+        )
+        .await;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT);
+    rows.push(("Deleted.md", gone));
+
+    assert_eq!(snapshots::sweep(pool).await.unwrap(), 4);
+    let mut kept: Vec<&str> = Vec::new();
+    for (name, node) in &rows {
+        let there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM storage.live_rooms WHERE node_id = $1)",
+        )
+        .bind(node)
+        .fetch_one(pool)
+        .await
+        .unwrap();
+        if there {
+            kept.push(name);
+        }
+    }
+    assert_eq!(kept, ["clean-new.md", "dirty-old.md", "held.md"]);
+}
