@@ -18,11 +18,12 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, pathIn } from "@/lib/links";
+import { pathIn } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { runningQuery } from "@/features/runs/api";
 import { useFilesState } from "@/features/files/files-store";
+import { nodeTarget } from "@/features/files/open-node";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
@@ -561,7 +562,7 @@ function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string
             <TooltipTrigger
               render={
                 node ? (
-                  <a href={pathIn(workspace.slug, at.file(node))} data-changed-file={path} onClick={(event) => openHere(event, () => openPath(path))} className={chip} />
+                  <a href={pathIn(workspace.slug, nodeTarget(tree, node))} data-changed-file={path} onClick={(event) => openHere(event, () => openPath(path))} className={chip} />
                 ) : (
                   <span data-changed-file={path} aria-disabled={gone || undefined} className={cn(chip, "text-muted-foreground hover:bg-muted")} />
                 )

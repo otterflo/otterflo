@@ -13,11 +13,12 @@ import { ancestorsOf, childrenOf, getNode, nodeAtPath, type TreeNode, type TreeS
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { at } from "@/lib/links";
 import { fileTextQuery } from "@/features/files/content";
-import { displayName, fileRole } from "@/features/files/display-name";
+import { displayName, fileRole, isDesignNode } from "@/features/files/display-name";
 import { FolderIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
 import { fileKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
+import { useOpenNode } from "@/features/files/open-node";
 import { showsAgentEdit } from "@/features/files/review";
 import { Markdown } from "@/lib/markdown";
 import { authorLabel } from "@/lib/storage/authors";
@@ -77,6 +78,7 @@ export function ProjectFiles({
   const files = useFilesState(workspace.id);
   const agents = useAgentActivity();
   const navigate = useNavigate();
+  const openNode = useOpenNode();
   const folder = nodeAtPath(tree, project.path);
   const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.tasks.${workspace.id}.project-open.${project.id}`, [], isStringArray);
   const [showAll, setShowAll] = useStoredState<string[]>(`otterflo.tasks.${workspace.id}.project-all.${project.id}`, [], isStringArray);
@@ -110,9 +112,9 @@ export function ProjectFiles({
 
   const openInFiles = (node: TreeNode) => {
     const store = filesStore(workspace.id);
-    if (node.kind === "file") {
-      store.openFile(node.id, { reveal: ancestorsOf(tree, node.id).map((ancestor) => ancestor.id) });
-      void navigate(at.file(node));
+    // A file opens in the workbench, a design full width in Design (features/files/open-node.ts).
+    if (node.kind === "file" || isDesignNode(node, tree)) {
+      openNode(node.id);
     } else {
       store.expand([...ancestorsOf(tree, node.id).map((ancestor) => ancestor.id), node.id]);
       store.select(node.id);

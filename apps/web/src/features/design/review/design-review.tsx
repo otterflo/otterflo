@@ -52,7 +52,7 @@ export function DesignReview({ task }: { task: Task }) {
                 {files?.artboards.length ?? 0} {files?.artboards.length === 1 ? "artboard" : "artboards"}
               </span>
               <Link
-                {...at.file(node)}
+                {...at.design(node)}
                 className="flex h-5 shrink-0 items-center rounded-[4px] bg-tint px-1.5 text-2xs font-medium text-tint-foreground outline-none hover:bg-tint-hover focus-visible:bg-tint-hover"
               >
                 Open

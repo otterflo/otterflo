@@ -688,7 +688,7 @@ function ResizeHandle({ handle }: { handle: Handle }) {
 }
 
 /** An agent's outline and cursor (W106): orange, on the layers it is setting. */
-function AgentOutline({
+export function AgentOutline({
   mark,
   boxOf,
   rootOf,
@@ -721,8 +721,10 @@ function AgentOutline({
  * An artboard's name over its corner, in the viewport's pixels so it is one size at any zoom:
  * the name, then the frame loader while an agent writes it (the halftone sea, moving, with
  * "Designing"; then flat and gray; then fading), else "New" for one an agent made, else its size.
+ * `compact` is for a small cover (Files' preview of a design): the row-size sea, without its word.
  */
 export function ArtboardLabel({
+  compact = false,
   artboard,
   name,
   selected,
@@ -732,6 +734,7 @@ export function ArtboardLabel({
   className,
   style,
 }: {
+  compact?: boolean;
   artboard: string;
   name: string;
   selected: boolean;
@@ -753,8 +756,8 @@ export function ArtboardLabel({
           data-frame-loader={loader}
           className={cn("flex shrink-0 items-end gap-1.5 transition-opacity duration-[600ms] motion-reduce:transition-none", loader === "fading" && "opacity-0")}
         >
-          <HalftoneSea state={loader === "working" ? "working" : "done"} size="frame" />
-          {loader === "working" ? <span className="font-medium text-tint-foreground">Designing</span> : null}
+          <HalftoneSea state={loader === "working" ? "working" : "done"} size={compact ? "row" : "frame"} />
+          {loader === "working" && !compact ? <span className="font-medium text-tint-foreground">Designing</span> : null}
         </span>
       ) : isNew ? (
         <span className="shrink-0 font-medium text-agent-foreground">New</span>

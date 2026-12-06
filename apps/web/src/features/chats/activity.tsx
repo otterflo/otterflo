@@ -36,6 +36,7 @@ import { archivedChatsQuery, chatQuery, chatsListQuery, membersQuery } from "./a
 import { chatGroups, type ChatAction } from "./chat-actions";
 import { ChatMenuItems, ChatRowMenu, useChatActions } from "./chat-menu";
 import { ChatPanel } from "./chat-panel";
+import { useOpenNode } from "@/features/files/open-node";
 import { shortTimeAgo } from "./format";
 
 /*
@@ -216,6 +217,7 @@ export function ChatRow({
 function ChatsMain() {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
+  const openNode = useOpenNode();
   const params = useParams({ strict: false }) as { chat?: string };
   const chatId = idFromSlug(params.chat);
   const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId) });
@@ -230,7 +232,8 @@ function ChatsMain() {
       activeFile={null}
       chatId={chatId}
       setChatId={(id) => void (id ? navigate(at.chat({ id })) : navigate(at.chats()))}
-      openFile={(nodeId) => void navigate({ ...at.file({ id: nodeId }), search: chatId ? { chat: chatId } : {} })}
+      // A file opens in Files beside this chat; a design full width in Design (features/files/open-node.ts).
+      openFile={(nodeId) => openNode(nodeId, { chat: chatId })}
     />
   );
 }

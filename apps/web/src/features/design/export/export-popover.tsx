@@ -122,7 +122,8 @@ function ExportPanel({ api, onClose }: { api: DesignApi; onClose: () => void }) 
 
   const node = getNode(state, design.nodeId);
   const team = node ? byRoot.get(node.rootId) : undefined;
-  const link = urlIn(workspace.slug, at.file({ id: design.nodeId, name: design.name }));
+  // The design's own address: it opens full width in Design (contracts/web-addresses.md).
+  const link = urlIn(workspace.slug, at.design({ id: design.nodeId, name: design.name }));
 
   async function copyAsHtml() {
     const chosen = api.selection.artboard ? design.artboards.filter((artboard) => artboard.id === api.selection.artboard) : design.artboards;

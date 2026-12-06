@@ -19,6 +19,7 @@ import { homeDecision, workspaceDecision } from "@/features/workspaces/routing";
 import { queryKeys } from "@/lib/api/queries";
 import type { Me } from "@/lib/api/types";
 import { legacyTarget, safePath } from "@/lib/links";
+import { recordLocation } from "@/lib/navigation-trail";
 import { ShellLayout } from "@/shell/app-frame";
 import { desktopBridge } from "@/features/desktop/bridge";
 import { desktopRoutes } from "@/features/desktop/routes";
@@ -319,6 +320,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/design-build",
         component: lazyRouteComponent(() => import("@/features/design/dev-gallery"), "DesignBuildGallery"),
       }),
+      // A design selected in Files: its preview, quiet, with an agent at work, and empty (features/design/preview/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/design-preview",
+        component: lazyRouteComponent(() => import("@/features/design/preview/dev-gallery"), "DesignPreviewGallery"),
+      }),
       // A run replayed from made-up events through the real run view, from send to Keep (features/chats/run-view-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
@@ -369,12 +376,15 @@ const routeTree = rootRoute.addChildren([
 ]);
 
 export function createAppRouter(queryClient: QueryClient) {
-  return createRouter({
+  const router = createRouter({
     routeTree,
     context: { queryClient },
     defaultPreload: "intent",
     scrollRestoration: true,
   });
+  // Where this tab has been, for Design's way back (lib/navigation-trail.ts).
+  router.subscribe("onResolved", ({ toLocation }) => recordLocation({ href: toLocation.href, pathname: toLocation.pathname }));
+  return router;
 }
 
 declare module "@tanstack/react-router" {

@@ -15,7 +15,7 @@ import { filterDesigns, listDesigns, type DesignEntry } from "./list";
 
 /**
  * Design: every design the person can open, newest change first, as cards that fill the width.
- * A card opens the design in Files; New design makes one in My files.
+ * A card opens the design full width (./design-page.tsx); New design makes one in My files.
  */
 export function DesignsPage() {
   const state = useTreeState();
@@ -74,7 +74,7 @@ export function DesignsPage() {
 function DesignCard({ design }: { design: DesignEntry }) {
   return (
     <Link
-      {...at.file(design.node)}
+      {...at.design(design.node)}
       className="group flex flex-col overflow-hidden rounded-lg border border-border bg-card outline-none transition-colors hover:border-ring/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
     >
       <span className="flex aspect-[16/10] items-center justify-center bg-tint/60 text-tint-foreground transition-colors group-hover:bg-tint">
