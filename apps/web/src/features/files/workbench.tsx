@@ -22,6 +22,8 @@ import { SplitView } from "@/shell/split-view";
 import { EditorPanel } from "./editor/editor-panel";
 import { filesStore, useFilesState } from "./files-store";
 import { FirstRun } from "./first-run";
+import { FilesHome } from "./home/home-page";
+import { workbenchView } from "./home/home-tab";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
 
@@ -124,13 +126,23 @@ export function FilesWorkbench() {
   const navigate = useNavigate();
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
 
-  // A link to a file opens it once the tree has loaded; then the URL follows the open tab.
+  // A link to a file opens it once the tree has loaded; then the URL follows the open tab. The
+  // workspace's own address is Files Home (W139): arriving there takes the tab out of view, its tabs
+  // kept, unless the tab in view has no address of its own (a repo's file at a branch) and Files was open.
   const linkHandled = useRef(false);
+  const lastLinked = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!state.loaded) return;
     const first = !linkHandled.current;
     linkHandled.current = true;
-    if (!linked || (!first && linked === files.tabs.active)) return;
+    const before = lastLinked.current;
+    lastLinked.current = linked;
+    if (!linked) {
+      const tabHasAddress = target.to !== at.home().to || Boolean(target.params);
+      if (first || (before !== undefined && tabHasAddress)) filesStore(workspace.id).goHome();
+      return;
+    }
+    if (!first && linked === files.tabs.active) return;
     const node = state.nodes.get(linked);
     if (node?.kind === "file" || isDesignNode(node, state)) actions.open(linked);
     else if (isTableTab(linked) || isMapTab(linked)) filesStore(workspace.id).openFile(linked);
@@ -147,6 +159,8 @@ export function FilesWorkbench() {
   const showing = showsTarget(params, target);
   useEffect(() => {
     if (!linkHandled.current || showing) return;
+    // The store moved on since this render (Home took the tab out of view): the next render decides.
+    if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
     void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
   }, [targetKey, showing, navigate]);
 
@@ -162,7 +176,7 @@ export function FilesWorkbench() {
   );
 
   // The title bar's layout buttons and menu (W78–W79), while a file is open beside the chat.
-  const hasFile = files.tabs.tabs.length > 0;
+  const hasFile = files.tabs.active !== null;
   const panels: PanelControl[] = hasFile
     ? [
         { id: "chat", label: "Chat", place: "middle", open: !layout.maximized, toggle: () => setLayout(toggleChat), shortcut: CHAT_KEY },
@@ -212,10 +226,12 @@ export function FilesWorkbench() {
 
   const selected = files.selectedId ? getNode(state, files.selectedId) : undefined;
   const emptyFolder =
-    state.loaded && files.tabs.tabs.length === 0 && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
+    state.loaded && files.tabs.active === null && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
       ? selected
       : null;
   if (emptyFolder) return <FirstRun folder={emptyFolder} team={byRoot.get(emptyFolder.rootId)} />;
+  // No file in view and no chat named: Files Home (W139).
+  if (workbenchView({ activeTab: files.tabs.active, chatId: search.chat }) === "home") return <FilesHome />;
 
   const chat = (
     <ChatPanel
@@ -229,7 +245,7 @@ export function FilesWorkbench() {
     />
   );
   const editor =
-    files.tabs.tabs.length > 0 ? (
+    files.tabs.active !== null ? (
       <EditorPanel
         maximized={layout.maximized}
         onToggleMaximize={() => setLayout((previous) => ({ ...previous, maximized: !previous.maximized }))}

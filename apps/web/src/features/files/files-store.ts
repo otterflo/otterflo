@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { isBoolean, isStringArray, readStored, writeStored } from "@/lib/local-storage";
 import { keepVersion, keepVersions, parseKept, type KeptVersions } from "./review";
+import { HOME_ID } from "./home/home-tab";
 import {
   activateTab,
   closeOtherTabs,
   closeTab,
+  deactivateTabs,
   emptyTabs,
   moveTab,
   openTab,
@@ -132,6 +134,12 @@ export class FilesStore {
 
   activate(id: string): void {
     this.#set({ tabs: activateTab(this.#state.tabs, id), selectedId: id });
+  }
+
+  /** Files Home (features/files/home): no tab in view, the tabs kept for the next file, its row selected. */
+  goHome(): void {
+    const tabs = deactivateTabs(this.#state.tabs);
+    if (tabs !== this.#state.tabs || this.#state.selectedId !== HOME_ID) this.#set({ tabs, selectedId: HOME_ID });
   }
 
   moveTab(id: string, toIndex: number): void {
