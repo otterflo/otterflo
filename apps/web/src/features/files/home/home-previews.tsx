@@ -1,0 +1,210 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { brandCss, parseArtboard, parseManifest, parseTokens, serializeArtboard } from "@otterflo/design";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import type { StorageClient } from "@/lib/storage/client";
+import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { withAssetUrls } from "@/features/design/canvas/artboard-html";
+import { DEFAULT_KIT_PATH, designFiles, kitFiles, orderArtboards } from "@/features/design/model/design-files";
+import { useBlobUrls, type BlobSource } from "@/features/design/model/use-blob-urls";
+import { ArtboardFrame } from "@/features/design/present/artboard-frame";
+import { fileBlobQuery, fileTextQuery, sheetRowsQuery, useObjectUrl } from "../content";
+import { fileKind } from "../file-kinds";
+import { DesignIcon, FileIcon } from "../file-icon";
+import { blobPreview } from "../preview";
+import type { HomeCard } from "./group";
+import { pageLines, previewKind, sheetCorner } from "./previews";
+
+/*
+ * A Jump back in card's preview (W139): a page's first lines on a sheet of paper, a sheet's first
+ * cells, an image, a design's first artboard; other files their icon. Each reads the file's newest
+ * version through the storage service, as Files does; while it loads, and when it can't, the
+ * file's icon stands in.
+ */
+
+/** The preview's frame: 176 high, the muted gray with its border, rounded like a card. */
+const FRAME = "relative flex h-[176px] shrink-0 overflow-hidden rounded-xl border border-border bg-muted transition-colors";
+
+export function CardPreview({ card, className }: { card: HomeCard; className?: string }) {
+  const kind = previewKind(card.file, card.size);
+  const session = useWorkspaceStorage();
+  const storage = session?.storage ?? null;
+  let body: ReactNode;
+  if (!storage || kind === "icon") body = <IconTile card={card} />;
+  else if (kind === "page") body = <PagePreview storage={storage} card={card} />;
+  else if (kind === "sheet") body = <SheetPreview storage={storage} card={card} />;
+  else if (kind === "image") body = <ImagePreview storage={storage} card={card} />;
+  else body = <DesignCover storage={storage} card={card} />;
+  return <div className={cn(FRAME, className)}>{body}</div>;
+}
+
+function IconTile({ card }: { card: HomeCard }) {
+  return (
+    <span className="m-auto flex size-10 items-center justify-center rounded-lg border border-border bg-background">
+      {card.file.kind === "design" ? <DesignIcon className="size-5" /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} className="size-5" />}
+    </span>
+  );
+}
+
+/** A page's first lines on a sheet of paper, as in the mocks: the paper runs off the bottom. */
+function PagePreview({ storage, card }: { storage: StorageClient; card: HomeCard }) {
+  const { workspace } = useActiveWorkspace();
+  const text = useQuery({ ...fileTextQuery(storage, workspace.id, card.file.nodeId, card.version), retry: false });
+  const lines = useMemo(() => (text.data ? pageLines(text.data.text) : null), [text.data]);
+  if (!lines) return text.isError ? <IconTile card={card} /> : null;
+  return (
+    <div className="flex min-w-0 flex-1 flex-col px-[18px] pt-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-hidden rounded-t-[4px] bg-background px-4 pt-3.5 shadow-[0_0_0_1px_rgb(14_15_18/0.05),0_2px_6px_rgb(14_15_18/0.06)]">
+        {lines.length ? (
+          lines.map((line, index) => (
+            <p
+              key={index}
+              className={cn(
+                "truncate",
+                line.kind === "heading" ? "pt-0.5 text-[11px] leading-[14px] font-semibold text-foreground first:pt-0" : "text-[10px] leading-[14px] text-muted-foreground",
+              )}
+            >
+              {line.text}
+            </p>
+          ))
+        ) : (
+          <p className="text-[10px] leading-[14px] text-muted-foreground">Empty page</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** A sheet's first rows and columns, the first row as its header. */
+function SheetPreview({ storage, card }: { storage: StorageClient; card: HomeCard }) {
+  const { workspace } = useActiveWorkspace();
+  const kind = fileKind(card.file.name, card.file.mediaType);
+  const rows = useQuery({ ...sheetRowsQuery(storage, workspace.id, card.file.nodeId, card.version, kind), retry: false });
+  const corner = useMemo(() => (rows.data ? sheetCorner(rows.data) : null), [rows.data]);
+  if (!corner) return rows.isError ? <IconTile card={card} /> : null;
+  return (
+    <div className="flex min-w-0 flex-1 flex-col px-[18px] pt-4">
+      <table className="w-full table-fixed overflow-hidden rounded-t-[4px] bg-background text-[10px] leading-4 shadow-[0_0_0_1px_rgb(14_15_18/0.05),0_2px_6px_rgb(14_15_18/0.06)]">
+        <tbody>
+          {corner.map((row, rowIndex) => (
+            <tr key={rowIndex} className="border-b border-border last:border-b-0">
+              {row.map((cell, cellIndex) => (
+                <td
+                  key={cellIndex}
+                  className={cn("truncate border-r border-border px-1.5 py-px last:border-r-0", rowIndex === 0 ? "font-semibold text-foreground" : "text-muted-foreground")}
+                >
+                  {cell}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** An image, filling the frame. An `<img>` never runs scripts, whatever the blob holds. */
+function ImagePreview({ storage, card }: { storage: StorageClient; card: HomeCard }) {
+  const { workspace } = useActiveWorkspace();
+  const content = useQuery({ ...fileBlobQuery(storage, workspace.id, card.file.nodeId, card.version), retry: false });
+  const preview = content.data ? blobPreview(card.file.name, content.data) : null;
+  const url = useObjectUrl(preview?.kind === "image" ? preview.blob : null);
+  if (content.isError || (preview && preview.kind !== "image")) return <IconTile card={card} />;
+  return url ? <img src={url} alt="" className="size-full object-cover" draggable={false} /> : null;
+}
+
+/** The size of an element, as it lays out. */
+function useBoxSize(): [React.RefObject<HTMLDivElement | null>, { width: number; height: number } | null] {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry) setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  return [ref, size];
+}
+
+/**
+ * A design's cover: its first artboard (design.json's order), sanitized as the canvas shows it,
+ * with the brand kit's variables and the images it uses, scaled to fit the frame. Fonts are the
+ * page's: a glance doesn't load the kit's.
+ */
+function DesignCover({ storage, card }: { storage: StorageClient; card: HomeCard }) {
+  const { workspace } = useActiveWorkspace();
+  const state = useTreeState();
+  const [box, size] = useBoxSize();
+  const folderId = card.file.nodeId;
+  const plain = useMemo(() => designFiles(state, folderId), [state, folderId]);
+  const manifestText = useQuery({
+    ...fileTextQuery(storage, workspace.id, plain.manifest?.id ?? "", plain.manifest?.version ?? null),
+    enabled: Boolean(plain.manifest),
+    retry: false,
+  });
+  const manifest = useMemo(() => parseManifest(manifestText.data?.text ?? null), [manifestText.data]);
+  const files = useMemo(() => designFiles(state, folderId, { manifest }), [state, folderId, manifest]);
+  const first = useMemo(() => orderArtboards(files.artboards, manifest.order, (artboard) => artboard.node.name)[0] ?? null, [files.artboards, manifest.order]);
+  const html = useQuery({ ...fileTextQuery(storage, workspace.id, first?.node.id ?? "", first?.node.version ?? null), enabled: Boolean(first), retry: false });
+
+  const kitNodes = useMemo(() => kitFiles(state, manifest.brandKit ?? DEFAULT_KIT_PATH), [state, manifest.brandKit]);
+  const tokens = useQuery({
+    ...fileTextQuery(storage, workspace.id, kitNodes.tokens?.id ?? "", kitNodes.tokens?.version ?? null),
+    enabled: Boolean(kitNodes.tokens),
+    retry: false,
+  });
+  const css = useMemo(() => {
+    try {
+      const kit = tokens.data ? parseTokens(tokens.data.text) : null;
+      return kit ? brandCss(kit) : "";
+    } catch {
+      return "";
+    }
+  }, [tokens.data]);
+
+  const artboard = useMemo(() => {
+    if (!first || !html.data) return null;
+    try {
+      const tree = parseArtboard(html.data.text, { id: first.id });
+      return { html: serializeArtboard(tree), width: tree.width, height: tree.height, name: tree.name ?? first.node.name };
+    } catch {
+      return null;
+    }
+  }, [first, html.data]);
+
+  // The images the artboard uses, by name (at most 6, the small ones), shown from memory.
+  const assetSources = useMemo<BlobSource[]>(() => {
+    if (!artboard) return [];
+    const uses = (name: string) => artboard.html.includes(`../assets/${encodeURIComponent(name)}`) || artboard.html.includes(`../assets/${name}`);
+    return files.assets
+      .filter((asset) => (asset.size ?? 0) <= 3 * 1024 * 1024 && uses(asset.name))
+      .slice(0, 6)
+      .map((asset) => ({ key: asset.name, nodeId: asset.id, version: asset.version ?? null }));
+  }, [artboard, files.assets]);
+  const assetUrls = useBlobUrls(storage, workspace.id, assetSources);
+
+  const width = artboard?.width ?? null;
+  const height = artboard?.height ?? (width ? width * 0.75 : null);
+  if (html.isError || (html.data && !artboard) || (!first && manifestText.isFetched)) {
+    return (
+      <div ref={box} className="flex flex-1">
+        <IconTile card={card} />
+      </div>
+    );
+  }
+  const scale = size && width && height ? Math.min((size.width - 24) / width, (size.height - 24) / height) : null;
+  return (
+    <div ref={box} className="flex min-w-0 flex-1 items-center justify-center">
+      {artboard && width && height && scale && scale > 0 ? (
+        <div className="overflow-hidden rounded-[3px] bg-background shadow-[0_0_0_1px_rgb(14_15_18/0.05),0_2px_6px_rgb(14_15_18/0.06)]">
+          <ArtboardFrame html={withAssetUrls(artboard.html, (name) => assetUrls.get(name))} css={css} width={width} height={height} scale={scale} label={artboard.name} />
+        </div>
+      ) : null}
+    </div>
+  );
+}

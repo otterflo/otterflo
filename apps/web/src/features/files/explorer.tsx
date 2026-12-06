@@ -57,6 +57,8 @@ import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-run
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
 import { MapTreeRow } from "@/features/workspace-map/map-tree-row";
+import { HomeTreeRow } from "./home/home-tree-row";
+import { isHome } from "./home/home-tab";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
 import { isBrandKitFolder } from "@/features/design/brand-kit/kit-folder";
@@ -127,17 +129,16 @@ export function FilesSidePanel() {
   const expandTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
 
-  // A first visit opens General, as on the first-run board (W03).
+  // A first visit opens General in the tree, as on the first-run board (W03); Files Home shows beside it (W139).
   useEffect(() => {
-    if (!state.loaded || !general || files.selectedId !== null || files.tabs.tabs.length > 0) return;
+    if (!state.loaded || !general || (files.selectedId !== null && !isHome(files.selectedId)) || files.tabs.tabs.length > 0) return;
     store.expand([general.id]);
-    store.select(general.id);
   }, [state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
 
   // Files that were deleted or moved out of reach leave their tabs and selection.
   useEffect(() => {
-    // A database table's tab (W39) and the map's (W116) aren't nodes: they stay.
-    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id));
+    // A database table's tab (W39), the map's (W116) and Home's row (W139) aren't nodes: they stay.
+    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id) || isHome(id));
   }, [state, store]);
 
   const busyFolders = useMemo(() => {
@@ -518,7 +519,8 @@ export function FilesSidePanel() {
                 />
               }
             >
-              {/* W116: the workspace map, first in the tree. */}
+              {/* W139: Files Home, first in the tree; then the workspace map (W116). */}
+              <HomeTreeRow />
               <MapTreeRow />
               {rows.map((row) =>
                 row.type === "create" ? (

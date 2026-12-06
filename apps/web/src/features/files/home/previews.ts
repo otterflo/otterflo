@@ -1,0 +1,71 @@
+import { fileKind, isSheetKind, type FileKind } from "../file-kinds";
+
+/*
+ * What a Jump back in card shows of its file (contracts/product-api.md, "Files Home"): a page's
+ * first lines, a sheet's first cells, an image, a design's first artboard; other files their
+ * icon. Files too big to read for a glance show their icon too. Plain TypeScript.
+ */
+
+export type PreviewKind = "page" | "sheet" | "image" | "design" | "icon";
+
+/** The most a preview reads, by kind. */
+const MAX_BYTES: Partial<Record<FileKind, number>> = {
+  markdown: 256 * 1024,
+  text: 256 * 1024,
+  csv: 1024 * 1024,
+  tsv: 1024 * 1024,
+  xlsx: 2 * 1024 * 1024,
+  image: 5 * 1024 * 1024,
+};
+
+/** How a card previews a file of this name, type and size; a design is always its first artboard. */
+export function previewKind(file: { name: string; mediaType: string | null; kind: "file" | "design" }, size: number | null): PreviewKind {
+  if (file.kind === "design") return "design";
+  const kind = fileKind(file.name, file.mediaType);
+  const max = MAX_BYTES[kind];
+  if (max === undefined || (size !== null && size > max)) return "icon";
+  if (kind === "markdown" || kind === "text") return "page";
+  if (isSheetKind(kind)) return "sheet";
+  return kind === "image" ? "image" : "icon";
+}
+
+export interface PageLine {
+  kind: "heading" | "text";
+  text: string;
+}
+
+/**
+ * A page's first lines as a glance shows them: headings, and text without its Markdown marks
+ * (list bullets, quotes, emphasis, links' addresses). Blank lines and code fences are skipped.
+ */
+export function pageLines(text: string, max = 12): PageLine[] {
+  const lines: PageLine[] = [];
+  let fenced = false;
+  for (const raw of text.split(/\r?\n/)) {
+    if (lines.length >= max) break;
+    const line = raw.trim();
+    if (/^(```|~~~)/.test(line)) {
+      fenced = !fenced;
+      continue;
+    }
+    if (!line || fenced || /^(-{3,}|\*{3,}|_{3,})$/.test(line) || /^<!--.*-->$/.test(line)) continue;
+    const heading = /^#{1,6}\s+(.*)$/.exec(line);
+    const plain = (heading ? heading[1]! : line)
+      .replace(/^>\s?/, "")
+      .replace(/^([-*+]|\d+[.)])\s+(\[[ xX]\]\s+)?/, "")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/(\*\*|__|`|~~)/g, "")
+      .replace(/(^|\W)[*_]([^*_]+)[*_](?=\W|$)/g, "$1$2")
+      .trim();
+    if (!plain) continue;
+    lines.push({ kind: heading ? "heading" : "text", text: plain });
+  }
+  return lines;
+}
+
+/** A sheet's top-left corner: its first rows and columns, each row as long as the widest. */
+export function sheetCorner(rows: readonly (readonly string[])[], maxRows = 8, maxColumns = 4): string[][] {
+  const top = rows.slice(0, maxRows);
+  const width = Math.min(maxColumns, Math.max(0, ...top.map((row) => row.length)));
+  return top.map((row) => Array.from({ length: width }, (_, index) => row[index] ?? ""));
+}

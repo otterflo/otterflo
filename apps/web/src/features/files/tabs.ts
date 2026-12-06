@@ -35,6 +35,11 @@ export function closeOtherTabs(state: TabsState, id: string): TabsState {
   return { tabs: [id], active: id };
 }
 
+/** No tab in view, the tabs kept: Files Home shows (features/files/home). */
+export function deactivateTabs(state: TabsState): TabsState {
+  return state.active === null ? state : { ...state, active: null };
+}
+
 export function activateTab(state: TabsState, id: string): TabsState {
   if (!state.tabs.includes(id) || state.active === id) return state;
   return { ...state, active: id };
