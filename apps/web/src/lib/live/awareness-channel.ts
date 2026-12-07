@@ -32,11 +32,21 @@ export class AwarenessChannel {
     awareness.on("update", this.#onUpdate);
   }
 
-  /** Joined (again): say who this tab is and what it does. */
+  /**
+   * Joined (again): say who this tab is and what it does. When this tab last left the room, or
+   * joined it again, the server told everyone else its entry went, with a clock one past the
+   * tab's; an entry with that clock or lower is ignored, so the state goes out two past it.
+   */
   connected(): void {
     this.#connected = true;
+    const own = this.awareness.clientID;
+    const state = this.awareness.getLocalState();
     // Only a state that says who it is: the server drops entries without their session's user.
-    if (this.awareness.getLocalState()?.user) this.#queue(this.awareness.clientID, true);
+    if (!state?.user) return;
+    const meta = this.awareness.meta.get(own);
+    if (meta) meta.clock++;
+    this.awareness.setLocalState(state);
+    this.#queue(own, true);
   }
 
   /** The socket dropped: other people's states go until the next join. */

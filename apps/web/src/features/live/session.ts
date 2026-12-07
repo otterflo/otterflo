@@ -66,6 +66,15 @@ export interface LiveSessionOptions {
   createSocket?: (url: string, protocols: string[]) => LiveSocket;
   probe?: (storageUrl: string) => Promise<"off" | "unknown">;
   now?: () => number;
+  /** Loads the presence room's code (Yjs's awareness); tests pass their own. */
+  loadPresenceRoom?: () => Promise<{ PresenceRoom: typeof PresenceRoom }>;
+}
+
+interface PresenceRoomEntry {
+  room: Promise<PresenceRoom>;
+  users: number;
+  /** Set while nobody holds it: the room goes when this fires, unless someone takes it first. */
+  closing: ReturnType<typeof setTimeout> | null;
 }
 
 export class LiveSession {
@@ -84,13 +93,16 @@ export class LiveSession {
   #lastInput: number;
   #idleTimer: ReturnType<typeof setTimeout> | null = null;
   #started = false;
-  readonly #presenceRooms = new Map<string, { room: Promise<PresenceRoom>; users: number }>();
+  readonly #presenceRooms = new Map<string, PresenceRoomEntry>();
+  readonly #loadPresenceRoom: () => Promise<{ PresenceRoom: typeof PresenceRoom }>;
+  #presenceRoomCode: Promise<{ PresenceRoom: typeof PresenceRoom }> | null = null;
 
   constructor(options: LiveSessionOptions) {
     this.workspaceId = options.workspaceId;
     this.me = options.me;
     this.#now = options.now ?? (() => Date.now());
     this.#lastInput = this.#now();
+    this.#loadPresenceRoom = options.loadPresenceRoom ?? (() => import("@/lib/live/presence-room"));
     this.presence = new PresenceStore(options.me.userId);
     this.agents = new AgentPresenceStore({ now: this.#now });
     this.client = new LiveClient({
@@ -149,7 +161,10 @@ export class LiveSession {
     }
     if (this.#idleTimer) clearTimeout(this.#idleTimer);
     this.#idleTimer = null;
-    for (const { room } of this.#presenceRooms.values()) void room.then((each) => each.destroy());
+    for (const { room, closing } of this.#presenceRooms.values()) {
+      if (closing) clearTimeout(closing);
+      void room.then((each) => each.destroy());
+    }
     this.#presenceRooms.clear();
     this.client.stop();
     this.agents.dispose();
@@ -168,12 +183,23 @@ export class LiveSession {
   /**
    * A presence room for a file, shared by everyone in this tab who shows it. Its code (Yjs's
    * awareness) loads with the first one, out of the app's first bundle.
+   *
+   * One room per file, ever: the client keeps one listener per file, so a second room for the
+   * same file would take the first one's place and, when it went, leave for both. A room nobody
+   * holds goes a moment later, not at once, so a screen that lets go and takes it again in the
+   * same breath (React's double mount, a quick remount) keeps the one it had. The code is loaded
+   * once, so rooms are made in the order they were asked for.
    */
   presenceRoom(node: string): { room: Promise<PresenceRoom>; release: () => void } {
     let entry = this.#presenceRooms.get(node);
     if (!entry) {
-      entry = { room: import("@/lib/live/presence-room").then(({ PresenceRoom }) => new PresenceRoom(this.client, node)), users: 0 };
+      this.#presenceRoomCode ??= this.#loadPresenceRoom();
+      entry = { room: this.#presenceRoomCode.then(({ PresenceRoom }) => new PresenceRoom(this.client, node)), users: 0, closing: null };
       this.#presenceRooms.set(node, entry);
+    }
+    if (entry.closing) {
+      clearTimeout(entry.closing);
+      entry.closing = null;
     }
     entry.users++;
     const held = entry;
@@ -184,9 +210,13 @@ export class LiveSession {
         if (released) return;
         released = true;
         held.users--;
-        if (held.users > 0) return;
-        void held.room.then((room) => room.destroy());
-        if (this.#presenceRooms.get(node) === held) this.#presenceRooms.delete(node);
+        if (held.users > 0 || held.closing) return;
+        held.closing = setTimeout(() => {
+          held.closing = null;
+          if (held.users > 0) return;
+          if (this.#presenceRooms.get(node) === held) this.#presenceRooms.delete(node);
+          void held.room.then((room) => room.destroy());
+        }, 0);
       },
     };
   }

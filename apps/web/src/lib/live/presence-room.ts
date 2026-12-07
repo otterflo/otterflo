@@ -45,11 +45,10 @@ export class PresenceRoom implements RoomListener {
 
   onMessage(message: RoomServerMessage): void {
     if (message.t === "room") {
-      // Sent again when this session's access changes: the same room, still joined.
-      if (this.#status !== "joined") {
-        this.#channel.setSession(this.#client.session);
-        this.#channel.connected();
-      }
+      // Every `room` says who this tab is again: the server starts a session's entries over when
+      // it joins again, and a `room` sent for an access change costs one small frame.
+      this.#channel.setSession(this.#client.session);
+      this.#channel.connected();
       this.#retries = 0;
       this.#setStatus("joined");
     } else if (message.t === "error" && message.code === "unavailable" && this.#status === "joining") {

@@ -575,6 +575,8 @@ export class FakeLiveServer {
       fail("too_many_rooms", "Too many rooms.");
       return;
     }
+    // Joining again starts over, as on the server: the session's place and awareness go first.
+    if (this.#rooms.get(join.node)?.members.has(session.id)) this.#leave(session, join.node);
     let room = this.#rooms.get(join.node);
     if (room && room.members.size >= DEFAULT_LIMITS.sessionsPerRoom && !room.members.has(session.id)) {
       fail("room_full", "The room is full.");
