@@ -124,10 +124,20 @@ export type RunStateView =
  * readers hear as "Working"); waiting for its person ("Waiting for you" while it asks, "Waiting for
  * Jordan" while its changes wait for their Keep); Review on the reader's own changes; then who
  * kept, rewound or reviewed them. Null when there is nothing to say.
+ *
+ * `waits` says whether anything of the reader's run still waits for their Keep or Rewind, as To
+ * review has it (features/runs/to-review.ts, what Review opens); null while it can't say yet. A run
+ * the API still counts open, with nothing left to review (kept, rewound or changed since), reads
+ * as reviewed: Review would open nothing.
  */
-export function runStateView(run: { id: string; state: HomeRunState | null; person: { userId: string | null; name: string } } | null, me: string): RunStateView | null {
+export function runStateView(
+  run: { id: string; state: HomeRunState | null; person: { userId: string | null; name: string } } | null,
+  me: string,
+  waits: ((runId: string) => boolean | null) | null = null,
+): RunStateView | null {
   if (!run?.state) return null;
   const mine = run.person.userId === me;
+  if (run.state === "open" && mine && waits?.(run.id) === false) return { kind: "done", text: "Reviewed by you" };
   const whom = mine ? "you" : firstName(run.person.name) || "its person";
   switch (run.state) {
     case "working":

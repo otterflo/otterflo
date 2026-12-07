@@ -100,6 +100,20 @@ export function visibleEvents(events: readonly ChangeEvent[], reader: Reader): C
   return events.filter((event) => reader.roots.has(event.rootId) && reader.roots.has(newest.get(event.nodeId)!.rootId));
 }
 
+/** A dotfile, or anything in a dot-folder (`/My files/.otterflo-demo`, `/General/.cache/x`): the tree's hidden files. */
+export const isHiddenPath = (path: string) => path.split('/').some((segment) => segment.startsWith('.'));
+
+/**
+ * The events without those of hidden files: a node whose newest change leaves it at a hidden path
+ * (a dotfile, or inside a dot-folder) is left out with every change of it, so a file renamed to a
+ * dotfile goes too, and one renamed out of it shows under its new name. Newest first, as given.
+ */
+export function withoutHidden(events: readonly ChangeEvent[]): ChangeEvent[] {
+  const newest = new Map<string, ChangeEvent>();
+  for (const event of events) if (!newest.has(event.nodeId)) newest.set(event.nodeId, event);
+  return events.filter((event) => !isHiddenPath(newest.get(event.nodeId)!.path));
+}
+
 /** Whether a change is the reader's own, made without an agent: Home doesn't tell people what they did. */
 export const isOwnChange = (event: ChangeEvent, userId: string) => event.by.userId === userId && !event.by.agent;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type ChangeEvent, parseChangeEvent, sinceVisit, visibleEvents } from '../changes.js';
+import { type ChangeEvent, isHiddenPath, parseChangeEvent, sinceVisit, visibleEvents, withoutHidden } from '../changes.js';
 
 const GENERAL = '11111111-1111-4111-8111-111111111111';
 const DESIGN = '22222222-2222-4222-8222-222222222222';
@@ -112,6 +112,30 @@ describe('visibleEvents', () => {
       event(1, { node: 1, rootId: DESIGN, path: '/Design/file-1.md' }),
     ];
     expect(visibleEvents(events, reader).map((each) => each.seq)).toEqual([3, 2]);
+  });
+});
+
+describe('withoutHidden', () => {
+  it('tells dotfiles and anything in a dot-folder from the rest', () => {
+    expect(isHiddenPath('/My files/.otterflo-demo')).toBe(true);
+    expect(isHiddenPath('/General/.cache/notes.md')).toBe(true);
+    expect(isHiddenPath('/General/Welcome.md')).toBe(false);
+    expect(isHiddenPath('/General/v1.2 notes.md')).toBe(false);
+  });
+
+  it("leaves out hidden files by where each file is now, as the tree doesn't show them", () => {
+    const events = [
+      // The demo's marker in My files: hidden.
+      event(6, { node: 1, name: '.otterflo-demo', path: '/My files/.otterflo-demo' }),
+      // Renamed out of a dotfile: shows, every change of it.
+      event(5, { node: 2, kind: 'rename', name: 'draft.md', path: '/General/draft.md' }),
+      event(4, { node: 2, name: '.draft.md', path: '/General/.draft.md' }),
+      // Renamed to a dotfile: gone, with its changes from before.
+      event(3, { node: 3, kind: 'rename', name: '.old.md', path: '/General/.old.md' }),
+      event(2, { node: 3, path: '/General/old.md' }),
+      event(1, { node: 4 }),
+    ];
+    expect(withoutHidden(events).map((each) => each.seq)).toEqual([5, 4, 1]);
   });
 });
 

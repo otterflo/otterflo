@@ -163,7 +163,7 @@ function TaskView({ task }: { task: Task }) {
       <PageHeader
         actions={
           <>
-            <SessionMarkerView session={session} />
+            <SessionMarkerView session={session} working={Boolean(runningId)} />
             <TaskMenu
               task={task}
               session={session}

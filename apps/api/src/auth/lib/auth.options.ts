@@ -3,7 +3,7 @@
 import { apiKey } from '@better-auth/api-key';
 import { type BetterAuthOptions, type BetterAuthRateLimitStorage, betterAuth, getCurrentAdapter } from 'better-auth';
 import type { DBTransactionAdapter } from 'better-auth/types';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getSessionFromCtx } from 'better-auth/api';
 import { emailOTP, organization } from 'better-auth/plugins';
 import type { Pool } from 'pg';
 import { addWorkspaceResource, endConnectionsOfPerson } from '../../agent-connections/lib/connection-sql.js';
@@ -160,8 +160,10 @@ export const BROWSER_ROUTES: ReadonlySet<string> = new Set([
   // which makes the account when the address is new. Only `type: "sign-in"` codes are sent.
   '/email-otp/send-verification-otp',
   '/sign-in/email-otp',
-  // Links in emails: verifying an address and resetting a password.
+  // Links in emails: verifying an address and resetting a password. A signed-in person whose
+  // address isn't verified yet can have its link sent again (only to their own address).
   '/verify-email',
+  '/send-verification-email',
   '/request-password-reset',
   '/reset-password',
   '/reset-password/:token',
@@ -212,6 +214,9 @@ const CLOSED_ROUTE_HINTS: Record<string, string> = {
   '/list-sessions': 'Your devices are listed by GET /v1/me/devices.',
 };
 
+/** Sends a signed-in person's verification link again. */
+const RESEND_VERIFICATION = '/send-verification-email';
+
 /** The routes that start an account from a typed address: a code to an inbox, or a password sign-up. */
 const SIGN_UP_STARTS: ReadonlySet<string> = new Set(['/email-otp/send-verification-otp', '/sign-up/email']);
 
@@ -244,6 +249,11 @@ const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | nu
         throw new APIError('BAD_REQUEST', { code: TURNSTILE_FAILED, message: TURNSTILE_MESSAGES[outcome.reason] });
       }
     }
+    // Sending the verification link again (contracts/product-api.md, "Verifying an address"): for a
+    // person signed in, to their own address. Signed out, nobody can make the API mail an address.
+    if (ctx.path === RESEND_VERIFICATION && !(await getSessionFromCtx(ctx))) {
+      throw new APIError('UNAUTHORIZED', { code: 'UNAUTHORIZED', message: 'Sign in to have the verification email sent again.' });
+    }
     // Sign-ups (contracts/product-api.md, "Sign-ups"): an address that may not make an account gets
     // no code, no email and no account. One with an account always signs in. Google's are checked as
     // the account is made (databaseHooks.user.create).
@@ -253,8 +263,8 @@ const guardrails = (gate: SignupGate | null, pool: Pool, codeCaps: CodeCaps | nu
     }
     // Email caps (contracts/product-api.md, "Email caps"): codes to one address, and asked for from
     // one client address, an hour; none at all past the deployment's daily ceiling. A password
-    // sign-up mails its verification link, so it counts the same.
-    if (codeCaps && (ctx.path === '/email-otp/send-verification-otp' || ctx.path === '/sign-up/email') && typeof email === 'string') {
+    // sign-up mails its verification link, and so does sending it again, so they count the same.
+    if (codeCaps && (ctx.path === '/email-otp/send-verification-otp' || ctx.path === '/sign-up/email' || ctx.path === RESEND_VERIFICATION) && typeof email === 'string') {
       const decision = await codeCaps.code(email, ctx.request.headers.get(CLIENT_IP_HEADER));
       if (!decision.allowed) {
         throw new APIError('TOO_MANY_REQUESTS', { code: 'RATE_LIMITED', message: decision.message }, { 'Retry-After': String(decision.retryAfterSeconds) });

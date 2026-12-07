@@ -157,7 +157,8 @@ export function taskFileName(id: string, title: string): string {
     clean = (cut.lastIndexOf(' ') > 40 ? cut.slice(0, cut.lastIndexOf(' ')) : cut).trim();
   }
   while (Buffer.byteLength(clean) > 200) clean = clean.slice(0, -1);
-  clean = clean.replace(/[. ]+$/, '');
+  // A title that names a file ("Count words in Welcome.md") doesn't end the name in ".md.md".
+  clean = clean.replace(/(?:[. ]*\.md)+$/i, '').replace(/[. ]+$/, '');
   return clean ? `${id} ${clean}.md` : `${id}.md`;
 }
 

@@ -53,7 +53,7 @@ import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { NodeIcon } from "../node-icon";
-import { recordFileReviews } from "../file-reviews";
+import { recordFileReviews, refreshReviews } from "../file-reviews";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
@@ -495,7 +495,9 @@ function FileEditor({
     store.keep(node.id, review.changes.latestVersion);
     setKeeping(false);
     // On the server too, so the Keep follows the person and the Inbox counts it.
-    void recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "kept", agent: review.changes.agent }]);
+    void recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "kept", agent: review.changes.agent }]).then(() =>
+      refreshReviews(queryClient, workspaceId),
+    );
   }
 
   async function rewind() {
@@ -509,7 +511,9 @@ function FileEditor({
     const ok = await actions.restore(node.id, baseVersion);
     setRewinding(false);
     if (ok) {
-      void recordFileReviews(workspaceId, [{ nodeId: node.id, version: latestVersion, decision: "rewound", agent, rewoundTo: baseVersion }]);
+      void recordFileReviews(workspaceId, [{ nodeId: node.id, version: latestVersion, decision: "rewound", agent, rewoundTo: baseVersion }]).then(() =>
+        refreshReviews(queryClient, workspaceId),
+      );
       toast(`Rewound ${agent.name}'s changes`, {
         action: { label: "Undo", onClick: () => void actions.restore(node.id, latestVersion) },
       });
@@ -730,6 +734,7 @@ function FileEditor({
                 // Recorded first: once the file is gone, it can't be.
                 if (review) await recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "rewound", agent: review.changes.agent }]);
                 await actions.remove(node.id);
+                refreshReviews(queryClient, workspaceId);
               }}
             >
               Delete file

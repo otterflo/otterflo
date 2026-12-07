@@ -64,6 +64,7 @@ import { isReadableDecision } from "@/features/swarms/decision-card";
 import { ChatRun } from "./session/chat-run";
 import { SessionSplit } from "./session/session-split";
 import { flushQueued, isBusy, messageQueue, postChatMessage, type SendContext, type SendInput } from "./send";
+import { SendRefusalNote, sendRefusalOf } from "./send-refusal";
 import { ShareDialog } from "./share-dialog";
 import { SharedChatContext } from "./shared-chat";
 import { chatRunId, chatTimeline, titleFromMessage } from "./timeline";
@@ -264,6 +265,10 @@ export function ChatPanel({
   };
   useEffect(() => setNewChatMyFiles(false), [chatId]);
 
+  // A message the API refused, said above the composer until it sends or is dismissed (./send-refusal.tsx).
+  const [refused, setRefused] = useState<{ chatId: string | null; error: unknown } | null>(null);
+  const sendRefusal = refused && refused.chatId === chatId ? sendRefusalOf(refused.error) : null;
+
   /** Sends a message's input now, or queues it behind the run going in the chat. */
   const sendInput = async (input: SendInput) => {
     if (chatId && running) {
@@ -277,7 +282,11 @@ export function ChatPanel({
         target = await early.current;
         await chatsApi.renameChat(target, titleFromMessage(input.content)).catch(() => undefined);
       }
-      const result = await postChatMessage(sendContext, target, input);
+      // A new chat made before its message was refused takes the message when it's sent again.
+      const result = await postChatMessage(sendContext, target, input, (made) => {
+        early.current = Promise.resolve(made);
+      });
+      setRefused(null);
       // A run started: a budget that refused one before lets runs start again.
       if (target) budgetNotes(workspaceId).clear(target);
       if (!chatId) {
@@ -299,7 +308,8 @@ export function ChatPanel({
       if (chatId && noteBudgetRefusal(error, { workspaceId, input: { chat: { chatId, ...input } } })) throw error;
       // The deployment's included AI is used up: only a model provider of their own helps.
       if (toastIncludedSpent(error, () => void navigate(at.settings("models")))) throw error;
-      toast.error("Couldn't send the message", { description: errorText(error) });
+      // Anything else: why, in place above the composer, where the text waits to be sent again.
+      setRefused({ chatId, error });
       throw error;
     }
   };
@@ -396,6 +406,7 @@ export function ChatPanel({
           onNewChat={() => setChatId(null)}
           onOpenChat={(id) => setChatId(id)}
           runActivity={`${latest ?? ""}:${running ? "on" : "off"}`}
+          working={running}
           chat={chat.data ?? null}
           onDeleted={() => setChatId(null)}
         />
@@ -497,6 +508,9 @@ export function ChatPanel({
                   onAsked={(content) => setRelease({ key: Date.now(), content })}
                 />
               )}
+              {!readOnly && sendRefusal ? (
+                <SendRefusalNote key={`${chatId ?? "new"}:${sendRefusal.text}`} refusal={sendRefusal} email={me.user.email} onDismiss={() => setRefused(null)} />
+              ) : null}
               {readOnly && chatId ? (
                 // W32: someone the chat is shared with to view reads; asking for reply goes to its creator.
                 <ViewOnlyBar chatId={chatId} creatorName={chatSharing.creator?.name ?? null} />

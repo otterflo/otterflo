@@ -98,7 +98,7 @@ export function ReviewFileRow({
           href={href}
           title={file.path}
           onClick={(event) => openHere(event, onOpen)}
-          className="min-w-0 flex-1 truncate rounded-sm text-sm text-foreground no-underline outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="min-w-0 flex-1 truncate rounded-sm text-sm text-foreground no-underline outline-none hover:underline focus-visible:underline"
         >
           {name}
         </a>

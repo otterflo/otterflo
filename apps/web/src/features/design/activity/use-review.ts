@@ -8,6 +8,7 @@ import type { StorageClient } from "@/lib/storage/client";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { versionsQuery } from "@/features/files/content";
+import { refreshReviews } from "@/features/files/file-reviews";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { showsAgentEdit } from "@/features/files/review";
 import { useFileActions } from "@/features/files/use-file-actions";
@@ -90,7 +91,7 @@ export function useDesignReview(files: DesignFiles, order: readonly string[]): D
 
   const record = (nodeId: string, body: Record<string, unknown>) =>
     api.request<FileReview>("PUT", `/v1/workspaces/${encodeURIComponent(workspace.id)}/file-reviews/${encodeURIComponent(nodeId)}`, body);
-  const refresh = () => void queryClient.invalidateQueries({ queryKey: ["file-reviews", workspace.id] });
+  const refresh = () => refreshReviews(queryClient, workspace.id);
 
   const store = filesStore(workspace.id);
   const byOrder = (artboard: string | null) => (artboard ? order.indexOf(artboard) : Number.MAX_SAFE_INTEGER);

@@ -349,6 +349,11 @@ describe('task file names', () => {
     expect(taskFileName('MKT-12', 'Draft launch emails')).toBe('MKT-12 Draft launch emails.md');
     expect(taskFileName('MKT-12', 'Fix: login/signup?')).toBe('MKT-12 Fix login signup.md');
     expect(taskFileName('MKT-12', '...')).toBe('MKT-12.md');
+    // A title that ends in a file's name: one ".md", not two.
+    expect(taskFileName('GEN-1', 'Count words in /General/Welcome.md')).toBe('GEN-1 Count words in General Welcome.md');
+    expect(taskFileName('GEN-2', 'Review notes.MD.md')).toBe('GEN-2 Review notes.md');
+    expect(taskFileName('GEN-3', '.md')).toBe('GEN-3.md');
+    expect(taskFileName('GEN-4', 'Ship the markdown')).toBe('GEN-4 Ship the markdown.md');
     expect(taskFileName('MKT-12', 'word '.repeat(40)).length).toBeLessThanOrEqual(90);
     expect(readTaskFileName('MKT-12 Draft launch emails.md')).toEqual({ id: 'MKT-12', title: 'Draft launch emails' });
     expect(readTaskFileName('mkt-7.md')).toEqual({ id: 'MKT-7', title: 'mkt-7' });

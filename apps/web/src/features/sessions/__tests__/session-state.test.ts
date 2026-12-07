@@ -17,6 +17,13 @@ describe("the session marker (W118)", () => {
     expect(markerOf(undefined)).toBeNull();
   });
 
+  it("never says Ready while a run works there: only Resuming shows then", () => {
+    expect(markerOf(session({ state: "ready" }), true)).toBeNull();
+    expect(markerOf(session({ state: "paused" }), true)).toBeNull();
+    expect(markerOf(session({ state: "resuming" }), true)).toBe("resuming");
+    expect(markerOf(session({ state: "ready" }), false)).toBe("ready");
+  });
+
   it("asks again quickly while it wakes, now and then while it waits, and not at all without one", () => {
     expect(pollInterval(session({ state: "resuming" }))).toBe(2_000);
     expect(pollInterval(session({ state: "ready" }))).toBe(15_000);

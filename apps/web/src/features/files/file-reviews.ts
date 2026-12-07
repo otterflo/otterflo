@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import type { AgentRef } from "@/lib/storage/types";
 
@@ -31,6 +31,17 @@ export const fileReviewKeys = {
   all: (workspaceId: string) => ["file-reviews", workspaceId] as const,
   some: (workspaceId: string, nodeIds: readonly string[]) => ["file-reviews", workspaceId, nodeIds.join(",")] as const,
 };
+
+/**
+ * After a Keep, a Rewind or Mark done: everything that says where reviews stand reads again, so a
+ * kept or rewound file stops showing Review at once: the file reviews, the Inbox's reviews (and
+ * its count) and Files Home's runs. Keys as strings, so this module needs none of those screens.
+ */
+export function refreshReviews(queryClient: Pick<QueryClient, "invalidateQueries">, workspaceId: string): void {
+  void queryClient.invalidateQueries({ queryKey: fileReviewKeys.all(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "files-home"] });
+  void queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId], predicate: (query) => query.queryKey.includes("inbox") && query.queryKey.includes("reviews") });
+}
 
 /** The person's own reviews of these files (at most 500 at once, as the API allows). */
 export const fileReviewsQuery = (workspaceId: string, nodeIds: readonly string[]) =>

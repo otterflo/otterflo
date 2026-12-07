@@ -92,12 +92,20 @@ function designAtPath(state: TreeState, path: string): TreeNode | null {
   return null;
 }
 
+/** A dotfile, or anything in a dot-folder (`/My files/.otterflo-demo`): hidden files Home never shows. */
+export const isHiddenPath = (path: string) => path.split("/").some((segment) => segment.startsWith("."));
+
 /**
  * What a change or a comment is about, as a row shows it: the file, or the design it is in. Null
- * for a plain folder, and for a node the tree doesn't have that `deleted` doesn't name (it left the
- * person's view, or went with its folder).
+ * for a plain folder, for a hidden file (`isHiddenPath`), and for a node the tree doesn't have
+ * that `deleted` doesn't name (it left the person's view, or went with its folder).
  */
 export function homeFileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string> = new Set()): HomeFile | null {
+  const file = fileOf(state, ref, deleted);
+  return file && !isHiddenPath(file.path) ? file : null;
+}
+
+function fileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string>): HomeFile | null {
   const node = getNode(state, ref.nodeId);
   if (node) {
     const design = isDesignNode(node, state) ? node : designAround(state, node);

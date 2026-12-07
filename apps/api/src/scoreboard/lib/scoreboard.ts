@@ -139,7 +139,9 @@ async function firstAnswer(query: Query, since: Date): Promise<Scoreboard['first
 
 /**
  * People who did something in each workspace in each of the last four 7-day windows: sent a chat message, started a
- * run (not a routine's), asked Search, or changed a file themselves (a change event with no agent).
+ * run (not a routine's), asked Search, or changed a file themselves (a change event with no agent). Each person once a
+ * week, and only the workspace's members: someone who left, a deployment's own scripts and anyone else who isn't a
+ * member never count, so a week never has more active people than the workspace has members.
  */
 async function weeklyActive(query: Query, now: Date): Promise<Omit<Scoreboard['weeklyActive'], 'weeks'>> {
   const start = new Date(now.getTime() - WEEKS * WEEK_MS);
@@ -159,8 +161,9 @@ async function weeklyActive(query: Query, now: Date): Promise<Omit<Scoreboard['w
            AND COALESCE(jsonb_typeof(e."event"->'by'->'agent'), 'null') = 'null'
      ),
      weekly AS (
-       SELECT "workspace_id", floor(extract(epoch FROM $2::timestamptz - "at") / 604800)::int AS "week", count(DISTINCT "person")::int AS "people"
-       FROM acts WHERE "at" < $2 GROUP BY 1, 2
+       SELECT a."workspace_id", floor(extract(epoch FROM $2::timestamptz - a."at") / 604800)::int AS "week", count(DISTINCT wm."user_id")::int AS "people"
+       FROM acts a JOIN "workspace_members" wm ON wm."workspace_id" = a."workspace_id" AND wm."user_id"::text = a."person"
+       WHERE a."at" < $2 GROUP BY 1, 2
      ),
      listed AS (
        SELECT w."id", w."name", w."slug", w."created_at",

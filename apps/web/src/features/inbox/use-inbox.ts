@@ -8,6 +8,7 @@ import { chatKeys, chatsApi, chatsListQuery } from "@/features/chats/api";
 import { parseApprovals, type Approval, type ApprovalStatus } from "@/features/chats/run-types";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { fileTitle } from "@/features/runs/running";
+import { useToReview } from "@/features/runs/use-review";
 import { taskKeys } from "@/features/tasks/queries";
 import { accessInboxApi, type InboxAccessEntry } from "./access";
 import { inboxApi, startOfToday, type InboxReview, type ReviewStatus } from "./api";
@@ -120,6 +121,18 @@ const accessAt = (entry: InboxAccessEntry) =>
 
 /** When a handled approval was handled: answered, or ended. */
 const approvalAt = (approval: Approval) => (approval.status === "pending" ? approval.createdAt : (approval.decidedAt ?? approval.createdAt));
+/**
+ * Whether an open review still needs the person, as To review has it (what Review opens): a run of
+ * theirs whose files were all kept, rewound or changed since has nothing left, though the API may
+ * not have caught up (a Keep on this device whose record is on its way, or a file they edited
+ * after the agent). Null `waits` (To review still loading), a routine's result someone else's run
+ * made, and a task's review with no files keep the API's word.
+ */
+export function reviewNeedsYou(review: Pick<InboxReview, "runId" | "agent" | "files" | "routine">, waits: ((runId: string, agentId: string) => boolean) | null): boolean {
+  if (!waits || review.routine || !review.files) return true;
+  return waits(review.runId, review.agent.id);
+}
+
 /** When a review entered the Inbox (its run ended) or left it (handled). */
 const reviewAt = (review: InboxReview) => review.handledAt ?? review.finishedAt ?? "";
 
@@ -158,6 +171,8 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
   const chats = useQuery({ ...chatsListQuery(ws), enabled: Boolean(options.details) });
   // The same list the composer and the settings read: names and logos.
   const agentList = useQuery({ ...workspaceAgentsQuery(ws), staleTime: 60_000, retry: false });
+  const toReview = useToReview();
+  const waits = toReview.ready ? toReview.waits : null;
   const agentFor = (id: string | null | undefined): AgentLogoProps["agent"] =>
     agentList.data?.find((entry) => entry.id === id) ?? (id ? { id } : null);
 
@@ -230,7 +245,7 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
 
   const needsYou: InboxItem[] = [
     ...(pending.data ?? []).filter((approval) => approval.status === "pending").map(approvalItem),
-    ...(openReviews.data ?? []).map(reviewItem),
+    ...(openReviews.data ?? []).filter((review) => reviewNeedsYou(review, waits)).map(reviewItem),
     ...(openAccess.data ?? []).filter((entry) => !entry.handledAt).map(accessItem),
   ].sort(newestFirst);
 

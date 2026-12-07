@@ -81,7 +81,7 @@ export function useClaudeCodeActions() {
   const alreadyLabels = status.data?.labelsEdits ?? false;
   const dialog = (
     <AlertDialog open={asking !== null} onOpenChange={(open) => (open ? undefined : setAsking(null))}>
-      <AlertDialogContent className="sm:max-w-[440px]">
+      <AlertDialogContent className="data-[size=default]:sm:max-w-[440px]">
         <AlertDialogHeader>
           <AlertDialogTitle>Connect {asking?.name} to Claude Code?</AlertDialogTitle>
           <AlertDialogDescription>Your own Claude Code sees this drive’s files and tasks. You start the work; Otterflo never does.</AlertDialogDescription>

@@ -53,7 +53,7 @@ export function RemoveRunnerDialog({
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent className="sm:max-w-[480px]">
+      <AlertDialogContent className="data-[size=default]:sm:max-w-[480px]">
         <AlertDialogHeader className="place-items-start text-left">
           <div className="flex items-center gap-3">
             <AlertDialogMedia className="mb-0 bg-destructive/10 text-destructive">

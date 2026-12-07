@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FilesStore } from "@/features/files/files-store";
 import { keepVersions } from "@/features/files/review";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
-import { groupReviewFiles, reviewFiles } from "../to-review";
+import { groupReviewFiles, reviewFiles, runWaits } from "../to-review";
 import { ALEX, fileNode, SAM } from "./helpers";
 
 const CLAUDE = { id: "claude-code", name: "Claude Code" };
@@ -35,6 +35,22 @@ describe("To review", () => {
   it("never shows another person's pending changes", () => {
     expect(reviewFiles(tree, ALEX.userId, () => null).some((file) => file.nodeId === "n-sam")).toBe(false);
     expect(reviewFiles(tree, SAM.userId, () => null).map((file) => file.nodeId)).toEqual(["n-sam"]);
+  });
+
+  it("says whether anything of a run still waits: kept, rewound or changed since, it doesn't", () => {
+    const files = reviewFiles(tree, ALEX.userId, () => null);
+    expect(runWaits(files, "run-1", CLAUDE.id)).toBe(true);
+    expect(runWaits(files, "run-2", OTTERFLO.id)).toBe(true);
+    // Both of run-1's files kept: nothing of it waits, though run-2's still does.
+    const kept = reviewFiles(tree, ALEX.userId, (nodeId) => (nodeId === "n-emails" ? 3 : nodeId === "n-subjects" ? 1 : null));
+    expect(runWaits(kept, "run-2", OTTERFLO.id)).toBe(true);
+    // Claude Code's change from before runs were recorded may be run-1's: it still waits for it.
+    expect(runWaits(kept, "run-1", CLAUDE.id)).toBe(true);
+    const none = kept.filter((file) => file.nodeId !== "n-old");
+    expect(runWaits(none, "run-1", CLAUDE.id)).toBe(false);
+    // A run whose file someone changed since (the newest version isn't its own) has nothing left.
+    const edited = loadTree(tree, { full: false, cursor: "13", removed: [], nodes: [fileNode("n-ad", "/Marketing/Instagram feed ad 4:5.html", { ...ALEX }, 6)] });
+    expect(runWaits(reviewFiles(edited, ALEX.userId, () => null), "run-2", OTTERFLO.id)).toBe(false);
   });
 
   it("groups the files by the run that made them, else by agent", () => {

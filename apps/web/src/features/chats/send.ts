@@ -36,8 +36,17 @@ export interface SendContext {
 
 export type SendInput = PostMessageInput & { agent: NonNullable<PostMessageInput["agent"]> };
 
-/** Posts a message; makes the chat first when `chatId` is null. Returns the chat and the message. */
-export async function postChatMessage(context: SendContext, chatId: string | null, input: SendInput): Promise<{ chatId: string; message: Message }> {
+/**
+ * Posts a message; makes the chat first when `chatId` is null. Returns the chat and the message.
+ * `onChatMade` hears of a chat made here before the message went out, so a refused message is sent
+ * again to that chat, not to another new one.
+ */
+export async function postChatMessage(
+  context: SendContext,
+  chatId: string | null,
+  input: SendInput,
+  onChatMade?: (chatId: string) => void,
+): Promise<{ chatId: string; message: Message }> {
   const { workspaceId, queryClient, store } = context;
   const api = context.api ?? chatsApi;
   let id = chatId;
@@ -47,6 +56,7 @@ export async function postChatMessage(context: SendContext, chatId: string | nul
     queryClient.setQueryData<Chat>(queryKeys.chat(chat.id), chat);
     updateNewestMessages(queryClient, chat.id, () => []);
     queryClient.setQueryData<Chat[]>(queryKeys.chats(workspaceId), (chats) => (chats ? [chat, ...chats] : chats));
+    onChatMade?.(chat.id);
   }
   const message = await api.postMessage(id, input);
   updateNewestMessages(queryClient, id, (messages) =>

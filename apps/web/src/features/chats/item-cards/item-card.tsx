@@ -115,7 +115,8 @@ export function ItemChipSkeleton({ className }: { className?: string }) {
 
 /**
  * An item named inside a line of words (a step's name, a run's summary): the words as written,
- * a link that underlines on hover. A real link, as cards and chips are.
+ * a link that underlines on hover, and on keyboard focus darkens as on hover (no ring, docs/design.md).
+ * A real link, as cards and chips are.
  */
 export function ItemText({ href, facts, onOpen, label }: Pick<ItemLinkProps, "href" | "facts" | "onOpen" | "label">) {
   return (
@@ -124,7 +125,7 @@ export function ItemText({ href, facts, onOpen, label }: Pick<ItemLinkProps, "hr
       data-item-text={facts.kind}
       title={[titleLine(facts), metaLine(facts)].filter(Boolean).join(" · ")}
       onClick={(event) => openHere(event, onOpen)}
-      className="rounded-[3px] text-inherit underline decoration-border underline-offset-[3px] outline-none hover:text-foreground hover:decoration-current focus-visible:ring-2 focus-visible:ring-ring/50"
+      className="rounded-[3px] text-inherit underline decoration-border underline-offset-[3px] outline-none hover:text-foreground hover:decoration-current focus-visible:text-foreground focus-visible:decoration-current"
     >
       {label ?? facts.title}
     </a>

@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { toast } from "@otterflo/ui/components/sonner";
 import { plural } from "@/features/chats/format";
+import { filesHomeKeys } from "@/features/files/home/api";
 import { inboxApi } from "./api";
 import { inboxKeys } from "./use-inbox";
 
@@ -18,8 +19,12 @@ export interface MarkDoneContext {
   notify?: Pick<typeof toast, "success" | "error"> & ((message: string) => unknown);
 }
 
+/** The Inbox's reviews, and Files Home's runs, which say where the same reviews stand. */
 const refresh = (context: MarkDoneContext) =>
-  context.queryClient.invalidateQueries({ queryKey: inboxKeys(context.workspaceId).reviews });
+  Promise.all([
+    context.queryClient.invalidateQueries({ queryKey: inboxKeys(context.workspaceId).reviews }),
+    context.queryClient.invalidateQueries({ queryKey: filesHomeKeys.home(context.workspaceId) }),
+  ]);
 
 /** Puts reviews marked done back in Needs you. Answers whether every one went back. */
 export async function undoReviewsDone(context: MarkDoneContext, runIds: readonly string[]): Promise<boolean> {

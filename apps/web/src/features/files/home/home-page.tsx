@@ -19,6 +19,7 @@ import { childrenOf, type TreeState } from "@/lib/tree/tree-state";
 import { useNow } from "@/features/chats/use-now";
 import { SpokenAs } from "@/features/chats/working-word";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
+import { useToReview } from "@/features/runs/use-review";
 import { DesignIcon, FileIcon, TeamFolderSquare } from "../file-icon";
 import { FirstRun } from "../first-run";
 import { MyFilesSquare } from "../from-chats";
@@ -102,9 +103,17 @@ export function FilesHome() {
   const [who, setWho] = useStoredState<HomeWho>("otterflo.files.home.who", "everyone", isWho);
   // An agent another agent started says so (features/swarms): its run's lead.
   const leadOf = useRunLeads(useMemo(() => (home.data?.changes ?? []).map((change) => (change.by.agent ? change.by.runId : null)), [home.data]));
+  // Review on a run of theirs only while something of it waits: what the run sheet's review shows.
+  const toReview = useToReview();
+  const reviewWaits = useMemo(() => {
+    if (!toReview.ready) return null;
+    const agents = new Map((home.data?.runs ?? []).map((run) => [run.id, run.agent.id]));
+    return (runId: string) => toReview.waits(runId, agents.get(runId) ?? null);
+  }, [toReview, home.data]);
   return (
     <FilesHomeView
       leadOf={leadOf}
+      reviewWaits={reviewWaits}
       workspaceName={workspace.name}
       me={me.user.id}
       state={state}
@@ -158,6 +167,8 @@ export interface FilesHomeViewProps {
   onReview: (runId: string) => void;
   /** A run's lead's agent, when another agent started its agent ("OpenCode, started by Claude Code for you"). */
   leadOf?: (runId: string | null | undefined) => { name: string } | null;
+  /** Whether anything of the reader's run still waits for their review (To review); null while unknown. */
+  reviewWaits?: ((runId: string) => boolean | null) | null;
 }
 
 /** Home as it shows: data in, nothing fetched here, so every state can be drawn on its own (`/dev/files-home`). */
@@ -234,6 +245,7 @@ export function FilesHomeView(props: FilesHomeViewProps) {
                         onOpen={props.onOpen}
                         onSeen={props.onSeen}
                         onReview={props.onReview}
+                        reviewWaits={props.reviewWaits ?? null}
                         lead={row.actor.kind === "agent" ? (props.leadOf?.(row.run?.id) ?? null) : null}
                       />
                     ))}
@@ -364,6 +376,7 @@ function ChangeRow({
   onOpen,
   onSeen,
   onReview,
+  reviewWaits,
   lead,
 }: {
   row: HomeRow;
@@ -375,6 +388,7 @@ function ChangeRow({
   /** A link on the row was followed: Home was seen. */
   onSeen: () => void;
   onReview: (runId: string) => void;
+  reviewWaits: ((runId: string) => boolean | null) | null;
   /** Its run's lead's agent, when another agent started this one. */
   lead?: { name: string } | null;
 }) {
@@ -385,7 +399,7 @@ function ChangeRow({
   const others = othersText(row.others);
   const team = byRoot.get(first.rootId);
   const where = whereText(first.path, team?.name ?? (isMyFilesRoot({ id: first.rootId, parentId: null }) ? "My files" : null));
-  const state = runStateView(row.run, me);
+  const state = runStateView(row.run, me, reviewWaits);
   // The whole row opens its file with a click; the keyboard has the summary's button.
   const onRowClick = (event: MouseEvent) => {
     if ((event.target as HTMLElement).closest("button, a")) return;
