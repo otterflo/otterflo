@@ -356,13 +356,24 @@ impl Carried {
     }
 }
 
-/// The context's `swarm`: whether the run may start helpers, and a woken lead's news.
+/// The context's `swarm`: whether the run may start helpers, a woken lead's news, and a helper's scope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SwarmPart {
     pub lead: bool,
     pub can_start_helpers: bool,
     /// Set once a lead was woken: its next turn's prompt and number.
     pub wake: Option<Wake>,
+    /// A helper's scope (the context's `swarm.helper.scope`); None for a run that isn't a helper.
+    pub scope: Option<HelperScope>,
+}
+
+/// What a helper may change (contracts/agent-swarms.md, "Scope"), as workspace paths.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HelperScope {
+    /// Folders or files only this helper changes while it works.
+    pub write: Vec<String>,
+    /// Text files several helpers change, only through Otterflo's `write_file` with `baseVersion`.
+    pub shared: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -385,13 +396,85 @@ impl SwarmPart {
             let text = wake.get("text").and_then(Value::as_str)?.trim();
             (!text.is_empty()).then(|| Wake { text: text.to_string(), turn: wake.get("turn").and_then(Value::as_u64).unwrap_or(1).max(1) })
         });
+        // A helper's scope that can't be read is a scope of nothing: it fails closed, never open.
+        let helper = swarm.get("role").and_then(Value::as_str) == Some("helper");
         Some(Self {
             lead: swarm.get("role").and_then(Value::as_str) == Some("lead"),
             can_start_helpers: swarm.get("canStartHelpers").and_then(Value::as_bool).unwrap_or(false),
             wake,
+            scope: helper.then(|| HelperScope::from_value(swarm.pointer("/helper/scope"))),
         })
     }
 }
+
+impl HelperScope {
+    /// `{ write, shared }`, each a list of workspace paths. Anything else reads as nothing, and
+    /// entries that aren't workspace paths are left out.
+    fn from_value(value: Option<&Value>) -> Self {
+        let paths = |key: &str| -> Vec<String> {
+            value
+                .and_then(|scope| scope.get(key))
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|path| path.starts_with('/'))
+                .map(str::to_string)
+                .collect()
+        };
+        Self { write: paths("write"), shared: paths("shared") }
+    }
+
+    /// The scope's `write` paths as the API's tools say them: "a", "a and b", "a, b and c", or "nothing".
+    fn write_words(&self) -> String {
+        match self.write.as_slice() {
+            [] => "nothing".into(),
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        }
+    }
+}
+
+/// Whether the workspace path `path` is `folder` or inside it, at whole names, in any letter case
+/// (the API's `within`, apps/api/src/mcp/lib/workspace-files.ts).
+fn within_path(path: &str, folder: &str) -> bool {
+    let path = path.to_lowercase();
+    let folder = folder.to_lowercase();
+    let folder = folder.trim_end_matches('/');
+    path == folder || path.starts_with(&format!("{folder}/"))
+}
+
+/// What a helper's scope says of one call (contracts/agent-swarms.md, "Scope", on a Mac).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum ScopeCheck {
+    /// The scope has nothing to say: the run's rules decide.
+    Rules,
+    /// Otterflo refuses it, with these words for the agent.
+    Refuse(String),
+    /// It can't be checked against the scope: the person is asked, whatever the rules say.
+    Ask,
+}
+
+/// Input fields of a file tool that name a path: every one a helper's change must keep to its scope.
+const SCOPE_PATH_ARGS: [&str; 16] = [
+    "path",
+    "file_path",
+    "filePath",
+    "filepath",
+    "notebook_path",
+    "paths",
+    "files",
+    "source",
+    "destination",
+    "to",
+    "from",
+    "target",
+    "dir",
+    "directory",
+    "new_path",
+    "old_path",
+];
 
 /// The context's `history`, entries with text only.
 fn history_of(context: &Value) -> Vec<HistoryLine> {
@@ -1151,12 +1234,20 @@ impl Session {
 
     /// Asks the person with a card, and waits for their answer, an expiry, or the run's end.
     async fn ask(&self, tool: &ToolRef, title: &str, call: &Value) -> Option<(String, Option<String>, bool)> {
-        self.ask_for(tool, title, call, self.spec.approval_seconds, false).await
+        self.ask_for(tool, title, call, self.spec.approval_seconds, false, None).await
     }
 
     /// `ask`, waiting at most `seconds`. `while_stopping`: a move's save asks after the stop, so
-    /// the stop doesn't end the wait.
-    async fn ask_for(&self, tool: &ToolRef, title: &str, call: &Value, seconds: f64, while_stopping: bool) -> Option<(String, Option<String>, bool)> {
+    /// the stop doesn't end the wait. `note`: a sentence the card's details end with (why it asks).
+    async fn ask_for(
+        &self,
+        tool: &ToolRef,
+        title: &str,
+        call: &Value,
+        seconds: f64,
+        while_stopping: bool,
+        note: Option<&str>,
+    ) -> Option<(String, Option<String>, bool)> {
         if self.state.lock().unwrap().expired >= MAX_EXPIRED_APPROVALS {
             return Some(("deny".into(), Some(refused_message()), true));
         }
@@ -1175,7 +1266,10 @@ impl Session {
                     "runId": self.spec.run_id,
                     "tool": tool.rule_key,
                     "title": title,
-                    "details": rules::details(tool, call, &self.spec.device, self.spec.harness.name()),
+                    "details": match note {
+                        Some(note) => format!("{} {}", rules::details(tool, call, &self.spec.device, self.spec.harness.name()), rules::clip(note, 400)),
+                        None => rules::details(tool, call, &self.spec.device, self.spec.harness.name()),
+                    },
                     "input": rules::safe_input(call.get("rawInput").unwrap_or(&json!({}))),
                     "requestedFor": self.spec.person,
                     "createdAt": rfc3339_ms(now),
@@ -1213,6 +1307,59 @@ impl Session {
         }
     }
 
+    /// A helper's call against its scope: Otterflo's own tools are held to it by the MCP server,
+    /// reads change nothing, Claude Code's file tools keep to its `write` paths (never a `shared`
+    /// file, which changes only through Otterflo's `write_file`), and anything else asks.
+    fn scope_check(&self, scope: &HelperScope, tool: &ToolRef, call: &Value) -> ScopeCheck {
+        if tool.server == rules::OTTERFLO_SERVER {
+            return ScopeCheck::Rules;
+        }
+        if tool.server == "sandbox" && matches!(tool.rule_key.as_str(), "read" | "glob" | "grep" | "skill" | "websearch" | "webfetch") {
+            return ScopeCheck::Rules;
+        }
+        if !rules::changes_files(tool) {
+            return ScopeCheck::Ask;
+        }
+        let outside = || ScopeCheck::Refuse(format!("This helper may change only {}. Say what else needs changing in your summary.", scope.write_words()));
+        let input = call.get("rawInput").and_then(Value::as_object);
+        // Arguments the agent cut can't be checked whole.
+        if input.is_some_and(|input| input.get("inputTruncated") == Some(&Value::Bool(true))) {
+            return outside();
+        }
+        let mut named: Vec<&str> = call
+            .get("locations")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|location| location.get("path").and_then(Value::as_str))
+            .collect();
+        if let Some(input) = input {
+            for key in SCOPE_PATH_ARGS {
+                match input.get(key) {
+                    Some(Value::String(path)) => named.push(path),
+                    Some(Value::Array(items)) => named.extend(items.iter().filter_map(Value::as_str)),
+                    _ => {}
+                }
+            }
+        }
+        if named.is_empty() {
+            return outside();
+        }
+        for path in named {
+            let Some(workspace) = self.workspace_path_of(path) else { return outside() };
+            if scope.write.iter().any(|write| within_path(&workspace, write)) {
+                continue;
+            }
+            if scope.shared.iter().any(|shared| within_path(&workspace, shared)) {
+                return ScopeCheck::Refuse(format!(
+                    "{workspace} is shared with other helpers: change it only with Otterflo's write_file and the baseVersion you read, so nobody's change is overwritten."
+                ));
+            }
+            return outside();
+        }
+        ScopeCheck::Rules
+    }
+
     async fn permission(&self, params: Value) -> Value {
         let canceled = json!({ "outcome": { "outcome": "cancelled" } });
         if self.handle.stop.is_set() {
@@ -1246,6 +1393,22 @@ impl Session {
         if internal {
             return choose("allow_once");
         }
+        // A helper keeps to its scope here too (contracts/agent-swarms.md, "Scope"): what it can't
+        // change is refused before any rule, and what can't be checked asks.
+        let scope = self.spec.swarm.as_ref().and_then(|swarm| swarm.scope.clone());
+        let must_ask = match scope.as_ref().map(|scope| (scope, self.scope_check(scope, &tool, &step_call))) {
+            Some((_, ScopeCheck::Refuse(message))) => {
+                let mut state = self.state.lock().unwrap();
+                self.start_step(&mut state, &id);
+                self.deny(&mut state, &id, Denial { title, message: Some(message), by_person: false, expired: false, by_otterflo: true });
+                return choose("reject_once");
+            }
+            Some((scope, ScopeCheck::Ask)) => Some(format!(
+                "This agent may change only {}, and Otterflo can't check what this does, so it asks.",
+                scope.write_words()
+            )),
+            _ => None,
+        };
         // The repos' own folders stay as the person left them; a push is the rule git_push's. A
         // first change to a repo makes the conversation's branch there.
         let verdict = match self.repos.get() {
@@ -1285,7 +1448,7 @@ impl Session {
         {
             let mut state = self.state.lock().unwrap();
             self.start_step(&mut state, &id);
-            if rule == Rule::Allowed || state.always_allowed.contains(&tool.rule_key) {
+            if must_ask.is_none() && (rule == Rule::Allowed || state.always_allowed.contains(&tool.rule_key)) {
                 return allow(&mut state);
             }
             if rule == Rule::Off {
@@ -1295,14 +1458,19 @@ impl Session {
                 return choose("reject_once");
             }
         }
-        let Some((decision, message, expired)) = self.ask(&tool, &card_title, &card_call).await else { return canceled };
+        let Some((decision, message, expired)) = self.ask_for(&tool, &card_title, &card_call, self.spec.approval_seconds, false, must_ask.as_deref()).await else {
+            return canceled;
+        };
         if self.handle.stop.is_set() {
             return canceled;
         }
         let mut state = self.state.lock().unwrap();
         match decision.as_str() {
             "always_allow" => {
-                state.always_allowed.insert(tool.rule_key.clone());
+                // A call the scope can't check asks every time.
+                if must_ask.is_none() {
+                    state.always_allowed.insert(tool.rule_key.clone());
+                }
                 allow(&mut state)
             }
             "allow_once" => allow(&mut state),
@@ -1888,7 +2056,7 @@ pub async fn save_for_move(session: &Session, repos: &RunRepos, deadline: Instan
                 let title = format!("Push {commits} to {}", pending.branch);
                 let call = json!({ "rawInput": { "repo": pending.repo, "branch": pending.branch, "baseBranch": pending.base_branch, "commits": pending.commits, "forced": pending.forced } });
                 let seconds = left().as_secs_f64().min(session.spec.approval_seconds);
-                match session.ask_for(&tool, &title, &call, seconds, true).await {
+                match session.ask_for(&tool, &title, &call, seconds, true, None).await {
                     Some((decision, _, _)) if decision == "allow_once" || decision == "always_allow" => Ok(()),
                     Some((_, _, true)) | None => Err("Nobody allowed the push in time.".to_string()),
                     Some((_, Some(message), false)) => Err(format!("{} didn't allow the push: {message}", session.spec.person_name.trim())),
@@ -3956,9 +4124,151 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
     fn reads_a_runs_part_in_the_agents_runs_start_from_its_context() {
         assert_eq!(spec(json!({}), 30.0).swarm, None);
         let lead = lead_spec(Some(json!({ "reason": "message", "text": "  How is it going?  ", "turn": 4 })), json!([{ "role": "assistant", "content": "On it." }]));
-        assert_eq!(lead.swarm, Some(SwarmPart { lead: true, can_start_helpers: true, wake: Some(Wake { text: "How is it going?".into(), turn: 4 }) }));
+        assert_eq!(lead.swarm, Some(SwarmPart { lead: true, can_start_helpers: true, wake: Some(Wake { text: "How is it going?".into(), turn: 4 }), scope: None }));
         // An entry without a name says whose it was by its role.
         assert_eq!(lead.history, vec![HistoryLine { name: "assistant".into(), content: "On it.".into() }]);
         assert_eq!(woken_prompt(&[], "News."), "News.");
+    }
+
+    /// A task run's spec with this `swarm` part, as the API sends it (contracts/agent-swarms.md, "Runner protocol").
+    fn spec_with_swarm(rules: Value, swarm: Value) -> RunSpec {
+        RunSpec::from_context(
+            &json!({
+                "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "status": "queued", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" } },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "instruction": "Write the launch copy",
+                "folder": "/Development",
+                "rules": rules,
+                "approvalTimeoutSeconds": 30.0,
+                "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
+                "swarm": swarm,
+            }),
+            "ofrl_lease",
+            "Alex’s Mac",
+        )
+        .unwrap()
+    }
+
+    /// A helper on its person's plan on this Mac, with this scope.
+    fn helper_spec(rules: Value, scope: Value) -> RunSpec {
+        spec_with_swarm(rules, json!({ "role": "helper", "depth": 1, "canStartHelpers": false, "helper": { "leadAgent": "Claude Code", "scope": scope, "combine": "own_branch" } }))
+    }
+
+    #[test]
+    fn reads_a_helpers_scope_and_fails_closed_on_one_it_cant_read() {
+        let scope = |value: Value| helper_spec(json!({}), value).swarm.unwrap().scope;
+        assert_eq!(
+            scope(json!({ "write": ["/Development/copy", " /Development/notes.md "], "shared": ["/Development/plan.md"] })),
+            Some(HelperScope { write: vec!["/Development/copy".into(), "/Development/notes.md".into()], shared: vec!["/Development/plan.md".into()] })
+        );
+        // A scope that can't be read is a scope of nothing, never no scope; entries that aren't
+        // workspace paths are left out.
+        assert_eq!(scope(json!("everything")), Some(HelperScope::default()));
+        assert_eq!(scope(Value::Null), Some(HelperScope::default()));
+        assert_eq!(scope(json!({ "write": "/Development", "shared": [] })), Some(HelperScope::default()));
+        assert_eq!(scope(json!({ "write": [7, "copy", "/Development/copy"] })), Some(HelperScope { write: vec!["/Development/copy".into()], shared: vec![] }));
+        // A helper whose context lost its `helper` part changes nothing either; a lead has no scope.
+        let lost = spec_with_swarm(json!({}), json!({ "role": "helper", "depth": 1, "canStartHelpers": false }));
+        assert_eq!(lost.swarm.unwrap().scope, Some(HelperScope::default()));
+        assert_eq!(lead_spec(None, json!([])).swarm.unwrap().scope, None);
+        assert_eq!(spec(json!({}), 30.0).swarm, None);
+    }
+
+    #[tokio::test]
+    async fn holds_a_helper_on_this_mac_to_its_scope_and_asks_for_what_it_cant_check() {
+        let rules = json!({ "edit": "allowed", "shell": "allowed" });
+        let (h, mut fake, read, write) = harness_with(helper_spec(rules, json!({ "write": ["/Development/copy"], "shared": ["/Development/plan.md"] })));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let folder = h.session.folder.clone();
+        let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+        let ask = |id: u64, call: Value| json!({ "jsonrpc": "2.0", "id": id, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } });
+        let edit = |id: &str, path: PathBuf| json!({ "toolCallId": id, "kind": "edit", "title": "Edit", "locations": [{ "path": path }], "rawInput": { "file_path": path, "content": "Hi" } });
+
+        // Inside its scope, in any letter case: the rules decide (edit is allowed), with no card.
+        fake.send(ask(90, edit("e1", folder.join("copy/headline.md")))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(91, edit("e2", folder.join("COPY/body.md")))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        // Outside it, beside it, outside the workspace, a shared file, an edit that names no file,
+        // a move out of it, and arguments cut short: Otterflo refuses each, with no card.
+        for (id, call) in [
+            (92, edit("e3", folder.join("notes.md"))),
+            (93, edit("e4", folder.join("copy-old/headline.md"))),
+            (94, edit("e5", PathBuf::from("/tmp/headline.md"))),
+            (95, edit("e6", folder.join("plan.md"))),
+            (96, json!({ "toolCallId": "e7", "kind": "edit", "title": "Edit" })),
+            (97, json!({ "toolCallId": "e8", "kind": "move", "title": "Move headline.md", "rawInput": { "source": folder.join("copy/headline.md"), "destination": folder.join("headline.md") } })),
+            (98, json!({ "toolCallId": "e9", "kind": "edit", "locations": [{ "path": folder.join("copy/a.md") }], "rawInput": { "file_path": folder.join("copy/a.md"), "inputTruncated": true } })),
+        ] {
+            fake.send(ask(id, call)).await;
+            assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no", "call {id}");
+        }
+        // Otterflo's own tools stay allowed: its MCP server holds them to the scope itself. A read goes as the rules say.
+        fake.send(ask(99, json!({ "toolCallId": "m1", "name": "mcp__otterflo__write_file", "rawInput": { "path": "/Development/notes.md", "content": "x" } }))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(100, json!({ "toolCallId": "r1", "kind": "read", "locations": [{ "path": folder.join("notes.md") }] }))).await;
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        // A command could change anything: it asks though the rules allow it, saying why, and Always allow doesn't carry.
+        let shell = |id: &str| json!({ "toolCallId": id, "kind": "execute", "title": "`npm run build`", "rawInput": { "command": "npm run build" } });
+        fake.send(ask(101, shell("c1"))).await;
+        let first = card(&h.recorded, 0).await;
+        assert_eq!(first["tool"], "shell");
+        assert!(first["details"].as_str().unwrap().ends_with("This agent may change only /Development/copy, and Otterflo can't check what this does, so it asks."), "{first}");
+        h.handle.control(&json!({ "type": "resume", "approvalId": first["id"], "decision": "always_allow" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "ok");
+        fake.send(ask(102, shell("c2"))).await;
+        let second = card(&h.recorded, 1).await;
+        h.handle.control(&json!({ "type": "resume", "approvalId": second["id"], "decision": "deny" }));
+        assert_eq!(fake.next().await["result"]["outcome"]["optionId"], "no");
+
+        // The agent hears why, in the words the API's tools use.
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        let follow = fake.next().await;
+        let text = follow["params"]["prompt"][0]["text"].as_str().unwrap();
+        assert!(text.contains("Otterflo refused these:"), "{text}");
+        assert!(text.contains("This helper may change only /Development/copy. Say what else needs changing in your summary."), "{text}");
+        assert!(
+            text.contains("/Development/plan.md is shared with other helpers: change it only with Otterflo's write_file and the baseVersion you read, so nobody's change is overwritten."),
+            "{text}"
+        );
+        fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(), Outcome::Finished(_)));
+        assert_eq!(events(&h.recorded).iter().filter(|(kind, _)| kind == "approval.requested").count(), 2);
+        let refused = events(&h.recorded).into_iter().filter(|(kind, data)| kind == "step.finished" && data["status"] == "denied").count();
+        assert_eq!(refused, 8, "seven refused by Otterflo, one by the person");
+        drop(h.root);
+    }
+
+    #[tokio::test]
+    async fn a_helper_whose_scope_cant_be_read_changes_nothing_and_other_runs_keep_their_rules() {
+        let rules = json!({ "edit": "allowed" });
+        let cases = [
+            (helper_spec(rules.clone(), json!("everything")), "no"),
+            (spec_with_swarm(rules.clone(), json!({ "role": "lead", "depth": 0, "canStartHelpers": true })), "ok"),
+            (spec(rules.clone(), 30.0), "ok"),
+        ];
+        for (run_spec, expected) in cases {
+            let (h, mut fake, read, write) = harness_with(run_spec);
+            let session = h.session.clone();
+            let running = tokio::spawn(async move { run_over(&session, read, write).await });
+            let prompt = fake.open().await;
+            let path = h.session.folder.join("notes.md");
+            let call = json!({ "toolCallId": "e1", "kind": "edit", "title": "Edit notes.md", "locations": [{ "path": path }] });
+            let options = json!([{ "optionId": "ok", "kind": "allow_once" }, { "optionId": "no", "kind": "reject_once" }]);
+            fake.send(json!({ "jsonrpc": "2.0", "id": 110, "method": "session/request_permission", "params": { "sessionId": "s1", "toolCall": call, "options": options } })).await;
+            assert_eq!(fake.next().await["result"]["outcome"]["optionId"], expected);
+            fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+            if expected == "no" {
+                let follow = fake.next().await;
+                let text = follow["params"]["prompt"][0]["text"].as_str().unwrap().to_string();
+                assert!(text.contains("This helper may change only nothing. Say what else needs changing in your summary."), "{text}");
+                fake.answer(&follow["id"], json!({ "stopReason": "end_turn" })).await;
+            }
+            assert!(matches!(tokio::time::timeout(Duration::from_secs(5), running).await.unwrap().unwrap(), Outcome::Finished(_)));
+            assert_eq!(events(&h.recorded).iter().filter(|(kind, _)| kind == "approval.requested").count(), 0);
+            drop(h.root);
+        }
     }
 }
