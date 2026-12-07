@@ -66,7 +66,7 @@ A workspace with no files yet shows **Welcome to Acme** and three ways in:
 | Mount a database, repo or drive | **Connect a tool** | Opens Plugins |
 | Claude Code works in these files | **Connect Claude Code** | Opens Settings › API keys and agents ([Connect Claude Code](connect-claude-code.md)) |
 
-Under them, in a browser, a fourth: **Your workspace as a drive in Finder**, with **Get the Mac app**, for Macs with Apple silicon ([The Mac app and drive](mac-app.md)).
+Under them, in a browser, a fourth: **Your workspace as a drive in Finder**, with **Get the Mac app**, which downloads the app for Macs with Apple silicon ([The Mac app and drive](mac-app.md)).
 
 ## Next
 

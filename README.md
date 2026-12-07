@@ -17,7 +17,7 @@ Otterflo runs at https://app.otterflo.com. The [guide](docs/guide/README.md) cov
 
 - [Getting started](docs/guide/getting-started.md): an account, your first workspace and Files Home.
 - [Connect Claude Code](docs/guide/connect-claude-code.md) and other agents to your workspace.
-- [The Mac app and drive](docs/guide/mac-app.md): every workspace as a drive in Finder. [Get the Mac app](https://github.com/otterflo/otterflo/releases/latest) (`Otterflo_<version>_aarch64.dmg`), for Macs with Apple silicon on macOS 13 or later; no Intel, Windows or Linux build yet.
+- [The Mac app and drive](docs/guide/mac-app.md): every workspace as a drive in Finder. [Get the Mac app](https://releases.otterflo.com/desktop/Otterflo.dmg) (each release's DMG is also on its [GitHub release](https://github.com/otterflo/otterflo/releases/latest)), for Macs with Apple silicon on macOS 13 or later; no Intel, Windows or Linux build yet.
 - [The runner](docs/guide/runner.md): a database on your own network, read through a runner next to it.
 
 ## Repository layout

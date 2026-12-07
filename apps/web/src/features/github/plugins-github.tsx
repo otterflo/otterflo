@@ -272,8 +272,11 @@ function BotLine() {
   );
 }
 
-/** Where people register a GitHub App of their own (`GITHUB_PROVIDER=direct`). */
-export const OWN_GITHUB_APP_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/contracts/github.md#the-direct-provider";
+/**
+ * A GitHub App of the server's own (`GITHUB_PROVIDER=direct`): the API's settings for it
+ * (`GITHUB_APP_ID`, its key, webhook secret and OAuth client) in docs/development.md.
+ */
+export const OWN_GITHUB_APP_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/docs/development.md#product-api-appsapi";
 
 /**
  * W134's dashed card: no GitHub App on this server and GitHub through Otterflo Cloud isn't on.

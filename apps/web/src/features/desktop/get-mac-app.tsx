@@ -17,7 +17,7 @@ export function useMacAppOffer(): MacAppOffer | null {
   return macAppOffer(import.meta.env as Record<string, string | undefined>, isDesktop());
 }
 
-/** "Get the Mac app ↗": the latest release, in a new tab. */
+/** "Get the Mac app ↗": the latest release's DMG, from a new tab. */
 export function GetMacAppButton({ offer, className }: { offer: MacAppOffer; className?: string }) {
   return (
     <a href={offer.url} target="_blank" rel="noopener noreferrer" className={cn(buttonVariants({ variant: "outline" }), className)}>
