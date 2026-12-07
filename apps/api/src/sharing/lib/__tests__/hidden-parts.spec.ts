@@ -4,7 +4,9 @@ import type { StoredRunEvent } from '../../../runs/lib/run-events.js';
 import {
   attachmentFor,
   canOpenPath,
+  ANOTHER_CHAT,
   GONE_FOLDER,
+  hiddenChats,
   hiddenRoots,
   messageRoots,
   readerFor,
@@ -62,6 +64,14 @@ describe("agents' messages", () => {
     expect(messageRoots([GENERAL], [FINANCE])).toEqual([GENERAL]);
     expect(messageRoots([], [FINANCE])).toEqual([]);
     expect(messageRoots(null, [GENERAL, FINANCE])).toEqual([GENERAL, FINANCE]);
+  });
+
+  it('are hidden from a reader who can\'t read a chat they quote, named as another chat and never by its title', () => {
+    expect(hiddenChats(['c1', 'c2'], new Set(['c1', 'c2', 'c3']))).toEqual([]);
+    expect(hiddenChats(['c1', 'c2'], new Set(['c1']))).toEqual([ANOTHER_CHAT]);
+    expect(hiddenChats([], new Set())).toEqual([]);
+    expect(hiddenChats(null, new Set())).toEqual([]);
+    expect(ANOTHER_CHAT).toBe('another chat');
   });
 });
 

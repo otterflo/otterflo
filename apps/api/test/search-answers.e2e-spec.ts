@@ -319,4 +319,39 @@ describe('search answers (e2e)', () => {
     expect(samList[1]).toMatchObject({ hidden: true });
     expect(JSON.stringify(samList)).not.toContain('launch.md');
   });
+
+  it("hides an answer opened as a chat from a reader who can't read a chat it quoted, and from their search", async () => {
+    // Alex's own chat, shared with nobody: its words are Alex's alone.
+    const privateChat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Pelican deal' }).expect(201)).body.id as string;
+    await alex.agent.post(`/v1/chats/${privateChat}/messages`).send({ content: 'The pelican deal is worth two million.', agent: { id: 'otterflo' } }).expect(201);
+    await eventually(async () => ((await search(alex, 'pelican')).results.some((result: Json) => result.chatId === privateChat) ? true : undefined), 15_000);
+
+    const asked = await ask(alex, { q: 'What is the pelican deal worth?', kind: 'chat' });
+    expect(asked.status).toBe(200);
+    const answerId = asked.frames[0]!.data.answerId as string;
+    const sources = asked.frames[0]!.data.sources as Json[] | undefined;
+    expect((sources ?? []).some((one) => one.chatId === privateChat)).toBe(true);
+    const chat = (await alex.agent.post(`/v1/workspaces/${ws}/search/answers/${answerId}/chat`).expect(201)).body.chatId as string;
+    const stored = (await t.db.query(`SELECT source_chats FROM chat_messages WHERE chat_id = $1 AND role = 'assistant'`, [chat])).rows[0] as Json;
+    expect(stored.source_chats).toContain(privateChat);
+
+    // Shared with Sam: he reads the question, not the answer that quoted a chat he can't read.
+    await alex.agent.put(`/v1/chats/${chat}/members`).send({ people: [{ userId: sam.userId, access: 'view' }] }).expect(200);
+    const listOf = async (person: Person) => {
+      const body = (await person.agent.get(`/v1/chats/${chat}/messages`).expect(200)).body as Json;
+      return (Array.isArray(body) ? body : body.messages) as Json[];
+    };
+    const forSam = await listOf(sam);
+    expect(forSam[0]).toMatchObject({ role: 'user', content: 'What is the pelican deal worth?' });
+    expect(forSam[1]).toMatchObject({ hidden: true, content: '', sources: ['another chat'] });
+    expect(JSON.stringify(forSam)).not.toContain('Pelican deal');
+    expect((await listOf(alex))[1]).not.toHaveProperty('hidden', true);
+    // His search doesn't find the answer's words there; Alex's does.
+    await eventually(async () => ((await search(alex, 'planned')).results.some((result: Json) => result.chatId === chat) ? true : undefined), 15_000);
+    expect((await search(sam, 'planned')).results.some((result: Json) => result.chatId === chat && result.messageId)).toBe(false);
+
+    // Once the chat it quoted is shared with him, he reads it.
+    await alex.agent.put(`/v1/chats/${privateChat}/members`).send({ people: [{ userId: sam.userId, access: 'view' }] }).expect(200);
+    expect((await listOf(sam))[1]).not.toHaveProperty('hidden', true);
+  });
 });

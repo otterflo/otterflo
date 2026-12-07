@@ -111,6 +111,14 @@ export class ChatMessage {
   @Column({ type: 'uuid', array: true, default: () => "'{}'" })
   pluginUses: string[];
 
+  /**
+   * The chats an agent's message quoted: an answer opened as a chat (contracts/search.md, "Open as
+   * chat"). A reader who can't read one of them gets the message hidden, as "another chat"
+   * (contracts/chat-sharing.md, "Hidden parts"). Empty for every other message.
+   */
+  @Column({ type: 'uuid', array: true, default: () => "'{}'" })
+  sourceChats: string[];
+
   /** An agent's post or final answer; null for people's messages and agents' messages saved the old way. */
   @Column({ type: 'text', nullable: true })
   source: MessageSource | null;

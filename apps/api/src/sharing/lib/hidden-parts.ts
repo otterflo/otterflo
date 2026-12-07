@@ -170,6 +170,18 @@ export function messageUses(keys: readonly string[] | null, personUses: readonly
   return keys ? usesOfKeys(keys) : [...personUses];
 }
 
+/** How a hidden message names a chat it quoted that the reader can't read: never by its title. */
+export const ANOTHER_CHAT = 'another chat';
+
+/**
+ * The chats a message quoted (an answer opened as a chat: contracts/search.md, "Open as chat") that
+ * hide it from a reader who can't read one of them (`readable`: those they can): "another chat",
+ * once, or nothing.
+ */
+export function hiddenChats(sourceChats: readonly string[] | null | undefined, readable: ReadonlySet<string>): string[] {
+  return (sourceChats ?? []).some((chatId) => !readable.has(chatId)) ? [ANOTHER_CHAT] : [];
+}
+
 /**
  * What hides a part from a reader: folder names (`sources`), data source names (`dataSources`),
  * and app accounts' handles (`plugins`, only when one hides it: contracts/chat-sharing.md, "Plugins").
