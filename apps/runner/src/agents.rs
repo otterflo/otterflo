@@ -148,10 +148,42 @@ pub fn opencode_config(run: &HarnessRun) -> Result<Value, String> {
     }))
 }
 
+/// A workspace path inside the run's folder, as the agent finds it under its working folder.
+fn in_workdir(workdir: &str, folder: &str, path: &str) -> String {
+    let folder = folder.trim_end_matches('/');
+    let workdir = workdir.trim_end_matches('/');
+    match path.strip_prefix(folder) {
+        Some("") => workdir.to_string(),
+        Some(rest) if rest.starts_with('/') || folder.is_empty() => {
+            format!("{workdir}/{}", rest.trim_start_matches('/'))
+        }
+        _ => path.to_string(),
+    }
+}
+
+/// "a, b and c".
+fn words(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// What a lead is told (contracts/agent-swarms.md, "A helper's agent"): it may split its work into
+/// helpers, and it ends its turn while they work.
+pub const LEAD_LINES: [&str; 2] = [
+    "- You can split work into helpers with start_helpers: each gets a task, its own sandbox and a part of your budget. Give each one a scope, the paths it may change. For several helpers on one document, give each its own part file (such as sections/2-pricing.md) and combine the parts yourself once they are back.",
+    "- When you've started helpers and have nothing else to do, end your turn: Otterflo wakes you with their results. Don't wait for them in a loop.",
+];
+
 /// Ambient instructions for the agent, next to any AGENTS.md in the project.
 pub fn instructions(run: &HarnessRun) -> String {
     let mut lines = vec!["# Working in Otterflo".to_string(), String::new()];
     let view = crate::workspace_view::of_run(&run.run_id);
+    let swarm = run.swarm.as_ref().map(|swarm| &swarm.context);
+    // A helper changes only its scope (contracts/agent-swarms.md, "Scope").
+    let scope = run.scope();
     match &run.files {
         // The workspace view (contracts/workspace-view.md, "Runs").
         Some(_) if view.is_some() => {
@@ -160,8 +192,24 @@ pub fn instructions(run: &HarnessRun) -> String {
                 "- {} is the workspace: every folder you can open is there, read as you go.",
                 crate::workspace_view::MOUNTPOINT
             ));
-            match task {
-                Some(folder) => {
+            match (task, scope) {
+                (Some(folder), Some(scope)) => {
+                    let paths: Vec<String> = scope
+                        .write
+                        .iter()
+                        .map(|path| in_workdir(&run.workdir, folder, path))
+                        .collect();
+                    lines.push(format!(
+                        "- Your working folder, {}, is the workspace folder {folder}. As a helper you can change files only in {}; everything else is read-only.",
+                        run.workdir,
+                        words(&paths)
+                    ));
+                    lines.push(
+                        "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
+                            .into(),
+                    );
+                }
+                (Some(folder), None) => {
                     lines.push(format!(
                         "- Your working folder, {}, is the workspace folder {folder}. You can change files only there; other folders are read-only.",
                         run.workdir
@@ -171,7 +219,7 @@ pub fn instructions(run: &HarnessRun) -> String {
                             .into(),
                     );
                 }
-                None => lines.push(
+                (None, _) => lines.push(
                     "- It is read-only here: change workspace files with the otterflo tools."
                         .into(),
                 ),
@@ -182,15 +230,40 @@ pub fn instructions(run: &HarnessRun) -> String {
                 "- Your working folder, {}, holds a copy of the workspace folder {}.",
                 run.workdir, files.folder
             ));
-            lines.push(
-                "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
-                    .into(),
-            );
+            match scope {
+                Some(scope) if scope.write.is_empty() => lines.push(
+                    "- As a helper you may change no files here: what you change in your working folder is not saved."
+                        .into(),
+                ),
+                Some(scope) => {
+                    let paths: Vec<String> = scope
+                        .write
+                        .iter()
+                        .map(|path| in_workdir(&run.workdir, &files.folder, path))
+                        .collect();
+                    lines.push(format!(
+                        "- As a helper you may change only {}. When you finish, the files you changed or created there are saved back to the workspace, each as a version the person can keep or rewind; changes anywhere else are not saved.",
+                        words(&paths)
+                    ));
+                }
+                None => lines.push(
+                    "- When you finish, the files you changed or created there are saved back to the workspace. Each becomes a version the person can keep or rewind."
+                        .into(),
+                ),
+            }
         }
         None => lines.push(format!(
             "- Your working folder is {}. It is not saved anywhere when the run ends.",
             run.workdir
         )),
+    }
+    if let Some(scope) = scope.filter(|scope| !scope.shared.is_empty()) {
+        lines.push(format!(
+            "- {} {} shared with other helpers: change {} only with the otterflo write_file tool and baseVersion, never in your working folder.",
+            words(&scope.shared),
+            if scope.shared.len() == 1 { "is" } else { "are" },
+            if scope.shared.len() == 1 { "it" } else { "them" },
+        ));
     }
     if run
         .mcp_servers
@@ -205,8 +278,19 @@ pub fn instructions(run: &HarnessRun) -> String {
     if crate::registry_proxy::has(&run.run_id) {
         lines.push("- This sandbox has no internet, except package installs: npm, pnpm, Yarn, pip, uv and Cargo reach their public registries (npm, PyPI, crates.io), and the Go module proxy and RubyGems are open too. Git dependencies, private registries and other downloads fail.".into());
     }
+    // A run that may start helpers (contracts/agent-swarms.md, "A helper's agent"); a helper's own
+    // lines come with its task's instruction.
+    if swarm.is_some_and(|swarm| swarm.can_start_helpers) {
+        lines.extend(LEAD_LINES.iter().map(|line| line.to_string()));
+    }
     lines.push("- Nobody can answer questions while you work. If you need something, say what in your last message.".into());
-    lines.push("- End with a short, plain summary of what you did.".into());
+    match swarm.and_then(|swarm| swarm.helper.as_ref()).filter(|_| scope.is_some()) {
+        Some(helper) => lines.push(format!(
+            "- End with a short, plain summary of what you did: it goes back to {}, which started you.",
+            helper.lead_agent
+        )),
+        None => lines.push("- End with a short, plain summary of what you did.".into()),
+    }
     lines.push(String::new());
     lines.join("\n")
 }
@@ -224,6 +308,9 @@ const CLAUDE_TOOLS: [(&str, &str, &str); 10] = [
     ("WebSearch", "websearch", "websearch"),
     ("Skill", "skill", "skill"),
 ];
+
+/// Claude Code's tools that start or reach other agents: denied on the workspace's keys.
+pub const CLAUDE_SUBAGENT_TOOLS: [&str; 3] = ["Agent", "Workflow", "SendMessage"];
 
 /// Run rules as Claude Code managed settings, which outrank a workspace's own settings. Claude
 /// Code checks deny, then ask, then allow.
@@ -282,6 +369,11 @@ pub fn claude_managed_settings(rules: &Rules, servers: &[&str]) -> Value {
     }
     // Nobody can answer Claude's questions during a run; it says what it needs instead.
     deny.push("AskUserQuestion".into());
+    // Its own subagents stay off on the workspace's keys: helpers are how a run fans out, its
+    // background subagents outlive the run's turn, and SendMessage reaches past the run
+    // (contracts/agent-swarms.md, "An agent's own subagents inside one run"). On a person's own
+    // cloud machine they are the person's agent's feature (`machines::harden_settings`).
+    deny.extend(CLAUDE_SUBAGENT_TOOLS.iter().map(|tool| tool.to_string()));
     json!({
         "permissions": {
             "allow": allow,
@@ -551,6 +643,7 @@ pub(crate) mod tests {
             agent_files: None,
             session: None,
             images: Vec::new(),
+            swarm: None,
         }
     }
 
@@ -662,6 +755,95 @@ pub(crate) mod tests {
         assert!(text.contains("Nobody can answer questions"));
     }
 
+    fn swarm(context: crate::protocol::SwarmContext) -> Option<crate::harness::RunSwarm> {
+        struct NoTurns;
+        #[async_trait::async_trait]
+        impl crate::turns::Turns for NoTurns {
+            fn first(&self) -> u64 {
+                1
+            }
+            fn begin(&self, _: bool) {}
+            async fn cut(&self) -> crate::turns::Cut {
+                futures::future::pending().await
+            }
+            async fn ended(&self, _: u64, _: &str, _: Option<String>) -> crate::api::TurnAnswer {
+                crate::api::TurnAnswer::Finish
+            }
+        }
+        Some(crate::harness::RunSwarm {
+            context,
+            turns: std::sync::Arc::new(NoTurns),
+            history: Vec::new(),
+        })
+    }
+
+    /// contracts/agent-swarms.md, "A helper's agent": a run that may start helpers is told how,
+    /// and a helper what its copy saves: its scope only, in its working folder's terms.
+    #[test]
+    fn tells_a_lead_about_helpers_and_a_helper_its_scope() {
+        let files = |folder: &str| HarnessFiles {
+            storage_url: "http://storage".into(),
+            folder: folder.into(),
+            tokens: crate::storage::testing::tokens(&["t"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        };
+        let mut lead = run(model("anthropic", "m", None, None), Rules::new());
+        lead.files = Some(files("/Engineering"));
+        let plain = instructions(&lead);
+        assert!(!plain.contains("start_helpers"));
+        lead.swarm = swarm(crate::protocol::SwarmContext {
+            role: "lead".into(),
+            depth: 0,
+            can_start_helpers: true,
+            helper: None,
+            wake: None,
+        });
+        let text = instructions(&lead);
+        for line in LEAD_LINES {
+            assert!(text.contains(line), "{text}");
+        }
+        assert!(text.contains("saved back to the workspace. Each becomes a version"));
+
+        let mut helper = run(model("anthropic", "m", None, None), Rules::new());
+        helper.files = Some(files("/Engineering/web"));
+        helper.swarm = swarm(crate::protocol::SwarmContext {
+            role: "helper".into(),
+            depth: 1,
+            can_start_helpers: false,
+            helper: Some(crate::protocol::SwarmHelper {
+                lead_agent: "Claude Code".into(),
+                scope: crate::protocol::HelperScope {
+                    write: vec![
+                        "/Engineering/web/src/pricing".into(),
+                        "/Engineering/web/README.md".into(),
+                    ],
+                    shared: vec!["/Engineering/web/prices.json".into()],
+                },
+                combine: "lead_branch".into(),
+            }),
+            wake: None,
+        });
+        let text = instructions(&helper);
+        assert!(!text.contains("start_helpers"), "{text}");
+        assert!(
+            text.contains("- As a helper you may change only /workspace/src/pricing and /workspace/README.md. When you finish, the files you changed or created there are saved back to the workspace, each as a version the person can keep or rewind; changes anywhere else are not saved."),
+            "{text}"
+        );
+        assert!(
+            text.contains("- /Engineering/web/prices.json is shared with other helpers: change it only with the otterflo write_file tool and baseVersion, never in your working folder."),
+            "{text}"
+        );
+        assert!(
+            text.contains("- End with a short, plain summary of what you did: it goes back to Claude Code, which started you."),
+            "{text}"
+        );
+        // A helper given nothing to write.
+        if let Some(swarm) = helper.swarm.as_mut() {
+            swarm.context.helper.as_mut().unwrap().scope = crate::protocol::HelperScope::default();
+        }
+        assert!(instructions(&helper).contains("As a helper you may change no files here"));
+    }
+
     #[test]
     fn puts_each_claude_tool_in_one_list() {
         let r = rules(&[
@@ -694,7 +876,10 @@ pub(crate) mod tests {
             json!([
                 "WebFetch",
                 "mcp__otterflo__restore_version",
-                "AskUserQuestion"
+                "AskUserQuestion",
+                "Agent",
+                "Workflow",
+                "SendMessage"
             ])
         );
     }
@@ -719,7 +904,10 @@ pub(crate) mod tests {
             ]),
             &["otterflo"],
         );
-        assert_eq!(off["permissions"]["deny"], json!(["AskUserQuestion"]));
+        assert_eq!(
+            off["permissions"]["deny"],
+            json!(["AskUserQuestion", "Agent", "Workflow", "SendMessage"])
+        );
         assert!(
             off["permissions"]["allow"]
                 .as_array()

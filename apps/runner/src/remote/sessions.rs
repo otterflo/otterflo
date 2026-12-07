@@ -307,6 +307,8 @@ mod tests {
             memory_bytes: None,
             storage_url: None,
             view: false,
+            waiting_until: None,
+            view_scope: Vec::new(),
         }
     }
 

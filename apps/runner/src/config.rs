@@ -82,6 +82,10 @@ pub struct Config {
     /// cloud machine"), with `MACHINE_IDLE_SECONDS`, `MACHINE_RETENTION_DAYS`, `MACHINE_RUNS` and
     /// `MACHINE_MEMORY_MB`. None: off, the default.
     pub machines: Option<crate::machines::MachineSettings>,
+    /// `HELPERS_YIELD_SECONDS` (default 60): the working time a lead's turn may go on after the
+    /// MCP server told it to end its turn and wait for its helpers (contracts/agent-swarms.md,
+    /// "Runner protocol").
+    pub helpers_yield: std::time::Duration,
 }
 
 impl std::fmt::Debug for DevKeys {
@@ -396,6 +400,12 @@ impl Config {
                 None
             }
         };
+        let helpers_yield = std::time::Duration::from_secs(whole(
+            "HELPERS_YIELD_SECONDS",
+            crate::turns::DEFAULT_YIELD.as_secs(),
+            1..=3_600,
+            &mut problems,
+        ));
         // The workspace view is E2B's default: its templates have FUSE (contracts/workspace-view.md).
         let workspace_view = match var("WORKSPACE_VIEW") {
             None => crate::workspace_view::Mode::default_for(wants_e2b),
@@ -452,6 +462,7 @@ impl Config {
             sessions,
             workspace_view,
             machines,
+            helpers_yield,
         };
         // E2B sandboxes reach the model proxy and the MCP gateway at their public addresses.
         if let Some(public) = config.e2b.as_ref().and_then(|e2b| e2b.public.clone()) {
@@ -524,6 +535,25 @@ mod tests {
         assert!(
             error.contains("SESSION_TTL_HOURS: must be a whole number from 1 to 720")
                 && error.contains("SESSION_MAX_PAUSED"),
+            "{error}"
+        );
+    }
+
+    /// contracts/agent-swarms.md, "Waiting and waking": HELPERS_YIELD_SECONDS.
+    #[test]
+    fn reads_how_long_a_leads_turn_may_go_on_after_a_yield() {
+        let config = Config::from_vars(&vars(&BASE)).unwrap();
+        assert_eq!(config.helpers_yield, std::time::Duration::from_secs(60));
+        let mut with = vars(&BASE);
+        with.insert("HELPERS_YIELD_SECONDS".into(), "15".into());
+        assert_eq!(
+            Config::from_vars(&with).unwrap().helpers_yield,
+            std::time::Duration::from_secs(15)
+        );
+        with.insert("HELPERS_YIELD_SECONDS".into(), "0".into());
+        let error = Config::from_vars(&with).err().unwrap();
+        assert!(
+            error.contains("HELPERS_YIELD_SECONDS: must be a whole number from 1 to 3600"),
             "{error}"
         );
     }

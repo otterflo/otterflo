@@ -831,6 +831,8 @@ struct SessionState {
     text: String,
     /// The plan sent last: the same plan again sends nothing.
     plan: Option<Vec<crate::harness::PlanEntry>>,
+    /// The turn going now called `wait_for_helpers`: a `yield` may end it (`turns.rs`).
+    waited: bool,
 }
 
 struct Session {
@@ -845,6 +847,9 @@ struct Session {
     /// Permission requests are answered one at a time, so "Always allow" answers the next ones.
     queue: tokio::sync::Mutex<()>,
     canceled: CancellationToken,
+    /// The turn going now was ended early by Otterflo (a lead's `yield`, a helper's `steer`): its
+    /// pending permission requests answer `cancelled`, as on a stop, but the run goes on.
+    turn_cut: Mutex<CancellationToken>,
     prompting: AtomicBool,
     /// While the agent loads the session's last ACP session (`session/load`), it replays that
     /// conversation: none of it becomes this run's events.
@@ -1080,6 +1085,12 @@ impl Session {
         };
         if let Some(step) = state.steps.get_mut(id) {
             step.started = true;
+            // A lead waiting for its helpers: the `yield` its call brings may end this turn.
+            if step.tool.name == crate::turns::WAIT_TOOL
+                && step.tool.server == crate::rules::OTTERFLO_SERVER
+            {
+                state.waited = true;
+            }
         }
         self.emit(event);
     }
@@ -1282,9 +1293,33 @@ impl Session {
         self.emit(HarnessEvent::Plan(entries));
     }
 
+    /// This turn's cut: canceled when Otterflo ends the turn early.
+    fn turn_cut(&self) -> CancellationToken {
+        self.turn_cut.lock().unwrap().clone()
+    }
+
+    /// A turn begins: nothing of the last one's cut, calls or words carries over.
+    fn begin_turn(&self) {
+        *self.turn_cut.lock().unwrap() = CancellationToken::new();
+        let mut state = self.state.lock().unwrap();
+        state.waited = false;
+        state.text.clear();
+        // Its first words start a message of their own, with nothing before them.
+        state.wrote_text = false;
+        state.message_id = None;
+    }
+
+    /// Ends the turn going now (a `yield`'s time is up, or a `steer`): its pending permission
+    /// requests answer `cancelled`, and the agent is told to stop (ACP `session/cancel`).
+    fn cut_turn(&self, connection: &Connection, session_id: &str) {
+        self.turn_cut.lock().unwrap().cancel();
+        connection.notify("session/cancel", json!({ "sessionId": session_id }));
+    }
+
     async fn permission(&self, params: Value) -> Value {
         let canceled = json!({ "outcome": { "outcome": "cancelled" } });
-        if self.canceled.is_cancelled() {
+        let cut = self.turn_cut();
+        if self.canceled.is_cancelled() || cut.is_cancelled() {
             return canceled;
         }
         let options: Vec<Value> = params
@@ -1345,8 +1380,11 @@ impl Session {
         let decision = tokio::select! {
             decision = self.callbacks.request_approval(request) => decision,
             _ = self.canceled.cancelled() => None,
+            _ = cut.cancelled() => None,
         };
-        let Some(decision) = decision.filter(|_| !self.canceled.is_cancelled()) else {
+        let Some(decision) =
+            decision.filter(|_| !self.canceled.is_cancelled() && !cut.is_cancelled())
+        else {
             return canceled;
         };
         let mut state = self.state.lock().unwrap();
@@ -1522,6 +1560,7 @@ async fn execute(
             ),
         }
     }
+    let resumed = loaded.is_some();
     let (session_id, created) = match loaded {
         Some(loaded) => loaded,
         None => {
@@ -1569,7 +1608,16 @@ async fn execute(
         .pointer("/agentCapabilities/promptCapabilities/image")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let outcome = prompts(session, connection, agent, &session_id, stop, takes_images).await;
+    let outcome = prompts(
+        session,
+        connection,
+        agent,
+        &session_id,
+        stop,
+        takes_images,
+        resumed,
+    )
+    .await;
     watcher.abort();
     outcome
 }
@@ -1665,7 +1713,61 @@ async fn configure(
     Ok(())
 }
 
-/// Sends the instruction, then tells the agent about denials when it stopped because of one.
+/// The most of a woken lead's history its first prompt repeats, for an agent that couldn't load
+/// its session: the run's instruction, then its latest turns.
+const HISTORY_CHARS: usize = 100_000;
+
+/// A woken lead's first prompt (contracts/agent-swarms.md, "Waiting and waking"): the wake's text.
+/// An agent that couldn't load its session hears the run so far first, from `history`; the
+/// built-in agent has it in its run file.
+pub fn woken_prompt(run: &HarnessRun, wake: &crate::protocol::SwarmWake, loaded: bool) -> String {
+    let history = run
+        .swarm
+        .as_ref()
+        .map(|swarm| swarm.history.as_slice())
+        .unwrap_or_default();
+    if loaded || run.run_file.is_some() || history.is_empty() {
+        return wake.text.clone();
+    }
+    let said = |message: &crate::protocol::HistoryMessage| {
+        let who = match (message.name.trim(), message.role.as_str()) {
+            ("", "assistant") => "You",
+            ("", _) => "The person",
+            (name, _) => name,
+        };
+        format!("{who}: {}", message.content.trim())
+    };
+    // The instruction, then as many of the latest messages as fit.
+    let first = said(&history[0]);
+    let mut room = HISTORY_CHARS.saturating_sub(first.chars().count());
+    let mut latest: Vec<String> = Vec::new();
+    for message in history[1..].iter().rev() {
+        let line = said(message);
+        let size = line.chars().count();
+        if size > room {
+            break;
+        }
+        room -= size;
+        latest.push(line);
+    }
+    let left_out = history.len() - 1 - latest.len();
+    latest.reverse();
+    let mut parts = vec![
+        "Your earlier session couldn't be loaded, so here is this run so far:".to_string(),
+        first,
+    ];
+    if left_out > 0 {
+        parts.push(format!("({left_out} earlier messages left out.)"));
+    }
+    parts.extend(latest);
+    parts.push("---".into());
+    parts.push(wake.text.clone());
+    parts.join("\n\n")
+}
+
+/// Sends the instruction, then tells the agent about denials when it stopped because of one. A
+/// lead's or a helper's turns go on as the API says (`turns.rs`): when a turn ends, the agent is
+/// prompted again in the same session, or the run parks, or it finishes.
 async fn prompts(
     session: &Arc<Session>,
     connection: &Connection,
@@ -1673,40 +1775,81 @@ async fn prompts(
     session_id: &str,
     stop: &CancellationToken,
     takes_images: bool,
+    loaded: bool,
 ) -> Result<Outcome, AcpError> {
-    // The first prompt: the instruction, a line for each attached image the agent isn't shown,
-    // then the images it is.
     let run = &session.run;
-    let blocked = if !run.model.images {
-        Some(crate::images::Blocked::Model)
-    } else if !takes_images {
-        Some(crate::images::Blocked::Agent)
-    } else {
-        None
+    let turns = run.swarm.as_ref().map(|swarm| swarm.turns.clone());
+    // The first prompt: the instruction, a line for each attached image the agent isn't shown,
+    // then the images it is. A woken lead's is its wake's text instead.
+    let (mut images, mut text) = match run.wake() {
+        Some(wake) => (Vec::new(), woken_prompt(run, wake, loaded)),
+        None => {
+            let blocked = if !run.model.images {
+                Some(crate::images::Blocked::Model)
+            } else if !takes_images {
+                Some(crate::images::Blocked::Agent)
+            } else {
+                None
+            };
+            let (images, notes) = crate::images::prompt_parts(
+                &run.images,
+                blocked,
+                &run.model.id,
+                &run.model.provider,
+            );
+            let text = std::iter::once(run.instruction.clone())
+                .chain(notes)
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            (images, text)
+        }
     };
-    let (mut images, notes) =
-        crate::images::prompt_parts(&run.images, blocked, &run.model.id, &run.model.provider);
-    let mut text = std::iter::once(run.instruction.clone())
-        .chain(notes)
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let mut turn = 0;
+    let mut turn = turns.as_ref().map_or(1, |turns| turns.first());
+    let mut follow_ups = 0;
+    if let Some(turns) = &turns {
+        turns.begin(false);
+    }
+    session.begin_turn();
     loop {
         if stop.is_cancelled() {
             return Ok(stopped(session));
         }
         session.prompting.store(true, Ordering::SeqCst);
-        let answer = connection
-            .request(
-                "session/prompt",
-                json!({
-                    "sessionId": session_id,
-                    "prompt": std::iter::once(json!({ "type": "text", "text": text }))
-                        .chain(std::mem::take(&mut images))
-                        .collect::<Vec<_>>(),
-                }),
-            )
-            .await;
+        let request = connection.request(
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": std::iter::once(json!({ "type": "text", "text": text }))
+                    .chain(std::mem::take(&mut images))
+                    .collect::<Vec<_>>(),
+            }),
+        );
+        tokio::pin!(request);
+        // A lead's or a helper's turn may be ended early: a yield whose time is up (only for a
+        // turn that called wait_for_helpers: another turn's yield is dropped), or a steer.
+        let mut cut = false;
+        let answer = loop {
+            let ending = {
+                let turns = turns.clone().filter(|_| !cut);
+                async move {
+                    match turns {
+                        Some(turns) => turns.cut().await,
+                        None => futures::future::pending().await,
+                    }
+                }
+            };
+            tokio::select! {
+                answer = &mut request => break answer,
+                why = ending => {
+                    if why == crate::turns::Cut::Yield && !session.state.lock().unwrap().waited {
+                        continue;
+                    }
+                    tracing::info!("ACP: {}'s turn {turn} ends early ({why:?})", agent.name);
+                    cut = true;
+                    session.cut_turn(connection, session_id);
+                }
+            }
+        };
         session.prompting.store(false, Ordering::SeqCst);
         let result = answer?;
         if stop.is_cancelled() {
@@ -1719,11 +1862,51 @@ async fn prompts(
         let told = denials
             .iter()
             .any(|d| (d.by_person && d.message.is_some()) || d.expired);
-        if !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS {
+        if !cut
+            && !denials.is_empty()
+            && (stop_reason == "cancelled" || told)
+            && follow_ups < MAX_FOLLOW_UPS
+        {
             text = follow_up(&denials);
             session.state.lock().unwrap().text.clear();
-            turn += 1;
+            follow_ups += 1;
             continue;
+        }
+        // A lead's or a helper's turn ended: the API says what's next.
+        if let Some(turns) = &turns {
+            let said = session.state.lock().unwrap().text.trim().to_string();
+            let summary = (!said.is_empty()).then_some(said);
+            let answer = turns.ended(turn, &stop_reason, summary).await;
+            // Parked, the run waits as the API made it; a stop after that is the API's to end it.
+            if stop.is_cancelled() && answer != crate::api::TurnAnswer::Park {
+                return Ok(stopped(session));
+            }
+            match answer {
+                crate::api::TurnAnswer::Prompt(next) => {
+                    session.close_steps(if cut { "Stopped" } else { "Did not finish" });
+                    // What the person said to a request of a turn that was cut goes with the next prompt.
+                    text = if cut && told {
+                        format!("{}\n\n{next}", follow_up(&denials))
+                    } else {
+                        next
+                    };
+                    turn += 1;
+                    follow_ups = 0;
+                    turns.begin(true);
+                    session.begin_turn();
+                    continue;
+                }
+                crate::api::TurnAnswer::Park => {
+                    session.close_steps(if cut { "Stopped" } else { "Did not finish" });
+                    let summary = session.state.lock().unwrap().text.trim().to_string();
+                    return Ok(Outcome {
+                        status: Status::Parked,
+                        summary,
+                        notes: Vec::new(),
+                    });
+                }
+                crate::api::TurnAnswer::Finish => {}
+            }
         }
         session.close_steps("Did not finish");
         let summary = session.state.lock().unwrap().text.trim().to_string();
@@ -1732,20 +1915,21 @@ async fn prompts(
             summary,
             notes: Vec::new(),
         };
-        return Ok(match stop_reason.as_str() {
-            "end_turn" => finished(if summary.is_empty() {
-                "Finished.".into()
+        let words = |summary: String| {
+            if summary.is_empty() {
+                "Finished.".to_string()
             } else {
                 summary
-            }),
+            }
+        };
+        return Ok(match stop_reason.as_str() {
+            "end_turn" => finished(words(summary)),
+            // A turn Otterflo ended early, and the API had nothing after it: the run is done.
+            "cancelled" if cut => finished(words(summary)),
             // Said after the summary, which keeps only the agent's first paragraph.
             "max_tokens" | "max_turn_requests" => Outcome {
                 notes: vec![TURN_LIMIT_NOTE.into()],
-                ..finished(if summary.is_empty() {
-                    "Finished.".into()
-                } else {
-                    summary
-                })
+                ..finished(words(summary))
             },
             "refusal" => Outcome {
                 status: Status::Failed,
@@ -1878,6 +2062,7 @@ impl Harness for AcpHarness {
                     state: Mutex::new(SessionState::default()),
                     queue: tokio::sync::Mutex::new(()),
                     canceled: CancellationToken::new(),
+                    turn_cut: Mutex::new(CancellationToken::new()),
                     prompting: AtomicBool::new(false),
                     loading: AtomicBool::new(false),
                     branches,
@@ -4022,5 +4207,520 @@ mod tests {
         // The agent's process only: never the sandbox's own configuration.
         let created = provider.created.lock().unwrap();
         assert!(!created[0].0.env.contains_key("STRIPE_SECRET_KEY"));
+    }
+
+    // --- A lead's and a helper's turns (contracts/agent-swarms.md, "Runner protocol") -----------
+
+    /// The API's side of a run's turns, scripted: what `turn-ended` answers, in order (finish once
+    /// they run out), and the cuts that reach the turns, each after its delay.
+    #[derive(Default)]
+    struct ScriptedTurns {
+        first: u64,
+        answers: Mutex<std::collections::VecDeque<crate::api::TurnAnswer>>,
+        cuts: Mutex<std::collections::VecDeque<(Duration, crate::turns::Cut)>>,
+        ended: Mutex<Vec<(u64, String, Option<String>)>>,
+        began: Mutex<Vec<bool>>,
+    }
+
+    impl ScriptedTurns {
+        fn new(first: u64, answers: Vec<crate::api::TurnAnswer>) -> Arc<ScriptedTurns> {
+            Arc::new(ScriptedTurns {
+                first,
+                answers: Mutex::new(answers.into()),
+                ..ScriptedTurns::default()
+            })
+        }
+        fn cut_after(&self, after: Duration, cut: crate::turns::Cut) {
+            self.cuts.lock().unwrap().push_back((after, cut));
+        }
+        fn ended(&self) -> Vec<(u64, String, Option<String>)> {
+            self.ended.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl crate::turns::Turns for ScriptedTurns {
+        fn first(&self) -> u64 {
+            self.first
+        }
+        fn begin(&self, prompted: bool) {
+            self.began.lock().unwrap().push(prompted);
+        }
+        async fn cut(&self) -> crate::turns::Cut {
+            let next = self.cuts.lock().unwrap().pop_front();
+            match next {
+                Some((after, cut)) => {
+                    tokio::time::sleep(after).await;
+                    cut
+                }
+                None => futures::future::pending().await,
+            }
+        }
+        async fn ended(
+            &self,
+            turn: u64,
+            stop_reason: &str,
+            summary: Option<String>,
+        ) -> crate::api::TurnAnswer {
+            self.ended
+                .lock()
+                .unwrap()
+                .push((turn, stop_reason.into(), summary));
+            self.answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(crate::api::TurnAnswer::Finish)
+        }
+    }
+
+    fn lead() -> crate::protocol::SwarmContext {
+        crate::protocol::SwarmContext {
+            role: "lead".into(),
+            depth: 0,
+            can_start_helpers: true,
+            helper: None,
+            wake: None,
+        }
+    }
+
+    fn helper() -> crate::protocol::SwarmContext {
+        crate::protocol::SwarmContext {
+            role: "helper".into(),
+            depth: 1,
+            can_start_helpers: false,
+            helper: Some(crate::protocol::SwarmHelper {
+                lead_agent: "Claude Code".into(),
+                scope: crate::protocol::HelperScope {
+                    write: vec!["/Engineering/web/src/pricing".into()],
+                    shared: Vec::new(),
+                },
+                combine: "lead_branch".into(),
+            }),
+            wake: None,
+        }
+    }
+
+    fn swarm_run(
+        turns: Arc<ScriptedTurns>,
+        context: crate::protocol::SwarmContext,
+        history: Vec<crate::protocol::HistoryMessage>,
+    ) -> HarnessRun {
+        HarnessRun {
+            swarm: Some(crate::harness::RunSwarm {
+                context,
+                turns,
+                history,
+            }),
+            ..run(
+                model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                base_rules(),
+            )
+        }
+    }
+
+    fn session_methods(fake: &FakeAgent) -> Vec<String> {
+        fake.received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .filter(|m| m.starts_with("session/") && m != "session/set_config_option")
+            .collect()
+    }
+
+    fn turn(turn: u64, stop_reason: &str, said: Option<&str>) -> (u64, String, Option<String>) {
+        (turn, stop_reason.into(), said.map(str::to_string))
+    }
+
+    /// contracts/agent-swarms.md, "Runner protocol": a turn's end goes to the API, and its
+    /// `prompt` answer is the next prompt in the same session; a run without `swarm` never asks.
+    #[tokio::test]
+    async fn a_leads_turn_ends_and_the_api_prompts_it_again_in_the_same_session() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                let said = if c.turn == 0 {
+                    "Started 2 helpers."
+                } else {
+                    "Combined what they did."
+                };
+                c.say(said, &format!("msg_{}", c.turn));
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(
+            1,
+            vec![crate::api::TurnAnswer::Prompt(
+                "Your helpers have news.".into(),
+            )],
+        );
+        let recorder = Recorder::new(|_| allow());
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), lead(), Vec::new()),
+                recorder.clone(),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(result.summary, "Combined what they did.");
+        assert_eq!(
+            *fake.prompts.lock().unwrap(),
+            ["Fix the failing test.", "Your helpers have news."]
+        );
+        assert_eq!(
+            session_methods(&fake),
+            ["session/new", "session/prompt", "session/prompt"]
+        );
+        assert_eq!(
+            turns.ended(),
+            [
+                turn(1, "end_turn", Some("Started 2 helpers.")),
+                turn(2, "end_turn", Some("Combined what they did.")),
+            ]
+        );
+        assert_eq!(*turns.began.lock().unwrap(), [false, true]);
+    }
+
+    /// The spike folded in (contracts/agent-swarms.md, "Waiting and waking"), with Claude Code's
+    /// and OpenCode's ways as scripted adapters: a lead's turn ends while its helpers work, so it
+    /// parks with its sandbox kept for its session; woken, the next claim loads the agent's own
+    /// session in the same sandbox, replays none of it, and prompts it with the wake's text.
+    #[tokio::test]
+    async fn parks_a_lead_then_wakes_it_in_its_loaded_session_for_claude_code_and_opencode() {
+        for agent in [claude_code(), opencode()] {
+            let name = agent.name;
+            // Each claim starts the agent's process again: its prompts are counted across them.
+            let prompted = Arc::new(AtomicU64::new(0));
+            let fake = FakeAgent::new(Arc::new(move |c: AgentContext| {
+                let first = prompted.fetch_add(1, Ordering::SeqCst) == 0;
+                Box::pin(async move {
+                    let said = if first {
+                        "Started 3 helpers; waiting for them."
+                    } else {
+                        "All three are back: combined."
+                    };
+                    c.say(said, &format!("msg_{}", c.turn));
+                    json!({ "stopReason": "end_turn" })
+                })
+            }));
+            if name == "Claude Code" {
+                *fake.config_options.lock().unwrap() = json!([{ "id": "mode", "category": "mode", "type": "select", "currentValue": "auto", "options": [{ "value": "default" }, { "value": "auto" }] }]);
+            }
+            let fake = Arc::new(fake);
+            let (harness, provider) = make(agent, fake.clone());
+            let store = Arc::new(crate::sessions::MemorySessionStore::default());
+            let sessions = crate::sessions::tests::sessions(
+                &provider,
+                &store,
+                crate::sessions::DEFAULT_SETTINGS,
+            );
+            let reference = crate::sessions::SessionRef {
+                id: "s-lead".into(),
+                key: "task:w:DEV-12:u-1".into(),
+            };
+            let with_session = |run: HarnessRun| HarnessRun {
+                session: Some(crate::sessions::RunSession::new(
+                    reference.clone(),
+                    sessions.clone(),
+                )),
+                ..run
+            };
+
+            // Its first claim: the turn ends while the helpers work, and the API says park.
+            let turns = ScriptedTurns::new(1, vec![crate::api::TurnAnswer::Park]);
+            let result = harness
+                .run(
+                    with_session(swarm_run(turns.clone(), lead(), Vec::new())),
+                    Recorder::new(|_| allow()),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(result.status, Status::Parked, "{name}: {}", result.summary);
+            assert_eq!(
+                turns.ended(),
+                [turn(
+                    1,
+                    "end_turn",
+                    Some("Started 3 helpers; waiting for them.")
+                )],
+                "{name}"
+            );
+            // Its sandbox stays with its session, which keeps the agent's session and doesn't
+            // expire while the lead waits.
+            let record = store.records.lock().unwrap()[&reference.key].clone();
+            assert_eq!(record.agent_session.as_deref(), Some("sess_1"), "{name}");
+            assert!(record.waiting_until.is_some(), "{name}");
+            assert!(!*provider.sandbox().stopped.lock().unwrap(), "{name}");
+
+            // Woken: the same run's next claim, at the wake's turn.
+            fake.received.lock().unwrap().clear();
+            fake.prompts.lock().unwrap().clear();
+            let wake = crate::protocol::SwarmWake {
+                reason: "helpers".into(),
+                text: "Your helpers have news.\n\nDEV-13 \"Pricing table\" finished.".into(),
+                turn: 2,
+            };
+            let woken = crate::protocol::SwarmContext {
+                wake: Some(wake.clone()),
+                ..lead()
+            };
+            let turns = ScriptedTurns::new(2, Vec::new());
+            let recorder = Recorder::new(|_| allow());
+            let result = harness
+                .run(
+                    with_session(swarm_run(turns.clone(), woken, Vec::new())),
+                    recorder.clone(),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(
+                result.status,
+                Status::Finished,
+                "{name}: {}",
+                result.summary
+            );
+            assert_eq!(
+                session_methods(&fake),
+                ["session/load", "session/prompt"],
+                "{name}"
+            );
+            assert_eq!(
+                *fake.prompts.lock().unwrap(),
+                std::slice::from_ref(&wake.text),
+                "{name}"
+            );
+            assert_eq!(
+                recorder.events(),
+                vec![HarnessEvent::Delta("All three are back: combined.".into())],
+                "{name}: the replay of the loaded session is not this claim's"
+            );
+            assert_eq!(
+                turns.ended(),
+                [turn(2, "end_turn", Some("All three are back: combined."))],
+                "{name}"
+            );
+            assert_eq!(provider.created.lock().unwrap().len(), 1, "{name}");
+            let record = store.records.lock().unwrap()[&reference.key].clone();
+            assert_eq!(record.waiting_until, None, "{name}");
+        }
+    }
+
+    /// An agent that can't load its session (gone, or none to load: the built-in agent and
+    /// others) starts a new one, and hears the run so far from `history` before the wake.
+    #[tokio::test]
+    async fn a_woken_lead_whose_session_cant_be_loaded_hears_the_run_so_far_first() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.say("Combined.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let history = vec![
+            crate::protocol::HistoryMessage {
+                role: "user".into(),
+                content: "Rebuild the pricing page.".into(),
+                name: "Alex Morgan".into(),
+            },
+            crate::protocol::HistoryMessage {
+                role: "assistant".into(),
+                content: "Started 3 helpers.\n\nSteps: start_helpers".into(),
+                name: "OpenCode".into(),
+            },
+        ];
+        let woken = crate::protocol::SwarmContext {
+            wake: Some(crate::protocol::SwarmWake {
+                reason: "message".into(),
+                text: "Alex Morgan sent a message while you waited:\n\nHow is it going?".into(),
+                turn: 3,
+            }),
+            ..lead()
+        };
+        let turns = ScriptedTurns::new(3, Vec::new());
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), woken, history),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(session_methods(&fake), ["session/new", "session/prompt"]);
+        assert_eq!(
+            fake.prompts.lock().unwrap()[0],
+            "Your earlier session couldn't be loaded, so here is this run so far:\n\nAlex Morgan: Rebuild the pricing page.\n\nOpenCode: Started 3 helpers.\n\nSteps: start_helpers\n\n---\n\nAlex Morgan sent a message while you waited:\n\nHow is it going?"
+        );
+        assert_eq!(turns.ended(), [turn(3, "end_turn", Some("Combined."))]);
+    }
+
+    /// `steer`: a lead's `message_helper` with `interrupt` ends the helper's turn now (its card
+    /// waiting answers `cancelled`), and the lead's message is its next prompt. The run isn't
+    /// stopped: it finishes once the API has nothing more.
+    #[tokio::test]
+    async fn a_steer_ends_a_helpers_turn_now_and_the_leads_message_is_its_next_prompt() {
+        let asked: Arc<Mutex<Option<Value>>> = Arc::default();
+        let seen = asked.clone();
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                if c.turn == 0 {
+                    c.say("Working on the table.", "msg_0");
+                    c.tool(shell());
+                    let outcome = c.ask(shell()).await;
+                    *seen.lock().unwrap() = Some(outcome);
+                    c.canceled.cancelled().await;
+                    return json!({ "stopReason": "cancelled" });
+                }
+                c.say("Switched to the monthly prices.", "msg_1");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(
+            1,
+            vec![crate::api::TurnAnswer::Prompt(
+                "Claude Code (lead) says:\n\nUse the monthly prices.".into(),
+            )],
+        );
+        turns.cut_after(Duration::from_millis(100), crate::turns::Cut::Steer);
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), helper(), Vec::new()),
+                Recorder::hanging(),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            Some(json!({ "outcome": { "outcome": "cancelled" } }))
+        );
+        assert!(
+            fake.received
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "session/cancel")
+        );
+        // The cut turn said nothing after its last step: its summary is none.
+        assert_eq!(
+            turns.ended(),
+            [
+                turn(1, "cancelled", None),
+                turn(2, "end_turn", Some("Switched to the monthly prices.")),
+            ]
+        );
+        assert_eq!(
+            fake.prompts.lock().unwrap()[1],
+            "Claude Code (lead) says:\n\nUse the monthly prices."
+        );
+    }
+
+    /// `yield`: a lead told to wait (its wait_for_helpers answered `yield`) that keeps working
+    /// has its turn ended, and parks; a yield reaching a turn that never called
+    /// wait_for_helpers is another turn's, and is dropped.
+    #[tokio::test]
+    async fn a_yield_ends_a_turn_that_waited_for_helpers_and_another_turns_is_dropped() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.tool(json!({ "toolCallId": "call_w", "name": "otterflo_wait_for_helpers", "title": "otterflo_wait_for_helpers", "kind": "other", "status": "in_progress", "rawInput": {} }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_w", "status": "completed" }));
+                c.say("Let me check on them again.", "msg_0");
+                // Keeps polling instead of ending its turn.
+                c.canceled.cancelled().await;
+                json!({ "stopReason": "cancelled" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(1, vec![crate::api::TurnAnswer::Park]);
+        turns.cut_after(Duration::from_millis(50), crate::turns::Cut::Yield);
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), lead(), Vec::new()),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Parked, "{}", result.summary);
+        assert_eq!(
+            turns.ended(),
+            [turn(1, "cancelled", Some("Let me check on them again."))]
+        );
+
+        // A turn that never waited: the yield is dropped, and the turn ends on its own.
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                c.say("Done with the copy.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(1, Vec::new());
+        turns.cut_after(Duration::from_millis(20), crate::turns::Cut::Yield);
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), lead(), Vec::new()),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert!(
+            !fake
+                .received
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "session/cancel")
+        );
+        assert_eq!(
+            turns.ended(),
+            [turn(1, "end_turn", Some("Done with the copy."))]
+        );
+    }
+
+    /// A stop while the API decides a turn: the run stops, whatever the answer.
+    #[tokio::test]
+    async fn a_run_stopped_at_its_turns_end_stops() {
+        struct Stopping(CancellationToken);
+        #[async_trait]
+        impl crate::turns::Turns for Stopping {
+            fn first(&self) -> u64 {
+                1
+            }
+            fn begin(&self, _prompted: bool) {}
+            async fn cut(&self) -> crate::turns::Cut {
+                futures::future::pending().await
+            }
+            async fn ended(&self, _: u64, _: &str, _: Option<String>) -> crate::api::TurnAnswer {
+                self.0.cancel();
+                crate::api::TurnAnswer::Prompt("More.".into())
+            }
+        }
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.say("One.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let stop = CancellationToken::new();
+        let run = HarnessRun {
+            swarm: Some(crate::harness::RunSwarm {
+                context: lead(),
+                turns: Arc::new(Stopping(stop.clone())),
+                history: Vec::new(),
+            }),
+            ..run(
+                model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                base_rules(),
+            )
+        };
+        let result = harness.run(run, Recorder::new(|_| allow()), stop).await;
+        assert_eq!(result.status, Status::Stopped);
+        assert_eq!(fake.prompts.lock().unwrap().len(), 1);
     }
 }

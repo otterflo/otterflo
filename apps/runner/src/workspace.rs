@@ -65,6 +65,35 @@ pub struct Snapshot {
     /// their files, so save-back never lists or saves them (contracts/github.md, "Checkouts").
     #[serde(default)]
     pub git_paths: Vec<String>,
+    /// A helper's scope (contracts/agent-swarms.md, "Scope"): save-back saves only what is in its
+    /// `write` paths, and skips the rest. None: everything in the folder. Set for each run, so a
+    /// session's other runs aren't held to it; an evicted sandbox's save keeps to its last run's.
+    #[serde(default)]
+    pub scope: Option<crate::protocol::HelperScope>,
+}
+
+/// Why save-back doesn't save a helper's change outside its scope (contracts/agent-swarms.md,
+/// "Scope"; contracts/workspace-view.md, "Write scope").
+pub const OUTSIDE_SCOPE: &str = "outside this helper's scope";
+/// Why it doesn't save a helper's change to a file it shares with other helpers: those change
+/// only through `write_file` with `baseVersion`.
+pub const SHARED_FILE: &str =
+    "shared with other helpers: change it with write_file and baseVersion";
+
+/// Whether a helper may save `path` (a workspace path) from its sandbox: at or inside one of its
+/// `write` paths, compared as the workspace compares names. Otherwise why not.
+pub fn scope_refusal(scope: &crate::protocol::HelperScope, path: &str) -> Option<&'static str> {
+    let at_or_in = |root: &str| {
+        let root = root.trim_end_matches('/');
+        root.is_empty() || same_path(path, root) || is_inside(path, root)
+    };
+    if scope.write.iter().any(|root| at_or_in(root)) {
+        return None;
+    }
+    if scope.shared.iter().any(|root| at_or_in(root)) {
+        return Some(SHARED_FILE);
+    }
+    Some(OUTSIDE_SCOPE)
 }
 
 /// Whether `relative` is a repo checkout's folder or inside one.
@@ -819,6 +848,30 @@ pub async fn save_back(
             .push((path_of(&relative), TEAM_INSTRUCTIONS_NOT_SAVED.into()));
     }
 
+    // A helper saves only what is in its scope; the rest is reported and stays in its sandbox.
+    if let Some(scope) = &snapshot.scope {
+        changed.retain(
+            |item| match scope_refusal(scope, &path_of(&item.relative)) {
+                None => true,
+                Some(reason) => {
+                    result
+                        .skipped
+                        .push((path_of(&item.relative), reason.to_string()));
+                    false
+                }
+            },
+        );
+        added.retain(
+            |(relative, _)| match scope_refusal(scope, &path_of(relative)) {
+                None => true,
+                Some(reason) => {
+                    result.skipped.push((path_of(relative), reason.to_string()));
+                    false
+                }
+            },
+        );
+    }
+
     // The run's limits: changed files first, then new ones, each in path order.
     let (mut count, mut bytes) = (0usize, 0u64);
     let mut fits = |relative: &str, size: u64, skipped: &mut Vec<(String, String)>| {
@@ -1496,6 +1549,96 @@ mod tests {
                     .any(|r| r.0 == "PUT" && r.1.ends_with("/content?baseVersion=1"))
             );
         });
+    }
+
+    /// contracts/agent-swarms.md, "Scope": a helper's copy saves only what is in its `write`
+    /// paths; the rest is reported, its shared files with how they change.
+    #[tokio::test]
+    async fn a_helpers_save_back_keeps_to_its_scope() {
+        let (storage, client, sandbox) = setup().await;
+        let mut snapshot = copied(&client, &sandbox).await;
+        snapshot.scope = Some(crate::protocol::HelperScope {
+            write: vec!["/marketing/spring launch/emails".into()],
+            shared: vec!["/Marketing/Spring launch/brief.md".into()],
+        });
+        sandbox.put("emails/announce.md", "Hello, in scope");
+        sandbox.put("emails/reminder.md", "A new one, in scope");
+        sandbox.put("brief.md", "# Brief, shared");
+        sandbox.put("notes.md", "Out of scope");
+        let result = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            result.saved,
+            ["/Marketing/Spring launch/emails/announce.md"]
+        );
+        assert_eq!(
+            result.created,
+            ["/Marketing/Spring launch/emails/reminder.md"]
+        );
+        assert_eq!(
+            result.skipped,
+            [
+                (
+                    "/Marketing/Spring launch/brief.md".to_string(),
+                    SHARED_FILE.to_string()
+                ),
+                (
+                    "/Marketing/Spring launch/notes.md".to_string(),
+                    OUTSIDE_SCOPE.to_string()
+                ),
+            ]
+        );
+        storage.with(|s| {
+            assert_eq!(
+                s.text("/Marketing/Spring launch/brief.md").as_deref(),
+                Some("# Brief")
+            );
+            assert!(!s.exists("/Marketing/Spring launch/notes.md"));
+        });
+        // A helper that may change nothing saves nothing.
+        snapshot.scope = Some(crate::protocol::HelperScope::default());
+        sandbox.put("emails/announce.md", "Hello, again");
+        let result = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert!(result.saved.is_empty() && result.created.is_empty());
+        assert!(result.skipped.contains(&(
+            "/Marketing/Spring launch/emails/announce.md".into(),
+            OUTSIDE_SCOPE.into()
+        )));
+        assert_eq!(
+            scope_refusal(
+                &crate::protocol::HelperScope {
+                    write: vec!["/Marketing/Spring launch/copy.md".into()],
+                    shared: vec![],
+                },
+                "/Marketing/Spring launch/copy.md"
+            ),
+            None
+        );
+        assert_eq!(
+            scope_refusal(
+                &crate::protocol::HelperScope {
+                    write: vec!["/Marketing/Spring launch/copy".into()],
+                    shared: vec![],
+                },
+                "/Marketing/Spring launch/copy-2.md"
+            ),
+            Some(OUTSIDE_SCOPE)
+        );
     }
 
     #[tokio::test]

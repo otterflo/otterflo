@@ -100,6 +100,10 @@ pub struct ViewRun {
     /// A task run's folder, where its changes go. None: a chat run, which changes nothing
     /// through the view (its token has no `write`).
     pub write_under: Option<String>,
+    /// A helper's `write` paths, inside its task's folder (contracts/agent-swarms.md, "Scope"):
+    /// its changes go only there, and its `shared` files are read only in the view. Empty: all
+    /// of `write_under`.
+    pub write_scope: Vec<String>,
     /// Where `view.roots` goes: the run's segment.
     pub callbacks: Arc<dyn Callbacks>,
     /// A server's views, on its host (`host_view.rs`). None: the daemon runs in the sandbox
@@ -120,6 +124,38 @@ pub fn of_run(run_id: &str) -> Option<ViewRun> {
 
 pub fn forget(run_id: &str) {
     VIEWS.lock().unwrap().remove(run_id);
+}
+
+impl ViewRun {
+    /// Where the daemon lets changes go (`--write-under`, once for each): a helper's `write`
+    /// paths, else the task run's folder, else nowhere (a chat run).
+    pub fn writes(&self) -> Vec<String> {
+        if self.write_scope.is_empty() {
+            self.write_under.iter().cloned().collect()
+        } else {
+            self.write_scope.clone()
+        }
+    }
+}
+
+/// A path inside a run's folder, its folder's part spelled as the folder is. The workspace
+/// compares names regardless of case, but the view's scope compares them as they are.
+pub fn spelled_under(folder: Option<&str>, path: &str) -> String {
+    let Some(folder) = folder
+        .map(|f| f.trim_end_matches('/'))
+        .filter(|f| !f.is_empty())
+    else {
+        return path.to_string();
+    };
+    match path.get(..folder.len()) {
+        Some(head)
+            if head.eq_ignore_ascii_case(folder)
+                && (path.len() == folder.len() || path[folder.len()..].starts_with('/')) =>
+        {
+            format!("{folder}{}", &path[folder.len()..])
+        }
+        _ => path.to_string(),
+    }
 }
 
 /// The agent's working folder in the view: a task run's folder under the mount, or the mount.
@@ -145,7 +181,8 @@ pub struct MountSpec {
     pub hide: Vec<String>,
     /// Repo folders: (view path, local folder).
     pub holes: Vec<(String, String)>,
-    pub write_under: Option<String>,
+    /// Where changes may go: a task run's folder, or a helper's `write` paths. Empty: nowhere.
+    pub write_under: Vec<String>,
 }
 
 /// The local folder a repo mount's checkout lives in, behind its hole.
@@ -187,7 +224,7 @@ pub fn mount_command(spec: &MountSpec) -> Vec<String> {
     for name in ["AGENTS.md", "CLAUDE.md"] {
         args.extend(["--virtual".to_string(), format!("{name}={MAP_DIR}/{name}")]);
     }
-    if let Some(folder) = &spec.write_under {
+    for folder in &spec.write_under {
         args.extend(["--write-under".to_string(), folder.clone()]);
     }
     args.extend([
@@ -883,7 +920,7 @@ async fn prepare(
             Vec::new()
         },
         holes,
-        write_under: view.write_under.clone(),
+        write_under: view.writes(),
     };
     place.start(&spec).await?;
     tracing::info!("Run {}: the workspace view is mounted", view.run_id);
@@ -1167,6 +1204,7 @@ pub(crate) mod tests {
             workspace_id: "ws-1".into(),
             storage_url: "http://storage:4303".into(),
             write_under: folder.map(str::to_string),
+            write_scope: Vec::new(),
             callbacks: heard,
             host: None,
         }
@@ -1263,7 +1301,7 @@ pub(crate) mod tests {
                 "/Engineering/api".into(),
                 "/var/lib/otterflo-view/repos/m-1".into(),
             )],
-            write_under: Some("/Engineering".into()),
+            write_under: vec!["/Engineering".into()],
         };
         let line = mount_command(&spec).join(" ");
         assert_eq!(
@@ -1271,6 +1309,61 @@ pub(crate) mod tests {
             "otterflo-fuse mount --workspace ws-1 --cache /var/lib/otterflo-view/cache --draft /var/lib/otterflo-view/draft --token-file /run/otterflo-view/token.json --storage-url https://storage-proxy.otterflo.example --uid 1000 --gid 1000 --allow-other --hide .claude --hide .mcp.json --hole /Engineering/api=/var/lib/otterflo-view/repos/m-1 --virtual AGENTS.md=/run/otterflo-view/map/AGENTS.md --virtual CLAUDE.md=/run/otterflo-view/map/CLAUDE.md --write-under /Engineering --control /run/otterflo-view/control.sock /workspace"
         );
         assert!(!line.contains("--token-url") && !line.contains("--api-url"));
+    }
+
+    /// contracts/agent-swarms.md, "Scope": a helper's view lets changes go only to its `write`
+    /// paths, each one `--write-under`, spelled as its folder is; its `shared` files, outside
+    /// them, are read only.
+    #[tokio::test]
+    async fn a_helpers_view_writes_only_under_its_scopes_paths() {
+        assert_eq!(
+            spelled_under(
+                Some("/Marketing/Spring launch"),
+                "/marketing/spring LAUNCH/copy"
+            ),
+            "/Marketing/Spring launch/copy"
+        );
+        assert_eq!(
+            spelled_under(
+                Some("/Marketing/Spring launch"),
+                "/Marketing/Spring launchpad"
+            ),
+            "/Marketing/Spring launchpad"
+        );
+        assert_eq!(spelled_under(None, "/a/b"), "/a/b");
+        let daemon = Arc::new(Mutex::new(Daemon::default()));
+        let sandbox = sandbox_with(daemon.clone());
+        let (shared, api, heard) = (proxy().await, TokenApi::new(), Arc::new(Heard::default()));
+        let mut view = view_run(shared.clone(), api, heard, Some("/Marketing/Spring launch"));
+        view.write_scope = vec![
+            "/Marketing/Spring launch/copy".into(),
+            "/Marketing/Spring launch/sections/2-pricing.md".into(),
+        ];
+        assert_eq!(view.writes(), view.write_scope);
+        let run = harness_run(Some("/Marketing/Spring launch"), None);
+        let mounted = mount(sandbox.clone(), view, "opencode", &run)
+            .await
+            .unwrap();
+        let line = daemon.lock().unwrap().mounted.as_ref().unwrap().join(" ");
+        assert!(
+            line.contains("--write-under /Marketing/Spring launch/copy --write-under /Marketing/Spring launch/sections/2-pricing.md --control"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("--write-under /Marketing/Spring launch --"),
+            "{line}"
+        );
+        mounted.close().await;
+        // A run that isn't a helper: its folder, as before; a chat run: nowhere.
+        let plain = view_run(
+            shared.clone(),
+            TokenApi::new(),
+            Arc::new(Heard::default()),
+            Some("/Marketing"),
+        );
+        assert_eq!(plain.writes(), ["/Marketing"]);
+        let chat = view_run(shared, TokenApi::new(), Arc::new(Heard::default()), None);
+        assert!(chat.writes().is_empty());
     }
 
     #[tokio::test]

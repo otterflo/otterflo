@@ -1,6 +1,8 @@
 //! One run as the runner works on it: the events it sends, its usage and cost, its time
-//! budget, the files it changed, and the approval cards its agent asks for. Runs never suspend
-//! (the built-in agent's approvals wait inside its MCP calls), so a run is one segment.
+//! budget, the files it changed, and the approval cards its agent asks for. A run is one segment
+//! per claim: runs don't suspend (the built-in agent's approvals wait inside its MCP calls), but a
+//! lead that parks while the agents it started work comes back as a new claim, with a new
+//! segment that counts from zero (`turns.rs`).
 
 use crate::api::{ApiError, ExpiredApproval};
 use crate::events::EventSink;
@@ -167,6 +169,8 @@ pub struct Segment {
     reason: Mutex<Option<StopReason>>,
     state: Mutex<State>,
     clock: Mutex<Clock>,
+    /// `yield` and `steer`, for a lead's or a helper's turns (`turns.rs`).
+    signals: crate::turns::TurnSignals,
     me: Weak<Segment>,
 }
 
@@ -212,6 +216,7 @@ impl Segment {
                 timer: None,
                 holds: HashMap::new(),
             }),
+            signals: crate::turns::TurnSignals::default(),
             me: me.clone(),
         });
         let mut clock = segment.clock.lock().unwrap();
@@ -402,6 +407,22 @@ impl Segment {
     /// True while the run waits for a person: its clock is stopped.
     pub fn waiting(&self) -> bool {
         !self.clock.lock().unwrap().pauses.is_empty()
+    }
+
+    /// The controls that reach the run's turns (contracts/agent-swarms.md, "Runner protocol").
+    pub fn signals(&self) -> &crate::turns::TurnSignals {
+        &self.signals
+    }
+
+    /// `yield`: a lead was told to end its turn. It ends after `HELPERS_YIELD_SECONDS` of working
+    /// time if the agent hasn't ended it, counted from now.
+    pub fn yield_turn(&self) {
+        self.signals.yield_turn(self.active());
+    }
+
+    /// `steer`: a helper's lead interrupts it; its turn ends now.
+    pub fn steer(&self) {
+        self.signals.steer();
     }
 
     // --- what the runner uses ------------------------------------------------------------------

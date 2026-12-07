@@ -222,8 +222,9 @@ fn fields(entry: &StreamId) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Applies a stop, a hold or an answer to a run of this process: `local` is the run's segment
-/// when it works here. False: nothing here took it. Server and remote runners share it.
+/// Applies a stop, a hold, an answer, a yield or a steer to a run of this process: `local` is the
+/// run's segment when it works here. False: nothing here took it. Server and remote runners share
+/// it.
 pub fn apply_control(
     control: &Control,
     local: Option<Arc<Segment>>,
@@ -244,6 +245,15 @@ pub fn apply_control(
         }
         (Control::Release { approval_id, .. }, Some(segment)) => {
             segment.held(approval_id, false);
+            true
+        }
+        // A lead's or a helper's turn (contracts/agent-swarms.md, "Runner protocol").
+        (Control::Yield { .. }, Some(segment)) => {
+            segment.yield_turn();
+            true
+        }
+        (Control::Steer { .. }, Some(segment)) => {
+            segment.steer();
             true
         }
         (
@@ -578,6 +588,9 @@ impl Runner {
             view,
             host_view: None,
             registry,
+            helpers_yield: config.helpers_yield,
+            // A parked lead's carry-over, in Redis: whichever runner takes its wake reads it.
+            parked: Some(store.clone()),
         });
         let images = parse_images(
             config.images.as_deref(),
@@ -1190,7 +1203,21 @@ impl Runner {
         if self.is_draining() {
             return;
         }
-        match self.store.claim(&run_id, &self.config.consumer).await {
+        // A woken lead's turn is a claim of its own (contracts/agent-swarms.md, "Waiting and
+        // waking"): the run was claimed at its start already.
+        let wake = ctx
+            .swarm
+            .as_ref()
+            .and_then(|swarm| swarm.wake.as_ref())
+            .map(|wake| wake.turn);
+        match self
+            .store
+            .claim(
+                &crate::records::claim_key(&run_id, wake),
+                &self.config.consumer,
+            )
+            .await
+        {
             Ok(true) => {}
             Ok(false) => return self.ack(RUNS_STREAM, &entry.id).await,
             Err(error) => {
@@ -1399,5 +1426,68 @@ impl Runner {
             .arg(fields)
             .query_async(&mut redis)
             .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::{EventSink, MemoryEvents};
+
+    /// contracts/agent-swarms.md, "Runner protocol": `yield` and `steer` reach the turns of a run
+    /// working here, and nothing else takes them.
+    #[tokio::test(start_paused = true)]
+    async fn takes_a_yield_and_a_steer_for_a_run_working_here() {
+        let ctx = crate::segment::tests::context((500.0, 30.0), ("anthropic", "m"), None);
+        let events = EventSink::new(Arc::new(MemoryEvents::default()), &ctx.run.id);
+        struct Never;
+        #[async_trait]
+        impl Approvals for Never {
+            async fn wait(&self, _: &str, cancel: CancellationToken) -> Option<Answer> {
+                cancel.cancelled().await;
+                None
+            }
+            async fn expire(&self, _: &str, _: &str) -> Result<ExpiredApproval, ApiError> {
+                unreachable!()
+            }
+        }
+        let segment = Segment::new(ctx.clone(), events, Arc::new(Never));
+        let approvals = RunnerApprovals::new(crate::workspace_view::tests::TokenApi::new());
+        let run = ctx.run.id.clone();
+        let turns = crate::turns::RunTurns {
+            api: crate::workspace_view::tests::TokenApi::new(),
+            segment: segment.clone(),
+            first: 1,
+            carried: crate::turns::Carried::default(),
+            yield_after: Duration::from_secs(60),
+        };
+        use crate::turns::Turns;
+        turns.begin(false);
+        assert!(apply_control(
+            &Control::Steer {
+                run_id: run.clone()
+            },
+            Some(segment.clone()),
+            &approvals
+        ));
+        assert_eq!(turns.cut().await, crate::turns::Cut::Steer);
+        // A yield ends the turn once it has had a minute of working time since.
+        let started = tokio::time::Instant::now();
+        assert!(apply_control(
+            &Control::Yield {
+                run_id: run.clone()
+            },
+            Some(segment.clone()),
+            &approvals
+        ));
+        assert_eq!(turns.cut().await, crate::turns::Cut::Yield);
+        assert!(started.elapsed() >= Duration::from_secs(60));
+        // Not working here: nothing takes them.
+        assert!(!apply_control(
+            &Control::Yield { run_id: run },
+            None,
+            &approvals
+        ));
+        segment.dispose();
     }
 }

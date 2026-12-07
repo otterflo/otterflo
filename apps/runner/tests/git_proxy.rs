@@ -382,6 +382,11 @@ async fn setup(rules: Value) -> Setup {
 
 /// `setup` for a run of its own (the runner keeps checkouts by run) and its repo's `branchMade`.
 async fn setup_for(rules: Value, run: &str, made: Option<bool>) -> Setup {
+    setup_with(rules, run, made, None).await
+}
+
+/// `setup_for`, with the run's `swarm` (a helper's, with its scope) when given.
+async fn setup_with(rules: Value, run: &str, made: Option<bool>, swarm: Option<Value>) -> Setup {
     let dir = TempDir::new();
     ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && mkdir -p src && printf 'login\\n' > src/login.ts && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
     let upstream = dir.0.join("upstream.git");
@@ -399,7 +404,10 @@ async fn setup_for(rules: Value, run: &str, made: Option<bool>) -> Setup {
         answer: Mutex::new(answer(Decision::AllowOnce, None)),
         asked: Mutex::new(Vec::new()),
     });
-    let ctx = context_for(&proxy, rules, run, made);
+    let mut ctx = context_for(&proxy, rules, run, made);
+    if let Some(swarm) = swarm {
+        ctx.swarm = Some(serde_json::from_value(swarm).unwrap());
+    }
     let mut checkouts = proxy.open(&ctx, person.clone(), api.clone()).await.unwrap();
     assert_eq!(checkouts.len(), 1);
     let checkout = checkouts.remove(0);
@@ -756,6 +764,45 @@ async fn pushes_go_to_the_runs_branch_only_and_a_no_leaves_github_as_it_was() {
         Some(ok(&repo, "git rev-parse HEAD").await)
     );
     assert_eq!(s.api.pushes.lock().unwrap().last().unwrap()["forced"], true);
+}
+
+/// contracts/agent-swarms.md, "Repos": a helper's commits that change files outside its scope
+/// in the repo are refused before anything leaves, naming them; the person is never asked, and
+/// GitHub stays as it was. Commits inside its scope go as any run's.
+#[tokio::test]
+async fn a_helpers_push_outside_its_scope_is_refused_before_anything_leaves() {
+    let swarm = json!({ "role": "helper", "depth": 1, "canStartHelpers": false,
+        "helper": { "leadAgent": "Claude Code", "combine": "lead_branch",
+                    "scope": { "write": ["/Engineering/projects/app/src"], "shared": [] } } });
+    let s = setup_with(json!({ "git_push": "ask" }), &new_run(), None, Some(swarm)).await;
+    assert_eq!(s.check_out().await.0, 0);
+    let repo = s.repo();
+    ok(
+        &repo,
+        "printf 'login, fixed\\n' > src/login.ts && git commit -qam 'Fix the login' && printf 'more\\n' >> README.md && git commit -qam 'Docs too'",
+    )
+    .await;
+    let (code, _, err) = sh(&repo, "git push origin HEAD", &[]).await;
+    assert_ne!(code, 0);
+    assert!(
+        err.contains(
+            "it changes files outside this helper's scope: README.md (it may change only src)"
+        ),
+        "{err}"
+    );
+    assert!(s.person.asked.lock().unwrap().is_empty());
+    assert_eq!(s.upstream_tip(BRANCH).await, None);
+    assert!(s.api.pushes.lock().unwrap().is_empty());
+
+    // Without the commit outside its scope, the push goes, after the person's yes.
+    ok(&repo, "git reset -q --hard HEAD~1").await;
+    let (code, _, err) = sh(&repo, "git push origin HEAD", &[]).await;
+    assert_eq!(code, 0, "{err}");
+    assert_eq!(s.person.asked.lock().unwrap().len(), 1);
+    assert_eq!(
+        s.upstream_tip(BRANCH).await,
+        Some(ok(&repo, "git rev-parse HEAD").await)
+    );
 }
 
 #[tokio::test]

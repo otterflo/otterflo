@@ -230,6 +230,9 @@ pub struct RepoAccess {
     /// Tells the API the push made the conversation's branch, once; shared with the run's
     /// checkout. A server's run's tells nobody: its own runner does.
     report: BranchReport,
+    /// A helper's scope in this repo, as paths in it (`repo_scope`): its pushes change nothing
+    /// else. None: the whole repo.
+    scope: Option<Vec<String>>,
 }
 
 impl RepoAccess {
@@ -447,6 +450,11 @@ impl GitProxy {
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
                 report: report.clone(),
+                // A helper's pushes keep to its scope (contracts/agent-swarms.md, "Repos").
+                scope: repo_scope(
+                    ctx.swarm.as_ref().and_then(|swarm| swarm.scope()),
+                    &repo.path,
+                ),
             });
             let prepared = async {
                 let upstream = access.upstream().await.map_err(|error| {
@@ -646,6 +654,7 @@ async fn check_remote(
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
                 report: BranchReport::default(),
+                scope: None,
             });
             inner
                 .tokens
@@ -726,6 +735,96 @@ async fn sweep_remote(inner: &Inner, api: &dyn Api) {
             tracing::warn!("Git proxy: run {run_id} couldn't be checked again: {message}");
         }
     }
+}
+
+/// A helper's scope in one of its repos (contracts/agent-swarms.md, "Repos"): its `write` paths
+/// inside the repo's folder, as paths in the repo. None: the whole repo, for a run that isn't a
+/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo.
+pub fn repo_scope(
+    scope: Option<&crate::protocol::HelperScope>,
+    repo_path: &str,
+) -> Option<Vec<String>> {
+    let scope = scope?;
+    let mut inside = Vec::new();
+    for write in &scope.write {
+        if relative_path(repo_path, write).is_some() {
+            return None;
+        }
+        if let Some(path) = relative_path(write, repo_path) {
+            inside.push(path);
+        }
+    }
+    Some(inside)
+}
+
+/// Why a helper's push is refused (contracts/agent-swarms.md, "Repos"): its commits change files
+/// outside its scope in the repo, named. Paths compare as the workspace compares names.
+pub fn outside_scope(files: &[String], scope: &[String]) -> Option<String> {
+    let inside = |file: &str| {
+        let file = file.to_lowercase();
+        scope.iter().any(|root| {
+            let root = root.trim_matches('/').to_lowercase();
+            root.is_empty() || file == root || file.starts_with(&format!("{root}/"))
+        })
+    };
+    let mut outside: Vec<&String> = files.iter().filter(|file| !inside(file)).collect();
+    if outside.is_empty() {
+        return None;
+    }
+    outside.sort();
+    outside.dedup();
+    let shown: Vec<&str> = outside.iter().take(5).map(|file| file.as_str()).collect();
+    let more = match outside.len() - shown.len() {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    let allowed = if scope.is_empty() {
+        "nothing in this repo".to_string()
+    } else {
+        scope.join(", ")
+    };
+    Some(format!(
+        "it changes files outside this helper's scope: {}{more} (it may change only {allowed}). Say what else needs changing in your summary",
+        shown.join(", ")
+    ))
+}
+
+/// The files the push's own commits change: those reachable from `new` and from neither the
+/// branch's old tip nor its base branch's (merges of either bring in none). None when git can't
+/// say, which refuses the push.
+async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<String>> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(repo)
+        .args([
+            "log",
+            "--no-merges",
+            "--no-renames",
+            "--name-only",
+            "--format=",
+            "-z",
+            new,
+        ])
+        .args(not.iter().map(|sha| format!("^{sha}")))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+        .await
+        .ok()?
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .split('\0')
+        .map(|name| name.trim_matches('\n').trim())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    Some(files)
 }
 
 /// `path` relative to `folder`, comparing names without case; "" when they are the same; None
@@ -1489,6 +1588,21 @@ async fn receive_and_push(
     if let Some(refused) = crate::machines::push_refusal(&access.run_id, &push_repo, &range).await {
         return Pushed::Refused(refused);
     }
+    // A helper's push changes only its scope's paths in the repo, before anything leaves
+    // (contracts/agent-swarms.md, "Repos").
+    if let Some(scope) = &access.scope {
+        let not: Vec<String> = old.iter().chain(base.iter()).cloned().collect();
+        let refused = match pushed_files(&push_repo, &update.new, &not).await {
+            Some(files) => outside_scope(&files, scope),
+            None => Some("the files it changes can't be read, so it can't be checked against this helper's scope".into()),
+        };
+        if let Some(reason) = refused {
+            let _ = mirrors
+                .set_branch(&push_repo, &access.repo.branch, old.as_deref())
+                .await;
+            return Pushed::Refused(reason);
+        }
+    }
 
     // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
     // push repo's branch where it was, for the next try.
@@ -1728,6 +1842,61 @@ mod tests {
         // No rule: Allowed, the default (decided 2026-12-03). A value it doesn't know asks.
         assert_eq!(rule_for(&push, &push_rules(None)), Rule::Allowed);
         assert_eq!(rule_for(&push, &push_rules(Some("sometimes"))), Rule::Ask);
+    }
+
+    /// contracts/agent-swarms.md, "Repos": a helper's repo scope is its `write` paths inside the
+    /// repo's folder, or the whole repo when its `write` holds that folder.
+    #[test]
+    fn a_helpers_repo_scope_is_its_write_paths_inside_the_repo() {
+        let scope = |write: &[&str]| crate::protocol::HelperScope {
+            write: write.iter().map(|path| path.to_string()).collect(),
+            shared: Vec::new(),
+        };
+        let repo = "/Engineering/web";
+        assert_eq!(repo_scope(None, repo), None);
+        assert_eq!(repo_scope(Some(&scope(&["/Engineering"])), repo), None);
+        assert_eq!(repo_scope(Some(&scope(&["/engineering/WEB"])), repo), None);
+        assert_eq!(
+            repo_scope(
+                Some(&scope(&[
+                    "/Engineering/web/src/pricing",
+                    "/Engineering/notes.md"
+                ])),
+                repo
+            ),
+            Some(vec!["src/pricing".to_string()])
+        );
+        assert_eq!(
+            repo_scope(Some(&scope(&["/Engineering/docs"])), repo),
+            Some(Vec::new())
+        );
+
+        let pricing = vec!["src/pricing".to_string()];
+        assert_eq!(
+            outside_scope(
+                &["src/pricing/Table.tsx".into(), "src/Pricing/x.ts".into()],
+                &pricing
+            ),
+            None
+        );
+        let refused = outside_scope(
+            &[
+                "src/pricing/Table.tsx".into(),
+                "README.md".into(),
+                "src/pricing-old.ts".into(),
+            ],
+            &pricing,
+        )
+        .unwrap();
+        assert_eq!(
+            refused,
+            "it changes files outside this helper's scope: README.md, src/pricing-old.ts (it may change only src/pricing). Say what else needs changing in your summary"
+        );
+        assert!(
+            outside_scope(&["a.md".into()], &[])
+                .unwrap()
+                .contains("(it may change only nothing in this repo)")
+        );
     }
 
     #[test]

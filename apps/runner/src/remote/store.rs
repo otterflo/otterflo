@@ -6,7 +6,7 @@
 //! Claims happen at the API for a remote runner, so `claim` here only keeps a run from starting
 //! twice in this process. Heartbeats go to the API, not here.
 
-use crate::records::{RunRecord, RunStore};
+use crate::records::{ParkedRun, RunRecord, RunStore};
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -17,11 +17,16 @@ use std::sync::Mutex;
 struct RecordFile {
     #[serde(default)]
     runs: Vec<RunRecord>,
+    /// Leads parked while the agents they started work, by run: what each one's next claim
+    /// carries on from (a wake comes back to the runner it ran on).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    parked: BTreeMap<String, ParkedRun>,
 }
 
 pub struct FileStore {
     path: PathBuf,
     records: Mutex<BTreeMap<String, RunRecord>>,
+    parked: Mutex<BTreeMap<String, ParkedRun>>,
     alive: Mutex<HashMap<String, i64>>,
     stopping: Mutex<Vec<String>>,
 }
@@ -62,13 +67,15 @@ impl FileStore {
     /// (`runs.json.unreadable`): its runs are then ended by the API, which hears no heartbeat
     /// for them ("Lost runs").
     pub fn open(path: &Path) -> anyhow::Result<FileStore> {
-        let records = match std::fs::read(path) {
+        let (records, parked) = match std::fs::read(path) {
             Ok(bytes) => match serde_json::from_slice::<RecordFile>(&bytes) {
-                Ok(file) => file
-                    .runs
-                    .into_iter()
-                    .map(|record| (record.run_id.clone(), record))
-                    .collect(),
+                Ok(file) => (
+                    file.runs
+                        .into_iter()
+                        .map(|record| (record.run_id.clone(), record))
+                        .collect(),
+                    file.parked,
+                ),
                 Err(error) => {
                     let aside = path.with_extension("json.unreadable");
                     tracing::warn!(
@@ -77,15 +84,18 @@ impl FileStore {
                         aside.display()
                     );
                     let _ = std::fs::rename(path, &aside);
-                    BTreeMap::new()
+                    (BTreeMap::new(), BTreeMap::new())
                 }
             },
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                (BTreeMap::new(), BTreeMap::new())
+            }
             Err(error) => return Err(error.into()),
         };
         Ok(FileStore {
             path: path.to_path_buf(),
             records: Mutex::new(records),
+            parked: Mutex::new(parked),
             alive: Mutex::default(),
             stopping: Mutex::default(),
         })
@@ -95,10 +105,16 @@ impl FileStore {
         &self.path
     }
 
-    /// Writes the records: aside first, readable by this user only, then in place.
-    fn save(&self, records: &BTreeMap<String, RunRecord>) -> anyhow::Result<()> {
+    /// Writes the records: aside first, readable by this user only, then in place. Callers hold
+    /// the records' lock, then the parked leads'.
+    fn save(
+        &self,
+        records: &BTreeMap<String, RunRecord>,
+        parked: &BTreeMap<String, ParkedRun>,
+    ) -> anyhow::Result<()> {
         let file = RecordFile {
             runs: records.values().cloned().collect(),
+            parked: parked.clone(),
         };
         let bytes = serde_json::to_vec_pretty(&file)?;
         let aside = self.path.with_extension("json.tmp");
@@ -135,14 +151,14 @@ impl RunStore for FileStore {
     async fn open(&self, record: &RunRecord) -> anyhow::Result<()> {
         let mut records = self.records.lock().unwrap();
         records.insert(record.run_id.clone(), record.clone());
-        self.save(&records)
+        self.save(&records, &self.parked.lock().unwrap())
     }
 
     async fn close(&self, run_id: &str) -> anyhow::Result<bool> {
         let mut records = self.records.lock().unwrap();
         let removed = records.remove(run_id).is_some();
         if removed {
-            self.save(&records)?;
+            self.save(&records, &self.parked.lock().unwrap())?;
         }
         Ok(removed)
     }
@@ -176,6 +192,26 @@ impl RunStore for FileStore {
 
     async fn is_stopping(&self, owner: &str) -> anyhow::Result<bool> {
         Ok(self.stopping.lock().unwrap().iter().any(|o| o == owner))
+    }
+
+    async fn park(&self, run_id: &str, parked: &ParkedRun) -> anyhow::Result<()> {
+        let records = self.records.lock().unwrap();
+        let mut all = self.parked.lock().unwrap();
+        all.insert(run_id.to_string(), parked.clone());
+        self.save(&records, &all)
+    }
+
+    async fn parked(&self, run_id: &str) -> anyhow::Result<Option<ParkedRun>> {
+        Ok(self.parked.lock().unwrap().get(run_id).cloned())
+    }
+
+    async fn unpark(&self, run_id: &str) -> anyhow::Result<()> {
+        let records = self.records.lock().unwrap();
+        let mut all = self.parked.lock().unwrap();
+        if all.remove(run_id).is_some() {
+            self.save(&records, &all)?;
+        }
+        Ok(())
     }
 }
 
@@ -261,6 +297,47 @@ pub(crate) mod tests {
         }
         // Nothing is left aside after a write.
         assert!(!path.with_extension("json.tmp").exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A parked lead's carry-over keeps across a restart: its wake comes back to this runner.
+    #[tokio::test]
+    async fn keeps_a_parked_leads_carry_over_across_a_restart() {
+        let dir = temp_dir("store-parked");
+        let path = dir.join("runs.json");
+        let store = FileStore::open(&path).unwrap();
+        store
+            .open(&record("run-1", Some("ofrl_one")))
+            .await
+            .unwrap();
+        let parked = ParkedRun {
+            turn: 1,
+            changed_files: vec!["/Marketing/plan.md".into()],
+            ..ParkedRun::default()
+        };
+        store.park("run-2", &parked).await.unwrap();
+        let again = FileStore::open(&path).unwrap();
+        assert_eq!(again.parked("run-2").await.unwrap(), Some(parked));
+        assert_eq!(again.list().await.unwrap().len(), 1);
+        again.unpark("run-2").await.unwrap();
+        assert_eq!(
+            FileStore::open(&path)
+                .unwrap()
+                .parked("run-2")
+                .await
+                .unwrap(),
+            None
+        );
+        // A record file from before them reads with none.
+        std::fs::write(&path, br#"{"runs":[]}"#).unwrap();
+        assert_eq!(
+            FileStore::open(&path)
+                .unwrap()
+                .parked("run-2")
+                .await
+                .unwrap(),
+            None
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
