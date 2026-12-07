@@ -144,10 +144,25 @@ export function refusalMessage(budget: BudgetState, month: string): string {
   return `${refusalSummary(budget, month)} Otterflo stopped the run's model calls. An owner or admin can raise the budget.`;
 }
 
+/**
+ * The line for a refusal that only other runs' holds cause (contracts/spend.md, "Sizing holds"):
+ * the money isn't spent, it is reserved by runs going now.
+ */
+export function waitingSummary(budget: BudgetState, month: string): string {
+  const left = cents(budget.limitCents - budget.spentCents);
+  return `${budgetLabel(budget, month)} is waiting on other runs' reservations: ${dollars(left)} is left, and runs going now hold ${dollars(Math.min(budget.heldCents, left))} of it.`;
+}
+
+/** What such a refusal says to the agent or the person: the money comes back as those runs finish. */
+export function waitingMessage(budget: BudgetState, month: string): string {
+  return `${waitingSummary(budget, month)} Try again when they finish.`;
+}
+
 /** The `budget_spent` message for a run that can't start. */
 export function startRefusal(budget: BudgetState, month: string): string {
   const label = budgetLabel(budget, month);
   const spent = `${dollars(budget.spentCents)} of ${dollars(budget.limitCents)}`;
   if (budget.spentCents >= budget.limitCents) return `${label} is spent: ${spent}. An owner or admin can raise it.`;
-  return `${label} has nothing left: ${spent} is spent, and ${dollars(budget.heldCents)} is held by runs going now. An owner or admin can raise it.`;
+  // Not spent: held by runs going now, which give it back as they finish (contracts/spend.md, "Sizing holds").
+  return `${label} is waiting on other runs' reservations: ${spent} is spent, and ${dollars(budget.heldCents)} is held by runs going now. Try again when they finish, or an owner or admin can raise it.`;
 }

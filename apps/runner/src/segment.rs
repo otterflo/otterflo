@@ -632,6 +632,10 @@ impl Meter for Segment {
         self.abort(StopReason::CostAhead);
     }
 
+    fn stopping(&self) -> bool {
+        self.stop.is_cancelled()
+    }
+
     fn stop_for_spend(&self, summary: &str) {
         {
             let mut state = self.state.lock().unwrap();

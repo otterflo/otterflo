@@ -200,7 +200,8 @@ describe('spend controls (e2e)', () => {
     await finish(runId, 400);
 
     expect((await budgets(dana)).budgets.find((found: Json) => found.id === budget.id)).toMatchObject({ spentCents: 400, heldCents: 0, percent: 80 });
-    const warning = (await notices(alex)).find((item) => item.budget.id === budget.id);
+    // The Inbox item comes once the run's spend settled, just after its ledger row says so.
+    const warning = await eventually(async () => (await notices(alex)).find((item) => item.budget.id === budget.id));
     expect(warning).toMatchObject({ kind: 'budget_warning', budget: { scope: 'person', name: 'Casey Carter', userId: casey.userId }, limitCents: 500, spentCents: 400 });
     // Casey's chat run charged him and the workspace, not a team.
     expect(await totals('person', casey.userId)).toMatchObject({ spent: 400, held: 0 });
@@ -249,16 +250,19 @@ describe('spend controls (e2e)', () => {
     }
   });
 
-  it('charges a run whose runner stopped with everything it borrowed, once', async () => {
+  it('charges a run whose runner stopped what it reported spent, never what it held, once', async () => {
     const run = (await start(dana, await newTask('Interrupted', general.id)).expect(201)).body;
     expect((await borrow(run.id, { spentCents: 0, minCents: 30, wantCents: 30 })).body.grantedCents).toBe(30);
+    // Its calls cost 12 so far, reported with its next borrow.
+    expect((await borrow(run.id, { spentCents: 12, minCents: 1, wantCents: 1 })).status).toBe(200);
     await emit(run.id, 'run.failed', { error: "The runner stopped while Otterflo was working on this run. It can't pick up where it left off yet, so start the run again." });
     await settled(run.id);
-    expect(await totals('person', dana.userId)).toEqual({ spent: 30, held: 0 });
+    // Its usage never came: it is charged what it reported, and the rest of its hold goes back (contracts/spend.md, "Settling").
+    expect(await totals('person', dana.userId)).toEqual({ spent: 12, held: 0 });
     // Settling again (the run-ended listeners are called at least once) changes nothing.
     const { RunSpendService } = await import('../src/runs/services/run-spend.service.js');
     expect(await t.app.get(RunSpendService).settle(run.id)).toBe(false);
-    expect(await totals('person', dana.userId)).toEqual({ spent: 30, held: 0 });
+    expect(await totals('person', dana.userId)).toEqual({ spent: 12, held: 0 });
     // An ended run borrows no more.
     expect((await borrow(run.id, { spentCents: 30, minCents: 1, wantCents: 100 })).status).toBe(409);
   });

@@ -153,16 +153,23 @@ describe('included models (e2e)', () => {
     expect(((await granted.json()) as Json).grantedCents).toBe(100);
     const refused = await borrow(first.runId, { spentCents: 0, minCents: 1, wantCents: 100 });
     expect(refused.status).toBe(403);
+    // Nothing is spent: the knowledge run holds it all, so the refusal says it waits, not that it is used up.
     expect(((await refused.json()) as Json).error).toMatchObject({
       code: 'included_spent',
-      message: "This month's included AI is used up. Add your own key in Settings.",
+      message: "This month's included AI is waiting on other runs' reservations: $1.00 is left, and runs going now hold it. Try again when they finish, or add your own key in Settings.",
       limit: 'month',
       limitCents: 100,
-      summary: "This month's included AI is used up.",
+      summary: "This month's included AI is waiting on other runs' reservations.",
+      retryable: true,
     });
     const start = await chatRun(alex.agent, ws);
     expect(start.status).toBe(403);
-    expect(start.body.error).toMatchObject({ code: 'included_spent', message: "This month's included AI is used up. Add your own key in Settings.", limit: 'month' });
+    expect(start.body.error).toMatchObject({
+      code: 'included_spent',
+      message: "This month's included AI is waiting on other runs' reservations: $1.00 is left, and runs going now hold it. Try again when they finish, or add your own key in Settings.",
+      limit: 'month',
+      retryable: true,
+    });
     expect((await usage(alex.agent, ws)).included).toEqual({ allowanceCents: 100, spentCents: 0, heldCents: 100 });
 
     // Settled at what it spent; the rest goes back to the allowance. No Inbox item: nobody owns the cap.

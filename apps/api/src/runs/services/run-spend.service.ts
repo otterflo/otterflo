@@ -7,8 +7,8 @@ import { RunsService } from './runs.service.js';
 /**
  * Settles a run's spend once its last event is stored (contracts/spend.md, "Slices"): the event's
  * `usage` is what the run spent. A last event without it (the runner stopped in the middle of the
- * run) is charged everything the run borrowed. Settling twice does nothing, so the listener is
- * safe to repeat.
+ * run) is charged what the run last reported spent, never what it held. Settling twice does
+ * nothing, so the listener is safe to repeat.
  */
 @Injectable()
 export class RunSpendService implements OnModuleInit {
