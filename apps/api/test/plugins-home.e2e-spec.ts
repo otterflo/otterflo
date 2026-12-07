@@ -90,14 +90,14 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
     alex = { ...owner, key: (await owner.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
     dana = await join(await t.signUp('Dana Brooks'), 'admin');
     sam = await join(await t.signUp('Sam Taylor'), 'member');
-    casey = await join(await t.signUp('Casey Park'), 'member');
+    casey = await join(await t.signUp('Casey Foster'), 'member');
     const teams = (await alex.agent.get(`/v1/workspaces/${ws}/teams`).expect(200)).body as Json[];
     general = teams.find((team) => team.isGeneral)!;
     sales = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Sales', color: 'orange' }).expect(201)).body;
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${sales.id}/members`).send({ userId: sam.userId }).expect(204);
 
     await resetCloud(t);
-    await linkWithKey(await signUpWith(t, 'Jordan Lee', ADMIN_EMAIL), KEY, { models: false });
+    await linkWithKey(await signUpWith(t, 'Jordan Carter', ADMIN_EMAIL), KEY, { models: false });
     samNotion = await connect(sam, { provider: 'notion', owner: 'me' }, 'sam@acme.example');
     salesNotion = await connect(alex, { provider: 'notion', owner: 'workspace', usedBy: [{ teamId: sales.id, folder: null }] }, 'sales@acme.example');
     samChat = (await sam.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Spring launch notes' }).expect(201)).body.id;
@@ -294,7 +294,7 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
 
     it("lets a member ask, once per provider, and only for what the catalog offers", async () => {
       request = (await casey.agent.post(`/v1/workspaces/${ws}/plugins/requests`).send({ provider: 'github' }).expect(201)).body as Json;
-      expect(request).toMatchObject({ provider: 'github', providerName: 'GitHub', group: 'dev_and_chat', requestedBy: { userId: casey.userId, name: 'Casey Park' }, connectedAt: null, doneAt: null });
+      expect(request).toMatchObject({ provider: 'github', providerName: 'GitHub', group: 'dev_and_chat', requestedBy: { userId: casey.userId, name: 'Casey Foster' }, connectedAt: null, doneAt: null });
       const again = (await casey.agent.post(`/v1/workspaces/${ws}/plugins/requests`).send({ provider: 'github' }).expect(201)).body as Json;
       expect(again.id).toBe(request.id);
       await casey.agent.post(`/v1/workspaces/${ws}/plugins/requests`).send({ provider: 'not-offered' }).expect(400);

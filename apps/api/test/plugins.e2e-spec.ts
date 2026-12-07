@@ -508,7 +508,7 @@ describe('plugins: accounts through Otterflo Cloud and on this server, the agent
       eventually(async () => ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).find((one) => one.runId === runId && one.plugin && !one.plugin.waiting));
     const batch = [
       { parent: { page_id: 'trials' }, properties: { title: 'Riley Hayes: setup call' } },
-      { parent: { page_id: 'trials' }, properties: { title: 'Jamie Lee: setup call' } },
+      { parent: { page_id: 'trials' }, properties: { title: 'Jamie Carter: setup call' } },
     ];
 
     it('asks once for a batch, every input shown, and sends what the person edited', async () => {

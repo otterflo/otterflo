@@ -71,8 +71,8 @@ describe("where people are", () => {
   });
 
   it("says what an agent is doing, with the sea only while it works", () => {
-    expect(agentLabel({ userName: "Jordan Lee" }, true)).toBe("Writing for Jordan");
-    expect(agentLabel({ userName: "Jordan Lee" }, false, "Pricing")).toBe("Changed Pricing for Jordan");
+    expect(agentLabel({ userName: "Jordan Carter" }, true)).toBe("Writing for Jordan");
+    expect(agentLabel({ userName: "Jordan Carter" }, false, "Pricing")).toBe("Changed Pricing for Jordan");
   });
 });
 

@@ -5,7 +5,7 @@ import { filterRows, homeCards, homeFileOf, homeRows, type HomeRow } from "../gr
 
 const ALEX = { userId: "u-alex", name: "Alex Morgan" };
 const SAM = { userId: "u-sam", name: "Sam Taylor" };
-const JORDAN = { userId: "u-jordan", name: "Jordan Lee" };
+const JORDAN = { userId: "u-jordan", name: "Jordan Carter" };
 const CLAUDE = { id: "claude-code", name: "Claude Code" };
 
 function folder(id: string, parentId: string | null, name: string, rootId: string): TreeNode {
@@ -102,7 +102,7 @@ describe("homeRows", () => {
       },
       tree,
     );
-    expect(summary(rows)).toEqual([["file:n-plan", "Jordan Lee", "edited", ["n-plan"]]]);
+    expect(summary(rows)).toEqual([["file:n-plan", "Jordan Carter", "edited", ["n-plan"]]]);
     expect(rows[0]!.others.map((other) => other.name)).toEqual(["Sam Taylor"]);
   });
 
@@ -172,7 +172,7 @@ describe("homeRows", () => {
       tree,
     );
     expect(summary(rows)).toEqual([
-      ["run:run-9", "Jordan Lee", "changed", ["d-social"]],
+      ["run:run-9", "Jordan Carter", "changed", ["d-social"]],
       ["file:d-social", "Sam Taylor", "edited", ["d-social"]],
     ]);
     expect(rows[0]!.files[0]).toMatchObject({ kind: "design", name: "Social posts", path: "/Marketing/Social posts" });
@@ -261,7 +261,7 @@ describe("homeCards", () => {
     const cards = homeCards([suggestion("n-plan", "edited", at(9))], tree, { me: ALEX.userId, minimum: 3 });
     expect(cards.map((card) => [card.file.nodeId, card.reason, card.by?.name ?? null])).toEqual([
       ["n-plan", "edited", null],
-      ["d-social", "recent", "Jordan Lee"],
+      ["d-social", "recent", "Jordan Carter"],
       ["n-brief", "recent", "Sam Taylor"],
     ]);
     expect(cards[1]!.by?.agent).toEqual(CLAUDE);

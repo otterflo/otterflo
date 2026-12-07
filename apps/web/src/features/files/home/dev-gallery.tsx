@@ -5,7 +5,7 @@ import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-work
 import type { StorageClient } from "@/lib/storage/client";
 import { emptyTree, loadTree, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { WorkspaceRuntimeProvider } from "@/shell/runtime/workspace-runtime";
-import { BoardPair } from "@/routes/dev/gallery-kit";
+import { BoardPair, Specimen, ThemePanel, type GalleryTheme } from "@/routes/dev/gallery-kit";
 import type { FilesHome, HomeChange, HomeComment, HomeRun, HomeSuggestion } from "./api";
 import type { HomeWho } from "./group";
 import { FilesHomeView, type FilesHomeViewProps } from "./home-page";
@@ -13,17 +13,18 @@ import { FilesHomeView, type FilesHomeViewProps } from "./home-page";
 /*
  * Development only (`/dev/files-home`, registered only in dev builds): Files Home (W139) with
  * made-up files, changes, runs and comments, light and dark: loaded (with each preview and each
- * kind of row), People and Agents, nothing new, loading, a failed read, and a new workspace. For
- * review and screenshots; the screen itself reads the API and the storage service.
+ * kind of row), People and Agents, nothing new, loading, a failed read, a new workspace, and a
+ * narrow Home at three widths, for how a row's chips cut and fold. For review and screenshots; the
+ * screen itself reads the API and the storage service.
  */
 
 const NOW = new Date(2026, 11, 6, 15, 0);
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000).toISOString();
 const ALEX = { userId: "u-alex", name: "Alex Morgan" };
 const SAM = { userId: "u-sam", name: "Sam Taylor" };
-const JORDAN = { userId: "u-jordan", name: "Jordan Lee" };
+const JORDAN = { userId: "u-jordan", name: "Jordan Carter" };
 const DANA = { userId: "u-dana", name: "Dana Brooks" };
-const CASEY = { userId: "u-casey", name: "Casey Park" };
+const CASEY = { userId: "u-casey", name: "Casey Foster" };
 const CLAUDE = { id: "claude-code", name: "Claude Code" };
 const OTTERFLO = { id: "otterflo", name: "Otterflo" };
 const CODEX = { id: "codex", name: "Codex" };
@@ -167,7 +168,24 @@ const STORAGE = {
   },
 } as unknown as StorageClient;
 
-function Board({ home = HOME, state = TREE, loading = false, error = false, who = "everyone" }: { home?: FilesHome | null; state?: TreeState; loading?: boolean; error?: boolean; who?: HomeWho }) {
+function Board({
+  home = HOME,
+  state = TREE,
+  loading = false,
+  error = false,
+  who = "everyone",
+  width,
+  height = 860,
+}: {
+  home?: FilesHome | null;
+  state?: TreeState;
+  loading?: boolean;
+  error?: boolean;
+  who?: HomeWho;
+  /** A fixed width, for a narrow Home; else the board's. */
+  width?: number;
+  height?: number;
+}) {
   const [current, setWho] = useState<HomeWho>(who);
   const props: FilesHomeViewProps = {
     workspaceName: "Acme",
@@ -189,9 +207,26 @@ function Board({ home = HOME, state = TREE, loading = false, error = false, who 
     onReview: () => undefined,
   };
   return (
-    <div className="flex h-[860px] overflow-hidden rounded-lg border border-border">
+    <div className="flex shrink-0 overflow-hidden rounded-lg border border-border" style={{ width, height }}>
       <FilesHomeView {...props} />
     </div>
+  );
+}
+
+/** Home narrower than the boards above, at widths that hold still on any screen: chips whole, cut widest first, folded into "+N" after one, then gone (./chips.ts). */
+const NARROW = [800, 700, 620];
+
+function NarrowPanel({ theme }: { theme: GalleryTheme }) {
+  return (
+    <ThemePanel theme={theme}>
+      <div className="flex flex-wrap items-start gap-6">
+        {NARROW.map((width) => (
+          <Specimen key={width} label={`${width}px wide`}>
+            <Board width={width} height={700} />
+          </Specimen>
+        ))}
+      </div>
+    </ThemePanel>
   );
 }
 
@@ -233,6 +268,13 @@ export function FilesHomeGallery() {
               <div data-shot="new">
                 <BoardPair id="new" number="07" title="A new workspace" board={NewWorkspace} />
               </div>
+              <section id="narrow" data-shot="narrow" className="flex scroll-mt-16 flex-col gap-3">
+                <h2 className="flex items-baseline gap-2 px-1 text-md font-semibold tracking-[-0.01em]">
+                  <span className="text-xs font-normal text-muted-foreground">08</span>A narrow Home: chips cut, fold into +N after one, or go
+                </h2>
+                <NarrowPanel theme="light" />
+                <NarrowPanel theme="dark" />
+              </section>
             </div>
           </div>
         </WorkspaceRuntimeProvider>

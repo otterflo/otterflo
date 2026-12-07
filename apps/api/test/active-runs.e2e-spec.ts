@@ -78,7 +78,7 @@ describe('the runs at work a person can open (e2e)', () => {
     // Sam is in Marketing; Casey is a member outside it; Robin isn't in the workspace.
     sam = await join(await t.signUp('Sam Taylor'));
     casey = await join(await t.signUp('Casey Carter'));
-    robin = await t.signUp('Robin Lee');
+    robin = await t.signUp('Robin Carter');
     marketing = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Marketing', color: 'violet' }).expect(201)).body;
     await alex.agent.post(`/v1/workspaces/${ws}/teams/${marketing.id}/members`).send({ userId: sam.userId }).expect(204);
     // A fix runs on the workspace's fast model: a provider that is only named (no model is called).

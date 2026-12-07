@@ -241,12 +241,12 @@ describe('routines on plugin events (e2e)', () => {
       const conditions = [{ field: 'subject', op: 'has_any', values: ['pricing'] }];
       // The fake mailbox's sample: two emails, neither about pricing.
       expect((await preview(alex, conditions).expect(200)).body).toEqual({ supported: true, days: 7, matches: 0, checked: 2, items: [] });
-      cloud.fakeConnect.addItem(salesInbox, { id: 'old_1', from: 'Casey Lee <casey@lumen.example>', subject: 'Pricing for 12 seats' });
+      cloud.fakeConnect.addItem(salesInbox, { id: 'old_1', from: 'Casey Carter <casey@lumen.example>', subject: 'Pricing for 12 seats' });
       cloud.fakeConnect.addItem(salesInbox, { id: 'old_2', from: 'Sam Taylor <sam@acme.example>', subject: 'Lunch?' });
       // The count is kept for 5 minutes: other conditions read again.
       expect((await preview(alex, conditions).expect(200)).body.matches).toBe(0);
       const other = (await preview(alex, [{ field: 'from', op: 'not_at', values: ['acme.example'] }]).expect(200)).body;
-      expect(other).toMatchObject({ supported: true, matches: 1, checked: 2, items: [{ from: 'Casey Lee <casey@lumen.example>', subject: 'Pricing for 12 seats' }] });
+      expect(other).toMatchObject({ supported: true, matches: 1, checked: 2, items: [{ from: 'Casey Carter <casey@lumen.example>', subject: 'Pricing for 12 seats' }] });
       // Only someone who could use the account in a chat of their own.
       await riley.agent.post(`/v1/workspaces/${ws}/routines/plugin-preview`).send({ accountId: salesInbox, event: 'email.received' }).expect(403);
       // Notion has no mail to preview; chat events are gone.
