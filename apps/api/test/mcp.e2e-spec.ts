@@ -121,6 +121,14 @@ describe('MCP server (e2e)', () => {
       // contracts/agents-anywhere.md, "Instructions": test/instructions.e2e-spec.ts covers these.
       'get_instructions',
       'update_instructions',
+      // contracts/agent-swarms.md, "The MCP tools", for a key while helpers are on: test/swarm-tools.e2e-spec.ts covers these.
+      'start_helpers',
+      'list_helpers',
+      'get_helper',
+      'get_helper_result',
+      'wait_for_helpers',
+      'message_helper',
+      'stop_helper',
       // contracts/agents-anywhere.md, "Waiting": a key's or a connection's, test/mcp-local-sessions.e2e-spec.ts covers it.
       'check_approval',
     ]);
