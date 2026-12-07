@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.18.0](https://github.com/otterflo/otterflo/compare/v0.17.0...v0.18.0) (2026-12-07)
+
+
+### Features
+
+* **agents:** the agents a run starts, in chats, tasks, the Inbox and In flight ([#70](https://github.com/otterflo/otterflo/issues/70)) ([50c13b7](https://github.com/otterflo/otterflo/commit/50c13b73fa51d5822751af62454487a59e4a84e5))
+* **design:** designs open full width in Design, and Files shows a preview ([#74](https://github.com/otterflo/otterflo/issues/74)) ([862b2ff](https://github.com/otterflo/otterflo/commit/862b2ff588a97d1d7be91665cc3fb8fa3019b8df))
+* **files:** Files opens to Home, with Jump back in and Since you were here ([#66](https://github.com/otterflo/otterflo/issues/66)) ([a38a58b](https://github.com/otterflo/otterflo/commit/a38a58b59bb08ab2f50fdafcbea801c653e018da))
+* **files:** the live view: who's here, following, and pages edited together ([#71](https://github.com/otterflo/otterflo/issues/71)) ([3439bfb](https://github.com/otterflo/otterflo/commit/3439bfb3b2f257e8e0f30e64ea0817ac0e27d3af))
+* **plugins:** the Plugins activity's home, plugin pages and the catalog ([#65](https://github.com/otterflo/otterflo/issues/65)) ([a3d1970](https://github.com/otterflo/otterflo/commit/a3d19700e8373480eb4fcc3b152faa3f28937e5d))
+* **runner:** a lead parks while its agents work, and a helper keeps to its scope ([#80](https://github.com/otterflo/otterflo/issues/80)) ([ba67889](https://github.com/otterflo/otterflo/commit/ba6788918d1a5f42fb96373521795e4975c44350))
+* **storage:** presence and pages edited together over GET /v1/live ([#72](https://github.com/otterflo/otterflo/issues/72)) ([f23e0cd](https://github.com/otterflo/otterflo/commit/f23e0cd6dc9588dd2141adb02febd3717ed3b4b2))
+* **swarms:** the supervisor for agents a run starts ([#73](https://github.com/otterflo/otterflo/issues/73)) ([86ef0ee](https://github.com/otterflo/otterflo/commit/86ef0ee9ba40234cf3829878ba5e5e8f7cdaeefa))
+
+
+### Bug Fixes
+
+* **routines:** routine_notices keeps its six reasons, so the schema matches ([#77](https://github.com/otterflo/otterflo/issues/77)) ([874e7a5](https://github.com/otterflo/otterflo/commit/874e7a516c3447158c461677f8ff2fe97455212f))
+
 ## [0.17.0](https://github.com/otterflo/otterflo/compare/v0.16.0...v0.17.0) (2026-12-06)
 
 
