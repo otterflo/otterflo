@@ -225,9 +225,12 @@ export class HelperToolsService {
     const token = call?.mcpReq._meta?.progressToken;
     let nextProgress = Date.now() + PROGRESS_EVERY_MS;
     const hungUp = aborted(options.signal);
+    // Without `helpers`, it waits for those going when it is called: kept for the whole hold, so their ends are what it answers.
+    let asked = input;
     for (;;) {
-      const answer = await this.swarms.wait(caller, input);
+      const answer = await this.swarms.wait(caller, asked);
       if (answer.status === 'done' || options.signal.aborted || Date.now() >= deadline) return answer;
+      if (!asked.helpers?.length && answer.going.length) asked = { ...input, helpers: answer.going.map((helper) => helper.helper) };
       if (token !== undefined && Date.now() >= nextProgress) {
         nextProgress = Date.now() + PROGRESS_EVERY_MS;
         const waiting = answer as Extract<WaitForHelpersAnswer, { status: 'waiting' }>;

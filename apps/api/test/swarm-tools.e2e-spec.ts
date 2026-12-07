@@ -442,7 +442,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
 
     // wait_for_helpers holds until the helper is done.
-    const waiting = json(local, 'wait_for_helpers', { swarm: answer.swarm.id });
+    const waiting = json(local, 'wait_for_helpers', { swarm: answer.swarm.id, helpers: [helper.helper] });
     await emit(helper.run.id, 'run.finished', { status: 'finished', summary: 'Wrote it.', usage: ZERO, changedFiles: [] });
     expect(await waiting).toMatchObject({ status: 'done', going: [], ended: [{ helper: helper.helper, state: 'finished' }] });
     expect(await json(local, 'get_helper_result', { helper: helper.helper })).toMatchObject({ status: 'finished', summary: 'Wrote it.' });

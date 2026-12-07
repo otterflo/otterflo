@@ -91,7 +91,7 @@ import { HelperToolsService, WAIT_HOLD_SECONDS } from '../../swarms/services/hel
 import { StandingLeadsService } from '../../swarms/services/standing-leads.service.js';
 import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
 import { isPlanPath } from '../../swarms/lib/plan-file.js';
-import type { HelperToolset } from '../../swarms/lib/helper-tools.js';
+import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
@@ -112,6 +112,21 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
     .filter((message) => message.method === 'tools/call')
     .map((message) => ({ id: message.id ?? null }));
 }
+
+/** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
+function listsOrCalls(body: unknown, names: readonly string[]): boolean {
+  if (Array.isArray(body)) return true;
+  const message = body && typeof body === 'object' ? (body as { method?: unknown; params?: { name?: unknown } }) : null;
+  if (message?.method === 'tools/list') return true;
+  return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
+}
+
+/** Whether a path may be a standing lead's plan file (`/My files/plans/…`), before its chat's title is read. */
+const mayBePlan = (path: unknown) =>
+  typeof path === 'string' &&
+  `/${path.split('/').filter(Boolean).join('/')}`
+    .toLowerCase()
+    .startsWith('/my files/plans/');
 
 /** The tool a single `tools/call` request names. */
 function calledTool(body: unknown): { id: unknown; name: string } | null {
@@ -318,7 +333,8 @@ export class McpController {
     const team = once(async () => (run ? this.runCache.teamOf(await run()) : null));
     const hangUp = new AbortController();
     // The helper tools (contracts/agent-swarms.md, "The MCP tools"): for a run that may lead, and for a local session, while helpers are on.
-    const helperCaller = usesTools(body) ? (run ? runCaller(actor, await run()) : localCaller(actor, { id: agent.id, name: agent.name })) : null;
+    // Read only for a request that lists tools or calls one of them, so other calls cost nothing more.
+    const helperCaller = usesTools(body) && listsOrCalls(body, HELPER_TOOL_NAMES) ? (run ? runCaller(actor, await run()) : localCaller(actor, { id: agent.id, name: agent.name })) : null;
     // A chat run's standing-lead plan file (contracts/agent-swarms.md, "A lead that stays"): read once per request.
     const plan = once(async () => (run ? this.standingLeads.planOf(await run()) : null));
     // A local session (a connection or a key, outside any run) follows its person's rules too.
@@ -626,9 +642,9 @@ export class McpController {
   private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>): CallRules {
     return async (tool, args, rules): Promise<CallRule | null> => {
       if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
-      if (tool === 'write_file' && typeof args.path === 'string') {
+      if (tool === 'write_file' && mayBePlan(args.path)) {
         const path = await plan();
-        if (path && isPlanPath(args.path, path)) return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+        if (path && isPlanPath(args.path as string, path)) return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
       }
       return helperRules ? helperRules(tool, args, rules) : null;
     };
@@ -756,16 +772,25 @@ export class McpController {
   ): Promise<WorkspaceFiles> {
     const session = this.storage.withToken(await this.storageToken(actor, agent, team, run));
     // A run kept to one folder (onboarding's company knowledge run) changes files there only; a fix run, its one file; a
-    // helper, its scope; a lead, nothing a working helper holds (contracts/agent-swarms.md, "Scope").
-    const guard = run ? await this.scopes.writesOf(await run()) : null;
-    const files = guard ? new ScopedWorkspaceFiles(session, guard) : new WorkspaceFiles(session);
+    // helper, its scope; a lead, nothing a working helper holds (contracts/agent-swarms.md, "Scope"). The scopes are read
+    // at the first write, so reads cost nothing more.
+    const record = run ? await run() : null;
+    const folder = record?.writeScope ?? null;
+    const files = record
+      ? new ScopedWorkspaceFiles(session, {
+          ...(folder ? { folder: { path: folder.path, ...(folder.file ? { file: true } : {}) } } : {}),
+          extra: once(async () => {
+            const { folder: _folder, ...rest } = (await this.scopes.writesOf(record)) ?? {};
+            return Object.keys(rest).length ? rest : null;
+          }),
+        })
+      : new WorkspaceFiles(session);
     // Files' and folders' pages in the app, as `url` in listings, reads and writes.
     if (links) files.links = links;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
-    if (run) files.seesImages = seesImages((await run()).model);
+    if (record) files.seesImages = seesImages(record.model);
     // A chat run reads and writes its standing-lead plan file in its person's My files, that one file only (contracts/agent-swarms.md, "A lead that stays").
-    const planPath = run && plan ? await plan() : null;
-    if (run && planPath) this.withPlanFile(files, planPath, actor, run);
+    if (run && plan && record?.kind === 'chat') this.withPlanFile(files, plan, actor, run);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
     // reads go to the repo, read only ("Agents' file tools in a repo folder").
     const guarded = guardRepoFolders(files, async (path) => this.repoMounts.refusalFor(actor.apiKey!.workspaceId, normalizePath(path), run ? await run() : null));
@@ -776,7 +801,7 @@ export class McpController {
    * The plan file through the person's My files (StandingLeadsService.planFiles), for reads, writes
    * and versions of that one path; every other path as it was. A write records the plan for the chat list.
    */
-  private withPlanFile(files: WorkspaceFiles, path: string, actor: Actor, run: () => Promise<Run>): void {
+  private withPlanFile(files: WorkspaceFiles, plan: () => Promise<string | null>, actor: Actor, run: () => Promise<Run>): void {
     const mine = once(async () => {
       const record = await run();
       const own = new WorkspaceFiles(await this.standingLeads.planFiles(actor, record.workspaceId));
@@ -784,13 +809,20 @@ export class McpController {
       own.links = files.links;
       return own;
     });
+    // The plan's path, when this path is it; the chat's title is read only for a path under /My files/plans/.
+    const planAt = async (path: string) => {
+      if (!mayBePlan(path)) return null;
+      const planned = await plan();
+      return planned && isPlanPath(path, planned) ? planned : null;
+    };
     const read = files.readFile.bind(files);
     const write = files.writeFile.bind(files);
     const versions = files.listVersions.bind(files);
-    files.readFile = async (input) => (isPlanPath(input.path, path) ? (await mine()).readFile(input) : read(input));
-    files.listVersions = async (input) => (isPlanPath(input.path, path) ? (await mine()).listVersions(input) : versions(input));
+    files.readFile = async (input) => ((await planAt(input.path)) ? (await mine()).readFile(input) : read(input));
+    files.listVersions = async (input) => ((await planAt(input.path)) ? (await mine()).listVersions(input) : versions(input));
     files.writeFile = async (input) => {
-      if (!isPlanPath(input.path, path)) return write(input);
+      const path = await planAt(input.path);
+      if (!path) return write(input);
       const saved = await (await mine()).writeFile({ ...input, path });
       await this.standingLeads.planWritten(await run(), path).catch((error: unknown) => logger.warn(`Run's plan file not recorded: ${String(error)}`));
       return saved;

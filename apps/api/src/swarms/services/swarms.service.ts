@@ -401,7 +401,8 @@ export class SwarmsService implements OnModuleInit {
   async stopHelper(caller: HelperCaller, input: StopHelperInput): Promise<{ stopped: true; helper: string }> {
     const lead = await this.leadOf(caller);
     const { row } = await this.helperOfCaller(caller, input.helper);
-    if (isEndedHelper(row.state)) throw helperError('ended', `${row.taskId} already ended.`);
+    // Its run may have ended before its hook ran: its state now says so.
+    if (isEndedHelper((await this.views.states([row])).get(row.id) ?? row.state)) throw helperError('ended', `${row.taskId} already ended.`);
     await this.stopHelperRun(row, { kind: 'lead', name: lead.agent.name }, { userId: lead.personId, name: `${lead.agent.name} for ${lead.personName}` });
     return { stopped: true, helper: row.taskId };
   }

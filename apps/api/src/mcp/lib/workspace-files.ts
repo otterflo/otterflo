@@ -390,6 +390,8 @@ export interface WriteGuard {
   helper?: { write: string[]; shared: string[] };
   /** The working helper whose scope holds a path, or null: read at each write, since helpers end meanwhile. */
   held?: (path: string) => Promise<{ helper: string; path: string } | null>;
+  /** More of the guard, read at the first write only: a run's reads stay free of it (RunScopeService.writesOf). */
+  extra?: () => Promise<WriteGuard | null>;
 }
 
 /** How a write changes a file: a whole new version (write_file and convert_document), or a rewind (restore_version). */
@@ -434,7 +436,8 @@ export async function guardRefusal(guard: WriteGuard, input: string, how: WriteK
   }
   const held = guard.held ? await guard.held(path) : null;
   if (held) return new ToolError(`${held.path} is ${held.helper}'s until it ends. Change it once ${held.helper} ended, or ask it with message_helper.`, 'scope_held');
-  return null;
+  const more = guard.extra ? await guard.extra() : null;
+  return more ? guardRefusal(more, path, how) : null;
 }
 
 /**

@@ -38,6 +38,7 @@ const planOf = (overrides: Partial<HelpersPlan['estimate']> = {}, team = 'Sales'
 function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]; shareCheck?: () => Promise<unknown>; helper?: Partial<HelperView>; waits?: WaitForHelpersAnswer[] } = {}) {
   const asked: string[] = [];
   const waits = [...(options.waits ?? [])];
+  const waited: unknown[] = [];
   const swarms = {
     toolsOn: async () => true,
     plan: options.plan ?? (async () => planOf()),
@@ -45,7 +46,10 @@ function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]
       if (helper === 'DEV-99') throw helperError('not_found', "DEV-99 isn't one of your helpers.");
       return { helper, state: 'working', agent: { id: 'opencode', name: 'OpenCode' }, task: { id: helper, title: 'Pricing table', path: '', team: 'Engineering' }, ...options.helper };
     },
-    wait: async () => waits.shift() ?? { status: 'done', ended: [], going: [] },
+    wait: async (_caller: HelperCaller, input: unknown) => {
+      waited.push(input);
+      return waits.shift() ?? { status: 'done', ended: [], going: [] };
+    },
   } as unknown as SwarmsService;
   const chats = {
     shareCheck:
@@ -56,7 +60,7 @@ function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]
       }),
   } as unknown as ChatsService;
   const dataSource = { query: async () => [{ user_id: 'u-alex' }, { user_id: 'u-sam' }] } as unknown as DataSource;
-  return { tools: new HelperToolsService(swarms, chats, dataSource), asked };
+  return { tools: new HelperToolsService(swarms, chats, dataSource), asked, waited };
 }
 
 describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () => {
@@ -136,8 +140,8 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
 describe("a local session's wait (contracts/agent-swarms.md, \"wait_for_helpers\")", () => {
   const going = (helper: string, state: HelperView['state'] = 'working') => ({ helper, state }) as HelperView;
 
-  it('holds until its helpers are done, and answers done', async () => {
-    const { tools } = service({
+  it('holds until its helpers are done, and answers done, keeping to those going when it was called', async () => {
+    const { tools, waited } = service({
       waits: [
         { status: 'waiting', going: [going('DEV-15')], ended: [], message: '0 of 1 helpers finished.' },
         { status: 'done', ended: [going('DEV-15', 'finished')], going: [] },
@@ -146,6 +150,8 @@ describe("a local session's wait (contracts/agent-swarms.md, \"wait_for_helpers\
     const set = await tools.for(local, { holdSeconds: 10, signal: new AbortController().signal });
     const answer = (await set!.wait({ swarm: 's-1' })) as WaitForHelpersAnswer;
     expect(answer.status).toBe('done');
+    // Its second look is for DEV-15, going at the first: its end is what the answer says.
+    expect(waited).toEqual([{ swarm: 's-1' }, { swarm: 's-1', helpers: ['DEV-15'] }]);
   });
 
   it('answers waiting when its hold ends, and stops when the agent hangs up', async () => {
