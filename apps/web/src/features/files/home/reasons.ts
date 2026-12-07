@@ -1,4 +1,5 @@
 import { firstName } from "@/lib/storage/authors";
+import { workingText } from "@/features/chats/working-words";
 import type { HomeRunState } from "./api";
 import type { CardReason, HomeActor, HomeRow } from "./group";
 
@@ -113,23 +114,24 @@ export function othersText(others: readonly HomeActor[]): string | null {
 
 /** Where a run stands, for its row's last column: what to show, and in which voice. */
 export type RunStateView =
-  | { kind: "working" }
+  | { kind: "working"; text: string; spoken: string }
   | { kind: "waiting"; text: string; working: boolean }
   | { kind: "review" }
   | { kind: "done"; text: string };
 
 /**
- * A run's state for the person reading: at work; waiting for its person ("Waiting for you" while
- * it asks, "Waiting for Jordan" while its changes wait for their Keep); Review on the reader's own
- * changes; then who kept, rewound or reviewed them. Null when there is nothing to say.
+ * A run's state for the person reading: at work, in its otter word ("Paddling", which screen
+ * readers hear as "Working"); waiting for its person ("Waiting for you" while it asks, "Waiting for
+ * Jordan" while its changes wait for their Keep); Review on the reader's own changes; then who
+ * kept, rewound or reviewed them. Null when there is nothing to say.
  */
-export function runStateView(run: { state: HomeRunState | null; person: { userId: string | null; name: string } } | null, me: string): RunStateView | null {
+export function runStateView(run: { id: string; state: HomeRunState | null; person: { userId: string | null; name: string } } | null, me: string): RunStateView | null {
   if (!run?.state) return null;
   const mine = run.person.userId === me;
   const whom = mine ? "you" : firstName(run.person.name) || "its person";
   switch (run.state) {
     case "working":
-      return { kind: "working" };
+      return { kind: "working", ...workingText(run.id) };
     case "waiting":
       return { kind: "waiting", text: `Waiting for ${whom}`, working: true };
     case "open":

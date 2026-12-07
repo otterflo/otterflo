@@ -15,7 +15,7 @@ const text = new PageText(kit);
 const BASE = ["# Spring launch brief", "Goals with __bold__ kept *as written*.", "*   loose item\n*   another", "## Timeline", "Dec 25: launch."].join("\n\n") + "\n";
 
 const ALEX: LiveAuthor = { userId: "u_alex", name: "Alex Morgan", agent: null };
-const AGENT: LiveAuthor = { userId: "u_jordan", name: "Jordan Lee", agent: { id: "claude-code", name: "Claude Code" } };
+const AGENT: LiveAuthor = { userId: "u_jordan", name: "Jordan Carter", agent: { id: "claude-code", name: "Claude Code" } };
 
 function identity(userId: string, name: string, canWrite = true): FakeIdentity {
   return { userId, name, workspaceId: "w_acme", canRead: () => true, canWrite: () => canWrite };

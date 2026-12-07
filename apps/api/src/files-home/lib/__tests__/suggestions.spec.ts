@@ -95,8 +95,8 @@ describe('changeSuggestions', () => {
   });
 
   it("suggests a file someone moved out of their My files into the person's view, lately", () => {
-    const shared = event(3, { node: 1, kind: 'move', fromRootId: CASEY_FILES, by: { ...SAM_DIRECT, userId: CASEY, name: 'Casey Park' }, at: hoursAgo(5) });
-    expect(suggest([shared]).map((each) => [each.reason, each.by?.name])).toEqual([['shared', 'Casey Park']]);
+    const shared = event(3, { node: 1, kind: 'move', fromRootId: CASEY_FILES, by: { ...SAM_DIRECT, userId: CASEY, name: 'Casey Foster' }, at: hoursAgo(5) });
+    expect(suggest([shared]).map((each) => [each.reason, each.by?.name])).toEqual([['shared', 'Casey Foster']]);
     // Weeks ago: no longer news.
     expect(suggest([{ ...shared, at: hoursAgo(24 * 20) }])).toEqual([]);
     // From a team folder, or out of the person's own My files: not shared with them.

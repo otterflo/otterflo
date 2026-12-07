@@ -23,7 +23,7 @@ const FERNWAY = "team-fernway";
 const HEARTH = "team-hearth";
 const ALEX = { userId: "u-alex", name: "Alex Morgan" };
 const SAM = { userId: "u-sam", name: "Sam Taylor" };
-const JORDAN = { userId: "u-jordan", name: "Jordan Lee" };
+const JORDAN = { userId: "u-jordan", name: "Jordan Carter" };
 
 const routine: Routine = {
   id: "r1",

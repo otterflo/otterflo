@@ -145,7 +145,7 @@ describe("what the server accepts", () => {
   it("closes an agent's token with 4403: agents don't join live", async () => {
     const files = new FakeFiles();
     const server = new FakeLiveServer({
-      authenticate: () => ({ userId: "u_jordan", name: "Jordan Lee", workspaceId: "w_acme", agent: { id: "claude-code", name: "Claude Code" }, canRead: () => true, canWrite: () => true }),
+      authenticate: () => ({ userId: "u_jordan", name: "Jordan Carter", workspaceId: "w_acme", agent: { id: "claude-code", name: "Claude Code" }, canRead: () => true, canWrite: () => true }),
       files,
     });
     const problems: Array<number | string> = [];

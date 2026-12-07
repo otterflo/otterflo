@@ -40,7 +40,7 @@ const ALL = ["list", "read", "write"];
 const ALEX: Person = { sub: "u_alex", name: "Alex Morgan", roots: { "*": ALL, [privateRoot]: ALL } };
 const SAM: Person = { sub: "u_sam", name: "Sam Taylor", roots: { "*": ALL } };
 const DANA: Person = { sub: "u_dana", name: "Dana Brooks", roots: { [team]: ["list", "read"] } };
-const AGENT: Person = { sub: "u_jordan", name: "Jordan Lee", roots: { "*": ALL }, act: { type: "agent", id: "claude-code", name: "Claude Code" } };
+const AGENT: Person = { sub: "u_jordan", name: "Jordan Carter", roots: { "*": ALL }, act: { type: "agent", id: "claude-code", name: "Claude Code" } };
 
 let key: { kid: string; pem: string };
 let brief = "";
