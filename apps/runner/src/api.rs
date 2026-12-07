@@ -45,12 +45,29 @@ pub struct SpendGrant {
     pub held_cents: f64,
 }
 
+/// `POST /internal/runs/:runId/spend/release`: what the run gave back, and what it borrowed and
+/// holds after it (contracts/spend.md, "Slices").
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpendRelease {
+    #[serde(default)]
+    pub released_cents: f64,
+    #[serde(default)]
+    pub borrowed_cents: f64,
+    #[serde(default)]
+    pub held_cents: f64,
+}
+
 /// Why a borrow got no slice.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum BorrowError {
-    /// A budget refused it (`403` `budget_spent`): the API's message for the agent, and the line
-    /// for the run's summary.
-    Refused { message: String, summary: String },
+    /// A budget refused it (`403` `budget_spent`): the API's message for the agent, the line for
+    /// the run's summary, and whether only other runs' holds are short of it now (`retryable`).
+    Refused {
+        message: String,
+        summary: String,
+        retryable: bool,
+    },
     /// The API couldn't be reached, or answered something else.
     Failed(ApiError),
 }
@@ -182,6 +199,19 @@ pub trait Api: Send + Sync {
             status: 501,
             message: "This API does not lend runs money.".into(),
         }))
+    }
+    /// Gives back what the run borrowed beyond `spent_cents + keep_cents`.
+    async fn release_spend(
+        &self,
+        run_id: &str,
+        spent_cents: f64,
+        keep_cents: f64,
+    ) -> Result<SpendRelease, ApiError> {
+        let _ = (run_id, spent_cents, keep_cents);
+        Err(ApiError {
+            status: 501,
+            message: "This API does not lend runs money.".into(),
+        })
     }
     /// Says what became of a session's sandbox (`POST /internal/sessions/:sessionId/state`,
     /// contracts/agent-runs.md, "Sessions"): `resuming`, `ready`, `paused` or `gone`, with the
@@ -634,17 +664,41 @@ impl Api for ApiClient {
             Err((error, value)) => {
                 let code = value.pointer("/error/code").and_then(|c| c.as_str());
                 let summary = value.pointer("/error/summary").and_then(|s| s.as_str());
+                let retryable = value
+                    .pointer("/error/retryable")
+                    .and_then(|r| r.as_bool())
+                    .unwrap_or(false);
                 match (error.status, code, summary) {
                     (403, Some("budget_spent" | "included_spent"), Some(summary)) => {
                         Err(BorrowError::Refused {
                             message: error.message,
                             summary: summary.to_string(),
+                            retryable,
                         })
                     }
                     _ => Err(BorrowError::Failed(error)),
                 }
             }
         }
+    }
+
+    /// Gives back what the run borrowed and didn't spend (contracts/spend.md, "Slices"). Tried
+    /// as a borrow is: what isn't given back now goes back when the run settles.
+    async fn release_spend(
+        &self,
+        run_id: &str,
+        spent_cents: f64,
+        keep_cents: f64,
+    ) -> Result<SpendRelease, ApiError> {
+        let body = serde_json::json!({ "spentCents": spent_cents, "keepCents": keep_cents });
+        let bytes = self
+            .post_json(&self.path(run_id, "/spend/release"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        serde_json::from_slice(&bytes).map_err(|_| ApiError {
+            status: 502,
+            message: "The API sent an answer about a release the runner can't read.".into(),
+        })
     }
 
     async fn session_storage_token(&self, session_id: &str) -> Result<StorageToken, ApiError> {
@@ -929,7 +983,15 @@ impl Lender for ApiLender {
             .await
         {
             Ok(grant) => Ok(grant.granted_cents),
-            Err(BorrowError::Refused { message, summary }) => Err(Refusal { message, summary }),
+            Err(BorrowError::Refused {
+                message,
+                summary,
+                retryable,
+            }) => Err(Refusal {
+                message,
+                summary,
+                retryable,
+            }),
             Err(BorrowError::Failed(error)) => {
                 tracing::warn!(
                     "Run {}: could not borrow from the workspace's budgets: {error}",
@@ -938,9 +1000,19 @@ impl Lender for ApiLender {
                 Err(Refusal {
                     message: LEDGER_UNREACHABLE.into(),
                     summary: "Otterflo couldn't check the workspace's budgets.".into(),
+                    retryable: false,
                 })
             }
         }
+    }
+
+    async fn release(&self, spent_cents: f64, keep_cents: f64) -> Result<f64, String> {
+        let spent_cents = self.spent_before_cents + spent_cents;
+        self.api
+            .release_spend(&self.run_id, spent_cents, keep_cents)
+            .await
+            .map(|released| released.borrowed_cents)
+            .map_err(|error| error.to_string())
     }
 }
 
@@ -1035,6 +1107,7 @@ mod tests {
             Err(Refusal {
                 message: "Marketing's budget for November is spent. Otterflo stopped the run's model calls.".into(),
                 summary: "Marketing's budget for November is spent.".into(),
+                retryable: false,
             })
         );
         // The included allowance refuses the same way, with its own reason.
@@ -1044,6 +1117,7 @@ mod tests {
                 message: "This month's included AI is used up. Add your own key in Settings."
                     .into(),
                 summary: "This month's included AI is used up.".into(),
+                retryable: false,
             })
         );
         // Anything else the ledger answers counts as a refusal too: money is never spent without its say.
@@ -1339,6 +1413,63 @@ mod tests {
                 "spentCents": 0.0,
                 "summary": null,
             })
+        );
+    }
+
+    /// contracts/spend.md, "Slices": a refusal that only waits on other runs' holds says so
+    /// (`retryable`), and a release gives back what the run holds, on the run's own route.
+    #[tokio::test]
+    async fn reads_a_retryable_refusal_and_gives_back_what_the_run_holds() {
+        let seen = Arc::new(std::sync::Mutex::new(
+            Vec::<(String, serde_json::Value)>::new(),
+        ));
+        let log = seen.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let log = log.clone();
+            async move {
+                let asked: serde_json::Value = serde_json::from_str(&body).unwrap();
+                log.lock().unwrap().push((uri.path().to_string(), asked));
+                if uri.path().ends_with("/spend/release") {
+                    return (axum::http::StatusCode::OK, serde_json::json!({ "releasedCents": 92.5, "borrowedCents": 57.5, "heldCents": 0 }).to_string());
+                }
+                (
+                    axum::http::StatusCode::FORBIDDEN,
+                    serde_json::json!({ "error": { "code": "included_spent", "message": "This month's included AI is used up. Add your own key in Settings.", "summary": "This month's included AI is used up.", "retryable": true } }).to_string(),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api: Arc<dyn Api> = Arc::new(ApiClient::new(&url, "t").unwrap().with_delays(vec![]));
+        let lender = ApiLender::new(api, "r-1").spent_before(50.0);
+        assert!(lender.borrow(0.0, 8.0, 128.0).await.unwrap_err().retryable);
+        assert_eq!(lender.release(7.5, 0.0).await, Ok(57.5));
+        let remote: Arc<dyn Api> = Arc::new(
+            ApiClient::for_run(&url, "lease")
+                .unwrap()
+                .with_delays(vec![]),
+        );
+        assert_eq!(
+            ApiLender::new(remote, "r-2").release(1.0, 2.0).await,
+            Ok(57.5)
+        );
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (
+                    "/internal/runs/r-1/spend/borrow".into(),
+                    serde_json::json!({ "spentCents": 50.0, "minCents": 8.0, "wantCents": 128.0 })
+                ),
+                (
+                    "/internal/runs/r-1/spend/release".into(),
+                    serde_json::json!({ "spentCents": 57.5, "keepCents": 0.0 })
+                ),
+                (
+                    "/v1/runner/runs/r-2/spend/release".into(),
+                    serde_json::json!({ "spentCents": 1.0, "keepCents": 2.0 })
+                ),
+            ]
         );
     }
 

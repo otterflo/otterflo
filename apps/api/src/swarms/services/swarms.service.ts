@@ -44,7 +44,7 @@ import { limitsFor } from '../lib/limits.js';
 import { type HelperPlan, type PlanSpot } from '../lib/plans.js';
 import { checkScope, firstOverlap, heldBy } from '../lib/scope.js';
 import { isRunOfHelper, MOVE_GRACE_MS, MOVE_STOPPER, moveOfHelper } from '../lib/moves.js';
-import { planSlices, spentOfRun } from '../lib/slices.js';
+import { type CallFloor, planSlices, spentOfRun } from '../lib/slices.js';
 import { HELPER_ENDED, HELPER_STARTED, HELPER_UPDATED, RUN_FOLLOW_UP } from '../lib/swarm-events.js';
 import {
   type Combine,
@@ -410,7 +410,8 @@ export class SwarmsService implements OnModuleInit {
       const plan: HelperPlan | null = planned ? { ...planned.plan, answeredBy: this.plans.answeredBy(lead, caller) } : null;
       // Its new run takes a default share of what the pool has left.
       const pool = await this.views.pool(swarm, await this.views.rowsOf(swarm.id));
-      const sliced = planSlices(pool, [undefined], { money: !plan, who: lead.run ? 'run' : 'pool' });
+      const call = plan ? null : await this.lastCallFloor(lead.workspaceId, row);
+      const sliced = planSlices(pool, [undefined], { money: !plan, who: lead.run ? 'run' : 'pool', calls: [call] });
       if ('problem' in sliced) throw helperError('helper_budget', sliced.problem.message, { left: sliced.problem.left });
       await this.reserve(lead, [sliced.slices[0]!]);
       try {
@@ -792,12 +793,21 @@ export class SwarmsService implements OnModuleInit {
 
     // Each start's own checks (places, monthly budgets, the model's price), saving nothing.
     const done: CheckedHelper[] = [];
+    const calls: Array<CallFloor | null> = [];
     for (const [index, item] of checked.entries()) {
       const slice = sliced.slices[index]!;
-      const place = await this.checkStart(lead, item, slice);
+      const { place, call } = await this.checkStart(lead, item, slice);
       const { budget: _budget, ...rest } = item;
       done.push({ ...rest, slice, place });
+      calls.push(item.plan ? null : call);
     }
+    // Each slice holds at least one model call of its helper's model, or nothing starts (contracts/spend.md, "Sizing holds").
+    const fed = planSlices(
+      { budget: pool.budget, own: pool.own, reserved: pool.reserved, ended: pool.ended },
+      checked.map((item) => item.budget),
+      { money: checked.map((item) => !item.plan), who: lead.run ? 'run' : 'pool', calls },
+    );
+    if ('problem' in fed) throw helperError('helper_budget', fed.problem.message, { left: fed.problem.left });
     return { lead, swarm, limits, items: done, pool: pool.budget };
   }
 
@@ -986,7 +996,7 @@ export class SwarmsService implements OnModuleInit {
    * and the model's price. Spend's and sandbox time's codes pass through as they are; any other
    * refusal is `place`, with its words.
    */
-  private async checkStart(lead: Lead, item: Omit<CheckedHelper, 'slice' | 'place'>, slice: HelperSlice): Promise<HelperPlace> {
+  private async checkStart(lead: Lead, item: Omit<CheckedHelper, 'slice' | 'place'>, slice: HelperSlice): Promise<{ place: HelperPlace; call: CallFloor }> {
     try {
       const prepared = await this.runs.prepare({
         workspaceId: lead.workspaceId,
@@ -1005,7 +1015,11 @@ export class SwarmsService implements OnModuleInit {
         ...(item.plan && lead.run ? { tree: this.planTree(lead, null, lead.personId) } : {}),
       });
       const location = prepared.placement?.location ?? locationFromSandbox({ sandbox: prepared.sandbox, runnerId: prepared.runnerId }, []);
-      return location ? { where: location.where, name: location.name, billing: { ...location.billing } } : { where: 'cloud', name: 'Otterflo cloud', billing: { model: 'keys', compute: 'own' } };
+      const call = { cents: prepared.charge.floorCents ?? 0, model: prepared.model.id };
+      const place: HelperPlace = location
+        ? { where: location.where, name: location.name, billing: { ...location.billing } }
+        : { where: 'cloud', name: 'Otterflo cloud', billing: { model: 'keys', compute: 'own' } };
+      return { place, call };
     } catch (error) {
       if (!(error instanceof AppError) || isHelperToolError(error)) throw error;
       throw helperError('place', error.message);
@@ -1629,6 +1643,19 @@ export class SwarmsService implements OnModuleInit {
         left: { costCents: reserved.leftCents },
       });
     }
+  }
+
+  /** One model call of a helper's last run's model, for a follow-up run's slice (contracts/spend.md, "Sizing holds"); null without a run. */
+  private async lastCallFloor(workspaceId: string, row: SwarmHelper): Promise<CallFloor | null> {
+    const runId = row.runId ?? row.runIds.at(-1);
+    if (!runId) return null;
+    const rows: Array<{ model: RunModel | null; included: boolean | null }> = await this.dataSource.query(
+      `SELECT r."model", s."included" FROM "runs" r LEFT JOIN "run_spend" s ON s."run_id" = r."id" WHERE r."id" = $1`,
+      [runId],
+    );
+    const model = rows[0]?.model;
+    if (!model) return null;
+    return { cents: await this.ledger.callFloor(workspaceId, model, { included: !!rows[0]?.included }), model: model.id };
   }
 
   /** Gives slices back to a lead run's pool, for helpers that never got a run. */

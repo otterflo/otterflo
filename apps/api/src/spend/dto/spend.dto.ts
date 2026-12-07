@@ -436,3 +436,16 @@ export class BorrowSpendDto {
   @Max(1e9)
   wantCents: number;
 }
+
+/** `POST /internal/runs/:runId/spend/release`, from the runner: gives back what an idle run holds (contracts/spend.md, "Giving back"). */
+export class ReleaseSpendDto {
+  @IsNumber()
+  @Min(0)
+  @Max(1e9)
+  spentCents: number;
+
+  @IsNumber()
+  @Min(0)
+  @Max(1e9)
+  keepCents: number;
+}

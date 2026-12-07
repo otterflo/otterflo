@@ -19,6 +19,9 @@ pub const CACHE_WRITE_1H: f64 = 2.0;
 
 /// The output a call that names no limit is reserved for.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 128_000;
+/// The least output a call may be lowered to when its worst case doesn't fit what is left
+/// (contracts/spend.md, "Sizing holds"). A call that asks for less keeps its ask.
+pub const MIN_OUTPUT_TOKENS: u64 = 4_096;
 /// A call's input tokens are reserved as its size in bytes divided by this.
 pub const BYTES_PER_INPUT_TOKEN: u64 = 4;
 

@@ -6,8 +6,8 @@ import { CurrentLease } from '../../runners/decorators/current-runner.decorator.
 import { RemoteEventsDto } from '../../runners/dto/runners.dto.js';
 import { RunLeaseGuard } from '../../runners/guards/run-lease.guard.js';
 import type { LeaseContext } from '../../runners/services/runners.service.js';
-import { BorrowSpendDto } from '../../spend/dto/spend.dto.js';
-import { type BorrowResult, LedgerService } from '../../spend/services/ledger.service.js';
+import { BorrowSpendDto, ReleaseSpendDto } from '../../spend/dto/spend.dto.js';
+import { type BorrowResult, LedgerService, type ReleaseResult } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { parseRemoteEvents, remoteEventData } from '../lib/remote-events.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
@@ -83,5 +83,12 @@ export class RunsRemoteController {
   @HttpCode(200)
   borrow(@CurrentLease() lease: LeaseContext, @Body() body: BorrowSpendDto): Promise<BorrowResult> {
     return this.ledger.borrow(lease.runId, body);
+  }
+
+  /** What an idle run holds goes back, as for server runners (contracts/spend.md, "Giving back"). */
+  @Post(':runId/spend/release')
+  @HttpCode(200)
+  release(@CurrentLease() lease: LeaseContext, @Body() body: ReleaseSpendDto): Promise<ReleaseResult> {
+    return this.ledger.release(lease.runId, body);
   }
 }

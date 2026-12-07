@@ -66,6 +66,36 @@ export function parkOf(row: Pick<PoolRow, 'spentCents' | 'heldCents'>, reportedC
   return { deltaCents: delta, heldCents: cents(row.heldCents), spentCents: cents(row.spentCents + delta) };
 }
 
+/** What a release changes (contracts/spend.md, "Giving back"). */
+export interface Release {
+  /** Spend reported since the last borrow, moved into spent. */
+  deltaCents: number;
+  /** Of that spend, what came out of what the run held. */
+  fromHeldCents: number;
+  /** What the run gives back to its budgets. */
+  releasedCents: number;
+  /** The run's row after it. */
+  spentCents: number;
+  heldCents: number;
+  borrowedCents: number;
+}
+
+/**
+ * A run giving back what it holds: `reportedCents` is its spend so far (moved from held to spent,
+ * as a borrow moves it), and it keeps borrowed only that plus `keepCents`, what its calls in flight
+ * reserved. Never more than it held goes back, and it never keeps less than it spent.
+ */
+export function releaseOf(row: Pick<PoolRow, 'borrowedCents' | 'spentCents' | 'heldCents'>, reportedCents: number, keepCents: number): Release {
+  const delta = cents(Math.max(0, cents(reportedCents) - row.spentCents));
+  const fromHeld = Math.min(delta, row.heldCents);
+  const spent = cents(row.spentCents + delta);
+  const heldAfterSpend = cents(row.heldCents - fromHeld);
+  const keep = cents(Math.max(0, keepCents));
+  const released = cents(Math.max(0, Math.min(heldAfterSpend, row.borrowedCents - spent - keep)));
+  const held = cents(heldAfterSpend - released);
+  return { deltaCents: delta, fromHeldCents: fromHeld, releasedCents: released, spentCents: spent, heldCents: held, borrowedCents: cents(Math.max(spent, row.borrowedCents - released)) };
+}
+
 /**
  * What a helper took from its lead's pool once it settled: what it was charged, its plugin calls,
  * and, when it led agents of its own (depth 2), what they were charged and what those still going

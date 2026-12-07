@@ -110,3 +110,42 @@ describe('slices', () => {
     expect(sumSpent([{ costCents: 41, minutes: 6 }, { costCents: 120, minutes: 15 }])).toEqual({ costCents: 161, minutes: 21 });
   });
 });
+
+describe('a model call each', () => {
+  const opus = { cents: 34, model: 'claude-opus-5-5' };
+
+  it('starts helpers whose slices each hold a model call of their model', () => {
+    expect(planSlices(pool(), [undefined, undefined], { money: true, calls: [opus, opus] })).toEqual({
+      slices: [
+        { maxCostCents: 200, maxMinutes: 24 },
+        { maxCostCents: 200, maxMinutes: 24 },
+      ],
+    });
+  });
+
+  it('refuses up front, saying why, when the pool cannot give each one a call', () => {
+    // $1.70 left, $1.00 of it kept for combining: two get $0.35 each, three would get $0.23.
+    const tight = pool({ own: { costCents: 330, minutes: 0 } });
+    expect(planSlices(tight, [undefined, undefined, undefined], { money: true, calls: [opus, opus, opus] })).toEqual({
+      problem: {
+        code: 'helper_budget',
+        left: { costCents: 70, minutes: 48 },
+        message: 'This run has $0.70 left for the agents it starts, and each needs at least $0.34 for one model call on claude-opus-5-5. Start fewer.',
+      },
+    });
+    // Before, the same three would each have started with $0.23 and stopped at their first call.
+    expect(planSlices(tight, [undefined, undefined, undefined])).toHaveProperty('slices');
+    expect(planSlices(tight, [undefined, undefined], { money: true, calls: [opus, opus] })).toHaveProperty('slices');
+  });
+
+  it("refuses a budget given below a call, and leaves helpers on a person's plan out", () => {
+    expect(planSlices(pool(), [{ maxCostCents: 20 }], { money: true, calls: [opus] })).toEqual({
+      problem: { code: 'helper_budget', left: { costCents: 500, minutes: 48 }, message: 'Give each agent at least $0.34 (one model call on claude-opus-5-5) and 3 minutes.' },
+    });
+    expect(planSlices(pool(), [{ maxCostCents: 20 }], { money: [false], calls: [opus] })).toHaveProperty('slices');
+    // A call cheaper than 10 cents needs the 10 cents it always did.
+    expect(planSlices(pool(), [{ maxCostCents: 9 }], { money: true, calls: [{ cents: 4, model: 'claude-haiku-5-5' }] })).toMatchObject({
+      problem: { message: 'Give each agent at least $0.10 and 3 minutes.' },
+    });
+  });
+});

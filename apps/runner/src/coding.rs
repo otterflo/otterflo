@@ -7,7 +7,7 @@ use crate::endpoints::private_endpoint_problem;
 use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
 use crate::protocol::{ModelRef, RunContext};
-use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun};
+use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun, SpendWaits};
 use crate::records::{ParkedRun, RUNNER_LABEL};
 use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
 use crate::sandbox::SandboxNetwork;
@@ -988,6 +988,7 @@ impl Coding {
                             .spent_before(carried_usage.spent_cents),
                     ),
                     slice_cents: terms.slice_cents,
+                    waits: SpendWaits::default(),
                 }),
             })
         });

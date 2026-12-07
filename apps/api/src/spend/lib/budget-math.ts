@@ -57,27 +57,40 @@ export interface GrantInput {
   budgets: readonly BudgetState[];
   /** What the run's own limit (`maxCostCents`) still allows it to borrow. */
   runRemainingCents: number;
-  /** The least that lets the run's waiting call go. */
+  /** The least that lets the run's waiting call go: its floor (contracts/spend.md, "Sizing holds"). */
   minCents: number;
-  /** What the run asks for: at least a slice. */
+  /** What the run asks for: its call as asked, at least a slice. */
   wantCents: number;
+  /** What the run itself holds now in every one of `budgets`: a refusal is `retryable` when only others' holds stand in the way. */
+  runHeldCents?: number;
 }
 
-export type Grant = { grantedCents: number } | { refused: BudgetState | 'run' };
+export type Grant = { grantedCents: number } | { refused: BudgetState | 'run'; retryable: boolean };
+
+/** A grant takes at most this share of what the tightest budget has left, so runs going at once share it. */
+export const GRANT_SHARE = 0.5;
 
 /**
  * A slice: the most, in whole cents, up to what the run wants that fits in every budget and in the
- * run's own limit. Less than `minCents` is no grant: the budget with the least left refuses it (or
- * the run's own limit, when that is what is short).
+ * run's own limit, and at most half of what the tightest budget has left when that half is more
+ * than `minCents` (contracts/spend.md, "Slices", "Sizing holds"). Less than `minCents` is no grant:
+ * the budget with the least left refuses it (or the run's own limit, when that is what is short),
+ * `retryable` when the budget would have room once other runs give back what they hold.
  */
 export function planGrant(input: GrantInput): Grant {
   const min = Math.max(1, Math.ceil(cents(input.minCents)));
   const want = Math.max(min, Math.ceil(cents(input.wantCents)));
-  const room = Math.min(...input.budgets.map(remaining), input.runRemainingCents);
-  const granted = Math.floor(Math.min(want, room));
+  const shared = input.budgets.length ? Math.min(...input.budgets.map(remaining)) : Number.POSITIVE_INFINITY;
+  const room = Math.min(shared, input.runRemainingCents);
+  const share = Number.isFinite(shared) ? Math.max(min, Math.floor(shared * GRANT_SHARE)) : Number.POSITIVE_INFINITY;
+  const granted = Math.floor(Math.min(want, room, share));
   if (granted >= min) return { grantedCents: granted };
   const budget = bindingBudget(input.budgets, min);
-  return { refused: budget ?? 'run' };
+  if (!budget) return { refused: 'run', retryable: false };
+  const runHeld = Math.max(0, input.runHeldCents ?? 0);
+  // Room once every other run gives back what it holds: its limit, less what was spent and what this run holds.
+  const freed = cents(budget.limitCents - budget.spentCents - Math.min(runHeld, budget.heldCents));
+  return { refused: budget, retryable: freed >= min };
 }
 
 /** The Inbox levels a budget's spend has reached: 80% and 100% of its limit. */

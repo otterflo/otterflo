@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitSlices, helpersUse, ownUse, parkOf, type PoolRow, poolRefusal, poolRoom, settledHelperUse } from '../pools.js';
+import { fitSlices, helpersUse, ownUse, parkOf, type PoolRow, poolRefusal, poolRoom, releaseOf, settledHelperUse } from '../pools.js';
 
 const row = (over: Partial<PoolRow> = {}): PoolRow => ({
   limitCents: 500,
@@ -74,5 +74,27 @@ describe("a lead's refusal", () => {
       message: 'This run\'s spending limit of $5.00 is used up: $3.20 of it is for the agents it started.',
       summary: 'The run reached its spending limit of $5.00, with $3.20 of it for the agents it started.',
     });
+  });
+});
+
+describe('giving back', () => {
+  it('charges what was reported spent and gives back the rest of what the run borrowed', () => {
+    // Borrowed $1.57 for a call that cost $0.12.
+    expect(releaseOf({ borrowedCents: 157, spentCents: 0, heldCents: 157 }, 12, 0)).toEqual({
+      deltaCents: 12,
+      fromHeldCents: 12,
+      releasedCents: 145,
+      spentCents: 12,
+      heldCents: 0,
+      borrowedCents: 12,
+    });
+  });
+
+  it('keeps what its calls in flight reserved, and never gives back more than it held', () => {
+    expect(releaseOf({ borrowedCents: 200, spentCents: 50, heldCents: 150 }, 50, 40)).toMatchObject({ releasedCents: 110, heldCents: 40, borrowedCents: 90 });
+    // A parked lead holds nothing: nothing goes back.
+    expect(releaseOf({ borrowedCents: 30, spentCents: 30, heldCents: 0 }, 30, 0)).toMatchObject({ releasedCents: 0, heldCents: 0, borrowedCents: 30 });
+    // Spend past what it borrowed (reported late) moves what it can from held.
+    expect(releaseOf({ borrowedCents: 100, spentCents: 0, heldCents: 100 }, 120, 0)).toMatchObject({ deltaCents: 120, fromHeldCents: 100, releasedCents: 0, heldCents: 0, borrowedCents: 120 });
   });
 });

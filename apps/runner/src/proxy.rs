@@ -13,11 +13,17 @@
 //!   its input, estimated from its size. A call goes only while what the run spent plus what
 //!   its calls in flight reserved stays within the budget. When it doesn't, the call waits for
 //!   the calls in flight; with none left, it is refused and the run stops at its limit.
+//! - A call too dear for what is left goes with fewer output tokens instead, down to
+//!   [`MIN_OUTPUT_TOKENS`] (contracts/spend.md, "Sizing holds"): the proxy writes the lowered
+//!   limit into the call, and reserves the call as it is sent.
 //! - A run that spends the workspace's money ([`Lending`]) must also have borrowed what its
 //!   calls may cost from the workspace's monthly budgets: when it hasn't, it borrows the
-//!   difference, at least a slice, one borrow at a time (contracts/spend.md, "Slices"). A refused
-//!   slice lets the calls in flight finish and starts no other; then the run stops, naming the
-//!   budget.
+//!   difference, at least a slice, one borrow at a time (contracts/spend.md, "Slices"). A grant
+//!   that pays for less than the call asked lowers its output limit. A refusal that only waits on
+//!   other runs' holds is asked again for a while; any other refused slice lets the calls in
+//!   flight finish and starts no other; then the run stops, naming the budget.
+//! - A run idle for a moment gives back what it borrowed and didn't spend, so it holds nothing
+//!   between calls.
 //! - A successful call whose final counts the proxy could not read (an answer it can't parse, a
 //!   stream cut short) counts at its worst case. Nothing goes through uncounted.
 //!
@@ -44,6 +50,7 @@ use otterflo_model_proxy::{body, headers, pricing, routes, stream};
 use std::collections::HashMap;
 use std::fmt;
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::Notify;
@@ -52,7 +59,12 @@ use tokio_util::sync::CancellationToken;
 pub const TOKEN_PREFIX: &str = "ofp_";
 /// Model calls one run may have going at once. More wait for a place.
 pub const MAX_IN_FLIGHT: usize = 4;
-pub use otterflo_model_proxy::{BYTES_PER_INPUT_TOKEN, DEFAULT_MAX_OUTPUT_TOKENS};
+pub use otterflo_model_proxy::{
+    BYTES_PER_INPUT_TOKEN, DEFAULT_MAX_OUTPUT_TOKENS, MIN_OUTPUT_TOKENS,
+};
+/// What a lowered output limit may add to a call's body, at most, as input it reserves: the
+/// limit's field when the call named none, and a longer number.
+const CAP_SLACK_BYTES: usize = 64;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// A model call that sends nothing for this long is cut off.
 const IDLE: Duration = Duration::from_secs(10 * 60);
@@ -121,6 +133,9 @@ pub trait Meter: Send + Sync {
 pub struct Refusal {
     pub message: String,
     pub summary: String,
+    /// Only other runs' holds are short of it now: the call asks again for a while instead of
+    /// stopping the run (contracts/spend.md, "Sizing holds").
+    pub retryable: bool,
 }
 
 /// Where a run borrows its money: the API's ledger (`POST /internal/runs/:runId/spend/borrow`).
@@ -134,6 +149,13 @@ pub trait Lender: Send + Sync {
         min_cents: f64,
         want_cents: f64,
     ) -> Result<f64, Refusal>;
+
+    /// Gives back what the run borrowed beyond `spent_cents + keep_cents`
+    /// (`POST /internal/runs/:runId/spend/release`, contracts/spend.md, "Slices"). Returns what
+    /// the run has borrowed after it.
+    async fn release(&self, spent_cents: f64, keep_cents: f64) -> Result<f64, String> {
+        Ok(spent_cents + keep_cents)
+    }
 }
 
 /// A run that spends the workspace's money borrows it in slices of at least `slice_cents`.
@@ -141,6 +163,30 @@ pub trait Lender: Send + Sync {
 pub struct Lending {
     pub lender: Arc<dyn Lender>,
     pub slice_cents: f64,
+    pub waits: SpendWaits,
+}
+
+/// How long a lent run waits, and when it gives back what it holds (contracts/spend.md,
+/// "Sizing holds").
+#[derive(Clone, Debug)]
+pub struct SpendWaits {
+    /// The waits before asking again after a refusal that only waits on other runs' holds; the
+    /// last repeats.
+    pub retry: Vec<Duration>,
+    /// The longest a call waits on other runs' holds before the refusal stands.
+    pub retry_for: Duration,
+    /// How long a run has no call in flight before it gives back what it holds.
+    pub idle: Duration,
+}
+
+impl Default for SpendWaits {
+    fn default() -> Self {
+        SpendWaits {
+            retry: [1, 2, 4, 8, 15].map(Duration::from_secs).to_vec(),
+            retry_for: Duration::from_secs(5 * 60),
+            idle: Duration::from_secs(2),
+        }
+    }
 }
 
 pub struct ProxyRun {
@@ -172,8 +218,10 @@ struct Entry {
     run: ProxyRun,
     flight: Mutex<Flight>,
     credit: Mutex<Credit>,
-    /// One borrow at a time for the run.
+    /// One borrow (or release) at a time for the run.
     borrowing: tokio::sync::Mutex<()>,
+    /// Counts calls admitted and finished: a release waits for it to stay still while the run is idle.
+    activity: AtomicU64,
     settled: Notify,
     closed: CancellationToken,
 }
@@ -294,6 +342,7 @@ impl ModelProxy {
             flight: Mutex::new(Flight::default()),
             credit: Mutex::new(Credit::default()),
             borrowing: tokio::sync::Mutex::new(()),
+            activity: AtomicU64::new(0),
             settled: Notify::new(),
             closed: CancellationToken::new(),
         };
@@ -394,6 +443,8 @@ fn token_of(headers: &HeaderMap) -> Option<String> {
 /// A model call as it goes out.
 struct Rewritten {
     body: Vec<u8>,
+    /// The checked call, to lower its output limit before it goes; None for an empty body.
+    call: Option<(body::Call, Shape)>,
     /// Its inline images, reserved as images, not as their base64 text.
     images: pricing::InlineImages,
     model: String,
@@ -415,6 +466,7 @@ fn rewrite(
     if raw.is_empty() {
         return Ok(Rewritten {
             body: Vec::new(),
+            call: None,
             images: Default::default(),
             model: route.model.clone(),
             max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
@@ -437,22 +489,89 @@ fn rewrite(
         max_output_tokens: call.max_output_tokens,
         web_input_tokens: call.web_input_tokens,
         web_searches: call.web_searches,
+        call: Some((call, shape)),
     })
 }
 
-/// A call's worst case: its estimated input (and what web tools may add to it), all the output
-/// it may write, and every web search it may run, at the model's highest rates. Input is
-/// reserved as if it were all written to the prompt cache for an hour, its dearest price.
+impl Rewritten {
+    /// Lowers the call's output limit to `tokens` and writes its body again
+    /// (contracts/spend.md, "Sizing holds").
+    fn cap(&mut self, tokens: u64, route: &ProxyRoute) {
+        if let Some((call, shape)) = self.call.as_mut() {
+            // OpenAI's own models take `max_completion_tokens`; other OpenAI-style servers `max_tokens`.
+            call.cap_output_tokens(*shape, tokens, route.provider == "openai");
+            self.max_output_tokens = call.max_output_tokens;
+            self.body = call.to_bytes();
+        }
+    }
+}
+
+/// A call's worst case as a line in its output tokens: what its input and web searches may
+/// cost, and each output token, in cents (contracts/spend.md, "Sizing holds").
+#[derive(Clone, Copy, Debug)]
+struct Price {
+    fixed_cents: f64,
+    per_output_cents: f64,
+    /// What [`CAP_SLACK_BYTES`] more of input may cost: kept back whenever the call is lowered.
+    slack_cents: f64,
+    asked_output: u64,
+    /// The least its output may be lowered to: the ask when it can't be lowered.
+    floor_output: u64,
+}
+
+impl Price {
+    fn cents(&self, output: u64) -> f64 {
+        self.fixed_cents + output as f64 * self.per_output_cents
+    }
+
+    /// Its worst case as asked.
+    fn full(&self) -> f64 {
+        self.cents(self.asked_output)
+    }
+
+    /// The least a call lowered to its floor needs reserved.
+    fn least(&self) -> f64 {
+        if self.floor_output < self.asked_output {
+            self.cents(self.floor_output) + self.slack_cents
+        } else {
+            self.full()
+        }
+    }
+
+    /// Whether `cents` pays for the call at its floor.
+    fn fits_floor(&self, cents: f64) -> bool {
+        self.floor_output < self.asked_output && cents >= self.least()
+    }
+
+    /// The most output `cents` pays for, lowered, at most the ask.
+    fn output_for(&self, cents: f64) -> u64 {
+        if self.per_output_cents <= 0.0 {
+            return self.asked_output;
+        }
+        let tokens =
+            ((cents - self.slack_cents - self.fixed_cents) / self.per_output_cents).floor();
+        if tokens.is_finite() && tokens > 0.0 {
+            (tokens as u64).min(self.asked_output)
+        } else {
+            0
+        }
+    }
+}
+
+/// A call's worst case with `output` tokens out: its estimated input (and what web tools may add
+/// to it), all that output, and every web search it may run, at the model's highest rates.
+/// Input is reserved as if it were all written to the prompt cache for an hour, its dearest price.
 fn worst_case(
     route: &ProxyRoute,
     model: &str,
     body_bytes: usize,
     call: &Rewritten,
+    output: u64,
 ) -> (StepUsage, Option<f64>) {
     let usage = pricing::worst_case_usage_with_images(
         body_bytes,
         call.images,
-        call.max_output_tokens,
+        output,
         call.web_input_tokens,
         call.web_searches,
     );
@@ -469,6 +588,27 @@ fn worst_case(
         .zip(searches)
         .map(|(rates, searches)| pricing::worst_case_cents(rates, write, usage, searches));
     (usage, cents)
+}
+
+/// The call's worst case as a line in its output tokens ([`Price`]); None when its model or its
+/// web searches have no price.
+fn price_of(route: &ProxyRoute, model: &str, call: &Rewritten) -> Option<Price> {
+    let bytes = call.body.len();
+    let fixed_cents = worst_case(route, model, bytes, call, 0).1?;
+    let slack_cents = worst_case(route, model, bytes + CAP_SLACK_BYTES, call, 0).1? - fixed_cents;
+    let million = worst_case(route, model, bytes, call, 1_000_000).1?;
+    let asked_output = call.max_output_tokens;
+    let floor_output = match &call.call {
+        Some((checked, _)) => checked.floor_output_tokens(),
+        None => asked_output,
+    };
+    Some(Price {
+        fixed_cents,
+        per_output_cents: (million - fixed_cents) / 1_000_000.0,
+        slack_cents: slack_cents.max(0.0),
+        asked_output,
+        floor_output,
+    })
 }
 
 fn money(cents: f64) -> String {
@@ -488,7 +628,8 @@ struct Ticket {
 
 impl Ticket {
     /// Counts the call (before its reservation goes, so the run's spend never drops below
-    /// it in between), then gives its place and reservation back.
+    /// it in between), then gives its place and reservation back. A lent run left with no call
+    /// in flight gives back what it holds a moment later.
     fn finish(&mut self, usage: Option<StepUsage>) {
         if self.done {
             return;
@@ -497,15 +638,30 @@ impl Ticket {
         if let Some(usage) = usage {
             self.entry.run.meter.count(usage, &self.model);
         }
-        {
+        let idle = {
             let mut flight = self.entry.flight.lock().unwrap();
             flight.calls = flight.calls.saturating_sub(1);
             flight.reserved_cents -= self.reserved_cents;
             if flight.calls == 0 || flight.reserved_cents < 0.0 {
                 flight.reserved_cents = 0.0;
             }
+            flight.calls == 0
+        };
+        let mark = self.entry.activity.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+        if idle {
+            release_when_idle(&self.entry, mark);
         }
         self.entry.settled.notify_waiters();
+    }
+
+    /// Lowers what the call reserved to its worst case as it is sent (after its output limit was
+    /// lowered to fit what it reserved).
+    fn shrink(&mut self, cents: f64, worst: StepUsage) {
+        let cents = cents.min(self.reserved_cents);
+        let mut flight = self.entry.flight.lock().unwrap();
+        flight.reserved_cents = (flight.reserved_cents - (self.reserved_cents - cents)).max(0.0);
+        self.reserved_cents = cents;
+        self.worst = worst;
     }
 
     /// What a finished model call counts as. A successful call without its final counts counts
@@ -527,21 +683,34 @@ impl Drop for Ticket {
 /// What an admitted call needs next.
 enum Next {
     Wait,
-    /// It needs this much more than the run borrowed, from this much borrowed.
+    /// It needs at least `min_cents` more than the run borrowed and hasn't reserved, and would
+    /// like `want_cents`, from this much borrowed.
     Borrow {
-        short_cents: f64,
+        min_cents: f64,
+        want_cents: f64,
         from_cents: f64,
     },
 }
 
+/// An admitted call: its ticket, and the output limit it goes with when it had to be lowered.
+struct Admitted {
+    ticket: Ticket,
+    lowered: Option<u64>,
+}
+
 /// Waits for a place among the run's calls and for room in its budget (and in what it borrowed),
-/// then reserves.
+/// then reserves. A call whose worst case doesn't fit goes with fewer output tokens when its floor
+/// fits (contracts/spend.md, "Sizing holds").
 async fn admit(
     entry: &Arc<Entry>,
-    reserve_cents: Option<f64>,
+    price: Option<Price>,
     worst: StepUsage,
     model: &str,
-) -> Result<Ticket, ProxyError> {
+) -> Result<Admitted, ProxyError> {
+    // This call's own borrow got a grant: it may go with what that pays for.
+    let mut granted = false;
+    let mut retries = 0usize;
+    let mut waited = Duration::ZERO;
     loop {
         let settled = entry.settled.notified();
         tokio::pin!(settled);
@@ -563,7 +732,7 @@ async fn admit(
             // A model without a price can't be kept inside a budget that charges the run: the API
             // refuses such a start (`model_unpriced`, contracts/spend.md), and so does the proxy,
             // whatever model a call ends up on. Without one, only the run's time limit applies.
-            if reserve_cents.is_none() && entry.run.lending.is_some() {
+            if price.is_none() && entry.run.lending.is_some() {
                 return Err(ProxyError::new(
                     StatusCode::FORBIDDEN,
                     "permission_error",
@@ -573,26 +742,55 @@ async fn admit(
                 ));
             }
             if flight.calls < MAX_IN_FLIGHT {
-                let ticket = |reserved_cents: f64| Ticket {
-                    entry: entry.clone(),
-                    reserved_cents,
-                    worst,
-                    model: model.to_string(),
-                    sent: false,
-                    done: false,
+                let take = |flight: &mut Flight, cents: f64, price: &Price| {
+                    flight.calls += 1;
+                    flight.reserved_cents += cents;
+                    entry.activity.fetch_add(1, AtomicOrdering::SeqCst);
+                    let lowered = (cents < price.full()).then(|| price.output_for(cents));
+                    Admitted {
+                        ticket: Ticket {
+                            entry: entry.clone(),
+                            reserved_cents: cents,
+                            worst,
+                            model: model.to_string(),
+                            sent: false,
+                            done: false,
+                        },
+                        lowered,
+                    }
                 };
-                match (meter.spent_cents(), reserve_cents) {
-                    (Some(spent), Some(worst_cents)) => {
+                match (meter.spent_cents(), price) {
+                    (Some(spent), Some(price)) => {
                         let budget = meter.budget_cents();
-                        let needed = spent + flight.reserved_cents + worst_cents;
-                        if needed <= budget {
+                        let room = budget - spent - flight.reserved_cents;
+                        let full = price.full();
+                        // What the run's own limit lets the call reserve: all it asks, or, with no
+                        // other call in flight, what is left when that pays for its floor.
+                        let target = if full <= room {
+                            Some(full)
+                        } else if flight.calls == 0 && price.fits_floor(room) {
+                            Some(room)
+                        } else if flight.calls == 0 {
+                            drop(flight);
+                            meter.stop_ahead_of_budget();
+                            return Err(ProxyError::new(
+                                StatusCode::FORBIDDEN,
+                                "permission_error",
+                                format!(
+                                    "This model call could cost up to {}, more than the {} left of the run's spending limit of {}, so Otterflo stopped the run.",
+                                    money(full),
+                                    money(budget - spent),
+                                    money(budget)
+                                ),
+                            ));
+                        } else {
+                            // The calls in flight will settle for less than they reserved, or not.
+                            None
+                        };
+                        if let Some(target) = target {
                             let credit = entry.credit.lock().unwrap();
                             match (&entry.run.lending, &credit.refused) {
-                                (None, _) => {
-                                    flight.calls += 1;
-                                    flight.reserved_cents += worst_cents;
-                                    return Ok(ticket(worst_cents));
-                                }
+                                (None, _) => return Ok(take(&mut flight, target, &price)),
                                 // A refused slice: the calls in flight finish, and no other starts.
                                 (Some(_), Some(refusal)) => {
                                     if flight.calls == 0 {
@@ -607,47 +805,56 @@ async fn admit(
                                         ));
                                     }
                                 }
-                                (Some(_), None) if needed <= credit.borrowed_cents => {
-                                    flight.calls += 1;
-                                    flight.reserved_cents += worst_cents;
-                                    return Ok(ticket(worst_cents));
-                                }
                                 (Some(_), None) => {
+                                    let free =
+                                        credit.borrowed_cents - spent - flight.reserved_cents;
+                                    if target <= free {
+                                        return Ok(take(&mut flight, target, &price));
+                                    }
+                                    // What a grant paid for: the call goes lowered to it.
+                                    if granted && price.fits_floor(free) {
+                                        return Ok(take(&mut flight, free, &price));
+                                    }
                                     next = Next::Borrow {
-                                        short_cents: needed - credit.borrowed_cents,
+                                        min_cents: price.least().min(target) - free,
+                                        want_cents: target - free,
                                         from_cents: credit.borrowed_cents,
                                     };
                                 }
                             }
-                        } else if flight.calls == 0 {
-                            drop(flight);
-                            meter.stop_ahead_of_budget();
-                            return Err(ProxyError::new(
-                                StatusCode::FORBIDDEN,
-                                "permission_error",
-                                format!(
-                                    "This model call could cost up to {}, more than the {} left of the run's spending limit of {}, so Otterflo stopped the run.",
-                                    money(worst_cents),
-                                    money(budget - spent),
-                                    money(budget)
-                                ),
-                            ));
                         }
-                        // The calls in flight will settle for less than they reserved, or not.
                     }
                     _ => {
                         flight.calls += 1;
-                        return Ok(ticket(0.0));
+                        entry.activity.fetch_add(1, AtomicOrdering::SeqCst);
+                        return Ok(Admitted {
+                            ticket: Ticket {
+                                entry: entry.clone(),
+                                reserved_cents: 0.0,
+                                worst,
+                                model: model.to_string(),
+                                sent: false,
+                                done: false,
+                            },
+                            lowered: None,
+                        });
                     }
                 }
             }
         }
         if let Next::Borrow {
-            short_cents,
+            min_cents,
+            want_cents,
             from_cents,
         } = next
         {
-            borrow(entry, short_cents, from_cents).await;
+            match borrow(entry, min_cents, want_cents, from_cents).await {
+                Borrowed::Granted => granted = true,
+                Borrowed::Retry(refusal) => {
+                    wait_for_holds(entry, refusal, &mut retries, &mut waited).await?;
+                }
+                Borrowed::Other => {}
+            }
             continue;
         }
         tokio::select! {
@@ -657,9 +864,130 @@ async fn admit(
     }
 }
 
-/// Borrows what a call is short of, at least a slice, unless another call of the run borrowed
-/// since `from_cents` was read. Wakes the run's waiting calls when it is done.
-async fn borrow(entry: &Arc<Entry>, short_cents: f64, from_cents: f64) {
+/// A refusal that only waits on other runs' holds: waits before the call asks again, or, past
+/// [`SpendWaits::retry_for`], lets the refusal stand (contracts/spend.md, "Sizing holds").
+async fn wait_for_holds(
+    entry: &Arc<Entry>,
+    refusal: Refusal,
+    retries: &mut usize,
+    waited: &mut Duration,
+) -> Result<(), ProxyError> {
+    let Some(lending) = &entry.run.lending else {
+        return Ok(());
+    };
+    let waits = &lending.waits;
+    let delay = waits
+        .retry
+        .get(*retries)
+        .or(waits.retry.last())
+        .copied()
+        .unwrap_or(Duration::from_secs(15));
+    if *waited + delay > waits.retry_for {
+        let mut credit = entry.credit.lock().unwrap();
+        credit.refused.get_or_insert(Refusal {
+            retryable: false,
+            ..refusal
+        });
+        drop(credit);
+        entry.settled.notify_waiters();
+        return Ok(());
+    }
+    *retries += 1;
+    *waited += delay;
+    tokio::select! {
+        _ = tokio::time::sleep(delay) => Ok(()),
+        _ = entry.closed.cancelled() => Err(ProxyError::token()),
+    }
+}
+
+/// What came of a borrow.
+enum Borrowed {
+    /// This call's borrow got a grant.
+    Granted,
+    /// Only other runs' holds are short of it now: ask again later.
+    Retry(Refusal),
+    /// Refused for good, borrowed by another call of the run, or the run ended.
+    Other,
+}
+
+/// Borrows at least `min_cents` and up to `want_cents` (at least a slice) for a call, unless
+/// another call of the run borrowed since `from_cents` was read. Wakes the run's waiting calls
+/// when it is done.
+async fn borrow(entry: &Arc<Entry>, min_cents: f64, want_cents: f64, from_cents: f64) -> Borrowed {
+    let Some(lending) = entry.run.lending.clone() else {
+        return Borrowed::Other;
+    };
+    let turn = tokio::select! {
+        turn = entry.borrowing.lock() => turn,
+        _ = entry.closed.cancelled() => return Borrowed::Other,
+    };
+    {
+        let credit = entry.credit.lock().unwrap();
+        if credit.refused.is_some() || credit.borrowed_cents > from_cents {
+            return Borrowed::Other;
+        }
+    }
+    // The API grants whole cents, rounding the least up.
+    let min = min_cents.max(0.01);
+    let want = want_cents.max(min).max(lending.slice_cents);
+    let spent = entry.run.meter.spent_cents().unwrap_or(0.0);
+    let outcome = tokio::select! {
+        outcome = lending.lender.borrow(spent, min, want) => outcome,
+        _ = entry.closed.cancelled() => return Borrowed::Other,
+    };
+    let borrowed = {
+        let mut credit = entry.credit.lock().unwrap();
+        match outcome {
+            Ok(granted) if granted >= min => {
+                credit.borrowed_cents += granted;
+                Borrowed::Granted
+            }
+            Ok(_) => {
+                credit.refused = Some(Refusal {
+                    message: "The workspace's budgets gave this run less than its next model call could cost, so Otterflo stopped its model calls.".into(),
+                    summary: "The workspace's budgets had too little left for the run's next model call.".into(),
+                    retryable: false,
+                });
+                Borrowed::Other
+            }
+            Err(refusal) if refusal.retryable => Borrowed::Retry(refusal),
+            Err(refusal) => {
+                credit.refused = Some(refusal);
+                Borrowed::Other
+            }
+        }
+    };
+    drop(turn);
+    entry.settled.notify_waiters();
+    borrowed
+}
+
+/// A lent run with no call in flight: once it has stayed so for [`SpendWaits::idle`] (`mark`
+/// unchanged), it gives back what it borrowed and didn't spend (contracts/spend.md, "Sizing
+/// holds"), so it holds nothing between calls.
+fn release_when_idle(entry: &Arc<Entry>, mark: u64) {
+    let Some(lending) = &entry.run.lending else {
+        return;
+    };
+    let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    let (entry, idle) = (entry.clone(), lending.waits.idle);
+    runtime.spawn(async move {
+        tokio::select! {
+            _ = tokio::time::sleep(idle) => {}
+            _ = entry.closed.cancelled() => return,
+        }
+        if entry.activity.load(AtomicOrdering::SeqCst) == mark {
+            release(&entry).await;
+        }
+    });
+}
+
+/// Gives back what the run borrowed beyond what it spent and what its calls in flight reserved.
+/// Its credit is lowered first, so no call counts on money that is going back; a release that
+/// fails leaves the rest to the run's settling.
+async fn release(entry: &Arc<Entry>) {
     let Some(lending) = entry.run.lending.clone() else {
         return;
     };
@@ -667,35 +995,30 @@ async fn borrow(entry: &Arc<Entry>, short_cents: f64, from_cents: f64) {
         turn = entry.borrowing.lock() => turn,
         _ = entry.closed.cancelled() => return,
     };
-    {
-        let credit = entry.credit.lock().unwrap();
-        if credit.refused.is_some() || credit.borrowed_cents > from_cents {
+    let (spent, keep) = {
+        let flight = entry.flight.lock().unwrap();
+        let mut credit = entry.credit.lock().unwrap();
+        let Some(spent) = entry.run.meter.spent_cents() else {
+            return;
+        };
+        let keep = flight.reserved_cents;
+        if credit.refused.is_some() || credit.borrowed_cents - spent - keep < 0.01 {
             return;
         }
-    }
-    // The API grants whole cents, rounding the least up.
-    let min = short_cents.max(0.01);
-    let want = min.max(lending.slice_cents);
-    let spent = entry.run.meter.spent_cents().unwrap_or(0.0);
+        credit.borrowed_cents = spent + keep;
+        (spent, keep)
+    };
     let outcome = tokio::select! {
-        outcome = lending.lender.borrow(spent, min, want) => outcome,
+        outcome = lending.lender.release(spent, keep) => outcome,
         _ = entry.closed.cancelled() => return,
     };
-    {
-        let mut credit = entry.credit.lock().unwrap();
-        match outcome {
-            Ok(granted) if granted >= min => credit.borrowed_cents += granted,
-            Ok(_) => {
-                credit.refused = Some(Refusal {
-                    message: "The workspace's budgets gave this run less than its next model call could cost, so Otterflo stopped its model calls.".into(),
-                    summary: "The workspace's budgets had too little left for the run's next model call.".into(),
-                })
-            }
-            Err(refusal) => credit.refused = Some(refusal),
-        }
+    if let Err(error) = outcome {
+        tracing::warn!(
+            "Model proxy: run {}: could not give back what it held: {error}",
+            entry.run.run_id
+        );
     }
     drop(turn);
-    entry.settled.notify_waiters();
 }
 
 async fn handle(State(inner): State<Arc<Inner>>, request: Request) -> Response {
@@ -763,6 +1086,7 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
 
     let mut call = Rewritten {
         body: Vec::new(),
+        call: None,
         images: Default::default(),
         model: route_info.model.clone(),
         max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
@@ -811,8 +1135,34 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
 
     // Model calls wait for a place and room in the budget; others go straight through.
     let mut ticket = if forwarded.model_call {
-        let (worst, cents) = worst_case(route_info, &model, call.body.len(), &call);
-        Some(admit(&entry, cents, worst, &model).await?)
+        let (worst, _) = worst_case(
+            route_info,
+            &model,
+            call.body.len(),
+            &call,
+            call.max_output_tokens,
+        );
+        let admitted = admit(&entry, price_of(route_info, &model, &call), worst, &model).await?;
+        let mut ticket = admitted.ticket;
+        // Too dear for what is left: it goes with the output its reservation pays for, and
+        // reserves what it costs at most as it is sent (contracts/spend.md, "Sizing holds").
+        if let Some(tokens) = admitted.lowered {
+            call.cap(tokens, route_info);
+            let (worst, cents) = worst_case(
+                route_info,
+                &model,
+                call.body.len(),
+                &call,
+                call.max_output_tokens,
+            );
+            ticket.shrink(cents.unwrap_or(ticket.reserved_cents), worst);
+            tracing::debug!(
+                "Model proxy: run {}: lowered a call's output limit to {} tokens to fit what is left",
+                entry.run.run_id,
+                call.max_output_tokens
+            );
+        }
+        Some(ticket)
     } else {
         None
     };
@@ -1662,7 +2012,7 @@ mod tests {
 
     #[tokio::test]
     async fn sends_a_cloud_runs_calls_to_the_gateway_with_its_token_and_stops_at_a_used_up_allowance()
-    {
+     {
         let setup = setup().await;
         // Anthropic: the gateway's base for the provider, then /v1/messages; the run's token as x-api-key.
         let meter = TestMeter::new("anthropic", 500.0);
@@ -1703,7 +2053,10 @@ mod tests {
         let _ = ok.bytes().await.unwrap();
         let call = setup.upstream.seen().last().unwrap().clone();
         assert_eq!(call.path, "/models/openai/v1/chat/completions");
-        assert_eq!(call.headers.get("authorization").unwrap(), "Bearer ofcm_run_token");
+        assert_eq!(
+            call.headers.get("authorization").unwrap(),
+            "Bearer ofcm_run_token"
+        );
 
         // The gateway refuses: the plan's allowance is used up. The agent gets the refusal as it
         // came, and the run stops as for a spent budget, with the gateway's words.
@@ -2433,7 +2786,11 @@ mod tests {
         Want,
         /// The least the call needs.
         Min,
+        /// This much, whatever was asked.
+        Cents(f64),
         Refuse,
+        /// Refused while other runs hold the money (`retryable`).
+        Busy,
     }
 
     /// The API's ledger, scripted: it records each borrow and answers in turn (refusing once the
@@ -2441,6 +2798,7 @@ mod tests {
     struct FakeLender {
         script: Mutex<std::collections::VecDeque<Lend>>,
         asked: Mutex<Vec<(f64, f64, f64)>>,
+        released: Mutex<Vec<(f64, f64)>>,
     }
 
     impl FakeLender {
@@ -2448,10 +2806,14 @@ mod tests {
             Arc::new(FakeLender {
                 script: Mutex::new(script.into()),
                 asked: Mutex::default(),
+                released: Mutex::default(),
             })
         }
         fn asked(&self) -> Vec<(f64, f64, f64)> {
             self.asked.lock().unwrap().clone()
+        }
+        fn released(&self) -> Vec<(f64, f64)> {
+            self.released.lock().unwrap().clone()
         }
     }
 
@@ -2464,12 +2826,261 @@ mod tests {
             match self.script.lock().unwrap().pop_front() {
                 Some(Lend::Want) => Ok(want),
                 Some(Lend::Min) => Ok(min),
+                Some(Lend::Cents(cents)) => Ok(cents),
+                Some(Lend::Busy) => Err(Refusal {
+                    message: format!("{INCLUDED} Add your own key in Settings."),
+                    summary: INCLUDED.into(),
+                    retryable: true,
+                }),
                 Some(Lend::Refuse) | None => Err(Refusal {
                     message: format!("{SPENT} Otterflo stopped the run's model calls."),
                     summary: SPENT.into(),
+                    retryable: false,
                 }),
             }
         }
+        async fn release(&self, spent: f64, keep: f64) -> Result<f64, String> {
+            self.released.lock().unwrap().push((spent, keep));
+            Ok(spent + keep)
+        }
+    }
+
+    const INCLUDED: &str = "This month's included AI is used up.";
+
+    /// A lent run on claude-opus-5-5 ($4 in, $20 out per million tokens) with short waits.
+    fn open_opus(
+        setup: &Setup,
+        meter: Arc<TestMeter>,
+        lender: Arc<FakeLender>,
+        waits: SpendWaits,
+    ) -> Opened {
+        setup.proxy.open(ProxyRun {
+            run_id: "run-1".into(),
+            route: route_to(setup, Api::Anthropic, "anthropic", "claude-opus-5-5"),
+            meter,
+            web: false,
+            lending: Some(Lending {
+                lender,
+                slice_cents: 100.0,
+                waits,
+            }),
+        })
+    }
+
+    fn quick() -> SpendWaits {
+        SpendWaits {
+            retry: vec![Duration::from_millis(10)],
+            retry_for: Duration::from_secs(60),
+            idle: Duration::from_secs(60),
+        }
+    }
+
+    /// An agent's call on claude-opus-5-5: 64,000 tokens out and about 30,000 in (120,000 bytes),
+    /// as Claude Code sends one, with `extra` fields. Its worst case is about $1.52: $1.28 out and
+    /// $0.24 in, written to the cache for an hour.
+    fn agents_call(extra: serde_json::Value) -> serde_json::Value {
+        let mut call = serde_json::json!({
+            "model": "claude-opus-5-5",
+            "max_tokens": 64_000,
+            "messages": [{ "role": "user", "content": "x".repeat(120_000) }],
+        });
+        for (key, value) in extra.as_object().unwrap() {
+            call[key] = value.clone();
+        }
+        call
+    }
+
+    /// What a call as the provider saw it could cost at most on claude-opus-5-5, in cents.
+    fn opus_worst(seen: &Seen) -> f64 {
+        let input = (seen.body.to_string().len() as f64 / 4.0).ceil();
+        let output = seen.body["max_tokens"].as_f64().unwrap();
+        (input * 4.0 * 2.0 + output * 20.0) / 1_000_000.0 * 100.0
+    }
+
+    fn opus_answer(setup: &Setup) {
+        setup.upstream.answer(|_| {
+            json_answer(
+                200,
+                serde_json::json!({ "usage": { "input_tokens": 30_000, "output_tokens": 500 } }),
+            )
+        });
+    }
+
+    /// The alpha's QA (contracts/spend.md, "Sizing holds"): a helper with a $1.31 slice stopped at
+    /// its first call, which could cost about $1.52. Now the call goes with fewer output tokens.
+    #[tokio::test]
+    async fn lowers_a_calls_output_to_what_the_runs_limit_pays_for() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 131.0);
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-opus-5-5"),
+            meter.clone(),
+        );
+        opus_answer(&setup);
+        let url = format!("{}/v1/messages", setup.proxy.local_url());
+        let response = post(url, &opened.token, true, agents_call(serde_json::json!({}))).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let seen = &setup.upstream.seen()[0];
+        let sent = seen.body["max_tokens"].as_u64().unwrap();
+        assert!(
+            (MIN_OUTPUT_TOKENS..64_000).contains(&sent),
+            "max_tokens {sent}"
+        );
+        assert!(sent > 50_000, "it keeps all the limit pays for: {sent}");
+        let worst = opus_worst(seen);
+        assert!(worst <= 131.0, "worst {worst}");
+        assert_eq!(meter.state.lock().unwrap().stopped_ahead, 0);
+        assert_eq!(meter.counted().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn lowers_a_thinking_budget_that_would_not_fit_under_the_lowered_limit() {
+        let setup = setup().await;
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-opus-5-5"),
+            TestMeter::new("anthropic", 100.0),
+        );
+        opus_answer(&setup);
+        let call = agents_call(
+            serde_json::json!({ "thinking": { "type": "enabled", "budget_tokens": 60_000 } }),
+        );
+        let url = format!("{}/v1/messages", setup.proxy.local_url());
+        let response = post(url, &opened.token, true, call).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let seen = &setup.upstream.seen()[0];
+        let sent = seen.body["max_tokens"].as_u64().unwrap();
+        assert!(sent < 60_000, "max_tokens {sent}");
+        assert_eq!(
+            seen.body["thinking"]["budget_tokens"].as_u64().unwrap(),
+            sent / 2
+        );
+        assert!(opus_worst(seen) <= 100.0);
+    }
+
+    #[tokio::test]
+    async fn still_stops_when_even_the_floor_does_not_fit() {
+        let setup = setup().await;
+        // 20 cents: the call's input alone may cost 24.
+        let meter = TestMeter::new("anthropic", 20.0);
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-opus-5-5"),
+            meter.clone(),
+        );
+        let url = format!("{}/v1/messages", setup.proxy.local_url());
+        let (status, error) =
+            error_of(post(url, &opened.token, true, agents_call(serde_json::json!({}))).await)
+                .await;
+        assert_eq!(status, 403);
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .starts_with("This model call could cost up to $1.5"),
+            "{error}"
+        );
+        assert_eq!(meter.state.lock().unwrap().stopped_ahead, 1);
+        assert!(setup.upstream.seen().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_grant_short_of_the_ask_lowers_the_call_to_what_it_pays_for() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Cents(60.0)]);
+        let opened = open_opus(&setup, meter.clone(), lender.clone(), quick());
+        opus_answer(&setup);
+        let response = message(&setup, &opened.token, 64_000).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        let (_, min, want) = lender.asked()[0];
+        // The least: 4,096 tokens out, about 8 cents; the want: 64,000, about $1.28.
+        assert!(min > 8.0 && min < 9.0, "min {min}");
+        assert!(want > 128.0 && want < 129.0, "want {want}");
+        let seen = &setup.upstream.seen()[0];
+        let sent = seen.body["max_tokens"].as_u64().unwrap();
+        assert!(
+            (MIN_OUTPUT_TOKENS..30_000).contains(&sent),
+            "max_tokens {sent}"
+        );
+        assert!(sent > 29_000, "max_tokens {sent}");
+        assert!(opus_worst(seen) <= 60.0);
+        assert_eq!(lender.asked().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn waits_while_other_runs_hold_the_money_then_goes() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Busy, Lend::Busy, Lend::Want]);
+        let opened = open_opus(&setup, meter.clone(), lender.clone(), quick());
+        opus_answer(&setup);
+        let response = message(&setup, &opened.token, 1_000).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        assert_eq!(lender.asked().len(), 3);
+        assert_eq!(setup.upstream.seen().len(), 1);
+        assert_eq!(meter.state.lock().unwrap().log, vec!["count".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn stops_once_others_hold_the_money_for_too_long() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new((0..100).map(|_| Lend::Busy).collect());
+        let waits = SpendWaits {
+            retry: vec![Duration::from_millis(10)],
+            retry_for: Duration::from_millis(35),
+            idle: Duration::from_secs(60),
+        };
+        let opened = open_opus(&setup, meter.clone(), lender.clone(), waits);
+        let (status, error) = error_of(message(&setup, &opened.token, 1_000).await).await;
+        assert_eq!(status, 403);
+        assert_eq!(
+            error["error"]["message"],
+            format!("{INCLUDED} Add your own key in Settings.")
+        );
+        assert_eq!(lender.asked().len(), 4);
+        assert_eq!(
+            meter.state.lock().unwrap().log,
+            vec![format!("stop: {INCLUDED}")]
+        );
+        assert!(setup.upstream.seen().is_empty());
+    }
+
+    #[tokio::test]
+    async fn gives_back_what_it_holds_once_idle_and_borrows_again_for_its_next_call() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let lender = FakeLender::new(vec![Lend::Want, Lend::Want]);
+        let waits = SpendWaits {
+            idle: Duration::from_millis(30),
+            ..quick()
+        };
+        let opened = open_opus(&setup, meter.clone(), lender.clone(), waits);
+        opus_answer(&setup);
+        let response = message(&setup, &opened.token, 1_000).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        // Two calls close together share the slice; only idle time gives it back.
+        let response = message(&setup, &opened.token, 1_000).await;
+        let _ = response.bytes().await;
+        assert_eq!(lender.asked().len(), 1);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while lender.released().is_empty() && tokio::time::Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let spent = meter.spent().unwrap();
+        assert_eq!(lender.released(), vec![(spent, 0.0)]);
+        let response = message(&setup, &opened.token, 1_000).await;
+        assert_eq!(response.status(), 200);
+        let _ = response.bytes().await;
+        assert_eq!(lender.asked().len(), 2, "its next call borrows again");
+        assert_eq!(lender.asked()[1].0, spent);
     }
 
     fn open_lending(setup: &Setup, meter: Arc<TestMeter>, lender: Arc<FakeLender>) -> Opened {
@@ -2481,6 +3092,7 @@ mod tests {
             lending: Some(Lending {
                 lender,
                 slice_cents: 100.0,
+                waits: SpendWaits::default(),
             }),
         })
     }
@@ -2593,6 +3205,7 @@ mod tests {
             lending: Some(Lending {
                 lender: lender.clone(),
                 slice_cents: 100.0,
+                waits: SpendWaits::default(),
             }),
         });
         let url = format!("{}/v1/chat/completions", setup.proxy.local_url());
@@ -2652,7 +3265,9 @@ mod tests {
         assert_eq!(spent, 0.0);
         assert!(min > 1.0 && min < 1.1, "min {min}");
         assert_eq!(want, 100.0);
-        // 200,000 tokens out may cost $2: more than the slice has left, so it borrows the difference.
+        // 200,000 tokens out may cost $2: more than the slice has left, so it asks for the
+        // difference. What is left of the slice pays for its floor already (contracts/spend.md,
+        // "Sizing holds"), so the least it needs is any cent.
         let response = message(&setup, &opened.token, 200_000).await;
         assert_eq!(response.status(), 200);
         let _ = response.bytes().await;
@@ -2660,9 +3275,11 @@ mod tests {
         assert_eq!(asked.len(), 2);
         let (spent, min, want) = asked[1];
         assert!(spent > 0.0, "it reports what it spent");
-        assert!(min > 100.0 && min < 101.0, "min {min}");
-        assert_eq!(want, min);
+        assert_eq!(min, 0.01);
+        assert!(want > 100.0 && want < 101.0, "want {want}");
         assert_eq!(setup.upstream.seen().len(), 3);
+        // Granted in full, it went as asked.
+        assert_eq!(setup.upstream.seen()[2].body["max_tokens"], 200_000);
     }
 
     #[tokio::test]

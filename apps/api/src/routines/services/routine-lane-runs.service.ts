@@ -54,6 +54,13 @@ interface Outcome {
   runId?: string | null;
 }
 
+/** A lane the budgets can't fund now: it waits (`queued`) for runs going to end or give back what they hold. */
+const WAIT = 'wait' as const;
+
+/** A start refused only while other runs hold the money (contracts/spend.md, "Sizing holds"). */
+const waitsForMoney = (error: unknown): boolean =>
+  error instanceof AppError && (error.code === 'budget_spent' || error.code === 'included_spent') && error.details?.retryable === true;
+
 /** Postgres' UPDATE … RETURNING through TypeORM answers `[rows, count]`. */
 const returned = <T>(result: unknown[]): T[] => (Array.isArray(result[0]) ? (result[0] as T[]) : (result as T[]));
 
@@ -226,12 +233,23 @@ export class RoutineLaneRunsService {
     for (let round = 0; round <= LIMITS.lanes; round++) {
       const claimed = await this.claim(routineId);
       if (!claimed.length) break;
-      for (const resultId of claimed) {
+      for (const [index, resultId] of claimed.entries()) {
         const failure = await this.startOne(resultId);
+        if (failure === WAIT) {
+          // The budgets can't fund another lane now: this one and those after it wait their turn (contracts/spend.md, "Sizing holds").
+          await this.requeue(claimed.slice(index + 1));
+          return failures;
+        }
         if (failure) failures.push(failure);
       }
     }
     return failures;
+  }
+
+  /** Claimed lanes back to waiting, as they were. */
+  private async requeue(resultIds: string[]): Promise<void> {
+    if (!resultIds.length) return;
+    await this.dataSource.query(`UPDATE "routine_results" SET "status" = 'queued', "started_at" = NULL WHERE "id" = ANY($1::uuid[]) AND "status" = 'starting'`, [resultIds]);
   }
 
   /** Routines with lanes waiting to start, for the scheduler's tick. */
@@ -282,8 +300,11 @@ export class RoutineLaneRunsService {
     });
   }
 
-  /** Starts one claimed lane, and records what became of it. Returns a failure to count, if it failed to start. */
-  private async startOne(resultId: string): Promise<LaneStartFailure | null> {
+  /**
+   * Starts one claimed lane, and records what became of it. Returns a failure to count, if it failed
+   * to start, or `WAIT` when the budgets can't fund it now: it is queued again.
+   */
+  private async startOne(resultId: string): Promise<LaneStartFailure | typeof WAIT | null> {
     const manager = this.dataSource.manager;
     const result = await manager.findOneBy(RoutineResult, { id: resultId });
     if (!result || result.status !== 'starting') return null;
@@ -293,6 +314,10 @@ export class RoutineLaneRunsService {
       if (!routine || !firing) throw new LaneSkip('lost_access', 'Its routine or firing is gone.');
       outcome = { status: 'started', runId: await this.startLaneRun(result, routine, firing) };
     } catch (error) {
+      if (waitsForMoney(error) && !(await this.runOfStart(result))) {
+        await this.requeue([result.id]);
+        return WAIT;
+      }
       outcome = await this.outcomeOf(error, result);
     }
     await manager.query(
@@ -327,6 +352,14 @@ export class RoutineLaneRunsService {
     );
     if (busy.length) throw new LaneSkip('still_running', `${lane.name}'s run from an earlier firing is still going.`);
 
+    // The budgets fund a model call for each of the routine's lane runs going and this one, or it waits (contracts/spend.md, "Sizing holds").
+    const going: Array<{ count: number }> = await this.dataSource.query(
+      `SELECT count(*)::int AS "count" FROM "routine_results" rr JOIN "runs" r ON r."id" = rr."run_id"
+       WHERE rr."routine_id" = $1 AND rr."lane_id" IS NOT NULL AND rr."id" <> $2 AND rr."status" = 'started' AND r."status" IN ${ACTIVE_RUN}`,
+      [routine.id, result.id],
+    );
+    const fundCalls = (going[0]?.count ?? 0) + 1;
+
     const settings = await this.settings.resolved(routine.workspaceId);
     const mode = cappedMode(routine.mode, settings.maxRunMode);
     // Merged over the workspace's default and cut to the owner's role cap now (contracts/spend.md): each lane's run gets the whole budget.
@@ -350,6 +383,7 @@ export class RoutineLaneRunsService {
       budget,
       mode,
       chargeTeamId: team.id,
+      fundCalls,
     });
     const task = await this.tasks.create({ actor, agent: { id: ROUTINE_AGENT_ID, name: routine.name } }, routine.workspaceId, {
       teamId: team.id,
@@ -369,7 +403,8 @@ export class RoutineLaneRunsService {
   /** A failed start: skipped for a reason, or failed with the API's words (naming the run when one was made). */
   private async outcomeOf(error: unknown, result: RoutineResult): Promise<Outcome> {
     if (error instanceof LaneSkip) return { status: 'skipped', reason: error.reason, error: error.message };
-    if (error instanceof AppError && error.code === 'budget_spent') return { status: 'skipped', reason: 'budget_spent', error: error.message };
+    // Money spent, the included allowance's too, skips the lane: never a failure that pauses the routine.
+    if (error instanceof AppError && (error.code === 'budget_spent' || error.code === 'included_spent')) return { status: 'skipped', reason: 'budget_spent', error: error.message };
     if (error instanceof AppError && error.code === 'workspace_suspended') return { status: 'skipped', reason: 'suspended', error: error.message };
     const runId = await this.runOfStart(result);
     if (error instanceof AppError) return { status: 'failed_to_start', error: error.message, runId };
