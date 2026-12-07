@@ -15,6 +15,8 @@ import {
   remaining,
   startRefusal,
   subjectsOf,
+  waitingMessage,
+  waitingSummary,
 } from '../budget-math.js';
 import type { BudgetState } from '../spend-types.js';
 
@@ -148,7 +150,14 @@ describe('messages', () => {
     expect(refusalSummary(budget({ spentCents: 9_960 }), '2026-11-01')).toBe("Marketing's budget for November has $0.40 left, less than the next model call could cost.");
     expect(startRefusal(budget({ spentCents: 10_000 }), '2026-11-01')).toBe("Marketing's budget for November is spent: $100.00 of $100.00. An owner or admin can raise it.");
     expect(startRefusal(budget({ spentCents: 9_500, heldCents: 500 }), '2026-11-01')).toBe(
-      "Marketing's budget for November has nothing left: $95.00 of $100.00 is spent, and $5.00 is held by runs going now. An owner or admin can raise it.",
+      "Marketing's budget for November is waiting on other runs' reservations: $95.00 of $100.00 is spent, and $5.00 is held by runs going now. Try again when they finish, or an owner or admin can raise it.",
+    );
+    // Short only of other runs' holds: it says so, never that the budget is spent.
+    expect(waitingSummary(budget({ spentCents: 9_885, heldCents: 100 }), '2026-11-01')).toBe(
+      "Marketing's budget for November is waiting on other runs' reservations: $1.15 is left, and runs going now hold $1.00 of it.",
+    );
+    expect(waitingMessage(budget({ spentCents: 9_885, heldCents: 115 }), '2026-11-01')).toBe(
+      "Marketing's budget for November is waiting on other runs' reservations: $1.15 is left, and runs going now hold $1.15 of it. Try again when they finish.",
     );
   });
 });

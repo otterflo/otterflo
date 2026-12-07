@@ -8,7 +8,7 @@ import type { Env } from '../../config/lib/env.js';
 import { type IncludedModels, includedModelsFrom, includedPriced } from '../../model-providers/lib/included-models.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
-import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, remaining, startRefusal, subjectsOf } from '../lib/budget-math.js';
+import { bindingBudget, budgetLabel, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, remaining, startRefusal, subjectsOf, waitingMessage, waitingSummary } from '../lib/budget-math.js';
 import { callFloorCents, MIN_CALL_CENTS } from '../lib/call-floor.js';
 import { type CustomPrice, hasPrice } from '../lib/prices.js';
 import { withAllowances } from '../lib/spend-requests.js';
@@ -170,6 +170,23 @@ const INCLUDED_MESSAGES = {
   month: { message: "This month's included AI is used up. Add your own key in Settings.", summary: "This month's included AI is used up." },
   day: { message: "Today's included AI is used up. Add your own key in Settings, or try again tomorrow.", summary: "Today's included AI is used up." },
 } as const;
+
+/**
+ * An included cap that isn't spent but is held by runs going now (contracts/spend.md, "Sizing
+ * holds"): it says so, and what is left, instead of "used up".
+ */
+function includedWaiting(limit: 'month' | 'day', limitCents: number, spentCents: number): { message: string; summary: string } {
+  const which = limit === 'month' ? "This month's" : "Today's";
+  const summary = `${which} included AI is waiting on other runs' reservations.`;
+  return {
+    summary,
+    message: `${which} included AI is waiting on other runs' reservations: ${dollars(Math.max(0, limitCents - spentCents))} is left, and runs going now hold it. Try again when they finish, or add your own key in Settings.`,
+  };
+}
+
+/** The words for an included cap's refusal: used up only when its money is spent. */
+const includedWords = (limit: 'month' | 'day', limitCents: number, spentCents: number, waiting: boolean) =>
+  waiting ? includedWaiting(limit, limitCents, spentCents) : INCLUDED_MESSAGES[limit];
 
 /** The day a run counts in for the daily cap, UTC: `YYYY-MM-DD`. */
 export const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
@@ -340,6 +357,40 @@ export class LedgerService {
   }
 
   /**
+   * What the budgets and included caps that charge a lead's new helpers have left for them now
+   * (contracts/spend.md, "Sizing holds"): the least any of them has, plus what the lead holds itself
+   * (it gives that back while it waits), less what its helpers going may still borrow of their
+   * slices. With the cap's name, for the words of a refusal. Null when no money cap charges them.
+   */
+  async helpersRoom(workspaceId: string, leadRunId: string | null, charges: RunCharge[]): Promise<{ leftCents: number; name: string } | null> {
+    let tightest: { leftCents: number; name: string } | null = null;
+    const consider = (leftCents: number, name: string) => {
+      if (!tightest || leftCents < tightest.leftCents) tightest = { leftCents, name };
+    };
+    const day = dayOf(new Date());
+    for (const charge of charges) {
+      if (!charge.money) continue;
+      for (const budget of await this.budgetsFor(workspaceId, charge.month, charge)) consider(remaining(budget), budgetLabel(budget, charge.month));
+      if (charge.included && this.included) {
+        const state = await this.includedState(this.dataSource.manager, workspaceId, charge.month, day);
+        consider(this.included.monthlyCents - state.month.spent - state.month.held, "This month's included AI");
+        consider(this.included.dailyCents - state.day.spent - state.day.held, "Today's included AI");
+      }
+    }
+    const found = tightest as { leftCents: number; name: string } | null;
+    if (!found) return null;
+    let back = 0;
+    if (leadRunId && isUuid(leadRunId)) {
+      const lead: Array<{ held: string }> = await this.dataSource.query(`SELECT "held_cents" AS "held" FROM "run_spend" WHERE "run_id" = $1 AND "settled_at" IS NULL`, [leadRunId]);
+      back += num(lead[0]?.held);
+      // Its helpers going may still borrow the rest of their slices.
+      const going: RunSpendRow[] = await this.dataSource.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "parent_run_id" = $1 AND "settled_at" IS NULL AND "money"`, [leadRunId]);
+      for (const helper of going) back -= Math.max(0, poolRoom(poolOf(helper)));
+    }
+    return { leftCents: Math.max(0, Math.floor(found.leftCents + back + 1e-9)), name: found.name };
+  }
+
+  /**
    * What one model call of `model` may cost at the least (contracts/spend.md, "Sizing holds"), at
    * the prices its run pays: the cloud's, the runner's table, then the operator's (included) or the
    * workspace's own.
@@ -407,9 +458,10 @@ export class LedgerService {
       const { spent, held } = state[limit];
       const limitCents = limit === 'month' ? included.monthlyCents : included.dailyCents;
       if (spent + held >= limitCents || (needCents && limitCents - spent - held < needCents)) {
-        // A lane short only of what runs going hold waits for them (contracts/spend.md, "Sizing holds").
-        const retryable = needCents > 0 && limitCents - spent >= floorCents;
-        throw spendError('included_spent', INCLUDED_MESSAGES[limit].message, 403, { limit, limitCents, spentCents: spent, heldCents: held, ...(needCents ? { retryable } : {}) });
+        // Short only of what runs going hold: a lane waits for them (contracts/spend.md, "Sizing holds"), and the words say so.
+        const retryable = needCents > 0 ? limitCents - spent >= floorCents : limitCents - spent >= 1;
+        const words = includedWords(limit, limitCents, spent, retryable);
+        throw spendError('included_spent', words.message, 403, { limit, limitCents, spentCents: spent, heldCents: held, ...(needCents || retryable ? { retryable } : {}) });
       }
     }
   }
@@ -574,12 +626,13 @@ export class LedgerService {
     if (refused && refused !== 'run' && isIncludedCap(refused.budgetId)) {
       const limit = refused.budgetId === INCLUDED_MONTH ? 'month' : 'day';
       const state = outcome.after.find((budget) => budget.budgetId === refused.budgetId) ?? refused;
-      throw spendError('included_spent', INCLUDED_MESSAGES[limit].message, 403, {
+      const words = includedWords(limit, state.limitCents, state.spentCents, retryable);
+      throw spendError('included_spent', words.message, 403, {
         limit,
         limitCents: state.limitCents,
         spentCents: state.spentCents,
         heldCents: state.heldCents,
-        summary: INCLUDED_MESSAGES[limit].summary,
+        summary: words.summary,
         retryable,
       });
     }
@@ -595,13 +648,13 @@ export class LedgerService {
     }
     if (refused) {
       const state = after.find((budget) => budget.budgetId === refused.budgetId) ?? refused;
-      throw spendError('budget_spent', refusalMessage(state, month), 403, {
+      throw spendError('budget_spent', retryable ? waitingMessage(state, month) : refusalMessage(state, month), 403, {
         budget: budgetRef(state),
         month: monthKey(month),
         limitCents: state.limitCents,
         spentCents: state.spentCents,
         heldCents: state.heldCents,
-        summary: refusalSummary(state, month),
+        summary: retryable ? waitingSummary(state, month) : refusalSummary(state, month),
         retryable,
       });
     }
@@ -647,7 +700,7 @@ export class LedgerService {
 
   /**
    * Settles a run that ended: charges what it spent (its usage, or the last spend it reported, if
-   * more; everything it borrowed when its usage is unknown) and gives back what it held. Once only:
+   * more; what it last reported when its usage is unknown) and gives back what it held. Once only:
    * a run already settled is left as it is.
    */
   async settle(runId: string, outcome: RunOutcome): Promise<boolean> {
@@ -665,7 +718,9 @@ export class LedgerService {
       // runner, its tokens at the operator's price, and never less than it borrowed.
       const includedCost = run.money && run.included && outcome.usageKnown && outcome.costCents === null ? await this.includedCost(tx, runId, outcome, num(run.borrowed_cents)) : null;
       const cost = outcome.costCents ?? includedCost;
-      const final = !run.money ? 0 : outcome.usageKnown ? cents(Math.max(reported, cost ?? 0)) : cents(Math.max(reported, num(run.borrowed_cents)));
+      // A run whose usage never came (its runner stopped in the middle) is charged what it last
+      // reported spent: what it borrowed and held is never spend (contracts/spend.md, "Settling").
+      const final = !run.money ? 0 : outcome.usageKnown ? cents(Math.max(reported, cost ?? 0)) : reported;
       const delta = cents(final - reported);
       const release = num(run.held_cents);
       const subjects = subjectsOf({ workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id });
@@ -867,7 +922,9 @@ export class LedgerService {
     });
     if (refused?.kind === 'included') {
       const { limit, limitCents, spent, held } = refused;
-      throw spendError('included_spent', INCLUDED_MESSAGES[limit].summary, 403, { limit, limitCents, spentCents: spent, heldCents: held });
+      // Held by runs going now, not spent: it says so.
+      const words = includedWords(limit, limitCents, spent, held > 0 && limitCents - spent >= Math.max(1, worst));
+      throw spendError('included_spent', words.summary, 403, { limit, limitCents, spentCents: spent, heldCents: held });
     }
     if (refused) {
       const budget = refused.budget;

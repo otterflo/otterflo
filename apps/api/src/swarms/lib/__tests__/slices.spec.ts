@@ -149,3 +149,31 @@ describe('a model call each', () => {
     });
   });
 });
+
+describe("what the money caps have left", () => {
+  const opus = { cents: 34, model: 'claude-opus-5-5' };
+  const allowance = (leftCents: number) => ({ leftCents, name: "This month's included AI" });
+
+  it('offers slices that fit in what the included allowance has left, not the pool alone', () => {
+    // $2.50 left of the month's allowance, $5.00 in the pool: the allowance binds.
+    expect(planSlices(pool(), [undefined, undefined], { money: true, calls: [opus, opus], room: allowance(250) })).toEqual({
+      slices: [
+        { maxCostCents: 75, maxMinutes: 24 },
+        { maxCostCents: 75, maxMinutes: 24 },
+      ],
+    });
+    // More left than the pool: the pool binds, as before.
+    expect(planSlices(pool(), [undefined], { money: true, calls: [opus], room: allowance(900) })).toEqual({ slices: [{ maxCostCents: 400, maxMinutes: 48 }] });
+  });
+
+  it("refuses up front, naming the allowance, when it can't give each agent a call", () => {
+    // The QA's card: $1.29 left, and it offered $1.35 each.
+    expect(planSlices(pool(), [undefined, undefined], { money: true, calls: [opus, opus], room: allowance(129) })).toEqual({
+      problem: {
+        code: 'helper_budget',
+        left: { costCents: 29, minutes: 48 },
+        message: "This month's included AI has $1.29 left, $0.29 of it for the agents this run starts, and each needs at least $0.34 for one model call on claude-opus-5-5. Start fewer.",
+      },
+    });
+  });
+});

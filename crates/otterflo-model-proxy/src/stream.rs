@@ -92,6 +92,35 @@ pub fn charge(worst: StepUsage, success: bool, reading: Reading) -> Option<StepU
     })
 }
 
+/// What a call a stop cut short counts as (contracts/spend.md, "Settling"): what it really used,
+/// never its worst case. Its counts when they came; else its input (as reported, or as reserved)
+/// and the output it streamed before the cut. A call with no answer yet counts its input alone.
+pub fn charge_cut(worst: StepUsage, reading: Option<Reading>) -> StepUsage {
+    let Some(reading) = reading else {
+        return StepUsage {
+            input_tokens: worst.input_tokens,
+            ..Default::default()
+        };
+    };
+    if reading.complete {
+        return reading.usage.unwrap_or_default();
+    }
+    let seen = reading.usage.unwrap_or_default();
+    let input = if seen.input_tokens > 0 {
+        seen.input_tokens
+    } else {
+        worst.input_tokens
+    };
+    StepUsage {
+        input_tokens: input,
+        output_tokens: seen.output_tokens.max(reading.streamed_output_tokens),
+        cached_input_tokens: seen.cached_input_tokens.min(input),
+        cache_write_tokens: seen.cache_write_tokens,
+        cache_write_1h_tokens: seen.cache_write_1h_tokens,
+        web_searches: seen.web_searches,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -153,6 +182,7 @@ mod tests {
         let partial = Reading {
             usage: Some(StepUsage::tokens(800, 10, 0)),
             complete: false,
+            streamed_output_tokens: 40,
         };
         let charged = charge(worst, true, partial).unwrap();
         assert_eq!((charged.input_tokens, charged.output_tokens), (800, 500));
@@ -161,7 +191,66 @@ mod tests {
         let done = Reading {
             usage: Some(StepUsage::tokens(800, 10, 0)),
             complete: true,
+            streamed_output_tokens: 10,
         };
         assert_eq!(charge(worst, true, done), done.usage);
+    }
+
+    #[test]
+    fn charges_a_call_a_stop_cut_short_what_it_used_never_its_worst_case() {
+        let worst = StepUsage::tokens(30_000, 60_000, 0);
+        // Cut while streaming: its reported input and what it wrote so far.
+        let partial = Reading {
+            usage: Some(StepUsage::tokens(12_000, 1, 0)),
+            complete: false,
+            streamed_output_tokens: 240,
+        };
+        let cut = charge_cut(worst, Some(partial));
+        assert_eq!((cut.input_tokens, cut.output_tokens), (12_000, 240));
+        // Cut before any answer: its input, as reserved, and no output.
+        let early = charge_cut(worst, None);
+        assert_eq!((early.input_tokens, early.output_tokens), (30_000, 0));
+        // Finished anyway: what it reported.
+        let done = Reading {
+            usage: Some(StepUsage::tokens(12_000, 300, 0)),
+            complete: true,
+            streamed_output_tokens: 280,
+        };
+        assert_eq!(charge_cut(worst, Some(done)), done.usage.unwrap());
+    }
+
+    #[tokio::test]
+    async fn estimates_what_a_stream_wrote_before_it_was_cut() {
+        let chunks: Vec<Result<Bytes, std::io::Error>> = vec![
+            Ok(sse(
+                "message_start",
+                serde_json::json!({ "type": "message_start", "message": { "usage": { "input_tokens": 12, "output_tokens": 1 } } }),
+            )),
+            Ok(sse(
+                "content_block_delta",
+                serde_json::json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Reading the brief now." } }),
+            )),
+            Ok(sse(
+                "content_block_delta",
+                serde_json::json!({ "type": "content_block_delta", "index": 1, "delta": { "type": "input_json_delta", "partial_json": "{\"path\":\"/Sales/brief.md\"}" } }),
+            )),
+        ];
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let mut metered = Metered::new(
+            futures::stream::iter(chunks),
+            UsageReader::new(Some("text/event-stream")),
+            move |reading| record.lock().unwrap().push(reading),
+        );
+        for _ in 0..3 {
+            let _ = metered.next().await;
+        }
+        drop(metered);
+        let reading = seen.lock().unwrap()[0];
+        assert!(!reading.complete);
+        // 22 + 26 characters, three to a token, rounded up.
+        assert_eq!(reading.streamed_output_tokens, 16);
+        let cut = charge_cut(StepUsage::tokens(5_000, 64_000, 0), Some(reading));
+        assert_eq!((cut.input_tokens, cut.output_tokens), (12, 16));
     }
 }

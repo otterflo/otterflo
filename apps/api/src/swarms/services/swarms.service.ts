@@ -18,7 +18,7 @@ import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { dollars } from '../../spend/lib/budget-math.js';
-import { LedgerService } from '../../spend/services/ledger.service.js';
+import { LedgerService, type RunCharge } from '../../spend/services/ledger.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
@@ -794,20 +794,26 @@ export class SwarmsService implements OnModuleInit {
     // Each start's own checks (places, monthly budgets, the model's price), saving nothing.
     const done: CheckedHelper[] = [];
     const calls: Array<CallFloor | null> = [];
+    const charges: RunCharge[] = [];
     for (const [index, item] of checked.entries()) {
       const slice = sliced.slices[index]!;
-      const { place, call } = await this.checkStart(lead, item, slice);
+      const { place, call, charge } = await this.checkStart(lead, item, slice);
       const { budget: _budget, ...rest } = item;
       done.push({ ...rest, slice, place });
       calls.push(item.plan ? null : call);
+      if (!item.plan) charges.push(charge);
     }
-    // Each slice holds at least one model call of its helper's model, or nothing starts (contracts/spend.md, "Sizing holds").
+    // Each slice holds at least one model call of its helper's model, and together they fit in what
+    // the budgets and included AI that charge them have left, or nothing starts (contracts/spend.md, "Sizing holds").
+    const room = await this.ledger.helpersRoom(lead.workspaceId, lead.run?.id ?? null, charges);
     const fed = planSlices(
       { budget: pool.budget, own: pool.own, reserved: pool.reserved, ended: pool.ended },
       checked.map((item) => item.budget),
-      { money: checked.map((item) => !item.plan), who: lead.run ? 'run' : 'pool', calls },
+      { money: checked.map((item) => !item.plan), who: lead.run ? 'run' : 'pool', calls, room },
     );
     if ('problem' in fed) throw helperError('helper_budget', fed.problem.message, { left: fed.problem.left });
+    // The card and the start use these slices: what the pool and the caps can fund.
+    for (const [index, item] of done.entries()) item.slice = fed.slices[index]!;
     return { lead, swarm, limits, items: done, pool: pool.budget };
   }
 
@@ -996,7 +1002,7 @@ export class SwarmsService implements OnModuleInit {
    * and the model's price. Spend's and sandbox time's codes pass through as they are; any other
    * refusal is `place`, with its words.
    */
-  private async checkStart(lead: Lead, item: Omit<CheckedHelper, 'slice' | 'place'>, slice: HelperSlice): Promise<{ place: HelperPlace; call: CallFloor }> {
+  private async checkStart(lead: Lead, item: Omit<CheckedHelper, 'slice' | 'place'>, slice: HelperSlice): Promise<{ place: HelperPlace; call: CallFloor; charge: RunCharge }> {
     try {
       const prepared = await this.runs.prepare({
         workspaceId: lead.workspaceId,
@@ -1019,7 +1025,7 @@ export class SwarmsService implements OnModuleInit {
       const place: HelperPlace = location
         ? { where: location.where, name: location.name, billing: { ...location.billing } }
         : { where: 'cloud', name: 'Otterflo cloud', billing: { model: 'keys', compute: 'own' } };
-      return { place, call };
+      return { place, call, charge: prepared.charge };
     } catch (error) {
       if (!(error instanceof AppError) || isHelperToolError(error)) throw error;
       throw helperError('place', error.message);

@@ -125,6 +125,12 @@ pub trait Meter: Send + Sync {
         let _ = summary;
         self.stop_ahead_of_budget();
     }
+    /// The run is stopping (a person's or Otterflo's stop, a move, its time limit): its calls in
+    /// flight are cut by the stop, not by the agent, so each counts what it used, never its worst
+    /// case (contracts/spend.md, "Settling").
+    fn stopping(&self) -> bool {
+        false
+    }
 }
 
 /// Why a slice was refused: what the waiting call answers the agent, and the line for the run's
@@ -668,14 +674,33 @@ impl Ticket {
     /// at its worst case, with the input it reported, if any. A provider error counts what it
     /// reported, usually nothing.
     fn charge(&self, status: StatusCode, reading: Reading) -> Option<StepUsage> {
+        if self.cut_by_stop() && status.is_success() {
+            return Some(stream::charge_cut(self.worst, Some(reading)));
+        }
         stream::charge(self.worst, status.is_success(), reading)
+    }
+
+    /// The run is stopping, so a call that didn't end was cut by the stop.
+    fn cut_by_stop(&self) -> bool {
+        self.entry.run.meter.stopping()
+    }
+
+    /// What a call that went out and got no answer counts as: its worst case, or, cut by the
+    /// run's stop, its input alone.
+    fn unanswered(&self) -> StepUsage {
+        if self.cut_by_stop() {
+            stream::charge_cut(self.worst, None)
+        } else {
+            self.worst
+        }
     }
 }
 
 impl Drop for Ticket {
     fn drop(&mut self) {
-        // The agent hung up before the answer came: a call that went out counts at its worst case.
-        let usage = self.sent.then_some(self.worst);
+        // The agent hung up before the answer came: a call that went out counts at its worst
+        // case, unless the run's stop cut it (contracts/spend.md, "Settling").
+        let usage = self.sent.then(|| self.unanswered());
         self.finish(usage);
     }
 }
@@ -1223,8 +1248,8 @@ async fn forward(inner: &Inner, request: Request) -> Result<Response, ProxyError
             // A call that never connected costs nothing. One that broke off after it went out may
             // have cost something, so it counts at its worst case.
             if let Some(mut ticket) = ticket.take() {
-                let usage =
-                    (!error.is_connect() && !is_private_refusal(&error)).then_some(ticket.worst);
+                let usage = (!error.is_connect() && !is_private_refusal(&error))
+                    .then(|| ticket.unanswered());
                 ticket.finish(usage);
             }
             if is_private_refusal(&error) {
@@ -1329,7 +1354,7 @@ fn plan_limit_message(body: &[u8]) -> Option<String> {
 fn settle(ticket: Option<Ticket>, status: StatusCode, reading: Reading, run_id: &str) {
     if let Some(mut ticket) = ticket {
         let usage = ticket.charge(status, reading);
-        if !reading.complete && status.is_success() {
+        if !reading.complete && status.is_success() && !ticket.cut_by_stop() {
             tracing::warn!(
                 "Model proxy: run {run_id}: a model call ended without its usage, so it counts at its worst case"
             );
@@ -1521,6 +1546,8 @@ mod tests {
         counted: Vec<(StepUsage, String)>,
         refusal: Option<String>,
         stopped_ahead: usize,
+        /// The run is stopping: a person's stop, a move.
+        stopping: bool,
         /// What happened, in order: "count" for a counted call, "stop: <summary>" for a spend stop.
         log: Vec<String>,
     }
@@ -1584,6 +1611,9 @@ mod tests {
             state.refusal =
                 Some("This run has stopped, so Otterflo stopped its model calls.".into());
             state.log.push(format!("stop: {summary}"));
+        }
+        fn stopping(&self) -> bool {
+            self.state.lock().unwrap().stopping
         }
     }
 
@@ -2624,6 +2654,73 @@ mod tests {
         }
         assert_eq!(meter.counted().len(), 1);
         assert_eq!(meter.counted()[0].0.output_tokens, 2000);
+    }
+
+    /// The QA's Stop all: a helper stopped in the middle of a call was charged that call's worst
+    /// case, its whole slice. A call the run's stop cuts counts what it used (contracts/spend.md,
+    /// "Settling").
+    #[tokio::test]
+    async fn a_call_the_runs_stop_cuts_counts_what_it_used_not_its_worst_case() {
+        let setup = setup().await;
+        let meter = TestMeter::new("anthropic", 500.0);
+        let opened = open(
+            &setup,
+            route_to(&setup, Api::Anthropic, "anthropic", "claude-sonnet-5-5"),
+            meter.clone(),
+        );
+        let body = costly_call();
+        let input = (body.to_string().len() as u64).div_ceil(BYTES_PER_INPUT_TOKEN);
+        // Cut before its answer came: its input, nothing out.
+        *setup.upstream.delay.lock().unwrap() = Duration::from_millis(300);
+        let call = tokio::spawn({
+            let (url, token) = (
+                format!("{}/v1/messages", setup.proxy.local_url()),
+                opened.token.clone(),
+            );
+            async move { post(url, &token, true, costly_call()).await }
+        });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        meter.state.lock().unwrap().stopping = true;
+        call.abort();
+        let _ = call.await;
+        for _ in 0..50 {
+            if !meter.counted().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(
+            meter.counted(),
+            vec![(StepUsage::tokens(input, 0, 0), "claude-sonnet-5-5".into())]
+        );
+
+        // Cut while streaming: the input it reported and what it wrote, not its 2,000 tokens.
+        *setup.upstream.delay.lock().unwrap() = Duration::ZERO;
+        setup.upstream.answer(|_| {
+            sse_answer(&[
+                (
+                    "message_start",
+                    serde_json::json!({ "type": "message_start", "message": { "usage": { "input_tokens": 30, "output_tokens": 1 } } }),
+                ),
+                (
+                    "content_block_delta",
+                    serde_json::json!({ "type": "content_block_delta", "index": 0, "delta": { "type": "text_delta", "text": "Reading the brief now." } }),
+                ),
+            ])
+        });
+        let _ = post(
+            format!("{}/v1/messages", setup.proxy.local_url()),
+            &opened.token,
+            true,
+            serde_json::json!({ "stream": true, "max_tokens": 2000 }),
+        )
+        .await
+        .bytes()
+        .await;
+        assert_eq!(
+            meter.counted().last().unwrap().0,
+            StepUsage::tokens(30, 8, 0)
+        );
     }
 
     #[tokio::test]

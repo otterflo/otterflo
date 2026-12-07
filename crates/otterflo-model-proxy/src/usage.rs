@@ -121,7 +121,13 @@ pub struct Reading {
     /// The response carried the call's final counts. A stream cut short, or an answer whose
     /// usage could not be read, has none.
     pub complete: bool,
+    /// What a stream wrote before it ended, in output tokens, estimated from its deltas (text,
+    /// thinking and tool input): for a call a stop cut short, whose final counts never came.
+    pub streamed_output_tokens: u64,
 }
+
+/// A streamed delta's characters per output token, low so the estimate errs high.
+const CHARS_PER_STREAMED_TOKEN: u64 = 3;
 
 /// Reads a response as it passes through and says how many tokens it used.
 pub struct UsageReader {
@@ -131,6 +137,27 @@ pub struct UsageReader {
     skip_line: bool,
     partial: Option<Counts>,
     last: Option<Counts>,
+    /// Delta events seen, and their characters (text, thinking, tool input).
+    deltas: u64,
+    delta_chars: u64,
+}
+
+/// The characters of every string inside a delta: Anthropic's `delta.text`, `thinking` and
+/// `partial_json`, Chat Completions' `choices[].delta` content and tool arguments, the Responses
+/// API's `delta` string.
+fn delta_chars(value: &Value) -> u64 {
+    match value {
+        Value::String(text) => text.chars().count() as u64,
+        Value::Array(items) => items.iter().map(delta_chars).sum(),
+        Value::Object(fields) => fields
+            .iter()
+            .filter(|(key, _)| {
+                key.as_str() != "type" && key.as_str() != "id" && key.as_str() != "signature"
+            })
+            .map(|(_, value)| delta_chars(value))
+            .sum(),
+        _ => 0,
+    }
 }
 
 impl UsageReader {
@@ -146,6 +173,8 @@ impl UsageReader {
             skip_line: false,
             partial: None,
             last: None,
+            deltas: 0,
+            delta_chars: 0,
         }
     }
 
@@ -207,6 +236,10 @@ impl UsageReader {
                 }
             }),
             complete: self.last.is_some(),
+            streamed_output_tokens: self
+                .delta_chars
+                .div_ceil(CHARS_PER_STREAMED_TOKEN)
+                .max(self.deltas),
         }
     }
 
@@ -238,6 +271,19 @@ impl UsageReader {
             self.partial,
             counts_of(parsed.get("message").and_then(|m| m.get("usage"))),
         );
+        // What it wrote so far, for a call cut short (`Reading::streamed_output_tokens`).
+        let mut chars = parsed.get("delta").map(delta_chars).unwrap_or(0);
+        if let Some(choices) = parsed.get("choices").and_then(Value::as_array) {
+            chars += choices
+                .iter()
+                .filter_map(|choice| choice.get("delta"))
+                .map(delta_chars)
+                .sum::<u64>();
+        }
+        if chars > 0 {
+            self.deltas += 1;
+            self.delta_chars += chars;
+        }
     }
 }
 
@@ -426,6 +472,7 @@ mod tests {
         Reading {
             usage: usage(input, output, cached),
             complete: true,
+            streamed_output_tokens: 0,
         }
     }
 
@@ -483,7 +530,8 @@ mod tests {
             none.end(),
             Reading {
                 usage: None,
-                complete: false
+                complete: false,
+                streamed_output_tokens: 0
             }
         );
         let mut broken = UsageReader::new(Some("text/event-stream"));
@@ -492,7 +540,8 @@ mod tests {
             broken.end(),
             Reading {
                 usage: None,
-                complete: false
+                complete: false,
+                streamed_output_tokens: 0
             }
         );
     }
@@ -521,7 +570,8 @@ mod tests {
             cut.end(),
             Reading {
                 usage: usage(1200, 1, 200),
-                complete: false
+                complete: false,
+                streamed_output_tokens: 0
             }
         );
     }
@@ -542,7 +592,8 @@ mod tests {
             reader.end(),
             Reading {
                 usage: Some(expected),
-                complete: true
+                complete: true,
+                streamed_output_tokens: 0
             }
         );
         // Without the split, every write counts as written for an hour.
@@ -562,7 +613,14 @@ mod tests {
         let mut chat = UsageReader::new(Some("text/event-stream"));
         chat.push(b"data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n");
         chat.push(b"data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1200,\"completion_tokens\":40,\"prompt_tokens_details\":{\"cached_tokens\":200}}}\n\ndata: [DONE]\n\n");
-        assert_eq!(chat.end(), complete(1200, 40, 200));
+        // The "Hi" it streamed counts only if the stream is cut: its final counts came.
+        assert_eq!(
+            chat.end(),
+            Reading {
+                streamed_output_tokens: 1,
+                ..complete(1200, 40, 200)
+            }
+        );
         let mut responses = UsageReader::new(Some("text/event-stream"));
         responses.push(b"event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"usage\":null}}\n\n");
         responses.push(b"event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":500,\"output_tokens\":60,\"input_tokens_details\":{\"cached_tokens\":100}}}}");
