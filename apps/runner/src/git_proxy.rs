@@ -806,9 +806,10 @@ async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<Stri
     if !out.status.success() {
         return None;
     }
+    // Names exactly as git keeps them (`-z` quotes nothing and adds no separator): never trimmed,
+    // since a folder named " src" is not `src`.
     let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .split('\0')
-        .map(|name| name.trim_matches('\n').trim())
         .filter(|name| !name.is_empty())
         .map(str::to_string)
         .collect();
@@ -817,18 +818,20 @@ async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<Stri
     Some(files)
 }
 
-/// `path` relative to `folder`, comparing names without case; "" when they are the same; None
-/// when `path` isn't inside it.
+/// `path` relative to `folder`, comparing names as the workspace compares them
+/// (`repo_scope::name_key`); "" when they are the same; None when `path` isn't inside it. Cut at
+/// whole names, never at the folder's length in bytes: case can change a name's length (the Kelvin
+/// sign is three bytes, k one).
 pub fn relative_path(path: &str, folder: &str) -> Option<String> {
-    let path = path.trim_end_matches('/');
-    let folder = folder.trim_end_matches('/');
-    if path.eq_ignore_ascii_case(folder) || path.to_lowercase() == folder.to_lowercase() {
-        return Some(String::new());
+    let mut names = path.trim_end_matches('/').split('/');
+    for name in folder.trim_end_matches('/').split('/') {
+        let other = names.next()?;
+        if other != name && crate::repo_scope::name_key(other) != crate::repo_scope::name_key(name)
+        {
+            return None;
+        }
     }
-    let prefix = format!("{}/", folder.to_lowercase());
-    path.to_lowercase()
-        .starts_with(&prefix)
-        .then(|| path[folder.len() + 1..].to_string())
+    Some(names.collect::<Vec<_>>().join("/"))
 }
 
 // --- HTTP --------------------------------------------------------------------------------------
@@ -2122,5 +2125,70 @@ mod tests {
             Some("")
         );
         assert_eq!(relative_path("/Design/app", "/Engineering"), None);
+    }
+
+    /// contracts/agent-swarms.md, "Repos": a helper's push is checked by the names git keeps, as
+    /// they are. A folder named " src" (or "\tsrc") is not `src`, so it never comes into the scope.
+    /// A push of several commits lists each commit's names whole: nothing comes between them.
+    #[tokio::test]
+    async fn a_pushs_files_are_checked_by_their_names_as_git_keeps_them() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new("pushed-names");
+        let base = sh(
+            &dir.0,
+            "git init -q -b main . && mkdir -p src/pricing && echo a > src/pricing/a.ts && git add -A && git commit -q -m one && git rev-parse HEAD",
+        )
+        .await;
+        let new = sh(
+            &dir.0,
+            "echo d > src/pricing/b.ts && git add -A && git commit -q -m two && mkdir -p ' src/pricing' \"$(printf '\\tsrc')/pricing\" && echo b > ' src/pricing/x.ts' && echo c > \"$(printf '\\tsrc')/pricing/y.ts\" && git add -A && git commit -q -m three && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &new, &[base]).await.unwrap();
+        assert_eq!(
+            files,
+            vec![
+                "\tsrc/pricing/y.ts".to_string(),
+                " src/pricing/x.ts".to_string(),
+                "src/pricing/b.ts".to_string(),
+            ]
+        );
+        let refused = outside_scope(&files, &["src/pricing".to_string()]).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: \tsrc/pricing/y.ts,  src/pricing/x.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+    }
+
+    /// A repo's checkout in a run's folder (`open`): its path below the folder, cut at whole names,
+    /// which compare as the workspace compares them. Case can change a name's length in bytes (the
+    /// Kelvin sign is three bytes, its lowercase k one), so the path is never cut at the folder's
+    /// length, which would put the checkout elsewhere or split a character and panic.
+    #[test]
+    fn a_checkouts_path_in_the_runs_folder_is_cut_at_whole_names() {
+        assert_eq!(
+            relative_path("/Engineering/\u{212a}it/src", "/Engineering/kit").as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            relative_path("/Engineering/kit/src", "/Engineering/\u{212a}it").as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            relative_path("/Engineering/\u{2126}mega/app", "/Engineering/\u{3c9}mega").as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            relative_path("/Docs/cafe\u{301}/app", "/Docs/caf\u{e9}").as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            relative_path("/Engineering/\u{212a}", "/engineering/K").as_deref(),
+            Some("")
+        );
+        assert_eq!(relative_path("/Engineering/kite", "/Engineering/kit"), None);
+        assert_eq!(relative_path("/Engineering", "/Engineering/kit"), None);
     }
 }

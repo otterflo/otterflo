@@ -55,6 +55,16 @@
     { "path": "src/pricing/nul\u0000.ts", "scope": "src/pricing", "inside": false },
     { "path": "src/pricing/del\u007f.ts", "scope": "src/pricing", "inside": false },
     { "path": "src/pricing/next\u0085line.ts", "scope": "src/pricing", "inside": false },
+    { "path": " src/pricing/x.ts", "scope": "src/pricing", "inside": false, "why": "a name is never trimmed: \" src\" is a folder of its own" },
+    { "path": "src /pricing/x.ts", "scope": "src/pricing", "inside": false },
+    { "path": "src/pricing /x.ts", "scope": "src/pricing", "inside": false },
+    { "path": "src/pricing/x.ts", "scope": " src/pricing", "inside": false },
+    { "path": "\tsrc/pricing/x.ts", "scope": "src/pricing", "inside": false, "why": "nor stripped of a control character" },
+    { "path": "src/pricing/x.ts\n", "scope": "src/pricing", "inside": false },
+    { "path": "src/pricing/a b.ts", "scope": "src/pricing", "inside": true, "why": "a space inside a name is the name's" },
+    { "path": "docs/\u212aelvin/a.md", "scope": "docs/kelvin", "inside": true, "why": "the Kelvin sign is K in the workspace's key, though it takes three bytes to k's one" },
+    { "path": "docs/kelvin/a.md", "scope": "docs/\u212aELVIN", "inside": true },
+    { "path": "docs/\u2126mega/a.md", "scope": "docs/\u03c9mega", "inside": true, "why": "the Ohm sign is omega" },
 
     { "path": "", "scope": "src/pricing", "inside": false, "why": "a path with no names names no file" },
     { "path": "/", "scope": "src/pricing", "inside": false },
@@ -97,6 +107,9 @@
 
     { "write": ["/Team/İstanbul/src"], "repo": "/team/i̇stanbul", "scope": ["src"], "why": "names that change length with their case" },
     { "write": ["/Team/i̇stanbul/src/İzmir"], "repo": "/Team/İstanbul", "scope": ["src/İzmir"] },
-    { "write": ["/Docs/café/menu"], "repo": "/docs/CAFÉ", "scope": ["menu"] }
+    { "write": ["/Docs/café/menu"], "repo": "/docs/CAFÉ", "scope": ["menu"] },
+    { "write": ["/Engineering/\u2126mega/a"], "repo": "/Engineering/\u03c9mega", "scope": ["a"], "why": "a name that changes length with its case maps by names, never by length" },
+    { "write": ["/Engineering/k/ab"], "repo": "/Engineering/\u212a", "scope": ["ab"] },
+    { "write": ["/Engineering/ web/src"], "repo": "/Engineering/web", "scope": [], "why": "\" web\" isn't the repo's folder" }
   ]
 }
