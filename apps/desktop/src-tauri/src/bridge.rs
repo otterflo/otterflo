@@ -290,6 +290,12 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             json(app.state::<Arc<MacRuns>>().set_antigravity_path(&arg::<String>(&args, 0, "workspaceId")?, path.as_deref(), options.user_id.as_deref()).await?)
         }
 
+        // Notifications (src/notifications.rs): the page decides when; a click comes back as `notification`.
+        "notify" => {
+            crate::notifications::show(&crate::notifications::notice(args.first())?).await?;
+            json(())
+        }
+
         // The menu bar extra's own actions (window.otterfloDesktopShell, src/bridge.js).
         "shell.openWindow" => {
             let page: Option<String> = arg(&args, 0, "page")?;
@@ -332,5 +338,18 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             json(())
         }
         other => Err(BridgeError::new("invalid", format!("No bridge method {other}."))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clicked_notification_reaches_the_pages_with_its_id() {
+        assert_eq!(
+            event_script(&Change::Notification { id: "agents:ws-1:run-2".into() }),
+            r#"window.dispatchEvent(new CustomEvent("otterflo-desktop", { detail: {"what":"notification","id":"agents:ws-1:run-2"} }));"#
+        );
     }
 }

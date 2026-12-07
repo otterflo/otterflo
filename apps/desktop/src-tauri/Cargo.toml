@@ -63,6 +63,21 @@ objc2-foundation = { version = "=0.3.2", default-features = false, features = ["
 objc2-file-provider = { version = "=0.3.2", default-features = false, features = ["std", "block2", "Extension", "NSFileProviderDomain", "NSFileProviderItem"] }
 # The folder picker for workspace folders (NSOpenPanel). The version Tauri locks.
 objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"] }
+# The app's notifications (src/notifications.rs, the bridge's `notify`). The version Tauri locks.
+objc2-user-notifications = { version = "=0.3.2", default-features = false, features = [
+    "std",
+    "bitflags",
+    "block2",
+    "UNError",
+    "UNNotification",
+    "UNNotificationContent",
+    "UNNotificationRequest",
+    "UNNotificationResponse",
+    "UNNotificationSettings",
+    "UNNotificationSound",
+    "UNNotificationTrigger",
+    "UNUserNotificationCenter",
+] }
 
 [dev-dependencies]
 tempfile = "=3.27.0"

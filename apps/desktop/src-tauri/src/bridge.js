@@ -4,7 +4,8 @@
 //
 // When something changes (an account signs in, a drive turns on, Claude Code edits a file), the
 // app dispatches `otterflo-desktop` on window with `detail.what`: "accounts", "drives",
-// "claude-code", "sync", "mac-runs" or "navigate" (with `detail.page`).
+// "claude-code", "sync", "mac-runs", "navigate" (with `detail.page`) or "notification" (with
+// `detail.id`: the person clicked a notification `notify` showed).
 (() => {
   const origin = __OTTERFLO_WEB_ORIGIN__;
   if (window.location.origin !== origin || "otterfloDesktop" in window) return;
@@ -69,6 +70,8 @@
     cancelAntigravitySignIn: (workspaceId, options) => call("cancelAntigravitySignIn", workspaceId, options ?? null),
     signOutAntigravity: (workspaceId, options) => call("signOutAntigravity", workspaceId, options ?? null),
     setAntigravityPath: (workspaceId, path, options) => call("setAntigravityPath", workspaceId, path ?? null, options ?? null),
+    // Notifications: { id, title, body }; a click dispatches "notification" with its id.
+    notify: (notice) => call("notify", notice ?? null),
   });
 
   // The menu bar extra's own actions: not part of the bridge.
