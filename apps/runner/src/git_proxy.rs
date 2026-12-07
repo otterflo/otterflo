@@ -806,9 +806,10 @@ async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<Stri
     if !out.status.success() {
         return None;
     }
+    // Names exactly as git keeps them (`-z` quotes nothing and adds no separator): never trimmed,
+    // since a folder named " src" is not `src`.
     let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
         .split('\0')
-        .map(|name| name.trim_matches('\n').trim())
         .filter(|name| !name.is_empty())
         .map(str::to_string)
         .collect();
