@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.20.0](https://github.com/otterflo/otterflo/compare/v0.19.0...v0.20.0) (2026-12-07)
+
+
+### Features
+
+* **agents:** reports, follow-ups, activity lines, notifications and waiting leads ([#86](https://github.com/otterflo/otterflo/issues/86)) ([38b9584](https://github.com/otterflo/otterflo/commit/38b9584b2075bc835f30f7b358501b2efe39ccc6))
+* **swarms:** agents a run starts on a server get their repos, held to their scope ([#84](https://github.com/otterflo/otterflo/issues/84)) ([734feb8](https://github.com/otterflo/otterflo/commit/734feb83452ae62f83a7c2d6cdfd04e56df54e16))
+
+
+### Bug Fixes
+
+* **files:** Home's rows cut cleanly and say the run's otter word; sample people keep plain surnames ([#89](https://github.com/otterflo/otterflo/issues/89)) ([a3ca62e](https://github.com/otterflo/otterflo/commit/a3ca62eddf38dfb0dc5201aa784e315c2370f2c5))
+* **runner:** a helper's push reaches the shared scope rule as git keeps its names ([#85](https://github.com/otterflo/otterflo/issues/85)) ([e76391a](https://github.com/otterflo/otterflo/commit/e76391ac9c2835b54d8b630fac35b639bb073c76))
+* **swarms:** a deleted task stops its agents, checkout paths cut at names, the fake's real heads ([#90](https://github.com/otterflo/otterflo/issues/90)) ([c264067](https://github.com/otterflo/otterflo/commit/c2640679a2e6068b5f8fc24360a20c65e45326b4))
+
 ## [0.19.0](https://github.com/otterflo/otterflo/compare/v0.18.0...v0.19.0) (2026-12-07)
 
 
