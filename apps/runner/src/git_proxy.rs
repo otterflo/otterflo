@@ -1579,11 +1579,14 @@ async fn receive_and_push(
         return Pushed::Refused(refused);
     }
     // A helper's push changes only its scope's paths in the repo, before anything leaves
-    // (contracts/agent-swarms.md, "Repos").
+    // (contracts/agent-swarms.md, "Repos"). The files it checked go with a server's card, for the
+    // API's own check of the same scope (contracts/github.md, "Agents a run starts").
+    let mut checked: Option<Vec<String>> = None;
     if let Some(scope) = &access.scope {
         let not: Vec<String> = old.iter().chain(base.iter()).cloned().collect();
-        let refused = match pushed_files(&push_repo, &update.new, &not).await {
-            Some(files) => outside_scope(&files, scope),
+        let files = pushed_files(&push_repo, &update.new, &not).await;
+        let refused = match &files {
+            Some(files) => outside_scope(files, scope),
             None => Some("the files it changes can't be read, so it can't be checked against this helper's scope".into()),
         };
         if let Some(reason) = refused {
@@ -1592,11 +1595,22 @@ async fn receive_and_push(
                 .await;
             return Pushed::Refused(reason);
         }
+        checked = files;
     }
 
     // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
     // push repo's branch where it was, for the next try.
-    let refused = match gate(access, answer, count, &commits, &stats, forced).await {
+    let refused = match gate(
+        access,
+        answer,
+        count,
+        &commits,
+        &stats,
+        forced,
+        checked.as_deref(),
+    )
+    .await
+    {
         Some(refused) => Some(refused),
         None => {
             // 4. Upstream, with a lease on what the branch was there.
@@ -1667,7 +1681,8 @@ fn report_ok(report: &[u8], name: &str) -> bool {
         && !text.contains(&format!("ng {name}"))
 }
 
-/// The rule `git_push`, with the person's answer when it asks. Some(reason): refused.
+/// The rule `git_push`, with the person's answer when it asks. Some(reason): refused. `checked`:
+/// a helper's push's own files, as the scope check read them, which a server's card carries.
 async fn gate(
     access: &RepoAccess,
     answer: &Answer,
@@ -1675,6 +1690,7 @@ async fn gate(
     commits: &[(String, String)],
     stats: &crate::git_mirror::DiffStats,
     forced: bool,
+    checked: Option<&[String]>,
 ) -> Option<String> {
     match rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), &access.rules) {
         Rule::Off => return Some("pushing to GitHub is turned off for this run".into()),
@@ -1741,8 +1757,27 @@ async fn gate(
     let decision = match &access.asks {
         Asks::Run(callbacks) => callbacks.request_approval(request).await,
         // A server's run: the API's card, held until its person answers.
-        Asks::Api => match access.api.git_push_approval(&access.run_id, &request).await {
-            Ok(decision) => Some(decision),
+        Asks::Api => match access
+            .api
+            .git_push_approval(&access.run_id, &request, checked)
+            .await
+        {
+            // Otterflo refused it itself, asking nobody (a helper's push outside its scope): its
+            // own words, never a person's no (contracts/github.md, "Agents a run starts").
+            Ok(answer) if answer.refused.is_some() => {
+                waiting.abort();
+                return Some(
+                    answer
+                        .decision
+                        .message
+                        .filter(|message| !message.trim().is_empty())
+                        .map(|message| message.trim().to_string())
+                        .unwrap_or_else(|| {
+                            "Otterflo refused it: it is outside this helper's scope".into()
+                        }),
+                );
+            }
+            Ok(answer) => Some(answer.decision),
             Err(error) => {
                 waiting.abort();
                 return Some(format!(

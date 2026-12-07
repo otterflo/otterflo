@@ -229,33 +229,51 @@ describe('the agents a run starts, in its repos (e2e)', () => {
     expect((await internal('GET', `/internal/runs/${lead}/github/remote?scopes=1`)).status).toBe(404);
   });
 
-  it("refuses a server helper's asking push outside its scope with no card, by the rule the git proxies keep, and asks its person for one inside", async () => {
+  it("checks a server helper's asking push by the files the proxy saw in its own commits, refusing outside its scope with no card", async () => {
     const server = helpers[3]!;
-    const ask = (files: string[], fileCount = files.length) =>
+    const card = { repo: 'acme/app', branch: serverBranch, baseBranch: LEAD_BRANCH, commitCount: 1, files: ['src/server/checks.ts'], fileCount: 1 };
+    const ask = (body: Json) =>
       internal('POST', `/internal/runs/${server.run.id}/github/push-approval`, {
         title: `Push 1 commit to ${serverBranch}`,
         details: `OpenCode wants to push 1 commit to acme/app on GitHub, on the branch ${serverBranch}.`,
-        input: { repo: 'acme/app', branch: serverBranch, baseBranch: LEAD_BRANCH, commitCount: 1, files, fileCount },
+        input: card,
+        ...body,
       });
-    expect(await ask(['src/server/checks.ts', 'src/app.ts'])).toEqual({
+    const outside = (files: string) => `it changes files outside this helper's scope: ${files} (it may change only src/server). Say what else needs changing in your summary`;
+    // Outside its scope: refused at once, as Otterflo's own refusal in the proxy's words, never a person's no.
+    expect(await ask({ pushedFiles: ['src/server/checks.ts', 'src/app.ts'], pushedFileCount: 2 })).toEqual({
       status: 200,
-      body: { decision: 'deny', message: 'This helper may change only src/server in acme/app. Not pushed: src/app.ts. Say what else needs changing in your summary.', expired: false },
+      body: { decision: 'deny', message: outside('src/app.ts'), expired: false, refused: 'scope' },
     });
     // Paths the rule never reads as inside: nothing is resolved or decoded.
     for (const file of ['src/server/../app.ts', 'src%2Fserver/checks.ts', 'src/server/%2e%2e/app.ts', 'src\\server\\checks.ts']) {
-      expect((await ask([file])).body, file).toMatchObject({ decision: 'deny', message: expect.stringContaining(`Not pushed: ${file}.`) });
+      expect((await ask({ pushedFiles: [file] })).body, file).toEqual({ decision: 'deny', message: outside(file), expired: false, refused: 'scope' });
     }
-    // More files than the push lists can't be checked.
-    expect((await ask(['src/server/checks.ts'], 51)).body).toMatchObject({ decision: 'deny', message: expect.stringContaining('more than Otterflo can check in one push') });
+    // Without the proxy's list, or with fewer files than the push changes, it can't be checked: refused.
+    expect((await ask({})).body).toMatchObject({ decision: 'deny', refused: 'scope', message: expect.stringContaining("the files it changes weren't sent with it") });
+    expect((await ask({ pushedFiles: ['src/server/checks.ts'], pushedFileCount: 20_001 })).body).toMatchObject({
+      decision: 'deny',
+      refused: 'scope',
+      message: expect.stringContaining('it changes 20001 files, more than Otterflo can check'),
+    });
     expect(await pendingCards(server.run.id)).toEqual([]);
 
-    // Inside its scope, however the path is written: its person's card, as any server run's push.
-    const asked = ask(['./src/Server/checks.ts', '/src/server//README.md']);
-    const card = await eventually(async () => (await pendingCards(server.run.id))[0]);
-    expect(card).toMatchObject({ title: `Push 1 commit to ${serverBranch}`, input: { repo: 'acme/app', files: ['./src/Server/checks.ts', '/src/server//README.md'] } });
-    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
-    const answer = await asked;
-    expect(answer).toEqual({ status: 200, body: { decision: 'allow_once', message: null, expired: false } });
+    // A merge of its base brought README.md into the branch's diff, which its card shows; the push's own
+    // commits change only its scope, so its person is asked, as for any server run's push.
+    const merged = { ...card, commitCount: 2, files: ['README.md', 'src/server/checks.ts'], fileCount: 2 };
+    const asked = ask({ input: merged, pushedFiles: ['./src/Server/checks.ts'], pushedFileCount: 1 });
+    const first = await eventually(async () => (await pendingCards(server.run.id))[0]);
+    expect(first).toMatchObject({ title: `Push 1 commit to ${serverBranch}`, input: merged });
+    // The card keeps the diff for its person, not the proxy's list.
+    expect(first.input.pushedFiles).toBeUndefined();
+    await alex.agent.post(`/v1/approvals/${first.id}`).send({ decision: 'allow_once' }).expect(200);
+    expect(await asked).toEqual({ status: 200, body: { decision: 'allow_once', message: null, expired: false } });
+
+    // A person's own no stays theirs: no `refused`, and their words.
+    const again = ask({ pushedFiles: ['src/server/checks.ts'], pushedFileCount: 1 });
+    const second = await eventually(async () => (await pendingCards(server.run.id))[0]);
+    await alex.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not yet: wait for the copy.' }).expect(200);
+    expect(await again).toEqual({ status: 200, body: { decision: 'deny', message: 'Not yet: wait for the copy.', expired: false } });
   });
 
   it("lists the helpers in the lead's pull request, and its merge moves their tasks in In review to Done", async () => {

@@ -70,6 +70,12 @@ export interface RunRepo {
   writePaths?: string[];
 }
 
+/**
+ * The files of a helper's push the git proxy sends with its card (contracts/github.md, "Agents a run
+ * starts"): at most `max` names, each at most `nameLength` characters. A push changing more is refused.
+ */
+export const PUSHED_FILES = { max: 20_000, nameLength: 4096 } as const;
+
 /** At most this many repos in a chat run's context; the instructions list the others (contracts/github.md, "Chats"). */
 export const CHAT_REPOS = 8;
 

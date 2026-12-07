@@ -7,7 +7,7 @@
 
 use async_trait::async_trait;
 use otterflo_runner::api::{
-    Api, ApiError, ExpiredApproval, GitUpstream, RemoteGitRun, StorageToken,
+    Api, ApiError, ExpiredApproval, GitUpstream, PushAnswer, RemoteGitRun, StorageToken,
 };
 use otterflo_runner::git_proxy::{GitProxy, GitProxyOptions};
 use otterflo_runner::git_worktree::{self, CHECK_OUT, Checkout, FINISH};
@@ -86,9 +86,12 @@ struct FakeApi {
     /// `GET …/github/remote`: a server's run, or the status it answers.
     remote: Mutex<Result<Value, u16>>,
     remote_calls: Mutex<Vec<String>>,
-    /// `POST …/github/push-approval`: the cards it held, and the person's answer.
+    /// `POST …/github/push-approval`: the cards it held, the push's own files sent with each (a
+    /// helper's), and the answer, refused by Otterflo itself when `held_refused` says so.
     held: Mutex<Vec<ApprovalRequest>>,
+    pushed: Mutex<Vec<Option<Vec<String>>>>,
     held_answer: Mutex<Option<ApprovalDecision>>,
+    held_refused: Mutex<Option<String>>,
 }
 
 impl FakeApi {
@@ -106,7 +109,9 @@ impl FakeApi {
             remote: Mutex::new(Err(404)),
             remote_calls: Mutex::new(Vec::new()),
             held: Mutex::new(Vec::new()),
+            pushed: Mutex::new(Vec::new()),
             held_answer: Mutex::new(answer(Decision::AllowOnce, None)),
+            held_refused: Mutex::new(None),
         }
     }
 }
@@ -170,10 +175,18 @@ impl Api for FakeApi {
         &self,
         run_id: &str,
         request: &ApprovalRequest,
-    ) -> Result<ApprovalDecision, ApiError> {
+        pushed: Option<&[String]>,
+    ) -> Result<PushAnswer, ApiError> {
         assert_eq!(run_id, self.run);
         self.held.lock().unwrap().push(request.clone());
-        Ok(self.held_answer.lock().unwrap().clone().expect("an answer"))
+        self.pushed
+            .lock()
+            .unwrap()
+            .push(pushed.map(<[String]>::to_vec));
+        Ok(PushAnswer {
+            decision: self.held_answer.lock().unwrap().clone().expect("an answer"),
+            refused: self.held_refused.lock().unwrap().clone(),
+        })
     }
 }
 
@@ -1116,6 +1129,8 @@ async fn takes_a_servers_runs_token_through_the_api_and_holds_its_pushes_for_the
         )
     );
     assert_eq!(held[0].input["files"], json!(["README.md"]));
+    // Not a helper: no files of its own go with the card, and the API checks no scope.
+    assert_eq!(*api.pushed.lock().unwrap(), [None]);
     let tip = ok(&upstream, &format!("git rev-parse refs/heads/{BRANCH}")).await;
     assert_eq!(api.pushes.lock().unwrap()[0]["after"], tip);
     std::fs::write(repo.join("README.md"), "# App, fixed twice\n").unwrap();
@@ -1241,77 +1256,117 @@ async fn a_servers_run_without_its_branch_made_starts_detached_and_its_runner_te
     proxy.stop();
 }
 
+/// A helper on a server (contracts/github.md, "Agents a run starts"), checked out through the
+/// deployment's proxy as its server's sandbox does: its scope is the repo's `src`, and its pushes
+/// ask (a rule of Ask its person saved; with none they'd go without a card).
+struct ServerHelper {
+    dir: TempDir,
+    upstream: PathBuf,
+    proxy: GitProxy,
+    api: Arc<FakeApi>,
+    /// The checkout in the server's sandbox.
+    repo: PathBuf,
+}
+
+impl ServerHelper {
+    async fn start() -> ServerHelper {
+        let dir = TempDir::new();
+        ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && mkdir -p src && printf 'login\\n' > src/login.ts && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
+        let upstream = dir.0.join("upstream.git");
+        let proxy = GitProxy::start(GitProxyOptions {
+            host: "127.0.0.1".into(),
+            port: 0,
+            public_url: None,
+            mirror_dir: dir.0.join("mirrors"),
+            fresh: Duration::from_millis(0),
+        })
+        .await
+        .unwrap();
+        let run = new_run();
+        let api = Arc::new(FakeApi::for_run(upstream.clone(), &run));
+        proxy.take_servers_runs_for(api.clone(), Duration::from_secs(30));
+        let ctx = context_for(&proxy, json!({}), &run, None);
+        *api.remote.lock().unwrap() = Ok(json!({
+            "runId": run,
+            "runnerId": "9c0d1e2f-0000-4000-8000-000000000003",
+            "workspaceId": "ws-1",
+            "agent": { "id": "opencode", "name": "OpenCode" },
+            "person": { "userId": "u1", "name": "Alex Morgan" },
+            "gitPush": "ask",
+            // Its context's `swarm.helper.scope`: the repo's src folder, spelled as the rule allows.
+            "helperScope": { "write": ["/engineering/Projects/app/src/"], "shared": [] },
+            "repos": [{
+                "mountId": MOUNT, "path": "/Engineering/projects/app", "repo": "acme/app",
+                "baseBranch": "main", "branch": BRANCH,
+                "gitProxyUrl": ctx.repos[0].git_proxy_url, "gitToken": TOKEN,
+                "author": { "name": "OpenCode for Alex Morgan", "email": "agents@otterflo.invalid" },
+                "commitMessage": "DEV-12 Fix the login page",
+                "writePaths": ["src"],
+            }],
+        }));
+        let checkout = git_worktree::server_checkouts(&ctx).unwrap().remove(0);
+        let settings = dir.0.join("run-settings.config");
+        std::fs::write(&settings, git_worktree::settings_file(&checkout).content).unwrap();
+        let workdir = dir.0.join("workspace");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let repo = workdir.join(&checkout.relative);
+        let (code, out, err) = sh(
+            &workdir,
+            CHECK_OUT,
+            &[
+                repo.to_str().unwrap(),
+                &checkout.url,
+                "main",
+                BRANCH,
+                settings.to_str().unwrap(),
+                "0",
+                "",
+            ],
+        )
+        .await;
+        assert_eq!(code, 0, "{out}\n{err}");
+        assert!(proxy.access(TOKEN).expect("taken").from_server());
+        ServerHelper {
+            dir,
+            upstream,
+            proxy,
+            api,
+            repo,
+        }
+    }
+
+    async fn push(&self) -> (i32, String) {
+        let (code, _, err) = sh(&self.repo, "git push origin HEAD", &[]).await;
+        (code, err)
+    }
+
+    async fn upstream_tip(&self) -> Option<String> {
+        let (code, out, _) = sh(
+            &self.upstream,
+            &format!("git rev-parse --verify --quiet refs/heads/{BRANCH}"),
+            &[],
+        )
+        .await;
+        (code == 0).then_some(out)
+    }
+}
+
 /// contracts/github.md, "Agents a run starts": a helper on a server pushes through the
 /// deployment's proxy, which holds it to the scope the API gives with its run (`helperScope`) as
 /// it holds its own runs' helpers. Commits that change a file outside the scope are refused before
-/// anyone is asked or anything leaves, naming the file; commits inside it go, after the API's card.
+/// anyone is asked or anything leaves, naming the file; commits inside it go, after the API's card,
+/// which gets the files the proxy checked.
 #[tokio::test]
 async fn the_deployments_proxy_holds_a_servers_helper_to_its_scope() {
-    let dir = TempDir::new();
-    ok(&dir.0, "git init -q --bare -b main upstream.git && git init -q -b main seed && cd seed && printf '# App\\n' > README.md && mkdir -p src && printf 'login\\n' > src/login.ts && git -c user.name=Sam -c user.email=sam@acme.example add -A && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -q -m 'First commit' && git push -q ../upstream.git main").await;
-    let upstream = dir.0.join("upstream.git");
-    let proxy = GitProxy::start(GitProxyOptions {
-        host: "127.0.0.1".into(),
-        port: 0,
-        public_url: None,
-        mirror_dir: dir.0.join("mirrors"),
-        fresh: Duration::from_millis(0),
-    })
-    .await
-    .unwrap();
-    let run = new_run();
-    let api = Arc::new(FakeApi::for_run(upstream.clone(), &run));
-    proxy.take_servers_runs_for(api.clone(), Duration::from_secs(30));
-    let ctx = context_for(&proxy, json!({}), &run, None);
-    *api.remote.lock().unwrap() = Ok(json!({
-        "runId": run,
-        "runnerId": "9c0d1e2f-0000-4000-8000-000000000003",
-        "workspaceId": "ws-1",
-        "agent": { "id": "opencode", "name": "OpenCode" },
-        "person": { "userId": "u1", "name": "Alex Morgan" },
-        // A rule of Ask the person saved: with none, the push would go without a card.
-        "gitPush": "ask",
-        // Its context's `swarm.helper.scope`: the repo's src folder, spelled as the rule allows.
-        "helperScope": { "write": ["/engineering/Projects/app/src/"], "shared": [] },
-        "repos": [{
-            "mountId": MOUNT, "path": "/Engineering/projects/app", "repo": "acme/app",
-            "baseBranch": "main", "branch": BRANCH,
-            "gitProxyUrl": ctx.repos[0].git_proxy_url, "gitToken": TOKEN,
-            "author": { "name": "OpenCode for Alex Morgan", "email": "agents@otterflo.invalid" },
-            "commitMessage": "DEV-12 Fix the login page",
-            "writePaths": ["src"],
-        }],
-    }));
-    let checkout = git_worktree::server_checkouts(&ctx).unwrap().remove(0);
-    let settings = dir.0.join("run-settings.config");
-    std::fs::write(&settings, git_worktree::settings_file(&checkout).content).unwrap();
-    let workdir = dir.0.join("workspace");
-    std::fs::create_dir_all(&workdir).unwrap();
-    let repo = workdir.join(&checkout.relative);
-    let (code, out, err) = sh(
-        &workdir,
-        CHECK_OUT,
-        &[
-            repo.to_str().unwrap(),
-            &checkout.url,
-            "main",
-            BRANCH,
-            settings.to_str().unwrap(),
-            "0",
-            "",
-        ],
-    )
-    .await;
-    assert_eq!(code, 0, "{out}\n{err}");
-    assert!(proxy.access(TOKEN).expect("taken").from_server());
+    let s = ServerHelper::start().await;
 
     // One commit inside its scope, one outside: refused, naming the file outside, and nobody asked.
     ok(
-        &repo,
+        &s.repo,
         "printf 'login, fixed\\n' > src/login.ts && git commit -qam 'Fix the login' && printf 'more\\n' >> README.md && git commit -qam 'Docs too'",
     )
     .await;
-    let (code, _, err) = sh(&repo, "git push origin HEAD", &[]).await;
+    let (code, err) = s.push().await;
     assert_ne!(code, 0);
     assert!(
         err.contains(
@@ -1319,31 +1374,97 @@ async fn the_deployments_proxy_holds_a_servers_helper_to_its_scope() {
         ),
         "{err}"
     );
-    assert!(api.held.lock().unwrap().is_empty());
-    assert_eq!(
-        sh(
-            &upstream,
-            &format!("git rev-parse --verify --quiet refs/heads/{BRANCH}"),
-            &[]
-        )
-        .await
-        .0,
-        1,
-        "nothing left for GitHub"
-    );
-    assert!(api.pushes.lock().unwrap().is_empty());
+    assert!(s.api.held.lock().unwrap().is_empty());
+    assert_eq!(s.upstream_tip().await, None, "nothing left for GitHub");
+    assert!(s.api.pushes.lock().unwrap().is_empty());
 
-    // Without the commit outside its scope, the push goes after the API's card.
-    ok(&repo, "git reset -q --hard HEAD~1").await;
-    let (code, _, err) = sh(&repo, "git push origin HEAD", &[]).await;
+    // Without the commit outside its scope, the push goes after the API's card, which gets the
+    // files the proxy checked, for the API's own check.
+    ok(&s.repo, "git reset -q --hard HEAD~1").await;
+    let (code, err) = s.push().await;
     assert_eq!(code, 0, "{err}");
-    let held = api.held.lock().unwrap().clone();
+    let held = s.api.held.lock().unwrap().clone();
     assert_eq!(held.len(), 1);
     assert_eq!(held[0].input["files"], json!(["src/login.ts"]));
     assert_eq!(
-        ok(&upstream, &format!("git rev-parse refs/heads/{BRANCH}")).await,
-        ok(&repo, "git rev-parse HEAD").await
+        *s.api.pushed.lock().unwrap(),
+        [Some(vec!["src/login.ts".to_string()])]
     );
-    assert_eq!(api.pushes.lock().unwrap().len(), 1);
-    proxy.stop();
+    assert_eq!(
+        s.upstream_tip().await,
+        Some(ok(&s.repo, "git rev-parse HEAD").await)
+    );
+    assert_eq!(s.api.pushes.lock().unwrap().len(), 1);
+    s.proxy.stop();
+}
+
+/// contracts/github.md, "Agents a run starts": a helper that merged its base into a branch it had
+/// pushed sends its person the branch's diff, the base's files included, and the API the files its
+/// own commits change, which the proxy checked: those are what the API checks again, so a push the
+/// proxy passed isn't refused there for the base's files.
+#[tokio::test]
+async fn a_servers_helper_that_merged_its_base_sends_its_own_files_with_its_card() {
+    let s = ServerHelper::start().await;
+    ok(
+        &s.repo,
+        "printf 'login, fixed\\n' > src/login.ts && git commit -qam 'Fix the login'",
+    )
+    .await;
+    let (code, err) = s.push().await;
+    assert_eq!(code, 0, "{err}");
+
+    // Someone changes README.md on main meanwhile; the helper merges main, then works on.
+    let other = s.dir.0.join("other");
+    ok(
+        &s.dir.0,
+        &format!("git clone -q {} other", s.upstream.display()),
+    )
+    .await;
+    ok(&other, "printf '# App, by Sam\\n' > README.md && git -c user.name='Sam Taylor' -c user.email=sam@acme.example commit -qam 'Readme' && git push -q origin main").await;
+    ok(
+        &s.repo,
+        "git fetch -q origin && git merge -q --no-edit origin/main && printf 'login, tested\\n' > src/login.ts && git commit -qam 'Test the login'",
+    )
+    .await;
+    let (code, err) = s.push().await;
+    assert_eq!(code, 0, "{err}");
+    let held = s.api.held.lock().unwrap().clone();
+    assert_eq!(held.len(), 2);
+    assert_eq!(held[1].input["files"], json!(["README.md", "src/login.ts"]));
+    assert_eq!(
+        s.api.pushed.lock().unwrap()[1],
+        Some(vec!["src/login.ts".to_string()])
+    );
+    s.proxy.stop();
+}
+
+/// contracts/github.md, "Agents a run starts": the API's own scope refusal (`refused: "scope"`)
+/// reaches git as the refusal it is, in its words; a person's no stays theirs.
+#[tokio::test]
+async fn an_automatic_scope_refusal_reaches_git_as_one_and_a_persons_no_as_theirs() {
+    let s = ServerHelper::start().await;
+    ok(
+        &s.repo,
+        "printf 'login, fixed\\n' > src/login.ts && git commit -qam 'Fix the login'",
+    )
+    .await;
+    let refusal = "it changes files outside this helper's scope: src/login.ts (it may change only src/server). Say what else needs changing in your summary";
+    *s.api.held_answer.lock().unwrap() = answer(Decision::Deny, Some(refusal));
+    *s.api.held_refused.lock().unwrap() = Some("scope".into());
+    let (code, err) = s.push().await;
+    assert_ne!(code, 0);
+    assert!(err.contains(&format!("({refusal})")), "{err}");
+    assert!(!err.contains("said no"), "{err}");
+
+    *s.api.held_answer.lock().unwrap() =
+        answer(Decision::Deny, Some("Not yet: wait for the copy."));
+    *s.api.held_refused.lock().unwrap() = None;
+    let (code, err) = s.push().await;
+    assert_ne!(code, 0);
+    assert!(
+        err.contains("Alex Morgan said no: Not yet: wait for the copy."),
+        "{err}"
+    );
+    assert_eq!(s.upstream_tip().await, None);
+    s.proxy.stop();
 }

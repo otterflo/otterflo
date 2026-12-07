@@ -272,9 +272,11 @@ export class GithubRunsService implements OnModuleInit {
     // The run's repos as the proxy took them: a helper's, with the `writePaths` checked below.
     const remote = await this.remoteRun(runId, { scopes: true });
     const run = (await this.runs.findOneBy({ id: remote.runId }))!;
-    // A helper's push outside its repo scope never reaches its person (contracts/github.md, "Agents a run starts").
-    const outside = this.outsideScope(remote.repos as RunRepo[], input.input);
-    if (outside) return { decision: 'deny', message: outside, expired: false };
+    // A helper's push outside its repo scope never reaches its person (contracts/github.md, "Agents a run starts"):
+    // checked against the files the proxy saw in the push's own commits, and refused without them.
+    // An automatic refusal, not a person's answer: `refused` tells the proxy to word it so.
+    const outside = this.outsideScope(remote.repos as RunRepo[], input);
+    if (outside) return { decision: 'deny', message: outside, expired: false, refused: 'scope' };
     await this.madeByPush(run, remote.repos as RunRepo[], input.input);
     const held = await this.approvals.hold({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
@@ -301,11 +303,15 @@ export class GithubRunsService implements OnModuleInit {
     return { decision: 'deny', message: rows[0]?.message ?? null, expired: refusal === 'expired' };
   }
 
-  /** Why a helper's push is refused at once: it changes files outside its scope in that repo. Null for any other push. */
-  private outsideScope(repos: readonly RunRepo[], push: Record<string, unknown>): string | null {
-    const name = typeof push.repo === 'string' ? push.repo.toLowerCase() : '';
+  /**
+   * Why a helper's push is refused at once: its own commits change files outside its scope in that
+   * repo, by the list the proxy checked and sent (`pushedFiles`), never the card's diff. Null for any
+   * other push. A repo is mounted once per workspace, so its name finds it.
+   */
+  private outsideScope(repos: readonly RunRepo[], request: PushApprovalRequestDto): string | null {
+    const name = typeof request.input.repo === 'string' ? request.input.repo.toLowerCase() : '';
     const repo = repos.find((each) => each.repo.toLowerCase() === name);
-    return repo ? pushScopeRefusal(repo, push) : null;
+    return repo ? pushScopeRefusal(repo, { files: request.pushedFiles ?? null, count: request.pushedFileCount ?? null }) : null;
   }
 
   /**

@@ -113,6 +113,25 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
     expect(task.asked).toEqual([]);
   });
 
+  it("notes no repo checkout only for a person's Mac: a server's agents check out through the deployment's git proxy", async () => {
+    const at = (where: string, name: string) => ({ ...planOf().helpers[0]!, where: { where, name, billing: { model: 'keys', compute: 'own' } as never } });
+    const mac = 'mac:6a1b2c3d-0000-4000-8000-000000000001';
+    const { tools } = service({
+      plan: async () => ({
+        ...planOf(),
+        helpers: [
+          at(mac, "Alex's MacBook Pro"),
+          at('runner:7b2c3d4e-0000-4000-8000-000000000002', 'build-box'),
+          at('server:8c3d4e5f-0000-4000-8000-000000000003', 'alex-server'),
+          at('cloud', 'Otterflo cloud'),
+          at(mac, "Alex's MacBook Pro"),
+        ],
+      }),
+    });
+    const rule = await tools.callRules(caller(taskRun))('start_helpers', { helpers: [] }, {});
+    expect(rule?.card?.card).toMatchObject({ start: { notes: ["No repo checkout on Alex's MacBook Pro."] } });
+  });
+
   it("always asks a helper on the person's own plan", async () => {
     const { tools } = service({ plan: async () => planOf({ plan: { name: 'Claude plan', sessionsAtOnce: 2 } }) });
     const rule = await tools.callRules(caller(taskRun))('start_helpers', { helpers: [] }, {});

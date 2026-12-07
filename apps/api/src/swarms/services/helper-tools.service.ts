@@ -6,6 +6,7 @@ import type { DataSource } from 'typeorm';
 import type { CallRule, CallRules } from '../../mcp/lib/tool-gate.js';
 import { PROGRESS_EVERY_MS } from '../../mcp/lib/local-session.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { macIdOf } from '../../runs/lib/run-types.js';
 import { HelperShareCheckService } from '../../sharing/services/helper-share-check.service.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
@@ -237,9 +238,13 @@ function poolOf(args: Record<string, unknown>): { maxCostCents: number; maxMinut
   return { maxCostCents: pool.maxCostCents, maxMinutes: pool.maxMinutes };
 }
 
-/** The card's notes: where a run can't check out a repo ("No repo checkout on Alex's MacBook Pro."). */
+/**
+ * The card's notes: where a run can't check out a repo ("No repo checkout on Alex's MacBook Pro."):
+ * a person's Mac only, which pushes with the person's own git. A server's agents check out through
+ * the deployment's git proxy, which holds them to their scope (contracts/github.md, "Agents a run starts").
+ */
 function notesOf(plan: HelpersPlan): string[] {
-  const places = new Set(plan.helpers.filter((helper) => helper.where.where.startsWith('mac:') || helper.where.where.startsWith('runner:')).map((helper) => helper.where.name));
+  const places = new Set(plan.helpers.filter((helper) => macIdOf(helper.where.where)).map((helper) => helper.where.name));
   return [...places].map((name) => `No repo checkout on ${name}.`);
 }
 
