@@ -128,3 +128,49 @@ export function useTaskStopConfirm(runId: string | null | undefined, leadAgent: 
   const agents = useLeadAgents(runId, { enabled: leads && Boolean(runId) });
   return useStopConfirm({ runId, leadAgent, rows: agents.rows });
 }
+
+/**
+ * The same confirm for a lead stopped from outside its card (the Running list): `going` is how many
+ * of its agents its row says go, until their list answers. Open while `runId` is set.
+ */
+export function LeadStopDialog({
+  runId,
+  leadAgent,
+  going,
+  onConfirm,
+  onClose,
+}: {
+  runId: string | null;
+  leadAgent: string;
+  going: number;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const agents = useLeadAgents(runId, { enabled: Boolean(runId) });
+  const rows = agents.rows.filter((row) => isGoing(row.state));
+  const count = agents.loaded && agents.rows.length ? rows.length : going;
+  return (
+    <AlertDialog open={runId !== null} onOpenChange={(next) => !next && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{stopQuestion(leadAgent, Math.max(count, 1))}</AlertDialogTitle>
+          <AlertDialogDescription>Their saved work stays, on their tasks.</AlertDialogDescription>
+        </AlertDialogHeader>
+        {rows.length ? <StopConfirmList rows={rows} /> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            shortcut="mod+."
+            onClick={() => {
+              onClose();
+              onConfirm();
+            }}
+          >
+            Stop all
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

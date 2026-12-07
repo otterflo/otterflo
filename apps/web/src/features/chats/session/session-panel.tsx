@@ -33,6 +33,7 @@ import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { AgentsTree } from "@/features/swarms/agents-tree";
+import { FollowUpNote } from "@/features/swarms/follow-up-note";
 import { answerMeta, maskedFor } from "@/features/sources/step-answer";
 import { StepAnswerView } from "@/features/sources/step-answer-view";
 import { baseName, firstName } from "../format";
@@ -281,6 +282,8 @@ function SessionBlocks({ run, viewerId }: { run: RunState; viewerId: string }) {
             </ol>
           );
         }
+        // A lead's message to this agent, where it came in (features/swarms).
+        if (block.kind === "follow_up") return <FollowUpNote key={block.key} block={block} />;
         const approval = run.approvals[block.approvalId];
         return approval ? <ApprovalRow key={block.key} approval={approval} by={run.decidedBy[approval.id]} viewerId={viewerId} /> : null;
       })}

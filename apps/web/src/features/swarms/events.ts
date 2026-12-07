@@ -81,9 +81,11 @@ export interface SwarmLive {
   waiting: { helpers: readonly string[]; until: string | null } | null;
   /** The newest of these events: screens read the lead's list again when it moves. */
   lastSeq: number;
+  /** When its first agent started (ms), from its first `helper.started`; null until one says. */
+  startedAt?: number | null;
 }
 
-export const EMPTY_SWARM_LIVE: SwarmLive = { rows: {}, order: [], waiting: null, lastSeq: 0 };
+export const EMPTY_SWARM_LIVE: SwarmLive = { rows: {}, order: [], waiting: null, lastSeq: 0, startedAt: null };
 
 function withRow(live: SwarmLive, row: HelperRow, at: number): SwarmLive {
   // A row hidden from this reader has no handle to follow it by; the lead's list brings it.
@@ -101,6 +103,7 @@ export function applySwarmEvent(live: SwarmLive | undefined, event: SwarmRunEven
   const current = live ?? EMPTY_SWARM_LIVE;
   const at = event.at ?? 0;
   const next: SwarmLive = { ...current, lastSeq: Math.max(current.lastSeq, event.seq) };
+  if (event.type === "helper.started" && at > 0 && !current.startedAt) next.startedAt = at;
   switch (event.type) {
     case "helper.started":
     case "helper.updated":

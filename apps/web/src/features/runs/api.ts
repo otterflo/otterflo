@@ -10,7 +10,8 @@ import { isApiError } from "@/lib/http/errors";
  */
 
 export type ActiveRunKind = "chat" | "task" | "fix" | "routine";
-export type ActiveRunStatus = "queued" | "running" | "waiting_approval";
+/** `waiting_helpers`: a lead waiting for the agents it started (contracts/agent-swarms.md): not at work, no place, its clock stopped. */
+export type ActiveRunStatus = "queued" | "running" | "waiting_approval" | "waiting_helpers";
 export type ActivePlaceKind = "cloud" | "mac" | "server" | "runner" | "machine";
 
 export interface ActiveRunEntry {
@@ -32,12 +33,14 @@ export interface ActiveRunEntry {
   startedBy: { userId: string; name: string };
   /** Whether this person may stop it (the API's own rule). */
   canStop: boolean;
+  /** On a run that started agents: how many are going, of how many. Null otherwise, and from servers before 2026-12-06. */
+  helpers: { going: number; total: number } | null;
 }
 
 type Data = Record<string, unknown>;
 const str = (value: unknown): string | null => (typeof value === "string" && value ? value : null);
 const KINDS: readonly ActiveRunKind[] = ["chat", "task", "fix", "routine"];
-const STATUSES: readonly ActiveRunStatus[] = ["queued", "running", "waiting_approval"];
+const STATUSES: readonly ActiveRunStatus[] = ["queued", "running", "waiting_approval", "waiting_helpers"];
 const PLACES: readonly ActivePlaceKind[] = ["cloud", "mac", "server", "runner", "machine"];
 
 /** One entry as the API sends it, or null when it has no id. */
@@ -73,7 +76,17 @@ export function parseActiveRun(value: unknown): ActiveRunEntry | null {
     agent: { id: str(agent.id) ?? "", name: str(agent.name) ?? "" },
     startedBy: { userId: str(person.userId) ?? "", name: str(person.name) ?? "" },
     canStop: data.canStop === true,
+    helpers: helperCounts(data.helpers),
   };
+}
+
+/** A lead's `helpers`: whole counts, going never above the total. */
+function helperCounts(value: unknown): ActiveRunEntry["helpers"] {
+  const data = value && typeof value === "object" ? (value as Data) : null;
+  const whole = (n: unknown) => (typeof n === "number" && Number.isFinite(n) && n > 0 ? Math.floor(n) : 0);
+  if (!data) return null;
+  const total = whole(data.total);
+  return total > 0 ? { going: Math.min(whole(data.going), total), total } : null;
 }
 
 export function parseActiveRuns(value: unknown): ActiveRunEntry[] {

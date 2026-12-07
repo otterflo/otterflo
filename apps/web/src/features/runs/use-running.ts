@@ -16,8 +16,8 @@ import { runningRows, type RunningRow } from "./running";
 
 const NO_ENTRIES: readonly ActiveRunEntry[] = Object.freeze([]);
 
-/** Several runs' states from the store, as one snapshot that changes only when one of them does. */
-function useRunStates(store: RunsStore, ids: readonly string[]): ReadonlyMap<string, RunState> {
+/** Several runs' states from the store, as one snapshot that changes only when one of them does. In flight reads it too. */
+export function useRunStates(store: RunsStore, ids: readonly string[]): ReadonlyMap<string, RunState> {
   const key = ids.join(",");
   const cache = useRef<{ key: string; states: RunState[]; map: ReadonlyMap<string, RunState> } | null>(null);
   const subscribe = useCallback(

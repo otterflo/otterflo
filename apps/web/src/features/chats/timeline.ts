@@ -1,4 +1,5 @@
 import type { Chat, Message } from "@/lib/api/types";
+import { isReportMessage } from "@/features/swarms/reports";
 
 /*
  * A chat's history as the panel draws it: each person's message, followed by the run it started.
@@ -16,6 +17,8 @@ export type TimelineItem =
       startedBy: Message | null;
       /** The agent's saved messages, oldest first. */
       replies: Message[];
+      /** Reports of the agents it started (features/swarms/reports.ts), folded into its agents card. */
+      reports: Message[];
     }
   /** An agent's message with no run, from an older server. */
   | { kind: "agent"; key: string; message: Message };
@@ -27,7 +30,7 @@ export function chatTimeline(messages: readonly Message[]): TimelineItem[] {
     if (message.role === "user") {
       items.push({ kind: "user", key: message.id, message });
       if (message.runId && !runs.has(message.runId)) {
-        const run = { kind: "run" as const, key: `run-${message.runId}`, runId: message.runId, startedBy: message, replies: [] };
+        const run = { kind: "run" as const, key: `run-${message.runId}`, runId: message.runId, startedBy: message, replies: [], reports: [] };
         runs.set(message.runId, run);
         items.push(run);
       }
@@ -40,11 +43,12 @@ export function chatTimeline(messages: readonly Message[]): TimelineItem[] {
     }
     let run = runs.get(message.runId);
     if (!run) {
-      run = { kind: "run", key: `run-${message.runId}`, runId: message.runId, startedBy: null, replies: [] };
+      run = { kind: "run", key: `run-${message.runId}`, runId: message.runId, startedBy: null, replies: [], reports: [] };
       runs.set(message.runId, run);
       items.push(run);
     }
-    run.replies.push(message);
+    if (isReportMessage(message)) run.reports.push(message);
+    else run.replies.push(message);
   }
   return items;
 }

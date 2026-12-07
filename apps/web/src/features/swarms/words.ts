@@ -324,3 +324,13 @@ export function reviewAllNote(decision: "keep" | "rewind"): string {
 export function placesLine(groups: ReadonlyArray<{ name: string; kind: string; count: number }>): string {
   return groups.map((group) => `${group.count} ${group.kind === "cloud" ? "in" : "on"} ${group.name}`).join(", ");
 }
+
+/**
+ * A lead's row in Usage's top runs: "Started 3 agents · $4.12 in all", what its whole tree cost
+ * beside its own. Null for a run that started none.
+ */
+export function treeCostLine(run: { helpers: number; treeCostCents: number; costCents: number }): string | null {
+  if (!(run.helpers > 0)) return null;
+  const started = `Started ${agentsText(run.helpers)}`;
+  return run.treeCostCents > run.costCents ? `${started} · ${money(run.treeCostCents)} in all` : started;
+}

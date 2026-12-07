@@ -59,6 +59,7 @@ export function staleKeys(change: DesktopChange): (readonly string[])[] {
     case "updates":
       return [desktopKeys.updates];
     case "navigate":
+    case "notification":
       return [];
   }
 }

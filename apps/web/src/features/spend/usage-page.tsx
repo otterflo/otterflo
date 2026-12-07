@@ -45,6 +45,7 @@ import {
   unpricedModels,
   type TeamRow,
 } from "./usage";
+import { treeCostLine } from "@/features/swarms/words";
 
 /*
  * Usage (W42): what a month's runs cost, against the workspace's budget, by team (against each
@@ -630,6 +631,8 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
                     {run.status === "stopped" ? "Stopped" : "Failed"}
                   </span>
                 ) : null}
+                {/* A lead: the agents it started and what its whole tree cost (features/swarms). */}
+                {treeCostLine(run) ? <span className="shrink-0 truncate text-xs text-muted-foreground tabular-nums">{treeCostLine(run)}</span> : null}
               </span>
               <span role="cell" className="flex w-47.5 min-w-0 shrink-0 items-center gap-1.5 text-xs max-md:hidden">
                 <AgentLogo agent={agents.data?.find((agent) => agent.id === run.agent.id) ?? { id: run.agent.id }} size={16} builtInMark="wand" />

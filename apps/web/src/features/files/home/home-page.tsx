@@ -28,6 +28,7 @@ import { CardPreview, type PreviewSource } from "./home-previews";
 import { filterRows, homeCards, homeRows, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
 import { actorName, forWhom, othersText, reasonText, rowAction, runStateView, sinceText, whenText, whereText } from "./reasons";
 import { startSeenTimer } from "./seen";
+import { useRunLeads } from "@/features/swarms/run-leads";
 
 /*
  * Files Home (W139; contracts/product-api.md, "Files Home"): what Files shows while no file is
@@ -97,8 +98,11 @@ export function FilesHome() {
   const seen = useHomeSeen(workspace.id);
   const now = useNow(60_000);
   const [who, setWho] = useStoredState<HomeWho>("otterflo.files.home.who", "everyone", isWho);
+  // An agent another agent started says so (features/swarms): its run's lead.
+  const leadOf = useRunLeads(useMemo(() => (home.data?.changes ?? []).map((change) => (change.by.agent ? change.by.runId : null)), [home.data]));
   return (
     <FilesHomeView
+      leadOf={leadOf}
       workspaceName={workspace.name}
       me={me.user.id}
       state={state}
@@ -150,6 +154,8 @@ export interface FilesHomeViewProps {
   onOpen: (file: HomeFile) => void;
   /** Opens a run's review (the run sheet). */
   onReview: (runId: string) => void;
+  /** A run's lead's agent, when another agent started its agent ("OpenCode, started by Claude Code for you"). */
+  leadOf?: (runId: string | null | undefined) => { name: string } | null;
 }
 
 /** Home as it shows: data in, nothing fetched here, so every state can be drawn on its own (`/dev/files-home`). */
@@ -217,7 +223,17 @@ export function FilesHomeView(props: FilesHomeViewProps) {
                 <>
                   <ul aria-label="Changes" className="flex flex-col">
                     {(showAll ? shown : shown.slice(0, FIRST_ROWS)).map((row) => (
-                      <ChangeRow key={row.key} row={row} me={props.me} now={now} byRoot={props.byRoot} onOpen={props.onOpen} onSeen={props.onSeen} onReview={props.onReview} />
+                      <ChangeRow
+                        key={row.key}
+                        row={row}
+                        me={props.me}
+                        now={now}
+                        byRoot={props.byRoot}
+                        onOpen={props.onOpen}
+                        onSeen={props.onSeen}
+                        onReview={props.onReview}
+                        lead={row.actor.kind === "agent" ? (props.leadOf?.(row.run?.id) ?? null) : null}
+                      />
                     ))}
                   </ul>
                   {!showAll && shown.length > FIRST_ROWS ? (
@@ -370,6 +386,7 @@ function ChangeRow({
   onOpen,
   onSeen,
   onReview,
+  lead,
 }: {
   row: HomeRow;
   me: string;
@@ -380,6 +397,8 @@ function ChangeRow({
   /** A link on the row was followed: Home was seen. */
   onSeen: () => void;
   onReview: (runId: string) => void;
+  /** Its run's lead's agent, when another agent started this one. */
+  lead?: { name: string } | null;
 }) {
   const first = row.files[0]!;
   const single = row.files.length === 1;
@@ -399,7 +418,8 @@ function ChangeRow({
   const summary: ReactNode = (
     <>
       <span className={cn("font-semibold", agent ? "text-agent-foreground" : "text-foreground")}>{actorName(row.actor, me)}</span>
-      {forPerson ? <span className="text-muted-foreground">{` ${forPerson}`}</span> : null}
+      {lead ? <span className="text-muted-foreground">{`, started by ${lead.name}`}</span> : null}
+      {forPerson ? <span className="text-muted-foreground">{` ${forPerson}${lead ? "," : ""}`}</span> : null}
       {others ? ` ${others}` : null}
       {` ${rowAction(row)}`}
       {single ? <span className={cn("font-medium", first.gone && "line-through")}>{` ${first.name}`}</span> : null}

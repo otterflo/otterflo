@@ -53,6 +53,7 @@ const entry = (overrides: Partial<ActiveRunEntry> & Pick<ActiveRunEntry, "id" | 
   agent: OTTERFLO,
   startedBy: ALEX,
   canStop: true,
+  helpers: null,
   ...overrides,
 });
 
