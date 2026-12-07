@@ -31,29 +31,37 @@ describe("a helper's push", () => {
     expect(filesOutside(['README.md'], [])).toEqual(['README.md']);
   });
 
-  it('goes when every file is inside its scope, or the run is no helper with a narrower scope', () => {
-    expect(pushScopeRefusal(repo, { repo: 'acme/app', files: ['src/pricing/table.tsx'], fileCount: 1 })).toBeNull();
-    expect(pushScopeRefusal({ repo: 'acme/app' }, { repo: 'acme/app', files: ['src/app.ts'], fileCount: 1 })).toBeNull();
-    expect(pushScopeRefusal({ repo: 'acme/app', writePaths: null }, { files: ['src/app.ts'] })).toBeNull();
+  it("goes when every file the git proxy checked is inside its scope, whatever the branch's diff brought in", () => {
+    // The card lists the branch's diff, which a merge of its base fills with files outside its
+    // scope; the proxy checks, and sends, only the files the push's own commits change.
+    expect(pushScopeRefusal(repo, { files: ['src/pricing/table.tsx'], count: 1 })).toBeNull();
+    expect(pushScopeRefusal(repo, { files: ['./src/Pricing/table.tsx', 'src/pricing/copy.md'] })).toBeNull();
+    // No narrower scope (not a helper, or one whose scope holds the whole repo): nothing to check.
+    expect(pushScopeRefusal({ repo: 'acme/app' }, { files: ['src/app.ts'], count: 1 })).toBeNull();
+    expect(pushScopeRefusal({ repo: 'acme/app', writePaths: null }, {})).toBeNull();
   });
 
-  it('is refused for a file outside, naming at most ten, with what the helper may change', () => {
-    expect(pushScopeRefusal(repo, { repo: 'acme/app', files: ['src/pricing/table.tsx', 'src/app.ts'], fileCount: 2 })).toBe(
-      'This helper may change only src/pricing in acme/app. Not pushed: src/app.ts. Say what else needs changing in your summary.',
+  it('is refused for a file outside, in the words the git proxy uses for its own refusal', () => {
+    expect(pushScopeRefusal(repo, { files: ['src/pricing/table.tsx', 'src/app.ts'], count: 2 })).toBe(
+      "it changes files outside this helper's scope: src/app.ts (it may change only src/pricing). Say what else needs changing in your summary",
     );
-    const many = Array.from({ length: 12 }, (_, index) => `lib/${index}.ts`);
-    expect(pushScopeRefusal(repo, { files: many, fileCount: 12 })).toBe(
-      `This helper may change only src/pricing in acme/app. Not pushed: ${many.slice(0, 10).join(', ')} and 2 more. Say what else needs changing in your summary.`,
+    // At most five named, in order, each once.
+    const many = ['lib/f.ts', 'lib/b.ts', 'lib/a.ts', 'lib/e.ts', 'lib/c.ts', 'lib/d.ts', 'lib/g.ts', 'lib/a.ts'];
+    expect(pushScopeRefusal({ repo: 'acme/app', writePaths: ['src/pricing', 'docs'] }, { files: many, count: many.length })).toBe(
+      "it changes files outside this helper's scope: lib/a.ts, lib/b.ts, lib/c.ts, lib/d.ts, lib/e.ts and 2 more (it may change only src/pricing, docs). Say what else needs changing in your summary",
     );
-    expect(pushScopeRefusal({ repo: 'acme/app', writePaths: [] }, { files: ['src/pricing/x.ts'], fileCount: 1 })).toBe(
-      'This helper may change nothing in acme/app. Not pushed: src/pricing/x.ts. Say what else needs changing in your summary.',
+    expect(pushScopeRefusal({ repo: 'acme/app', writePaths: [] }, { files: ['src/pricing/x.ts'], count: 1 })).toBe(
+      "it changes files outside this helper's scope: src/pricing/x.ts (it may change only nothing in this repo). Say what else needs changing in your summary",
     );
   });
 
-  it("is refused when it changes more files than the git proxy lists, which can't be checked", () => {
-    const listed = Array.from({ length: 50 }, (_, index) => `src/pricing/${index}.ts`);
-    expect(pushScopeRefusal(repo, { files: listed, fileCount: 51 })).toBe(
-      'This helper may change only src/pricing in acme/app. Not pushed: it changes 51 files, more than Otterflo can check in one push. Push fewer changes at a time. Say what else needs changing in your summary.',
+  it("is refused, failing closed, when the proxy sent no list or listed fewer files than the push changes", () => {
+    expect(pushScopeRefusal(repo, {})).toBe(
+      "the files it changes weren't sent with it, so it can't be checked against this helper's scope (it may change only src/pricing). Say what else needs changing in your summary",
+    );
+    expect(pushScopeRefusal(repo, { files: null, count: 3 })).toBe(pushScopeRefusal(repo, {}));
+    expect(pushScopeRefusal(repo, { files: ['src/pricing/a.ts'], count: 20_001 })).toBe(
+      "it changes 20001 files, more than Otterflo can check against this helper's scope in one push. Push fewer changes at a time",
     );
   });
 });

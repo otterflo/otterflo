@@ -16,8 +16,10 @@
 //!   didn't open comes with its run's id (`Otterflo-Run`), and the proxy asks the API whether a
 //!   server's runner holds that run (`GET /internal/runs/:runId/github/remote`), keeping the
 //!   answer a minute. Every rule stays here: their pushes ask through the API's card
-//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner. Their
-//!   branches made are told by their own runner, which sees them made.
+//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner, and a
+//!   helper's keep to its scope (the answer's `helperScope`), as this runner's own helpers' do. It
+//!   asks with `scopes=1`, so the API lists a helper's repos only to a proxy that holds them.
+//!   Their branches made are told by their own runner, which sees them made.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
@@ -654,7 +656,9 @@ async fn check_remote(
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
                 report: BranchReport::default(),
-                scope: None,
+                // A server's helper keeps to its scope as this runner's own do
+                // (contracts/github.md, "Agents a run starts").
+                scope: repo_scope(run.helper_scope.as_ref(), &repo.path),
             });
             inner
                 .tokens
@@ -739,41 +743,27 @@ async fn sweep_remote(inner: &Inner, api: &dyn Api) {
 
 /// A helper's scope in one of its repos (contracts/agent-swarms.md, "Repos"): its `write` paths
 /// inside the repo's folder, as paths in the repo. None: the whole repo, for a run that isn't a
-/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo.
+/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo. The
+/// same for this runner's own runs (the context's `swarm`) and a server's (the API's
+/// `helperScope`), by the rule the API keeps too (`repo_scope.rs`).
 pub fn repo_scope(
     scope: Option<&crate::protocol::HelperScope>,
     repo_path: &str,
 ) -> Option<Vec<String>> {
-    let scope = scope?;
-    let mut inside = Vec::new();
-    for write in &scope.write {
-        if relative_path(repo_path, write).is_some() {
-            return None;
-        }
-        if let Some(path) = relative_path(write, repo_path) {
-            inside.push(path);
-        }
-    }
-    Some(inside)
+    crate::repo_scope::in_repo(&scope?.write, repo_path)
 }
 
 /// Why a helper's push is refused (contracts/agent-swarms.md, "Repos"): its commits change files
-/// outside its scope in the repo, named. Paths compare as the workspace compares names.
+/// outside its scope in the repo, named. Paths compare as the workspace compares names, by the
+/// rule the API keeps too (`repo_scope.rs`).
 pub fn outside_scope(files: &[String], scope: &[String]) -> Option<String> {
-    let inside = |file: &str| {
-        let file = file.to_lowercase();
-        scope.iter().any(|root| {
-            let root = root.trim_matches('/').to_lowercase();
-            root.is_empty() || file == root || file.starts_with(&format!("{root}/"))
-        })
-    };
-    let mut outside: Vec<&String> = files.iter().filter(|file| !inside(file)).collect();
+    let mut outside = crate::repo_scope::outside(files, scope);
     if outside.is_empty() {
         return None;
     }
     outside.sort();
     outside.dedup();
-    let shown: Vec<&str> = outside.iter().take(5).map(|file| file.as_str()).collect();
+    let shown: Vec<&str> = outside.iter().take(5).copied().collect();
     let more = match outside.len() - shown.len() {
         0 => String::new(),
         n => format!(" and {n} more"),
@@ -1589,11 +1579,14 @@ async fn receive_and_push(
         return Pushed::Refused(refused);
     }
     // A helper's push changes only its scope's paths in the repo, before anything leaves
-    // (contracts/agent-swarms.md, "Repos").
+    // (contracts/agent-swarms.md, "Repos"). The files it checked go with a server's card, for the
+    // API's own check of the same scope (contracts/github.md, "Agents a run starts").
+    let mut checked: Option<Vec<String>> = None;
     if let Some(scope) = &access.scope {
         let not: Vec<String> = old.iter().chain(base.iter()).cloned().collect();
-        let refused = match pushed_files(&push_repo, &update.new, &not).await {
-            Some(files) => outside_scope(&files, scope),
+        let files = pushed_files(&push_repo, &update.new, &not).await;
+        let refused = match &files {
+            Some(files) => outside_scope(files, scope),
             None => Some("the files it changes can't be read, so it can't be checked against this helper's scope".into()),
         };
         if let Some(reason) = refused {
@@ -1602,11 +1595,22 @@ async fn receive_and_push(
                 .await;
             return Pushed::Refused(reason);
         }
+        checked = files;
     }
 
     // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
     // push repo's branch where it was, for the next try.
-    let refused = match gate(access, answer, count, &commits, &stats, forced).await {
+    let refused = match gate(
+        access,
+        answer,
+        count,
+        &commits,
+        &stats,
+        forced,
+        checked.as_deref(),
+    )
+    .await
+    {
         Some(refused) => Some(refused),
         None => {
             // 4. Upstream, with a lease on what the branch was there.
@@ -1677,7 +1681,8 @@ fn report_ok(report: &[u8], name: &str) -> bool {
         && !text.contains(&format!("ng {name}"))
 }
 
-/// The rule `git_push`, with the person's answer when it asks. Some(reason): refused.
+/// The rule `git_push`, with the person's answer when it asks. Some(reason): refused. `checked`:
+/// a helper's push's own files, as the scope check read them, which a server's card carries.
 async fn gate(
     access: &RepoAccess,
     answer: &Answer,
@@ -1685,6 +1690,7 @@ async fn gate(
     commits: &[(String, String)],
     stats: &crate::git_mirror::DiffStats,
     forced: bool,
+    checked: Option<&[String]>,
 ) -> Option<String> {
     match rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), &access.rules) {
         Rule::Off => return Some("pushing to GitHub is turned off for this run".into()),
@@ -1751,8 +1757,27 @@ async fn gate(
     let decision = match &access.asks {
         Asks::Run(callbacks) => callbacks.request_approval(request).await,
         // A server's run: the API's card, held until its person answers.
-        Asks::Api => match access.api.git_push_approval(&access.run_id, &request).await {
-            Ok(decision) => Some(decision),
+        Asks::Api => match access
+            .api
+            .git_push_approval(&access.run_id, &request, checked)
+            .await
+        {
+            // Otterflo refused it itself, asking nobody (a helper's push outside its scope): its
+            // own words, never a person's no (contracts/github.md, "Agents a run starts").
+            Ok(answer) if answer.refused.is_some() => {
+                waiting.abort();
+                return Some(
+                    answer
+                        .decision
+                        .message
+                        .filter(|message| !message.trim().is_empty())
+                        .map(|message| message.trim().to_string())
+                        .unwrap_or_else(|| {
+                            "Otterflo refused it: it is outside this helper's scope".into()
+                        }),
+                );
+            }
+            Ok(answer) => Some(answer.decision),
             Err(error) => {
                 waiting.abort();
                 return Some(format!(

@@ -1,7 +1,8 @@
 // The agents a run starts, in its repos (contracts/github.md, "Agents a run starts"): a helper's
 // repo scope, the check of a push against it, and the lines of its lead's pull request. Screens
-// say "agents"; what goes back to the agent itself says "helper", as its tools do. Framework-free.
-import { isAtOrInside, relativeTo } from './mount-paths.js';
+// say "agents"; what goes back to the agent itself says "helper", as its tools do. Which files are
+// inside a scope follows the rule the runner's git proxies keep too (repo-scope.ts). Framework-free.
+import { outsideScope, repoScope } from './repo-scope.js';
 
 /**
  * A helper's repo scope in the repo mounted at `repoPath`: its `write` paths inside the repo,
@@ -10,47 +11,47 @@ import { isAtOrInside, relativeTo } from './mount-paths.js';
  * holds nothing in the repo, so it changes nothing there.
  */
 export function repoWritePaths(write: readonly string[], repoPath: string): string[] | null {
-  const paths: string[] = [];
-  for (const path of write) {
-    if (isAtOrInside(repoPath, path)) return null;
-    if (!isAtOrInside(path, repoPath)) continue;
-    const inside = relativeTo(path, repoPath);
-    if (inside && !paths.some((known) => known.toLowerCase() === inside.toLowerCase())) paths.push(inside);
-  }
-  return paths;
+  return repoScope(write, repoPath);
 }
 
-/** A path in a push, relative to the repo's root, in plain form: no leading `./` or `/`. */
-function plain(file: string): string {
-  return file.replace(/^(\.\/)+/, '').replace(/^\/+/, '');
-}
-
-/** The files of a push outside a helper's repo scope, in their order. Names compare without case, as scopes do. */
+/** The files of a push outside a helper's repo scope, in their order. Names compare as the workspace compares them. */
 export function filesOutside(files: readonly string[], writePaths: readonly string[]): string[] {
-  return files.filter((file) => !writePaths.some((path) => isAtOrInside(plain(file), path)));
+  return outsideScope(files, writePaths);
 }
 
-const MAX_NAMED = 10;
+/** At most this many files are named in a refusal, as the git proxy names them. */
+const MAX_NAMED = 5;
 
 /**
- * Why a helper's push is refused before anything leaves, or null when it may go: a file outside
- * its repo scope, or more files than the push lists (the git proxy lists 50 and counts the rest,
- * which can't be checked). `push` is the git proxy's card input: `{ repo, files, fileCount }`.
+ * The files of a helper's push, as the git proxy checked them against its scope and sends them
+ * with the card (`pushedFiles`, `pushedFileCount`): every file the push's own commits change, never
+ * the branch's diff, which a merge or rebase of its base fills with others' files.
  */
-export function pushScopeRefusal(repo: { repo: string; writePaths?: readonly string[] | null }, push: Record<string, unknown>): string | null {
+export interface PushedFiles {
+  files?: readonly string[] | null;
+  /** How many there are in all; more than `files` lists: they can't all be checked. */
+  count?: number | null;
+}
+
+/**
+ * Why a helper's push is refused before anyone is asked, or null when it may go (contracts/github.md,
+ * "Agents a run starts"), worded as the git proxy words its own refusal: a file outside its repo
+ * scope, or no list of its files, or fewer listed than it changes, which can't be checked.
+ */
+export function pushScopeRefusal(repo: { repo: string; writePaths?: readonly string[] | null }, pushed: PushedFiles): string | null {
   const paths = repo.writePaths;
   if (!paths) return null;
-  const files = Array.isArray(push.files) ? push.files.filter((file): file is string => typeof file === 'string') : [];
-  const count = typeof push.fileCount === 'number' && Number.isFinite(push.fileCount) ? push.fileCount : files.length;
-  const outside = filesOutside(files, paths);
-  if (!outside.length && count <= files.length) return null;
-  const may = paths.length ? `may change only ${paths.join(', ')} in ${repo.repo}` : `may change nothing in ${repo.repo}`;
-  const named = outside.slice(0, MAX_NAMED).join(', ');
-  const more = outside.length > MAX_NAMED ? ` and ${outside.length - MAX_NAMED} more` : '';
-  const which = outside.length
-    ? `Not pushed: ${named}${more}.`
-    : `Not pushed: it changes ${count} files, more than Otterflo can check in one push. Push fewer changes at a time.`;
-  return `This helper ${may}. ${which} Say what else needs changing in your summary.`;
+  const may = `it may change only ${paths.length ? paths.join(', ') : 'nothing in this repo'}`;
+  const files = pushed.files;
+  if (!Array.isArray(files)) return `the files it changes weren't sent with it, so it can't be checked against this helper's scope (${may}). Say what else needs changing in your summary`;
+  const outside = [...new Set(filesOutside(files, paths))].sort();
+  if (outside.length) {
+    const more = outside.length > MAX_NAMED ? ` and ${outside.length - MAX_NAMED} more` : '';
+    return `it changes files outside this helper's scope: ${outside.slice(0, MAX_NAMED).join(', ')}${more} (${may}). Say what else needs changing in your summary`;
+  }
+  const count = typeof pushed.count === 'number' && Number.isFinite(pushed.count) ? pushed.count : files.length;
+  if (count > files.length) return `it changes ${count} files, more than Otterflo can check against this helper's scope in one push. Push fewer changes at a time`;
+  return null;
 }
 
 /** An agent a task's runs started that combined on the task's branch, as its pull request lists it. */

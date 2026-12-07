@@ -35,6 +35,8 @@ tokio = { workspace = true, features = ["io-util", "process"] }
 tokio-util = { workspace = true, features = ["rt", "io"] }
 tracing.workspace = true
 tracing-subscriber.workspace = true
+# A helper's repo scope compares names as the workspace does (repo_scope.rs).
+unicode-normalization.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
