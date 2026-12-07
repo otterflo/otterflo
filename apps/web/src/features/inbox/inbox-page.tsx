@@ -88,7 +88,11 @@ export function InboxPage() {
   const handled = useMemo(() => mergeNewestFirst(ownHandled.map(ownRow), registeredHandled.map(registeredRow)), [ownHandled, registeredHandled]);
   const rows = useMemo(() => [...needsYou, ...(showHandled ? handled : [])], [needsYou, handled, showHandled]);
 
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // A notification about a lead's agents opens its group (features/swarms/notify.ts).
+  const [selectedKey, setSelectedKey] = useState<string | null>(search.lead ? `agents:${search.lead}` : null);
+  useEffect(() => {
+    if (search.lead) setSelectedKey(`agents:${search.lead}`);
+  }, [search.lead]);
   const [denying, setDenying] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<Record<string, ApprovalDecision>>({});
   const selected = rows.find((row) => row.key === selectedKey) ?? needsYou[0] ?? null;

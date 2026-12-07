@@ -22,6 +22,7 @@ pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
 pub mod mac_runs;
 pub mod mcp_socket;
+pub mod notifications;
 pub mod power;
 pub mod random;
 pub mod state;
@@ -141,8 +142,15 @@ pub fn run() {
                 for window in handle.webview_windows().values() {
                     let _ = window.eval(&script);
                 }
-                if matches!(change, Change::Navigate { .. }) {
+                if matches!(change, Change::Navigate { .. } | Change::Notification { .. }) {
                     windows::focus_main(&handle);
+                }
+            });
+            // A click on a notification a page showed (src/notifications.rs) goes back to the pages.
+            let clicks = app.handle().clone();
+            notifications::start(move |id| {
+                if let Some(state) = clicks.try_state::<AppState>() {
+                    state.notify(Change::Notification { id });
                 }
             });
 

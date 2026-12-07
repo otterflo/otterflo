@@ -17,6 +17,7 @@ import {
 import { withPlaceKept } from "@/features/run-locations/place-events";
 import type { PlanLimit } from "@/features/machines/plan-limit";
 import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
+import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -77,6 +78,8 @@ export type RunBlock =
     }
   | { kind: "steps"; key: string; steps: StepView[] }
   | { kind: "approval"; key: string; approvalId: string }
+  /** On a helper's session: a message from its lead (`run.follow_up`). */
+  | FollowUpBlock
   | ThoughtBlock;
 
 export interface RunState {
@@ -562,6 +565,11 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
       if (event.type === "run.woken" && state.status === "waiting_helpers") next.status = "queued";
       return next;
     }
+
+    case "run.follow_up":
+      // Where it came in: a queued one at the turn it reached, a steer where it cut in.
+      next.blocks = [...state.blocks, followUpBlock(event)];
+      return next;
 
     case "run.stopped": {
       next.stoppedBy = event.by;

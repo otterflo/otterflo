@@ -4,6 +4,7 @@ import { hiddenNames } from "../hidden-text";
 import type { RunState, StepView } from "../run-state";
 import type { Approval, Run } from "../run-types";
 import { stepTextOf, thoughtLabel } from "../work-lines";
+import { followUpAuthor } from "@/features/swarms/follow-ups";
 
 /*
  * Posts and the session (contracts/agent-runs.md, "Posts and the session"; W47). In a run with
@@ -235,6 +236,8 @@ export function sessionLog(state: RunState, agentName: string): string {
         if (step.hidden !== undefined) lines.push(`- hidden step (used ${step.hidden})`);
         else lines.push(`- [${step.status}] ${stepTextOf(step)}${step.summary ? ` — ${step.summary}` : ""}`);
       }
+    } else if (block.kind === "follow_up") {
+      lines.push(`${followUpAuthor(block.from)}${block.mode === "interrupt" ? " (cut in)" : ""}:`, ...block.text.trim().split("\n").map((line) => `> ${line}`));
     } else {
       const approval = state.approvals[block.approvalId];
       if (approval) {

@@ -22,6 +22,7 @@ import { FirstResultAside } from "@/features/onboarding/first-result";
 import { pluginsActivity } from "@/features/plugins/activity";
 import { routinesActivity } from "@/features/routines/activity";
 import { RunsOverlay } from "@/features/runs/runs-overlay";
+import { AgentsNotices } from "@/features/swarms/agents-notices";
 import { searchActivity } from "@/features/search/activity";
 import { searchCommands } from "@/features/search/commands";
 import { SearchHotkey } from "@/features/search/hotkey";
@@ -53,7 +54,8 @@ export const slots: ShellSlots = {
   chatPanel: withChangesFromThisMac(ChatPanel),
   // RunsOverlay: the run sheet any screen opens by a run's id, and the notices when a run ends.
   // LiveOverlay: the live view's session (presence, following) and the follow frame (features/live).
-  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay, RunsOverlay, LiveOverlay],
+  // AgentsNotices: the notification when agents a lead started need the person (features/swarms/notify.ts).
+  overlays: [TasksOverlay, SearchHotkey, DesktopOverlay, RunsOverlay, LiveOverlay, AgentsNotices],
   asides: [FirstResultAside],
 };
 

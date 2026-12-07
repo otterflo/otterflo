@@ -226,6 +226,12 @@ export interface DesktopFolders {
 }
 
 export interface OtterfloDesktop {
+  /**
+   * Shows a macOS notification from the app (contracts/desktop.md, "The bridge"); the same `id`
+   * replaces the one showing. Clicking it sends `notification` with its `id`. Apps from before
+   * 2026-12-06 have none.
+   */
+  notify?(notice: DesktopNotice): Promise<void>;
   accounts(): Promise<DesktopAccount[]>;
   activeAccount(): Promise<DesktopAccount | null>;
   switchAccount(userId: string): Promise<void>;
@@ -424,6 +430,16 @@ export interface DesktopUpdates {
   current: string;
 }
 
+/** A notification for the app to show: `id` 1–200 of `[A-Za-z0-9_:.-]`, `title` 1–200 characters, `body` cut at 1,000. */
+export interface DesktopNotice {
+  id: string;
+  title: string;
+  body?: string;
+}
+
+/** The ids `notify` takes, and that a clicked notification comes back with. */
+export const NOTICE_ID = /^[A-Za-z0-9_:.-]{1,200}$/;
+
 /** Pages the app can ask the workbench window to show. */
 export type DesktopPage = "this-mac" | "drives" | "claude-code" | "changes" | "conflict";
 
@@ -437,7 +453,9 @@ export type DesktopChange =
   | { what: "mac-runs" }
   /** Where updates are moved on: checking, a download, ready to install. */
   | { what: "updates" }
-  | { what: "navigate"; page: DesktopPage };
+  | { what: "navigate"; page: DesktopPage }
+  /** The person clicked a notification `notify` showed: the page that asked opens what it is about. */
+  | { what: "notification"; id: string };
 
 export const DESKTOP_EVENT = "otterflo-desktop";
 
@@ -535,6 +553,10 @@ export function readChange(detail: unknown): DesktopChange | null {
       const page = (detail as { page?: unknown }).page;
       return typeof page === "string" && DESKTOP_PAGES.has(page as DesktopPage) ? { what, page: page as DesktopPage } : null;
     }
+    case "notification": {
+      const id = (detail as { id?: unknown }).id;
+      return typeof id === "string" && NOTICE_ID.test(id) ? { what, id } : null;
+    }
     default:
       return null;
   }
@@ -550,6 +572,11 @@ export function onDesktopChange(listener: (change: DesktopChange) => void, targe
   };
   target.addEventListener(DESKTOP_EVENT, handler);
   return () => target.removeEventListener(DESKTOP_EVENT, handler);
+}
+
+/** The app's `notify`, or null in a browser and in apps from before it. */
+export function desktopNotify(bridge: OtterfloDesktop | null = desktopBridge()): ((notice: DesktopNotice) => Promise<void>) | null {
+  return bridge && typeof bridge.notify === "function" ? (notice) => bridge.notify!(notice) : null;
 }
 
 /** The bridge's refusal reason (`signed_out`, `not_a_drive`, `claude_not_found`, …). */

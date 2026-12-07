@@ -35,6 +35,14 @@ class ActiveRunPlaceDto {
   name: string;
 }
 
+class ActiveRunHelpersDto {
+  @ApiProperty({ example: 2, description: 'The agents it started that are going: waiting for a place, starting, working or waiting for their person.' })
+  going: number;
+
+  @ApiProperty({ example: 3, description: 'Every agent it started.' })
+  total: number;
+}
+
 class ActiveRunAgentDto {
   @ApiProperty({ example: 'otterflo' })
   id: string;
@@ -59,8 +67,13 @@ export class ActiveRunDto {
   @ApiProperty({ type: ActiveRunTargetDto, description: 'What opening the run opens. Only the keys that apply.' })
   target: ActiveRunTargetDto;
 
-  @ApiProperty({ enum: ['queued', 'running', 'waiting_approval'] })
-  status: 'queued' | 'running' | 'waiting_approval';
+  @ApiProperty({
+    enum: ['queued', 'running', 'waiting_approval', 'waiting_helpers'],
+    description:
+      '`waiting_helpers`: a lead waiting for the agents it started (contracts/agent-swarms.md). It is still going but not at work: it holds no place ' +
+      '(`place` is where it ran, and wakes), its `currentStep` is null and its clock is stopped.',
+  })
+  status: 'queued' | 'running' | 'waiting_approval' | 'waiting_helpers';
 
   @ApiProperty({ type: ActiveRunWaitingDto, nullable: true, description: 'Set only while the run waits for the caller.' })
   waiting: ActiveRunWaitingDto | null;
@@ -91,6 +104,13 @@ export class ActiveRunDto {
   @ApiProperty({ type: PersonRefDto, description: 'The person the run acts for.' })
   startedBy: PersonRefDto;
 
-  @ApiProperty({ description: 'Whether the caller may stop it (`POST /v1/runs/:runId/stop`).' })
+  @ApiProperty({ description: 'Whether the caller may stop it (`POST /v1/runs/:runId/stop`). Stopping a lead stops the agents it started too.' })
   canStop: boolean;
+
+  @ApiProperty({
+    type: ActiveRunHelpersDto,
+    nullable: true,
+    description: 'On a run that started agents (contracts/agent-swarms.md): how many of them are going, and in all. Null on any other run.',
+  })
+  helpers: ActiveRunHelpersDto | null;
 }

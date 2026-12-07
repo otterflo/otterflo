@@ -6,6 +6,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
 import { RunnersModule } from '../runners/runners.module.js';
 import { Run } from '../runs/entities/run.entity.js';
 import { RunsModule } from '../runs/runs.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
 import { SandboxTimeModule } from '../sandbox-time/sandbox-time.module.js';
 import { SpendModule } from '../spend/spend.module.js';
 import { StorageModule } from '../storage/storage.module.js';
@@ -20,6 +21,7 @@ import { SwarmMessage } from './entities/swarm-message.entity.js';
 import { Swarm } from './entities/swarm.entity.js';
 import { SwarmEstimateService } from './services/swarm-estimate.service.js';
 import { PlanHelpersService } from './services/plan-helpers.service.js';
+import { ReportPostsService } from './services/report-posts.service.js';
 import { HelperRepoResults, RoutineHelperLimits } from './services/swarm-seams.js';
 import { SwarmSweepService } from './services/swarm-sweep.service.js';
 import { SwarmTurnsService } from './services/swarm-turns.service.js';
@@ -30,7 +32,6 @@ import { HelperToolsService } from './services/helper-tools.service.js';
 import { StandingLeadsService } from './services/standing-leads.service.js';
 import { ChatPlan } from './entities/chat-plan.entity.js';
 import { ChatsModule } from '../chats/chats.module.js';
-import { SharingModule } from '../sharing/sharing.module.js';
 import { MyFilesModule } from '../my-files/my-files.module.js';
 
 /**
@@ -58,7 +59,8 @@ import { MyFilesModule } from '../my-files/my-files.module.js';
     MachinesModule,
     // A lead run's pool is on its ledger row: reserved slices, and what a park gives back (contracts/spend.md).
     SpendModule,
-    // A chat lead's start is checked against what its chat used (HelperShareCheckService).
+    // A chat lead's start is checked against what its chat used (HelperShareCheckService), and a report in a
+    // chat lead's chat hides by what its agent used (HelperUsesService, for ReportPostsService).
     SharingModule,
     // Standing leads in the chat list.
     ChatsModule,
@@ -79,6 +81,8 @@ import { MyFilesModule } from '../my-files/my-files.module.js';
     // The MCP tools (stream SW2): the helper tools and their gate, and a standing lead's plan file and chat state.
     HelperToolsService,
     StandingLeadsService,
+    // Reports as posts: a chat lead's agents report in its chat (contracts/agent-swarms.md, "A lead that stays").
+    ReportPostsService,
   ],
   exports: [SwarmsService, SwarmTurnsService, RoutineHelperLimits, HelperRepoResults, TurnCards, HelperToolsService, StandingLeadsService, SwarmViewsService],
 })

@@ -38,6 +38,17 @@ describe("a lead's wake text", () => {
     expect(text).toContain('Read a whole result with get_helper_result.');
   });
 
+  it("ends a chat lead's news asking it to post what it decided, since their reports are in its chat", () => {
+    const ended = [{ helper: 'DEV-13', title: 'Pricing table', state: 'finished' as const, result: { summary: 'Built the table.', error: null, changedFiles: [], conflicts: [], stoppedBy: null } }];
+    const text = wakeText({ reason: 'helpers', helpers: ended, chat: true });
+    expect(text.endsWith('\n\nTheir reports are in the chat. Post what you decided: what you take from each, and what happens next.')).toBe(true);
+    // A task lead's reports aren't posted, and a chat lead woken with no news has none to decide on.
+    expect(wakeText({ reason: 'helpers', helpers: ended })).not.toContain('Their reports are in the chat');
+    expect(wakeText({ reason: 'message', helpers: [{ helper: 'DEV-14', title: 'Plan copy', state: 'working', result: null }], message: { from: 'Alex Morgan', text: 'How is it going?' }, chat: true })).not.toContain(
+      'Their reports are in the chat',
+    );
+  });
+
   it('carries a message from the chat, or says it waited too long', () => {
     expect(wakeText({ reason: 'message', helpers: [], message: { from: 'Alex Morgan', text: 'How is it going?' } })).toMatch(/^Alex Morgan sent a message while you waited:\n\nHow is it going\?/);
     expect(wakeText({ reason: 'timeout', helpers: [], waitedHours: 24 })).toMatch(/^You waited 24 hours for your helpers\./);

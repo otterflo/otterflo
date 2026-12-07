@@ -200,12 +200,23 @@ export interface Message {
   plugins?: string[];
   /**
    * How an agent's message came to be (contracts/agent-runs.md, "Posts and the session"): `post`,
-   * `final_answer` (its run posted nothing), or `legacy` (saved the old way). Null for people's.
+   * `final_answer` (its run posted nothing), `legacy` (saved the old way), or `report` (an agent a
+   * chat run started, reporting how its run ended). Null for people's.
    */
-  source?: "post" | "final_answer" | "legacy" | null;
+  source?: "post" | "final_answer" | "legacy" | "report" | null;
   /** For a post or final answer: the model of the run that wrote it. */
   model?: { provider: string; id: string } | null;
+  /** On a report (`source: "report"`, contracts/agent-swarms.md, "A lead that stays"); null on every other message. */
+  report?: MessageReport | null;
 }
+
+/**
+ * A report's own facts: which agent (its task's ID), which of its runs, how that run ended and its
+ * task. A reader who couldn't see that agent's task, or open what its run used, gets only the team.
+ */
+export type MessageReport =
+  | { hidden?: false; helper: string; runId: string; status: "finished" | "failed" | "stopped"; task: { id: string; title: string; team: string } }
+  | { hidden: true; team: string };
 
 export interface PostMessageInput {
   content: string;

@@ -106,6 +106,10 @@ export interface UsageRun {
   createdAt: string;
   /** Someone else's chat run: an owner or admin sees what it cost, not its chat. */
   contentHidden: boolean;
+  /** How many runs its tree started: the agents it started, their retries and follow-ups (contracts/spend.md, "Usage"). 0 for most runs. */
+  helpers: number;
+  /** What it and every run its tree started cost, whatever month each started in; its own `costCents` when it started none. */
+  treeCostCents: number;
 }
 
 export interface Usage {
@@ -255,6 +259,9 @@ export function parseUsage(value: unknown): Usage {
         outputTokens: num(run.outputTokens),
         createdAt: str(run.createdAt) ?? "",
         contentHidden: run.contentHidden === true,
+        // Servers from before runs started runs send neither: a run alone.
+        helpers: Math.max(0, Math.floor(num(run.helpers))),
+        treeCostCents: typeof run.treeCostCents === "number" && Number.isFinite(run.treeCostCents) ? run.treeCostCents : num(run.costCents),
       } satisfies UsageRun;
     }),
     included: parseIncluded(data.included),

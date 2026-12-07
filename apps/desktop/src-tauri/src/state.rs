@@ -45,6 +45,9 @@ pub enum Change {
     Navigate { page: String },
     /// Where updates are moved on: checking, a download, ready to install (`updates`, src/updates.rs).
     Updates,
+    /// The person clicked the notification a page showed with `notify` (`notification`, with its
+    /// id, src/notifications.rs): the page opens what it is about.
+    Notification { id: String },
 }
 
 /// An error for the person, as the bridge rejects with it.

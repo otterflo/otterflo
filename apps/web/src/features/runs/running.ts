@@ -1,10 +1,12 @@
 import { isPlanTool } from "@otterflo/agent-registry/step-names";
 import { duration } from "@/features/chats/format";
-import { isRunActive, pendingApprovalFor, type RunState, type StepView } from "@/features/chats/run-state";
+import { pendingApprovalFor, type RunState, type StepView } from "@/features/chats/run-state";
 import { stepNameOf, stepTextOf, type NamePart } from "@/features/chats/work-lines";
 import { workingText } from "@/features/chats/working-words";
 import { isActiveRunStatus, type RunKind, type RunStatus } from "@/features/chats/run-types";
 import { displayNameOfPath } from "@/features/files/display-name";
+import { liveRows } from "@/features/swarms/events";
+import { goingCount, waitingLine } from "@/features/swarms/words";
 import type { ActiveRunEntry, ActiveRunKind, ActiveRunStatus } from "./api";
 
 /*
@@ -36,6 +38,24 @@ export interface RunningRow {
   canStop: boolean;
   /** Stop was pressed here and the run hasn't ended yet. */
   stopping: boolean;
+  /**
+   * A run that started agents (contracts/agent-swarms.md): how many are going, of how many, from its
+   * own events when this tab reads them, else the list. While it waits for them (`waiting_helpers`)
+   * the row says "Waiting for 2 of 3 agents", and it isn't at work: the badge doesn't count it.
+   */
+  agents?: { going: number; total: number } | null;
+}
+
+/** Still going: at work, or a lead waiting for the agents it started. */
+function isGoingStatus(status: string | null | undefined): boolean {
+  return isActiveRunStatus(status) || status === "waiting_helpers";
+}
+
+/** A lead's agents: as its events tell when this tab reads them, else as the list said. */
+function agentsOf(entry: Pick<ActiveRunEntry, "helpers">, live: RunState | null | undefined): RunningRow["agents"] {
+  const rows = liveRows(live?.swarm);
+  if (!rows.length) return entry.helpers;
+  return { going: goingCount(rows), total: Math.max(rows.length, entry.helpers?.total ?? 0) };
 }
 
 /** The step the run is on: its newest running step, else its newest step (plan steps have no line). Null before its first. */
@@ -102,8 +122,10 @@ export function entryTitle(entry: Pick<ActiveRunEntry, "kind" | "title" | "targe
  */
 export function runningRow(entry: ActiveRunEntry, live: RunState | null | undefined, viewerId: string): RunningRow | null {
   const loaded = Boolean(live && (live.lastSeq > 0 || live.run));
-  if (live && loaded && (live.ended || (live.status !== null && !isActiveRunStatus(live.status)))) return null;
-  const status: ActiveRunStatus = live && loaded && live.status && isRunActive(live) ? (live.status as ActiveRunStatus) : entry.status;
+  if (live && loaded && (live.ended || (live.status !== null && !isGoingStatus(live.status)))) return null;
+  const status: ActiveRunStatus = live && loaded && live.status && isGoingStatus(live.status) ? (live.status as ActiveRunStatus) : entry.status;
+  // A lead waiting for its agents ended its turn: no step is going, and it waits for its agents, not the person.
+  const parked = status === "waiting_helpers";
   const approval = live && live.lastSeq > 0 ? pendingApprovalFor(live, viewerId) : null;
   let waiting = entry.waiting;
   if (approval) waiting = { kind: "approval", label: approval.title || "Answer a request" };
@@ -111,6 +133,8 @@ export function runningRow(entry: ActiveRunEntry, live: RunState | null | undefi
   else if (live && live.lastSeq > 0 && waiting?.kind === "approval") waiting = null;
   // It started: it no longer waits for a place.
   if (waiting?.kind === "place" && status !== "queued") waiting = null;
+  // Its own card for the person (a decision card it asked before it parked) still waits; nothing else does.
+  if (parked && waiting?.kind === "place") waiting = null;
   const cents = live?.usage?.costCents ?? live?.run?.usage.costCents;
   return {
     id: entry.id,
@@ -120,8 +144,8 @@ export function runningRow(entry: ActiveRunEntry, live: RunState | null | undefi
     target: entry.target,
     status,
     waiting,
-    step: (live ? currentStepOf(live) : null) ?? entry.currentStep,
-    stepParts: live ? currentStepParts(live) : null,
+    step: parked ? null : ((live ? currentStepOf(live) : null) ?? entry.currentStep),
+    stepParts: parked || !live ? null : currentStepParts(live),
     place: entry.place,
     startedAt: live?.run?.startedAt ?? entry.startedAt,
     costUsd: typeof cents === "number" && Number.isFinite(cents) && cents > 0 ? cents / 100 : entry.costUsd,
@@ -129,6 +153,7 @@ export function runningRow(entry: ActiveRunEntry, live: RunState | null | undefi
     startedBy: entry.startedBy,
     canStop: entry.canStop,
     stopping: live?.stopping ?? false,
+    agents: agentsOf(entry, live),
   };
 }
 
@@ -142,15 +167,21 @@ export function runningRows(
   return [...rows.filter((row) => row.waiting), ...rows.filter((row) => !row.waiting)];
 }
 
-/** The runs at work, how many wait for the person, and the changes waiting for review (shown in the popover). */
+/**
+ * The runs at work, how many wait for the person, the changes waiting for review (shown in the
+ * popover), and the leads waiting for the agents they started: listed, but not at work, so the
+ * badge leaves them out (their agents count, each a run of its own).
+ */
 export interface RunningSummary {
   running: number;
   waiting: number;
   toReview: number;
+  leads?: number;
 }
 
-export function runningSummary(rows: readonly Pick<RunningRow, "waiting">[], toReview = 0): RunningSummary {
-  return { running: rows.length, waiting: rows.filter((row) => row.waiting).length, toReview };
+export function runningSummary(rows: readonly Pick<RunningRow, "waiting" | "status">[], toReview = 0): RunningSummary {
+  const leads = rows.filter((row) => row.status === "waiting_helpers").length;
+  return { running: rows.length - leads, waiting: rows.filter((row) => row.waiting).length, toReview, ...(leads ? { leads } : {}) };
 }
 
 /**
@@ -160,8 +191,8 @@ export function runningSummary(rows: readonly Pick<RunningRow, "waiting">[], toR
  */
 export type RunningItemKind = "running" | "review" | "hidden";
 
-export function runningItemKind(summary: Pick<RunningSummary, "running" | "toReview">): RunningItemKind {
-  if (summary.running > 0) return "running";
+export function runningItemKind(summary: Pick<RunningSummary, "running" | "toReview" | "leads">): RunningItemKind {
+  if (summary.running > 0 || (summary.leads ?? 0) > 0) return "running";
   if (summary.toReview > 0) return "review";
   return "hidden";
 }
@@ -185,7 +216,7 @@ export function runningBadge(summary: Pick<RunningSummary, "running" | "waiting"
 }
 
 /** The item's badge when nothing runs: the changes waiting for review, or null when none does. */
-export function reviewBadge(summary: Pick<RunningSummary, "running" | "toReview">): RunningBadge | null {
+export function reviewBadge(summary: Pick<RunningSummary, "running" | "toReview" | "leads">): RunningBadge | null {
   if (runningItemKind(summary) !== "review") return null;
   return { count: summary.toReview, text: summary.toReview > 99 ? "99+" : String(summary.toReview), waiting: false };
 }
@@ -196,6 +227,16 @@ export function summaryLine(summary: Pick<RunningSummary, "running" | "toReview"
   if (summary.running > 0) parts.push(`${summary.running} running`);
   if (summary.toReview > 0) parts.push(`${summary.toReview} to review`);
   return parts.length ? parts.join(" · ") : "Nothing running";
+}
+
+/**
+ * "Waiting for 2 of 3 agents": a lead's line while it waits for the agents it started, whose clock
+ * is stopped. Null for any other row.
+ */
+export function leadWaitLine(row: Pick<RunningRow, "status" | "agents">): string | null {
+  if (row.status !== "waiting_helpers") return null;
+  const agents = row.agents;
+  return agents && agents.total > 0 ? waitingLine(agents.going, agents.total) : "Waiting for its agents";
 }
 
 /** "Just started", "40 s", "2 min". */

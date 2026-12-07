@@ -137,7 +137,7 @@ export class SwarmTurnsService implements OnModuleInit {
     if (decision.next === 'results') {
       // Its news now, as the next prompt: what a wake would give it, without a park.
       const turn = input.turn + 1;
-      const text = await this.wakeTextFor(helpers, 'helpers');
+      const text = await this.wakeTextFor(helpers, 'helpers', null, undefined, isChatLead(run));
       await this.delivered(tx, swarm, helpers, { reason: 'helpers', text, turn }, at);
       return {
         answer: { next: 'prompt', text },
@@ -191,7 +191,7 @@ export class SwarmTurnsService implements OnModuleInit {
       if (!swarm) return { run, effects: null };
       const helpers = await tx.find(SwarmHelper, { where: { swarmId: swarm.id }, order: { position: 'ASC' } });
       const turn = swarm.turn + 1;
-      const text = await this.wakeTextFor(helpers, reason, message, reason === 'timeout' ? HELPERS_WAIT_HOURS : undefined);
+      const text = await this.wakeTextFor(helpers, reason, message, reason === 'timeout' ? HELPERS_WAIT_HOURS : undefined, isChatLead(run));
       await this.delivered(tx, swarm, helpers, { reason, text, turn }, at);
       return { run, effects: { events: [], woken: { leadRunId, swarmId: swarm.id, reason, turn } } satisfies TurnEffects };
     });
@@ -220,8 +220,11 @@ export class SwarmTurnsService implements OnModuleInit {
     return this.wake(leadRunId, 'helpers');
   }
 
-  /** The wake text from a swarm's helpers: the news of those that ended unread, and the states of those still going. */
-  private async wakeTextFor(helpers: readonly SwarmHelper[], reason: WakeReason, message?: WakingMessage | null, waitedHours?: number): Promise<string> {
+  /**
+   * The wake text from a swarm's helpers: the news of those that ended unread, and the states of those
+   * still going. A chat lead's ends asking it to post what it decided (its helpers' reports are in its chat).
+   */
+  private async wakeTextFor(helpers: readonly SwarmHelper[], reason: WakeReason, message?: WakingMessage | null, waitedHours?: number, chat = false): Promise<string> {
     const states = await this.views.states(helpers);
     const listed: WakeHelper[] = helpers
       .filter((helper) => !isEndedHelper(helper.state) || !helper.resultReadAt)
@@ -231,7 +234,7 @@ export class SwarmTurnsService implements OnModuleInit {
         state: (states.get(helper.id) ?? helper.state) as HelperState,
         result: isEndedHelper(helper.state) && helper.result ? helper.result : null,
       }));
-    return wakeText({ reason, helpers: listed, message: message ? { from: message.from, text: message.text } : null, waitedHours });
+    return wakeText({ reason, helpers: listed, message: message ? { from: message.from, text: message.text } : null, waitedHours, chat });
   }
 
   /** Writes what a decision changed, once committed: the runs' events, and a wake's `run.woken` with its helpers as they are. */
@@ -335,4 +338,9 @@ export function turnsHistory(input: {
   }
   if (turn !== input.current) closeTurn();
   return entries;
+}
+
+/** A lead whose helpers report in its chat: a chat run (contracts/agent-swarms.md, "A lead that stays"). */
+function isChatLead(run: Pick<Run, 'kind' | 'chatId'>): boolean {
+  return run.kind === 'chat' && !!run.chatId;
 }

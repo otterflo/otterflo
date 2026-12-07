@@ -3,7 +3,15 @@ import { BoardPair, Group } from "@/routes/dev/gallery-kit";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import type { TaskSummary } from "@/features/tasks/types";
-import { AgentsCardView, type PoolNumbers } from "./agents-card";
+import { AgentsCardView, ReportsFold, type PoolNumbers } from "./agents-card";
+import { parseActiveRuns } from "@/features/runs/api";
+import { runningRow, runningSummary } from "@/features/runs/running";
+import { RunningMark, RunningRowView } from "@/features/runs/running-popover";
+import { agentWho, authorWithLead, leadStartLine } from "./activity";
+import { FollowUpNote } from "./follow-up-note";
+import { AgentsNoticePlanner } from "./notify";
+import { hiddenReportsText, leadReports } from "./reports";
+import type { Message } from "@/lib/api/types";
 import { AgentsTreeView } from "./agents-tree";
 import { DecisionCard, DecisionOutcomeRow } from "./decision-card";
 import {
@@ -32,7 +40,7 @@ import { StartAgentsView } from "./start-card";
 import { StopConfirmList } from "./stop-confirm";
 import { AgentsItStartedView, StartedFromView } from "./task-lines";
 import { HELPERS_DEFAULTS } from "./types";
-import { standingWord } from "./words";
+import { standingWord, treeCostLine } from "./words";
 
 /*
  * Development only (`/dev/agents`): agents that start agents in every state, with made-up data,
@@ -214,6 +222,135 @@ function SettingsBoard() {
   );
 }
 
+const report = (id: string, helper: string, runId: string, minutes: number, content: string, status: "finished" | "failed" | "stopped" = "finished"): Message => ({
+  id,
+  chatId: "chat-1",
+  role: "assistant",
+  content,
+  attachments: [],
+  author: { userId: ALEX.userId, agent: { id: "opencode", name: "OpenCode" }, name: ALEX.name },
+  runId: "run-lead",
+  createdAt: new Date(Date.parse("2026-12-06T10:00:00.000Z") + minutes * 60_000).toISOString(),
+  source: "report",
+  model: null,
+  report: { helper, runId, status, task: { id: helper, title: "Pricing table component", team: "Engineering" } },
+});
+
+const REPORTS = leadReports([
+  report("m1", "DEV-15", "run-DEV-15", 18, "Checked all 12 prices against Stripe. Two were off: **Team annual** ($32 → $30.72) and **Business monthly**. Fixed both in `prices.md`."),
+  report("m2", "DEV-13", "run-DEV-13a", 9, "The table's tests failed on Safari: the sticky header overlaps the first row.", "failed"),
+  report("m3", "DEV-13", "run-DEV-13b", 21, "Fixed the sticky header and kept the old row heights. Tests pass."),
+  {
+    id: "m4",
+    chatId: "chat-1",
+    role: "assistant",
+    content: "",
+    attachments: [],
+    author: { userId: ALEX.userId, agent: { id: "opencode", name: "OpenCode" }, name: ALEX.name },
+    runId: "run-lead",
+    createdAt: "2026-12-06T10:30:00.000Z",
+    source: "report",
+    hidden: true,
+    sources: ["Sales"],
+    report: { hidden: true, team: "Sales" },
+  },
+]);
+
+const LEAD_ENTRIES = parseActiveRuns([
+  {
+    id: "run-lead",
+    kind: "chat",
+    title: "Rebuild the pricing page",
+    target: { chatId: "chat-1" },
+    status: "waiting_helpers",
+    helpers: { going: 2, total: 3 },
+    place: { kind: "cloud", name: "Otterflo cloud" },
+    startedAt: "2026-12-06T10:00:00.000Z",
+    costUsd: 0.62,
+    agent: { id: "claude-code", name: "Claude Code" },
+    startedBy: ALEX,
+    canStop: true,
+  },
+  {
+    id: "run-DEV-13",
+    kind: "task",
+    title: "Pricing table component",
+    target: { taskId: "DEV-13" },
+    status: "running",
+    currentStep: "Edit PricingTable.tsx",
+    place: { kind: "cloud", name: "Otterflo cloud" },
+    startedAt: "2026-12-06T10:08:00.000Z",
+    costUsd: 0.41,
+    agent: { id: "opencode", name: "OpenCode" },
+    startedBy: ALEX,
+    canStop: true,
+  },
+]);
+
+function RestBoard() {
+  const rows = LEAD_ENTRIES.map((entry) => runningRow(entry, null, ALEX.userId)!);
+  const planner = new AgentsNoticePlanner("ws-gallery");
+  planner.seed([], ALEX.userId);
+  const now = Date.parse("2026-12-06T10:31:00.000Z");
+  const [one] = planner.plan([INBOX_CARDS[0]!], { userId: ALEX.userId, viewing: null }, now).notices;
+  const [grouped] = planner.plan(INBOX_CARDS, { userId: ALEX.userId, viewing: null }, now + 30_000).notices;
+  const author = { name: ALEX.name, agent: { id: "opencode", name: "OpenCode" } };
+  const start = leadStartLine({ name: "Claude Code" }, "OpenCode", ALEX.name);
+  return (
+    <div className="flex flex-col gap-6">
+      <Group title="Reports, folded into the card" note="One per run; the reader sees no report of a run they can't see">
+        <AgentsCardView leadAgent="Claude Code" rows={[READY, { ...WORKING, state: "finished", review: READY.review }, HIDDEN]} logoFor={logoFor} person={person} waiting={false} pool={POOL} reports={REPORTS} onOpenTask={noop} onReview={noop} />
+      </Group>
+      <Group title="A report, open" note="Run 1 failed, run 2 finished">
+        <div className="max-w-xl overflow-hidden rounded-lg border border-border">
+          <ReportsFold reports={REPORTS.byHelper.get("DEV-13") ?? []} />
+        </div>
+        <p className="text-xs text-muted-foreground">{hiddenReportsText(REPORTS.hidden)}</p>
+      </Group>
+      <Group title="A lead's messages in an agent's session" note="Queued at its turn's end, or cut in">
+        <div className="flex w-80 flex-col gap-2">
+          <FollowUpNote block={{ kind: "follow_up", key: "f1", from: { runId: "run-lead", agent: { id: "claude-code", name: "Claude Code" } }, text: "Keep the old row heights.", mode: "queue", at: null }} />
+          <FollowUpNote block={{ kind: "follow_up", key: "f2", from: { runId: "run-lead", agent: { id: "claude-code", name: "Claude Code" } }, text: "Stop: the copy changed. Use the new **plan names**.", mode: "interrupt", at: null }} />
+        </div>
+      </Group>
+      <Group title="Waiting for its agents, in the Running list" note="No clock; the badge counts the agent at work only">
+        <div className="flex w-[400px] flex-col gap-1 rounded-lg border border-border p-1.5">
+          {rows.map((row) => (
+            <RunningRowView key={row.id} row={row} now={now} onOpen={noop} onStop={noop} />
+          ))}
+        </div>
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          <RunningMark summary={runningSummary(rows)} /> The Running item
+        </span>
+      </Group>
+      <Group title="The app's notification" note="One agent by name; then, 30 seconds on, the group">
+        <ul className="flex w-96 flex-col gap-2">
+          {[one, grouped].map((notice) =>
+            notice ? (
+              <li key={notice.title} className="flex flex-col gap-0.5 rounded-lg border border-border bg-sidebar px-3 py-2">
+                <span className="text-sm font-semibold">{notice.title}</span>
+                <span className="truncate text-xs text-muted-foreground">{notice.body}</span>
+              </li>
+            ) : null,
+          )}
+        </ul>
+      </Group>
+      <Group title="Activity lines" note="History, a task's activity, comments; Usage's top runs">
+        <ul className="flex flex-col gap-1 text-xs">
+          <li>{authorWithLead(author, { name: "Claude Code" })} · 4 edits</li>
+          <li>
+            <span className="font-medium">{agentWho("OpenCode", { name: "Claude Code" })}</span> <span className="text-muted-foreground">moved it to In review</span>
+          </li>
+          <li>
+            <span className="font-medium">{start.who}</span> <span className="text-muted-foreground">{start.text}</span>
+          </li>
+          <li className="text-muted-foreground">{treeCostLine({ helpers: 3, treeCostCents: 412, costCents: 120 })}</li>
+        </ul>
+      </Group>
+    </div>
+  );
+}
+
 export function AgentsGallery() {
   return (
     <ActiveWorkspaceContext value={ACTIVE}>
@@ -243,6 +380,9 @@ export function AgentsGallery() {
           </div>
           <div data-shot="settings">
             <BoardPair id="settings" number="08" title="Settings, a routine's form and Chats" board={SettingsBoard} />
+          </div>
+          <div data-shot="rest">
+            <BoardPair id="rest" number="09" title="Reports, follow-ups, the Running list, notifications and activity" board={RestBoard} />
           </div>
         </div>
       </div>

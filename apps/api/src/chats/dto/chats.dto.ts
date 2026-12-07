@@ -272,6 +272,41 @@ class MessageModelDto {
   id: string;
 }
 
+class MessageReportTaskDto {
+  @ApiProperty({ example: 'DEV-13' })
+  id: string;
+
+  @ApiProperty({ example: 'Pricing table component' })
+  title: string;
+
+  @ApiProperty({ example: 'Engineering' })
+  team: string;
+}
+
+/**
+ * A report of an agent a chat run started (contracts/agent-swarms.md, "A lead that stays"): which
+ * agent, which of its runs, and how that run ended. A reader it is hidden from gets `{ hidden, team }`.
+ */
+class MessageReportDto {
+  @ApiPropertyOptional({ example: 'DEV-13', description: "The agent's handle: its task's ID." })
+  helper?: string;
+
+  @ApiPropertyOptional({ format: 'uuid', description: 'The run this reports on: one report per run of the agent.' })
+  runId?: string;
+
+  @ApiPropertyOptional({ enum: ['finished', 'failed', 'stopped'] })
+  status?: 'finished' | 'failed' | 'stopped';
+
+  @ApiPropertyOptional({ type: MessageReportTaskDto })
+  task?: MessageReportTaskDto;
+
+  @ApiPropertyOptional({ enum: [true], description: "Set when the report is hidden from the caller: they couldn't see the agent's task, or open what its run used." })
+  hidden?: true;
+
+  @ApiPropertyOptional({ example: 'Sales', description: "For a hidden report: the agent's team, all that shows of it." })
+  team?: string;
+}
+
 /** An attachment as the reader sees it: `{ nodeId }`, or `{ hidden: true, name }` when they can't open its folder. */
 /** A chat file: one pasted or dropped into the chat, in its own private root (contracts/product-api.md). */
 export class ChatFileDto {
@@ -418,16 +453,26 @@ export class MessageDto {
 
   @ApiProperty({
     type: String,
-    enum: ['post', 'final_answer', 'legacy'],
+    enum: ['post', 'final_answer', 'legacy', 'report'],
     nullable: true,
     description:
       "How an agent's message came to be: `post` (posted with post_message), `final_answer` (its run posted nothing, so its last words " +
-      'were posted for it) or `legacy` (saved as the run went, the old way). Null for a person\'s message. contracts/agent-runs.md, "Posts and the session".',
+      'were posted for it), `legacy` (saved as the run went, the old way) or `report` (an agent a chat run started, reporting how its run ' +
+      'ended: `report`). Null for a person\'s message. contracts/agent-runs.md, "Posts and the session".',
   })
-  source: 'post' | 'final_answer' | 'legacy' | null;
+  source: 'post' | 'final_answer' | 'legacy' | 'report' | null;
 
-  @ApiProperty({ type: MessageModelDto, nullable: true, description: 'For a post or final answer: the model of the run that wrote it.' })
+  @ApiProperty({ type: MessageModelDto, nullable: true, description: 'For a post, a final answer or a report: the model of the run that wrote it.' })
   model: MessageModelDto | null;
+
+  @ApiProperty({
+    type: MessageReportDto,
+    nullable: true,
+    description:
+      "A report's agent, its run and how that run ended (`runId` is the lead's; `author` the lead's person with the agent that ran). " +
+      "A reader who couldn't see that agent's task, or open what its run used, gets `{ hidden: true, team }`. Null on every other message.",
+  })
+  report: MessageReportDto | null;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;

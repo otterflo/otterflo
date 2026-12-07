@@ -54,6 +54,7 @@ import { planText, runPieces, runStatusLine } from "./work-lines";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
+import { startPieceIndex } from "@/features/swarms/reports";
 
 /*
  * One agent run in a chat (W04 to W06, and the approved chat flow): the agent, whose access it
@@ -88,6 +89,8 @@ export interface RunViewProps {
   onStartElsewhere?: (runId: string) => void;
   /** The run as given, instead of reading it (the dev galleries draw made-up runs). */
   state?: RunState;
+  /** Reports of the agents it started, posted in the chat (features/swarms/reports.ts): its agents card folds them. */
+  reports?: readonly Message[];
 }
 
 export function RunView({
@@ -103,6 +106,7 @@ export function RunView({
   onStartAgain,
   onStartElsewhere,
   state,
+  reports,
 }: RunViewProps) {
   const read = useRun(runId, { follow: live, enabled: !state });
   const run = state ?? read;
@@ -194,6 +198,9 @@ export function RunView({
   const planAt = pieces.findLastIndex((piece) => piece.kind === "work");
   const firstWork = pieces.find((piece) => piece.kind === "work")?.key;
   const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} /> : null;
+  // The agents it started (features/swarms), live: after the line that started them, else last.
+  const agentsAt = startPieceIndex(pieces);
+  const agents = <ChatAgentsCard key="agents" run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />;
   const body = (
     <>
       {run.run && !run.run.waiting ? placeNote(run.run) : null}
@@ -205,7 +212,8 @@ export function RunView({
               const line = (
                 <WorkLineView key={piece.key} line={piece.line} run={run} viewerId={viewerId} accessNote={piece.key === firstWork ? accessNote : null} />
               );
-              return index === planAt && plan ? [plan, line] : line;
+              const shown = index === planAt && plan ? [plan, line] : [line];
+              return index === agentsAt ? [...shown, agents] : shown.length === 1 ? line : shown;
             }
             if (piece.kind === "text") {
               const block = piece.block;
@@ -240,8 +248,7 @@ export function RunView({
           )
       )}
 
-      {/* The agents it started, live (features/swarms): under its line, or its post. */}
-      <ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} />
+      {agentsAt === -1 ? agents : null}
 
       {onMac.wait ? (
         <MacWaitCard

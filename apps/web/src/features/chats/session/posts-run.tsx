@@ -42,6 +42,7 @@ import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, statusTo
 import { ForChip } from "./session-panel";
 import { useSessionPanel } from "./session-split";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
+import { splitAroundAgents } from "@/features/swarms/reports";
 
 /*
  * A run with posts in the conversation (W47, "Conversation, steps folded"): the agent, who it
@@ -60,7 +61,7 @@ const COUNT_ICONS: Record<StepCount["kind"], IconSvgElement> = {
   web: Globe02Icon,
 };
 
-export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath }: RunViewProps) {
+export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath, reports }: RunViewProps) {
   const run = useRun(runId, { follow: live });
   const store = useRunsStore();
   const queryClient = useQueryClient();
@@ -103,7 +104,8 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
       onToggleSession={() => session?.toggle(runId)}
       onOpenSession={() => session?.open(runId)}
       openPath={openPath}
-      agents={<ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} />}
+      agents={<ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />}
+      agentsAt={run.swarm?.startedAt ?? null}
       approvalCard={(approval) => {
         const props = {
           approval,
@@ -136,6 +138,7 @@ export function PostsRunBody({
   openPath,
   approvalCard,
   agents,
+  agentsAt = null,
 }: {
   run: RunState;
   /** The run's posts (and final answer), oldest first. */
@@ -157,6 +160,8 @@ export function PostsRunBody({
   approvalCard: (approval: Approval) => ReactNode;
   /** A lead's agents, under its posts (features/swarms). */
   agents?: ReactNode;
+  /** When its first agent started (ms): posts after it read below the agents card, the lead's reply after a wake among them. */
+  agentsAt?: number | null;
 }) {
   const steps = runSteps(run);
   const active = isRunActive(run);
@@ -165,6 +170,21 @@ export function PostsRunBody({
   const end = endLine(run, agentName, posts.length > 0, viewerId);
   const pending = pendingApprovals(run);
   const firstAt = posts[0]?.createdAt ?? run.run?.createdAt ?? null;
+  // The posts from before its agents started, its agents card, then the rest (features/swarms).
+  const around = splitAroundAgents(posts, agentsAt);
+  // `index` counts every post (the first one's time is in the header); the steps bar follows the first one from before the agents.
+  const postBlock = (post: Message, index: number, withBar: boolean) => (
+    <div key={post.id} className="flex flex-col gap-2">
+      {index > 0 ? (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          {clockTime(post.createdAt)}
+          {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
+        </span>
+      ) : null}
+      <Post post={post} onOpen={openPath} />
+      {withBar ? bar : null}
+    </div>
+  );
 
   const bar =
     steps.length > 0 || run.ended ? (
@@ -190,21 +210,11 @@ export function PostsRunBody({
         {posts[0]?.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
       </header>
 
-      {posts.length === 0 ? bar : null}
-      {posts.map((post, index) => (
-        <div key={post.id} className="flex flex-col gap-2">
-          {index > 0 ? (
-            <span className="flex items-center gap-2 text-xs text-muted-foreground">
-              {clockTime(post.createdAt)}
-              {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
-            </span>
-          ) : null}
-          <Post post={post} onOpen={openPath} />
-          {index === 0 ? bar : null}
-        </div>
-      ))}
+      {around.before.length === 0 ? bar : null}
+      {around.before.map((post, index) => postBlock(post, index, index === 0))}
 
       {agents}
+      {around.after.map((post, index) => postBlock(post, around.before.length + index, false))}
 
       {pending.map((approval) =>
         approval.requestedFor.userId === viewerId ? (

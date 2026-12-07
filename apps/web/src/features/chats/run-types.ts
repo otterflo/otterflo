@@ -9,6 +9,7 @@ import type { RunLocationFields } from "@/features/run-locations/types";
 import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
 import { parseSwarmEvent, type SwarmRunEvent } from "@/features/swarms/events";
+import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups";
 import { parseApprovalLead } from "@/features/swarms/parse";
 import type { ApprovalLead } from "@/features/swarms/types";
 
@@ -267,6 +268,8 @@ export type RunEvent = (
   | { type: "run.rerouted"; seq: number; location: NonNullable<RunLocationFields["location"]>; fallback: NonNullable<RunLocationFields["fallback"]> }
   /** A lead and the agents it started: `helper.*`, `run.waiting_helpers`, `run.woken` (features/swarms/events.ts). */
   | SwarmRunEvent
+  /** On a helper's events: a message from its lead (features/swarms/follow-ups.ts). */
+  | FollowUpEvent
 ) & { at?: number };
 
 /**
@@ -551,6 +554,8 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
       const rerouted = reroutedFromEvent(data);
       return rerouted ? { type, seq, ...rerouted } : null;
     }
+    case "run.follow_up":
+      return parseFollowUp(seq, data);
     default:
       return parseSwarmEvent(type, seq, data);
   }

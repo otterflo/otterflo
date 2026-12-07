@@ -1,5 +1,6 @@
-import { authorDevice, authorLabel } from "@/lib/storage/authors";
+import { authorDevice } from "@/lib/storage/authors";
 import type { Version } from "@/lib/storage/types";
+import { authorWithLead, type LeadAgent } from "@/features/swarms/activity";
 
 /**
  * Version history grouped the way the drawer shows it (W05): by day ("Today", "This week",
@@ -38,12 +39,21 @@ function sectionLabel(createdAt: Date, now: Date): string {
   return "Earlier";
 }
 
-/** The same person, agent and device: one label ("Claude Code on Alex's Mac"), so one row. */
-function sameAuthor(a: Version, b: Version): boolean {
+/** A version's run's lead's agent (features/swarms/run-leads.ts), when another agent started its agent. */
+export type LeadOf = (runId: string | null | undefined) => Pick<LeadAgent, "name"> | null;
+
+const noLead: LeadOf = () => null;
+
+/**
+ * The same person, agent, device and lead: one label ("Claude Code on Alex's Mac", "OpenCode,
+ * started by Claude Code for Alex"), so one row.
+ */
+function sameAuthor(a: Version, b: Version, leadOf: LeadOf): boolean {
   return (
     a.createdBy.userId === b.createdBy.userId &&
     (a.createdBy.agent?.id ?? null) === (b.createdBy.agent?.id ?? null) &&
-    authorDevice(a.createdBy) === authorDevice(b.createdBy)
+    authorDevice(a.createdBy) === authorDevice(b.createdBy) &&
+    (leadOf(a.createdBy.runId)?.name ?? null) === (leadOf(b.createdBy.runId)?.name ?? null)
   );
 }
 
@@ -55,7 +65,7 @@ function summarize(versions: readonly Version[]): string | null {
   return versions.length === 1 ? null : `${versions.length} edits`;
 }
 
-export function groupVersions(versions: readonly Version[], now: Date = new Date()): VersionSection[] {
+export function groupVersions(versions: readonly Version[], now: Date = new Date(), leadOf: LeadOf = noLead): VersionSection[] {
   const sorted = [...versions].sort((a, b) => b.version - a.version);
   const sections: VersionSection[] = [];
   let group: Version[] = [];
@@ -67,7 +77,7 @@ export function groupVersions(versions: readonly Version[], now: Date = new Date
     const entry: VersionGroup = {
       version: newest.version,
       versions: group,
-      author: authorLabel(newest.createdBy),
+      author: authorWithLead(newest.createdBy, leadOf(newest.createdBy.runId)),
       agent: Boolean(newest.createdBy.agent),
       summary: summarize(group),
       createdAt: newest.createdAt,
@@ -85,7 +95,7 @@ export function groupVersions(versions: readonly Version[], now: Date = new Date
     const joins =
       previous !== undefined &&
       section === groupSection &&
-      sameAuthor(previous, version) &&
+      sameAuthor(previous, version, leadOf) &&
       !previous.restoredFrom &&
       !version.restoredFrom &&
       Date.parse(previous.createdAt) - createdAt.getTime() <= GROUP_WINDOW_MS;

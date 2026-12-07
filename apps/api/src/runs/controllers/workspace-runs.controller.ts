@@ -42,9 +42,9 @@ export class WorkspaceRunsController {
 
   @Get('active')
   @ApiOperation({
-    summary: 'The runs at work that you can open',
+    summary: 'The runs still going that you can open',
     description:
-      'Queued, running or waiting runs, newest first, at most 100: your own, runs in chats you read (shared ones included), and task runs ' +
+      'Queued, running or waiting runs (a lead waiting for the agents it started included, with `helpers`), newest first, at most 100: your own, runs in chats you read (shared ones included), and task runs ' +
       "you can see (every task run for owners and admins); a routine's runs among them come as `kind: \"routine\"`. Someone else's chat or " +
       'fix run that an owner or admin could only see exists is left out. Each says what it is, what opening it opens, what it does now, ' +
       'where it runs, what it has cost, whether it waits for you and whether you may stop it. Its live events come from `GET /v1/runs/:runId/events`.',

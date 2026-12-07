@@ -30,6 +30,13 @@ export class TaskComment {
   @Column({ type: 'jsonb', nullable: true })
   authorAgent: { id: string; name: string } | null;
 
+  /**
+   * The run whose token wrote it (contracts/tasks-api.md, "Shapes"), so screens can say which run
+   * started its agent. Null for people's, API keys', connected agents' and older comments.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  runId: string | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 

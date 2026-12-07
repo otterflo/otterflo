@@ -13,6 +13,7 @@ import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { DesignEventsService } from '../../design/services/design-events.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
+import { type RunLead, runLeads, withLead } from '../../runs/lib/run-leads.js';
 import type { CommentDto, CommentListDto, CommentStatus } from '../dto/comments.dto.js';
 import { type CommentMention, FileComment } from '../entities/file-comment.entity.js';
 import { THREAD_COMMENTS } from '../lib/comment-prompt.js';
@@ -52,7 +53,8 @@ export interface NewComment {
 /** Who someone is on a comment: `{ id, name }`, id null once their account is gone. */
 const person = (id: string | null, name: string | null) => ({ id, name: name ?? '' });
 
-export const toCommentDto = (comment: FileComment): CommentDto => ({
+/** A comment as clients read it. `leads`: the leads of the runs in hand (contracts/design.md, "Comments"). */
+export const toCommentDto = (comment: FileComment, leads: ReadonlyMap<string, RunLead> = new Map()): CommentDto => ({
   id: comment.id,
   nodeId: comment.nodeId,
   parentId: comment.parentId ?? null,
@@ -60,6 +62,7 @@ export const toCommentDto = (comment: FileComment): CommentDto => ({
   body: comment.body,
   author: person(comment.authorUserId, comment.authorName),
   agent: comment.authorAgent ?? null,
+  ...withLead({}, comment.runId, leads),
   mentions: comment.mentions ?? [],
   resolvedAt: comment.resolvedAt ?? null,
   resolvedBy: comment.resolvedAt ? person(comment.resolvedByUserId, comment.resolvedByName) : null,
@@ -185,6 +188,8 @@ export class CommentsService {
           authorUserId: access.actor.userId,
           authorName: displayName(access.actor),
           authorAgent: access.agent ? { id: access.agent.id, name: access.agent.name } : null,
+          // The run whose token wrote it, if any, for its activity line.
+          runId: access.actor.run?.id ?? null,
         }),
       );
       if (root) await tx.update(FileComment, { id: root.id }, { activityAt: () => 'now()' });
@@ -209,7 +214,7 @@ export class CommentsService {
       }
     }
     if (design) this.publish(access.workspaceId, node, saved.id, root?.id ?? saved.id, 'created');
-    return toCommentDto(saved);
+    return toCommentDto(saved, await this.leadsOf([saved]));
   }
 
   /** A reply to a comment (on its thread's root), as the MCP tool `reply_comment` writes it. */
@@ -247,7 +252,7 @@ export class CommentsService {
         actions.push('reopened');
       }
     }
-    if (!actions.length) return toCommentDto(comment);
+    if (!actions.length) return toCommentDto(comment, await this.leadsOf([comment]));
     await this.dataSource.transaction(async (tx) => {
       await tx.update(FileComment, { id: comment.id }, { ...changes, ...(comment.parentId ? {} : { activityAt: () => 'now()' }) } as never);
       if (comment.parentId) await tx.update(FileComment, { id: comment.parentId }, { activityAt: () => 'now()' });
@@ -255,7 +260,8 @@ export class CommentsService {
     if (await this.isDesign(access, node)) {
       for (const action of actions) this.publish(access.workspaceId, node, comment.id, comment.parentId ?? comment.id, action);
     }
-    return toCommentDto(await this.comments.findOneByOrFail({ id: comment.id }));
+    const updated = await this.comments.findOneByOrFail({ id: comment.id });
+    return toCommentDto(updated, await this.leadsOf([updated]));
   }
 
   /** Deletes a comment (its author only). Deleting a thread's first comment deletes its replies. */
@@ -281,9 +287,15 @@ export class CommentsService {
       this.counts(workspaceId, nodeId),
     ]);
     const replies = roots.length ? await this.comments.find({ where: { parentId: In(roots.map((root) => root.id)) }, order: { createdAt: 'ASC', id: 'ASC' } }) : [];
+    const leads = await this.leadsOf([...roots, ...replies]);
     const byRoot = new Map<string, CommentDto[]>();
-    for (const reply of replies) byRoot.set(reply.parentId!, [...(byRoot.get(reply.parentId!) ?? []), toCommentDto(reply)]);
-    return { threads: roots.map((root) => ({ root: toCommentDto(root), replies: byRoot.get(root.id) ?? [] })), counts };
+    for (const reply of replies) byRoot.set(reply.parentId!, [...(byRoot.get(reply.parentId!) ?? []), toCommentDto(reply, leads)]);
+    return { threads: roots.map((root) => ({ root: toCommentDto(root, leads), replies: byRoot.get(root.id) ?? [] })), counts };
+  }
+
+  /** The leads of the runs that wrote these comments, in one query: "OpenCode, started by Claude Code for Alex Morgan". */
+  private leadsOf(comments: readonly FileComment[]): Promise<Map<string, RunLead>> {
+    return runLeads((sql, params) => this.dataSource.query(sql, params), comments.map((comment) => comment.runId));
   }
 
   /** The thread's comments before `comment`, newest last, for the run's prompt. */
