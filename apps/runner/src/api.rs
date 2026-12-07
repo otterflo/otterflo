@@ -82,8 +82,9 @@ pub struct TurnUsage {
     pub working_seconds: u64,
 }
 
-/// What `turn-ended` answers: what the runner does next.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What `turn-ended` answers: what the runner does next. Its `Debug` never shows a prompt's text
+/// (a person's message, a card's answer): only its length.
+#[derive(Clone, PartialEq, Eq)]
 pub enum TurnAnswer {
     /// The run ends as before.
     Finish,
@@ -107,6 +108,32 @@ impl TurnAnswer {
                 .filter(|text| !text.trim().is_empty())
                 .map(|text| TurnAnswer::Prompt(text.to_string())),
             _ => None,
+        }
+    }
+
+    /// What the logs say of it: its kind, and a prompt's length in characters, never its text.
+    pub fn logged(&self) -> String {
+        match self {
+            TurnAnswer::Finish => "finish".into(),
+            TurnAnswer::Park => "park".into(),
+            TurnAnswer::Prompt(text) => format!("prompt, {}", characters(text)),
+        }
+    }
+}
+
+fn characters(text: &str) -> String {
+    match text.chars().count() {
+        1 => "1 character".into(),
+        count => format!("{count} characters"),
+    }
+}
+
+impl std::fmt::Debug for TurnAnswer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TurnAnswer::Finish => f.write_str("Finish"),
+            TurnAnswer::Park => f.write_str("Park"),
+            TurnAnswer::Prompt(text) => write!(f, "Prompt(<{}>)", characters(text)),
         }
     }
 }
@@ -1216,6 +1243,32 @@ mod tests {
         assert_eq!(TurnAnswer::parse(br#"{"next":"prompt","text":" "}"#), None);
         assert_eq!(TurnAnswer::parse(br#"{"next":"later"}"#), None);
         assert_eq!(TurnAnswer::parse(b"not json"), None);
+    }
+
+    /// A next prompt is a person's message or a card's answer: the logs say its kind and its
+    /// length, never its text, and neither does its debug output.
+    #[test]
+    fn never_logs_a_next_prompts_text() {
+        let prompt = TurnAnswer::Prompt("secret words from Alex".into());
+        let shown = format!("{prompt:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+        assert_eq!(shown, "Prompt(<22 characters>)");
+        assert_eq!(prompt.logged(), "prompt, 22 characters");
+        assert_eq!(
+            TurnAnswer::Prompt("é".into()).logged(),
+            "prompt, 1 character"
+        );
+        assert_eq!(
+            (TurnAnswer::Finish.logged(), TurnAnswer::Park.logged()),
+            ("finish".to_string(), "park".to_string())
+        );
+        assert_eq!(
+            (
+                format!("{:?}", TurnAnswer::Finish),
+                format!("{:?}", TurnAnswer::Park)
+            ),
+            ("Finish".to_string(), "Park".to_string())
+        );
     }
 
     /// contracts/agent-swarms.md, "Runner protocol": `POST /internal/runs/:runId/turn-ended` with

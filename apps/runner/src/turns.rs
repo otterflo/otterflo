@@ -266,7 +266,10 @@ impl Turns for RunTurns {
         let body = self.report(turn, stop_reason, summary);
         match self.api.turn_ended(&run_id, &body).await {
             Ok(answer) => {
-                tracing::info!("Run {run_id}: turn {turn} ended ({stop_reason}): {answer:?}");
+                tracing::info!(
+                    "Run {run_id}: turn {turn} ended ({stop_reason}): {}",
+                    answer.logged()
+                );
                 answer
             }
             Err(error) => {
