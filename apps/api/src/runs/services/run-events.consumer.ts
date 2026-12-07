@@ -469,7 +469,9 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const roots = mapped?.rows[0]?.roots;
         // The runner says when the run mounts the workspace view (contracts/agent-runs.md, "Events").
         const view = data.workspaceView === true ? { workspaceView: true } : {};
-        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...(roots?.length ? { roots } : {}) }) };
+        // A woken lead's start names the turn it starts (contracts/agent-swarms.md, "Events").
+        const turn = Number.isInteger(data.turn) && (data.turn as number) > 0 ? { turn: data.turn as number } : {};
+        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...turn, ...(roots?.length ? { roots } : {}) }) };
       }
       case 'message.delta': {
         const text = cleanDelta(data.text);

@@ -210,6 +210,14 @@ describe('a parked lead', () => {
     expect(String(update[0])).not.toContain('"finished_at"');
     expect(update[1]).toEqual(expect.arrayContaining([JSON.stringify(usage), JSON.stringify(['/Marketing/plan.md'])]));
   });
+
+  it("keeps the turn a woken lead's start names", async () => {
+    const { client, stored } = fakeClient(() => null);
+    const { handle } = consumerWith();
+    await handle(client, entry('1-1', 'run.started', { run: {}, turn: 3 }));
+    await handle(client, entry('1-2', 'run.started', { run: {}, turn: 'three' }));
+    expect(stored.map((event) => (event.data as { turn?: number }).turn)).toEqual([3, undefined]);
+  });
 });
 
 describe('run events of a chat run', () => {
