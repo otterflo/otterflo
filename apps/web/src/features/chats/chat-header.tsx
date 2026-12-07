@@ -12,6 +12,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -26,20 +27,21 @@ import {
   Tick02Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import type { Chat } from "@/lib/api/types";
 import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { chatMembersQuery, chatsListQuery, renameChange } from "./api";
+import { byActivity } from "./chat-actions";
+import { ChatMenuItems, useChatActions } from "./chat-menu";
 import { firstName, timeAgo } from "./format";
 import { copyChatLink } from "./share-dialog";
 
 /*
  * The chat header (W04 to W07, W28 to W36): the chat's title with its menu (Rename, for its
- * creator), who shared it, the people in it, Share, the chat history and a new chat. 32 high,
- * like the editor's tab bar beside it.
+ * creator; Pin, Archive, and Delete for whoever may), who shared it, the people in it, Share, the
+ * chat history and a new chat. 32 high, like the editor's tab bar beside it.
  */
 export function ChatHeader({
   workspaceId,
@@ -55,6 +57,8 @@ export function ChatHeader({
   onNewChat,
   onOpenChat,
   runActivity,
+  chat,
+  onDeleted,
 }: {
   workspaceId: string;
   chatId: string | null;
@@ -75,6 +79,10 @@ export function ChatHeader({
   onOpenChat: (chatId: string) => void;
   /** Changes when a run starts or ends in the chat, so the session's marker asks again (W118). */
   runActivity?: string | null;
+  /** The chat as the API sent it, for Pin, Archive and Delete in the menu (contracts/product-api.md, "Pin, archive and delete"). */
+  chat?: Chat | null;
+  /** The chat was deleted: show a new chat. */
+  onDeleted?: () => void;
 }) {
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
@@ -83,6 +91,7 @@ export function ChatHeader({
   // The reader's own session in the chat (W118): its marker, and Start fresh in the menu.
   const session = useSession(chatId ? { kind: "chat", chatId } : null, runActivity);
   const [startingFresh, setStartingFresh] = useState(false);
+  const actions = useChatActions(workspaceId, { onDeleted: () => onDeleted?.() });
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
       <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5">
@@ -139,6 +148,12 @@ export function ChatHeader({
                 <StartFreshMenuItem kind="chat" onSelect={() => setStartingFresh(true)} />
               </>
             ) : null}
+            {chat && chat.id === chatId ? (
+              <>
+                <DropdownMenuSeparator />
+                <ChatMenuItems chat={chat} onAction={actions.run} />
+              </>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
       ) : (
@@ -169,6 +184,7 @@ export function ChatHeader({
         <TooltipContent>New chat</TooltipContent>
       </Tooltip>
       {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
+      {actions.dialog}
     </header>
   );
 }
@@ -273,11 +289,14 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
   );
 }
 
-/** Recent chats, newest first; a dot or spinner where an agent is at work. */
+/**
+ * Recent chats, most recently active first (pinned or not); the halftone sea where an agent is at
+ * work, "Waiting" in amber where one waits for the person.
+ */
 function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: string; chatId: string | null; onOpenChat: (chatId: string) => void }) {
   const navigate = useNavigate();
   const chats = useQuery(chatsListQuery(workspaceId));
-  const recent = (chats.data ?? []).slice(0, 12);
+  const recent = byActivity(chats.data ?? []).slice(0, 12);
   return (
     <DropdownMenu>
       <Tooltip>
@@ -305,21 +324,29 @@ function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: str
   );
 }
 
-function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: boolean; onOpen: () => void }) {
+export function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: boolean; onOpen: () => void }) {
   const run = chat.activeRun;
+  const waiting = run?.status === "waiting_approval";
   return (
-    <DropdownMenuItem onClick={onOpen} className={cn("gap-2", current && "font-medium")}>
+    <DropdownMenuItem onClick={onOpen} className="gap-2">
       <span className="flex w-4 shrink-0 justify-center">
         {current ? (
           <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} className="text-foreground" />
-        ) : run?.status === "waiting_approval" ? (
-          <span aria-label="Waiting for you" className="size-1.5 rounded-full bg-agent" />
         ) : run ? (
-          <Spinner className="size-3" />
+          // An agent at work keeps its sea while it waits for the person; "Waiting" in amber says so. Queued: flat.
+          <HalftoneSea
+            state={run.status === "queued" ? "done" : "working"}
+            size="glyph"
+            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
+          />
         ) : null}
       </span>
       <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-      <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
+      {waiting ? (
+        <span className="shrink-0 text-xs font-medium text-warning">Waiting</span>
+      ) : (
+        <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
+      )}
     </DropdownMenuItem>
   );
 }

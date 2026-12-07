@@ -40,6 +40,7 @@ import { commentTimeAfter } from '../lib/comment-time.js';
 import { namedTaskWorkspace, onlyWorkspace } from '../lib/task-workspace.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { RunLocationsService } from '../../run-locations/services/run-locations.service.js';
+import { type RunLead, runLeads, withLead } from '../../runs/lib/run-leads.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
 import { basename, dirname, isTaskPath, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
@@ -53,7 +54,9 @@ import type {
   ListTasksQueryDto,
   RepairTaskDto,
   TaskDto,
+  TaskHelperOfDto,
   TaskLastRunDto,
+  TaskParentDto,
   TaskRunningDto,
   TaskSummaryDto,
   UpdateTaskDto,
@@ -101,18 +104,19 @@ const MARKDOWN = mediaTypeFor('task.md');
 const SAVE_ATTEMPTS = 3;
 /** Versions compared to show what changed, newest first. Older ones are listed without changes. */
 const COMPARED_VERSIONS = 30;
-const DIFF_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'labels', 'due', 'design', 'rank'] as const;
+const DIFF_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'labels', 'due', 'design', 'parent', 'rank'] as const;
 /** Fields that name someone: changes show them as { type, id, name }. */
 const REF_FIELDS: ReadonlySet<string> = new Set(['assignee', 'reviewer']);
 
 const toAuthorDto = (author: Author | null | undefined): AuthorDto | null =>
   author ? { userId: author.userId, name: author.name, agent: author.agent ?? null } : null;
 
-const toCommentDto = (comment: TaskComment): CommentDto => ({
+/** A comment, its author with its run and that run's lead (`leads`: the leads of the runs in hand). */
+const toCommentDto = (comment: TaskComment, leads: ReadonlyMap<string, RunLead> = new Map()): CommentDto => ({
   id: comment.id,
   taskId: comment.taskId,
   content: comment.content,
-  author: { userId: comment.authorUserId ?? '', name: comment.authorName, agent: comment.authorAgent },
+  author: withLead({ userId: comment.authorUserId ?? '', name: comment.authorName, agent: comment.authorAgent }, comment.runId, leads),
   createdAt: comment.createdAt,
 });
 
@@ -161,13 +165,48 @@ function lastRunOf(row: Partial<TaskRow>): TaskLastRunDto | null {
   return { status: row.last_run_status as TaskLastRunDto['status'], changedFiles: Number(row.last_run_changed_files ?? 0) };
 }
 
+/** Whether the reader reaches a team folder (its share root), for the parent task's title. */
+export type RootReach = (rootId: string) => boolean;
+
+/**
+ * The task whose run started this task's agent (the front matter's `parent`), with its title when
+ * the reader reaches its team folder: by default only within the task's own team folder, where
+ * whoever sees the task sees its parent too.
+ */
+function parentOf(
+  parent: string | null | undefined,
+  found: { title: string | null; rootId: string | null } | null,
+  ownRootId: string,
+  reach?: RootReach,
+): TaskParentDto | null {
+  if (!parent) return null;
+  const reached = !!found?.rootId && (reach ? reach(found.rootId) : found.rootId === ownRootId);
+  return { id: parent, title: reached ? (found?.title ?? null) : null };
+}
+
+/**
+ * The task's newest run that a lead started (contracts/agent-swarms.md, "Task"). A chat lead's
+ * chat is never named: `leadTaskId` is null for it, and for a local agent's.
+ */
+function helperOfRow(row: Partial<TaskRow>): TaskHelperOfDto | null {
+  if (!row.owns_id || !row.helper_run_id || !row.helper_swarm_id) return null;
+  const agent = row.helper_lead_agent ?? {};
+  return {
+    runId: row.helper_run_id,
+    swarmId: row.helper_swarm_id,
+    leadAgent: { id: String(agent.id ?? ''), name: String(agent.name ?? '') },
+    leadTaskId: row.helper_lead_task_id ?? null,
+    startedFor: personName(row.helper_person_name, row.helper_person_email),
+  };
+}
+
 /** Where a task's agent works: the project folder, or the team folder for a task without a project. */
 export interface TaskFolder {
   path: string;
   kind: 'project' | 'team' | 'folder';
 }
 
-export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
+export function toTaskSummary(row: TaskRow, refs: RefResolver, reach?: RootReach): TaskSummaryDto {
   return {
     id: row.task_id,
     title: row.title,
@@ -178,6 +217,8 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
     labels: row.labels ?? [],
     due: row.due,
     design: row.design ?? null,
+    parent: parentOf(row.parent, { title: row.parent_title ?? null, rootId: row.parent_root_id ?? null }, row.root_id, reach),
+    helperOf: helperOfRow(row),
     rank: row.rank,
     teamId: row.team_id,
     projectId: row.project_id,
@@ -190,6 +231,8 @@ export function toTaskSummary(row: TaskRow, refs: RefResolver): TaskSummaryDto {
     unreadFields: (row.unread_fields ?? []) as TaskField[],
     running: runningOf(row),
     lastRun: lastRunOf(row),
+    createdAt: row.created_at ? new Date(row.created_at) : null,
+    createdBy: toAuthorDto(row.created_by),
   };
 }
 
@@ -250,11 +293,12 @@ export class TasksService {
       assignee: query.assignee === 'me' ? `user:${actor.userId}` : query.assignee,
       startedBy: query.startedBy === 'me' ? `user:${actor.userId}` : query.startedBy,
       q: query.q,
+      parent: query.parent === undefined ? undefined : this.parentFilter(query.parent),
       limit,
       withTotal: limit !== undefined,
     });
     const total = limit === undefined ? rows.length : Number(rows[0]?.total_count ?? 0);
-    return { tasks: await this.summaries(rows), total };
+    return { tasks: await this.summaries(rows, scope), total };
   }
 
   /** One task, read from its file. */
@@ -264,7 +308,7 @@ export class TasksService {
     const storage = await this.files.as(actor, scope.workspaceId);
     try {
       const read = await this.read(storage, row);
-      return await this.taskFromFile(scope.workspaceId, read, row);
+      return await this.taskFromFile(scope.workspaceId, read, row, (rootId) => this.access.canReach(scope, rootId));
     } catch (error) {
       throw storageProblem(error, row.task_id!);
     }
@@ -296,17 +340,25 @@ export class TasksService {
       const placed = await this.runLocations.fieldsFor(ran);
       // Versions a fix run saved say so (contracts/agent-runs.md, "Fix with agent").
       const fixes = await this.fixRunsAmong(versions.map((v) => v.createdBy.runId));
+      // Which runs another run started, for "OpenCode, started by Claude Code for Alex Morgan" (contracts/tasks-api.md, "Shapes").
+      const leads = await runLeads(
+        (sql, params) => this.comments.manager.query(sql, params),
+        [...versions.map((v) => v.createdBy.runId), ...comments.map((c) => c.runId), ...ran.map((run) => run.id)],
+      );
       const items: ActivityItemDto[] = [
         ...versions.map((v) => ({
           type: 'version' as const,
           at: new Date(v.createdAt),
-          by: toAuthorDto(v.createdBy)!,
+          by: withLead(toAuthorDto(v.createdBy)!, v.createdBy.runId, leads),
           version: v.version,
           restoredFrom: v.restoredFrom ?? null,
           ...(v.createdBy.runId && fixes.has(v.createdBy.runId) ? { fixed: true } : {}),
           changes: null as ChangeDto[] | null,
         })),
-        ...comments.map((c) => ({ type: 'comment' as const, at: c.createdAt, by: toCommentDto(c).author, comment: toCommentDto(c) })),
+        ...comments.map((c) => {
+          const comment = toCommentDto(c, leads);
+          return { type: 'comment' as const, at: c.createdAt, by: comment.author, comment };
+        }),
         ...runs.map((found, index) => {
           const run = ran[index]!;
           const name = personName(found.person_name, found.person_email);
@@ -314,7 +366,7 @@ export class TasksService {
           return {
             type: 'run' as const,
             at: new Date(run.createdAt),
-            by: { userId: run.startedBy, name, agent: { id: run.agent.id, name: run.agent.name } },
+            by: withLead({ userId: run.startedBy, name, agent: { id: run.agent.id, name: run.agent.name } }, run.id, leads),
             run: hidden.has(run.id) ? { ...dto, summary: null, error: null } : dto,
           };
         }),
@@ -364,8 +416,14 @@ export class TasksService {
 
   // --- changing --------------------------------------------------------------------------------
 
-  /** Writes a new task file, tasks/<KEY>-<n> <Title>.md, and gives the task its ID. */
-  async create(acting: Acting, workspaceId: string, input: CreateTaskDto): Promise<TaskDto> {
+  /**
+   * Writes a new task file, tasks/<KEY>-<n> <Title>.md, and gives the task its ID. `parent`: the
+   * task whose run started this one's agent (start_helpers only: never a REST body field), written
+   * in the front matter as `parent: DEV-12`.
+   */
+  async create(acting: Acting, workspaceId: string, input: CreateTaskDto, options: { parent?: string | null } = {}): Promise<TaskDto> {
+    const parent = options.parent ? parseTaskId(options.parent)?.id : null;
+    if (options.parent && !parent) throw invalid('parent must be a task ID such as DEV-12.');
     const scope = await this.access.scope(acting.actor, workspaceId);
     const team = await this.access.team(scope, input.teamId);
     const project = input.projectId ? await this.projectIn(scope, input.projectId, team) : null;
@@ -390,6 +448,7 @@ export class TasksService {
           labels: input.labels ?? [],
           due: input.due ?? null,
           design,
+          parent: parent ?? null,
           rank,
         },
         input.description ?? '',
@@ -445,11 +504,13 @@ export class TasksService {
         authorUserId: acting.actor.userId,
         authorName: displayName(acting.actor),
         authorAgent: acting.agent ?? actorAgent(acting.actor),
+        // The run whose token wrote it, if any (contracts/tasks-api.md, "Shapes").
+        runId: acting.actor.run?.id ?? null,
         ...(createdAt ? { createdAt } : {}),
       }),
     );
     this.searchIndex.commentAdded(comment.id);
-    return toCommentDto(comment);
+    return toCommentDto(comment, await runLeads((sql, params) => this.comments.manager.query(sql, params), [comment.runId]));
   }
 
   /** Rebuilds the workspace's index from the files, in the background (owners and admins). */
@@ -633,7 +694,7 @@ export class TasksService {
       statuses: ['in_review'],
       startedBy: `user:${userId}`,
     });
-    return this.summaries(rows);
+    return this.summaries(rows, scope);
   }
 
   // --- helpers ---------------------------------------------------------------------------------
@@ -767,6 +828,7 @@ export class TasksService {
     workspaceId: string,
     read: ReadFile,
     row: Pick<TaskRow, 'created_at' | 'created_by'> & Partial<TaskRow>,
+    reach?: RootReach,
   ): Promise<TaskDto> {
     const parsed =
       read.text === null
@@ -778,9 +840,15 @@ export class TasksService {
       view = await this.index.writeTask({ ...fileRefOf(workspaceId, read.node), version: read.version }, parsed);
     }
     view ??= showTask(parsed, read.version, lastGoodOf(row)).view;
-    const [place, refs] = await Promise.all([
+    const [place, refs, parentRow] = await Promise.all([
       this.index.placeOf(workspaceId, read.node.rootId, read.node.path),
       this.access.refs([view.assignee, view.reviewer, view.startedBy]),
+      // The parent's title: from the row when it read the same parent, else from the parent's own row.
+      view.parent && row.parent === view.parent && row.parent_root_id !== undefined
+        ? Promise.resolve({ title: row.parent_title ?? null, rootId: row.parent_root_id ?? null })
+        : view.parent
+          ? this.index.findTask(workspaceId, view.parent, null, { owner: true }).then((found) => (found ? { title: found.title, rootId: found.root_id } : null))
+          : Promise.resolve(null),
     ]);
     return {
       id: view.id,
@@ -792,6 +860,8 @@ export class TasksService {
       labels: view.labels,
       due: view.due,
       design: view.design,
+      parent: parentOf(view.parent, parentRow, read.node.rootId, reach),
+      helperOf: helperOfRow(row),
       rank: view.rank,
       teamId: place.teamId,
       projectId: place.projectId,
@@ -813,9 +883,17 @@ export class TasksService {
     };
   }
 
-  private async summaries(rows: TaskRow[]): Promise<TaskSummaryDto[]> {
+  private async summaries(rows: TaskRow[], scope?: TaskScope): Promise<TaskSummaryDto[]> {
     const refs = await this.access.refs(rows.flatMap((row) => [row.assignee, row.reviewer]));
-    return rows.map((row) => toTaskSummary(row, refs));
+    const reach: RootReach | undefined = scope ? (rootId) => this.access.canReach(scope, rootId) : undefined;
+    return rows.map((row) => toTaskSummary(row, refs, reach));
+  }
+
+  /** `?parent=`: a task ID, in its plain form. */
+  private parentFilter(value: string): string {
+    const id = parseTaskId(value)?.id;
+    if (!id) throw invalid('parent must be a task ID such as DEV-12.');
+    return id;
   }
 
   /**

@@ -3,7 +3,7 @@ import { reconnectMessage } from '../plugin-events.service.js';
 
 describe('what an account that needs reconnecting says', () => {
   it('says a provider whose connector went is to be connected again once it is back, by its name', () => {
-    expect(reconnectMessage('engine_changed', 'slack')).toBe('Otterflo Cloud changed how it connects Slack, so this sign-in ended. Reconnect Slack when it’s back in Settings › Plugins.');
+    expect(reconnectMessage('engine_changed', 'slack')).toBe('Otterflo Cloud changed how it connects Slack, so this sign-in ended. Reconnect Slack when it’s back in Plugins.');
     expect(reconnectMessage('engine_changed', 'google-ads')).toContain('Reconnect Google Ads when it’s back');
     expect(reconnectMessage('engine_changed', 'notion')).toContain('connects Notion');
   });

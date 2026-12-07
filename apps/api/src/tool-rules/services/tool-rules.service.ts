@@ -112,9 +112,14 @@ export class ToolRulesService {
     if (BUTTON_TOOLS.has(input.tool) && input.rule === 'ask') {
       throw invalid(`${input.tool} can only be Allowed or Off: pressing its button is the ask.`);
     }
-    // Secrets in chats ask each time (contracts/secrets.md, "Chats").
+    // Secrets in chats ask each time (contracts/secrets.md, "Chats"), and so does deleting a chat
+    // (contracts/product-api.md, "Pin, archive and delete").
     if (ASK_ONLY_TOOLS.has(input.tool) && input.rule === 'allowed') {
-      throw invalid(`${input.tool} can only be Ask or Off: a chat asks each time before a run gets a secret.`);
+      throw invalid(
+        input.tool === 'delete_chat'
+          ? 'delete_chat can only be Ask or Off: deleting a chat for everyone asks each time.'
+          : `${input.tool} can only be Ask or Off: a chat asks each time before a run gets a secret.`,
+      );
     }
     if (input.personal) {
       await this.access.membership(actor, workspaceId);

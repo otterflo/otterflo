@@ -1218,6 +1218,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
         workspace_id: ws.clone(),
         storage_url: storage_url.clone(),
         write_under: Some(folder.clone()),
+        write_scope: Vec::new(),
         callbacks: Arc::new(Heard::default()),
         host: None,
     };
@@ -1253,6 +1254,7 @@ async fn mount_view_in(box_dyn: Arc<dyn Sandbox>, public_url: &str) -> View {
         agent_files: None,
         session: None,
         images: Vec::new(),
+        swarm: None,
     };
     let mounting = Instant::now();
     let mounted = workspace_view::mount(box_dyn, view, "claude-code", &harness_run)

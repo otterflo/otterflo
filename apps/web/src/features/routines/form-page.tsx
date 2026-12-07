@@ -66,6 +66,8 @@ import {
   updateInput,
   type RoutineDraft,
 } from "./form";
+import { LANE_LIMITS, lanesPatch } from "./lanes";
+import { KeeperEditor, LanesEditor } from "./lanes-editor";
 import type { NewRoutineSearch } from "./paths";
 import { draftFromProposal, findTeam, readProposal } from "./proposal";
 import { TRIGGER_ICONS } from "./bits";
@@ -74,6 +76,7 @@ import { PluginPicker, PluginTriggerCard } from "./plugin-editor";
 import { Segmented, TriggerEditor } from "./trigger-editors";
 import { MAX_TRIGGERS, newTrigger, type TriggerDraft } from "./triggers";
 import type { Routine, RunMode } from "./types";
+import { AgentsItMayStart } from "@/features/swarms/routine-field";
 
 /*
  * A new routine, and its owner's editor (W49): a name and its folder, the instruction, the agent
@@ -445,9 +448,20 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
               <FieldProblem message={shownProblems.find((problem) => problem.field === "triggers" && !problem.triggerKey)?.message} />
             </Section>
 
+            <Section title="Lanes" note={draft.lanes.length ? `${draft.lanes.length} · a run in each folder at every firing` : "Optional · run it for each of several folders"}>
+              <LanesEditor lanes={draft.lanes} teams={teams} problems={shownProblems} onChange={(lanes) => set(lanesPatch(draft, lanes))} />
+              <FieldProblem message={problemFor("lanes")} />
+            </Section>
+
             <Section title="Each run">
               <EachRun draft={draft} folderName={folderName} ownerName={me.user.name} teamKey={team?.key} onChange={set} problem={problemFor("taskTitle")} />
             </Section>
+
+            {draft.action === "task" || draft.keeper.userId ? (
+              <Section title="Keeper" note="Who keeps what it makes, and by when">
+                <KeeperEditor keeper={draft.keeper} lanes={draft.lanes.length} problem={problemFor("keeper")} onChange={(keeper) => set({ keeper })} />
+              </Section>
+            ) : null}
 
             <Section title="Limits">
               <div className="flex flex-col rounded-lg border border-border">
@@ -495,17 +509,25 @@ function RoutineForm({ initial, routine }: { initial: RoutineDraft; routine: Rou
                     {serverError?.field === "budget" ? serverError.message : (problemFor("budget") ?? `Your role may give one run at most ${formatCents(roleCap ?? 0)}.`)}
                   </p>
                 ) : null}
+                {draft.lanes.length ? (
+                  <LimitRow title="Lanes at once" note="Lanes past it wait for a free slot">
+                    <Stepper label="Lanes at once" value={draft.maxLanesAtOnce} min={1} max={LANE_LIMITS.maxLanesAtOnce} onChange={(maxLanesAtOnce) => set({ maxLanesAtOnce })} />
+                  </LimitRow>
+                ) : null}
                 <LimitRow
                   title="Runs per day"
                   note={
                     <span className="flex items-center gap-1">
                       <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-                      One run at a time. A firing during a run is skipped.
+                      {draft.lanes.length ? "Each lane's run counts. One run at a time in each lane." : "One run at a time. A firing during a run is skipped."}
                     </span>
                   }
                 >
                   <Stepper value={draft.maxRunsPerDay} min={1} max={LIMITS.maxRunsPerDay} onChange={(maxRunsPerDay) => set({ maxRunsPerDay })} />
                 </LimitRow>
+                {problemFor("maxRunsPerDay") ? <p className="border-t border-border px-3 py-1.5 text-xs text-destructive">{problemFor("maxRunsPerDay")}</p> : null}
+                {/* Agents each run may start (features/swarms): none until its owner says. */}
+                <AgentsItMayStart value={draft.maxHelpers ?? 0} onChange={(maxHelpers) => set({ maxHelpers })} routine={routine} />
               </div>
             </Section>
           </div>
@@ -548,7 +570,7 @@ function LimitRow({ title, note, children }: { title: string; note: ReactNode; c
   );
 }
 
-function Stepper({ value, min, max, onChange }: { value: number; min: number; max: number; onChange: (value: number) => void }) {
+function Stepper({ label = "Runs per day", value, min, max, onChange }: { label?: string; value: number; min: number; max: number; onChange: (value: number) => void }) {
   const [text, setText] = useState(String(value));
   useEffect(() => setText(String(value)), [value]);
   const commit = (raw: string) => {
@@ -557,12 +579,12 @@ function Stepper({ value, min, max, onChange }: { value: number; min: number; ma
     else setText(String(value));
   };
   return (
-    <div className="flex h-7 items-center rounded-md border border-input bg-field" role="group" aria-label="Runs per day">
+    <div className="flex h-7 items-center rounded-md border border-input bg-field" role="group" aria-label={label}>
       <button type="button" aria-label="One fewer" disabled={value <= min} onClick={() => onChange(value - 1)} className="flex size-7 items-center justify-center rounded-l-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent disabled:opacity-40">
         <HugeiconsIcon icon={MinusSignIcon} strokeWidth={2} className="size-3.5" />
       </button>
       <input
-        aria-label="Runs per day"
+        aria-label={label}
         inputMode="numeric"
         value={text}
         onChange={(event) => setText(event.target.value)}
@@ -827,16 +849,21 @@ function EachRun({
   onChange: (patch: Partial<RoutineDraft>) => void;
   problem?: string;
 }) {
+  // Lanes run as tasks: a chat holds one run at a time (contracts/routines.md, "Lanes").
+  const lanes = draft.lanes.length > 0;
   const card = (kind: "chat" | "task", title: string, badge: string | null, picture: ReactNode) => {
     const on = draft.action === kind;
+    const off = lanes && kind === "chat";
     return (
       <button
         type="button"
         role="radio"
         aria-checked={on}
+        disabled={off}
+        title={off ? "A routine with lanes makes a task in each lane's folder" : undefined}
         onClick={() => onChange({ action: kind })}
         className={cn(
-          "flex min-h-24 flex-col gap-3 rounded-lg border p-3 text-left outline-none",
+          "flex min-h-24 flex-col gap-3 rounded-lg border p-3 text-left outline-none disabled:opacity-50",
           on ? "border-primary/40 bg-tint/60 hover:bg-tint focus-visible:bg-tint" : "border-border bg-background hover:bg-accent/50 focus-visible:border-border-focus",
         )}
       >
@@ -874,7 +901,7 @@ function EachRun({
         )}
         {card(
           "task",
-          "Creates a task and starts it",
+          lanes ? "Creates a task in each lane and starts it" : "Creates a task and starts it",
           null,
           <>
             <span className="flex size-5 items-center justify-center rounded-[5px] border border-border bg-background">
@@ -921,7 +948,14 @@ function EachRun({
           </div>
           <p className="pl-23 text-xs text-muted-foreground">
             <code className="font-mono">{"{{routine}}"}</code>, <code className="font-mono">{"{{date}}"}</code>, <code className="font-mono">{"{{time}}"}</code> and{" "}
-            <code className="font-mono">{"{{trigger}}"}</code> are filled in. Tasks go on {folderName}'s board and land In review for you.
+            <code className="font-mono">{"{{trigger}}"}</code> are filled in.{" "}
+            {lanes ? (
+              <>
+                <code className="font-mono">{"{{lane}}"}</code> is the lane's name. Each lane's task goes on its own folder's board and lands In review for its keeper.
+              </>
+            ) : (
+              <>Tasks go on {folderName}'s board and land In review for {draft.keeper.userId ? "the keeper" : "you"}.</>
+            )}
           </p>
           <FieldProblem message={problem} className="pl-23" />
           <div className="flex items-start gap-3">

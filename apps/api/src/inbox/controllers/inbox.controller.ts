@@ -26,7 +26,7 @@ export class InboxController {
   @ApiOperation({
     summary: "The caller's reviews, for the Inbox",
     description:
-      'Their runs that ended with changed files, and task runs that put their task in review, newest first. Each says how many of its ' +
+      'Their runs that ended with changed files (a fix run with its `path`), and task runs that put their task in review, newest first. Each says how many of its ' +
       'files the caller kept or rewound, the lines it changed, and whether it is handled: marked done, or every file kept or rewound.',
   })
   @ApiOkResponse({ type: InboxReviewDto, isArray: true })

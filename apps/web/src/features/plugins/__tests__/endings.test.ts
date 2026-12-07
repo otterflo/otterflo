@@ -16,7 +16,7 @@ describe("the sign-in tab that stays open (W150)", () => {
       provider: "notion",
       title: "Notion is connected",
       line: "Otterflo has it. You can close this tab.",
-      back: "/w/acme/settings/plugins",
+      back: "/w/acme/plugins",
     });
     expect(returnPage("?flow=f1&status=failed&provider=notion&name=Notion&workspace=acme")).toMatchObject({
       kind: "failed",
@@ -40,7 +40,7 @@ describe("the sign-in tab that stays open (W150)", () => {
     expect(connected).toContain("Notion is connected");
     expect(connected).toContain('data-provider="notion"');
     expect(connected).toContain("bg-success");
-    expect(connected).toContain('href="/w/acme/settings/plugins"');
+    expect(connected).toContain('href="/w/acme/plugins"');
     expect(connected).toContain("⌘W closes it");
     expect(connected).toContain('aria-label="Otterflo"');
     const error = html("?status=failed&provider=notion&name=Notion&workspace=acme");

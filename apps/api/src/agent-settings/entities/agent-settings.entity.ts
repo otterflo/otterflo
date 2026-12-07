@@ -1,6 +1,7 @@
 import { Check, Column, Entity, JoinColumn, OneToOne, PrimaryColumn, type Relation, UpdateDateColumn } from 'typeorm';
 import { RUN_MODES, type RunBudget, type RunMode, type RunModel } from '../../runs/lib/run-types.js';
 import type { RunBudgetCapsSetting } from '../../spend/lib/spend-types.js';
+import type { StoredHelpersSettings } from '../../swarms/lib/limits.js';
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 
 /** A workspace's agent defaults. A workspace without a row uses the built-in defaults. */
@@ -49,6 +50,13 @@ export class AgentSettings {
    */
   @Column({ type: 'boolean', default: false })
   agentPosts: boolean;
+
+  /**
+   * Runs that start runs (contracts/agent-swarms.md, "Limits"): only the values changed from the
+   * defaults. Null: every default.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  helpers: StoredHelpersSettings | null;
 
   /** Agents turned off for this workspace, by id. Agents added to the registry later start on. */
   @Column({ type: 'jsonb', default: () => "'[]'" })

@@ -33,6 +33,8 @@ export interface RunStreamOptions {
   /** The API sends a comment every 25 s; nothing for this long means the link is dead. */
   idleTimeoutMs?: number;
   random?: () => number;
+  /** The clock that dates events the server sends without a time (ms). */
+  now?: () => number;
 }
 
 /** `…/v1/runs/:runId/events?since=<seq>`. */
@@ -52,6 +54,7 @@ export class RunStreamClient {
   readonly #maxDelay: number;
   readonly #idleTimeout: number;
   readonly #random: () => number;
+  readonly #now: () => number;
 
   #status: RunStreamStatus = "idle";
   #running = false;
@@ -70,6 +73,7 @@ export class RunStreamClient {
     this.#maxDelay = options.backoff?.maxMs ?? 15_000;
     this.#idleTimeout = options.idleTimeoutMs ?? 60_000;
     this.#random = options.random ?? Math.random;
+    this.#now = options.now ?? Date.now;
   }
 
   get status(): RunStreamStatus {
@@ -180,8 +184,11 @@ export class RunStreamClient {
       typeof (parsed as { seq?: unknown } | null)?.seq === "number" ? (parsed as { seq: number }).seq : Number(id ?? Number.NaN);
     if (Number.isInteger(seq) && seq <= Math.max(this.#seen, this.#options.getSince())) return false;
     if (Number.isInteger(seq)) this.#seen = Math.max(this.#seen, seq);
-    const event = parseRunEvent(name, parsed);
-    if (!event) return false;
+    const parsedEvent = parseRunEvent(name, parsed);
+    if (!parsedEvent) return false;
+    // When it happened: the server's time when it sends one, else now, as this tab reads it
+    // (how long the agent thought counts from these).
+    const event: RunEvent = parsedEvent.at === undefined ? { ...parsedEvent, at: this.#now() } : parsedEvent;
     try {
       this.#options.onEvent(event);
     } catch (error) {

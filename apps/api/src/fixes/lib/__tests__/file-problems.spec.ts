@@ -39,13 +39,13 @@ describe('manifestProblem', () => {
 });
 
 describe('artboardProblem', () => {
-  const clean = { name: 'Instagram post', removed: [], warnings: [], size: null };
+  const clean = { name: 'Instagram post', removed: [], size: null };
 
   it('is null when nothing is wrong', () => {
     expect(artboardProblem(clean)).toBeNull();
   });
 
-  it('says what the cleanup took out, the off-brand colors and fonts, and a preset size it lost', () => {
+  it('says what the cleanup took out and a preset size it lost, never colors or fonts outside the kit', () => {
     const problem = artboardProblem({
       name: 'Instagram post',
       removed: [
@@ -53,15 +53,11 @@ describe('artboardProblem', () => {
         { what: 'attribute', name: 'onclick', oid: 'a1b2c3' },
         { what: 'attribute', name: 'onclick', oid: 'd4e5f6' },
       ],
-      warnings: [
-        { kind: 'off-brand-color', oid: 'a1b2c3', value: '#3B82F6', suggestion: 'var(--brand-primary)' },
-        { kind: 'off-brand-font', oid: 'd4e5f6', value: 'Comic Sans MS', suggestion: 'var(--brand-font-display)' },
-      ],
       size: { artboard: 'k3f9x2ab', name: 'Instagram post', preset: 'instagram-post', expected: { width: 1080, height: 1080 }, actual: { width: 1000, height: 1000 } },
     });
     expect(problem).toBe(
       'The artboard "Instagram post" doesn\'t pass its checks. The cleanup took out the <script> element and the onclick attribute, which a design can\'t hold. ' +
-        "It uses a color (#3B82F6) and a font (Comic Sans MS) the brand kit doesn't have. It is 1000×1000, but its preset instagram-post is 1080×1080.",
+        'It is 1000×1000, but its preset instagram-post is 1080×1080.',
     );
   });
 

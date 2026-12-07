@@ -26,16 +26,18 @@ import {
   type FiringPlugin,
   type FiringStatus,
   type GithubFiring,
+  GOING_RUN_SQL,
   LIMITS,
-  type PausedReason,
+  type NoticeReason,
   type SkipReason,
 } from '../lib/routine-types.js';
-import { routineInstruction, type FiringContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
+import { routineInstruction, type FiringContext, firingContext, firingSummary, renderTemplate, taskTitle, whatFiredIt } from '../lib/trigger-text.js';
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
 import { RoutineFoldersService, type FolderRef } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
+import { RoutineLaneRunsService } from './routine-lane-runs.service.js';
 import { actorFor, RoutinesService, lockRoutine } from './routines.service.js';
 
 /** A firing to record: what fired, and when. */
@@ -72,6 +74,9 @@ interface Outcome {
   runId?: string | null;
 }
 
+/** The routine's chat was deleted between the check and its lock. */
+class ChatGone extends Error {}
+
 /** A firing that can't start yet, for a reason the firing records. */
 class Skip extends Error {
   constructor(
@@ -80,25 +85,6 @@ class Skip extends Error {
   ) {
     super(message);
   }
-}
-
-/** The firing's slot of the RoutineFiring row as the agent's text needs it. */
-function contextOf(firing: RoutineFiring, routine: Routine, byName: string | null): FiringContext {
-  const schedule = firing.triggerId ? routine.triggers.find((trigger) => trigger.id === firing.triggerId && trigger.kind === 'schedule') : undefined;
-  return {
-    kind: firing.triggerKind,
-    routineName: routine.name,
-    receivedAt: firing.receivedAt,
-    scheduledFor: firing.scheduledFor,
-    cron: schedule?.kind === 'schedule' ? schedule.cron : null,
-    timeZone: schedule?.kind === 'schedule' ? schedule.timeZone : null,
-    changes: firing.changes,
-    total: firing.total,
-    by: byName,
-    payload: firing.payload,
-    github: firing.github,
-    plugin: firing.plugin,
-  };
 }
 
 /**
@@ -122,6 +108,7 @@ export class RoutineFiringService implements OnModuleInit {
     private readonly searchIndex: SearchIndexService,
     private readonly streams: RunStreamsService,
     private readonly listening: RoutineListeningService,
+    private readonly laneRuns: RoutineLaneRunsService,
   ) {}
 
   onModuleInit(): void {
@@ -208,7 +195,7 @@ export class RoutineFiringService implements OnModuleInit {
    * The run is made, saved and queued before the lock goes.
    */
   async start(firingId: string): Promise<RoutineFiring | null> {
-    return this.dataSource.transaction(async (tx) => {
+    const started = await this.dataSource.transaction(async (tx) => {
       const pending = await tx.findOneBy(RoutineFiring, { id: firingId });
       if (!pending) return null;
       await lockRoutine(tx, pending.routineId);
@@ -228,7 +215,23 @@ export class RoutineFiringService implements OnModuleInit {
         { status: outcome.status, reason: outcome.reason ?? null, error: outcome.error ?? null, runId: outcome.runId ?? null },
       );
       if (outcome.status === 'failed_to_start') await this.countFailure(tx, routine.id, outcome.error ?? null);
+      // A routine with a keeper and no lanes: its run is the keeper's result (contracts/routines.md, "Keeper").
+      if (outcome.runId) await this.laneRuns.recordKept(tx, routine, firing, outcome.runId);
       return tx.findOneBy(RoutineFiring, { id: firing.id });
+    });
+    // A firing with lanes recorded them; as many as fit start now (contracts/routines.md, "A firing with lanes").
+    if (started?.status !== 'started' || started.runId) return started;
+    await this.startLanes(started.routineId);
+    return this.dataSource.manager.findOneBy(RoutineFiring, { id: firingId });
+  }
+
+  /** Starts a routine's queued lanes while it has free slots; each one that fails to start counts toward the three failures. */
+  async startLanes(routineId: string): Promise<void> {
+    const failures = await this.laneRuns.startQueued(routineId);
+    if (!failures.length) return;
+    await this.dataSource.transaction(async (tx) => {
+      await lockRoutine(tx, routineId);
+      for (const failure of failures) await this.countFailure(tx, routineId, failure.error);
     });
   }
 
@@ -239,14 +242,14 @@ export class RoutineFiringService implements OnModuleInit {
     // A suspended workspace's firings are skipped, never failures: the routine isn't turned off for them.
     if (error instanceof AppError && error.code === 'workspace_suspended') return { status: 'skipped', reason: 'suspended', error: error.message };
     // A run that was made but couldn't be queued failed already; the firing names it.
-    const rows: Array<{ id: string }> = await this.dataSource.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 LIMIT 1`, [firingId]);
+    const rows: Array<{ id: string }> = await this.dataSource.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 AND "parent_run_id" IS NULL LIMIT 1`, [firingId]);
     if (error instanceof AppError) return { status: 'failed_to_start', error: error.message, runId: rows[0]?.id ?? null };
     this.logger.error(`Firing ${firingId} could not start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
     return { status: 'failed_to_start', error: 'Something went wrong while starting the run.', runId: rows[0]?.id ?? null };
   }
 
-  /** The checks, in order, then the run. Returns the run's id; throws Skip or the start's error. */
-  private async startRun(tx: EntityManager, routine: Routine, firing: RoutineFiring): Promise<string> {
+  /** The checks, in order, then the run. Returns the run's id (null for a firing with lanes); throws Skip or the start's error. */
+  private async startRun(tx: EntityManager, routine: Routine, firing: RoutineFiring): Promise<string | null> {
     if (routine.state === 'paused' && firing.triggerKind !== 'manual') throw new Skip('paused');
     const owner = await tx.findOneBy(User, { id: routine.ownerId });
     const reach = await this.folders.reach(routine.workspaceId, routine.ownerId, tx);
@@ -264,19 +267,31 @@ export class RoutineFiringService implements OnModuleInit {
       await this.pause(tx, routine, 'lost_access', `Paused: ${ownerName} can no longer open ${folder.path}.`);
       throw new Skip('lost_access', `${ownerName} can no longer open ${folder.path}.`);
     }
-    const busy: unknown[] = await tx.query(
-      `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ('queued', 'running', 'waiting_approval')
-       UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ('queued', 'running', 'waiting_approval')
-       LIMIT 1`,
-      [routine.id, routine.action.kind === 'chat' ? routine.chatId : null],
-    );
+    // A routine with lanes is one run at a time per lane (RoutineLaneRunsService.fanOut).
+    const busy: unknown[] = routine.lanes.length
+      ? []
+      : await tx.query(
+          `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ${GOING_RUN_SQL}
+           UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ${GOING_RUN_SQL}
+           LIMIT 1`,
+          [routine.id, routine.action.kind === 'chat' ? routine.chatId : null],
+        );
     if (busy.length) throw new Skip('still_running');
+    // The runs its firings started: the agents they started count toward `maxHelpers` instead.
     const today: Array<{ count: number }> = await tx.query(
       `SELECT count(*)::int AS "count" FROM "runs"
-       WHERE "routine_id" = $1 AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
+       WHERE "routine_id" = $1 AND "parent_run_id" IS NULL AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
       [routine.id],
     );
-    if ((today[0]?.count ?? 0) >= routine.maxRunsPerDay) throw new Skip('daily_limit');
+    // Every lane's run counts, and the lanes still waiting to start: all of a firing's lanes fit, or none start.
+    const lanes = routine.lanes.length ? routine.lanes.length + (await this.laneRuns.waitingToStart(tx, routine.id)) : 1;
+    if ((today[0]?.count ?? 0) + lanes > routine.maxRunsPerDay) throw new Skip('daily_limit');
+    if (routine.lanes.length) {
+      // One result per lane; they start once this firing is saved (start, above).
+      const { skipped } = await this.laneRuns.fanOut(tx, routine, firing);
+      if (skipped) throw new Skip(skipped.reason, skipped.reason === 'still_running' ? '' : skipped.error);
+      return null;
+    }
 
     const settings = await this.settings.resolved(routine.workspaceId);
     const mode = cappedMode(routine.mode, settings.maxRunMode);
@@ -288,7 +303,7 @@ export class RoutineFiringService implements OnModuleInit {
     };
     const actor = actorFor(owner, routine.workspaceId);
     const byName = firing.byUserId ? (firing.byUserId === owner.id ? ownerName : await this.nameOf(firing.byUserId)) : null;
-    const ctx = contextOf(firing, routine, byName);
+    const ctx = firingContext(firing, routine, byName);
     const origin = { routineId: routine.id, firingId: firing.id };
     // A GitHub trigger follows up on its pull request's task, whatever the action (contracts/routines.md, "GitHub").
     if (firing.triggerKind === 'github') return this.startFollowUp(routine, actor, folder, firing, ctx, { mode, budget, origin });
@@ -346,21 +361,25 @@ export class RoutineFiringService implements OnModuleInit {
     ctx: FiringContext,
     options: { mode: Routine['mode']; budget: Partial<RunBudget>; origin: { routineId: string; firingId: string } },
   ): Promise<string> {
-    // The owner's chat; a new one when it was deleted, or isn't theirs.
-    let chatId = routine.chatId;
-    if (!(await this.routines.ownChat(tx, chatId, owner.userId))) {
-      chatId = await this.dataSource.transaction((chatTx) => this.routines.newChat(chatTx, routine.workspaceId, owner.userId, routine.name, routine.agent.id));
-      await tx.update(Routine, { id: routine.id }, { chatId });
-      this.searchIndex.chatChanged(chatId);
-    }
+    // The owner's chat; a new one when it was deleted, or isn't theirs. The routine takes a new chat
+    // only once its message and run are saved: pointing at the chat from this transaction first
+    // would hold a key lock on it that the message's own lock waits on.
+    const newChat = async () => {
+      const made = await this.dataSource.transaction((chatTx) => this.routines.newChat(chatTx, routine.workspaceId, owner.userId, routine.name, routine.agent.id));
+      this.searchIndex.chatChanged(made);
+      return made;
+    };
+    let chatId = (await this.routines.ownChat(tx, routine.chatId, owner.userId)) ? routine.chatId! : await newChat();
     const content = routineInstruction(routine.instruction, ctx);
-    const { message, run } = await this.dataSource.transaction(async (chatTx) => {
-      // Messages in one chat take turns, as people's do: one run at a time per chat.
-      await chatTx.findOne(Chat, { where: { id: chatId! }, lock: { mode: 'pessimistic_write' } });
-      if (await this.runs.activeInChat(chatId!, chatTx)) throw new Skip('still_running');
+    const post = () => this.dataSource.transaction(async (chatTx) => {
+      // Messages in one chat take turns, as people's do: one run at a time per chat; a deletion too.
+      const locked = await chatTx.findOne(Chat, { where: { id: chatId }, lock: { mode: 'pessimistic_write' } });
+      // Deleted since it was checked (contracts/product-api.md, "Pin, archive and delete").
+      if (!locked || locked.deletedAt) throw new ChatGone();
+      if (await this.runs.activeInChat(chatId, chatTx)) throw new Skip('still_running');
       const saved = await chatTx.save(
         chatTx.create(ChatMessage, {
-          chatId: chatId!,
+          chatId,
           role: 'user',
           content,
           attachments: [],
@@ -382,16 +401,27 @@ export class RoutineFiringService implements OnModuleInit {
           where: routine.agent.where ?? null,
           budget: options.budget,
           mode: options.mode,
-          chatId: chatId!,
+          chatId,
           messageId: saved.id,
           routine: options.origin,
         },
         chatTx,
       );
       await chatTx.update(ChatMessage, { id: saved.id }, { runId: created.id });
-      await chatTx.update(Chat, { id: chatId! }, { updatedAt: () => 'now()', agentId: routine.agent.id });
+      await chatTx.update(Chat, { id: chatId }, { updatedAt: () => 'now()', agentId: routine.agent.id });
       return { message: saved, run: created };
     });
+    let posted: Awaited<ReturnType<typeof post>>;
+    try {
+      posted = await post();
+    } catch (error) {
+      // Its chat was deleted as it fired: in a new chat, as for one deleted before.
+      if (!(error instanceof ChatGone)) throw error;
+      chatId = await newChat();
+      posted = await post();
+    }
+    if (chatId !== routine.chatId) await tx.update(Routine, { id: routine.id }, { chatId });
+    const { message, run } = posted;
     this.searchIndex.messagePosted(message.id);
     await this.noteUses(run.id, pluginAccounts(ctx));
     // When Redis is down the run fails at once and this throws: the firing fails to start, naming the run.
@@ -472,7 +502,7 @@ export class RoutineFiringService implements OnModuleInit {
    * Pauses a routine for a reason other than `manual`, with its Inbox item. A routine
    * whose owner left is paused for that even when it was paused already.
    */
-  async pause(manager: EntityManager, routine: Pick<Routine, 'id' | 'workspaceId' | 'ownerId'>, reason: Exclude<PausedReason, 'manual'>, message: string): Promise<boolean> {
+  async pause(manager: EntityManager, routine: Pick<Routine, 'id' | 'workspaceId' | 'ownerId'>, reason: Exclude<NoticeReason, 'manual'>, message: string): Promise<boolean> {
     const rows: Array<{ id: string }> = await manager.query(
       `UPDATE "routines" SET "state" = 'paused', "paused_reason" = $2, "paused_at" = now(), "paused_by" = NULL, "updated_at" = now()
        WHERE "id" = $1 AND ("state" = 'active' OR ($2 = 'owner_left' AND "paused_reason" IS DISTINCT FROM 'owner_left'))
@@ -512,20 +542,29 @@ export class RoutineFiringService implements OnModuleInit {
   /**
    * How a routine's run ended, counted once per run (the listener can be called again): a
    * finished run starts the count of failures over, a failed one adds to it, a stopped one
-   * changes nothing.
+   * changes nothing. An agent a run started (it carries the run's routine and firing) is its
+   * lead's to judge: only the lead's end counts (contracts/routines.md, "Agents its runs start").
    */
   private async runEnded(event: RunEndedEvent): Promise<void> {
-    const runs: Array<{ routine_id: string | null; firing_id: string | null; error: string | null }> = await this.dataSource.query(
-      `SELECT "routine_id", "firing_id", "error" FROM "runs" WHERE "id" = $1`,
+    const runs: Array<{ routine_id: string | null; firing_id: string | null; error: string | null; parent_run_id: string | null }> = await this.dataSource.query(
+      `SELECT "routine_id", "firing_id", "error", "parent_run_id" FROM "runs" WHERE "id" = $1`,
       [event.runId],
     );
     const run = runs[0];
-    if (!run?.routine_id || !run.firing_id) return;
+    if (!run?.routine_id || !run.firing_id || run.parent_run_id) return;
+    let lane = false;
     await this.dataSource.transaction(async (tx) => {
       await lockRoutine(tx, run.routine_id!);
-      const marked: unknown[] = await tx
-        .query(`UPDATE "routine_firings" SET "run_status" = $2 WHERE "id" = $1 AND "run_status" IS NULL RETURNING "id"`, [run.firing_id, event.status])
-        .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as unknown[]) : result));
+      // A lane's run is noted on its lane's result; any other on its firing (contracts/routines.md, "A firing with lanes").
+      const laneMark = await this.laneRuns.markEnded(tx, event.runId, event.status);
+      lane = laneMark !== null;
+      const marked: unknown[] = lane
+        ? laneMark === 'marked'
+          ? [event.runId]
+          : []
+        : await tx
+            .query(`UPDATE "routine_firings" SET "run_status" = $2 WHERE "id" = $1 AND "run_status" IS NULL RETURNING "id"`, [run.firing_id, event.status])
+            .then((result: unknown[]) => (Array.isArray(result[0]) ? (result[0] as unknown[]) : result));
       if (!marked.length) return;
       if (event.status === 'finished') {
         await tx.query(`UPDATE "routines" SET "consecutive_failures" = 0 WHERE "id" = $1`, [run.routine_id]);
@@ -533,6 +572,8 @@ export class RoutineFiringService implements OnModuleInit {
         await this.countFailure(tx, run.routine_id!, run.error ?? event.summary);
       }
     });
+    // Its slot is free: the routine's next queued lane starts.
+    if (lane) await this.startLanes(run.routine_id);
   }
 }
 

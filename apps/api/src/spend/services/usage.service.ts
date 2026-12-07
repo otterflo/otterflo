@@ -59,23 +59,116 @@ export class UsageService {
     const month = monthParam(monthValue);
     const own = membership.role === 'member';
     const rows: UsageRow[] = await this.dataSource.query(
-      `SELECT r."id", r."kind", r."chat_id", r."task_id", r."agent", r."model", r."status", r."usage", r."created_at",
+      // A deleted chat's runs keep counting, with no chat to open (contracts/product-api.md, "Pin, archive and delete").
+      `SELECT r."id", r."kind", CASE WHEN dc."deleted_at" IS NULL THEN r."chat_id" END AS "chat_id", r."task_id", r."agent", r."model", r."status", r."usage", r."created_at",
               s."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "person_name", s."team_id", tm."name" AS "team_name",
               s."money", s."spent_cents", s."held_cents", s."priced", s."settled_at"
        FROM "run_spend" s
        JOIN "runs" r ON r."id" = s."run_id"
+       LEFT JOIN "chats" dc ON dc."id" = r."chat_id"
        LEFT JOIN "users" u ON u."id" = s."user_id"
        LEFT JOIN "teams" tm ON tm."id" = s."team_id"
        WHERE s."workspace_id" = $1 AND s."month" = $2 AND ($3::uuid IS NULL OR s."user_id" = $3::uuid)`,
       [workspaceId, month, own ? actor.userId : null],
     );
-    const usage = summarize(rows, { month: monthKey(month), own, viewer: actor.userId });
+    const answers: AnswerRow[] = await this.dataSource.query(
+      `SELECT a."user_id", COALESCE(NULLIF(u."name", ''), u."email") AS "person_name", count(*)::int AS "count",
+              COALESCE(sum(a."spent_cents"), 0) AS "spent_cents", COALESCE(sum(a."held_cents"), 0) AS "held_cents",
+              COALESCE(sum(a."input_tokens"), 0)::bigint AS "input_tokens", COALESCE(sum(a."output_tokens"), 0)::bigint AS "output_tokens"
+       FROM "search_answers" a LEFT JOIN "users" u ON u."id" = a."user_id"
+       WHERE a."workspace_id" = $1 AND a."month" = $2 AND ($3::uuid IS NULL OR a."user_id" = $3::uuid)
+       GROUP BY a."user_id", u."name", u."email"`,
+      [workspaceId, month, own ? actor.userId : null],
+    );
+    const usage = withAnswers(summarize(rows, { month: monthKey(month), own, viewer: actor.userId }), answers);
+    // A lead's row rolls up the runs its tree started (contracts/spend.md, "Usage").
+    withTrees(usage, await this.trees(usage.topRuns.map((run) => run.runId)));
     // Otterflo's sandbox time, where this server counts it (contracts/run-locations.md, "What people see").
     if (this.sandboxTime.on) withSandboxTime(usage, await this.sandboxTime.month(workspaceId, monthKey(month), own ? actor.userId : null));
     // While the deployment includes models: the workspace's included allowance and what used it (contracts/spend.md, "Included AI").
     const included = await this.ledger.includedUsage(workspaceId, month);
     return included ? { ...usage, included } : usage;
   }
+
+  /**
+   * The runs each of these started, at any depth (its helpers, their retries and follow-ups, and
+   * theirs), with what all of them and the run itself cost, whatever month each started in.
+   */
+  private async trees(runIds: readonly string[]): Promise<Map<string, TreeTotals>> {
+    if (!runIds.length) return new Map();
+    const rows: Array<{ top: string; helpers: number; cost: string | null }> = await this.dataSource.query(
+      `WITH RECURSIVE "tree" AS (
+         SELECT r."id" AS "top", r."id" FROM "runs" r WHERE r."id" = ANY($1::uuid[])
+         UNION ALL
+         SELECT t."top", c."id" FROM "runs" c JOIN "tree" t ON c."parent_run_id" = t."id"
+       )
+       SELECT t."top", (count(*) - 1)::int AS "helpers", sum(CASE WHEN s."money" THEN s."spent_cents" ELSE 0 END) AS "cost"
+       FROM "tree" t LEFT JOIN "run_spend" s ON s."run_id" = t."id"
+       GROUP BY t."top"`,
+      [runIds],
+    );
+    return new Map(rows.map((row) => [row.top, { helpers: row.helpers, costCents: Number(row.cost ?? 0) }]));
+  }
+}
+
+/** What a run's tree started and cost. */
+export interface TreeTotals {
+  helpers: number;
+  costCents: number;
+}
+
+/** Puts each top run's tree on its row: 0 and its own cost for a run that started none. Exported for unit tests. */
+export function withTrees(usage: UsageDto, trees: ReadonlyMap<string, TreeTotals>): UsageDto {
+  for (const run of usage.topRuns) {
+    const tree = trees.get(run.runId);
+    run.helpers = tree?.helpers ?? 0;
+    run.treeCostCents = tree && tree.helpers > 0 ? cents(Math.max(tree.costCents, run.costCents)) : run.costCents;
+  }
+  return usage;
+}
+
+/** A month's search answers, by person. */
+interface AnswerRow {
+  user_id: string;
+  person_name: string | null;
+  count: number;
+  spent_cents: string;
+  held_cents: string;
+  input_tokens: string;
+  output_tokens: string;
+}
+
+/**
+ * Adds a month's search answers to its usage (contracts/spend.md, "Search answers"): `answers`, and
+ * their cost and tokens in the totals and their person's row, never in runs' counts. Exported for unit tests.
+ */
+export function withAnswers(usage: UsageDto, rows: readonly AnswerRow[]): UsageDto {
+  const answers = { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 };
+  for (const row of rows) {
+    const spent = Number(row.spent_cents);
+    const held = Number(row.held_cents);
+    const input = Number(row.input_tokens);
+    const output = Number(row.output_tokens);
+    answers.count += row.count;
+    answers.costCents = cents(answers.costCents + spent);
+    answers.heldCents = cents(answers.heldCents + held);
+    answers.inputTokens += input;
+    answers.outputTokens += output;
+    usage.totals.costCents = cents(usage.totals.costCents + spent);
+    usage.totals.heldCents = cents(usage.totals.heldCents + held);
+    usage.totals.inputTokens += input;
+    usage.totals.outputTokens += output;
+    let person = usage.byPerson.find((group) => group.person?.userId === row.user_id);
+    if (!person) {
+      person = { person: { userId: row.user_id, name: row.person_name ?? 'Former member' }, costCents: 0, inputTokens: 0, outputTokens: 0, runs: 0 };
+      usage.byPerson.push(person);
+    }
+    person.costCents = cents(person.costCents + spent);
+    person.inputTokens += input;
+    person.outputTokens += output;
+  }
+  usage.byPerson.sort((a, b) => b.costCents - a.costCents || b.runs - a.runs);
+  return { ...usage, answers };
 }
 
 /** Adds a month's sandbox time to its usage: the month's seconds, and each group's. Exported for unit tests. */
@@ -142,6 +235,9 @@ export function summarize(rows: UsageRow[], options: { month: string; own: boole
       outputTokens: run.outputTokens,
       createdAt: row.created_at,
       contentHidden,
+      // Filled in for the top runs, from their trees (withTrees).
+      helpers: 0,
+      treeCostCents: run.costCents,
     });
   }
   const sorted = (map: Map<string, UsageGroupDto>) => [...map.values()].sort((a, b) => b.costCents - a.costCents || b.runs - a.runs);
@@ -155,6 +251,7 @@ export function summarize(rows: UsageRow[], options: { month: string; own: boole
     byAgent: sorted(groups.agent),
     byModel: sorted(groups.model),
     topRuns: runs.slice(0, TOP_RUNS),
+    answers: { count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 },
   };
 }
 

@@ -11,10 +11,13 @@ import {
   type RunStatus,
   type RunUsage,
   type HiddenKind,
+  type PlanEntry,
   type StepStatus,
 } from "./run-types";
 import { withPlaceKept } from "@/features/run-locations/place-events";
 import type { PlanLimit } from "@/features/machines/plan-limit";
+import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
+import { followUpBlock, type FollowUpBlock } from "@/features/swarms/follow-ups";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -37,6 +40,26 @@ export interface StepView {
   hiddenKind?: HiddenKind;
   /** A chat's `query_source` or `describe_source` step: what it returned (W40), as the reader may see it. */
   answer?: StepAnswer;
+  /** The workspace paths it acted on, when the runner said (only those the reader can open). */
+  paths?: string[];
+  /** The tool's input, when the server sent it: for the step's details. */
+  input?: Record<string, unknown>;
+}
+
+/** The agent's thinking between two other things it did (`thought.delta`), as one block. */
+export interface ThoughtBlock {
+  kind: "thought";
+  key: string;
+  text: string;
+  /** When its first and last parts came (ms), when known: "Thought for 4s". */
+  startedAt: number | null;
+  endedAt: number | null;
+  /** Something else came after it: the agent stopped thinking. */
+  done: boolean;
+  /** In a shared chat: the folders its thinking drew on, which the reader can't open (no text then). */
+  hidden?: string[];
+  hiddenDataSources?: string[];
+  hiddenPlugins?: string[];
 }
 
 export type RunBlock =
@@ -54,7 +77,10 @@ export type RunBlock =
       hiddenPlugins?: string[];
     }
   | { kind: "steps"; key: string; steps: StepView[] }
-  | { kind: "approval"; key: string; approvalId: string };
+  | { kind: "approval"; key: string; approvalId: string }
+  /** On a helper's session: a message from its lead (`run.follow_up`). */
+  | FollowUpBlock
+  | ThoughtBlock;
 
 export interface RunState {
   runId: string;
@@ -70,6 +96,8 @@ export interface RunState {
   decidedBy: Readonly<Record<string, PersonRef | null>>;
   /** The running step each approval holds, for its "Waiting for you" row. */
   stepApproval: Readonly<Record<string, string>>;
+  /** The agent's plan as it last said (`plan.updated`); null before one, or when it is hidden from the reader. */
+  plan: readonly PlanEntry[] | null;
   summary: string | null;
   error: string | null;
   /** A run on the person's own Claude plan that hit its limit (`run.failed`'s `planLimit`). */
@@ -98,6 +126,8 @@ export interface RunState {
   stopping: boolean;
   /** Set by the store: answers on their way to the API, by approval id. */
   deciding: Readonly<Record<string, ApprovalDecision>>;
+  /** A lead: the agents it started, as its own events said (features/swarms/events.ts). */
+  swarm?: SwarmLive;
 }
 
 export function emptyRunState(runId: string): RunState {
@@ -110,6 +140,7 @@ export function emptyRunState(runId: string): RunState {
     approvals: {},
     decidedBy: {},
     stepApproval: {},
+    plan: null,
     summary: null,
     error: null,
     planLimit: null,
@@ -132,7 +163,7 @@ export function emptyRunState(runId: string): RunState {
 function rank(status: RunStatus | null): number {
   if (status === null) return -1;
   if (status === "queued") return 0;
-  if (status === "running" || status === "waiting_approval") return 1;
+  if (status === "running" || status === "waiting_approval" || status === "waiting_helpers") return 1;
   return 2;
 }
 
@@ -243,12 +274,74 @@ function cancelPending(approvals: Readonly<Record<string, Approval>>): Readonly<
   return next;
 }
 
+/** Whether an event is the agent doing something else, which ends its thinking. */
+function endsThinking(event: RunEvent): boolean {
+  switch (event.type) {
+    case "message.delta":
+      return Boolean(event.text || event.hidden);
+    case "message.completed":
+    case "step.started":
+    case "approval.requested":
+    case "run.finished":
+    case "run.failed":
+    case "run.stopped":
+      return true;
+    default:
+      return false;
+  }
+}
+
+/** The thinking that was going on, done at `at`. */
+function withThinkingDone(state: RunState, at: number | null): RunState {
+  const last = state.blocks[state.blocks.length - 1];
+  if (last?.kind !== "thought" || last.done) return state;
+  const blocks = state.blocks.slice();
+  blocks[blocks.length - 1] = { ...last, done: true, endedAt: at ?? last.endedAt };
+  return { ...state, blocks };
+}
+
 /** Applies one event. Events at or below `lastSeq` were applied already and change nothing. */
 export function applyRunEvent(state: RunState, event: RunEvent): RunState {
   if (event.seq <= state.lastSeq) return state;
+  return applyNewEvent(endsThinking(event) ? withThinkingDone(state, event.at ?? null) : state, event);
+}
+
+function applyNewEvent(state: RunState, event: RunEvent): RunState {
   const next: RunState = { ...state, lastSeq: event.seq };
 
   switch (event.type) {
+    case "thought.delta": {
+      if (rank(state.status) < 1) next.status = "running";
+      const last = state.blocks[state.blocks.length - 1];
+      const open = last?.kind === "thought" ? last : null;
+      const at = event.at ?? null;
+      if (event.hidden) {
+        // Hidden from this reader: that it thought, and where its thinking came from, never what.
+        const hidden = { hidden: union(open?.hidden ?? [], event.hidden) };
+        const places = {
+          ...withDataSources(union(open?.hiddenDataSources ?? [], event.hiddenDataSources ?? [])),
+          ...withPlugins(union(open?.hiddenPlugins ?? [], event.hiddenPlugins ?? [])),
+        };
+        const blocks = state.blocks.slice();
+        if (open?.hidden) blocks[blocks.length - 1] = { ...open, ...hidden, ...places, done: false, endedAt: at ?? open.endedAt };
+        else blocks.push({ kind: "thought", key: `thought-${event.seq}`, text: "", startedAt: at, endedAt: at, done: false, ...hidden, ...places });
+        next.blocks = blocks;
+        return next;
+      }
+      if (!event.text) return next;
+      const blocks = state.blocks.slice();
+      if (open && !open.hidden) blocks[blocks.length - 1] = { ...open, text: open.text + event.text, done: false, endedAt: at ?? open.endedAt };
+      else blocks.push({ kind: "thought", key: `thought-${event.seq}`, text: event.text, startedAt: at, endedAt: at, done: false });
+      next.blocks = blocks;
+      return next;
+    }
+
+    case "plan.updated": {
+      // The whole plan each time; a hidden one says nothing, so none shows.
+      next.plan = event.hidden ? null : event.entries;
+      return next;
+    }
+
     case "run.started": {
       // Its Run leaves the place out: the note about where it went stays (contracts/run-locations.md).
       if (event.run) next.run = withPlaceKept(state.run, event.run);
@@ -351,8 +444,9 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
 
     case "step.started": {
       const at = findStep(state.blocks, event.stepId);
+      const facts = { ...(event.paths ? { paths: event.paths } : {}), ...(event.input ? { input: event.input } : {}) };
       if (at) {
-        next.blocks = updateStep(state.blocks, at, { title: event.title, tool: event.tool });
+        next.blocks = updateStep(state.blocks, at, { title: event.title, tool: event.tool, ...facts });
         return next;
       }
       const step: StepView = {
@@ -361,6 +455,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         title: event.title,
         status: "running",
         summary: null,
+        ...facts,
         ...(event.hidden !== undefined ? { hidden: event.hidden, hiddenKind: event.hiddenKind ?? "folder" } : {}),
       };
       const last = state.blocks[state.blocks.length - 1];
@@ -391,10 +486,17 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
           hidden: keep ? current.hidden : event.hidden,
           hiddenKind: keep ? (current.hiddenKind ?? "folder") : (event.hiddenKind ?? "folder"),
           answer: undefined,
+          paths: undefined,
+          input: undefined,
         });
         return next;
       }
-      next.blocks = updateStep(state.blocks, at, { status: event.status, summary: event.summary || null, ...(event.answer ? { answer: event.answer } : {}) });
+      next.blocks = updateStep(state.blocks, at, {
+        status: event.status,
+        summary: event.summary || null,
+        ...(event.answer ? { answer: event.answer } : {}),
+        ...(event.paths ? { paths: event.paths } : {}),
+      });
       return next;
     }
 
@@ -451,6 +553,23 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       if (state.run) next.run = { ...state.run, location: event.location, fallback: event.fallback, waiting: null };
       return next;
     }
+
+    // A lead and the agents it started: their rows, and its turn ending to wait for them until it is woken.
+    case "helper.started":
+    case "helper.updated":
+    case "helper.ended":
+    case "run.waiting_helpers":
+    case "run.woken": {
+      next.swarm = applySwarmEvent(state.swarm, event);
+      if (event.type === "run.waiting_helpers" && rank(state.status) < 2) next.status = "waiting_helpers";
+      if (event.type === "run.woken" && state.status === "waiting_helpers") next.status = "queued";
+      return next;
+    }
+
+    case "run.follow_up":
+      // Where it came in: a queued one at the turn it reached, a steer where it cut in.
+      next.blocks = [...state.blocks, followUpBlock(event)];
+      return next;
 
     case "run.stopped": {
       next.stoppedBy = event.by;

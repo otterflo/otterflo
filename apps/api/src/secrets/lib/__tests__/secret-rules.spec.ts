@@ -12,6 +12,7 @@ import {
   type ScopedSecret,
   scopeKey,
   tidyValue,
+  treeUse,
   usesProblem,
   valueProblem,
 } from '../secret-rules.js';
@@ -78,6 +79,20 @@ describe('uses', () => {
     expect(runUse({ kind: 'task', routineId: 'r1', firingEvent: 'pull_request.comment' })).toBe('routines');
     expect(runUse({ kind: 'task', routineId: 'r1', firingEvent: 'check.failed' })).toBe('fixing_failed_checks');
     expect(runUse({ kind: 'task', routineId: null, firingEvent: null, fixesCheck: true })).toBe('fixing_failed_checks');
+  });
+
+  it("makes a helper its top lead's kind of use, never more", () => {
+    // A helper is a task run: alone it would change tasks. Its lead decides (contracts/secrets.md, "Which runs").
+    const helper = { kind: 'task' as const, routineId: null, firingEvent: null };
+    expect(treeUse(helper, null)).toBe('tasks_that_change_it');
+    expect(treeUse(helper, { kind: 'task', routineId: null, firingEvent: null })).toBe('tasks_that_change_it');
+    // A chat lead's helpers ask, as in chats.
+    expect(treeUse(helper, { kind: 'chat', routineId: null, firingEvent: null })).toBe('chats');
+    // A routine's helpers carry its id, and are the routine's.
+    expect(treeUse({ ...helper, routineId: 'r1' }, { kind: 'chat', routineId: 'r1', firingEvent: null })).toBe('routines');
+    expect(treeUse({ ...helper, routineId: 'r1', firingEvent: 'check.failed' }, { kind: 'task', routineId: 'r1', firingEvent: 'check.failed' })).toBe('fixing_failed_checks');
+    // A lead fixing a failed check: its helpers fix it too.
+    expect(treeUse(helper, { kind: 'task', routineId: null, firingEvent: null, fixesCheck: true })).toBe('fixing_failed_checks');
   });
 
   it('covers a run when its kind is picked, and for routines only the routines picked', () => {

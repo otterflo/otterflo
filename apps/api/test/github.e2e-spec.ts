@@ -103,7 +103,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
 
     const back = await alex.agent.get(`/v1/github/setup?installation_id=${INSTALLATION}&setup_action=install&state=${encodeURIComponent(state)}`).expect(302);
     const { slug } = (await alex.agent.get(`/v1/workspaces/${ws}`).expect(200)).body;
-    expect(back.headers.location).toBe(`http://localhost:4301/w/${slug}/settings/plugins?github=connected`);
+    expect(back.headers.location).toBe(`http://localhost:4301/w/${slug}/plugins/github?github=connected`);
     const status = (await alex.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body;
     expect(status.installation).toMatchObject({ id: INSTALLATION, account: { login: 'acme', type: 'Organization' }, suspended: false, installedBy: { userId: alex.userId } });
     await alex.agent.post(`/v1/workspaces/${ws}/plugins/github/install`).expect(409);
@@ -228,6 +228,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         repo: 'acme/app',
         baseBranch: 'main',
         branch: BRANCH,
+        // Made the first time the run changes the repo, not before.
+        branchMade: false,
         gitProxyUrl: 'http://models.otterflo.internal:4311/acme/app.git',
         gitToken: expect.stringMatching(/^ofg_[A-Za-z0-9_-]{43}$/),
         author: { name: 'OpenCode for Alex Morgan', email: 'agents@otterflo.invalid' },
@@ -250,7 +252,8 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
       takes: ['allowed', 'ask', 'off'],
     });
 
-    // The runner's git proxy gets the upstream and its header, for that run's repos only.
+    // The runner's git proxy gets the upstream and its header, for that run's repos only, before the task's branch is made.
+    expect((await t.db.query(`SELECT 1 FROM github_task_branches WHERE workspace_id = $1 AND task_id = 'ENG-1'`, [ws])).rows).toEqual([]);
     const upstream = await internal(`/${firstRun}/github/upstream`, { mountId: mount.id });
     expect(upstream.status).toBe(200);
     expect(await upstream.json()).toEqual({ repo: 'acme/app', upstreamUrl: 'https://github.com/acme/app.git', authorization: 'Bearer fake-token-1', expiresAt: expect.any(String) });
@@ -280,10 +283,13 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
     const controls = (await t.redis.xrange('otterflo:run-control', '-', '+')).map(([, fields]) => toFields(fields)).filter((f) => f.runId === firstRun);
     expect(controls.at(-1)).toMatchObject({ type: 'resume', approvalId, decision: 'allow_once' });
 
-    // The proxy pushed, and says so.
+    // The proxy pushed, and says so: with no report of the branch before it, the push makes it the task's.
     fake.pushBranch('acme/app', BRANCH);
     const pushed = await internal(`/${firstRun}/github/pushes`, { mountId: mount.id, branch: BRANCH, before: '0'.repeat(40), after: 'c'.repeat(40), commits: 1, forced: false });
     expect(pushed.status).toBe(204);
+    expect((await t.db.query(`SELECT branch, last_run_id, pushed_sha FROM github_task_branches WHERE workspace_id = $1 AND task_id = 'ENG-1'`, [ws])).rows).toEqual([
+      { branch: BRANCH, last_run_id: firstRun, pushed_sha: 'c'.repeat(40) },
+    ]);
   });
 
   it('opens the pull request at run end, through the API, linked to the task', async () => {
@@ -311,7 +317,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         baseBranch: 'main',
         pushedSha: 'c'.repeat(40),
         pushedAt: expect.any(String),
-        pullRequest: { number: 1, url: 'https://github.com/acme/app/pull/1', title: 'ENG-1 Fix the login page', state: 'open', draft: false, headSha: 'a'.repeat(40), mergedAt: null },
+        pullRequest: { number: 1, url: 'https://github.com/acme/app/pull/1', title: 'ENG-1 Fix the login page', state: 'open', draft: false, headSha: fake.repos.get('acme/app')!.branches.get(BRANCH)!.sha, mergedAt: null },
         // contracts/github.md, "Reads": the fake's branch is one commit ahead, with no checks yet.
         commitsAhead: 1,
         checks: [],
@@ -370,9 +376,9 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
       run: { id: followUp.id },
       github: { event: 'check.failed', repo: 'acme/app', taskId: 'ENG-1', headSha: 'd'.repeat(40), check: { name: 'GitHub Actions', conclusion: 'failure' } },
     });
-    // Its run works on the task's branch again, and is told what failed, as data.
+    // Its run works on the task's branch again, made already, and is told what failed, as data.
     const ctx = await contextOf(followUp.id);
-    expect(ctx.repos[0].branch).toBe(BRANCH);
+    expect(ctx.repos[0]).toMatchObject({ branch: BRANCH, branchMade: true });
     expect(ctx.instruction).toContain('Work on the task ENG-1: Fix the login page');
     expect(ctx.instruction).toContain('A check failed on the pull request. Fix it and push.');
     expect(ctx.instruction).toContain('"event": "check.failed"');
@@ -546,7 +552,11 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
 
       const listed = body(await call('list_pull_requests', { repo: 'acme/lib', branch: 'feature/faster' }));
       expect(listed.pullRequests).toEqual([expect.objectContaining({ number: opened.number, title: 'Faster pages', branch: 'feature/faster', state: 'open' })]);
-      expect(body(await call('get_pull_request', { repo: 'acme/lib', number: opened.number }))).toMatchObject({ number: opened.number, checks: [] });
+      // Its checks are its branch's head's: the one set above.
+      expect(body(await call('get_pull_request', { repo: 'acme/lib', number: opened.number }))).toMatchObject({
+        number: opened.number,
+        checks: [{ name: 'test', status: 'completed', conclusion: 'success', url: null, completedAt: null }],
+      });
 
       expect(body(await call('comment_on_pull_request', { repo: 'acme/lib', number: opened.number, body: 'Ready for review.' }))).toEqual({
         repo: 'acme/lib',

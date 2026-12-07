@@ -48,6 +48,7 @@ import {
   type ToolRuleValue,
 } from "./api";
 import { PostsSetting } from "@/features/chats/session/posts-setting";
+import { HelpersSettingsSection } from "@/features/swarms/settings-section";
 import { canManageWorkspace } from "./permissions";
 import { Segmented } from "./segmented";
 import { LoadError, PersonAvatar, SettingsCard, SettingsPage, SettingsSection, SkeletonRows } from "./settings-page";
@@ -121,6 +122,8 @@ export function AgentRulesPage() {
 
       <PostsSetting workspaceId={workspace.id} manage={manage} />
 
+      <HelpersSettingsSection workspaceId={workspace.id} manage={manage} />
+
       <SettingsSection title="Tools" count={rules.data ? toolGroups(rules.data.tools, rules.data.workspace).length : undefined}>
         {rules.isPending ? (
           <SkeletonRows rows={5} height="h-10" />
@@ -151,7 +154,7 @@ export function AgentRulesPage() {
   );
 }
 
-function ToolsTable({
+export function ToolsTable({
   tools,
   rules,
   overrides,

@@ -18,6 +18,8 @@ export interface CheckedFields {
   due: string | null;
   /** The design's path. */
   design: string | null;
+  /** The parent task's ID: the task whose run started this one's agent. */
+  parent: string | null;
 }
 
 export interface TaskCheck {
@@ -37,6 +39,6 @@ export function checkTaskText(path: string, text: string): TaskCheck {
   if (bytes.length > MAX_TASK_FILE_BYTES) parsed = unreadableTask(name, tooLargeMessage('This task file'));
   else if (decodeText(bytes) === null) parsed = unreadableTask(name, NOT_TEXT);
   else parsed = parseTaskFile(text, name);
-  const { id, title, status, priority, assignee, reviewer, labels, due, design } = parsed;
-  return { task: true, error: parsed.error, recovered: parsed.recovered, fields: { id, title, status, priority, assignee, reviewer, labels, due, design } };
+  const { id, title, status, priority, assignee, reviewer, labels, due, design, parent } = parsed;
+  return { task: true, error: parsed.error, recovered: parsed.recovered, fields: { id, title, status, priority, assignee, reviewer, labels, due, design, parent } };
 }

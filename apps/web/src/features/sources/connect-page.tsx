@@ -48,7 +48,7 @@ const DEMO = {
 };
 
 /**
- * Connect Postgres (W37), under Settings › Plugins: the connection string, the checks, and
+ * Connect Postgres (W37), in the Plugins activity: the connection string, the checks, and
  * the team folder it is mounted in. "Check" saves the source and tests it; "Connect and set
  * masking" opens its Masking tab, where every column starts hidden, with the recommended rules
  * offered first.
@@ -235,7 +235,7 @@ export function ConnectSourcePage() {
   async function cancel() {
     // A source made by Check and never finished goes away again.
     if (source) await remove.mutateAsync(source.id).catch(() => undefined);
-    void navigate(at.settings("plugins"));
+    void navigate({ ...at.plugins(), search: {} });
   }
 
   const user = "problem" in parsed ? "the login" : parsed.user;
@@ -322,7 +322,7 @@ export function ConnectSourcePage() {
       <header className="flex items-center gap-3">
         <DatabaseTile size={36} />
         <div className="flex min-w-0 flex-1 flex-col gap-px">
-          <Link {...at.settings("plugins")} className="flex w-fit items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
+          <Link {...at.plugins()} search={{}} className="flex w-fit items-center gap-1 text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground">
             Plugins
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3" />
           </Link>

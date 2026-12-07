@@ -7,6 +7,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { chatKeys, chatsApi, chatsListQuery } from "@/features/chats/api";
 import { parseApprovals, type Approval, type ApprovalStatus } from "@/features/chats/run-types";
 import { workspaceAgentsQuery } from "@/features/settings/api";
+import { fileTitle } from "@/features/runs/running";
 import { taskKeys } from "@/features/tasks/queries";
 import { accessInboxApi, type InboxAccessEntry } from "./access";
 import { inboxApi, startOfToday, type InboxReview, type ReviewStatus } from "./api";
@@ -183,6 +184,9 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
   const chatTitles = new Map((chats.data ?? []).map((chat) => [chat.id, chat.title]));
   const where = (taskId: string | null | undefined, chatId: string | null | undefined) =>
     taskId ? { id: taskId, title: taskTitles.get(taskId) ?? null } : chatId ? { id: null, title: chatTitles.get(chatId) ?? null } : null;
+  // A fix run's review goes by its file: "Fixed Instagram feed ad 4:5".
+  const reviewWhere = (review: InboxReview) =>
+    review.kind === "fix" ? { id: null, title: review.path ? `Fixed ${fileTitle(review.path)}` : null } : where(review.taskId, review.chatId);
 
   const approvalItem = (approval: Approval): InboxItem => {
     // A run's agent, or a local session's: "Claude Code on Alex's Mac".
@@ -211,7 +215,7 @@ export function useInboxItems(options: { handled?: "today" | "all" | null; live?
     agentName: review.agent.id ? agentDisplayName(review.agent, { list: true }) : null,
     agent: agentFor(review.agent.id),
     review,
-    context: where(review.taskId, review.chatId),
+    context: reviewWhere(review),
   });
   const accessItem = (entry: InboxAccessEntry): InboxItem => ({
     kind: entry.kind,

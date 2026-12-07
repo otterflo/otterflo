@@ -2,7 +2,8 @@ import { Check, Column, CreateDateColumn, Entity, Index, JoinColumn, ManyToOne, 
 import { Workspace } from '../../workspaces/entities/workspace.entity.js';
 import { PluginAccount } from './plugin-account.entity.js';
 
-export const CALL_OUTCOMES = ['running', 'ran', 'allowed', 'waiting', 'denied', 'expired', 'failed', 'canceled'] as const;
+/** `refused`: an Off rule refused the call, and nothing reached the account (contracts/plugins.md, "Actions"). */
+export const CALL_OUTCOMES = ['running', 'ran', 'allowed', 'waiting', 'denied', 'expired', 'failed', 'canceled', 'refused'] as const;
 export type CallOutcome = (typeof CALL_OUTCOMES)[number];
 
 const among = (column: string, values: readonly string[]) => `"${column}" IN (${values.map((value) => `'${value}'`).join(', ')})`;

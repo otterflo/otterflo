@@ -1,7 +1,7 @@
 // Sample plugins for the tests (contracts/plugins.md), with Acme's sample people and teams. IMAP
 // mailboxes and Notion are real providers; `sample-*` ones are made up, standing in for any
 // provider the connect service adds (as the fake connect service's are).
-import type { Account, CatalogEntry, Plugin, PluginAction, PluginApproval, PluginCatalog } from "../types";
+import type { Account, AskedProvider, CatalogEntry, LatelyItem, Plugin, PluginAction, PluginActivity, PluginApproval, PluginCatalog } from "../types";
 
 export const ME = { id: "u-alex", name: "Alex Morgan" };
 
@@ -151,6 +151,15 @@ export const HELLO_ACCOUNT: Account = {
   ],
   connectedAt: "2026-11-20T10:00:00Z",
   mail: null,
+  apis: [
+    { api: "imap.search", title: "Search mail", ability: "read", writes: "never" },
+    { api: "imap.message", title: "Read an email", ability: "read", writes: "never" },
+    { api: "imap.create_draft", title: "Save a draft", ability: "draft", writes: "always" },
+    { api: "imap.send", title: "Send an email", ability: "send", writes: "always" },
+    { api: "imap.reply", title: "Reply", ability: "send", writes: "always" },
+    { api: "imap.move", title: "Move to a folder", ability: "organize", writes: "always" },
+  ],
+  triggers: [],
 };
 
 export const ACTIONS: PluginAction[] = [
@@ -241,3 +250,67 @@ export const POST_CARD: PluginApproval = {
   editable: true,
   waitsUntil: null,
 };
+
+/** Lately's items for hello@acme.example: an approved reply, and a routine's read. */
+export const LATELY: LatelyItem[] = [
+  {
+    id: "call:x1",
+    plugin: { id: "acc-hello", kind: "account", provider: "imap", name: "hello@acme.example" },
+    summary: "Sent a reply to riley@globex.example",
+    effect: "change",
+    ability: { id: "send", label: "Send email and replies" },
+    outcome: "allowed",
+    live: false,
+    agent: { id: "claude-code", name: "Claude Code" },
+    person: { userId: "u-sam", name: "Sam Taylor" },
+    where: { kind: "task", taskId: "SUP-41", title: null },
+    decidedBy: { userId: "u-sam", name: "Sam Taylor" },
+    waitingFor: null,
+    runId: "r1",
+    approvalId: "ap1",
+    items: 1,
+    at: "2026-11-28T11:56:00Z",
+  },
+  {
+    id: "call:x2",
+    plugin: { id: "acc-hello", kind: "account", provider: "imap", name: "hello@acme.example" },
+    summary: "Read 14 new emails",
+    effect: "read",
+    ability: { id: "read", label: "Read email and attachments" },
+    outcome: "ran",
+    live: false,
+    agent: { id: "otterflo", name: "Otterflo agent" },
+    person: { userId: "u-sam", name: "Sam Taylor" },
+    where: { kind: "routine", routineId: "rt1", name: "Sort the support inbox" },
+    decidedBy: null,
+    waitingFor: null,
+    runId: "r2",
+    approvalId: null,
+    items: 1,
+    at: "2026-11-28T11:48:00Z",
+  },
+];
+
+/** The home's Lately: hello@acme.example's week and newest item. */
+export const ACTIVITY: PluginActivity = {
+  plugins: [{ id: "acc-hello", kind: "account", days: [0, 1, 0, 3, 0, 2, 4], total: 10, live: false, latest: LATELY[0]! }],
+  items: LATELY,
+  next: null,
+};
+
+export const ASKED: AskedProvider[] = [
+  {
+    provider: "sample-chat",
+    providerName: "Sample Chat",
+    group: "dev_and_chat",
+    runs: 4,
+    lastAt: "2026-12-05T09:00:00Z",
+    latest: {
+      runId: "r9",
+      agent: { id: "claude-code", name: "Claude Code" },
+      person: { userId: "u-sam", name: "Sam Taylor" },
+      where: { kind: "chat", chatId: "c1", title: "Spring launch notes" },
+      at: "2026-12-05T09:00:00Z",
+    },
+  },
+];

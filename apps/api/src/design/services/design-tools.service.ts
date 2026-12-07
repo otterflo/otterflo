@@ -1,7 +1,9 @@
+import type { WriteGuard } from '../../mcp/lib/workspace-files.js';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
+import type { WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { DesignFiles } from '../lib/design-files.js';
@@ -18,6 +20,10 @@ export interface DesignToolsOptions {
   storage: () => Promise<StorageSession>;
   /** The folder a run is kept to (onboarding's company knowledge run), or null. */
   writeScope?: () => Promise<string | null>;
+  /** A helper's scope and a lead's held paths (contracts/agent-swarms.md, "Scope"). */
+  writeGuard?: () => Promise<WriteGuard | null>;
+  /** Designs' pages in the app, for `url` in the tools' answers. */
+  links?: WorkspaceLinksSource;
 }
 
 /** The MCP design tools' context (src/design/lib/design-tools.ts), as the run's person (or the key's owner) and the agent. */
@@ -39,6 +45,8 @@ export class DesignToolsService {
         person: { id: options.actor.userId, name: displayName(options.actor) },
         runId: options.actor.run?.id ?? null,
         writeScope: (await options.writeScope?.()) ?? null,
+        writeGuard: (await options.writeGuard?.()) ?? null,
+        ...(options.links ? { links: options.links } : {}),
         publish: (designNodeId, event) => {
           // A change the design tools made: index.html and the artboard files' names follow (contracts/design.md, "Marked by design.json").
           if (event.type === 'design.changed') this.index.schedule(options.workspaceId, designNodeId, options.actor.userId);

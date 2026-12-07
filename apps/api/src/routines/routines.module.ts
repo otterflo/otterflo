@@ -8,6 +8,7 @@ import { Chat } from '../chats/entities/chat.entity.js';
 import { RunLocationsModule } from '../run-locations/run-locations.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
+import { SwarmsModule } from '../swarms/swarms.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -21,6 +22,7 @@ import { RoutineNoticeDone } from './entities/routine-notice-done.entity.js';
 import { RoutineNotice } from './entities/routine-notice.entity.js';
 import { RoutinePending } from './entities/routine-pending.entity.js';
 import { RoutinePluginPending } from './entities/routine-plugin-pending.entity.js';
+import { RoutineResult } from './entities/routine-result.entity.js';
 import { Routine } from './entities/routine.entity.js';
 import { RoutineEventsConsumer } from './services/routine-events.consumer.js';
 import { RoutineEventsService } from './services/routine-events.service.js';
@@ -28,6 +30,9 @@ import { RoutineFiringService } from './services/routine-firing.service.js';
 import { RoutineFoldersService } from './services/routine-folders.service.js';
 import { RoutineGithubService } from './services/routine-github.service.js';
 import { RoutineHooksService } from './services/routine-hooks.service.js';
+import { RoutineCopiesService } from './services/routine-copies.service.js';
+import { RoutineLaneRunsService } from './services/routine-lane-runs.service.js';
+import { RoutineLanesService } from './services/routine-lanes.service.js';
 import { RoutineNoticesService } from './services/routine-notices.service.js';
 import { RoutinePluginEventsService } from './services/routine-plugin-events.service.js';
 import { RoutinePluginsService } from './services/routine-plugins.service.js';
@@ -45,7 +50,7 @@ import { RoutinesService } from './services/routines.service.js';
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Routine, RoutineFiring, RoutinePending, RoutinePluginPending, RoutineNotice, RoutineNoticeDone, Chat, ChatMessage, User]),
+    TypeOrmModule.forFeature([Routine, RoutineFiring, RoutinePending, RoutinePluginPending, RoutineNotice, RoutineNoticeDone, RoutineResult, Chat, ChatMessage, User]),
     WorkspacesModule,
     AgentSettingsModule,
     RunsModule,
@@ -59,6 +64,8 @@ import { RoutinesService } from './services/routines.service.js';
     // from PluginsModule through the module ref (RoutinePluginsService): importing it here would
     // close a loop of modules through the MCP server and GitHub.
     CloudModule,
+    // The agents a routine's runs start: its `limits.maxHelpers` for the supervisor (RoutineHelperLimits).
+    SwarmsModule,
   ],
   controllers: [WorkspaceRoutinesController, RoutinesController, HooksController, RoutineInboxController, FakePluginEventsController],
   providers: [
@@ -75,6 +82,9 @@ import { RoutinesService } from './services/routines.service.js';
     RoutinePluginsService,
     RoutinePluginEventsService,
     RoutineListeningService,
+    RoutineLanesService,
+    RoutineLaneRunsService,
+    RoutineCopiesService,
   ],
   // RoutineGithubService: the GitHub module's comments and failed checks fire GitHub triggers.
   exports: [RoutineToolsService, RoutineGithubService],

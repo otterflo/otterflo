@@ -78,6 +78,35 @@ pub struct HarnessRun {
     /// The images attached to the run's chat message, for its first prompt (contracts/agent-runs.md,
     /// "Images in a run"), read and checked; or why each can't be sent.
     pub images: Vec<crate::images::AttachedImage>,
+    /// A lead's or a helper's part (contracts/agent-swarms.md): its turns end through
+    /// `turn-ended`, its instructions say what it may do, and a helper's saves keep to its scope.
+    /// None: a run that neither leads nor helps, which ends with its agent's first answer.
+    pub swarm: Option<RunSwarm>,
+}
+
+/// A lead's or a helper's part of a run.
+#[derive(Clone)]
+pub struct RunSwarm {
+    pub context: crate::protocol::SwarmContext,
+    /// Each turn's end goes to the API, which says what's next; the `yield` and `steer` that reach
+    /// a turn come from here too.
+    pub turns: Arc<dyn crate::turns::Turns>,
+    /// The run's history: a woken lead whose agent starts a new session is told it first.
+    pub history: Vec<crate::protocol::HistoryMessage>,
+}
+
+impl HarnessRun {
+    /// A helper's scope (contracts/agent-swarms.md, "Scope"): what its saves keep to.
+    pub fn scope(&self) -> Option<&crate::protocol::HelperScope> {
+        self.swarm.as_ref().and_then(|swarm| swarm.context.scope())
+    }
+
+    /// A woken lead's wake: its first prompt is the wake's text, not the run's instruction.
+    pub fn wake(&self) -> Option<&crate::protocol::SwarmWake> {
+        self.swarm
+            .as_ref()
+            .and_then(|swarm| swarm.context.wake.as_ref())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -97,9 +126,21 @@ impl StepStatus {
     }
 }
 
+/// One item of the agent's plan (ACP `plan`): what it is, and how far along.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanEntry {
+    pub content: String,
+    /// `pending`, `in_progress` or `completed`.
+    pub status: &'static str,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum HarnessEvent {
     Delta(String),
+    /// The agent's thinking, streamed (`thought.delta`).
+    Thought(String),
+    /// The agent's whole plan, each time it changes (`plan.updated`).
+    Plan(Vec<PlanEntry>),
     StepStarted {
         step_id: String,
         name: String,
@@ -108,11 +149,15 @@ pub enum HarnessEvent {
         /// The call's string arguments, for chat sharing to read where it works. None: no
         /// arguments that can be relied on (the step then counts as every folder).
         input: Option<Value>,
+        /// The workspace paths the step acts on (`/Marketing/brand.md`), for the run view.
+        paths: Vec<String>,
     },
     StepFinished {
         step_id: String,
         status: StepStatus,
         summary: String,
+        /// The workspace paths the step acted on, as known when it ended.
+        paths: Vec<String>,
     },
     /// Workspace paths a tool call changed (the built-in agent's writes through MCP).
     Changed(Vec<String>),
@@ -152,6 +197,10 @@ pub enum Status {
     Finished,
     Failed,
     Stopped,
+    /// A lead's turn ended while the agents it started still work (`turn-ended` answered
+    /// `park`): its files are saved and its sandbox stays with its session, but the run goes on
+    /// when the API wakes it (contracts/agent-swarms.md, "Waiting and waking").
+    Parked,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,6 +328,10 @@ pub async fn run_in_sandbox(
             storage_url: run.files.as_ref().map(|files| files.storage_url.clone()),
             labels: labels.clone(),
             view: view.is_some(),
+            view_scope: match &view {
+                Some(view) => view.write_scope.clone(),
+                None => Vec::new(),
+            },
             binds: binds.clone(),
         };
         match session.sessions.acquire(session, &spec, &run.run_id).await {
@@ -388,6 +441,10 @@ pub async fn run_in_sandbox(
                     );
                 }
             }
+            // A helper's save-back keeps to its scope; another run's in the session doesn't.
+            if let Some(snapshot) = snapshot.as_mut() {
+                snapshot.scope = run.scope().cloned();
+            }
             if let (Some(lease), Some(session), Some(snapshot)) =
                 (&lease, &run.session, &snapshot)
             {
@@ -474,7 +531,8 @@ pub async fn run_in_sandbox(
     }
 
     // A finished run's leftover work in its repo checkouts is committed, and their branches pushed
-    // through the git proxy, which asks the person first (contracts/github.md, "Checkouts").
+    // through the git proxy, which asks the person first (contracts/github.md, "Checkouts"). A
+    // parked lead pushes nothing: its checkouts stay in its session's sandbox for its next turn.
     let finished = result.status == Status::Finished && !stop.is_cancelled();
     let pushed = crate::git_worktree::finish(
         sandbox.as_ref(),
@@ -570,6 +628,9 @@ pub async fn run_in_sandbox(
         }
     }
     if let (Some(lease), Some(session)) = (lease, &run.session) {
+        // A parked lead's session waits for its next turn: it doesn't expire meanwhile
+        // (contracts/agent-swarms.md, "Waiting and waking").
+        session.set_waiting(result.status == Status::Parked);
         session
             .sessions
             .release(lease, session, snapshot.as_ref())
@@ -643,6 +704,7 @@ mod tests {
             agent_files: None,
             session: None,
             images: Vec::new(),
+            swarm: None,
         }
     }
 

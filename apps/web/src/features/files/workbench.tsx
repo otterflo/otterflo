@@ -22,6 +22,8 @@ import { SplitView } from "@/shell/split-view";
 import { EditorPanel } from "./editor/editor-panel";
 import { filesStore, useFilesState } from "./files-store";
 import { FirstRun } from "./first-run";
+import { FilesHome } from "./home/home-page";
+import { workbenchView } from "./home/home-tab";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
 
@@ -41,6 +43,8 @@ export interface FilesParams {
   table?: string;
   /** The address is the workspace map's, `/w/{ws}/map` (W116): no router param, read from the path. */
   map?: boolean;
+  /** The address is a design's preview, `/w/{ws}/files/{name}-{id}/preview`: read from the path. */
+  preview?: boolean;
 }
 
 /** The tab an address opens: the file's node id, or the table's tab id. */
@@ -52,20 +56,29 @@ export function linkedTab(params: FilesParams): string | undefined {
 }
 
 /** Where a tab lives: its file, its table, or the workspace's home with no tab open. */
-export function tabTarget(tabId: string | null | undefined, names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined }): Target {
+export function tabTarget(
+  tabId: string | null | undefined,
+  names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined; design?: (id: string) => boolean },
+): Target {
   if (!tabId) return at.home();
   if (isMapTab(tabId)) return at.map();
   // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home.
   if (isCodeTab(tabId)) return at.home();
+  // A design's tab shows its preview, at an address of its own: the design's file address opens
+  // it in Design (contracts/design.md, "Where a design opens").
+  if (names.design?.(tabId)) return at.designPreview({ id: tabId, name: names.file(tabId) });
   const table = parseTableTab(tabId);
   if (table) return at.table({ id: table.sourceId, name: names.source(table.sourceId) }, table.tableId);
   return at.file({ id: tabId, name: names.file(tabId) });
 }
 
+const PREVIEW_TO = at.designPreview({ id: "" }).to;
+const PREVIEW_PATH = /^\/files\/[^/]+\/preview$/;
+
 /** Whether the address in the bar is already where `target` points. */
 export function showsTarget(params: FilesParams, target: Target): boolean {
   const want = target.params ?? {};
-  if (want.file) return params.file === want.file;
+  if (want.file) return params.file === want.file && Boolean(params.preview) === (target.to === PREVIEW_TO);
   if (want.source) return params.source === want.source && params.table === want.table;
   if (target.to === at.map().to) return Boolean(params.map);
   return !params.file && !params.source && !params.map;
@@ -119,20 +132,39 @@ export function FilesWorkbench() {
   const search = useSearch({ strict: false }) as FilesSearch;
   const routeParams = useParams({ strict: false }) as FilesParams;
   const pathname = useRouterState({ select: (router) => router.location.pathname });
-  const params: FilesParams = workspaceRelativePath(pathname) === "/map" ? { ...routeParams, map: true } : routeParams;
+  const rest = workspaceRelativePath(pathname);
+  const params: FilesParams = rest === "/map" ? { ...routeParams, map: true } : PREVIEW_PATH.test(rest) ? { ...routeParams, preview: true } : routeParams;
   const linked = linkedTab(params);
   const navigate = useNavigate();
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
 
-  // A link to a file opens it once the tree has loaded; then the URL follows the open tab.
+  // A link to a file opens it once the tree has loaded; then the URL follows the open tab. The
+  // workspace's own address is Files Home (W139): arriving there takes the tab out of view, its tabs
+  // kept, unless the tab in view has no address of its own (a repo's file at a branch) and Files was open.
+  // A design's file address is its old one: it opens the design in Design instead, in place of this
+  // history entry (contracts/web-addresses.md, "Redirects"); its preview's address opens the preview.
+  const linkedNode = linked ? state.nodes.get(linked) : undefined;
+  const linkedDesign = state.loaded && !params.preview && isDesignNode(linkedNode, state) ? linkedNode! : null;
   const linkHandled = useRef(false);
+  const lastLinked = useRef<string | undefined>(undefined);
   useEffect(() => {
     if (!state.loaded) return;
     const first = !linkHandled.current;
     linkHandled.current = true;
-    if (!linked || (!first && linked === files.tabs.active)) return;
-    const node = state.nodes.get(linked);
-    if (node?.kind === "file" || isDesignNode(node, state)) actions.open(linked);
+    const before = lastLinked.current;
+    lastLinked.current = linked;
+    if (!linked) {
+      const tabHasAddress = target.to !== at.home().to || Boolean(target.params);
+      if (first || (before !== undefined && tabHasAddress)) filesStore(workspace.id).goHome();
+      return;
+    }
+    if (linkedDesign) {
+      void navigate({ ...at.design(linkedDesign), replace: true });
+      return;
+    }
+    if (!first && linked === files.tabs.active) return;
+    // A design's preview, or a file as itself: inside a design too, raw (the problem bar's link to a broken one).
+    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.preview(linked);
     else if (isTableTab(linked) || isMapTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
@@ -142,13 +174,16 @@ export function FilesWorkbench() {
   const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: tableOpen });
   const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
   const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
-  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName });
+  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName, design: () => isDesignNode(activeNode, state) });
   const targetKey = target.params ? `${target.to}|${target.params.file ?? ""}|${target.params.source ?? ""}|${target.params.table ?? ""}` : target.to;
   const showing = showsTarget(params, target);
   useEffect(() => {
-    if (!linkHandled.current || showing) return;
+    // A design's old address is on its way to Design (above).
+    if (!linkHandled.current || showing || linkedDesign) return;
+    // The store moved on since this render (Home took the tab out of view): the next render decides.
+    if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
     void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
-  }, [targetKey, showing, navigate]);
+  }, [targetKey, showing, navigate, linkedDesign]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
   // A design's selected layer rides along on its chip (W105).
@@ -162,7 +197,7 @@ export function FilesWorkbench() {
   );
 
   // The title bar's layout buttons and menu (W78–W79), while a file is open beside the chat.
-  const hasFile = files.tabs.tabs.length > 0;
+  const hasFile = files.tabs.active !== null;
   const panels: PanelControl[] = hasFile
     ? [
         { id: "chat", label: "Chat", place: "middle", open: !layout.maximized, toggle: () => setLayout(toggleChat), shortcut: CHAT_KEY },
@@ -210,12 +245,17 @@ export function FilesWorkbench() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hasFile, setLayout]);
 
+  // On its way to Design: nothing of Files shows meanwhile.
+  if (linkedDesign) return null;
+
   const selected = files.selectedId ? getNode(state, files.selectedId) : undefined;
   const emptyFolder =
-    state.loaded && files.tabs.tabs.length === 0 && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
+    state.loaded && files.tabs.active === null && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
       ? selected
       : null;
   if (emptyFolder) return <FirstRun folder={emptyFolder} team={byRoot.get(emptyFolder.rootId)} />;
+  // No file in view and no chat named: Files Home (W139).
+  if (workbenchView({ activeTab: files.tabs.active, chatId: search.chat }) === "home") return <FilesHome />;
 
   const chat = (
     <ChatPanel
@@ -229,7 +269,7 @@ export function FilesWorkbench() {
     />
   );
   const editor =
-    files.tabs.tabs.length > 0 ? (
+    files.tabs.active !== null ? (
       <EditorPanel
         maximized={layout.maximized}
         onToggleMaximize={() => setLayout((previous) => ({ ...previous, maximized: !previous.maximized }))}

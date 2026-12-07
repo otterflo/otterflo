@@ -100,7 +100,7 @@ describe('GitHub through Otterflo Cloud: install, pass-through reads, git tokens
   it('installs Otterflo\'s App through an install session, end to end', async () => {
     const back = await install();
     const done = await alex.agent.get(path(back)).expect(302);
-    expect(done.headers.location).toBe(`http://localhost:4301/w/${slug}/settings/plugins?github=connected`);
+    expect(done.headers.location).toBe(`http://localhost:4301/w/${slug}/plugins/github?github=connected`);
     expect((await status()).installation).toMatchObject({ id: INSTALLATION, account: { login: 'acme', type: 'Organization' }, suspended: false, installedBy: { userId: alex.userId } });
     expect(fake.bindings.get(INSTALLATION)).toMatchObject({ workspaceId: ws });
     // The server never saw GitHub's OAuth code: the cloud proved who installed it.

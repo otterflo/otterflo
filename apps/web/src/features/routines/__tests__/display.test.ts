@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workingWord } from "@/features/chats/working-words";
 import {
   canResume,
   canTakeOver,
@@ -35,7 +36,10 @@ const base = {
   instruction: "x",
   action: { kind: "chat" },
   triggers: [{ id: "s1", kind: "schedule", cron: "0 8 * * 1-5", timeZone: "Europe/London", nextAt: null }],
-  limits: { maxRunsPerDay: 24 },
+  limits: { maxLanesAtOnce: 3, maxRunsPerDay: 24 },
+  lanes: [],
+  keeper: null,
+  combinedInto: null,
   state: "active",
   pausedReason: null,
   pausedAt: null,
@@ -156,6 +160,8 @@ describe("firings", () => {
 
   it("say how they went", () => {
     expect(firingOutcome(firing({ run: { id: "r", status: "running" } }))).toEqual({ tone: "agent", label: "Started · running" });
+    // Waiting for the person: it keeps its sea, its words turn amber.
+    expect(firingOutcome(firing({ run: { id: "r", status: "waiting_approval" } }))).toEqual({ tone: "waiting", label: "Started · waiting for you" });
     expect(firingOutcome(firing({ run: { id: "r", status: "finished" } }))).toEqual({ tone: "success", label: "Started" });
     expect(firingOutcome(firing({ status: "skipped", reason: "missed" }))).toEqual({ tone: "muted", label: "Skipped · missed while offline" });
     expect(firingOutcome(firing({ status: "skipped", reason: "paused" }))).toEqual({ tone: "warning", label: "Skipped · paused" });
@@ -186,9 +192,13 @@ describe("firings", () => {
     expect(runClock(3_730_000)).toBe("1:02:10");
     expect(rowTime(at(23, 9, 41), now)).toBe("Today 9:41");
     expect(rowTime(at(22, 17, 5), now)).toBe("Sun 22, 17:05");
-    expect(runResult({ kind: "chat", status: "finished", error: null })).toEqual({ tone: "success", label: "Posted in chat" });
-    expect(runResult({ kind: "task", status: "finished", error: null })).toEqual({ tone: "success", label: "In review" });
-    expect(runResult({ kind: "chat", status: "failed", error: "GitHub sign-in expired\nmore" })).toEqual({ tone: "destructive", label: "GitHub sign-in expired" });
+    expect(runResult({ id: "run-1", kind: "chat", status: "finished", error: null })).toEqual({ tone: "success", label: "Posted in chat" });
+    expect(runResult({ id: "run-1", kind: "task", status: "waiting_approval", error: null })).toEqual({ tone: "waiting", label: "Waiting for you" });
+    expect(runResult({ id: "run-1", kind: "task", status: "finished", error: null })).toEqual({ tone: "success", label: "In review" });
+    expect(runResult({ id: "run-1", kind: "chat", status: "failed", error: "GitHub sign-in expired\nmore" })).toEqual({ tone: "destructive", label: "GitHub sign-in expired" });
+    // A task run at work says its otter word, which screen readers hear as "Working"; a chat run's is in its chat.
+    expect(runResult({ id: "run-1", kind: "task", status: "running", error: null })).toEqual({ tone: "agent", label: workingWord("run-1"), spoken: "Working" });
+    expect(runResult({ id: "run-1", kind: "chat", status: "running", error: null })).toEqual({ tone: "agent", label: "Watch in chat" });
   });
 });
 

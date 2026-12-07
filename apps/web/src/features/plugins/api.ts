@@ -3,7 +3,7 @@
  * app accounts (connect, rules, who can use them, actions, disconnect) and IMAP mailboxes. The
  * server's Otterflo Cloud link is `/v1/server/cloud` (contracts/cloud-services.md). Databases and GitHub keep their own modules (features/sources, features/github).
  */
-import { queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { isApiError } from "@/lib/http/errors";
 import { refreshRoleOnForbidden } from "@/features/settings/api";
@@ -11,6 +11,7 @@ import type {
   Account,
   AccountPatch,
   ApiKeyInput,
+  AskedProvider,
   ConnectFlow,
   ConnectInput,
   ImapForm,
@@ -18,7 +19,9 @@ import type {
   MailLookup,
   Plugin,
   PluginAction,
+  PluginActivity,
   PluginCatalog,
+  PluginRequest,
 } from "./types";
 
 /** What a request needs: the app's client by default, a fake in tests. */
@@ -56,6 +59,27 @@ export function createPluginsApi(request: Requester) {
       return request<PluginAction[]>("GET", `${account(accountId)}/actions${text ? `?${text}` : ""}`);
     },
     disconnect: (accountId: string) => request<{ pausedRoutines: Array<{ id: string; name: string }> }>("DELETE", account(accountId)),
+    /** Lately (W142): each plugin's last 7 days and newest item, and a page of items; `plugin` for one plugin's page. */
+    activity: (workspaceId: string, options: { plugin?: string; limit?: number; before?: string } = {}) => {
+      const query = new URLSearchParams();
+      if (options.plugin) query.set("plugin", options.plugin);
+      if (options.limit) query.set("limit", String(options.limit));
+      if (options.before) query.set("before", options.before);
+      const text = query.toString();
+      return request<PluginActivity>("GET", `${ws(workspaceId)}/plugins/activity${text ? `?${text}` : ""}`);
+    },
+    /** Agents asked for (W142): providers runs needed that the person has no plugin of, best first. */
+    asked: async (workspaceId: string) => (await request<{ asked: AskedProvider[] }>("GET", `${ws(workspaceId)}/plugins/asked`)).asked,
+    /** Ask an admin (Q5): an Inbox item for the workspace's owners and admins. */
+    requestPlugin: (workspaceId: string, provider: string) => request<PluginRequest>("POST", `${ws(workspaceId)}/plugins/requests`, { provider }),
+    /** The Inbox's `plugin_request` items, for owners and admins. */
+    pluginRequests: (workspaceId: string, status: "open" | "handled" | "all", since?: string | null) => {
+      const query = new URLSearchParams({ status });
+      if (since) query.set("since", since);
+      return request<PluginRequest[]>("GET", `${ws(workspaceId)}/inbox/plugin-requests?${query}`);
+    },
+    markRequestsDone: (workspaceId: string, requestIds: string[]) =>
+      request<{ requestIds: string[] }>("POST", `${ws(workspaceId)}/inbox/plugin-requests/done`, { requestIds }),
   };
 }
 
@@ -64,6 +88,9 @@ export const pluginsApi = createPluginsApi((method, path, body) => api.request(m
 export const pluginKeys = {
   list: (workspaceId: string) => ["workspaces", workspaceId, "plugins"] as const,
   catalog: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "catalog"] as const,
+  activity: (workspaceId: string, plugin?: string) => ["workspaces", workspaceId, "plugins", "activity", plugin ?? "all"] as const,
+  asked: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "asked"] as const,
+  requests: (workspaceId: string) => ["workspaces", workspaceId, "inbox", "plugin-requests"] as const,
   account: (accountId: string) => ["plugin-accounts", accountId] as const,
   actions: (accountId: string) => ["plugin-accounts", accountId, "actions"] as const,
 };
@@ -77,14 +104,40 @@ export const catalogQuery = (workspaceId: string) =>
 export const accountQuery = (accountId: string) =>
   queryOptions({ queryKey: pluginKeys.account(accountId), queryFn: () => pluginsApi.account(accountId), retry: (count, error) => !isApiError(error, "not_found") && count < 2 });
 
+/** Lately across the plugins the person sees (W142), polled while the home is open. */
+export const activityQuery = (workspaceId: string) =>
+  queryOptions({ queryKey: pluginKeys.activity(workspaceId), queryFn: () => pluginsApi.activity(workspaceId, { limit: 50 }), refetchInterval: 30_000 });
+
+/** One plugin's Lately, 20 at a time (W142b). */
+export const pluginActivityQuery = (workspaceId: string, pluginId: string) =>
+  infiniteQueryOptions({
+    queryKey: pluginKeys.activity(workspaceId, pluginId),
+    queryFn: ({ pageParam }) => pluginsApi.activity(workspaceId, { plugin: pluginId, limit: 20, before: pageParam ?? undefined }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (page) => page.next,
+    refetchInterval: 30_000,
+  });
+
+export const askedQuery = (workspaceId: string) =>
+  queryOptions({ queryKey: pluginKeys.asked(workspaceId), queryFn: () => pluginsApi.asked(workspaceId), staleTime: 60_000 });
+
+export const pluginRequestsQuery = (workspaceId: string, status: "open" | "handled", since: string | null = null) =>
+  queryOptions({ queryKey: [...pluginKeys.requests(workspaceId), status, since ?? ""] as const, queryFn: () => pluginsApi.pluginRequests(workspaceId, status, since) });
+
+/** Ask an admin (Q5): remembered per provider while the page is open. */
+export function useRequestPlugin(workspaceId: string) {
+  return useMutation({ mutationFn: (provider: string) => pluginsApi.requestPlugin(workspaceId, provider) });
+}
+
 /** W122's Recent agent actions: the newest few. */
 export const actionsQuery = (accountId: string, limit = 5) =>
   queryOptions({ queryKey: [...pluginKeys.actions(accountId), limit] as const, queryFn: () => pluginsApi.actions(accountId, { limit }) });
 
-/** After a change to an account: its page, the list and the catalog's counts. */
+/** After a change to an account: its page, the list, the catalog's counts and what agents asked for. */
 function invalidateAccount(queryClient: ReturnType<typeof useQueryClient>, workspaceId: string, accountId?: string) {
   void queryClient.invalidateQueries({ queryKey: pluginKeys.list(workspaceId) });
   void queryClient.invalidateQueries({ queryKey: pluginKeys.catalog(workspaceId) });
+  void queryClient.invalidateQueries({ queryKey: pluginKeys.asked(workspaceId) });
   if (accountId) void queryClient.invalidateQueries({ queryKey: pluginKeys.account(accountId) });
 }
 

@@ -55,6 +55,62 @@ pub enum BorrowError {
     Failed(ApiError),
 }
 
+/// The body of `turn-ended` (contracts/agent-swarms.md, "Runner protocol"): the turn that ended,
+/// and the run's totals so far, all its turns together.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnEnded {
+    /// 1 for the run's first prompt, one more for each prompt Otterflo sent after it; a woken
+    /// lead's first is its context's `wake.turn`.
+    pub turn: u64,
+    /// The agent's (ACP `stopReason`).
+    pub stop_reason: String,
+    pub usage: TurnUsage,
+    /// What the run reported spent to the model proxy so far, in cents.
+    pub spent_cents: f64,
+    /// The turn's last text, or None.
+    pub summary: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_cents: Option<f64>,
+    /// Whole seconds of working time.
+    pub working_seconds: u64,
+}
+
+/// What `turn-ended` answers: what the runner does next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnAnswer {
+    /// The run ends as before.
+    Finish,
+    /// The agent is prompted again in the same session with this text.
+    Prompt(String),
+    /// Helpers still go: the run parks, holding nothing, until the API wakes it.
+    Park,
+}
+
+impl TurnAnswer {
+    /// `{ next: "finish" | "prompt" | "park", text? }`. A prompt without text, or a `next` this
+    /// runner doesn't know, finishes the run: it never waits on an answer it can't read.
+    pub fn parse(body: &[u8]) -> Option<TurnAnswer> {
+        let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+        match value.get("next").and_then(|next| next.as_str())? {
+            "finish" => Some(TurnAnswer::Finish),
+            "park" => Some(TurnAnswer::Park),
+            "prompt" => value
+                .get("text")
+                .and_then(|text| text.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| TurnAnswer::Prompt(text.to_string())),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageToken {
@@ -147,9 +203,24 @@ pub trait Api: Send + Sync {
         let _ = (run_id, push);
         Ok(())
     }
+    /// The run made the conversation's branch in one of its checkouts, or pushed it
+    /// (`POST /internal/runs/:runId/github/branches`, contracts/github.md, "Checkouts"): told once
+    /// per repo per run, for a repo whose context said `branchMade: false`. The API answers
+    /// `{ mountId, branch, baseBranch }`.
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        let _ = (run_id, mount_id, branch);
+        Ok(())
+    }
     /// A server's run, for the deployment's git proxy to take its tokens
-    /// (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md, "Repos on a
-    /// server"): `404` for any run that isn't a server's, `409` once it ended. Never log it.
+    /// (`GET /internal/runs/:runId/github/remote?scopes=1`, contracts/run-locations.md, "Repos
+    /// on a server"): `404` for any run that isn't a server's, `409` once it ended. `scopes=1`
+    /// says the proxy holds a helper's pushes to its scope, so the API lists a helper's repos
+    /// (contracts/github.md, "Agents a run starts"). Never log it.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let _ = run_id;
         Err(ApiError {
@@ -158,13 +229,16 @@ pub trait Api: Send + Sync {
         })
     }
     /// A push of a server's run that asks (`POST /internal/runs/:runId/github/push-approval`): the
-    /// same `git_push` card in its person's Inbox, held until they answer or it expires.
+    /// same `git_push` card in its person's Inbox, held until they answer or it expires. `pushed`: a
+    /// helper's push's own files, as the proxy checked them against its scope, which the API checks
+    /// again (contracts/github.md, "Agents a run starts").
     async fn git_push_approval(
         &self,
         run_id: &str,
         request: &crate::harness::ApprovalRequest,
-    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
-        let _ = (run_id, request);
+        pushed: Option<&[String]>,
+    ) -> Result<PushAnswer, ApiError> {
+        let _ = (run_id, request, pushed);
         Err(ApiError {
             status: 501,
             message: "This runner's API doesn't hold servers' pushes.".into(),
@@ -181,6 +255,16 @@ pub trait Api: Send + Sync {
         Err(ApiError {
             status: 501,
             message: "This runner's API doesn't serve secrets.".into(),
+        })
+    }
+    /// One of a lead's or a helper's turns ended (`POST /internal/runs/:runId/turn-ended`, a
+    /// remote runner's with the run's lease; contracts/agent-swarms.md, "Runner protocol"): the
+    /// API says what's next. The same turn again answers the same.
+    async fn turn_ended(&self, run_id: &str, ended: &TurnEnded) -> Result<TurnAnswer, ApiError> {
+        let _ = (run_id, ended);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't take turns.".into(),
         })
     }
 }
@@ -221,6 +305,10 @@ pub struct RemoteGitRun {
     /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None: no rule, so Allowed.
     #[serde(default)]
     pub git_push: Option<String>,
+    /// A helper's scope, as its context's `swarm.helper.scope` has it (contracts/github.md,
+    /// "Agents a run starts"): the proxy holds its pushes to it. None for any other run.
+    #[serde(default)]
+    pub helper_scope: Option<crate::protocol::HelperScope>,
     #[serde(default)]
     pub repos: Vec<crate::git_proxy::RepoContext>,
 }
@@ -241,6 +329,7 @@ impl std::fmt::Debug for RemoteGitRun {
             .field("run_id", &self.run_id)
             .field("runner_id", &self.runner_id)
             .field("git_push", &self.git_push)
+            .field("helper_scope", &self.helper_scope)
             .field("repos", &self.repos)
             .finish()
     }
@@ -249,6 +338,38 @@ impl std::fmt::Debug for RemoteGitRun {
 /// How long the git proxy waits for a push's card: the API holds it up to
 /// MCP_APPROVAL_TIMEOUT_SECONDS (at most 540).
 pub const PUSH_APPROVAL_WAIT: Duration = Duration::from_secs(11 * 60);
+
+/// The API's answer about a server's push that asks (`POST …/github/push-approval`).
+#[derive(Clone, Debug)]
+pub struct PushAnswer {
+    pub decision: crate::harness::ApprovalDecision,
+    /// Otterflo refused the push itself, asking nobody (contracts/github.md, "Agents a run
+    /// starts"): `scope`, a helper's push outside its scope. Its `message` is the refusal, never a
+    /// person's answer. None: a person answered, or nobody did in time.
+    pub refused: Option<String>,
+}
+
+/// The most of a helper's push's own files sent with its card: names past either limit are
+/// counted, not listed, and the API refuses a push it can't check whole (`PUSHED_FILES` in the
+/// API's `github-types.ts`).
+pub const PUSHED_FILES_MAX: usize = 20_000;
+/// Their names, in bytes in all: well under the API's body limit.
+pub const PUSHED_FILES_BYTES: usize = 4 * 1024 * 1024;
+
+/// The first of a helper's push's own files that fit in `PUSHED_FILES_MAX` names and
+/// `PUSHED_FILES_BYTES` of them: the rest are counted, not listed.
+fn listed_files(files: &[String]) -> &[String] {
+    let mut bytes = 0;
+    let fit = files
+        .iter()
+        .take(PUSHED_FILES_MAX)
+        .take_while(|file| {
+            bytes += file.len();
+            bytes <= PUSHED_FILES_BYTES
+        })
+        .count();
+    &files[..fit]
+}
 
 pub struct ApiClient {
     base_url: String,
@@ -463,7 +584,8 @@ impl Api for ApiClient {
         })
     }
 
-    /// A slice of the run's money. A budget's refusal is `403` `budget_spent`, with `summary`.
+    /// A slice of the run's money. A budget's refusal is `403` `budget_spent`, and the included
+    /// allowance's `403` `included_spent` (contracts/spend.md, "Included AI"), each with `summary`.
     async fn borrow_spend(
         &self,
         run_id: &str,
@@ -486,10 +608,12 @@ impl Api for ApiClient {
                 let code = value.pointer("/error/code").and_then(|c| c.as_str());
                 let summary = value.pointer("/error/summary").and_then(|s| s.as_str());
                 match (error.status, code, summary) {
-                    (403, Some("budget_spent"), Some(summary)) => Err(BorrowError::Refused {
-                        message: error.message,
-                        summary: summary.to_string(),
-                    }),
+                    (403, Some("budget_spent" | "included_spent"), Some(summary)) => {
+                        Err(BorrowError::Refused {
+                            message: error.message,
+                            summary: summary.to_string(),
+                        })
+                    }
                     _ => Err(BorrowError::Failed(error)),
                 }
             }
@@ -596,10 +720,28 @@ impl Api for ApiClient {
             .map_err(|(error, _)| error)
     }
 
-    /// A server's run for the git proxy, tried again while the API is down.
+    /// Tried again while the API is down, as a push's report is.
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        let body = serde_json::json!({ "mountId": mount_id, "branch": branch });
+        self.post_json(&self.path(run_id, "/github/branches"), &body)
+            .await
+            .map(|_| ())
+            .map_err(|(error, _)| error)
+    }
+
+    /// A server's run for the git proxy, tried again while the API is down. `scopes=1`: this
+    /// proxy holds a helper's pushes to its scope.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let bytes = self
-            .retrying(reqwest::Method::GET, &self.path(run_id, "/github/remote"))
+            .retrying(
+                reqwest::Method::GET,
+                &self.path(run_id, "/github/remote?scopes=1"),
+            )
             .await?;
         serde_json::from_slice(&bytes).map_err(|_| ApiError {
             status: 502,
@@ -613,7 +755,8 @@ impl Api for ApiClient {
         &self,
         run_id: &str,
         request: &crate::harness::ApprovalRequest,
-    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
+        pushed: Option<&[String]>,
+    ) -> Result<PushAnswer, ApiError> {
         #[derive(Deserialize)]
         struct Held {
             decision: Decision,
@@ -621,17 +764,25 @@ impl Api for ApiClient {
             message: Option<String>,
             #[serde(default)]
             expired: bool,
+            #[serde(default)]
+            refused: Option<String>,
         }
         let url = format!(
             "{}{}",
             self.base_url,
             self.path(run_id, "/github/push-approval")
         );
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "title": request.title,
             "details": request.details,
             "input": request.input,
         });
+        // A helper's push: its own files as the proxy checked them, for the API's own check
+        // (contracts/github.md, "Agents a run starts"). As many as fit, and how many in all.
+        if let Some(files) = pushed {
+            body["pushedFiles"] = serde_json::json!(listed_files(files));
+            body["pushedFileCount"] = serde_json::json!(files.len());
+        }
         let sent = self
             .http
             .post(&url)
@@ -663,10 +814,13 @@ impl Api for ApiClient {
             status: 502,
             message: "The API's answer about a push can't be read.".into(),
         })?;
-        Ok(crate::harness::ApprovalDecision {
-            decision: held.decision,
-            message: held.message,
-            expired: held.expired,
+        Ok(PushAnswer {
+            decision: crate::harness::ApprovalDecision {
+                decision: held.decision,
+                message: held.message,
+                expired: held.expired,
+            },
+            refused: held.refused.filter(|_| held.decision == Decision::Deny),
         })
     }
 
@@ -686,6 +840,22 @@ impl Api for ApiClient {
             message: "The API sent secrets the runner can't read.".into(),
         })
     }
+
+    /// A turn's end, tried again while the API is down: the same turn answers the same.
+    async fn turn_ended(&self, run_id: &str, ended: &TurnEnded) -> Result<TurnAnswer, ApiError> {
+        let body = serde_json::to_value(ended).map_err(|error| ApiError {
+            status: 500,
+            message: format!("The turn's end can't be written ({error})."),
+        })?;
+        let bytes = self
+            .post_json(&self.path(run_id, "/turn-ended"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        TurnAnswer::parse(&bytes).ok_or_else(|| ApiError {
+            status: 502,
+            message: "The API's answer to a turn's end can't be read.".into(),
+        })
+    }
 }
 
 /// What the agent hears when the budgets can't be asked: money is never spent without their say.
@@ -696,6 +866,9 @@ pub const LEDGER_UNREACHABLE: &str =
 pub struct ApiLender {
     api: Arc<dyn Api>,
     run_id: String,
+    /// What the run spent before this runner took it (a woken lead's earlier turns): the ledger
+    /// hears the run's spend so far, all its turns together.
+    spent_before_cents: f64,
 }
 
 impl ApiLender {
@@ -703,7 +876,14 @@ impl ApiLender {
         ApiLender {
             api,
             run_id: run_id.to_string(),
+            spent_before_cents: 0.0,
         }
+    }
+
+    /// A woken lead's lender: it reports its spend on top of what the run spent before.
+    pub fn spent_before(mut self, cents: f64) -> ApiLender {
+        self.spent_before_cents = cents.max(0.0);
+        self
     }
 }
 
@@ -715,6 +895,7 @@ impl Lender for ApiLender {
         min_cents: f64,
         want_cents: f64,
     ) -> Result<f64, Refusal> {
+        let spent_cents = self.spent_before_cents + spent_cents;
         match self
             .api
             .borrow_spend(&self.run_id, spent_cents, min_cents, want_cents)
@@ -808,6 +989,10 @@ mod tests {
                         axum::http::StatusCode::FORBIDDEN,
                         serde_json::json!({ "error": { "code": "budget_spent", "message": "Marketing's budget for November is spent. Otterflo stopped the run's model calls.", "summary": "Marketing's budget for November is spent." } }).to_string(),
                     ),
+                    2 => (
+                        axum::http::StatusCode::FORBIDDEN,
+                        serde_json::json!({ "error": { "code": "included_spent", "message": "This month's included AI is used up. Add your own key in Settings.", "summary": "This month's included AI is used up.", "limit": "month", "limitCents": 500 } }).to_string(),
+                    ),
                     _ => (axum::http::StatusCode::CONFLICT, serde_json::json!({ "error": { "code": "conflict", "message": "This run has ended." } }).to_string()),
                 }
             }
@@ -825,12 +1010,183 @@ mod tests {
                 summary: "Marketing's budget for November is spent.".into(),
             })
         );
+        // The included allowance refuses the same way, with its own reason.
+        assert_eq!(
+            lender.borrow(0.5, 1.5, 100.0).await,
+            Err(Refusal {
+                message: "This month's included AI is used up. Add your own key in Settings."
+                    .into(),
+                summary: "This month's included AI is used up.".into(),
+            })
+        );
         // Anything else the ledger answers counts as a refusal too: money is never spent without its say.
         assert_eq!(
             lender.borrow(0.5, 1.5, 100.0).await.unwrap_err().message,
             LEDGER_UNREACHABLE
         );
-        assert_eq!(calls.load(Ordering::SeqCst), 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 4);
+    }
+
+    /// contracts/github.md, "Checkouts": a branch the run made goes to the run's own route, with
+    /// the repo's mount and the branch's name; a remote runner's, under its lease's routes.
+    #[tokio::test]
+    async fn tells_the_api_of_a_made_branch_on_the_runs_route() {
+        let heard: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri, body: String| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push((
+                    uri.path().to_string(),
+                    serde_json::from_str(&body).unwrap(),
+                ));
+                (
+                    axum::http::StatusCode::OK,
+                    serde_json::json!({ "mountId": "m-1", "branch": "otterflo/DEV-12-fix-login", "baseBranch": "main" }).to_string(),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let body = serde_json::json!({ "mountId": "m-1", "branch": "otterflo/DEV-12-fix-login" });
+        ApiClient::new(&url, "t")
+            .unwrap()
+            .git_branch_made("r-1", "m-1", "otterflo/DEV-12-fix-login")
+            .await
+            .unwrap();
+        ApiClient::for_run(&url, "ofrl_lease")
+            .unwrap()
+            .git_branch_made("r-2", "m-1", "otterflo/DEV-12-fix-login")
+            .await
+            .unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            [
+                (
+                    "/internal/runs/r-1/github/branches".to_string(),
+                    body.clone()
+                ),
+                ("/v1/runner/runs/r-2/github/branches".to_string(), body),
+            ]
+        );
+    }
+
+    /// contracts/github.md, "Agents a run starts": the deployment's git proxy asks about a
+    /// server's run saying it holds a helper's pushes to its scope (`scopes=1`), and reads the
+    /// helper's scope beside its repos.
+    #[tokio::test]
+    async fn asks_about_a_servers_run_as_a_proxy_that_holds_helpers_to_their_scope() {
+        let heard: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(uri.to_string());
+                (
+                    axum::http::StatusCode::OK,
+                    serde_json::json!({
+                        "runId": "r-1", "runnerId": "n-1", "workspaceId": "ws-1",
+                        "agent": { "id": "opencode", "name": "OpenCode" },
+                        "person": { "userId": "u-1", "name": "Alex Morgan" },
+                        "gitPush": null,
+                        "helperScope": { "write": ["/Engineering/app/src/pricing"], "shared": [] },
+                        "repos": [],
+                    })
+                    .to_string(),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let run = ApiClient::new(&url, "t")
+            .unwrap()
+            .git_remote_run("r-1")
+            .await
+            .unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["/internal/runs/r-1/github/remote?scopes=1"]
+        );
+        assert_eq!(
+            run.helper_scope.unwrap().write,
+            ["/Engineering/app/src/pricing"]
+        );
+    }
+
+    /// contracts/github.md, "Agents a run starts": a helper's push's card goes with the files the
+    /// proxy checked (`pushedFiles`, as many as fit, and `pushedFileCount`, all of them); any other
+    /// push's without. The answer says when Otterflo refused it itself (`refused`).
+    #[tokio::test]
+    async fn holds_a_push_with_a_helpers_own_files_and_reads_who_refused_it() {
+        let heard: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let refused = body.get("pushedFiles").is_some();
+                seen.lock().unwrap().push(body);
+                let answer = if refused {
+                    serde_json::json!({ "decision": "deny", "message": "it changes files outside this helper's scope: README.md (it may change only src). Say what else needs changing in your summary", "expired": false, "refused": "scope" })
+                } else {
+                    serde_json::json!({ "decision": "deny", "message": "Not yet.", "expired": false })
+                };
+                (axum::http::StatusCode::OK, answer.to_string())
+            }
+        });
+        // The API takes bodies up to 10 MB; axum's own default is 2 MB.
+        let app = app.layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = ApiClient::new(&url, "t").unwrap();
+        let request = crate::harness::ApprovalRequest {
+            tool: "git_push".into(),
+            title: "Push 1 commit to otterflo/DEV-13-pricing".into(),
+            details: "OpenCode wants to push 1 commit to acme/app on GitHub.".into(),
+            input: serde_json::json!({ "repo": "acme/app", "files": ["README.md", "src/a.ts"] }),
+        };
+
+        let files = vec!["src/a.ts".to_string(), "README.md".to_string()];
+        let answer = api
+            .git_push_approval("r-1", &request, Some(&files))
+            .await
+            .unwrap();
+        assert_eq!(answer.refused.as_deref(), Some("scope"));
+        assert_eq!(answer.decision.decision, Decision::Deny);
+        let answer = api.git_push_approval("r-1", &request, None).await.unwrap();
+        assert_eq!(answer.refused, None);
+        assert_eq!(answer.decision.message.as_deref(), Some("Not yet."));
+
+        // More than fit: the first ones listed, all of them counted.
+        let many: Vec<String> = (0..PUSHED_FILES_MAX + 5)
+            .map(|n| format!("src/{n}.ts"))
+            .collect();
+        api.git_push_approval("r-1", &request, Some(&many))
+            .await
+            .unwrap();
+        let long: Vec<String> = (0..20)
+            .map(|n| format!("src/{n}-{}", "x".repeat(PUSHED_FILES_BYTES / 10)))
+            .collect();
+        api.git_push_approval("r-1", &request, Some(&long))
+            .await
+            .unwrap();
+
+        let heard = heard.lock().unwrap().clone();
+        assert_eq!(heard[0]["pushedFiles"], serde_json::json!(files));
+        assert_eq!(heard[0]["pushedFileCount"], 2);
+        assert_eq!(heard[0]["input"], request.input);
+        assert!(heard[1].get("pushedFiles").is_none());
+        assert!(heard[1].get("pushedFileCount").is_none());
+        assert_eq!(
+            heard[2]["pushedFiles"].as_array().unwrap().len(),
+            PUSHED_FILES_MAX
+        );
+        assert_eq!(heard[2]["pushedFileCount"], PUSHED_FILES_MAX + 5);
+        assert_eq!(heard[3]["pushedFiles"].as_array().unwrap().len(), 9);
+        assert_eq!(heard[3]["pushedFileCount"], 20);
     }
 
     #[test]
@@ -840,5 +1196,132 @@ mod tests {
             total >= Duration::from_secs(55) && total <= Duration::from_secs(75),
             "{total:?}"
         );
+    }
+
+    #[test]
+    fn reads_what_turn_ended_answers() {
+        assert_eq!(
+            TurnAnswer::parse(br#"{"next":"finish"}"#),
+            Some(TurnAnswer::Finish)
+        );
+        assert_eq!(
+            TurnAnswer::parse(br#"{"next":"park"}"#),
+            Some(TurnAnswer::Park)
+        );
+        assert_eq!(
+            TurnAnswer::parse(br#"{"next":"prompt","text":"Your helpers have news."}"#),
+            Some(TurnAnswer::Prompt("Your helpers have news.".into()))
+        );
+        // A prompt without text, or an answer this runner doesn't know: unreadable.
+        assert_eq!(TurnAnswer::parse(br#"{"next":"prompt","text":" "}"#), None);
+        assert_eq!(TurnAnswer::parse(br#"{"next":"later"}"#), None);
+        assert_eq!(TurnAnswer::parse(b"not json"), None);
+    }
+
+    /// contracts/agent-swarms.md, "Runner protocol": `POST /internal/runs/:runId/turn-ended` with
+    /// the agents service token and the exact body, tried again while the API is down.
+    #[tokio::test]
+    async fn tells_the_api_a_turn_ended_and_reads_what_comes_next() {
+        /// Each call: its path, its authorization and its body.
+        type Seen = Arc<std::sync::Mutex<Vec<(String, Option<String>, serde_json::Value)>>>;
+        let seen: Seen = Arc::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (heard, count) = (seen.clone(), calls.clone());
+        let app = axum::Router::new().fallback(
+            move |uri: axum::http::Uri, headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                let (heard, count) = (heard.clone(), count.clone());
+                async move {
+                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return (
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            "{}".to_string(),
+                        );
+                    }
+                    let auth = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    heard.lock().unwrap().push((
+                        uri.path().to_string(),
+                        auth,
+                        serde_json::from_slice(&body).unwrap(),
+                    ));
+                    (
+                        axum::http::StatusCode::OK,
+                        r#"{"next":"prompt","text":"Use the monthly prices."}"#.to_string(),
+                    )
+                }
+            },
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = ApiClient::new(&url, "service-token")
+            .unwrap()
+            .with_delays(vec![Duration::from_millis(10)]);
+        let ended = TurnEnded {
+            turn: 2,
+            stop_reason: "cancelled".into(),
+            usage: TurnUsage {
+                input_tokens: 2000,
+                output_tokens: 200,
+                cost_cents: None,
+                working_seconds: 95,
+            },
+            spent_cents: 0.0,
+            summary: None,
+        };
+        let answer = client.turn_ended("run-1", &ended).await.unwrap();
+        assert_eq!(answer, TurnAnswer::Prompt("Use the monthly prices.".into()));
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "/internal/runs/run-1/turn-ended");
+        assert_eq!(seen[0].1.as_deref(), Some("Bearer service-token"));
+        assert_eq!(
+            seen[0].2,
+            serde_json::json!({
+                "turn": 2,
+                "stopReason": "cancelled",
+                "usage": { "inputTokens": 2000, "outputTokens": 200, "costCents": null, "workingSeconds": 95 },
+                "spentCents": 0.0,
+                "summary": null,
+            })
+        );
+    }
+
+    /// A woken lead's lender reports the run's spend so far: its earlier turns' and this claim's.
+    #[tokio::test]
+    async fn a_woken_leads_lender_reports_the_runs_spend_so_far() {
+        struct Ledger(std::sync::Mutex<Vec<f64>>);
+        #[async_trait]
+        impl Api for Ledger {
+            async fn context(&self, _: &str) -> Result<RunContext, ApiError> {
+                unreachable!()
+            }
+            async fn storage_token(&self, _: &str) -> Result<StorageToken, ApiError> {
+                unreachable!()
+            }
+            async fn expire_approval(&self, _: &str, _: &str) -> Result<ExpiredApproval, ApiError> {
+                unreachable!()
+            }
+            async fn borrow_spend(
+                &self,
+                _: &str,
+                spent: f64,
+                _: f64,
+                want: f64,
+            ) -> Result<SpendGrant, BorrowError> {
+                self.0.lock().unwrap().push(spent);
+                Ok(SpendGrant {
+                    granted_cents: want,
+                    borrowed_cents: want,
+                    held_cents: want,
+                })
+            }
+        }
+        let ledger = Arc::new(Ledger(std::sync::Mutex::default()));
+        let lender = ApiLender::new(ledger.clone(), "run-1").spent_before(42.5);
+        assert_eq!(lender.borrow(7.5, 1.0, 100.0).await.unwrap(), 100.0);
+        assert_eq!(*ledger.0.lock().unwrap(), [50.0]);
     }
 }

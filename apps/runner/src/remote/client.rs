@@ -583,6 +583,30 @@ impl Api for RemoteRuns {
     ) -> Result<crate::secrets::SecretValues, ApiError> {
         self.client(run_id)?.secret_values(run_id, refs).await
     }
+
+    /// A branch this server's run made (`POST /v1/runner/runs/:runId/github/branches`, with its
+    /// lease): the deployment's git proxy reports its pushes, but only the run sees a branch it
+    /// made and didn't push.
+    async fn git_branch_made(
+        &self,
+        run_id: &str,
+        mount_id: &str,
+        branch: &str,
+    ) -> Result<(), ApiError> {
+        self.client(run_id)?
+            .git_branch_made(run_id, mount_id, branch)
+            .await
+    }
+
+    /// A lead's or a helper's turn ended (`POST /v1/runner/runs/:runId/turn-ended`, with its
+    /// lease; contracts/remote-runners.md).
+    async fn turn_ended(
+        &self,
+        run_id: &str,
+        ended: &crate::api::TurnEnded,
+    ) -> Result<crate::api::TurnAnswer, ApiError> {
+        self.client(run_id)?.turn_ended(run_id, ended).await
+    }
 }
 
 /// A remote runner's events: each run's, posted with its lease, in the order its sink writes them.
@@ -668,6 +692,20 @@ mod tests {
                 approval_id: RUN.into()
             })
         );
+        // A lead's turn told to end, and a helper's interrupted (contracts/agent-swarms.md).
+        for kind in ["yield", "steer"] {
+            let expected = if kind == "yield" {
+                Control::Yield { run_id: RUN.into() }
+            } else {
+                Control::Steer { run_id: RUN.into() }
+            };
+            assert_eq!(
+                WorkItem::parse(
+                    &json!({ "type": "control", "control": { "runId": RUN, "type": kind } })
+                ),
+                WorkItem::Control(expected)
+            );
+        }
         assert!(matches!(
             WorkItem::parse(&json!({ "type": "source", "request": { "id": "q1" } })),
             WorkItem::Source(_)
@@ -770,6 +808,8 @@ mod tests {
                         })
                     } else if uri.path().ends_with("/expire") {
                         json!({ "status": "expired", "decision": null, "message": null, "expired": 1 })
+                    } else if uri.path().ends_with("/turn-ended") {
+                        json!({ "next": "park" })
                     } else {
                         json!({ "grantedCents": 100, "borrowedCents": 100, "heldCents": 100 })
                     };
@@ -803,6 +843,23 @@ mod tests {
             values.refused[0].message.as_deref(),
             Some("Acme doesn't send secrets to personal servers")
         );
+        // A lead's turn on a person's own server (contracts/remote-runners.md).
+        let ended = crate::api::TurnEnded {
+            turn: 1,
+            stop_reason: "end_turn".into(),
+            usage: crate::api::TurnUsage {
+                input_tokens: 10,
+                output_tokens: 2,
+                cost_cents: Some(0.1),
+                working_seconds: 3,
+            },
+            spent_cents: 0.1,
+            summary: Some("Started 2 helpers.".into()),
+        };
+        assert_eq!(
+            runs.turn_ended(RUN, &ended).await.unwrap(),
+            crate::api::TurnAnswer::Park
+        );
         assert_eq!(
             *seen.lock().unwrap(),
             vec![
@@ -820,6 +877,10 @@ mod tests {
                 ),
                 (
                     format!("/v1/runner/runs/{RUN}/secrets"),
+                    "Bearer ofrl_the_runs_lease".to_string()
+                ),
+                (
+                    format!("/v1/runner/runs/{RUN}/turn-ended"),
                     "Bearer ofrl_the_runs_lease".to_string()
                 ),
             ]

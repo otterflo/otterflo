@@ -1,5 +1,5 @@
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import {
   BubbleChatIcon,
   Cancel01Icon,
@@ -55,14 +55,18 @@ export const EVENT_ICONS: Record<PluginEvent, IconSvgElement> = {
 export const TONE_TEXT: Record<Tone, string> = {
   muted: "text-muted-foreground",
   success: "text-success",
-  agent: "text-agent-foreground",
+  agent: "text-tint-foreground",
+  waiting: "text-warning",
   destructive: "text-destructive",
   warning: "text-warning",
 };
 
-/** Active (a green ring), paused (a yellow pause) or running (the agent's spinner). */
+/** An agent's run at work or waiting for the person: the halftone sea, which a waiting run keeps. */
+export const isAgentTone = (tone: Tone): boolean => tone === "agent" || tone === "waiting";
+
+/** Active (a green ring), paused (a yellow pause) or running (the halftone sea). */
 export function StateMark({ state, running = false, className }: { state: Routine["state"]; running?: boolean; className?: string }) {
-  if (running) return <Spinner aria-label="Running" className={cn("size-3.5", className)} />;
+  if (running) return <HalftoneSea state="working" size="glyph" label="Running" className={className} />;
   if (state === "paused") {
     return (
       <svg viewBox="0 0 16 16" fill="none" aria-label="Paused" role="img" className={cn("size-3.5 shrink-0 text-warning", className)}>
@@ -130,19 +134,19 @@ const TONE_ICONS: Partial<Record<Tone, IconSvgElement>> = {
   warning: PauseIcon,
 };
 
-/** An outcome with its icon: a tick, a cross, a skip, a pause, or the agent's spinner. */
+/** An outcome with its icon: a tick, a cross, a skip, a pause, or the halftone sea while an agent works or waits. */
 export function OutcomeIcon({ tone, className }: { tone: Tone; className?: string }) {
-  if (tone === "agent") return <Spinner className={cn("size-3.5", className)} aria-hidden />;
+  if (isAgentTone(tone)) return <HalftoneSea state="working" size="glyph" className={className} />;
   const icon = TONE_ICONS[tone] ?? Tick02Icon;
   return <HugeiconsIcon icon={icon} strokeWidth={2} aria-hidden className={cn("size-3.5 shrink-0", TONE_TEXT[tone], className)} />;
 }
 
 export function Outcome({ tone, label, strong = false, className }: { tone: Tone; label: string; strong?: boolean; className?: string }) {
-  const colored = tone === "agent" || tone === "destructive" || strong;
+  const colored = isAgentTone(tone) || tone === "destructive" || strong;
   return (
     <span className={cn("flex min-w-0 items-center gap-1.5 text-xs", className)}>
       <OutcomeIcon tone={tone} />
-      <span className={cn("truncate", colored ? cn(TONE_TEXT[tone], tone === "agent" && "font-medium") : "text-muted-foreground")}>{label}</span>
+      <span className={cn("truncate", colored ? cn(TONE_TEXT[tone], isAgentTone(tone) && "font-medium") : "text-muted-foreground")}>{label}</span>
     </span>
   );
 }

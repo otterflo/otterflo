@@ -10,7 +10,7 @@ import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { RunnersService } from '../../runners/services/runners.service.js';
 import { Run } from '../../runs/entities/run.entity.js';
-import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
+import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { parseTaskId } from '../../tasks/lib/task-file.js';
 import { namedTaskWorkspace, onlyWorkspace } from '../../tasks/lib/task-workspace.js';
@@ -184,6 +184,16 @@ export class SessionsService {
     return this.endAll(
       live.map((session) => session.id),
       'access_lost',
+    );
+  }
+
+  /** Ends every live session in a chat that was deleted (`deleted`), everyone's, in every place: their sandboxes go. */
+  async endChat(chatId: string): Promise<number> {
+    if (!isUuid(chatId)) return 0;
+    const live = await this.sessions.find({ where: { chatId, endedAt: IsNull() }, select: { id: true } });
+    return this.endAll(
+      live.map((session) => session.id),
+      'deleted',
     );
   }
 
@@ -402,7 +412,7 @@ export class SessionsService {
   private async drop(keys: string[]): Promise<void> {
     const sessions = await this.sessions.find({ where: { key: In(keys), endedAt: IsNull() }, select: { id: true } });
     if (!sessions.length) return;
-    if (await this.runs.exists({ where: { sessionId: In(sessions.map((session) => session.id)), status: In([...ACTIVE_RUN_STATUSES]) } })) {
+    if (await this.runs.exists({ where: { sessionId: In(sessions.map((session) => session.id)), status: In([...GOING_RUN_STATUSES]) } })) {
       throw conflict('A run is still working in this session. Wait for it to finish, or stop it, then start fresh.');
     }
     for (const session of sessions) await this.end(session.id, 'start_fresh');
@@ -445,7 +455,7 @@ export class SessionsService {
     const deleted = [
       ...(await ids(
         `SELECT s."id" FROM "agent_sessions" s WHERE s."ended_at" IS NULL AND s."kind" = 'chat'
-         AND NOT EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = s."chat_id")`,
+         AND NOT EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = s."chat_id" AND c."deleted_at" IS NULL)`,
       )),
       ...(await ids(
         `SELECT s."id" FROM "agent_sessions" s WHERE s."ended_at" IS NULL AND s."kind" = 'task'

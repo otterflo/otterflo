@@ -17,11 +17,23 @@ export type MessageRole = (typeof MESSAGE_ROLES)[number];
 
 /**
  * How an agent's message came to be (contracts/agent-runs.md, "Posts and the session"): the agent
- * posted it with post_message, or its run posted nothing and its final answer was posted for it.
- * Agents' messages saved the old way have none (`legacy` to clients).
+ * posted it with post_message, or its run posted nothing and its final answer was posted for it,
+ * or it is the report of an agent a chat run started, posted by the API when that agent's run
+ * ended (contracts/agent-swarms.md, "A lead that stays"). Agents' messages saved the old way have
+ * none (`legacy` to clients).
  */
-export const MESSAGE_SOURCES = ['post', 'final_answer'] as const;
+export const MESSAGE_SOURCES = ['post', 'final_answer', 'report'] as const;
 export type MessageSource = (typeof MESSAGE_SOURCES)[number];
+
+/** A report's agent, its run and how that run ended (contracts/product-api.md, "Chats"). */
+export interface MessageReport {
+  /** The agent's handle: its task's ID, `DEV-13`. */
+  helper: string;
+  /** The agent's run this reports on (one report per run). */
+  runId: string;
+  status: 'finished' | 'failed' | 'stopped';
+  task: { id: string; title: string; team: string };
+}
 
 export interface MessageAttachment {
   nodeId: string;
@@ -53,9 +65,9 @@ export interface AgentRef {
 @Entity({ name: 'chat_messages' })
 @Index(['chatId', 'createdAt'])
 @Check(`"role" IN (${MESSAGE_ROLES.map((role) => `'${role}'`).join(', ')})`)
-// Named as its migration made it (1795380000900-ConversationPosts): the naming strategy's own name
-// for this expression would cut the table's name to fit Postgres's 63 characters.
-@Check('chk_chat_messages_source_in_post_final_answer', `"source" IS NULL OR "source" IN (${MESSAGE_SOURCES.map((source) => `'${source}'`).join(', ')})`)
+// Named as its migration made it (1796509000000-SwarmReportsAndCommentRuns): the naming strategy's
+// own name for this expression would cut the table's name to fit Postgres's 63 characters.
+@Check('chk_chat_messages_source_in_post_final_answer_report', `"source" IS NULL OR "source" IN (${MESSAGE_SOURCES.map((source) => `'${source}'`).join(', ')})`)
 export class ChatMessage {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -106,6 +118,15 @@ export class ChatMessage {
   /** For a post or final answer: the model of the run that wrote it. */
   @Column({ type: 'jsonb', nullable: true })
   model: { provider: string; id: string } | null;
+
+  /** For a report (`source` `report`): its agent, its run and how that run ended. Null otherwise. */
+  @Column({ type: 'jsonb', nullable: true })
+  report: MessageReport | null;
+
+  /** For a report: the run it reports on, unique among reports, so each run's report is kept once. */
+  @Index('uq_chat_messages_report_run_id', { unique: true, where: '"report_run_id" IS NOT NULL' })
+  @Column({ type: 'uuid', nullable: true })
+  reportRunId: string | null;
 
   /** The run this message started (a person's message) or came from (an agent's). */
   @Index()

@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import { pageLines, previewKind, sheetCorner } from "../previews";
+
+describe("previewKind", () => {
+  const file = (name: string, mediaType: string | null = null) => ({ name, mediaType, kind: "file" as const });
+
+  it("previews pages, sheets and images, and a design as its artboard", () => {
+    expect(previewKind(file("brief.md"), 2_000)).toBe("page");
+    expect(previewKind(file("notes.txt", "text/plain"), 2_000)).toBe("page");
+    expect(previewKind(file("signups.csv"), 2_000)).toBe("sheet");
+    expect(previewKind(file("budget.xlsx"), 2_000)).toBe("sheet");
+    expect(previewKind(file("hero.png", "image/png"), 2_000)).toBe("image");
+    expect(previewKind({ name: "Social posts", mediaType: null, kind: "design" }, null)).toBe("design");
+  });
+
+  it("shows the icon for other files, and for files too big for a glance", () => {
+    expect(previewKind(file("pricing.pdf", "application/pdf"), 2_000)).toBe("icon");
+    expect(previewKind(file("clip.mp4", "video/mp4"), 2_000)).toBe("icon");
+    expect(previewKind(file("brief.md"), 5 * 1024 * 1024)).toBe("icon");
+    expect(previewKind(file("hero.png", "image/png"), 50 * 1024 * 1024)).toBe("icon");
+  });
+});
+
+describe("pageLines", () => {
+  it("keeps headings and text, without Markdown's marks", () => {
+    const text = [
+      "# Spring launch brief",
+      "",
+      "Launch day: **Fri, Dec 25**",
+      "",
+      "## Goals",
+      "- [ ] Grow signups by _20%_",
+      "1. Ship the [landing page](https://acme.example/launch)",
+      "> Keep it short",
+      "",
+      "```",
+      "const hidden = true;",
+      "```",
+      "---",
+      "<!-- a note for editors -->",
+      "Plain `code` and ~~gone~~ words, file_name stays",
+    ].join("\n");
+    expect(pageLines(text)).toEqual([
+      { kind: "heading", text: "Spring launch brief" },
+      { kind: "text", text: "Launch day: Fri, Dec 25" },
+      { kind: "heading", text: "Goals" },
+      { kind: "text", text: "Grow signups by 20%" },
+      { kind: "text", text: "Ship the landing page" },
+      { kind: "text", text: "Keep it short" },
+      { kind: "text", text: "Plain code and gone words, file_name stays" },
+    ]);
+  });
+
+  it("stops at the most lines a glance shows", () => {
+    expect(pageLines(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join("\n"), 5)).toHaveLength(5);
+  });
+});
+
+describe("sheetCorner", () => {
+  it("takes the first rows and columns, each row as wide as the widest", () => {
+    const rows = [
+      ["Week", "Signups", "Source", "Notes", "Extra"],
+      ["Nov 2", "412"],
+      ["Nov 9", "655", "Ads"],
+    ];
+    expect(sheetCorner(rows, 2, 4)).toEqual([
+      ["Week", "Signups", "Source", "Notes"],
+      ["Nov 2", "412", "", ""],
+    ]);
+    expect(sheetCorner([])).toEqual([]);
+  });
+});

@@ -371,7 +371,7 @@ export class RepoReadsService {
     await this.installations.requireConfigured();
     const installation = await this.installations.forWorkspace(mount.workspaceId);
     if (!this.installations.connected(installation, mount.installationId)) {
-      throw unavailable(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);
+      throw unavailable(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
     }
     return { actor, mount, link: linkOf(installation!) };
   }

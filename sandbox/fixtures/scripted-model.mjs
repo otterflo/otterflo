@@ -2,7 +2,8 @@
 // real model is called. It needs only Node.
 // - :9999 answers OpenAI-style streaming chat completions. Each turn it calls the next tool:
 //   the shell, when the agent has one (writes hello.txt), then the MCP read_file tool, then it
-//   answers in text.
+//   answers in text. A search answer's call (no tools, its sources in the last message) gets the
+//   first source's first sentence, cited.
 // - :9998 is a minimal MCP server (Streamable HTTP, JSON answers) with read_file.
 //
 // The smoke test runs it in the `app` container, behind the runner's model proxy and with the
@@ -11,12 +12,38 @@
 // - SCRIPTED_MCP_PORT: the MCP server's port (default 9998); 0 starts none.
 // - SCRIPTED_WRITE: a workspace path. The second call is then the MCP write_file tool, saving a
 //   note there, instead of read_file.
+// - SCRIPTED_SWARM: a workspace folder, for agents a run starts. A run offered start_helpers (a
+//   lead) starts one agent there, calls wait_for_helpers and ends its turn; woken with its
+//   agent's news, it answers. A run without it (the agent) saves a note in the folder.
 import http from 'node:http';
 
 const HOST = process.env.SCRIPTED_HOST ?? '127.0.0.1';
 const MODEL_PORT = Number(process.env.SCRIPTED_PORT ?? 9999);
 const MCP_PORT = Number(process.env.SCRIPTED_MCP_PORT ?? 9998);
 const WRITE = process.env.SCRIPTED_WRITE;
+const SWARM = process.env.SCRIPTED_SWARM;
+
+/** The text of the conversation's last message from the user: a run's prompt, or a wake's. */
+function lastUserText(messages) {
+  const last = [...(messages ?? [])].reverse().find((message) => message.role === 'user');
+  if (!last) return '';
+  if (typeof last.content === 'string') return last.content;
+  return (Array.isArray(last.content) ? last.content : []).map((part) => (typeof part?.text === 'string' ? part.text : '')).join('\n');
+}
+
+/** SCRIPTED_SWARM's calls and last words for a run, from its tools and its last prompt. */
+function swarmPlan(tools, messages) {
+  const start = tools.find((name) => name.endsWith('start_helpers'));
+  const wait = tools.find((name) => name.endsWith('wait_for_helpers'));
+  const write = tools.find((name) => name.endsWith('write_file'));
+  if (lastUserText(messages).includes('Your helpers have news.')) return { plan: [], text: `The agent I started saved its notes in ${SWARM}.` };
+  if (start && wait) {
+    const helpers = [{ title: 'Smoke notes', instructions: `Save a short note in ${SWARM}.`, scope: { write: [SWARM] } }];
+    return { plan: [{ name: start, args: { helpers } }, { name: wait, args: {} }], text: 'I started an agent for the notes; Otterflo wakes me when it is done.' };
+  }
+  if (write) return { plan: [{ name: write, args: { path: `${SWARM}/notes.md`, content: 'Notes from the agent a run started.\n' } }], text: 'Saved the note.' };
+  return { plan: [], text: 'Nothing to do.' };
+}
 
 const read = (req) =>
   new Promise((resolve) => {
@@ -42,6 +69,18 @@ http
     const done = (body.messages ?? []).filter((message) => message.role === 'tool').length;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
     const usage = { prompt_tokens: 1200, completion_tokens: 40, total_tokens: 1240, prompt_tokens_details: { cached_tokens: 200 } };
+    // A search answer (apps/api/src/search-answers): the first source's first sentence, cited.
+    const last = (body.messages ?? []).at(-1)?.content;
+    const source = typeof last === 'string' && last.startsWith('Sources:') ? /<source n="1"[^>]*>\n([\s\S]*?)\n<\/source>/.exec(last) : null;
+    if (tools.length === 0 && source) {
+      const sentence = (source[1].replace(/^…/, '').match(/[^.!?]+[.!?]?/) ?? [''])[0].trim();
+      chunk(res, { role: 'assistant', content: `From what you can open: ${sentence.replace(/[.!?]$/, '')} ` });
+      chunk(res, { content: '[1].' });
+      chunk(res, {}, 'stop');
+      chunk(res, null, null, { prompt_tokens: 900, completion_tokens: 30, total_tokens: 930 });
+      res.end('data: [DONE]\n\n');
+      return;
+    }
     if (tools.length === 0) {
       chunk(res, { role: 'assistant', content: 'Title' });
       chunk(res, {}, 'stop');
@@ -49,14 +88,17 @@ http
       res.end('data: [DONE]\n\n');
       return;
     }
-    const plan = [];
-    if (tools.includes('shell')) plan.push({ name: 'shell', args: { command: 'echo hello from the sandbox > hello.txt', description: 'Write hello.txt' } });
-    if (WRITE) {
-      const write = tools.find((name) => name.endsWith('write_file'));
-      if (write) plan.push({ name: write, args: { path: WRITE, content: 'Notes from the sandbox.\n' } });
-    } else {
-      const mcp = tools.find((name) => name.endsWith('read_file'));
-      if (mcp) plan.push({ name: mcp, args: { path: '/Engineering/demo/notes.md' } });
+    const swarm = SWARM ? swarmPlan(tools, body.messages) : null;
+    const plan = swarm ? swarm.plan : [];
+    if (!swarm) {
+      if (tools.includes('shell')) plan.push({ name: 'shell', args: { command: 'echo hello from the sandbox > hello.txt', description: 'Write hello.txt' } });
+      if (WRITE) {
+        const write = tools.find((name) => name.endsWith('write_file'));
+        if (write) plan.push({ name: write, args: { path: WRITE, content: 'Notes from the sandbox.\n' } });
+      } else {
+        const mcp = tools.find((name) => name.endsWith('read_file'));
+        if (mcp) plan.push({ name: mcp, args: { path: '/Engineering/demo/notes.md' } });
+      }
     }
     const next = plan[done];
     if (next) {
@@ -65,7 +107,8 @@ http
       chunk(res, { tool_calls: [{ index: 0, function: { arguments: JSON.stringify(next.args) } }] });
       chunk(res, {}, 'tool_calls');
     } else {
-      chunk(res, { role: 'assistant', content: WRITE ? 'All done. I wrote hello.txt and saved the notes.' : 'All done. I wrote hello.txt and read the notes.' });
+      const text = swarm ? swarm.text : WRITE ? 'All done. I wrote hello.txt and saved the notes.' : 'All done. I wrote hello.txt and read the notes.';
+      chunk(res, { role: 'assistant', content: text });
       chunk(res, {}, 'stop');
     }
     chunk(res, null, null, usage);

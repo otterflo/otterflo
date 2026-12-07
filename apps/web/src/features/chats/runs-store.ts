@@ -1,6 +1,6 @@
 import { applyRunEvent, emptyRunState, isRunActive, withApprovalAnswer, withRun, type RunState } from "./run-state";
 import { RunStreamClient, type RunStreamOptions, type RunStreamStatus } from "./run-stream";
-import { isActiveRunStatus, type Approval, type ApprovalDecision, type PersonRef, type Run, type RunAgent, type RunEvent, type RunStatus } from "./run-types";
+import { isActiveRunStatus, type Approval, type ApprovalDecision, type PersonRef, type Run, type RunAgent, type RunEvent, type RunKind, type RunStatus } from "./run-types";
 
 /*
  * The runs this tab follows in one workspace: each run's state, built from its event stream,
@@ -28,7 +28,7 @@ export interface ActiveRun {
   agent: RunAgent;
   startedBy: PersonRef;
   status: RunStatus;
-  kind: "chat" | "task";
+  kind: RunKind;
   chatId: string | null;
   taskId: string | null;
 }
@@ -82,6 +82,7 @@ export class RunsStore {
   #listed = new Map<string, Run>();
   #active: readonly ActiveRun[] = EMPTY_ACTIVE;
   readonly #activeListeners = new Set<() => void>();
+  readonly #changeListeners = new Set<(change: RunsStoreChange) => void>();
   #disposed = false;
 
   constructor(options: RunsStoreOptions) {
@@ -190,7 +191,7 @@ export class RunsStore {
       this.#set(entry, this.#withoutDeciding(entry.state, approvalId));
       throw error;
     } finally {
-      this.#options.onChange?.({ type: "approvals", runId });
+      this.#emit({ type: "approvals", runId });
     }
   }
 
@@ -198,6 +199,15 @@ export class RunsStore {
   reconnectAll(): void {
     for (const entry of this.#entries.values()) entry.stream?.reconnectNow();
   }
+
+  /**
+   * Hears what `onChange` hears (approvals asked or answered, runs ended), for screens that live
+   * outside the store's owner: the Running list and the end-of-run notices.
+   */
+  subscribeChanges = (listener: (change: RunsStoreChange) => void): (() => void) => {
+    this.#changeListeners.add(listener);
+    return () => this.#changeListeners.delete(listener);
+  };
 
   // Runs at work -----------------------------------------------------------------------------
 
@@ -231,9 +241,15 @@ export class RunsStore {
       entry.listeners.clear();
     }
     this.#activeListeners.clear();
+    this.#changeListeners.clear();
   }
 
   // Internals ----------------------------------------------------------------------------
+
+  #emit(change: RunsStoreChange): void {
+    this.#options.onChange?.(change);
+    for (const listener of this.#changeListeners) listener(change);
+  }
 
   #entry(runId: string): Entry {
     let entry = this.#entries.get(runId);
@@ -314,14 +330,15 @@ export class RunsStore {
     }
     this.#set(entry, next);
     if (event.type === "approval.requested" || event.type === "approval.resolved") {
-      this.#options.onChange?.({ type: "approvals", runId });
+      this.#emit({ type: "approvals", runId });
     }
     // Placed again before it started: its sandbox, model and budget are the new place's.
     if (event.type === "run.rerouted" && entry.fetch !== 1) void this.#refetch(runId, entry);
     if (event.type === "run.finished" || event.type === "run.failed") {
       entry.follow = false;
-      this.#options.onChange?.({ type: "ended", runId, chatId: next.run?.chatId ?? null });
-      if (next.run?.chatId || next.run?.taskId) void this.#refetch(runId, entry);
+      this.#emit({ type: "ended", runId, chatId: next.run?.chatId ?? null });
+      // A fix run's too: its sheet says how long it ran (contracts/agent-runs.md, "Fix with agent").
+      if (next.run?.chatId || next.run?.taskId || next.run?.kind === "fix") void this.#refetch(runId, entry);
     }
   }
 

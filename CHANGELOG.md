@@ -1,5 +1,102 @@
 # Changelog
 
+## [0.19.0](https://github.com/otterflo/otterflo/compare/v0.18.0...v0.19.0) (2026-12-07)
+
+
+### Features
+
+* **swarms:** agents a run starts in repos, in routines and on a person's own plan ([#79](https://github.com/otterflo/otterflo/issues/79)) ([fcf629a](https://github.com/otterflo/otterflo/commit/fcf629ac50765af15cccaa0d0525e8016e792159))
+* **swarms:** the agents' tools, decision cards and In flight ([#81](https://github.com/otterflo/otterflo/issues/81)) ([12b07af](https://github.com/otterflo/otterflo/commit/12b07af069605efbe83cde4d752b2e848be818ed))
+
+## [0.18.0](https://github.com/otterflo/otterflo/compare/v0.17.0...v0.18.0) (2026-12-07)
+
+
+### Features
+
+* **agents:** the agents a run starts, in chats, tasks, the Inbox and In flight ([#70](https://github.com/otterflo/otterflo/issues/70)) ([50c13b7](https://github.com/otterflo/otterflo/commit/50c13b73fa51d5822751af62454487a59e4a84e5))
+* **design:** designs open full width in Design, and Files shows a preview ([#74](https://github.com/otterflo/otterflo/issues/74)) ([862b2ff](https://github.com/otterflo/otterflo/commit/862b2ff588a97d1d7be91665cc3fb8fa3019b8df))
+* **files:** Files opens to Home, with Jump back in and Since you were here ([#66](https://github.com/otterflo/otterflo/issues/66)) ([a38a58b](https://github.com/otterflo/otterflo/commit/a38a58b59bb08ab2f50fdafcbea801c653e018da))
+* **files:** the live view: who's here, following, and pages edited together ([#71](https://github.com/otterflo/otterflo/issues/71)) ([3439bfb](https://github.com/otterflo/otterflo/commit/3439bfb3b2f257e8e0f30e64ea0817ac0e27d3af))
+* **plugins:** the Plugins activity's home, plugin pages and the catalog ([#65](https://github.com/otterflo/otterflo/issues/65)) ([a3d1970](https://github.com/otterflo/otterflo/commit/a3d19700e8373480eb4fcc3b152faa3f28937e5d))
+* **runner:** a lead parks while its agents work, and a helper keeps to its scope ([#80](https://github.com/otterflo/otterflo/issues/80)) ([ba67889](https://github.com/otterflo/otterflo/commit/ba6788918d1a5f42fb96373521795e4975c44350))
+* **storage:** presence and pages edited together over GET /v1/live ([#72](https://github.com/otterflo/otterflo/issues/72)) ([f23e0cd](https://github.com/otterflo/otterflo/commit/f23e0cd6dc9588dd2141adb02febd3717ed3b4b2))
+* **swarms:** the supervisor for agents a run starts ([#73](https://github.com/otterflo/otterflo/issues/73)) ([86ef0ee](https://github.com/otterflo/otterflo/commit/86ef0ee9ba40234cf3829878ba5e5e8f7cdaeefa))
+
+
+### Bug Fixes
+
+* **routines:** routine_notices keeps its six reasons, so the schema matches ([#77](https://github.com/otterflo/otterflo/issues/77)) ([874e7a5](https://github.com/otterflo/otterflo/commit/874e7a516c3447158c461677f8ff2fe97455212f))
+
+## [0.17.0](https://github.com/otterflo/otterflo/compare/v0.16.0...v0.17.0) (2026-12-06)
+
+
+### Features
+
+* **chats:** otter words while an agent works ([#63](https://github.com/otterflo/otterflo/issues/63)) ([8df1536](https://github.com/otterflo/otterflo/commit/8df153671fea141d1bf006b6683f30d853da551b))
+* **routines:** one routine, a lane per client ([#68](https://github.com/otterflo/otterflo/issues/68)) ([667a34e](https://github.com/otterflo/otterflo/commit/667a34e3e9a9a55c70823d8fae88906255750f94))
+* **search:** answers with sources above the results, readable results, a preview pane ([#67](https://github.com/otterflo/otterflo/issues/67)) ([e6624d8](https://github.com/otterflo/otterflo/commit/e6624d80c2a7ff999084254afebc453ea30bf147))
+* **swarms:** the foundation for runs that start runs ([#64](https://github.com/otterflo/otterflo/issues/64)) ([8b70353](https://github.com/otterflo/otterflo/commit/8b70353945ae27ceca4efe3f3958679be2d07b6a))
+
+## [0.16.0](https://github.com/otterflo/otterflo/compare/v0.15.0...v0.16.0) (2026-12-06)
+
+
+### Features
+
+* **tasks:** show who created a task, and filter by it ([#58](https://github.com/otterflo/otterflo/issues/58)) ([544e6eb](https://github.com/otterflo/otterflo/commit/544e6ebde758218427d9852a0e1b39b2277d42b4))
+
+
+### Bug Fixes
+
+* **drive:** give the sidebar otter every scale, so Finder stops crashing ([#62](https://github.com/otterflo/otterflo/issues/62)) ([b3d2e5f](https://github.com/otterflo/otterflo/commit/b3d2e5f34493f41eabdfb9f82dc87351a5c6912a))
+* **ui:** selected items keep their font weight ([#61](https://github.com/otterflo/otterflo/issues/61)) ([9d00b6d](https://github.com/otterflo/otterflo/commit/9d00b6db379ed1efcf90c003cf3d7018c1351010))
+
+## [0.15.0](https://github.com/otterflo/otterflo/compare/v0.14.0...v0.15.0) (2026-12-04)
+
+
+### Features
+
+* **ui:** color themes: Kelp, Riverbed, Sandbar and Pebble ([#56](https://github.com/otterflo/otterflo/issues/56)) ([f3c0781](https://github.com/otterflo/otterflo/commit/f3c07815793edafdfde3b9287ae082ee855da5f5))
+
+## [0.14.0](https://github.com/otterflo/otterflo/compare/v0.13.0...v0.14.0) (2026-12-04)
+
+
+### Features
+
+* **files:** blue folders and a color per file kind ([#54](https://github.com/otterflo/otterflo/issues/54)) ([6083f31](https://github.com/otterflo/otterflo/commit/6083f3195de0b8b6f4415dfbb6bc7c2a8204bb12))
+
+
+### Bug Fixes
+
+* **runner:** say the included AI is used up, not that budgets couldn't be checked ([#53](https://github.com/otterflo/otterflo/issues/53)) ([02834c7](https://github.com/otterflo/otterflo/commit/02834c71bb7ab9b0f0fe444159d76a4322aff0c6))
+
+## [0.13.0](https://github.com/otterflo/otterflo/compare/v0.12.0...v0.13.0) (2026-12-04)
+
+
+### Features
+
+* **chats:** pin, archive and delete ([#51](https://github.com/otterflo/otterflo/issues/51)) ([5057b6a](https://github.com/otterflo/otterflo/commit/5057b6ab7bbd6a6b8239fd03b25ed3f266667631))
+
+## [0.12.0](https://github.com/otterflo/otterflo/compare/v0.11.1...v0.12.0) (2026-12-04)
+
+
+### Features
+
+* **design:** no brand highlights on the canvas; rects keep their size; the otter lines up ([#49](https://github.com/otterflo/otterflo/issues/49)) ([88f5885](https://github.com/otterflo/otterflo/commit/88f5885c6f96e79348057a47b6015c34dba81648))
+
+## [0.11.1](https://github.com/otterflo/otterflo/compare/v0.11.0...v0.11.1) (2026-12-04)
+
+
+### Bug Fixes
+
+* **web:** no Running item while nothing runs, and workspace logos in the desktop app ([#47](https://github.com/otterflo/otterflo/issues/47)) ([b6932e9](https://github.com/otterflo/otterflo/commit/b6932e9f06374001daebe27a2a49e919b21f0b1a))
+
+## [0.11.0](https://github.com/otterflo/otterflo/compare/v0.10.0...v0.11.0) (2026-12-04)
+
+
+### Features
+
+* agent work you can follow: the run view, the Running list, Keep all, the halftone sea, cards in answers, branches on first change ([#45](https://github.com/otterflo/otterflo/issues/45)) ([7290622](https://github.com/otterflo/otterflo/commit/7290622ded2b96ff36e0bada696e534e0c18ab8e))
+
 ## [0.10.0](https://github.com/otterflo/otterflo/compare/v0.9.0...v0.10.0) (2026-12-04)
 
 

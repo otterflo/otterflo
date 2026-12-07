@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { RunEventsConsumer, isPoisonError, isTransientError } from '../run-events.consumer.js';
 import { RunHooks } from '../run-hooks.js';
+import { RunSweeps } from '../run-sweeps.js';
+import { RunEventListeners } from '../run-event-listeners.js';
 
 const runId = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
 const userId = '0b9c6c1e-1111-4222-8333-944455556666';
@@ -87,6 +89,8 @@ function consumerWith(deliveries = 1) {
     runRootsOf: vi.fn(async () => [] as string[]),
   };
   const hub = { publish: vi.fn(async (_event: unknown) => undefined) };
+  // What a lead's helpers used: none, unless a test says.
+  const helperUses = { ofLead: vi.fn(async (..._args: unknown[]): Promise<unknown> => null) };
   const consumer = new RunEventsConsumer(
     {} as never,
     hub as never,
@@ -98,6 +102,9 @@ function consumerWith(deliveries = 1) {
     { personUses: vi.fn(async () => []), recordedPersonUses: vi.fn(async () => []) } as never,
     { forStep: vi.fn(async () => ({ accounts: [], unplaced: true })), ownAmong: vi.fn(async () => []), forTaskStep: vi.fn(async () => null) } as never,
     { pluginAccountsNow: vi.fn(async () => []) } as never,
+    new RunSweeps(),
+    new RunEventListeners(),
+    helperUses as never,
   );
   const redis = {
     xack: vi.fn(async () => 1),
@@ -106,7 +113,7 @@ function consumerWith(deliveries = 1) {
   (consumer as unknown as { redis: unknown }).redis = redis;
   const handle = (client: never, entry: [string, string[]]) =>
     (consumer as unknown as { handle(client: never, entry: [string, string[]]): Promise<void> }).handle(client, entry);
-  return { consumer, redis, handle, dataSource, shareRoots, hub };
+  return { consumer, redis, handle, dataSource, shareRoots, hub, helperUses };
 }
 
 const entry = (streamId: string, type: string, data: unknown): [string, string[]] => [
@@ -192,6 +199,30 @@ describe('run events consumer', () => {
   });
 });
 
+describe('a parked lead', () => {
+  it('keeps what the run used and saved so far, and stays going', async () => {
+    // contracts/agent-swarms.md, "Waiting and waking": the runner parked it while its helpers work.
+    const { client, stored } = fakeClient(() => null);
+    const { handle } = consumerWith();
+    const usage = { inputTokens: 2000, outputTokens: 200, costCents: 0.6 };
+    await handle(client, entry('1-1', 'run.parked', { turn: 2, usage, workingSeconds: 95, changedFiles: ['/Marketing/plan.md', 'relative.md'], conflicts: [] }));
+    expect(stored).toEqual([{ type: 'run.parked', data: { turn: 2, usage, changedFiles: ['/Marketing/plan.md'], conflicts: [] } }]);
+    const update = (client as unknown as { query: ReturnType<typeof vi.fn> }).query.mock.calls.find(([sql]) => String(sql).startsWith('UPDATE "runs"'))!;
+    expect(String(update[0])).toContain('"usage"');
+    expect(String(update[0])).toContain('"changed_files"');
+    expect(String(update[0])).not.toContain('"finished_at"');
+    expect(update[1]).toEqual(expect.arrayContaining([JSON.stringify(usage), JSON.stringify(['/Marketing/plan.md'])]));
+  });
+
+  it("keeps the turn a woken lead's start names", async () => {
+    const { client, stored } = fakeClient(() => null);
+    const { handle } = consumerWith();
+    await handle(client, entry('1-1', 'run.started', { run: {}, turn: 3 }));
+    await handle(client, entry('1-2', 'run.started', { run: {}, turn: 'three' }));
+    expect(stored.map((event) => (event.data as { turn?: number }).turn)).toEqual([3, undefined]);
+  });
+});
+
 describe('run events of a chat run', () => {
   const chatId = '5a6b7c8d-1111-4222-8333-944455556666';
   const root = '9e8d7c6b-1111-4222-8333-944455556666';
@@ -233,6 +264,81 @@ describe('run events of a chat run', () => {
     expect(shareRoots.rootsForStep).toHaveBeenCalledWith(expect.objectContaining({ id: runId, chatId }), { name: 'read_file', server: 'otterflo' }, input);
     expect(stored).toEqual([{ type: 'step.started', data: { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [root] } }]);
     expect(roots).toEqual([[runId, 1, 'step', 's1', [root], [], []]]);
+  });
+
+  it("records what a lead's helpers used when it is woken with their results, and keeps it with the event", async () => {
+    // contracts/chat-sharing.md, "Results of the agents a run started".
+    const { client, stored, roots } = chatClient();
+    const { handle, helperUses } = consumerWith();
+    const sourceId = '5e6f7a8b-1111-4222-8333-944455556666';
+    const account = '6f7a8b9c-1111-4222-8333-944455556666';
+    helperUses.ofLead.mockResolvedValueOnce({ roots: [root], sources: [{ sourceId, audienceId: null, levelsId: 'l-1' }], accounts: [account], found: true });
+    const helpers = [{ helper: 'FIN-3', state: 'finished' }];
+    await handle(client, entry('1-1', 'run.woken', { reason: 'helpers', helpers, turn: 2 }));
+    // Read on the event's own connection, inside its transaction: every helper of the run that ended.
+    expect(helperUses.ofLead).toHaveBeenCalledWith(runId, null, expect.any(Function));
+    expect(stored).toEqual([
+      {
+        type: 'run.woken',
+        data: { reason: 'helpers', helpers, turn: 2, roots: [root], sourceUses: [{ sourceId, audienceId: null, levelsId: 'l-1' }], pluginUses: [account] },
+      },
+    ]);
+    expect(roots).toEqual([[runId, 1, 'step', 'helpers', [root], [`${sourceId}:default:l-1`], [account]]]);
+  });
+
+  it('records nothing for a wake whose helpers used nothing', async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle } = consumerWith();
+    await handle(client, entry('1-1', 'run.woken', { reason: 'message', helpers: [], turn: 3 }));
+    expect(stored).toEqual([{ type: 'run.woken', data: { reason: 'message', helpers: [], turn: 3 } }]);
+    expect(roots).toEqual([]);
+  });
+
+  it("records a get_helper_result step's uses as a step named for the helpers, so its accounts hide what follows", async () => {
+    const { client, stored, roots } = chatClient();
+    const { handle, shareRoots } = consumerWith();
+    const account = '6f7a8b9c-1111-4222-8333-944455556666';
+    shareRoots.useOfStep.mockResolvedValueOnce({ roots: [root], sources: { uses: [], all: false }, plugins: { accounts: [account], unplaced: false } } as never);
+    const tool = { name: 'get_helper_result', server: 'otterflo' };
+    await handle(client, entry('1-1', 'step.started', { stepId: 's1', tool, title: 'Read FIN-3', input: { helper: 'FIN-3' } }));
+    expect(shareRoots.useOfStep).toHaveBeenCalledWith(expect.objectContaining({ id: runId }), tool, { helper: 'FIN-3' });
+    expect(stored).toEqual([{ type: 'step.started', data: { stepId: 's1', tool, title: 'Read FIN-3', roots: [root], sourceUses: [], pluginUses: [account] } }]);
+    expect(roots).toEqual([[runId, 1, 'step', 'helpers', [root], [], [account]]]);
+  });
+
+  it("stores the agent's thinking, its whole plan and the paths a step works on, and sends them on", async () => {
+    const { client, stored } = chatClient();
+    const { handle, hub } = consumerWith();
+    // A step that ended looks for its source tool's answer: an edit has none.
+    const query = (client as unknown as { query: ReturnType<typeof vi.fn> }).query;
+    const original = query.getMockImplementation() as (sql: string, params: unknown[]) => Promise<unknown>;
+    query.mockImplementation(async (sql: string, params: unknown[] = []) =>
+      sql.includes(`"type" = 'step.started'`) ? { rows: [], rowCount: 0 } : original(sql, params),
+    );
+    await handle(client, entry('1-1', 'thought.delta', { text: `Two tests\u0000 fail.` }));
+    await handle(client, entry('1-2', 'plan.updated', { entries: [{ content: 'Fix the dates', priority: 'high', status: 'in_progress' }, { content: '' }] }));
+    await handle(client, entry('1-3', 'plan.updated', { entries: [] }));
+    const step = { stepId: 's1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit dates.ts' };
+    await handle(client, entry('1-4', 'step.started', { ...step, paths: ['/Development/app/dates.ts', 'dates.ts'] }));
+    await handle(client, entry('1-5', 'step.finished', { stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Development/app/dates.ts'] }));
+    // Not a plan, and no text: nothing stored.
+    await handle(client, entry('1-6', 'plan.updated', { entries: 'Fix the dates' }));
+    await handle(client, entry('1-7', 'thought.delta', { text: '' }));
+    expect(stored).toEqual([
+      { type: 'thought.delta', data: { text: 'Two tests fail.' } },
+      { type: 'plan.updated', data: { entries: [{ content: 'Fix the dates', status: 'in_progress' }] } },
+      { type: 'plan.updated', data: { entries: [] } },
+      { type: 'step.started', data: { ...step, paths: ['/Development/app/dates.ts'], roots: [] } },
+      { type: 'step.finished', data: { stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Development/app/dates.ts'] } },
+    ]);
+    // Each goes out to the streams as stored, in order.
+    expect(hub.publish.mock.calls.map(([event]) => (event as { type: string }).type)).toEqual([
+      'thought.delta',
+      'plan.updated',
+      'plan.updated',
+      'step.started',
+      'step.finished',
+    ]);
   });
 
   it('records the data source a source tool looked at, as which audience and with which levels', async () => {

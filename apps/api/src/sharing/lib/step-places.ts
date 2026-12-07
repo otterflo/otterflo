@@ -194,6 +194,28 @@ export const PLUGIN_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
+ * The helper tools (contracts/agent-swarms.md, "The MCP tools") and their arguments. They work in
+ * no folder: they start, read, message and stop the run's own helpers. Reading what a helper
+ * brought back (`get_helper_result`) counts as using what the helper used, which the API records
+ * when it stores the step (ShareRootsService.useOfStep, contracts/chat-sharing.md, "Hidden parts").
+ */
+export const HELPER_TOOL_ARGS: Readonly<Record<string, readonly string[]>> = {
+  start_helpers: ['helpers', 'swarm', 'pool'],
+  list_helpers: ['state', 'swarm'],
+  get_helper: ['helper'],
+  get_helper_result: ['helper'],
+  wait_for_helpers: ['helpers', 'until', 'swarm'],
+  message_helper: ['helper', 'text', 'mode'],
+  stop_helper: ['helper', 'reason'],
+};
+
+/** The helper tool whose answer is what a helper brought back. */
+export const HELPER_RESULT_TOOL = 'get_helper_result';
+
+/** Whether a step reads a helper's result: it counts as using what the helper used. */
+export const isHelperResultTool = (tool: { name: string; server: string }): boolean => tool.server === OTTERFLO_SERVER && tool.name === HELPER_RESULT_TOOL;
+
+/**
  * Where a step works: every folder its person can open, or the places its input names. Every
  * folder is either where the step works (a search, a listing of "/", a call that names no place
  * and so works from the top), or `unplaced`: where it works couldn't be told, so it counts as
@@ -238,6 +260,7 @@ export function stepPlaces(tool: { name: string; server: string }, input: unknow
   if (Object.hasOwn(PATH_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(PATH_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(DOCUMENT_TOOL_LOCATIONS, tool.name)) return pathToolPlaces(DOCUMENT_TOOL_LOCATIONS[tool.name]!, input);
   if (Object.hasOwn(PLUGIN_TOOL_ARGS, tool.name)) return NOWHERE;
+  if (Object.hasOwn(HELPER_TOOL_ARGS, tool.name)) return NOWHERE;
   const locations = Object.hasOwn(OTTERFLO_TOOL_LOCATIONS, tool.name) ? OTTERFLO_TOOL_LOCATIONS[tool.name] : undefined;
   if (!locations) return UNPLACED;
   if (!input || typeof input !== 'object' || Array.isArray(input)) return UNPLACED;

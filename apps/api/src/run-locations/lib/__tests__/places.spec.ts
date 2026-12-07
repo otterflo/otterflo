@@ -47,7 +47,8 @@ describe('places', () => {
   });
 
   it('fills the defaults in, and keeps what was set', () => {
-    expect(defaultRunOrder()).toEqual({ order: [{ where: 'cloud' }], whenItCosts: 'wait', whenAway: 'move', moveAfterSeconds: 120 });
+    // Agents a run starts use the workspace's keys until the person lends them their plan.
+    expect(defaultRunOrder()).toEqual({ order: [{ where: 'cloud' }], whenItCosts: 'wait', whenAway: 'move', moveAfterSeconds: 120, helpersOnMyPlan: false });
     expect(settingsOf(null)).toEqual({ allow: { mac: true, server: true, machine: true }, keysFallback: 'within_budget', otterfloStarts: { where: 'cloud', then: null }, defaultOrder: [{ where: 'cloud' }] });
     const set = settingsOf({ allow: { server: false }, keysFallback: 'never', otterfloStarts: { where: RUNNER, then: 'cloud' }, defaultOrder: null });
     expect(set).toMatchObject({ allow: { mac: true, server: false, machine: true }, keysFallback: 'never', otterfloStarts: { where: RUNNER, then: 'cloud' } });

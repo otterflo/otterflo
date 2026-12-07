@@ -71,7 +71,7 @@ describe('Fix with agent (e2e)', () => {
     // Sam is a member outside Marketing: he can't see its files.
     sam = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
-    robin = await t.signUp('Robin Lee');
+    robin = await t.signUp('Robin Carter');
     await alex.agent
       .post(`/v1/workspaces/${ws}/model-providers`)
       .send({ provider: 'openai-compatible', label: 'Scripted', baseUrl: 'http://127.0.0.1:9999/v1', models: ['scripted-model'] })
@@ -105,6 +105,7 @@ describe('Fix with agent (e2e)', () => {
         budget: { maxMinutes: 2 },
         posts: false,
         sessionId: null,
+        path: PATH,
       });
       const node = nodeAt(PATH)!;
       const { rows } = await t.db.query(`SELECT write_scope FROM runs WHERE id = $1`, [runId]);
@@ -177,9 +178,14 @@ describe('Fix with agent (e2e)', () => {
         by: { userId: alex.userId, name: 'Alex Morgan', agent: { id: 'otterflo', name: 'Otterflo' } },
       });
       expect(activity.filter((item) => item.type === 'version' && item.version !== version).every((item) => item.fixed === undefined)).toBe(true);
-      // Its edit waits for Keep or Rewind on the file; the run has no chat or task, so no Inbox review.
-      const reviews = (await alex.agent.get(`/v1/workspaces/${ws}/inbox/reviews`).expect(200)).body as Json;
-      expect(JSON.stringify(reviews)).not.toContain(runId);
+      // Its edit waits for Keep or Rewind on the file, and in the Inbox as a review of its own: no chat
+      // or task, its file instead (the web app opens the run in its run sheet).
+      const review = await eventually(async () => {
+        const reviews = (await alex.agent.get(`/v1/workspaces/${ws}/inbox/reviews?status=open`).expect(200)).body as Json[];
+        return reviews.find((item) => item.runId === runId && item.kept !== null);
+      });
+      expect(review).toMatchObject({ kind: 'fix', chatId: null, taskId: null, path: PATH, files: 1, kept: 0, rewound: 0, handledAt: null });
+      expect((await runOf(runId)).path).toBe(PATH);
     });
 
     it('answers 400 for a file that reads cleanly, once fixed or never broken', async () => {

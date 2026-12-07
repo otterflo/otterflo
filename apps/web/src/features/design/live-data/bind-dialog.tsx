@@ -150,7 +150,7 @@ export function BindDialog({
             {sources.isSuccess && queryable.length === 0 ? (
               <p className="text-xs text-muted-foreground">
                 No source you can query yet.{" "}
-                <Link {...at.settings("plugins")} className="text-link hover:underline">
+                <Link {...at.connectPostgres()} className="text-link hover:underline">
                   Connect a database
                 </Link>
               </p>

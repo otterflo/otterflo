@@ -16,6 +16,7 @@ import { placesQuery, runLocationSettingsQuery, runOrderQuery, usePatchRunLocati
 import { PlaceMark } from "./place-picker";
 import type { Place, RunLocationSettings, RunOrder, RunOrderInput, WhenAway, WhenItCosts } from "./types";
 import { billingLine, healthLine, KIND_WORDS, minutesText, MOVE_AFTER_OPTIONS, STATE_WORDS, stateTone, WHEN_AWAY_OPTIONS, WHEN_IT_COSTS_OPTIONS } from "./words";
+import { HelpersOnMyPlanSetting } from "@/features/swarms/plan-setting";
 
 /*
  * Settings › Where runs go (contracts/run-locations.md, "Screens"): the person's own run order in
@@ -120,6 +121,8 @@ function RunOrderSections({ order, places, workspaceId, workspaceName }: { order
           </SettingsRow>
         </SettingsCard>
       </SettingsSection>
+      {/* Agents a run starts, on the person's own plan (features/swarms). */}
+      <HelpersOnMyPlanSetting order={order} saving={put.isPending} onChange={(on) => save({ helpersOnMyPlan: on })} />
       <SettingsSection title="When a working run's place goes away">
         <SettingsCard>
           <SettingsRow label="If its Mac sleeps or its server goes offline" description="A Mac run with changes in a repo folder always asks first.">

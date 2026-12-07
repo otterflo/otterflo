@@ -12,6 +12,7 @@ import { taskBranchesQuery } from "@/features/github/api";
 import { PlaceList } from "@/features/run-locations/place-picker";
 import { AUTO_WHERE } from "@/features/run-locations/choices";
 import { usePlaceChoices } from "@/features/run-locations/use-place-choices";
+import { SpokenAs } from "@/features/chats/working-word";
 import { errorMessage, tasksApi } from "./api";
 import {
   groupLine,
@@ -225,7 +226,9 @@ export function RunGroupItem({
         {state ? (
           <>
             <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", TONE_DOT[state.tone], state.tone === "working" && "animate-pulse")} />
-            <span className="truncate">{state.label}</span>
+            <span className="truncate">
+              <SpokenAs spoken={state.spoken}>{state.label}</SpokenAs>
+            </span>
           </>
         ) : (
           <span className="h-3 w-16 animate-pulse rounded-sm bg-muted" />

@@ -1,4 +1,5 @@
 import type { TreeNode } from "@/lib/tree/tree-state";
+import type { LivePage } from "@/features/live/use-live-page";
 import type { AgentReview } from "./use-review";
 
 /*
@@ -31,6 +32,11 @@ export interface FileBodyProps {
   review: AgentReview | null;
   /** True while those changes are shown: there's a review and no unsaved draft. */
   reviewing: boolean;
+  /**
+   * The page's live room once it is ready (contracts/live.md): the page binds its editor to the
+   * room's document and saving is the room's, so `onChange` isn't called. Null on versions.
+   */
+  live?: LivePage | null;
 }
 
 export interface BodyTrailingProps {

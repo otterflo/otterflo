@@ -14,6 +14,9 @@ import { toApprovalDto } from '../lib/approval-mapper.js';
 import type { ApprovalDto, DecideApprovalDto } from '../dto/approvals.dto.js';
 import { Approval, APPROVAL_STATUSES, type ApprovalStatus } from '../entities/approval.entity.js';
 import { PluginDecisions } from './plugin-decisions.service.js';
+import { DecisionHooks } from './decision-hooks.service.js';
+import { isDecisionCard, isForcedStartCard } from '../lib/decision-cards.js';
+import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 
 /** `?status=` for approval lists: `pending` (the default), `all`, or statuses separated by commas. Null: every status. */
 export function parseApprovalStatuses(value: string | undefined): ApprovalStatus[] | null {
@@ -44,6 +47,7 @@ export class ApprovalsService {
     private readonly streams: RunStreamsService,
     private readonly redis: RedisService,
     private readonly pluginDecisions: PluginDecisions,
+    private readonly decisionHooks: DecisionHooks,
   ) {}
 
   /**
@@ -61,6 +65,8 @@ export class ApprovalsService {
       // A run's cards, and local sessions' (contracts/agents-anywhere.md, "Asking").
       .leftJoinAndSelect('a.run', 'run')
       .where('a.workspace_id = :workspaceId AND a.requested_for = :userId', { workspaceId, userId: actor.userId })
+      // A deleted chat's runs' cards leave the Inbox with it (contracts/product-api.md, "Pin, archive and delete").
+      .andWhere(notInDeletedChat('run.chat_id'))
       .orderBy(at, 'DESC')
       .addOrderBy('a.created_at', 'DESC')
       .addOrderBy('a.id', 'DESC')
@@ -69,7 +75,54 @@ export class ApprovalsService {
     if (statuses) rows.andWhere('a.status IN (:...statuses)', { statuses });
     if (query.since) rows.andWhere(`${at} >= :since`, { since: new Date(query.since) });
     const name = displayName(actor);
-    return (await rows.getMany()).filter((row) => row.run || !row.runId).map((row) => toApprovalDto(row, row.run ?? null, name));
+    const shown = (await rows.getMany()).filter((row) => row.run || !row.runId);
+    // Merge cards show their pull request as it is now (contracts/agent-swarms.md, "Asking the person").
+    if (this.decisionHooks.refresh && shown.some((row) => row.status === 'pending' && isDecisionCard(row))) {
+      await this.decisionHooks.refresh(shown.filter((row) => row.status === 'pending' && isDecisionCard(row)));
+    }
+    const leads = await this.leadsOf(shown.flatMap((row) => (row.run?.swarmId ? [row.run.id] : [])));
+    return shown.map((row) => ({ ...toApprovalDto(row, row.run ?? null, name), lead: (row.runId && leads.get(row.runId)) || null }));
+  }
+
+  /**
+   * The leads of helpers' runs, by run (contracts/agent-swarms.md, "Approvals"): the lead run (or a
+   * local agent), its agent, and its chat or task with its title. The cards are their person's own,
+   * so the chat may be named here.
+   */
+  private async leadsOf(runIds: string[]): Promise<Map<string, ApprovalDto['lead']>> {
+    if (!runIds.length) return new Map();
+    const rows: Array<{
+      run_id: string;
+      lead_run_id: string | null;
+      lead_connection_id: string | null;
+      lead_agent: { id: string; name: string };
+      kind: string | null;
+      chat_id: string | null;
+      task_id: string | null;
+      title: string | null;
+    }> = await this.approvals.manager.query(
+      `SELECT r."id" AS "run_id", s."lead_run_id", s."lead_connection_id", s."lead_agent", l."kind", l."chat_id", l."task_id",
+         COALESCE(c."title", (SELECT ti."title" FROM "task_index" ti WHERE ti."workspace_id" = l."workspace_id" AND ti."task_id" = l."task_id" LIMIT 1)) AS "title"
+       FROM "runs" r JOIN "swarms" s ON s."id" = r."swarm_id"
+       LEFT JOIN "runs" l ON l."id" = s."lead_run_id"
+       LEFT JOIN "chats" c ON c."id" = l."chat_id"
+       WHERE r."id" = ANY($1::uuid[])`,
+      [[...new Set(runIds)]],
+    );
+    return new Map(
+      rows.map((row) => [
+        row.run_id,
+        {
+          runId: row.lead_run_id,
+          connectionId: row.lead_connection_id,
+          agent: { id: row.lead_agent.id, name: row.lead_agent.name },
+          kind: row.lead_run_id ? (row.kind === 'task' ? 'task' : 'chat') : 'local',
+          chatId: row.chat_id,
+          taskId: row.kind === 'task' ? row.task_id : null,
+          title: row.title,
+        },
+      ]),
+    );
   }
 
   /**
@@ -82,7 +135,16 @@ export class ApprovalsService {
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
-    return toApprovalDto(approval, approval.run ?? null, displayName(actor));
+    // A deleted chat's runs are no one's to open (contracts/product-api.md, "Pin, archive and delete").
+    if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
+    if (this.decisionHooks.refresh && approval.status === 'pending' && isDecisionCard(approval)) await this.decisionHooks.refresh([approval]);
+    const leads = approval.run?.swarmId ? await this.leadsOf([approval.run.id]) : new Map<string, ApprovalDto['lead']>();
+    return { ...toApprovalDto(approval, approval.run ?? null, displayName(actor)), lead: (approval.runId && leads.get(approval.runId)) || null };
+  }
+
+  private async inDeletedChat(chatId: string): Promise<boolean> {
+    const rows: unknown[] = await this.approvals.manager.query(`SELECT 1 FROM "chats" WHERE "id" = $1 AND "deleted_at" IS NOT NULL`, [chatId]);
+    return rows.length > 0;
   }
 
   /**
@@ -96,10 +158,19 @@ export class ApprovalsService {
     await this.access.membership(actor, approval.workspaceId).catch(() => {
       throw notFound('Approval not found.');
     });
+    // A deleted chat's runs' cards can't be answered (contracts/product-api.md, "Pin, archive and delete").
+    if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
     // A key works for scripts and agents; an approval is the person's own say.
     if (actor.apiKey) throw forbidden('Approvals are answered by a signed-in person, not an API key.');
     if (approval.status !== 'pending') throw this.answered(approval.status);
     if (approval.expiresAt && approval.expiresAt.getTime() <= Date.now()) throw this.answered('expired');
+    // A decision card's answer goes back to its run as the person's message (contracts/agent-swarms.md, "Asking the person").
+    if (isDecisionCard(approval)) {
+      if (!this.decisionHooks.decide) throw unavailable("Decision cards can't be answered on this server.");
+      return this.decisionHooks.decide(actor, approval, input);
+    }
+    // A start that asks whatever its rule says (a private chat's, a plan helper's) is allowed once at a time (contracts/agent-swarms.md, "Approvals").
+    if (input.decision === 'always_allow' && isForcedStartCard(approval)) input = { ...input, decision: 'allow_once' };
 
     const message = input.message?.trim() || null;
     const status: ApprovalStatus = input.decision === 'deny' ? 'denied' : 'allowed';

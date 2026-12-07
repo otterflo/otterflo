@@ -340,6 +340,7 @@ async fn a_view_on_the_host_reaches_the_sandbox_and_fails_closed_when_it_dies() 
             gid: 65534,
             hide: vec![],
             write_under: Some("/Marketing".into()),
+            write_under_more: vec![],
             holes: vec![],
         };
         let answer = ask(Request::Mount {

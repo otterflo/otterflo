@@ -36,6 +36,7 @@ describe('parseTaskFile', () => {
       labels: ['email', 'launch'],
       due: '2026-12-04',
       design: null,
+      parent: null,
       rank: 'a0V',
       description: 'Write three emails for the spring launch: announcement, reminder, last call.\nUse the dates in ../Q4 roadmap.md.',
       error: null,
@@ -68,7 +69,7 @@ describe('parseTaskFile', () => {
       description: 'Just notes, no front matter.',
       error: NO_DETAILS,
       recovered: false,
-      unreadable: ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'rank'],
+      unreadable: ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'parent', 'rank'],
     });
     // Front matter that is a list has none of the task's lines: the defaults, read with recovery.
     expect(parseTaskFile('---\n- a list\n---\n', 'GEN-1 x.md')).toMatchObject({ id: 'GEN-1', status: 'todo', error: null, recovered: true });
@@ -140,7 +141,7 @@ describe('updateTaskFile', () => {
 
   it('writes new files that read back the same', () => {
     const text = renderTaskFile(
-      { id: 'MKT-13', title: 'Plan the webinar', status: 'todo', priority: 'medium', assignee: 'user:abc', reviewer: null, startedBy: null, labels: ['events'], due: '2026-12-10', design: null, rank: 'a1' },
+      { id: 'MKT-13', title: 'Plan the webinar', status: 'todo', priority: 'medium', assignee: 'user:abc', reviewer: null, startedBy: null, labels: ['events'], due: '2026-12-10', design: null, parent: null, rank: 'a1' },
       'Pick a date.\n\nInvite the partners.',
     );
     expect(text).toBe(
@@ -278,7 +279,7 @@ describe('the keys reviewer and design (contracts/design.md, "Design requests")'
 
   it('writes them in place, in their order, and clears them', () => {
     const text = renderTaskFile(
-      { id: 'MKT-31', title: 'Social posts', status: 'todo', priority: 'none', assignee: null, reviewer: 'user:alex', startedBy: null, labels: [], due: null, design: '/Marketing/a.design', rank: 'a0' },
+      { id: 'MKT-31', title: 'Social posts', status: 'todo', priority: 'none', assignee: null, reviewer: 'user:alex', startedBy: null, labels: [], due: null, design: '/Marketing/a.design', parent: null, rank: 'a0' },
     );
     expect(text).toBe('---\nid: MKT-31\ntitle: Social posts\nstatus: todo\npriority: none\nreviewer: user:alex\ndesign: /Marketing/a.design\nrank: a0\n---\n');
     const changed = updateTaskFile(text, { reviewer: 'user:dana', design: null });
@@ -287,8 +288,47 @@ describe('the keys reviewer and design (contracts/design.md, "Design requests")'
   });
 });
 
+describe('the parent key', () => {
+  it('reads a task ID, in its plain form, and says what to do with anything else', () => {
+    expect(parseTaskFile('---\nid: DEV-13\ntitle: Pricing table\nparent: dev-12\n---\n', 'DEV-13 Pricing table.md')).toMatchObject({ parent: 'DEV-12', error: null, unreadable: [] });
+    const bad = parseTaskFile('---\nid: DEV-13\ntitle: Pricing table\nparent: the pricing page\n---\n', 'DEV-13 Pricing table.md');
+    expect(bad).toMatchObject({ parent: null, unreadable: ['parent'] });
+    expect(bad.error).toBe('The parent "the pricing page" isn\'t a task ID. Write it like DEV-12, or remove the line.');
+    expect(parseTaskFile('---\nid: DEV-13\nparent DEV-12\n---\n', 'x.md').unreadable).toEqual(['parent']);
+    expect(parseTaskFile('---\nid: DEV-13\n---\n', 'x.md').parent).toBeNull();
+  });
+
+  it('writes it after design and before rank, changes and clears it in place, and keeps it in a repair', () => {
+    const text = renderTaskFile({
+      id: 'DEV-13',
+      title: 'Pricing table',
+      status: 'todo',
+      priority: 'none',
+      assignee: null,
+      reviewer: null,
+      startedBy: null,
+      labels: [],
+      due: null,
+      design: '/Engineering/a.design',
+      parent: 'DEV-12',
+      rank: 'a0',
+    });
+    expect(text).toBe('---\nid: DEV-13\ntitle: Pricing table\nstatus: todo\npriority: none\ndesign: /Engineering/a.design\nparent: DEV-12\nrank: a0\n---\n');
+    expect(parseTaskFile(text, 'DEV-13 Pricing table.md')).toMatchObject({ parent: 'DEV-12', error: null });
+    expect(updateTaskFile(text, { parent: 'DEV-14' })).toBe(text.replace('parent: DEV-12', 'parent: DEV-14'));
+    expect(updateTaskFile(text, { parent: null })).toBe(text.replace('parent: DEV-12\n', ''));
+    // A change that changes nothing writes nothing.
+    expect(updateTaskFile(text, { parent: 'DEV-12' })).toBe(text);
+    const repaired = repairTaskFile('---\nstatus: doing!\nparent: DEV-12\n---\n', {
+      ...parseTaskFile(text, 'DEV-13 Pricing table.md'),
+      id: 'DEV-13',
+    });
+    expect(repaired).toBe('---\nid: DEV-13\ntitle: Pricing table\nstatus: todo\npriority: none\ndesign: /Engineering/a.design\nparent: DEV-12\nrank: a0\n---\n');
+  });
+});
+
 describe('repairTaskFile', () => {
-  const fields = { id: 'MKT-12', title: 'Draft launch emails', status: 'in_progress' as const, priority: 'none' as const, assignee: null, reviewer: null, startedBy: null, labels: ['email'], due: null, design: null, rank: 'a0' };
+  const fields = { id: 'MKT-12', title: 'Draft launch emails', status: 'in_progress' as const, priority: 'none' as const, assignee: null, reviewer: null, startedBy: null, labels: ['email'], due: null, design: null, parent: null, rank: 'a0' };
 
   it('rebuilds the front matter in order, keeping unknown keys, unreadable lines as comments, and the rest of the file', () => {
     const text = '---\nstatus: doing!\nowner_notes: keep me\ntitle Draft\n---\n\n# Plan\n\nKeep --- this.\n';

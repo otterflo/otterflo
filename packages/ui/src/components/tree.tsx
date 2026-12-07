@@ -12,12 +12,13 @@ import {
   SquareLock02Icon,
 } from "@hugeicons/core-free-icons"
 
-import { Spinner } from "@otterflo/ui/components/spinner"
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 
 /*
  * File tree rows (Paper board 05, File tree rows; W04): 26 high, radius 6, 16px per level.
  * Fixed slots: chevron, icon, name, one trailing signal. Team folders are medium, files regular.
- * The selected row is the indigo tint with indigo text and icon; hover fills gray.
+ * The selected row is the indigo tint with indigo text and icon, at the weight it has unselected
+ * (docs/design.md, "Type"); hover fills gray.
  */
 
 /** The tree: rows stacked 1px apart. */
@@ -49,6 +50,8 @@ type TreeRowProps = useRender.ComponentProps<"div"> & {
   icon?: React.ReactNode
   /** One signal at the right: `TreeAgentDot`, `TreeAgentWorking`, `TreeSyncing` or `TreeReadOnly`. */
   trailing?: React.ReactNode
+  /** Who else has the file open (the live view's tiny faces), before the trailing signal. */
+  presence?: React.ReactNode
   /** Called when the chevron is clicked. Without it, the chevron is only drawn. */
   onToggle?: (event: React.MouseEvent) => void
 }
@@ -62,6 +65,7 @@ function TreeRow({
   strong = false,
   icon,
   trailing,
+  presence,
   onToggle,
   children,
   render,
@@ -90,7 +94,7 @@ function TreeRow({
           "group/tree-row flex h-[26px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           strong && "font-medium",
           selected &&
-            "bg-tint font-medium text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover [&_[data-slot=tree-icon]>svg]:text-tint-foreground",
+            "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover [--folder-fill:var(--tint-hover)] [&_[data-slot=tree-icon]>svg]:text-tint-foreground",
           dropTarget && "bg-tint hover:bg-tint",
           className
         ),
@@ -122,6 +126,11 @@ function TreeRow({
             <span data-slot="tree-label" className="flex min-w-0 flex-1 items-center truncate">
               {children}
             </span>
+            {presence ? (
+              <span data-slot="tree-presence" className="flex shrink-0 items-center empty:hidden">
+                {presence}
+              </span>
+            ) : null}
             <span data-slot="tree-trailing" className="flex w-4 shrink-0 items-center justify-center">
               {trailing}
             </span>
@@ -167,9 +176,9 @@ function TreeAgentDot({ className, label = "Changed by an agent", ...props }: Re
   )
 }
 
-/** An agent is writing the file now: the 12px orange spinner. */
+/** An agent is writing the file now: the halftone sea, filling the 16px signal slot. */
 function TreeAgentWorking({ className, label = "An agent is working on this" }: { className?: string; label?: string }) {
-  return <Spinner className={cn("size-3", className)} aria-label={label} />
+  return <HalftoneSea state="working" size="glyph" label={label} className={className} />
 }
 
 /** Coming in from a tool, a laptop or an upload. */

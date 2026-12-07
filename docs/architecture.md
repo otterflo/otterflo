@@ -39,6 +39,7 @@ The **storage service** (Rust) owns bytes, the file tree and its history. The **
 | File contents (chunks) | Owns them | Never stores bytes |
 | Versions and Rewind | Owns them | Shows them in the UI |
 | Live change feed | Owns it | Consumes it as events |
+| Live view: who is where, and pages edited together ([contracts/live.md](../contracts/live.md)) | Owns it: sessions, rooms, their Yjs documents and snapshots | Mints the tokens it checks |
 | Share roots (the permission unit, below) | Records which root each node is under | Owns who can access each root |
 | People, workspaces, teams, roles | No | Owns them |
 | Chats, approvals, inbox | No | Owns them |
@@ -73,6 +74,18 @@ Permissions attach to **share roots**, not to individual files. A share root is 
 - Chunks are kept per workspace. There is no deduplication across workspaces, so nothing about one workspace's files can be learned from another's.
 - Every change adds a version and an event. Rewind adds a version with the old content, so history is never rewritten.
 
+## Live view
+
+**Built 2026-12-06: [contracts/live.md](../contracts/live.md).** Who is in the workspace and where, and pages several people edit at once. Files stay plain versions: the live layer sits in front of them, so Keep, Rewind, history, search, agents and the Mac drive work as before, and with `LIVE=off` nothing else changes.
+
+- **One socket per tab** to the storage service, `GET /v1/live`, with the access token offered as a WebSocket subprotocol as on the change feed. It carries the workspace's presence and the rooms the tab joins.
+- **Presence is cut by access.** Every session sees the others, but which file someone has open (its id and name) goes only to sessions whose token can list its share root, so a private root's files reach only tokens that name it. Each person present gets a color index, the same on every client.
+- **A room per open file.** Any file gets awareness: carets, pointers, selections. A page (a markdown file of at most 2 MiB) also gets a Yjs document, which the storage service holds with `yrs`: the first tab that may write builds it from the latest version, every tab syncs with it, and one tab, the writer, turns it back into markdown and saves it through the room. That save is an ordinary version by the person who edited most recently, with everyone who edited in its `editors`.
+- **Outside writes** (an agent's version, a run's save-back, a Mac edit, a Rewind) reach the room through the change feed's hub, and the writer merges them into the document.
+- **Snapshots:** each page room's document is kept in `storage.live_rooms` while the room is open and for a day after it closes (30 days with unsaved edits), so a restart or a tab that slept neither loses nor duplicates anything.
+- **One instance holds a room**, by a lease in that table. Hosted Otterflo and the default self-hosted setup run one storage instance; several would need the edge to route `/v1/live` by workspace (later).
+- Agents don't join rooms: they keep writing versions, and the web app shows them as present from the change feed.
+
 ## Agents
 
 Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired into the core.
@@ -88,6 +101,7 @@ Otterflo is agent-neutral, down to its built-in agent. No model vendor is wired 
 | Sandboxes | Pluggable: Docker on a self-hosted install or on a customer's runner, and a hosted microVM provider (E2B) in the cloud, where many customers' code shares machines. A run on a person's own Mac has none: it is their own Claude Code, in their workspace on that Mac. Each sandbox sits on an internal network of its own, where it reaches only the API's MCP endpoint and the runner's proxies: models, git, the workspace view's storage, and the public package registries (installs only, with a token per run). Sandboxes can't reach each other. Internet access ("egress") follows the run's `webfetch` rule, up to the server's own setting |
 | Approvals and budgets | Part of the loop. The workspace's Allowed / Ask / Off rules decide whether a tool call runs, pauses for an approval card, or is never offered. A run picks one of three modes on top: Ask before changes (the default), Accept edits, or Full access, up to the highest mode the workspace allows. A coding agent's card that nobody answers expires after a few minutes, and the agent carries on without the tool. Every run has a time budget, plus a spend budget when it uses the workspace's keys, and can be stopped |
 | Keys and rules for coding agents | Nothing in a sandbox is trusted: the agent's shell can read whatever is there. So the real model key never enters it: the agent calls its model through the runner's model proxy with a token for the run, and the proxy adds the key and counts the tokens against the budget. And the MCP server applies the run's rules to every call made with the run's token, so a call can't skip its approval by going around the agent's own checks |
+| Search answers | Otterflo's answer above Search's results (`contracts/search.md`, "Answers") is the one model call the API makes itself, not a run: no sandbox and no tools, only text from the sources the search finds for the person, with its hidden parts. It uses the workspace's fast model on the key that serves it (its own provider, the included models, or a token Otterflo Cloud mints for the answer), checks private endpoints as the model proxy does, and is priced with a copy of the runner's price table (a test keeps them equal). Its worst case is held from the person's and the workspace's budgets before the call and charged at the provider's counts after (`contracts/spend.md`, "Search answers") |
 
 Every run gets an access token narrowed to what it needs, acts for the person who started it, and records each step in the activity of its chat or task.
 
@@ -144,7 +158,7 @@ Connected tools such as a production database, GitHub or Google Drive will appea
 
 ### Code repositories
 
-**Built (backend, 2026-11-27): `contracts/github.md`.** A GitHub repo is mounted at a real path in a team folder (`/Engineering/projects/acme/app`): one tree, where git owns the files inside a repo folder and Otterflo owns the rest. A task run whose folder holds a repo gets a git checkout at the same path inside its sandbox, on the task's own branch, and its work leaves as commits, a push and a pull request.
+**Built (backend, 2026-11-27): `contracts/github.md`.** A GitHub repo is mounted at a real path in a team folder (`/Engineering/projects/acme/app`): one tree, where git owns the files inside a repo folder and Otterflo owns the rest. A task run whose folder holds a repo (and a chat run, for the repos its person can read) gets a git checkout at the same path inside its sandbox. It starts on the repo's base branch; the conversation's own branch is made the first time the run changes the repo, and its work leaves as commits, a push and a pull request.
 
 - **Keys stay out of sandboxes.** The sandbox fetches and pushes through the runner's git proxy with a token for its run; the runner serves fetches from its own mirror of the repo and adds the upstream's header on the way out (`contracts/agent-runs.md`, "Git proxy"). Pushes go to the run's branch only, and each is an approval (`git_push`).
 - **One seam to GitHub.** A provider does what needs GitHub: the git upstream, the REST calls and webhook intake. `direct` is the server's own GitHub App, for self-hosting; `cloud` is Otterflo's App through Otterflo Cloud, so a self-hosted server registers none (`GITHUB_PROVIDER=auto` picks `direct` when the server has an App, else `cloud`). Both act as the App and share the REST code; the cloud's pass-through, git proxy and webhook routing stand between `cloud` and GitHub. The git proxy, mirrors and approvals stay in the runner either way.
@@ -175,7 +189,7 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 
 ## Plugins and Otterflo Cloud
 
-**Built 2026-11-28: `contracts/plugins.md`, `contracts/cloud-services.md`** (with a fake Otterflo Cloud and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a Notion workspace), GitHub and its repos, or a database. Settings › Plugins lists them in one grouped list.
+**Built 2026-11-28: `contracts/plugins.md`, `contracts/cloud-services.md`** (with a fake Otterflo Cloud and a fake mail client in development and tests). A plugin is anything external a workspace's agents can use: an app account (a mailbox, a Notion workspace), GitHub and its repos, or a database. The Plugins activity lists what is connected, what agents did with each lately and asked for, and the catalog to connect more; each plugin has a page with its reads, changes and triggers, one rule per group. Settings › Plugins keeps the server's Otterflo Cloud link and the plugin agent rules.
 
 - **Otterflo Cloud's connect service holds app accounts:** their OAuth consent through Otterflo's own apps, their tokens and the calls to each provider. Notion is the first provider in its catalog, others as each comes back, and IMAP mailboxes; the server can't tell how an account is held. A self-hosted server reaches it with one key for the server, linked by a server admin (`apps/api/src/cloud`); hosted Otterflo with its service token. The same link carries Otterflo Cloud's models, GitHub App and storage, each optional.
 - **Otterflo is the gatekeeper.** Its rules and approval cards apply before any call leaves Otterflo. Agents never see the server's key: they use Otterflo's own tools, and the product API calls the connect service for them.
@@ -188,7 +202,7 @@ Agents use sources through MCP tools (describe a table, run a read-only query). 
 ## Deploying
 
 - Both services start on one Postgres cluster, in separate schemas with no cross-schema queries. Either can move to its own database later without code changes.
-- The storage service keeps no state of its own, so it scales by adding instances. Instances share live events through Postgres `LISTEN`/`NOTIFY`.
+- The storage service keeps no state of its own, so it scales by adding instances. Instances share live events through Postgres `LISTEN`/`NOTIFY`. The live view is the exception: a workspace's live rooms are held in memory by one instance at a time (a lease in `storage.live_rooms`), so more than one instance needs the edge to send each workspace's `/v1/live` to the same one.
 
 ## Build order
 

@@ -70,6 +70,17 @@ describe("usage from the API", () => {
     expect(parseUsage({}).included).toBeNull();
   });
 
+  it("reads search answers' month, none from an API from before them", () => {
+    expect(parseUsage({ answers: { count: 3, costCents: 1.5, heldCents: 0.2, inputTokens: 900, outputTokens: 60 } }).answers).toEqual({
+      count: 3,
+      costCents: 1.5,
+      heldCents: 0.2,
+      inputTokens: 900,
+      outputTokens: 60,
+    });
+    expect(parseUsage({}).answers).toEqual({ count: 0, costCents: 0, heldCents: 0, inputTokens: 0, outputTokens: 0 });
+  });
+
   it("reads a member's own usage, and nothing as nothing", () => {
     expect(parseUsage({ scope: "own" }).scope).toBe("own");
     expect(parseUsage(null)).toMatchObject({ scope: "workspace", topRuns: [], totals: { runs: 0, costCents: 0 } });

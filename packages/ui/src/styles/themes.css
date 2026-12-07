@@ -1,0 +1,396 @@
+/*
+ * Color themes (docs/design.md, "Themes"): each one is a palette with a light and a dark side, chosen
+ * apart from Light, Dark or System. `data-theme` on the root picks it; without one, Otterflo's own
+ * indigo look applies. An element with `data-theme` and its own `light` or `dark` class shows that
+ * theme by itself (the theme picker's previews); a `light` or `dark` element without one shows
+ * Otterflo's. Surfaces, text, the accent, selection and the file icons' colors change (each
+ * file kind keeps a color of its own); agent orange, success, warning, destructive and team
+ * colors stay the same in every theme.
+ */
+
+/* Kelp: Sea green, like a kelp forest. */
+:root[data-theme="kelp"],
+.light[data-theme="kelp"] {
+  --background: #fbfdfc;
+  --foreground: #0d1a15;
+  --card: #ffffff;
+  --card-foreground: #0d1a15;
+  --popover: #ffffff;
+  --popover-foreground: #0d1a15;
+  --primary: #0d7356;
+  --primary-foreground: #ffffff;
+  --primary-hover: #0a5e46;
+  --link: #0d7356;
+  --secondary: #eef4f1;
+  --secondary-foreground: #0d1a15;
+  --secondary-hover: #e3ece7;
+  --muted: #eef4f1;
+  --muted-foreground: #56675f;
+  --accent: #e6efea;
+  --accent-foreground: #0d1a15;
+  --border: #dde7e2;
+  --border-focus: #849a90;
+  --input: #dde7e2;
+  --field: #ffffff;
+  --ring: #0d7356;
+  --chart-1: #0d7356;
+  --sidebar: #f3f8f5;
+  --sidebar-foreground: #0d1a15;
+  --sidebar-primary: #0d7356;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e6efea;
+  --sidebar-accent-foreground: #0d1a15;
+  --sidebar-border: #dde7e2;
+  --sidebar-ring: #0d7356;
+  --tint: #ddf1e8;
+  --tint-foreground: #0b6a4f;
+  --tint-hover: #cbe9dc;
+  --kbd: #e6efea;
+  --kbd-foreground: #56675f;
+  --folder: #1f8a66;
+  --folder-fill: #c0e4d3;
+  --file-sheet: #5c7f0f;
+  --file-pdf: #cf4236;
+  --file-media: #ab3d8a;
+  --file-code: #1a78a8;
+  --file-design: #6a52c4;
+}
+
+:root[data-theme="kelp"].dark,
+.dark[data-theme="kelp"] {
+  --background: #111816;
+  --foreground: #eef5f2;
+  --card: #161f1c;
+  --card-foreground: #eef5f2;
+  --popover: #1a2421;
+  --popover-foreground: #eef5f2;
+  --primary: #0b7358;
+  --primary-foreground: #ffffff;
+  --primary-hover: #0d8064;
+  --link: #7fdcb9;
+  --secondary: #1f2a26;
+  --secondary-foreground: #eef5f2;
+  --secondary-hover: #26332e;
+  --muted: #1f2a26;
+  --muted-foreground: #9db0a8;
+  --accent: #22302b;
+  --accent-foreground: #eef5f2;
+  --border: rgb(255 255 255 / 9%);
+  --border-focus: rgb(255 255 255 / 40%);
+  --input: rgb(255 255 255 / 14%);
+  --field: rgb(255 255 255 / 4%);
+  --ring: #0b7358;
+  --chart-1: #0b7358;
+  --sidebar: #0b110f;
+  --sidebar-foreground: #eef5f2;
+  --sidebar-primary: #0b7358;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #22302b;
+  --sidebar-accent-foreground: #eef5f2;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #0b7358;
+  --tint: #15302a;
+  --tint-foreground: #7fdcb9;
+  --tint-hover: #1c3d35;
+  --kbd: rgb(255 255 255 / 12%);
+  --kbd-foreground: #c3d1cb;
+  --folder: #5cc9a0;
+  --folder-fill: #173a2f;
+  --file-sheet: #b3d65a;
+  --file-pdf: #f08a7e;
+  --file-media: #e38ac6;
+  --file-code: #6cc0ea;
+  --file-design: #a996ee;
+}
+
+/* Riverbed: Cool slate and river blue. */
+:root[data-theme="riverbed"],
+.light[data-theme="riverbed"] {
+  --background: #fcfdff;
+  --foreground: #0c1524;
+  --card: #ffffff;
+  --card-foreground: #0c1524;
+  --popover: #ffffff;
+  --popover-foreground: #0c1524;
+  --primary: #1f56d6;
+  --primary-foreground: #ffffff;
+  --primary-hover: #1946b3;
+  --link: #1f56d6;
+  --secondary: #eef2f7;
+  --secondary-foreground: #0c1524;
+  --secondary-hover: #e3e9f1;
+  --muted: #eef2f7;
+  --muted-foreground: #536075;
+  --accent: #e9eef5;
+  --accent-foreground: #0c1524;
+  --border: #dfe5ee;
+  --border-focus: #8593a8;
+  --input: #dfe5ee;
+  --field: #ffffff;
+  --ring: #1f56d6;
+  --chart-1: #1f56d6;
+  --sidebar: #f4f7fb;
+  --sidebar-foreground: #0c1524;
+  --sidebar-primary: #1f56d6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #e9eef5;
+  --sidebar-accent-foreground: #0c1524;
+  --sidebar-border: #dfe5ee;
+  --sidebar-ring: #1f56d6;
+  --tint: #e5edfd;
+  --tint-foreground: #1f56d6;
+  --tint-hover: #d4e0fb;
+  --kbd: #e9eef5;
+  --kbd-foreground: #536075;
+  --folder: #2d6ccc;
+  --folder-fill: #cbdcf8;
+  --file-sheet: #23853c;
+  --file-pdf: #cc3150;
+  --file-media: #9a40c0;
+  --file-code: #0a8190;
+  --file-design: #7a4fcf;
+}
+
+:root[data-theme="riverbed"].dark,
+.dark[data-theme="riverbed"] {
+  --background: #0e1420;
+  --foreground: #edf2fa;
+  --card: #131a27;
+  --card-foreground: #edf2fa;
+  --popover: #171f2d;
+  --popover-foreground: #edf2fa;
+  --primary: #2459d6;
+  --primary-foreground: #ffffff;
+  --primary-hover: #2f63e3;
+  --link: #93b4ff;
+  --secondary: #1b2331;
+  --secondary-foreground: #edf2fa;
+  --secondary-hover: #222b3b;
+  --muted: #1b2331;
+  --muted-foreground: #98a4b7;
+  --accent: #1f2838;
+  --accent-foreground: #edf2fa;
+  --border: rgb(255 255 255 / 9%);
+  --border-focus: rgb(255 255 255 / 40%);
+  --input: rgb(255 255 255 / 14%);
+  --field: rgb(255 255 255 / 4%);
+  --ring: #2459d6;
+  --chart-1: #2459d6;
+  --sidebar: #0a0f18;
+  --sidebar-foreground: #edf2fa;
+  --sidebar-primary: #2459d6;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #1f2838;
+  --sidebar-accent-foreground: #edf2fa;
+  --sidebar-border: rgb(255 255 255 / 9%);
+  --sidebar-ring: #2459d6;
+  --tint: #172238;
+  --tint-foreground: #9dbcff;
+  --tint-hover: #1f2d4a;
+  --kbd: rgb(255 255 255 / 12%);
+  --kbd-foreground: #c6cfdc;
+  --folder: #7aa8f5;
+  --folder-fill: #1a2b4d;
+  --file-sheet: #5fd07a;
+  --file-pdf: #f5809a;
+  --file-media: #d28cf0;
+  --file-code: #4cc8d6;
+  --file-design: #b59af2;
+}
+
+/* Sandbar: Warm paper with a plum accent. */
+:root[data-theme="sandbar"],
+.light[data-theme="sandbar"] {
+  --background: #fcfaf6;
+  --foreground: #211c16;
+  --card: #fffdfa;
+  --card-foreground: #211c16;
+  --popover: #fffdfa;
+  --popover-foreground: #211c16;
+  --primary: #7b2d57;
+  --primary-foreground: #ffffff;
+  --primary-hover: #66234a;
+  --link: #7b2d57;
+  --secondary: #f1ebe1;
+  --secondary-foreground: #211c16;
+  --secondary-hover: #e9e1d4;
+  --muted: #f1ebe1;
+  --muted-foreground: #685e51;
+  --accent: #eee7db;
+  --accent-foreground: #211c16;
+  --border: #e5ddcf;
+  --border-focus: #9b8f7e;
+  --input: #e5ddcf;
+  --field: #fffdfa;
+  --ring: #7b2d57;
+  --chart-1: #7b2d57;
+  --sidebar: #f5f0e7;
+  --sidebar-foreground: #211c16;
+  --sidebar-primary: #7b2d57;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #eee7db;
+  --sidebar-accent-foreground: #211c16;
+  --sidebar-border: #e5ddcf;
+  --sidebar-ring: #7b2d57;
+  --tint: #f5e4ed;
+  --tint-foreground: #7b2d57;
+  --tint-hover: #eed3e1;
+  --kbd: #eee7db;
+  --kbd-foreground: #685e51;
+  --folder: #9a4f76;
+  --folder-fill: #ecd0df;
+  --file-sheet: #55803a;
+  --file-pdf: #b9382b;
+  --file-media: #6656b0;
+  --file-code: #277873;
+  --file-design: #46709f;
+}
+
+:root[data-theme="sandbar"].dark,
+.dark[data-theme="sandbar"] {
+  --background: #1b1713;
+  --foreground: #f3ede4;
+  --card: #221d18;
+  --card-foreground: #f3ede4;
+  --popover: #27211c;
+  --popover-foreground: #f3ede4;
+  --primary: #9a3b6e;
+  --primary-foreground: #ffffff;
+  --primary-hover: #ad4a80;
+  --link: #f0a9cd;
+  --secondary: #2b2520;
+  --secondary-foreground: #f3ede4;
+  --secondary-hover: #332c26;
+  --muted: #2b2520;
+  --muted-foreground: #ab9f90;
+  --accent: #2f2822;
+  --accent-foreground: #f3ede4;
+  --border: rgb(255 240 220 / 10%);
+  --border-focus: rgb(255 240 220 / 40%);
+  --input: rgb(255 240 220 / 15%);
+  --field: rgb(255 240 220 / 4%);
+  --ring: #9a3b6e;
+  --chart-1: #9a3b6e;
+  --sidebar: #15110e;
+  --sidebar-foreground: #f3ede4;
+  --sidebar-primary: #9a3b6e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #2f2822;
+  --sidebar-accent-foreground: #f3ede4;
+  --sidebar-border: rgb(255 240 220 / 10%);
+  --sidebar-ring: #9a3b6e;
+  --tint: #35212c;
+  --tint-foreground: #f2b4d3;
+  --tint-hover: #432a38;
+  --kbd: rgb(255 240 220 / 12%);
+  --kbd-foreground: #d2c7b9;
+  --folder: #dc94b8;
+  --folder-fill: #3a2230;
+  --file-sheet: #a9cf86;
+  --file-pdf: #f08070;
+  --file-media: #a99ef0;
+  --file-code: #7cc8c2;
+  --file-design: #93b5e0;
+}
+
+/* Pebble: Graphite, no color but the content. */
+:root[data-theme="pebble"],
+.light[data-theme="pebble"] {
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --primary-hover: #333333;
+  --link: #171717;
+  --secondary: #f2f2f2;
+  --secondary-foreground: #0a0a0a;
+  --secondary-hover: #e8e8e8;
+  --muted: #f2f2f2;
+  --muted-foreground: #646464;
+  --accent: #efefef;
+  --accent-foreground: #0a0a0a;
+  --border: #e6e6e6;
+  --border-focus: #8c8c8c;
+  --input: #e6e6e6;
+  --field: #ffffff;
+  --ring: #171717;
+  --chart-1: #171717;
+  --sidebar: #f7f7f7;
+  --sidebar-foreground: #0a0a0a;
+  --sidebar-primary: #171717;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #efefef;
+  --sidebar-accent-foreground: #0a0a0a;
+  --sidebar-border: #e6e6e6;
+  --sidebar-ring: #171717;
+  --tint: #ebebeb;
+  --tint-foreground: #0a0a0a;
+  --tint-hover: #dfdfdf;
+  --kbd: #efefef;
+  --kbd-foreground: #646464;
+  --folder: #3d3d3d;
+  --folder-fill: #dadada;
+  --file-sheet: #56775d;
+  --file-pdf: #94524f;
+  --file-media: #845e80;
+  --file-code: #4f7379;
+  --file-design: #655f86;
+}
+
+:root[data-theme="pebble"].dark,
+.dark[data-theme="pebble"] {
+  --background: #0b0b0b;
+  --foreground: #ededed;
+  --card: #121212;
+  --card-foreground: #ededed;
+  --popover: #171717;
+  --popover-foreground: #ededed;
+  --primary: #ededed;
+  --primary-foreground: #0b0b0b;
+  --primary-hover: #ffffff;
+  --link: #ededed;
+  --secondary: #1c1c1c;
+  --secondary-foreground: #ededed;
+  --secondary-hover: #242424;
+  --muted: #1c1c1c;
+  --muted-foreground: #a0a0a0;
+  --accent: #202020;
+  --accent-foreground: #ededed;
+  --border: rgb(255 255 255 / 10%);
+  --border-focus: rgb(255 255 255 / 40%);
+  --input: rgb(255 255 255 / 15%);
+  --field: rgb(255 255 255 / 4%);
+  --ring: #ededed;
+  --chart-1: #ededed;
+  --sidebar: #070707;
+  --sidebar-foreground: #ededed;
+  --sidebar-primary: #ededed;
+  --sidebar-primary-foreground: #0b0b0b;
+  --sidebar-accent: #202020;
+  --sidebar-accent-foreground: #ededed;
+  --sidebar-border: rgb(255 255 255 / 10%);
+  --sidebar-ring: #ededed;
+  --tint: #262626;
+  --tint-foreground: #ffffff;
+  --tint-hover: #303030;
+  --kbd: rgb(255 255 255 / 12%);
+  --kbd-foreground: #c4c4c4;
+  --folder: #cfcfcf;
+  --folder-fill: #3a3a3a;
+  --file-sheet: #9fbfa6;
+  --file-pdf: #d29a9a;
+  --file-media: #c7a2c1;
+  --file-code: #9ab9be;
+  --file-design: #aaa5c9;
+}
+
+/* Pebble's links are the color of its text, so they are underlined. */
+:root[data-theme="pebble"] .text-link,
+[data-theme="pebble"] .text-link {
+  text-decoration-line: underline;
+  text-underline-offset: 2px;
+}

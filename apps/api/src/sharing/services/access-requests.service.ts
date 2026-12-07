@@ -79,7 +79,8 @@ const REQUEST_COLUMNS = `r.*, u."name" AS "requester_name", u."email" AS "reques
   a."name" AS "answerer_name", a."email" AS "answerer_email"`;
 const REQUEST_JOINS = `JOIN "users" u ON u."id" = r."requester_id" LEFT JOIN "users" a ON a."id" = r."answered_by"`;
 const INBOX_COLUMNS = `${REQUEST_COLUMNS}, c."title" AS "chat_title", c."created_by" AS "creator_id", cu."name" AS "creator_name", cu."email" AS "creator_email"`;
-const INBOX_JOINS = `JOIN "chats" c ON c."id" = r."chat_id" ${REQUEST_JOINS} LEFT JOIN "users" cu ON cu."id" = c."created_by"`;
+// A deleted chat's requests are deleted with it; the filter keeps one out of the Inbox meanwhile (contracts/product-api.md, "Pin, archive and delete").
+const INBOX_JOINS = `JOIN "chats" c ON c."id" = r."chat_id" AND c."deleted_at" IS NULL ${REQUEST_JOINS} LEFT JOIN "users" cu ON cu."id" = c."created_by"`;
 /** Whether a role string ("admin" or "admin,member") includes owner or admin. */
 const ADMIN_ROLE = `string_to_array(replace("role", ' ', ''), ',') && ARRAY['owner', 'admin']`;
 /** The most rows each Inbox query reads. */

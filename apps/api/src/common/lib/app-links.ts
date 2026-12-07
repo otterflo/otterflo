@@ -76,7 +76,65 @@ export function projectUrl(webUrl: string, slug: string, project: { id: string; 
   return workspaceUrl(webUrl, slug, `/projects/${encodeURIComponent(slugWithId(project.name, project.id))}`);
 }
 
+/** `WEB_URL/w/{slug}/routines/{name}-{id}`. */
+export function routineUrl(webUrl: string, slug: string, routine: { id: string; name: string }): string {
+  return workspaceUrl(webUrl, slug, `/routines/${encodeURIComponent(slugWithId(routine.name, routine.id))}`);
+}
+
+/** `WEB_URL/w/{slug}/plugins/{name}-{id}`: a database's page in Plugins. */
+export function databaseUrl(webUrl: string, slug: string, source: { id: string; name: string }): string {
+  return workspaceUrl(webUrl, slug, `/plugins/${encodeURIComponent(slugWithId(source.name, source.id))}`);
+}
+
+/** `WEB_URL/w/{slug}/tables/{source}-{id}/{schema.table}`: a database's table, open in Files. */
+export function tableUrl(webUrl: string, slug: string, source: { id: string; name: string }, tableId: string): string {
+  return workspaceUrl(webUrl, slug, `/tables/${encodeURIComponent(slugWithId(source.name, source.id))}/${encodeURIComponent(tableId)}`);
+}
+
+/** `WEB_URL/w/{slug}/plugins/accounts/{handle}-{id}`: an app account's page in the Plugins activity. */
+export function pluginAccountUrl(webUrl: string, slug: string, account: { id: string; handle: string }): string {
+  return workspaceUrl(webUrl, slug, `/plugins/accounts/${encodeURIComponent(slugWithId(account.handle, account.id))}`);
+}
+
 /** `WEB_URL/invite/{invitationId}`: no workspace, since the invitee isn't in it yet. */
 export function inviteUrl(webUrl: string, invitationId: string): string {
   return `${base(webUrl)}/invite/${encodeURIComponent(invitationId)}`;
+}
+
+/**
+ * Links to one workspace's items, as the MCP tools give them to agents (`url` on a task, a file,
+ * a routine…), so an agent can link what it mentions and the chat shows it as a card. A file's
+ * link is also a folder's and a design's: the app tells them apart.
+ */
+export interface WorkspaceLinks {
+  file(node: { id: string; name: string }): string;
+  task(task: { id: string; title: string | null | undefined }): string;
+  project(project: { id: string; name: string }): string;
+  chat(chat: { id: string; title: string | null | undefined }): string;
+  routine(routine: { id: string; name: string }): string;
+  database(source: { id: string; name: string }): string;
+  table(source: { id: string; name: string }, tableId: string): string;
+  pluginAccount(account: { id: string; handle: string }): string;
+}
+
+/** Where a tool finds its workspace's links, once it needs them; null when they can't be made. */
+export type WorkspaceLinksSource = () => Promise<WorkspaceLinks | null>;
+
+export function workspaceLinks(webUrl: string, slug: string): WorkspaceLinks {
+  return {
+    file: (node) => fileUrl(webUrl, slug, node),
+    task: (task) => taskUrl(webUrl, slug, task),
+    project: (project) => projectUrl(webUrl, slug, project),
+    chat: (chat) => chatUrl(webUrl, slug, chat),
+    routine: (routine) => routineUrl(webUrl, slug, routine),
+    database: (source) => databaseUrl(webUrl, slug, source),
+    table: (source, tableId) => tableUrl(webUrl, slug, source, tableId),
+    pluginAccount: (account) => pluginAccountUrl(webUrl, slug, account),
+  };
+}
+
+/** The links of a source, or null without one (or when it fails): tools answer without `url` then. */
+export async function linksFrom(source: WorkspaceLinksSource | null | undefined): Promise<WorkspaceLinks | null> {
+  if (!source) return null;
+  return source().catch(() => null);
 }

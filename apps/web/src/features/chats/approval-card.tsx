@@ -25,6 +25,7 @@ import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
 import { PluginApprovalCard } from "@/features/plugins/approval-card";
+import { DecisionCard, DecisionOutcomeRow, isReadableDecision } from "@/features/swarms/decision-card";
 import { ApprovalInput } from "./approval-input";
 import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
 import { baseName, clockTime, firstName, timeLeft } from "./format";
@@ -33,6 +34,8 @@ import { hiddenPlaces } from "./hidden-text";
 import { APPROVAL_SHORTCUTS, STOP_SHORTCUT } from "./keys";
 import type { Approval, ApprovalDecision, PersonRef } from "./run-types";
 import { useNow } from "./use-now";
+import { NameText } from "./work-line";
+import { approvalPath, titleParts } from "./work-lines";
 
 /*
  * The approval card (W06): the agent stopped and asks. The person the run acts for answers with
@@ -84,6 +87,8 @@ export function ApprovalCard({
   /** `inputs`: a write card's edited calls (W125's Edit the draft). */
   onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
 }) {
+  // An agent asking with buttons, or to merge a pull request (features/swarms/decision-card.tsx).
+  if (isReadableDecision(approval)) return <DecisionCard approval={approval} agent={agent} agentName={agentName} viewerId={viewerId} deciding={deciding} onDecide={onDecide} />;
   // A write to an app account shows what goes out, with Send, Edit and Not now (W125).
   if (approval.plugin) {
     return (
@@ -127,12 +132,16 @@ function ToolApprovalCard({
   const place = approvalPlace(approval);
 
   return (
-    <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 bg-background">
+    // It stands on its own while it waits, in amber, the color for "needs you" (the chat flow).
+    <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 border-warning/55 bg-background">
       <div className="flex flex-col gap-3 p-3.5">
         <div className="flex items-start gap-3">
           <ToolMark approval={approval} agent={agent} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-sm font-semibold text-foreground">{approvalQuestion(approval.title)}</span>
+            <span className="text-sm font-semibold text-foreground">
+              {/* The file it is about opens from its question. */}
+              <NameText parts={titleParts(approvalQuestion(approval.title), approvalPath(approval))} />
+            </span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <AgentTile size="xs" />
               <span className="truncate">{agentName}</span>
@@ -432,6 +441,7 @@ export function ApprovalOutcomeRow({
   expired?: boolean;
 }) {
   const status = expired && approval.status === "pending" ? "expired" : approval.status;
+  if (isReadableDecision(approval)) return <DecisionOutcomeRow approval={{ ...approval, status }} by={by} viewerId={viewerId} />;
   const icon =
     status === "allowed" ? Tick02Icon : status === "denied" ? UnavailableIcon : status === "expired" ? Clock01Icon : MinusSignCircleIcon;
   return (
@@ -442,7 +452,9 @@ export function ApprovalOutcomeRow({
         aria-hidden
         className={cn("size-4 shrink-0", status === "allowed" ? "text-success" : "text-muted-foreground")}
       />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{approvalQuestion(approval.title)}</span>
+      <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+        <NameText parts={titleParts(approvalQuestion(approval.title), approvalPath(approval))} />
+      </span>
       <span className="max-w-[55%] shrink-0 truncate text-xs text-muted-foreground" title={approval.message ?? undefined}>
         {approvalOutcome({ ...approval, status }, by, viewerId)}
       </span>

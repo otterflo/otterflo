@@ -1,3 +1,4 @@
+import { RunningItemView } from "@/features/runs/running-popover";
 import { ActivityBar } from "./activity-bar";
 import type { ActivityDefinition } from "./activity";
 import { HelpMenu } from "./help-menu";
@@ -17,6 +18,7 @@ function Bar({ activeId }: { activeId: string }) {
         onToggleSidePanel={() => {}}
         footer={
           <>
+            <RunningItemView summary={{ running: 2, waiting: 1, toReview: 3 }} />
             <HelpMenu />
             <span className="flex size-8 items-center justify-center rounded-md bg-primary text-sm font-semibold text-primary-foreground">A</span>
           </>

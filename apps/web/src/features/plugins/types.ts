@@ -98,6 +98,14 @@ export interface CatalogEntry {
   authMethods: AuthMethod[];
   /** How many of the caller's visible plugins use this provider. */
   connected: number;
+  /** How many of its APIs read and change, and its triggers (the home's cards); null when the connect service can't be asked. */
+  counts?: AbilityCounts | null;
+}
+
+export interface AbilityCounts {
+  reads: number;
+  changes: number;
+  triggers: number;
 }
 
 /** `GET /v1/workspaces/:id/plugins/catalog`. */
@@ -145,6 +153,10 @@ export interface Account extends Plugin {
   /** The routines whose runs used it in the last 30 days: they pause if it is disconnected. */
   routinesUsing: Array<{ id: string; name: string; owner: { userId: string; name: string } }>;
   connectedAt: string | null;
+  /** What it can do: its provider's APIs, as a call of each counts (contracts/plugins.md, "Accounts"). */
+  apis?: AccountApi[];
+  /** The events it can start a routine on; none on this server's own mail client. */
+  triggers?: AccountTrigger[];
   /** A direct IMAP mailbox's settings, for who manages it. */
   mail: {
     email: string;
@@ -153,6 +165,22 @@ export interface Account extends Plugin {
     smtp: MailServer | null;
     hasPassword: boolean;
   } | null;
+}
+
+export interface AccountApi {
+  api: string;
+  title: string;
+  ability: string;
+  writes: "never" | "always" | "sometimes";
+}
+
+export interface AccountTrigger {
+  /** `email.received`. */
+  event: string;
+  /** "An email arrives". */
+  label: string;
+  /** "In the inbox, from anyone". */
+  hint: string;
 }
 
 export interface AccountPatch {
@@ -254,7 +282,8 @@ export interface MailCheckResult {
 
 // Actions (W122) --------------------------------------------------------------------------------
 
-export type ActionOutcome = "ran" | "allowed" | "waiting" | "denied" | "expired" | "failed" | "canceled";
+/** `refused`: an Off rule refused the call ("Off · didn't run"). */
+export type ActionOutcome = "ran" | "allowed" | "waiting" | "denied" | "expired" | "failed" | "canceled" | "refused";
 
 export type ActionWhere =
   | { kind: "task"; taskId: string; title: string }
@@ -346,4 +375,81 @@ export interface PluginApproval {
   waitsUntil: string | null;
   /** Its call's hold ended unanswered: the card waits for its person past the run (contracts/plugins.md, "Waiting actions"). */
   waiting?: boolean;
+}
+
+// The Plugins activity (W142, W142b; contracts/plugins.md, "The Plugins activity") ----------------
+
+export type LatelyOutcome = ActionOutcome | "running";
+
+export type LatelyWhere =
+  | { kind: "chat"; chatId: string; title?: string | null }
+  | { kind: "task"; taskId: string; title: string | null }
+  | { kind: "routine"; routineId: string; name: string };
+
+/** One thing an agent or a person read or changed through a plugin. */
+export interface LatelyItem {
+  id: string;
+  plugin: { id: string; kind: PluginKind; provider: string; name: string };
+  summary: string;
+  effect: "read" | "change";
+  ability: { id: string; label: string } | null;
+  outcome: LatelyOutcome;
+  /** Its run is still going. */
+  live: boolean;
+  agent: { id: string; name: string } | null;
+  person: { userId: string; name: string } | null;
+  where: LatelyWhere | null;
+  decidedBy: { userId: string; name: string } | null;
+  waitingFor: { userId: string; name: string } | null;
+  runId: string | null;
+  approvalId: string | null;
+  items: number;
+  at: string;
+}
+
+/** A plugin's last seven days (UTC, oldest first) and its newest item. */
+export interface PluginLately {
+  id: string;
+  kind: PluginKind;
+  days: number[];
+  total: number;
+  live: boolean;
+  latest: LatelyItem | null;
+}
+
+/** `GET …/plugins/activity`. */
+export interface PluginActivity {
+  plugins: PluginLately[];
+  items: LatelyItem[];
+  next: string | null;
+}
+
+/** A provider agents asked for (`GET …/plugins/asked`). */
+export interface AskedProvider {
+  provider: string;
+  providerName: string;
+  group: PluginGroup;
+  /** How many runs asked, whoever's. */
+  runs: number;
+  lastAt: string;
+  /** The newest asking run the person can open; null when they can open none. */
+  latest: {
+    runId: string;
+    agent: { id: string; name: string } | null;
+    person: { userId: string; name: string };
+    where: LatelyWhere | null;
+    at: string;
+  } | null;
+}
+
+/** A member's request to connect a provider, as owners and admins see it in the Inbox. */
+export interface PluginRequest {
+  id: string;
+  provider: string;
+  providerName: string;
+  group: PluginGroup;
+  requestedBy: { userId: string; name: string };
+  createdAt: string;
+  connectedAt: string | null;
+  doneAt: string | null;
 }

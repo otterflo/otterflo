@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { notFound } from '../../common/lib/errors.js';
 import { safeJson } from '../../common/lib/safe-text.js';
 import { answerKey, DESCRIBE_TOOL, describeAnswer, QUERY_TOOL, queryAnswer, type StepAnswer } from '../../runs/lib/source-answers.js';
@@ -56,7 +57,8 @@ export class SourceToolsService {
     }
   }
 
-  for(actor: Actor, scope: () => Promise<SourceScope | null>): SourceToolset {
+  /** `links`: each source's and table's page in the app (`url`), so an agent can link the ones it names. */
+  for(actor: Actor, scope: () => Promise<SourceScope | null>, links?: WorkspaceLinksSource): SourceToolset {
     const workspaceId = actor.apiKey?.workspaceId ?? actor.activeWorkspaceId ?? '';
     const reach = async () => this.sources.forTools(actor, workspaceId, await scope());
     const find = async (ref: string): Promise<{ source: Source; viewer: Viewer }> => {
@@ -76,7 +78,7 @@ export class SourceToolsService {
     };
     return {
       list: async ({ team }) => {
-        const { viewer, sources } = await reach();
+        const [{ viewer, sources }, appLinks] = await Promise.all([reach(), linksFrom(links)]);
         const wanted = team?.trim().replace(/^\/+|\/+$/g, '').toLowerCase();
         return {
           sources: sources
@@ -87,7 +89,16 @@ export class SourceToolsService {
             })
             .map((row) => {
               const dto = this.sources.toDto(row, viewer);
-              return { id: dto.id, name: dto.name, kind: dto.kind, folder: dto.folder.name, status: dto.status, tables: dto.tables, audience: dto.audience.name };
+              return {
+                id: dto.id,
+                name: dto.name,
+                kind: dto.kind,
+                folder: dto.folder.name,
+                status: dto.status,
+                tables: dto.tables,
+                audience: dto.audience.name,
+                ...(appLinks ? { url: appLinks.database(dto) } : {}),
+              };
             }),
         };
       },
@@ -95,6 +106,9 @@ export class SourceToolsService {
         const { source, viewer } = await find(ref);
         const { audience, levels } = await describeAs(source, viewer);
         const described = this.sources.describe(source, audience);
+        const appLinks = await linksFrom(links);
+        /** A table's page in the app: `public.contacts` open in Files. */
+        const tableUrl = (t: { schema: string; name: string }) => (appLinks ? { url: appLinks.table(source, `${t.schema}.${t.name}`) } : {});
         const note = 'Masked columns come back masked, and can only be selected as they are, in the outer SELECT list.';
         const keep = (tables: typeof described.tables) =>
           this.keepAnswer(actor, DESCRIBE_TOOL, { source: ref, ...(table !== undefined ? { table } : {}) }, { sourceId: source.id, audienceId: audience?.id ?? null, levels }, () =>
@@ -105,19 +119,21 @@ export class SourceToolsService {
           return {
             source: source.name,
             audience: described.audience.name,
+            ...(appLinks ? { url: appLinks.database(source) } : {}),
             tables: described.tables.map((t) => ({
               name: t.schema === source.schemas[0] ? t.name : `${t.schema}.${t.name}`,
               rows: t.rows,
               columns: t.columns.map((c) => (c.access === 'masked' ? `${c.name} (masked)` : c.name)),
+              ...tableUrl(t),
             })),
             note,
           };
         }
         const wanted = table.trim().toLowerCase();
-        const found = described.tables.find((t) => t.name.toLowerCase() === wanted || `${t.schema}.${t.name}`.toLowerCase() === wanted);
-        if (!found) throw notFound(`No table ${table} in ${source.name} that you can see. Use describe_source without a table to list them.`);
-        await keep([found]);
-        return { source: source.name, audience: described.audience.name, table: found, note };
+        const shown = described.tables.find((t) => t.name.toLowerCase() === wanted || `${t.schema}.${t.name}`.toLowerCase() === wanted);
+        if (!shown) throw notFound(`No table ${table} in ${source.name} that you can see. Use describe_source without a table to list them.`);
+        await keep([shown]);
+        return { source: source.name, audience: described.audience.name, table: { ...shown, ...tableUrl(shown) }, note };
       },
       query: async ({ source: ref, sql, maxRows }) => {
         const { source, viewer } = await find(ref);

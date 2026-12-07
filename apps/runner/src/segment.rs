@@ -1,6 +1,8 @@
 //! One run as the runner works on it: the events it sends, its usage and cost, its time
-//! budget, the files it changed, and the approval cards its agent asks for. Runs never suspend
-//! (the built-in agent's approvals wait inside its MCP calls), so a run is one segment.
+//! budget, the files it changed, and the approval cards its agent asks for. A run is one segment
+//! per claim: runs don't suspend (the built-in agent's approvals wait inside its MCP calls), but a
+//! lead that parks while the agents it started work comes back as a new claim, with a new
+//! segment that counts from zero (`turns.rs`).
 
 use crate::api::{ApiError, ExpiredApproval};
 use crate::events::EventSink;
@@ -150,6 +152,8 @@ struct State {
     message: String,
     /// The message's length in UTF-16 units, kept to `MESSAGE_MAX_UNITS`.
     message_units: usize,
+    /// The thinking streamed so far, in UTF-16 units, kept to `MESSAGE_MAX_UNITS`.
+    thought_units: usize,
     last_text: String,
     /// The run's approvals that expired, as far as this runner knows.
     expired_approvals: u32,
@@ -165,6 +169,8 @@ pub struct Segment {
     reason: Mutex<Option<StopReason>>,
     state: Mutex<State>,
     clock: Mutex<Clock>,
+    /// `yield` and `steer`, for a lead's or a helper's turns (`turns.rs`).
+    signals: crate::turns::TurnSignals,
     me: Weak<Segment>,
 }
 
@@ -197,6 +203,7 @@ impl Segment {
                 notes: Vec::new(),
                 message: String::new(),
                 message_units: 0,
+                thought_units: 0,
                 last_text: String::new(),
                 expired_approvals: 0,
                 spend_stop: None,
@@ -209,6 +216,7 @@ impl Segment {
                 timer: None,
                 holds: HashMap::new(),
             }),
+            signals: crate::turns::TurnSignals::default(),
             me: me.clone(),
         });
         let mut clock = segment.clock.lock().unwrap();
@@ -234,6 +242,22 @@ impl Segment {
             part.to_string()
         };
         self.events.delta(&part);
+    }
+
+    /// The agent's thinking, streamed. A run streams at most `MESSAGE_MAX_UNITS` of it, for the
+    /// same reason as its words; none of it goes into the run's summary.
+    pub fn thought(&self, delta: &str) {
+        let part = {
+            let mut state = self.state.lock().unwrap();
+            let room = crate::text::MESSAGE_MAX_UNITS.saturating_sub(state.thought_units);
+            let part = crate::text::prefix_units(delta, room);
+            if part.is_empty() {
+                return;
+            }
+            state.thought_units += part.encode_utf16().count();
+            part.to_string()
+        };
+        self.events.thought(&part);
     }
 
     /// A finished model call's tokens, priced at the model that made it. Stops the run when its
@@ -383,6 +407,22 @@ impl Segment {
     /// True while the run waits for a person: its clock is stopped.
     pub fn waiting(&self) -> bool {
         !self.clock.lock().unwrap().pauses.is_empty()
+    }
+
+    /// The controls that reach the run's turns (contracts/agent-swarms.md, "Runner protocol").
+    pub fn signals(&self) -> &crate::turns::TurnSignals {
+        &self.signals
+    }
+
+    /// `yield`: a lead was told to end its turn. It ends after `HELPERS_YIELD_SECONDS` of working
+    /// time if the agent hasn't ended it, counted from now.
+    pub fn yield_turn(&self) {
+        self.signals.yield_turn(self.active());
+    }
+
+    /// `steer`: a helper's lead interrupts it; its turn ends now.
+    pub fn steer(&self) {
+        self.signals.steer();
     }
 
     // --- what the runner uses ------------------------------------------------------------------
@@ -608,14 +648,24 @@ impl Callbacks for Segment {
     fn event(&self, event: HarnessEvent) {
         match event {
             HarnessEvent::Delta(text) => self.text(&text),
+            HarnessEvent::Thought(text) => self.thought(&text),
+            HarnessEvent::Plan(entries) => {
+                let entries: Vec<_> = entries
+                    .iter()
+                    .map(|entry| json!({ "content": entry.content, "status": entry.status }))
+                    .collect();
+                self.events
+                    .send("plan.updated", json!({ "entries": entries }));
+            }
             HarnessEvent::StepStarted {
                 step_id,
                 name,
                 server,
                 title,
                 input,
+                paths,
             } => {
-                let mut data = json!({ "stepId": step_id, "tool": { "name": name, "server": server }, "title": title });
+                let mut data = json!({ "stepId": step_id, "tool": { "name": name, "server": server }, "title": title, "paths": paths });
                 if let Some(input) = input {
                     data["input"] = input;
                 }
@@ -625,10 +675,11 @@ impl Callbacks for Segment {
                 step_id,
                 status,
                 summary,
+                paths,
             } => {
                 self.events.send(
                     "step.finished",
-                    json!({ "stepId": step_id, "status": status.as_str(), "summary": summary }),
+                    json!({ "stepId": step_id, "status": status.as_str(), "summary": summary, "paths": paths }),
                 );
             }
             HarnessEvent::Changed(paths) => self.changed(&paths),
@@ -770,16 +821,75 @@ pub(crate) mod tests {
             server: "otterflo".into(),
             title: "Save notes.md".into(),
             input,
+            paths: vec!["/Marketing/notes.md".into()],
         };
         segment.event(started(
             "s1",
             Some(json!({ "path": "/Marketing/notes.md" })),
         ));
         segment.event(started("s2", None));
+        segment.event(HarnessEvent::StepFinished {
+            step_id: "s2".into(),
+            status: crate::harness::StepStatus::Ok,
+            summary: "Saved version 2".into(),
+            paths: Vec::new(),
+        });
         segment.events.flush().await.unwrap();
         let steps: Vec<Value> = memory.of(RUN).into_iter().map(|(_, data)| data).collect();
         assert_eq!(steps[0]["input"], json!({ "path": "/Marketing/notes.md" }));
         assert!(steps[1].get("input").is_none());
+        // Where each step works, beside its input, and an empty list when it says none.
+        assert_eq!(steps[1]["paths"], json!(["/Marketing/notes.md"]));
+        assert_eq!(steps[2]["paths"], json!([]));
+        segment.dispose();
+    }
+
+    #[tokio::test]
+    async fn sends_the_agents_thinking_and_its_whole_plan_each_time() {
+        use crate::harness::{Callbacks, HarnessEvent, PlanEntry};
+        let (segment, memory) = make(
+            context((500.0, 30.0), ("anthropic", "claude-opus-5-5"), None),
+            TestApprovals::never(0),
+        );
+        segment.event(HarnessEvent::Thought("Two tests fail".into()));
+        segment.event(HarnessEvent::Thought(" on dates.".into()));
+        let plan = |second: &'static str| {
+            HarnessEvent::Plan(vec![
+                PlanEntry {
+                    content: "Read the failing tests".into(),
+                    status: "completed",
+                },
+                PlanEntry {
+                    content: "Fix the date format".into(),
+                    status: second,
+                },
+            ])
+        };
+        segment.event(plan("in_progress"));
+        segment.event(HarnessEvent::Delta("Fixed it.".into()));
+        segment.event(plan("completed"));
+        segment.events.flush().await.unwrap();
+        let events = memory.of(RUN);
+        let kinds: Vec<&str> = events.iter().map(|(kind, _)| kind.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "thought.delta",
+                "plan.updated",
+                "message.delta",
+                "plan.updated"
+            ]
+        );
+        assert_eq!(events[0].1, json!({ "text": "Two tests fail on dates." }));
+        assert_eq!(
+            events[3].1,
+            json!({ "entries": [
+                { "content": "Read the failing tests", "status": "completed" },
+                { "content": "Fix the date format", "status": "completed" },
+            ] })
+        );
+        // Thinking is no part of the run's message or summary.
+        assert_eq!(segment.state.lock().unwrap().message, "Fixed it.");
         segment.dispose();
     }
 

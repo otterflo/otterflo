@@ -1,3 +1,4 @@
+import type { WriteGuard } from '../../mcp/lib/workspace-files.js';
 import { Injectable } from '@nestjs/common';
 import type { ParsedChild, ParsedNode } from '@otterflo/design';
 import type { Actor } from '../../auth/lib/actor.js';
@@ -22,6 +23,8 @@ export interface CommentToolsContext {
   storage: () => Promise<StorageSession>;
   /** The folder a run is kept to (onboarding's company knowledge run), or null. */
   writeScope?: () => Promise<string | null>;
+  /** A helper's scope and a lead's held paths (contracts/agent-swarms.md, "Scope"). */
+  writeGuard?: () => Promise<WriteGuard | null>;
 }
 
 /** Whether an element with this oid is in the tree. */
@@ -71,6 +74,7 @@ export class CommentToolsService {
       see: async (nodeId) => (await context.storage()).node(nodeId),
       resolve: async (path) => (await context.storage()).resolve(path),
       ...(context.writeScope ? { writeScope: context.writeScope } : {}),
+      ...(context.writeGuard ? { writeGuard: context.writeGuard } : {}),
     };
     /** The node at a path, as the person sees it. */
     const nodeAt = async (given: string): Promise<StorageNode> => {

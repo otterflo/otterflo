@@ -51,6 +51,17 @@ describe('the direct provider (our GitHub App)', () => {
         return send(201, { number: 14, html_url: 'https://github.example/acme/app/pull/14', title: body.title, state: 'open', draft: body.draft, merged_at: null, head: { ref: body.head, sha: 'b'.repeat(40) }, base: { ref: body.base } });
       }
       if (path === '/repos/acme/app/pulls/broken') return send(500, { message: 'oops' });
+      // Merges, as GitHub answers them: acme/app takes squash merges only; #9 is blocked.
+      const merge = /^\/repos\/acme\/(app|lib)\/pulls\/(\d+)\/merge$/.exec(path);
+      if (req.method === 'PUT' && merge) {
+        if (merge[1] === 'app' && body.merge_method !== 'squash') {
+          return send(405, { message: `${body.merge_method === 'rebase' ? 'Rebase merges' : 'Merge commits'} are not allowed on this repository.`, documentation_url: 'https://docs.github.com/rest/pulls/pulls#merge-a-pull-request' });
+        }
+        if (merge[2] === '9') return send(405, { message: 'Pull Request is not mergeable', documentation_url: 'https://docs.github.com/rest/pulls/pulls#merge-a-pull-request' });
+        if (merge[2] === '404') return send(404, { message: 'Not Found' });
+        if (body.sha !== 'c'.repeat(40)) return send(409, { message: 'Head branch was modified. Review and try the merge again.' });
+        return send(200, { sha: 'd'.repeat(40), merged: true, message: 'Pull Request successfully merged' });
+      }
       return send(404, { message: 'Not Found' });
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -99,6 +110,40 @@ describe('the direct provider (our GitHub App)', () => {
     expect(seen[1]).toMatchObject({ method: 'POST', path: '/repos/acme/app/pulls', authorization: `token ${'ghs_1'}` });
     expect(await provider.branchExists(link, 'acme/app', 'otterflo/DEV-1-x')).toBe(true);
     expect(await provider.branchExists(link, 'acme/app', 'otterflo/DEV-2-y')).toBe(false);
+  });
+
+  it('merges with a token that may only write contents, in one PUT once it knows the method the repo takes', async () => {
+    const head = 'c'.repeat(40);
+    const message = 'Merged by Otterflo for Alex Morgan.';
+    const puts = () => seen.filter((call) => call.method === 'PUT').map((call) => `${call.path} ${call.body.merge_method}`);
+    seen.length = 0;
+    // The first merge in acme/app finds its method: merge commits aren't allowed there, squash merges are.
+    expect(await provider.merge(link, 'acme/app', 14, { sha: head, message }, { userId: 'u1' })).toEqual({ merged: true, sha: 'd'.repeat(40), message: 'Pull Request successfully merged' });
+    expect(puts()).toEqual(['/repos/acme/app/pulls/14/merge merge', '/repos/acme/app/pulls/14/merge squash']);
+    expect(seen.filter((call) => call.path.endsWith('/access_tokens')).map((call) => call.body)).toEqual([
+      { permissions: { contents: 'write' }, repositories: ['app'] },
+      { permissions: { contents: 'write' }, repositories: ['app'] },
+    ]);
+    expect(seen.find((call) => call.method === 'PUT')!.body).toEqual({ sha: head, merge_method: 'merge', commit_message: message });
+    expect(seen.some((call) => call.method === 'GET')).toBe(false);
+
+    // From then on squash goes first: one PUT, whether GitHub merges or refuses.
+    seen.length = 0;
+    expect(await provider.merge(link, 'acme/app', 15, { sha: head, message }, { userId: 'u1' })).toMatchObject({ merged: true });
+    expect(await provider.merge(link, 'acme/app', 16, { sha: 'e'.repeat(40), message }, { userId: 'u1' })).toEqual({
+      merged: false,
+      sha: null,
+      message: 'GitHub answered 409: Head branch was modified. Review and try the merge again.',
+    });
+    expect(await provider.merge(link, 'acme/app', 9, { sha: head, message }, { userId: 'u1' })).toEqual({ merged: false, sha: null, message: 'GitHub answered 405: Pull Request is not mergeable' });
+    expect(puts()).toEqual(['/repos/acme/app/pulls/15/merge squash', '/repos/acme/app/pulls/16/merge squash', '/repos/acme/app/pulls/9/merge squash']);
+
+    // Another repo learns its own; a blocked pull request takes one PUT there too, and GitHub's 404 is an error.
+    seen.length = 0;
+    expect(await provider.merge(link, 'acme/lib', 9, { sha: head, message }, { userId: 'u1' })).toMatchObject({ merged: false, message: 'GitHub answered 405: Pull Request is not mergeable' });
+    expect(await provider.merge(link, 'acme/lib', 3, { sha: head, message }, { userId: 'u1' })).toMatchObject({ merged: true });
+    expect(puts()).toEqual(['/repos/acme/lib/pulls/9/merge merge', '/repos/acme/lib/pulls/3/merge merge']);
+    await expect(provider.merge(link, 'acme/lib', 404, { sha: head, message }, { userId: 'u1' })).rejects.toMatchObject({ status: 404 });
   });
 
   it("proves who installed the App with their sign-in, then reads the installation", async () => {

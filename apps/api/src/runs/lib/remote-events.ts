@@ -12,11 +12,14 @@ export const REMOTE_EVENT_TYPES = [
   'run.started',
   'message.delta',
   'message.completed',
+  'thought.delta',
+  'plan.updated',
   'step.started',
   'step.finished',
   'approval.requested',
   'run.finished',
   'run.failed',
+  'run.parked',
 ] as const satisfies readonly RunEventType[];
 export type RemoteEventType = (typeof REMOTE_EVENT_TYPES)[number];
 
@@ -89,7 +92,7 @@ function keepInside(value: unknown, run: RemoteRun): string[] {
  * An event's data as a remote runner may have it:
  * - `step.started` loses `input`, so the step counts as every folder its person can open;
  * - `approval.requested` is the runner's own card (`source: "worker"`);
- * - `run.finished` and `run.failed` keep only changed files inside a task run's folder;
+ * - `run.finished`, `run.failed` and `run.parked` keep only changed files inside a task run's folder;
  * - on a person's Mac, their `usage` costs nothing, whatever the Mac says.
  */
 export function remoteEventData(type: RemoteEventType, data: Record<string, unknown>, run: RemoteRun): Record<string, unknown> {
@@ -118,7 +121,8 @@ export function remoteEventData(type: RemoteEventType, data: Record<string, unkn
         ...(kept.unpushed ? { unpushed: kept.unpushed } : {}),
       };
     }
-    case 'run.failed': {
+    case 'run.failed':
+    case 'run.parked': {
       const out = { ...data };
       if ('changedFiles' in out) out.changedFiles = keepInside(out.changedFiles, run);
       if ('conflicts' in out) out.conflicts = keepInside(out.conflicts, run);

@@ -1,13 +1,15 @@
 import type { DesignOp, ParsedArtboard, ParsedNode } from "@otterflo/design";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { cn } from "@otterflo/ui/lib/utils";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import type { BuildPhase } from "../activity/build-state";
+import type { FrameLoaderPhase } from "../activity/frame-loaders";
 import type { ArtboardOverlay, CanvasClick, DesignApi, DesignSelection, DesignTool } from "../extensions";
 import { elementChildren, isAbsolute } from "../layers/layer-tree";
 import { ArtboardHost, type TextEditing } from "./artboard-host";
 import type { CanvasController } from "./canvas-controller";
 import { HANDLES, moveOps, reorderIndex, reorderOps, resizeOps, type DragSubject, type FlowSibling, type Handle } from "./drag-ops";
-import { rectFromPoints, rectToScreen, toCanvas, wheelView, type Point, type Rect, type Viewport } from "./geometry";
+import { rectFromPoints, rectToScreen, toCanvas, toScreen, wheelView, type Point, type Rect, type Viewport } from "./geometry";
 import { deeperTarget, pickTarget } from "./hit-test";
 import { drawnRect, frameHtml, insertOps, textHtml } from "./insert";
 
@@ -15,7 +17,9 @@ import { drawnRect, frameHtml, insertOps, textHtml } from "./insert";
  * The canvas (W105, W106): artboards on an endless surface, zoomed and panned; their labels with
  * sizes; hover and selection outlines; handles to resize with a size label; dragging to move
  * (artboards and absolute layers) or reorder (layers in the flow); the drawing tools; double-click
- * into frames and text. Agents' cursors and outlines draw on top, in orange.
+ * into frames and text. Agents' cursors and outlines draw on top, in orange. While an agent writes
+ * an artboard, the halftone sea moves beside its name (the frame loader), then lies flat and
+ * fades; the layers it writes build in as a dot screen (activity/build-state.ts).
  */
 
 export interface CanvasArtboardView {
@@ -29,6 +33,17 @@ export interface AgentMark {
   artboard: string | null;
   oids: readonly string[];
   name: string;
+}
+
+/** Someone else on the design (the live view, features/live/design-presence.ts): their pointer and selected layers. */
+export interface PersonMark {
+  key: string;
+  name: string;
+  color: string;
+  /** In canvas pixels, the space artboards are placed in. */
+  pointer: Point | null;
+  artboard: string | null;
+  oids: readonly string[];
 }
 
 export interface ArtboardBadge {
@@ -76,7 +91,17 @@ export interface CanvasProps {
   canvasClicks: readonly CanvasClick[];
   overlays: readonly ArtboardOverlay[];
   agents: readonly AgentMark[];
+  /** People in the design's presence room, in their colors (agents keep their orange cursors). */
+  people?: readonly PersonMark[];
+  /** Where this person's pointer is, in canvas pixels, and the artboard under it; null when it leaves. */
+  onPointer?: (point: Point | null, artboard: string | null) => void;
   badges: ReadonlyMap<string, ArtboardBadge>;
+  /** The frame loader beside each artboard's name while an agent writes it (activity/frame-loaders.ts). */
+  frameLoaders?: ReadonlyMap<string, FrameLoaderPhase>;
+  /** Each artboard's layers being built and their phases (activity/build-state.ts). */
+  buildOf?: (artboard: string) => ReadonlyMap<string, BuildPhase>;
+  /** An artboard was drawn again, holding these oids. */
+  onArtboardDrawn?: (artboard: string, has: (oid: string) => boolean) => void;
   /** The frame tool on empty canvas makes an artboard. */
   createArtboard: (rect: Rect) => void;
   /** Bumped when something outside the canvas changes what is drawn (fonts loading). */
@@ -336,6 +361,7 @@ export function Canvas(props: CanvasProps) {
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const current = gesture.current;
     const point = controller.local(event);
+    if (props.onPointer) props.onPointer(toCanvas(view, point), hitAt(event.nativeEvent)?.artboard ?? null);
     if (!current) {
       if (tool !== "move" || props.panning || editing) {
         if (hover) setHover(null);
@@ -490,6 +516,7 @@ export function Canvas(props: CanvasProps) {
     },
     [],
   );
+  const drawn = useCallback((artboard: string, has: (oid: string) => boolean) => latest.current.onArtboardDrawn?.(artboard, has), []);
 
   // What the overlays draw, measured from the drawn DOM after each render.
   const screenBox = (artboard: string, oid: string): Rect | null => {
@@ -524,7 +551,10 @@ export function Canvas(props: CanvasProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onPointerLeave={() => setHover(null)}
+      onPointerLeave={() => {
+        setHover(null);
+        props.onPointer?.(null, null);
+      }}
       onDoubleClick={onDoubleClick}
       onContextMenu={(event) => event.preventDefault()}
     >
@@ -542,6 +572,8 @@ export function Canvas(props: CanvasProps) {
               editing={editing?.artboard === artboard.id ? editing.oid : null}
               controller={controller}
               onCommitText={commitText}
+              build={props.buildOf?.(artboard.id)}
+              onDrawn={drawn}
             />
           );
         })}
@@ -573,31 +605,23 @@ export function Canvas(props: CanvasProps) {
           const screen = rectToScreen(view, { ...rect, x: rect.x + (moving?.dx ?? 0), y: rect.y + (moving?.dy ?? 0) });
           const selected = selection.artboard === artboard.id && selection.oids.includes(artboard.tree.root.oid);
           const badge = props.badges.get(artboard.id);
+          const loader = props.frameLoaders?.get(artboard.id) ?? null;
           // Too small to read at this zoom: the outline still shows where it is.
           const labeled = screen.width >= 28;
           return (
             <Fragment key={artboard.id}>
-              <div
-                data-label-artboard={artboard.id}
-                className={cn("pointer-events-auto absolute flex h-4 cursor-default items-center gap-1.5 overflow-hidden text-2xs leading-3.5 whitespace-nowrap", !labeled && "invisible")}
-                style={{ left: screen.x, top: screen.y - 20, maxWidth: screen.width }}
-              >
-                <span className={cn("min-w-0 truncate font-medium", selected ? "text-primary dark:text-link" : "text-foreground", badge?.kind === "designing" && "text-agent-foreground")}>
-                  {artboard.tree.name ?? "Artboard"}
-                </span>
-                {badge?.kind === "designing" ? (
-                  <span className="flex shrink-0 items-center gap-1 text-agent-foreground">
-                    <Spinner className="size-2.5" aria-hidden />
-                    Designing
-                  </span>
-                ) : badge?.kind === "new" ? (
-                  <span className="shrink-0 font-medium text-agent-foreground">New</span>
-                ) : screen.width >= 140 ? (
-                  <span className="shrink-0 text-muted-foreground tabular-nums">
-                    {Math.round(rect.width)}×{Math.round(rect.height)}
-                  </span>
-                ) : null}
-              </div>
+              <ArtboardLabel
+                artboard={artboard.id}
+                name={artboard.tree.name ?? "Artboard"}
+                selected={selected}
+                loader={loader}
+                isNew={badge?.kind === "new"}
+                size={screen.width >= 140 ? rect : null}
+                people={props.people?.filter((person) => person.artboard === artboard.id)}
+                className={cn(!labeled && "invisible")}
+                // Its bottom sits 4px over the artboard; it grows upward when the sea shows.
+                style={{ left: screen.x, top: screen.y - 4, maxWidth: screen.width, transform: "translateY(-100%)" }}
+              />
               {badge ? <div className="absolute border-[1.5px] border-agent" style={{ left: screen.x - 1, top: screen.y - 1, width: screen.width + 2, height: screen.height + 2 }} /> : null}
             </Fragment>
           );
@@ -607,6 +631,10 @@ export function Canvas(props: CanvasProps) {
 
         {props.agents.map((mark, index) => (
           <AgentOutline key={`${mark.artboard}-${index}`} mark={mark} boxOf={(artboard, oid) => screenBox(artboard, oid)} rootOf={(artboard) => artboards.find((each) => each.id === artboard)?.tree.root.oid ?? null} />
+        ))}
+
+        {props.people?.map((person) => (
+          <PersonOutline key={person.key} person={person} view={view} boxOf={(artboard, oid) => screenBox(artboard, oid)} />
         ))}
 
         {selectedBoxes.length > 1
@@ -683,8 +711,50 @@ function ResizeHandle({ handle }: { handle: Handle }) {
   return <div data-handle={handle} className="pointer-events-auto absolute" style={style} />;
 }
 
+/**
+ * Someone else on the design (W143c): their selected layers outlined in their color with a 1px
+ * white halo and their name on top (no handles), and their pointer with a name label.
+ */
+function PersonOutline({ person, view, boxOf }: { person: PersonMark; view: Viewport; boxOf: (artboard: string, oid: string) => Rect | null }) {
+  const boxes = person.artboard ? person.oids.map((oid) => boxOf(person.artboard!, oid)).filter((box): box is Rect => box !== null) : [];
+  const pointer = person.pointer ? toScreen(view, person.pointer) : null;
+  return (
+    <>
+      {boxes.map((box, index) => (
+        <div
+          key={index}
+          className="absolute border-[1.5px]"
+          style={{ ...boxStyle(box), borderColor: person.color, boxShadow: "0 0 0 1px #FFFFFF, inset 0 0 0 1px #FFFFFF" }}
+        >
+          {index === 0 ? (
+            <span
+              className="absolute bottom-full -left-[1.5px] flex h-[18px] items-center rounded-t-[4px] px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-white"
+              style={{ backgroundColor: person.color }}
+            >
+              {person.name}
+            </span>
+          ) : null}
+        </div>
+      ))}
+      {pointer ? (
+        <div className="absolute" style={{ left: pointer.x, top: pointer.y }}>
+          <svg width="14" height="17" viewBox="0 0 14 17" aria-hidden className="absolute top-0 left-0">
+            <path d="M1 1 L1 14.5 L4.6 11.2 L7.3 16 L9.6 14.9 L7 10.2 L12 10.2 Z" fill={person.color} stroke="#FFFFFF" strokeWidth="1.2" strokeLinejoin="round" />
+          </svg>
+          <span
+            className="absolute top-3.5 left-[11px] flex h-5 items-center rounded-md px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-white"
+            style={{ backgroundColor: person.color }}
+          >
+            {person.name}
+          </span>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** An agent's outline and cursor (W106): orange, on the layers it is setting. */
-function AgentOutline({
+export function AgentOutline({
   mark,
   boxOf,
   rootOf,
@@ -710,5 +780,75 @@ function AgentOutline({
         <span className="mt-3 -ml-1 flex h-4 items-center rounded-[4px] bg-agent px-1.25 text-[10px] leading-3 font-medium whitespace-nowrap text-white">{mark.name}</span>
       </div>
     </>
+  );
+}
+
+/**
+ * An artboard's name over its corner, in the viewport's pixels so it is one size at any zoom:
+ * the name, then the frame loader while an agent writes it (the halftone sea, moving, with
+ * "Designing"; then flat and gray; then fading), else "New" for one an agent made, else its size.
+ * `compact` is for a small cover (Files' preview of a design): the row-size sea, without its word.
+ */
+export function ArtboardLabel({
+  compact = false,
+  artboard,
+  name,
+  selected,
+  loader,
+  isNew = false,
+  size,
+  people,
+  className,
+  style,
+}: {
+  compact?: boolean;
+  artboard: string;
+  name: string;
+  selected: boolean;
+  loader: FrameLoaderPhase | null;
+  isNew?: boolean;
+  size: { width: number; height: number } | null;
+  /** Whoever is on this artboard now (the live view): a face each, filled with their color. */
+  people?: readonly Pick<PersonMark, "key" | "name" | "color">[];
+  className?: string;
+  style?: React.CSSProperties;
+}) {
+  return (
+    <div
+      data-label-artboard={artboard}
+      className={cn("pointer-events-auto absolute flex min-h-4 cursor-default items-end gap-1.5 overflow-hidden text-2xs leading-4 whitespace-nowrap", className)}
+      style={style}
+    >
+      <span className={cn("min-w-0 truncate font-medium", selected ? "text-primary dark:text-link" : "text-foreground")}>{name}</span>
+      {people && people.length > 0 ? (
+        <span className="flex shrink-0 items-center self-center" aria-label={people.map((person) => person.name).join(", ")} role="img">
+          {people.slice(0, 3).map((person, index) => (
+            <span
+              key={person.key}
+              aria-hidden
+              className="flex size-3.5 items-center justify-center rounded-full border-[1.5px] border-muted text-[7px] leading-none font-semibold text-white dark:border-sidebar"
+              style={{ backgroundColor: person.color, marginLeft: index === 0 ? 0 : -4 }}
+            >
+              {person.name.trim().charAt(0).toUpperCase()}
+            </span>
+          ))}
+        </span>
+      ) : null}
+      {loader ? (
+        <span
+          data-frame-loader={loader}
+          className={cn("flex shrink-0 items-end gap-1.5 transition-opacity duration-[600ms] motion-reduce:transition-none", loader === "fading" && "opacity-0")}
+        >
+          <HalftoneSea state={loader === "working" ? "working" : "done"} size={compact ? "row" : "frame"} />
+          {loader === "working" && !compact ? <span className="font-medium text-tint-foreground">Designing</span> : null}
+        </span>
+      ) : isNew ? (
+        <span className="shrink-0 font-medium text-agent-foreground">New</span>
+      ) : size ? (
+        <span className="shrink-0 text-muted-foreground tabular-nums">
+          {Math.round(size.width)}×{Math.round(size.height)}
+        </span>
+      ) : null}
+    </div>
   );
 }

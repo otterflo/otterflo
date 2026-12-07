@@ -3,7 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource, EntityManager } from 'typeorm';
 import { AgentFilesNotifier } from '../../agent-files/services/agent-files-notifier.service.js';
 import { decodeText, mediaTypeFor } from '../../mcp/lib/paths.js';
-import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
+import { GOING_RUN_STATUSES } from '../../runs/lib/run-types.js';
 import { scopeKey } from '../../secrets/lib/secret-rules.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import { movedGlob, movedPath, movedSubpath, pathBelow } from '../lib/folder-move.js';
@@ -92,7 +92,7 @@ export class FolderMovesService {
            OR (s.folder IS NOT NULL AND ${insideAny('s.folder', '$3')})
            OR (r.write_scope IS NOT NULL AND ${insideAny("r.write_scope->>'path'", '$3')}))
        ORDER BY r.created_at, r.id`,
-      [workspaceId, [...ACTIVE_RUN_STATUSES], folders.map(folderKey)],
+      [workspaceId, [...GOING_RUN_STATUSES], folders.map(folderKey)],
     );
     return rows.map((row) => row.id);
   }

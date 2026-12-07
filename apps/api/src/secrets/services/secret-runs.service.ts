@@ -10,7 +10,7 @@ import { RunContextParts } from '../../runs/services/run-context-parts.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
-import { applies, covers, narrowest, type RunPlaces, runUse, type SecretUse } from '../lib/secret-rules.js';
+import { applies, covers, narrowest, type RunOrigin, type RunPlaces, type SecretUse, treeUse } from '../lib/secret-rules.js';
 import { DEFAULT_SECRETS_ON_SERVERS, type RunServer, type SecretsOnServers, serverRefusal } from '../lib/server-secrets.js';
 import { type SecretRow, SecretsService } from './secrets.service.js';
 import { runShape } from '../../runs/lib/run-types.js';
@@ -202,7 +202,10 @@ export class SecretRunsService implements OnModuleInit {
    */
   private async resolve(run: Run): Promise<{ use: SecretUse; rows: SecretRow[] }> {
     // A run "Fix the failing check" started counts as fixing a check, as a routine's `check.failed` run does.
-    const use = runUse({ kind: runShape(run.kind), routineId: run.routineId, firingEvent: await this.firingEvent(run.firingId), fixesCheck: !!run.fixesCheck });
+    // A helper is its top lead's kind of use (contracts/secrets.md, "Which runs"); a lead that is gone asks, as in chats.
+    const top = run.rootRunId && run.rootRunId !== run.id ? await this.runs.findOneBy({ id: run.rootRunId }) : null;
+    const lead: RunOrigin | null = run.rootRunId && run.rootRunId !== run.id ? (top ? await this.originOf(top) : { kind: 'chat', routineId: null, firingEvent: null }) : null;
+    const use = treeUse(await this.originOf(run), lead);
     // A Mac's run gets none (refsFor and remoteValues keep Macs out before this).
     if (run.agent.harness === BUILT_IN_HARNESS) return { use, rows: [] };
     if (use === 'chats' && ruleForTool(USE_SECRET, await this.runsService.rulesFor(run), false) === 'off') return { use, rows: [] };
@@ -210,6 +213,11 @@ export class SecretRunsService implements OnModuleInit {
     if (!candidates.length) return { use, rows: [] };
     const places = await this.placesOf(run);
     return { use, rows: narrowest(candidates.filter((row) => applies(row, places))) };
+  }
+
+  /** What started a run, for its kind of use. */
+  private async originOf(run: Run): Promise<RunOrigin> {
+    return { kind: runShape(run.kind), routineId: run.routineId, firingEvent: await this.firingEvent(run.firingId), fixesCheck: !!run.fixesCheck };
   }
 
   /** Where a run works, for scopes (contracts/secrets.md, "Scope"). */

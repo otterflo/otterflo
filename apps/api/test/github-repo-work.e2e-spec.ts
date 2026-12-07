@@ -1,8 +1,9 @@
 // Repo work in every conversation end to end (contracts/github.md, "Repo work in every
-// conversation"): pushes Allowed by default, a chat's own branch and pull request, a run on a
-// person's Mac with repos but no git proxy, and watched pull requests that wake their conversation.
-// The fake provider stands in for GitHub; the test plays the runner (and a Mac's app) over HTTP and
-// writes run events; webhooks are signed as GitHub signs them.
+// conversation"): pushes Allowed by default, a chat's own branch made the first time a run changes
+// a repo (or pushes it) and its pull request, a run on a person's Mac with repos but no git proxy,
+// and watched pull requests that wake their conversation. The fake provider stands in for GitHub;
+// the test plays the runner (and a Mac's app) over HTTP and writes run events; webhooks are signed
+// as GitHub signs them.
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -47,6 +48,14 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     await eventually(async () => ((await run(runId)).finishedAt ? true : undefined));
   };
   const chatRuns = async (id: string) => (await t.db.query(`SELECT id, status, fixes_check FROM runs WHERE chat_id = $1 ORDER BY created_at`, [id])).rows as Json[];
+  /** The chat's branch rows, by repo. */
+  const chatRows = async (id: string) =>
+    (
+      await t.db.query(
+        `SELECT m.repo, b.task_id, b.branch, b.base_branch, b.started_by, b.last_run_id, b.pushed_sha FROM github_task_branches b JOIN repo_mounts m ON m.id = b.mount_id WHERE b.chat_id = $1 ORDER BY m.repo`,
+        [id],
+      )
+    ).rows as Json[];
   const branches = async (id: string) => (await alex.agent.get(`/v1/chats/${id}/branches`).expect(200)).body as Json[];
   const webhook = (event: string, payload: Json, repo = 'acme/app') => {
     const body = Buffer.from(JSON.stringify({ installation: { id: Number(INSTALLATION) }, repository: { full_name: repo }, ...payload }));
@@ -125,50 +134,125 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     expect((await alex.agent.get(`/v1/workspaces/${ws}/tool-rules`).expect(200)).body.tools.find((tool: Json) => tool.tool === 'git_push').default).toBe('allowed');
   });
 
-  it("gives a chat run its repos: eight at most, on the chat's own branch, and lists the others", async () => {
+  it("gives a chat run its repos: eight at most, on their base branch until the run changes them, and lists the others", async () => {
     chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Tidy the styles' }).expect(201)).body.id;
     const sent = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Tidy the CSS in the app', agent: { id: 'opencode' } }).expect(201)).body;
     const ctx = await contextOf(sent.runId);
     chatBranch = `otterflo/chat-${chatId.slice(0, 8)}-tidy-the-styles`;
     expect(ctx.repos).toHaveLength(8);
     expect(ctx.repos.map((repo: Json) => repo.path)).toEqual(['/Engineering/app', '/Engineering/lib', '/Engineering/r1', '/Engineering/r2', '/Engineering/r3', '/Engineering/r4', '/Engineering/r5', '/Engineering/r6']);
+    // The branch it gets the first time the run changes the repo, not made yet.
     expect(ctx.repos[0]).toEqual({
       mountId: mounts.get('app')!.id,
       path: '/Engineering/app',
       repo: 'acme/app',
       baseBranch: 'main',
       branch: chatBranch,
+      branchMade: false,
       gitProxyUrl: 'http://models.otterflo.internal:4311/acme/app.git',
       gitToken: expect.stringMatching(/^ofg_/),
       author: { name: 'OpenCode for Alex Morgan', email: 'agents@otterflo.invalid' },
       commitMessage: 'Tidy the styles',
     });
+    expect(ctx.repos.every((repo: Json) => repo.branchMade === false && repo.branch === chatBranch)).toBe(true);
     expect(ctx.instruction).toContain('- /Engineering/r7 (acme/r7): "Ask for /Engineering/r7 to work in it."');
-    const rows = (await t.db.query(`SELECT task_id, chat_id, mount_id FROM github_task_branches WHERE chat_id = $1 ORDER BY branch`, [chatId])).rows as Json[];
-    expect(rows).toHaveLength(8);
-    expect(rows.every((row) => row.task_id === null)).toBe(true);
-    expect(new Set(rows.map((row) => row.mount_id)).size).toBe(8);
+    // Reading the context makes no branch, so the chat lists none.
+    expect(await chatRows(chatId)).toEqual([]);
+    expect(await branches(chatId)).toEqual([]);
 
-    // The runner's git proxy reaches the chat's repos, and its pushes count.
-    const upstream = await internal(`/${sent.runId}/github/upstream`, { mountId: mounts.get('app')!.id });
+    // Otterflo's file tools point the agent to its checkout of every repo it got, branch or not.
+    const { RepoMountsService } = await import('../src/github/services/repo-mounts.service.js');
+    const { Run } = await import('../src/runs/entities/run.entity.js');
+    const { getRepositoryToken } = await import('@nestjs/typeorm');
+    const runRow = await t.app.get(getRepositoryToken(Run)).findOneByOrFail({ id: sent.runId });
+    const refusal = (path: string) => t.app.get(RepoMountsService).refusalFor(ws, path, runRow);
+    expect(await refusal('/Engineering/app/src/app.css')).toContain('Change them in your checkout at /workspace/Engineering/app, commit');
+    expect(await refusal('/Engineering/r7/README.md')).toContain('Change them in a git checkout of acme/r7 and push.');
+
+    // The runner's git proxy reaches the chat's repos before any branch is made: a write pushes the chat's branch only.
+    const app = mounts.get('app')!.id;
+    const upstream = await internal(`/${sent.runId}/github/upstream`, { mountId: app });
     expect(upstream.status).toBe(200);
     expect(fake.upstreams.at(-1)).toMatchObject({ repo: 'acme/app', access: 'write', run: { runId: sent.runId, branch: chatBranch } });
     expect((await internal(`/${sent.runId}/github/upstream`, { mountId: mounts.get('r7')!.id })).status).toBe(404);
+    expect(await chatRows(chatId)).toEqual([]);
 
-    // Nothing opens when a chat run ends, even with commits on GitHub.
+    // The run changed acme/app and made its branch: the API keeps it, once however often it hears.
+    const made = await internal(`/${sent.runId}/github/branches`, { mountId: app, branch: chatBranch });
+    expect(made.status).toBe(200);
+    expect(await made.json()).toEqual({ mountId: app, branch: chatBranch, baseBranch: 'main' });
+    const again = await internal(`/${sent.runId}/github/branches`, { mountId: app, branch: chatBranch });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({ mountId: app, branch: chatBranch, baseBranch: 'main' });
+    expect(await chatRows(chatId)).toEqual([
+      { repo: 'acme/app', task_id: null, branch: chatBranch, base_branch: 'main', started_by: alex.userId, last_run_id: sent.runId, pushed_sha: null },
+    ]);
+    expect((await branches(chatId)).map((branch) => [branch.repo, branch.branch, branch.pushedAt])).toEqual([['acme/app', chatBranch, null]]);
+
+    // Refused: another name for a branch the chat has, a branch that isn't the chat's, a repo the run didn't get, no service token.
+    const branchesOf = (body: Json) => internal(`/${sent.runId}/github/branches`, body);
+    const lib = mounts.get('lib')!.id;
+    const renamed = await branchesOf({ mountId: app, branch: `${chatBranch}-again` });
+    expect(renamed.status).toBe(400);
+    expect(((await renamed.json()) as Json).error.message).toBe(`This chat's branch in acme/app is ${chatBranch}, not ${chatBranch}-again.`);
+    const foreign = await branchesOf({ mountId: lib, branch: 'otterflo/chat-00000000-tidy' });
+    expect(foreign.status).toBe(400);
+    expect(((await foreign.json()) as Json).error.message).toBe(`otterflo/chat-00000000-tidy isn't this chat's branch: its branches start with otterflo/chat-${chatId.slice(0, 8)}.`);
+    expect((await branchesOf({ mountId: lib, branch: 'feature/tidy' })).status).toBe(400);
+    expect((await branchesOf({ mountId: lib, branch: 'otterflo/ENG-1-tidy' })).status).toBe(400);
+    expect((await branchesOf({ mountId: mounts.get('r7')!.id, branch: chatBranch })).status).toBe(404);
+    expect((await branchesOf({ mountId: '00000000-0000-4000-8000-000000000000', branch: chatBranch })).status).toBe(404);
+    expect((await branchesOf({ mountId: 'not-a-mount', branch: chatBranch })).status).toBe(400);
+    const tokenless = await fetch(`${t.url}/internal/runs/${sent.runId}/github/branches`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer not-the-service-token', 'content-type': 'application/json' },
+      body: JSON.stringify({ mountId: lib, branch: chatBranch }),
+    });
+    expect(tokenless.status).toBe(401);
+    expect((await chatRows(chatId)).map((row) => row.repo)).toEqual(['acme/app']);
+
+    // acme/lib changed too, its branch made but not pushed.
+    expect((await branchesOf({ mountId: lib, branch: chatBranch })).status).toBe(200);
+
+    // The pushes count; one with no report of its branch before it (an older runner) makes the branch first.
     fake.pushBranch('acme/app', chatBranch, { ahead: 2 });
-    const pushed = await internal(`/${sent.runId}/github/pushes`, { mountId: mounts.get('app')!.id, branch: chatBranch, before: '0'.repeat(40), after: 'c'.repeat(40), commits: 2, forced: false });
+    const pushed = await internal(`/${sent.runId}/github/pushes`, { mountId: app, branch: chatBranch, before: '0'.repeat(40), after: 'c'.repeat(40), commits: 2, forced: false });
     expect(pushed.status).toBe(204);
+    fake.pushBranch('acme/r1', chatBranch);
+    const unreported = await internal(`/${sent.runId}/github/pushes`, { mountId: mounts.get('r1')!.id, branch: chatBranch, before: '0'.repeat(40), after: 'e'.repeat(40), commits: 1, forced: false });
+    expect(unreported.status).toBe(204);
+    // A push of a branch that isn't the chat's makes nothing.
+    const stray = await internal(`/${sent.runId}/github/pushes`, { mountId: mounts.get('r2')!.id, branch: 'feature/stray', before: '0'.repeat(40), after: 'f'.repeat(40), commits: 1, forced: false });
+    expect(stray.status).toBe(400);
+    expect(await chatRows(chatId)).toEqual([
+      expect.objectContaining({ repo: 'acme/app', branch: chatBranch, pushed_sha: 'c'.repeat(40) }),
+      expect.objectContaining({ repo: 'acme/lib', branch: chatBranch, pushed_sha: null }),
+      { repo: 'acme/r1', task_id: null, branch: chatBranch, base_branch: 'main', started_by: alex.userId, last_run_id: sent.runId, pushed_sha: 'e'.repeat(40) },
+    ]);
+    expect((await branches(chatId)).map((branch) => branch.repo)).toEqual(['acme/app', 'acme/lib', 'acme/r1']);
+
+    // Nothing opens when a chat run ends, even with commits on GitHub; then the run makes no more branches.
     const pulls = fake.pulls.length;
     await finish(sent.runId);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(fake.pulls.length).toBe(pulls);
+    expect((await branchesOf({ mountId: mounts.get('r3')!.id, branch: chatBranch })).status).toBe(409);
 
-    // The next run names r7: it is checked out this time, and the chat keeps its branches.
+    // The next run names r7: it is checked out this time, and the chat keeps its branches, made in the repos it worked in.
     const next = (await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Now the same in /Engineering/r7', agent: { id: 'opencode' } }).expect(201)).body;
-    const again = await contextOf(next.runId);
-    expect(again.repos[0]).toMatchObject({ path: '/Engineering/r7', branch: `otterflo/chat-${chatId.slice(0, 8)}-tidy-the-styles` });
-    expect(again.repos.find((repo: Json) => repo.repo === 'acme/app').branch).toBe(chatBranch);
+    const nextCtx = await contextOf(next.runId);
+    expect(nextCtx.repos.map((repo: Json) => [repo.repo, repo.branchMade])).toEqual([
+      ['acme/r7', false],
+      ['acme/app', true],
+      ['acme/lib', true],
+      ['acme/r1', true],
+      ['acme/r2', false],
+      ['acme/r3', false],
+      ['acme/r4', false],
+      ['acme/r5', false],
+    ]);
+    expect(nextCtx.repos.every((repo: Json) => repo.branch === chatBranch)).toBe(true);
+    expect(nextCtx.instruction).toContain('- /Engineering/r6 (acme/r6): "Ask for /Engineering/r6 to work in it."');
     await finish(next.runId);
   });
 
@@ -211,8 +295,8 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
       alreadyOpen: true,
     });
 
-    // The strip shows it, watched, with its checks in one word.
-    fake.setChecks('acme/app', 'a'.repeat(40), [{ name: 'tests', status: 'in_progress', conclusion: null, url: null }]);
+    // The strip shows it, watched, with its checks in one word: those on its branch's head.
+    fake.setChecks('acme/app', chatBranch, [{ name: 'tests', status: 'in_progress', conclusion: null, url: null }]);
     const after = (await branches(chatId)).find((branch) => branch.repo === 'acme/app')!;
     expect(after.pullRequest).toEqual({ number: chatPull, url: opened.url, title: 'Tidy the styles', state: 'open', draft: false, checks: 'pending' });
     expect(after.watch).toEqual({ on: true, stoppedReason: null, wakes: 0, note: null });
@@ -324,9 +408,12 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     const ctx = await contextOf(runId);
     const branch = `otterflo/${task.id}-fix-the-login-page`;
     const lib = ctx.repos.find((repo: Json) => repo.repo === 'acme/lib');
-    expect(lib).toMatchObject({ branch, commitMessage: `${task.id} Fix the login page` });
-    // The agent's own task branch: open_pull_request runs with no rule set.
+    expect(lib).toMatchObject({ branch, branchMade: false, commitMessage: `${task.id} Fix the login page` });
+    expect((await t.db.query(`SELECT 1 FROM github_task_branches WHERE workspace_id = $1 AND task_id = $2`, [ws, task.id])).rows).toEqual([]);
+    // The run pushed its task's branch (the push makes it the task's), so open_pull_request runs with no rule set.
     fake.pushBranch('acme/lib', branch);
+    const pushed = await internal(`/${runId}/github/pushes`, { mountId: mounts.get('lib')!.id, branch, before: '0'.repeat(40), after: '9'.repeat(40), commits: 1, forced: false });
+    expect(pushed.status).toBe(204);
     const client = new Client({ name: 'opencode', version: '2.3.2' });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/internal/mcp`), { requestInit: { headers: { Authorization: `Bearer ${ctx.mcp.token}` } } }));
     try {
@@ -361,7 +448,7 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
     }
   });
 
-  it("gives a run on a person's Mac its repos with no git proxy, and takes its pushes with the run's lease", async () => {
+  it("gives a run on a person's Mac its repos with no git proxy, and takes its branches and pushes with the run's lease", async () => {
     const mac = (await alex.agent.post(`/v1/workspaces/${ws}/runners/mine`).send({ name: "Alex's Mac" }).expect(201)).body as Json;
     const call = async (bearer: string, method: string, path: string, body?: unknown) => {
       const res = await fetch(`${t.url}${path}`, {
@@ -388,17 +475,28 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
       repo: 'acme/app',
       baseBranch: 'main',
       branch,
+      branchMade: false,
       gitProxyUrl: null,
       gitToken: null,
       author: { name: 'Claude Code for Alex Morgan', email: 'agents@otterflo.invalid' },
       commitMessage: `${task.id} Speed up search`,
     });
+    const tasksBranches = async () => (await alex.agent.get(`/v1/tasks/${task.id}/pull-requests?workspaceId=${ws}`).expect(200)).body as Json[];
+    expect(await tasksBranches()).toEqual([]);
+
+    // The app made the task's branch the first time the agent changed acme/app, and says so with the run's lease, once.
+    const made = { mountId: mounts.get('app')!.id, branch };
+    expect((await call('ofrl_not-a-lease', 'POST', `/v1/runner/runs/${started.id}/github/branches`, made)).status).toBe(401);
+    expect(await call(lease, 'POST', `/v1/runner/runs/${started.id}/github/branches`, made)).toEqual({ status: 200, body: { mountId: made.mountId, branch, baseBranch: 'main' } });
+    expect(await call(lease, 'POST', `/v1/runner/runs/${started.id}/github/branches`, made)).toEqual({ status: 200, body: { mountId: made.mountId, branch, baseBranch: 'main' } });
+    expect((await call(lease, 'POST', `/v1/runner/runs/${started.id}/github/branches`, { ...made, branch: 'otterflo/ENG-999-other' })).status).toBe(400);
+    expect(await tasksBranches()).toEqual([expect.objectContaining({ repo: 'acme/app', branch, pushedSha: null })]);
 
     // The app pushed with Alex's own git and says so, with the run's lease.
     const push = { mountId: mounts.get('app')!.id, branch, before: '0'.repeat(40), after: '1'.repeat(40), commits: 1, forced: false };
     expect((await call('ofrl_not-a-lease', 'POST', `/v1/runner/runs/${started.id}/github/pushes`, push)).status).toBe(401);
     expect((await call(lease, 'POST', `/v1/runner/runs/${started.id}/github/pushes`, push)).status).toBe(204);
-    const links = (await alex.agent.get(`/v1/tasks/${task.id}/pull-requests?workspaceId=${ws}`).expect(200)).body as Json[];
+    const links = await tasksBranches();
     expect(links.find((link) => link.repo === 'acme/app')).toMatchObject({ branch, pushedSha: '1'.repeat(40), pushedAt: expect.any(String) });
     await alex.agent.post(`/v1/runs/${started.id}/stop`).expect(202);
   });

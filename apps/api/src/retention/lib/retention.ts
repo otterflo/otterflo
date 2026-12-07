@@ -12,6 +12,8 @@ export const RETENTION = {
   lookupDays: 30,
   /** A plugin action (what an agent did with an app account, in a line) is kept this many days after its call. */
   pluginActionDays: 90,
+  /** An agent's ask for a plugin, and a member's request to an admin, are kept this many days after they were last made. */
+  pluginAskDays: 90,
 } as const;
 
 /**
@@ -44,6 +46,8 @@ export interface SweepResult {
   lookupsCleared: number;
   /** Plugin actions deleted. */
   pluginActions: number;
+  /** Agents' asks for plugins and members' requests to an admin deleted (contracts/plugins.md, "Agents asked for", "Asking an admin"). */
+  pluginAsks: number;
 }
 
 /**

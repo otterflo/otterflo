@@ -17,14 +17,30 @@ export function runShape(kind: RunKind): 'chat' | 'task' {
   return kind === 'task' ? 'task' : 'chat';
 }
 
-export const RUN_STATUSES = ['queued', 'running', 'waiting_approval', 'finished', 'failed', 'stopped'] as const;
+/**
+ * `waiting_helpers`: a lead whose turn ended while the agents it started still work
+ * (contracts/agent-swarms.md, "Waiting and waking"). No runner holds it until it is woken.
+ */
+export const RUN_STATUSES = ['queued', 'running', 'waiting_approval', 'waiting_helpers', 'finished', 'failed', 'stopped'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 
-/** A run in one of these is still going: the agent may act, and its MCP token works. */
+/** A run in one of these is at work: the agent may act, and its MCP token works. */
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ['queued', 'running', 'waiting_approval'];
 
 export function isActiveStatus(status: string): boolean {
   return (ACTIVE_RUN_STATUSES as readonly string[]).includes(status);
+}
+
+/**
+ * A run in one of these is still going: at work, or a lead waiting for the agents it started. It
+ * counts wherever "a run is still going" matters (a task's `running`, one run at a time on a task or
+ * in a chat, `?status=active`, stopping), but it isn't at work: it takes no runner place, and its
+ * token is refused until it is woken (contracts/agent-swarms.md, "Run").
+ */
+export const GOING_RUN_STATUSES: readonly RunStatus[] = [...ACTIVE_RUN_STATUSES, 'waiting_helpers'];
+
+export function isGoingStatus(status: string): boolean {
+  return (GOING_RUN_STATUSES as readonly string[]).includes(status);
 }
 
 export const SANDBOX_KINDS = ['docker', 'runner', 'desktop', 'hosted'] as const;
@@ -178,6 +194,42 @@ export interface RunFileChanges {
 export interface PersonRef {
   userId: string;
   name: string;
+}
+
+/**
+ * What `turn-ended` answers the runner when an agent's prompt ends (contracts/agent-swarms.md,
+ * "Runner protocol"): finish the run, prompt the agent again with `text` (a queued message, or a
+ * lead whose helpers all ended during its turn), or park it while its helpers work.
+ */
+export type TurnAnswer = { next: 'finish' } | { next: 'prompt'; text: string } | { next: 'park' };
+
+/** A run's last `turn-ended` and its answer, so a repeat of the same turn is answered the same. */
+export interface RunTurnEnded {
+  turn: number;
+  answer: TurnAnswer;
+  at: string;
+  /** The run's working time so far, all turns together, as the runner reported it. */
+  workingSeconds?: number;
+}
+
+/** Where a run sits in a tree of runs started by runs (contracts/agent-swarms.md, "Run"). */
+export interface RunTree {
+  parentRunId: string | null;
+  rootRunId: string | null;
+  depth: number;
+  swarmId: string | null;
+  /** A helper on its person's own plan: the Mac's and the cloud machine's check 2 let it through. */
+  plan?: RunPlanHelper | null;
+}
+
+/**
+ * A helper on its person's own plan (contracts/agent-swarms.md, "Plans"): started from a
+ * `start_helpers` card its person answered (`answeredBy`), for its lead run (`leadRunId`), which
+ * runs at the same Mac or cloud machine. The place's check 2 checks the lead again at that moment.
+ */
+export interface RunPlanHelper {
+  leadRunId: string;
+  answeredBy: string;
 }
 
 export const DEFAULT_BUDGET: RunBudget = { maxCostCents: 500, maxMinutes: 30 };

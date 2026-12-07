@@ -1,10 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "@otterflo/ui/components/sonner";
-import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { RunList, RunRow, RunStatusIcon } from "@otterflo/ui/components/run-row";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Alert02Icon,
@@ -19,9 +18,12 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { pathIn } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
+import { runningQuery } from "@/features/runs/api";
 import { useFilesState } from "@/features/files/files-store";
+import { nodeTarget } from "@/features/files/open-node";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
@@ -36,22 +38,31 @@ import { RunPlaceNoteView } from "@/features/run-locations/run-place-rows";
 import { runPlaceNote } from "@/features/run-locations/words";
 import { ApprovalCard, ApprovalOutcomeRow, HiddenApprovalCard, HiddenApprovalRow } from "./approval-card";
 import { ChatLine, ForChip, LineHeader } from "./chat-lines";
-import { ChatMarkdown } from "./chat-markdown";
+import { ChatItemsProvider, ChatMarkdown } from "./chat-markdown";
 import { HiddenAnswer, PlaceList } from "./hidden-line";
 import { hiddenEndLead, hiddenPlaces } from "./hidden-text";
-import { baseName, duration, firstName, folderLabel, timeLeft } from "./format";
-import { isRunActive, runEndParts, type RunState } from "./run-state";
+import { openHere } from "./item-cards/item-card";
+import { useChatItems } from "./item-cards/item-context";
+import { baseName, duration, firstName, folderLabel, timeLeft, usageLine } from "./format";
+import { isRunActive, pendingApprovals, runEndParts, type RunState } from "./run-state";
 import { useSharedChat } from "./shared-chat";
 import type { ApprovalDecision } from "./run-types";
-import { ToolSteps } from "./tool-steps";
 import { useNow } from "./use-now";
 import { useRun, useRunsStore } from "./use-runs";
+import { PlanLine, WorkLineView } from "./work-line";
+import { planText, runPieces, runStatusLine } from "./work-lines";
+import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
+import { ChatAgentsCard } from "@/features/swarms/agents-card";
+import { startPieceIndex } from "@/features/swarms/reports";
 
 /*
- * One agent run in a chat (W04 to W06): the agent and whose access it works with, then what it
- * wrote, its tool steps and its approval cards in the order they happened, and, once it ends,
- * the files it changed (each opens in the editor with Keep and Rewind) and what it used.
+ * One agent run in a chat (W04 to W06, and the approved chat flow): the agent, whose access it
+ * works with and how long it has worked, then what it wrote with everything it did between two
+ * of its messages folded into one work line (./work-line.tsx), the plan above its work, cards
+ * waiting for an answer standing on their own, and, once it ends, the files it changed (each
+ * opens in the editor with Keep and Rewind) and what it used. Files, folders and tasks named
+ * anywhere in it open in the app.
  */
 
 export interface RunViewProps {
@@ -76,6 +87,10 @@ export interface RunViewProps {
   onStartAgain?: (runId: string) => void;
   /** The same, somewhere else: the chat opens its agent menu. */
   onStartElsewhere?: (runId: string) => void;
+  /** The run as given, instead of reading it (the dev galleries draw made-up runs). */
+  state?: RunState;
+  /** Reports of the agents it started, posted in the chat (features/swarms/reports.ts): its agents card folds them. */
+  reports?: readonly Message[];
 }
 
 export function RunView({
@@ -90,8 +105,11 @@ export function RunView({
   openPath,
   onStartAgain,
   onStartElsewhere,
+  state,
+  reports,
 }: RunViewProps) {
-  const run = useRun(runId, { follow: live });
+  const read = useRun(runId, { follow: live, enabled: !state });
+  const run = state ?? read;
   const store = useRunsStore();
   const agentId = run.run?.agent.id ?? replies[0]?.author.agent?.id ?? fallbackAgent?.id ?? null;
   const agentName = agentDisplayName({ id: agentId, name: run.run?.agent.name ?? replies[0]?.author.agent?.name ?? fallbackAgent?.name });
@@ -121,7 +139,40 @@ export function RunView({
   const onMac = useMacRun(run.run, active ? status : null, viewerId, stepCount);
   // In a shared chat the first step says whose access the agent works with (W28).
   const accessNote = shared && personName ? `with ${forViewer ? "your" : `${firstName(personName)}'s`} access` : null;
-  const firstSteps = run.blocks.find((block) => block.kind === "steps")?.key;
+
+  // The header's line: how long it has worked, and what it cost or who pays (W119's plan words).
+  const ticking = active && status !== "queued";
+  const clock = useNow(1_000, ticking);
+  const running = useQuery({ ...runningQuery(workspaceId), enabled: false });
+  const listedCost = running.data?.find((entry) => entry.id === runId)?.costUsd;
+  const waitingOn = pendingApprovals(run)
+    .filter((approval) => !approval.plugin?.waiting)
+    .at(-1);
+  const statusLine = run.run
+    ? runStatusLine({
+        runId,
+        active: ticking,
+        startedAt: run.run.startedAt ?? (ticking ? run.run.createdAt : null),
+        finishedAt: run.run.finishedAt,
+        now: clock,
+        costCents: run.usage?.costCents ?? (typeof listedCost === "number" ? listedCost * 100 : run.run.usage.costCents),
+        planText: planText(run.run),
+        waiting: waitingOn
+          ? { mine: waitingOn.requestedFor.userId === viewerId, who: firstName(waitingOn.requestedFor.name), title: waitingOn.hidden ? "" : waitingOn.title }
+          : null,
+      })
+    : null;
+  const statusText =
+    statusLine && (ticking || run.ended) ? (
+      <span
+        // The tokens, for people who want them (what the end of a run used to say). Not a live
+        // region: it counts every second.
+        title={run.ended ? usageLine(run.usage) || undefined : undefined}
+        className={cn("ml-auto min-w-0 truncate text-xs tabular-nums", statusLine.tone === "waiting" ? "font-medium text-warning" : "text-muted-foreground")}
+      >
+        <SpokenAs spoken={statusLine.spoken}>{statusLine.text}</SpokenAs>
+      </span>
+    ) : null;
 
   const decide = (approvalId: string, decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => {
     store
@@ -141,34 +192,39 @@ export function RunView({
   // A note that it went elsewhere says where it is: a queued run then needs no second line.
   const noted = Boolean(run.run && !run.run.waiting && runPlaceNote(run.run, { mine: forViewer, workspaceName: workspace.name }));
   const queuedOn = run.run?.location && run.run.location.kind !== "cloud" ? run.run.location.name : null;
+  // Everything between two of the agent's messages folds into one work line; the plan sits above
+  // the newest one; a card waiting for an answer stands below its line, and folds in once answered.
+  const pieces = loaded ? runPieces(run) : [];
+  const planAt = pieces.findLastIndex((piece) => piece.kind === "work");
+  const firstWork = pieces.find((piece) => piece.kind === "work")?.key;
+  const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} /> : null;
+  // The agents it started (features/swarms), live: after the line that started them, else last.
+  const agentsAt = startPieceIndex(pieces);
+  const agents = <ChatAgentsCard key="agents" run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />;
   const body = (
     <>
       {run.run && !run.run.waiting ? placeNote(run.run) : null}
-      {loaded
-        ? run.blocks.map((block) => {
-            if (block.kind === "steps") {
-              return (
-                <ToolSteps
-                  key={block.key}
-                  steps={block.steps}
-                  run={run}
-                  viewerId={viewerId}
-                  accessNote={block.key === firstSteps ? accessNote : null}
-                />
+      {loaded ? (
+        <>
+          {planAt === -1 ? plan : null}
+          {pieces.map((piece, index) => {
+            if (piece.kind === "work") {
+              const line = (
+                <WorkLineView key={piece.key} line={piece.line} run={run} viewerId={viewerId} accessNote={piece.key === firstWork ? accessNote : null} />
               );
+              const shown = index === planAt && plan ? [plan, line] : [line];
+              return index === agentsAt ? [...shown, agents] : shown.length === 1 ? line : shown;
             }
-            if (block.kind === "text") {
-              if (block.hidden) return <HiddenAnswer key={block.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
-              return block.text.trim() ? <ChatMarkdown key={block.key} text={block.text} /> : null;
+            if (piece.kind === "text") {
+              const block = piece.block;
+              if (block.hidden) return <HiddenAnswer key={piece.key} sources={block.hidden} dataSources={block.hiddenDataSources} plugins={block.hiddenPlugins} />;
+              return <ChatMarkdown key={piece.key} text={block.text} />;
             }
-            const approval = run.approvals[block.approvalId];
+            const approval = run.approvals[piece.approvalId];
             if (!approval) return null;
-            // Once answered, the step it held says how it went ("Created version 1", "Denied by you").
-            // A hidden step says nothing, so a hidden card keeps its line: whom it asked, how it went (W28).
-            if (approval.status !== "pending" && !approval.hidden && Object.values(run.stepApproval).includes(approval.id)) return null;
             return (
               <ApprovalBlock
-                key={block.key}
+                key={piece.key}
                 approval={approval}
                 run={run}
                 agent={agent}
@@ -180,14 +236,19 @@ export function RunView({
                 onStop={active ? stop : undefined}
               />
             );
-          })
-        : replies.map((reply) =>
+          })}
+        </>
+      ) : (
+        replies.map((reply) =>
             reply.hidden ? (
               <HiddenAnswer key={reply.id} sources={reply.sources} dataSources={reply.dataSources} plugins={reply.plugins} />
             ) : (
               <ChatMarkdown key={reply.id} text={reply.content} />
             ),
-          )}
+          )
+      )}
+
+      {agentsAt === -1 ? agents : null}
 
       {onMac.wait ? (
         <MacWaitCard
@@ -208,20 +269,17 @@ export function RunView({
         />
       ) : active && run.run?.waiting ? (
         placeNote(run.run)
-      ) : active && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
-        run.status === "queued" ? (
-          noted ? null : (
-            <span className="flex items-center gap-2 text-xs text-muted-foreground">
-              <RunStatusIcon status="queued" />
-              {queuedOn ? `Waiting for ${queuedOn} to start ${agentName}` : `Queued, waiting for ${agentName} to start`}
-            </span>
-          )
-        ) : (
-          <span className="flex items-center gap-2 text-xs text-agent-foreground">
-            <Spinner className="size-3" />
-            Working
-          </span>
-        )
+      ) : active && run.status === "queued" && !noted && !run.blocks.some((block) => block.kind !== "text" || block.text.trim()) ? (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          <RunStatusIcon status="queued" />
+          {queuedOn ? `Waiting for ${queuedOn} to start ${agentName}` : `Queued, waiting for ${agentName} to start`}
+        </span>
+      ) : !loaded && active && run.status !== "queued" ? (
+        // Before its events load: the sea says it works (once they do, the work line says what).
+        <span className="flex items-center gap-2 text-xs text-tint-foreground">
+          <HalftoneSea state="working" size="row" />
+          <WorkingWord runId={runId} />
+        </span>
       ) : null}
 
       {active && run.stream === "reconnecting" ? (
@@ -239,6 +297,8 @@ export function RunView({
         ending={ending}
         onStartAgain={forViewer && onStartAgain ? () => onStartAgain(runId) : undefined}
         onStartElsewhere={forViewer && onStartElsewhere ? () => onStartElsewhere(runId) : undefined}
+        // The header says how long it worked and what it cost; a card its runner ended has no such line.
+        showUsage={Boolean(ending) || !statusText}
       />
     </>
   );
@@ -246,16 +306,18 @@ export function RunView({
   if (shared) {
     // W28: the agent's mark at the left, its name, whose access, and when, like a person's line.
     return (
-      <article aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
-        <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
-          <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
-            {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
-            {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
-            {ending ? <EndedBadge /> : null}
-          </LineHeader>
-          {body}
-        </ChatLine>
-      </article>
+      <ChatItemsProvider>
+        <article aria-label={`${agentName} for ${forViewer ? "you" : firstName(personName) || "its person"}`}>
+          <ChatLine mark={<AgentLogo agent={agent} size={28} builtInMark="wand" />} className="[&>div]:gap-2">
+            <LineHeader name={agentName} at={run.run?.createdAt ?? replies[0]?.createdAt}>
+              {personName ? <ForChip name={personName} isViewer={forViewer} /> : null}
+              {onMac.mac && !ending ? <MacChip name={onMac.mac.name} /> : null}
+              {ending ? <EndedBadge /> : statusText}
+            </LineHeader>
+            {body}
+          </ChatLine>
+        </article>
+      </ChatItemsProvider>
     );
   }
   if (ending) {
@@ -272,20 +334,26 @@ export function RunView({
           <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">on {runnerName}</span>
           <EndedBadge />
         </header>
-        <div className="flex flex-col gap-2.5 p-3">{body}</div>
+        <ChatItemsProvider>
+          <div className="flex flex-col gap-2.5 p-3">{body}</div>
+        </ChatItemsProvider>
       </ShortcutScope>
     );
   }
   return (
-    <article aria-label={`${agentName} for ${firstName(personName) || "you"}`} className="flex flex-col gap-2.5">
-      <header className="flex items-center gap-2">
-        <AgentTile size="sm" variant={run.status === "stopped" || run.status === "failed" ? "muted" : "default"} />
-        <span className="text-sm font-semibold text-foreground">{agentName}</span>
-        {personName ? <span className="text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
-        {onMac.mac ? <MacChip name={onMac.mac.name} /> : null}
-      </header>
-      {body}
-    </article>
+    <ChatItemsProvider>
+      <article aria-label={`${agentName} for ${firstName(personName) || "you"}`} className="flex flex-col gap-2.5">
+        <header className="flex min-w-0 items-center gap-2">
+          {/* The sea moves while the agent works and lies flat once it is done. */}
+          <HalftoneSea state={ticking ? "working" : "done"} size="header" label={ticking ? "Working" : undefined} />
+          <span className="shrink-0 text-sm font-semibold text-foreground">{agentName}</span>
+          {personName ? <span className="shrink-0 text-xs text-muted-foreground">for {firstName(personName)}</span> : null}
+          {onMac.mac ? <MacChip name={onMac.mac.name} /> : null}
+          {statusText}
+        </header>
+        {body}
+      </article>
+    </ChatItemsProvider>
   );
 }
 
@@ -362,6 +430,7 @@ function RunEnd({
   ending,
   onStartAgain,
   onStartElsewhere,
+  showUsage = true,
 }: {
   run: RunState;
   viewerId: string;
@@ -371,6 +440,8 @@ function RunEnd({
   ending?: RunnerEnding | null;
   onStartAgain?: () => void;
   onStartElsewhere?: () => void;
+  /** The tokens, cost and time line; off where the run's header says them. */
+  showUsage?: boolean;
 }) {
   // A failed run shows what it got done the same way a finished one does (runEndParts).
   const end = runEndParts(run);
@@ -413,7 +484,7 @@ function RunEnd({
         </p>
       ) : null}
       {end.changedFiles.length > 0 ? <ChangedFiles paths={end.changedFiles} workspaceId={workspaceId} openPath={openPath} /> : null}
-      {end.usage ? <span className="text-xs text-muted-foreground">{end.usage}</span> : null}
+      {end.usage && showUsage ? <span className="text-xs text-muted-foreground">{end.usage}</span> : null}
     </div>
   );
 }
@@ -477,10 +548,17 @@ function stoppedLine(run: RunState, viewerId: string): string {
   return summary || "Stopped";
 }
 
-/** The files a run changed. Each opens in the editor, where Keep and Rewind wait for the agent's changes. */
+/**
+ * The files a run changed. Each opens in the editor, where Keep and Rewind wait for the agent's
+ * changes: a real link, so ⌘ or Ctrl or the middle button opens it in a new tab. A file that is
+ * gone stays words.
+ */
 function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string[]; workspaceId: string; openPath: (path: string) => void }) {
-  const tree = useTreeState();
+  // The tree a gallery gives (./item-cards), else the live one.
+  const live = useTreeState();
+  const tree = useChatItems()?.tree ?? live;
   const files = useFilesState(workspaceId);
+  const { workspace } = useActiveWorkspace();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>
@@ -488,18 +566,17 @@ function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string
         const node = tree.loaded ? nodeAtPath(tree, path) : undefined;
         const gone = tree.loaded && !node;
         const review = node ? showsAgentEdit(node, files.kept[node.id] ?? null) : false;
+        const chip =
+          "flex h-[22px] max-w-64 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1.5 pl-1.5 text-sm text-foreground no-underline transition-colors outline-none hover:bg-accent focus-visible:border-border-focus";
         return (
           <Tooltip key={path}>
             <TooltipTrigger
               render={
-                <button
-                  type="button"
-                  disabled={gone}
-                  onClick={() => openPath(path)}
-                  className={cn(
-                    "flex h-[22px] max-w-64 items-center gap-1.5 rounded-sm border border-border bg-muted pr-1.5 pl-1.5 text-sm text-foreground transition-colors outline-none hover:bg-accent focus-visible:border-border-focus disabled:text-muted-foreground",
-                  )}
-                />
+                node ? (
+                  <a href={pathIn(workspace.slug, nodeTarget(tree, node))} data-changed-file={path} onClick={(event) => openHere(event, () => openPath(path))} className={chip} />
+                ) : (
+                  <span data-changed-file={path} aria-disabled={gone || undefined} className={cn(chip, "text-muted-foreground hover:bg-muted")} />
+                )
               }
             >
               <FileIcon name={baseName(path)} strokeWidth={1.75} className="size-3.5 shrink-0" />
@@ -527,7 +604,7 @@ function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: s
       <RunRow
         agentName={agentName}
         startedFor={firstName(personName)}
-        status={status}
+        status={status === "waiting_helpers" ? "running" : status}
         activity={`Only ${firstName(personName) || "its person"} can see what it does`}
         meta={
           active ? (

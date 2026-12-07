@@ -56,6 +56,8 @@ x-node-env: &node-env
   VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
   VITE_STORAGE_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
   VITE_HMR_CLIENT_PORT: ${NGINX_PORT:-4300}
+  # The web app's live view (docs/development.md, "Web app"): on, off, or fake (an in-tab live server).
+  VITE_LIVE: ${VITE_LIVE:-on}
   # The API's own settings from the root .env (unset there: unset here; the API's defaults).
   BETTER_AUTH_SECRET:
   GOOGLE_CLIENT_ID:
@@ -226,6 +228,8 @@ services:
       # API's JWKS, from the root .env. Unset there: unset here.
       DEV_SIGNING_KEY:
       DEV_JWKS_JSON:
+      # The live view, on unless the root .env says LIVE=off.
+      LIVE:
       RUST_LOG: info,otterflo_storage=debug
       STORAGE_PORT: "4303"
       DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo

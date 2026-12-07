@@ -377,7 +377,7 @@ describe('Otterflo Cloud, for real: the link, the connect service, events, stora
       const page = new URL(url);
       expect(page.origin).toBe(new URL(CLOUD).origin);
       page.searchParams.set('account', 'globex');
-      expect(await browser.go(page.toString())).toBe(`${WEB_ORIGIN}/w/${slug}/settings/plugins?github=connected`);
+      expect(await browser.go(page.toString())).toBe(`${WEB_ORIGIN}/w/${slug}/plugins/github?github=connected`);
       // The install link was the cloud's confirmation page first, naming who asked.
       expect(browser.confirmations.at(-1)).toContain('Alex Morgan');
       const status = (await alex.agent.get(`/v1/workspaces/${ws}/plugins/github`).expect(200)).body as Json;

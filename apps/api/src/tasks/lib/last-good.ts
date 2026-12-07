@@ -28,6 +28,7 @@ export const fieldsOf = (task: TaskFields): TaskFields => ({
   labels: task.labels,
   due: task.due,
   design: task.design,
+  parent: task.parent,
   rank: task.rank,
 });
 
@@ -71,6 +72,8 @@ export function lastGoodFrom(fields: unknown, version: unknown): LastGood | null
       labels: Array.isArray(stored.labels) ? stored.labels.filter((label): label is string => typeof label === 'string') : [],
       due: text(stored.due),
       design: text(stored.design),
+      // Last good reads stored before a task had a parent have none.
+      parent: text(stored.parent),
       rank: text(stored.rank),
     },
   };

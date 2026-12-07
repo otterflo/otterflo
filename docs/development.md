@@ -27,6 +27,8 @@ Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379,
 
 nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter case, as the production proxy must. Those routes are for services inside the network: the runner reaches the API at `http://api:4302` without nginx. `make smoke` checks both.
 
+nginx proxies storage's two WebSockets, the change feed (`/v1/feed`) and the live view (`/v1/live`), with an hour's read timeout and no access log: their clients offer the access token as a subprotocol, in a header. A production front end must proxy both the same way.
+
 nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/downloads/`, and logs neither path. Those are download links (`contracts/access-token.md`, "Download links"): the web app puts one in a file dragged out of the browser, and Chromium may refuse a dragged download from another origin. Whatever serves a front end must route `/_downloads/` to storage's `/v1/downloads/` the same way, production hosting included.
 
 ## Two ways to run
@@ -156,6 +158,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `TOKEN_ISSUER`, `TOKEN_AUDIENCE` | `otterflo-api`, `otterflo-storage` | same |
 | `SERVICE_TOKEN` | `local-only-service-token` | same |
 | `CORS_ORIGINS` | `http://app.otterflo.localhost:4300` | `http://localhost:4301` |
+| `LIVE` | unset (`on`) | unset (`on`). `off` turns the live view off: `GET /v1/live` answers `404` and the web app stays on versions (`contracts/live.md`, "Hosting") |
 
 `STORAGE_BACKEND` picks where chunks are kept: `local` (a folder), `s3` (AWS S3 or an S3-compatible service such as versitygw), `r2`, `b2` or `otterflo-cloud`. [docs/self-hosting/storage.md](self-hosting/storage.md) sets up each one; `STORAGE_ENCRYPTION=on` encrypts the chunks (off in development). On start the service writes, reads and deletes a probe object, and stops with a plain message naming the likely cause if a step fails; `cargo run -p otterflo-storage -- check` runs that check alone. Its integration tests use versitygw too (`apps/storage/README.md`, "Tests").
 
@@ -241,6 +244,7 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, installs through the registry proxy, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` | Dependency caches (`contracts/agent-runs.md`, "Dependency caches"): a Node and a Rust repo whose second run starts from the cache. It reaches npm's registry. With `OTTERFLO_RUNNER_E2B=1` too, a cache template on E2B (it costs a little E2B time) |
 | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
+| `SMOKE_SWARM=1 make smoke` | Agents a run starts (`contracts/agent-swarms.md`): the built-in agent leads a task, starts one agent through `start_helpers` after its card, parks while that agent works in a sandbox of its own and saves a note, and is woken by its end. The scripted model plays both (`SCRIPTED_SWARM`). Needs the built-in agent's image |
 | `scripts/compose.sh -f .docker/docker-compose.cloud-models.yml up -d --wait app`, then `SMOKE_BUILTIN=1 SMOKE_CLOUD_MODELS=1 make smoke` | A run on Otterflo Cloud's models (`contracts/cloud-services.md`, "Models"): the API on the fake cloud, linked by a fake key, with no included models; the built-in agent's calls go through the runner's model proxy to a fake model gateway in the `app` container (`sandbox/fixtures/fake-model-gateway.mjs`), which takes only the run's `ofcm_` token and passes them to the scripted model; then the gateway refuses a used-up allowance and the run stops. `make up` afterwards puts the API back |
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
 | `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in the root `.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
@@ -257,7 +261,7 @@ The Docker stack includes the scripted model (`sandbox/fixtures/scripted-model.m
 docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 app node /repo/sandbox/fixtures/scripted-model.mjs
 ```
 
-It answers every run the same scripted way, at no cost. To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
+It answers every run the same scripted way, at no cost, and a question in Search with its first source's first sentence, cited (`contracts/search.md`, "Answers"). To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
 
 ### Private model endpoints
 
@@ -305,6 +309,9 @@ The suite plays the browser: app.otterflo.com's link and approval pages through 
 | `VITE_STORAGE_URL` | `http://storage.otterflo.localhost:4300` | `http://localhost:4303` |
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 | `VITE_DOWNLOADS_URL` | unset | unset |
+| `VITE_LIVE` | `on` | unset (`on`) |
+
+`VITE_LIVE` turns the live view on (the default: presence and editing together through storage's `/v1/live`, `contracts/live.md`, whenever it answers), `off`, or `fake`: a live server inside the tab that speaks the same messages, saves versions through storage and hears outside writes from the change feed, for trying live editing without the storage service's own. Pages keep working on versions whenever live is off or unreachable.
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 
@@ -416,6 +423,7 @@ The API deletes what the Privacy Policy says it keeps for a limited time (`contr
 - **Sign-in sessions** within 90 days after they end (expire). Signing out deletes one at once.
 - **Company lookups' email address and client address** within 30 days after the lookup: cleared on a lookup a workspace was made from, and any other lookup deleted.
 - **Plugin actions** (what an agent did with an app account, in a line: `contracts/plugins.md`, "Actions") 90 days after the call.
+- **Agents' asks for plugins and members' requests to an admin** (`contracts/plugins.md`, "Agents asked for", "Asking an admin") 90 days after they were last made.
 
 The sweep takes what is a day short of each limit (89, 29 and 89 days), since it runs once a day.
 

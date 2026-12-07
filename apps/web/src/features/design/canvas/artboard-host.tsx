@@ -1,6 +1,7 @@
-import { memo, useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef, type CSSProperties } from "react";
+import type { BuildPhase } from "../activity/build-state";
 import type { CanvasController } from "./canvas-controller";
-import { shadowContent } from "./artboard-html";
+import { applyBuild, drawnOids, registerBuildProperty, shadowContent } from "./artboard-html";
 
 /** A text layer being edited in place: committing hands back its new text. */
 export interface TextEditing {
@@ -11,8 +12,11 @@ export interface TextEditing {
 /**
  * One artboard, drawn into a shadow root of its own (contracts/design.md, "Showing a design"),
  * from HTML that was sanitized first. While one of its text layers is being edited the drawing
- * holds still, so the caret stays where it is.
+ * holds still, so the caret stays where it is. The layers an agent is writing carry their build
+ * phase as an attribute on the drawn DOM only (activity/build-state.ts, the halftone build).
  */
+
+const NOTHING: ReadonlyMap<string, BuildPhase> = new Map();
 export const ArtboardHost = memo(function ArtboardHost({
   id,
   html,
@@ -22,6 +26,8 @@ export const ArtboardHost = memo(function ArtboardHost({
   editing,
   controller,
   onCommitText,
+  build = NOTHING,
+  onDrawn,
 }: {
   id: string;
   /** Sanitized, with assets as blob: URLs and plug-ins' transforms applied. */
@@ -33,13 +39,20 @@ export const ArtboardHost = memo(function ArtboardHost({
   editing: string | null;
   controller: CanvasController;
   onCommitText: (artboard: string, oid: string, text: string | null) => void;
+  /** The layers being built and their phases (the halftone build), put on the drawn DOM. */
+  build?: ReadonlyMap<string, BuildPhase>;
+  /** Called after each drawing with the oids it holds: writing layers it carries settle. */
+  onDrawn?: (artboard: string, has: (oid: string) => boolean) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const latestBuild = useRef(build);
+  latestBuild.current = build;
 
   useLayoutEffect(() => {
     const host = ref.current;
     if (!host) return;
     if (!host.shadowRoot) host.attachShadow({ mode: "open" });
+    registerBuildProperty();
     controller.register(id, host);
     return () => controller.register(id, null);
   }, [controller, id]);
@@ -51,8 +64,20 @@ export const ArtboardHost = memo(function ArtboardHost({
     if (!shadow) return;
     if (editing && shadow.querySelector(`[data-oid="${CSS.escape(editing)}"]`)) return;
     shadow.innerHTML = shadowContent(html, css);
+    applyBuild(shadow, latestBuild.current);
     controller.rendered();
+    if (onDrawn) {
+      const oids = drawnOids(shadow);
+      onDrawn(id, (oid) => oids.has(oid));
+    }
+    // onDrawn is stable for the canvas's life.
   }, [html, css, editing, controller]);
+
+  // The build's phases change without a new drawing: put them on the drawn layers.
+  useLayoutEffect(() => {
+    const shadow = ref.current?.shadowRoot;
+    if (shadow) applyBuild(shadow, build);
+  }, [build]);
 
   // The artboard's size can change without its HTML changing (fonts, images loading).
   useLayoutEffect(() => {
@@ -116,5 +141,7 @@ export const ArtboardHost = memo(function ArtboardHost({
     // onCommitText is stable for the canvas's life.
   }, [editing, id, controller]);
 
-  return <div ref={ref} data-artboard-host={id} style={{ left: x, top: y }} />;
+  // The build's dots in the app's indigo for this theme: the filled one, which reads on a light
+  // artboard and a dark one alike. Custom properties reach into the shadow root.
+  return <div ref={ref} data-artboard-host={id} style={{ left: x, top: y, "--otterflo-build-ink": "var(--primary)" } as CSSProperties} />;
 });

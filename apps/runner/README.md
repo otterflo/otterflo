@@ -28,6 +28,8 @@ Status: server mode runs every run: the built-in agent (its own image, `apps/age
 - **Approvals** with their ids, events and expiry as the contract has them (the context's `approvalTimeoutSeconds`, default 300), and its limits: a message to carry on with, and a stop after two expired ones.
 - **Its steps**, each classed by its tool and sent with its input: every string or string-list argument, each cut to 4,096 characters, and the paths the agent reports. A path of the agent's own tools under the sandbox's workdir becomes the run folder's path, so chat sharing can place the step. A step with any other path (outside the workdir, or any path in a chat run, which copies nothing in) is sent without input, so it counts as every folder. MCP tools' arguments are workspace paths already and pass as they are.
 - **Spend borrowed from the workspace's budgets.** Besides the run's own budget, the proxy borrows spend in slices from the workspace's monthly budgets (workspace, team and person) through the API, and settles what it didn't use when the run ends. When a slice is refused, calls already running finish, no new call starts, and the run stops with a summary that names the budget ([contracts/spend.md](../../contracts/spend.md)).
+- **Turns, for a lead or a helper** ([contracts/agent-swarms.md](../../contracts/agent-swarms.md), "Runner protocol"). A run whose context has `swarm` tells the API when each of its agent's prompts ends (`turn-ended`, with the run's totals so far), and does what it answers: finish, prompt the agent again in the same session, or **park** while the agents it started work. A parked run saves its files back, closes its tokens, leaves this runner's records and frees its place; its sandbox stays with its session (which doesn't expire while it waits) and it sends no last event, only `run.parked`. What its next claim carries on from (usage, working time, spend, files) is kept in Redis (`otterflo:runner:parked:<runId>`; a remote runner's in its record file). Woken, it comes back as a queued run, claimed once per wake; its agent loads its session, or hears the run's history first, and is prompted with the wake's text. A `yield` ends a lead's turn after `HELPERS_YIELD_SECONDS` of working time if it keeps working after `wait_for_helpers`; a `steer` ends a helper's turn at once (ACP `session/cancel`), and its lead's message is its next prompt. Claude Code's own subagents (`Agent`, `Workflow`) and `SendMessage` are denied in its managed settings on the workspace's keys.
+- **A helper's scope.** A helper's copy saves only what is in its scope's `write` paths: other changes are reported as not saved ("outside this helper's scope"; its `shared` files change only through `write_file`). Its view is mounted with each `write` path as `--write-under`, and its pushes are refused when their commits change files outside its scope in the repo, naming them. A helper with nothing to write gets a copy, not the view. As the deployment's git proxy, the runner holds a server's helper to its scope the same way, with the scope the API gives with the run (`helperScope`, asked for with `scopes=1`). Which files are inside a scope follows one rule (`src/repo_scope.rs`), which the API's check of a push keeps too: both sides' tests read `src/testdata/repo-scope.json` ([contracts/github.md](../../contracts/github.md), "Agents a run starts").
 - **Its files saved back** as new versions, with conflicts reported instead of overwritten. First the agent's processes are stopped, so nothing changes files while they are read. A file that can't be read or saved is reported with the reason and the rest are saved, up to 10,000 files and 500 MiB, changed files first. A file renamed only in case is renamed in the workspace too. The summary says what was not saved, after the agent's own words. When storage stays out of reach, a session's sandbox keeps the files for its next run; a run without a session keeps its sandbox for an hour so the files can be recovered, and restarts leave it alone until then.
 
 ## The built-in agent
@@ -35,7 +37,7 @@ Status: server mode runs every run: the built-in agent (its own image, `apps/age
 The built-in agent is a sandbox image like the coding agents' (`otterflo-sandbox:agent-<version>`, from `apps/agent`; `make sandbox-image-agent`). Its contract is [contracts/builtin-agent.md](../../contracts/builtin-agent.md). The runner differs for it in four ways:
 
 - **No workspace.** Nothing is copied in or saved back. It works in its home, `/home/agent`, and reaches files only through the MCP server's tools.
-- **A run file.** The runner writes `/etc/otterflo/run/run.json` (read only): the run, its instruction, the chat history, the person, the workspace, the folder, the rules, and the model (provider, id, API, the proxy's address and the run's proxy token). The prompt is the image's.
+- **A run file.** The runner writes `/etc/otterflo/run/run.json` (read only): the run, its instruction, the chat history, the person, the workspace, the folder, the rules, a lead's or a helper's `swarm`, and the model (provider, id, API, the proxy's address and the run's proxy token). The prompt is the image's.
 - **Steps by `_meta`.** Its steps are classed by `_meta.otterflo.tool`, never by title. It reports the files it saved (`_meta.otterflo.changedPaths`) and the approvals refused at the MCP server (`_meta.otterflo.approval`). Coding agents' `_meta` is ignored.
 - **Its own errors.** A JSON-RPC error from it fails the run with its message.
 
@@ -187,6 +189,7 @@ With `e2b`, `SANDBOX_IMAGES` names templates instead of images (`opencode=otterf
 | `GIT_PROXY_HOST` | no (`MODEL_PROXY_HOST`) | Where the git proxy listens |
 | `GIT_PROXY_URL` | no (`MODEL_PROXY_URL`'s host on `GIT_PROXY_PORT`) | The git proxy as sandboxes reach it, such as `http://models.otterflo.internal:4311`: the runner's container, which sandboxes reach as the model proxy's host. Not on E2B, whose sandboxes reach it at `GIT_PROXY_PUBLIC_URL` (443 only); without that the proxy is off there |
 | `GIT_MIRROR_DIR` | no (a folder in the temp dir) | Where the runner keeps its mirrors of repos, one per workspace and repo. A cache: removing it costs a fetch |
+| `HELPERS_YIELD_SECONDS` | no (60) | The working time a lead's turn may go on after `wait_for_helpers` told it to end its turn, 1 to 3600 ([contracts/agent-swarms.md](../../contracts/agent-swarms.md), "Waiting and waking") |
 | `SESSION_IDLE_SECONDS` | no (120) | A session's sandbox with no run for this long is paused, 0 to 86400. 0 pauses it as soon as its run ends |
 | `SESSION_TTL_HOURS` | no (24) | A session unused for this long ends and its sandbox is removed, 1 to 720. Keep it the same as the API's |
 | `SESSION_WARM_POOL` | no (0) | Paused, empty sandboxes kept ready per agent image, 0 to 20, so a new session needn't make one |
@@ -213,6 +216,12 @@ runs the unit tests, with fakes for Docker, the API, storage and the models. The
 
 ```sh
 OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker
+```
+
+Claude Code's own subagents ([contracts/agent-swarms.md](../../contracts/agent-swarms.md), "An agent's own subagents inside one run", the check) run in its image (`make sandbox-image-claude-code`) against a scripted model started in the same sandbox: with the runner's managed settings `Agent`, `Workflow` and `SendMessage` are refused; with `Agent` allowed and the later settings, a managed deny holds inside the subagent, and it prints what it found, such as whether the turn waited for the subagent:
+
+```sh
+OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test claude_subagents -- --nocapture
 ```
 
 and, against the development `demo-db`:
@@ -257,7 +266,7 @@ make up
 ## Layout
 
 - `runner.rs`: the streams, claims, control messages, reports and the restart sweep. `records.rs`: run records and heartbeats in Redis.
-- `coding.rs`: one run, coding or built-in, from context to the last event. `segment.rs`: its budget, approvals, holds and stop reasons.
+- `coding.rs`: one run, coding or built-in, from context to the last event, or to its park. `segment.rs`: its budget, approvals, holds and stop reasons. `turns.rs`: a lead's and a helper's turns (`turn-ended`, `yield`, `steer`) and what a woken lead carries on from.
 - `acp.rs`, `agents.rs`, `harness.rs`: the agents over ACP, their config files, and the run in a sandbox.
 - `sessions.rs`: sessions' sandboxes (reuse, pause, sweeps, the warm pool) and refreshing a session's copy of its folder.
 - `dep_cache.rs`: dependency caches for task runs' repos: lockfiles and setup files read from the mirrors, cache builds (Docker volumes, E2B snapshots), and restoring or installing before the agent starts.

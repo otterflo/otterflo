@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamGradient } from "@otterflo/ui/lib/team-colors";
+import { useApiImage } from "@/features/desktop/api-image";
 
 const HEX = /^#[0-9a-f]{6}$/i;
 
@@ -32,11 +33,15 @@ export function WorkspaceAvatar({
   size?: 16 | 20 | 24 | 28 | 32;
   className?: string;
 }) {
-  // A logo that doesn't load (deleted, or the session ended) falls back to the letter.
+  // A logo that doesn't load (deleted, or the session ended) falls back to the letter. In the
+  // desktop app it is fetched with the account's token first (features/desktop/api-image.ts).
   const [failed, setFailed] = useState<string | null>(null);
+  const src = useApiImage(logo);
   const box = cn(size === 16 && "size-4 rounded-[4px]", size === 20 && "size-5 rounded-[5px]", size === 24 && "size-6 rounded-sm", size === 28 && "size-7 rounded-[7px]", size === 32 && "size-8 rounded-md");
-  if (logo && failed !== logo) {
-    return <img src={logo} alt="" aria-hidden onError={() => setFailed(logo)} className={cn("shrink-0 object-cover", box, className)} />;
+  if (logo && failed !== logo && src !== null) {
+    // Still loading: an empty square of the same size, so the letter doesn't flash first.
+    if (src === undefined) return <span aria-hidden className={cn("shrink-0 bg-muted", box, className)} />;
+    return <img src={src} alt="" aria-hidden onError={() => setFailed(logo)} className={cn("shrink-0 object-cover", box, className)} />;
   }
   const brand = color && HEX.test(color) ? color : null;
   const letter = name.trim().charAt(0).toUpperCase() || "?";

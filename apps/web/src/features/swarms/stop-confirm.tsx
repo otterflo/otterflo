@@ -1,0 +1,176 @@
+import { useState, type ReactNode } from "react";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@otterflo/ui/components/alert-dialog";
+import { toast } from "@otterflo/ui/components/sonner";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import type { RunState } from "@/features/chats/run-state";
+import { useLeadAgents, useStopAgents } from "./api";
+import { liveRows } from "./events";
+import { runSwarmFields } from "./parse";
+import { isHiddenHelper, type HelperRow } from "./types";
+import { hiddenRowText, isGoing, rowText, rowWords, stopQuestion } from "./words";
+
+/*
+ * The stop confirm ("What people see"): stopping a lead stops the agents it started too, so its
+ * Stop asks first, "Stop Claude Code and the 3 agents it started?", listing the ones going. Their
+ * saved work stays. A lead with no agent going stops at once, as any run does.
+ */
+
+export interface StopConfirmViewProps {
+  leadAgent: string;
+  /** The agents going now. */
+  rows: readonly HelperRow[];
+}
+
+/** The confirm's list: each agent going, with its task and its state. */
+export function StopConfirmList({ rows }: { rows: readonly HelperRow[] }) {
+  return (
+    <ul aria-label="Agents that stop" className="flex max-h-48 flex-col overflow-y-auto rounded-md border border-border">
+      {rows.map((row, index) =>
+        isHiddenHelper(row) ? (
+          <li key={row.key} className="flex h-8 items-center gap-2 border-b border-border px-2.5 text-xs text-muted-foreground last:border-b-0">
+            {hiddenRowText(row.team)}
+          </li>
+        ) : (
+          <li key={`${row.helper}-${index}`} className="flex h-8 items-center gap-2 border-b border-border px-2.5 text-xs last:border-b-0">
+            <span className="w-14 shrink-0 text-muted-foreground tabular-nums">{row.task.id}</span>
+            <span className="min-w-0 flex-1 truncate text-foreground">{row.task.title}</span>
+            <span className="shrink-0 text-muted-foreground">{rowText(rowWords(row))}</span>
+          </li>
+        ),
+      )}
+    </ul>
+  );
+}
+
+export interface StopConfirm {
+  /**
+   * Stop asked for: with agents going, the confirm opens; with none, it stops now. `stop`: the
+   * caller's own stop (a chat keeps its run's state); without one, the lead is stopped here.
+   */
+  request: (stop?: () => void | Promise<unknown>) => void;
+  dialog: ReactNode;
+  stopping: boolean;
+}
+
+/** The stop confirm for a lead, with the agents it started (`rows`, as its card has them). */
+export function useStopConfirm({ runId, leadAgent, rows }: { runId: string | null | undefined; leadAgent: string; rows: readonly HelperRow[] }): StopConfirm {
+  const { workspace } = useActiveWorkspace();
+  const stopAgents = useStopAgents(workspace.id);
+  const [open, setOpen] = useState<{ stop?: () => void | Promise<unknown> } | null>(null);
+  const going = rows.filter((row) => isGoing(row.state));
+
+  const stopNow = (stop?: () => void | Promise<unknown>) => {
+    if (typeof stop === "function") {
+      void Promise.resolve(stop()).catch(() => undefined);
+      return;
+    }
+    if (!runId) return;
+    stopAgents.mutate(
+      { runId },
+      { onError: (error) => toast.error(`Couldn't stop ${leadAgent}`, { description: error instanceof Error ? error.message : undefined }) },
+    );
+  };
+
+  const request = (stop?: () => void | Promise<unknown>) => {
+    const own = typeof stop === "function" ? stop : undefined;
+    if (going.length === 0) stopNow(own);
+    else setOpen({ stop: own });
+  };
+
+  const dialog = (
+    <AlertDialog open={open !== null} onOpenChange={(next) => !next && setOpen(null)}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{stopQuestion(leadAgent, going.length)}</AlertDialogTitle>
+          <AlertDialogDescription>Their saved work stays, on their tasks.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <StopConfirmList rows={going} />
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            shortcut="mod+."
+            onClick={() => {
+              const stop = open?.stop;
+              setOpen(null);
+              stopNow(stop);
+            }}
+          >
+            Stop all
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
+  return { request, dialog, stopping: stopAgents.isPending };
+}
+
+/** A chat's run: its Stop asks first while agents it started are going. */
+export function useRunStopConfirm(run: Pick<RunState, "runId" | "run" | "swarm">): StopConfirm {
+  const leads = Boolean(runSwarmFields(run.run).swarm) || (run.swarm?.order.length ?? 0) > 0;
+  const agents = useLeadAgents(run.runId || null, { enabled: leads, live: run.swarm });
+  const rows = agents.rows.length ? agents.rows : liveRows(run.swarm);
+  return useStopConfirm({ runId: run.runId, leadAgent: run.run?.agent.name || "The agent", rows });
+}
+
+/** A task's running run, by its id: its Stop asks first while agents it started are going. */
+export function useTaskStopConfirm(runId: string | null | undefined, leadAgent: string, leads: boolean): StopConfirm {
+  const agents = useLeadAgents(runId, { enabled: leads && Boolean(runId) });
+  return useStopConfirm({ runId, leadAgent, rows: agents.rows });
+}
+
+/**
+ * The same confirm for a lead stopped from outside its card (the Running list): `going` is how many
+ * of its agents its row says go, until their list answers. Open while `runId` is set.
+ */
+export function LeadStopDialog({
+  runId,
+  leadAgent,
+  going,
+  onConfirm,
+  onClose,
+}: {
+  runId: string | null;
+  leadAgent: string;
+  going: number;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const agents = useLeadAgents(runId, { enabled: Boolean(runId) });
+  const rows = agents.rows.filter((row) => isGoing(row.state));
+  const count = agents.loaded && agents.rows.length ? rows.length : going;
+  return (
+    <AlertDialog open={runId !== null} onOpenChange={(next) => !next && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{stopQuestion(leadAgent, Math.max(count, 1))}</AlertDialogTitle>
+          <AlertDialogDescription>Their saved work stays, on their tasks.</AlertDialogDescription>
+        </AlertDialogHeader>
+        {rows.length ? <StopConfirmList rows={rows} /> : null}
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction
+            variant="destructive"
+            shortcut="mod+."
+            onClick={() => {
+              onClose();
+              onConfirm();
+            }}
+          >
+            Stop all
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}

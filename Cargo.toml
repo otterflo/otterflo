@@ -53,6 +53,8 @@ tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
 unicode-normalization = "0.1.26"
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
+# The live view (contracts/live.md): Yjs documents, and the y-protocols sync and awareness messages.
+yrs = "0.28.2"
 
 # Runner: sandboxes through the Docker Engine API (Unix socket or plain TCP, no TLS), and the
 # archives that move files in and out of them.

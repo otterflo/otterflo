@@ -1435,6 +1435,40 @@ impl RunIo for LeaseIo {
             }
         }
     }
+
+    async fn branch_made(&self, branch: &Value) {
+        let mut last = String::new();
+        for delay in [1u64, 2, 4, 8] {
+            match self.client.branch_made(&self.lease, &self.run_id, branch).await {
+                Ok(_) => return,
+                Err(error) if error.transient() => {
+                    last = error.message;
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                }
+                Err(error) => {
+                    last = error.message;
+                    break;
+                }
+            }
+        }
+        // The push report makes the API's record of the branch too: nothing is lost.
+        tracing::warn!("The API didn't take the run's new branch: {last}");
+    }
+
+    async fn turn_ended(&self, turn: &Value) -> Option<Value> {
+        // The same turn again answers the same: a try that timed out is safe to repeat.
+        for delay in [1u64, 2, 4, 8, 16] {
+            match self.client.turn_ended(&self.lease, &self.run_id, turn).await {
+                Ok(answer) => return Some(answer),
+                Err(error) if error.transient() => tokio::time::sleep(Duration::from_secs(delay)).await,
+                Err(error) => {
+                    tracing::warn!("The API didn't take the run's turn end: {}", error.message);
+                    return None;
+                }
+            }
+        }
+        None
+    }
 }
 
 /// The pull requests of the conversations whose worktrees a sweep looks at, as the API knows
@@ -1825,12 +1859,14 @@ mod tests {
         assert_eq!(view.agents[1].install, InstallView { state: "idle", message: None, version: "2.9.0".into(), update: false, progress: None });
         let command = claude.command().unwrap();
         assert_eq!(command.program, PathBuf::from("/c/claude-agent-acp"));
-        // Only the person's own claude, the app as the entrypoint, and their PATH: no key, base URL or model.
+        // Only the person's own claude, the app as the entrypoint, its to-do tools for the run's
+        // plan, and their PATH: no key, base URL or model.
         assert_eq!(
             command.env,
             vec![
                 ("CLAUDE_CODE_EXECUTABLE".to_string(), "/c/claude".to_string()),
                 ("CLAUDE_CODE_ENTRYPOINT".to_string(), "otterflo".to_string()),
+                ("CLAUDE_CODE_ENABLE_TODO_TOOLS".to_string(), "1".to_string()),
                 ("PATH".to_string(), "/c:/usr/bin".to_string())
             ]
         );
@@ -1845,7 +1881,7 @@ mod tests {
 
     #[test]
     fn starts_the_adapter_without_a_parent_sessions_variables() {
-        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 2), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
+        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 3), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
             let command = agent.command().unwrap();
             let process = run::adapter_command(&command, Path::new("/tmp"));
             let set: HashMap<String, Option<String>> = process
@@ -1863,6 +1899,7 @@ mod tests {
                     assert_eq!(command.remove.len(), 19);
                     assert_eq!(set.get("CLAUDE_CODE_ENTRYPOINT"), Some(&Some("otterflo".to_string())));
                     assert_eq!(set.get("CLAUDE_CODE_EXECUTABLE"), Some(&Some("/c/claude".to_string())));
+                    assert_eq!(set.get("CLAUDE_CODE_ENABLE_TODO_TOOLS"), Some(&Some("1".to_string())));
                 }
                 Harness::Codex => {
                     assert_eq!(set.get("CODEX_PATH"), Some(&Some("/c/codex".to_string())));
@@ -2184,6 +2221,7 @@ mod tests {
             changed: false,
             task_id: task.map(str::to_string),
             chat_id: chat.map(str::to_string),
+            detached: false,
         };
         assert_eq!(pulls.state(&record("m1", Some("t1"), None)).await, Some(PullRequest::Merged));
         assert_eq!(pulls.state(&record("m2", Some("t1"), None)).await, Some(PullRequest::None));

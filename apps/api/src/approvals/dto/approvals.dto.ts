@@ -43,6 +43,30 @@ class ApprovalRunDto {
   agent: { id: string; name: string };
 }
 
+/** The lead of a helper's card (contracts/agent-swarms.md, "Approvals"): the Inbox groups a lead's helpers' cards under it. */
+export class ApprovalLeadDto {
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The lead run; null for a local agent's helpers." })
+  runId: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "A local agent's connection that leads, or null." })
+  connectionId: string | null;
+
+  @ApiProperty({ example: { id: 'claude-code', name: 'Claude Code' } })
+  agent: { id: string; name: string };
+
+  @ApiProperty({ enum: ['chat', 'task', 'local'] })
+  kind: 'chat' | 'task' | 'local';
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true })
+  chatId: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'DEV-12' })
+  taskId: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Rebuild the pricing page', description: "The lead's chat or task title, or null." })
+  title: string | null;
+}
+
 /** A local session's agent (contracts/agents-anywhere.md, "Attribution"): "Claude Code on Alex's Mac". */
 class ApprovalAgentDto {
   @ApiProperty({ type: String, nullable: true, example: 'claude-code', description: "The agent registry's id, or null." })
@@ -124,6 +148,32 @@ export class ApprovalDto {
     description: 'A local session\'s card: the connected agent, or the API key\'s client, that asks. Null on a run\'s card.',
   })
   agent: ApprovalAgentDto | null;
+
+  @ApiProperty({
+    type: ApprovalLeadDto,
+    nullable: true,
+    description: "On a helper's card (contracts/agent-swarms.md, \"Approvals\"): the run, or local agent, that started it, so the Inbox groups its cards. Null on every other card.",
+  })
+  lead: ApprovalLeadDto | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'A `start_helpers` card (contracts/agent-swarms.md, "Approvals"): what it would start as the API checked it, `{ helpers, estimate, words, pool, privateContext, notes }`. Null on every other card.',
+  })
+  start: Record<string, unknown> | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'An `ask_to_merge` card (contracts/agent-swarms.md, "Asking the person: decision cards"): its pull request as the API last read it, ' +
+      '`{ repo, number, title, url, state, checks, files, lines, blocked }`. Null on every other card.',
+  })
+  pullRequest: Record<string, unknown> | null;
 }
 
 export class ListApprovalsQuery {

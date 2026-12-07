@@ -337,6 +337,7 @@ pub async fn write(
             content: &content,
             media_type: Some(&media_type),
             restored_from: None,
+            editors: &[],
         },
     )
     .await?;
@@ -437,6 +438,7 @@ pub async fn restore(
             content: &content,
             media_type: old.media_type.as_deref(),
             restored_from: Some(old.version),
+            editors: &[],
         },
     )
     .await?;

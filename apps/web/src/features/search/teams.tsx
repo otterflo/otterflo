@@ -1,7 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { teamGradient } from "@otterflo/ui/lib/team-colors";
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
@@ -31,22 +30,6 @@ export function TeamStack({ teams, className }: { teams: readonly Team[]; classN
     <span aria-hidden className={cn("flex shrink-0", className)}>
       {shown.map((team, index) => (
         <TeamSquare key={team.id} color={team.color} size={12} className={cn("border border-muted bg-origin-border", index > 0 && "-ml-0.5")} />
-      ))}
-    </span>
-  );
-}
-
-/** "All your teams" in the side panel: a 16px square of up to four of their colors. */
-export function TeamGrid({ teams }: { teams: readonly Team[] }) {
-  const cells = Array.from({ length: 4 }, (_, index) => teams[index] ?? null);
-  return (
-    <span aria-hidden className="grid size-4 shrink-0 grid-cols-2 gap-0.5">
-      {cells.map((team, index) => (
-        <span
-          key={team?.id ?? index}
-          className={cn("rounded-[2px]", !team && "bg-border")}
-          style={team ? { backgroundImage: teamGradient(team.color).gradient } : undefined}
-        />
       ))}
     </span>
   );

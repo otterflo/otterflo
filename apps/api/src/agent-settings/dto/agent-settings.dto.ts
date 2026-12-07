@@ -6,6 +6,7 @@ import { MODEL_PROVIDERS } from '../../model-providers/lib/model-catalog.js';
 import { MODEL_ID_PATTERN } from '../../model-providers/dto/model-providers.dto.js';
 import { AGENT_ID_PATTERN } from '../../runs/lib/agents-catalog.js';
 import { BUDGET_LIMITS, RUN_MODES, type RunMode } from '../../runs/lib/run-types.js';
+import { HelpersSettingsDto, UpdateHelpersSettingsDto } from '../../swarms/dto/helpers-settings.dto.js';
 
 export const UNAVAILABLE_REASONS = ['not_installed', 'unverified', 'no_sandbox'] as const;
 export type UnavailableReason = (typeof UNAVAILABLE_REASONS)[number];
@@ -148,6 +149,19 @@ export class UpdateAgentSettingsDto {
   @ValidateIf((_, value) => value !== null)
   @IsBoolean()
   agentPosts?: boolean | null;
+
+  @ApiPropertyOptional({
+    type: UpdateHelpersSettingsDto,
+    nullable: true,
+    description:
+      'Runs that start runs (contracts/agent-swarms.md, "Limits"): a value left out stays as it is, null goes back to its default, ' +
+      "and `helpers: null` takes them all back. Values above a column's most answer 400.",
+  })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => UpdateHelpersSettingsDto)
+  helpers?: UpdateHelpersSettingsDto | null;
 }
 
 /** @deprecated `GET /v1/workspaces/:id/agents` lists agents with the workspace's switch. */
@@ -202,6 +216,9 @@ export class AgentSettingsDto {
     description: 'Agents talk in posts, for runs created while it is on (contracts/agent-runs.md, "Posts and the session"). Default false.',
   })
   agentPosts: boolean;
+
+  @ApiProperty({ type: HelpersSettingsDto, description: 'Runs that start runs (contracts/agent-swarms.md, "Limits"), with the defaults filled in.' })
+  helpers: HelpersSettingsDto;
 
   @ApiProperty({
     type: AgentOptionDto,

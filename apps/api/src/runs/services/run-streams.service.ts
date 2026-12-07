@@ -63,6 +63,24 @@ export class RunStreamsService {
   }
 
   /**
+   * Tells the runner a lead was told to end its turn (`yield`, a run's `wait_for_helpers`): it ends
+   * the agent's turn after HELPERS_YIELD_SECONDS of working time if it hasn't ended
+   * (contracts/agent-swarms.md, "Runner protocol").
+   */
+  async yieldTurn(runId: string): Promise<void> {
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'yield');
+  }
+
+  /**
+   * Tells the runner a helper has a message that interrupts its turn (`steer`, a lead's
+   * `message_helper` with `interrupt`): it cancels the turn, then calls `turn-ended`, which answers
+   * the message as the next prompt.
+   */
+  async steer(runId: string): Promise<void> {
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'steer');
+  }
+
+  /**
    * Tells the runner that the MCP server holds one of the run's tool calls for an approval
    * (`hold`), or no longer does (`release`), so time spent waiting doesn't count against the
    * run's time budget.

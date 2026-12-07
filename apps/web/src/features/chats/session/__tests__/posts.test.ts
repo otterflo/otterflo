@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Message } from "@/lib/api/types";
 import { applyRunEvents, emptyRunState, type RunState } from "../../run-state";
 import type { Approval, Run, RunEvent } from "../../run-types";
-import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, sessionSummary, statusLine, stepCounts, stepKind } from "../posts";
+import { endLine, isPostsRun, postMayHaveLanded, runCostLine, runSteps, sessionLog, sessionSummary, statusLine, statusTone, stepCounts, stepKind } from "../posts";
 
 const alex = { userId: "u_alex", name: "Alex Morgan" };
 const sam = { userId: "u_sam", name: "Sam Taylor" };
@@ -129,6 +129,12 @@ describe("posts and the session", () => {
     expect(statusLine(waiting, "Otterflo", sam.userId)).toBe("Otterflo is waiting for Alex's approval");
     const ended = state([{ type: "run.finished", seq: 2, status: "finished", summary: "Done.", usage: null, changedFiles: [], conflicts: [] }]);
     expect(statusLine(ended, "Otterflo", alex.userId)).toBeNull();
+
+    // The line's look: the moving sea while it works, still moving with amber words while it waits, flat while queued.
+    expect(statusTone(working)).toBe("working");
+    expect(statusTone(waiting)).toBe("waiting");
+    expect(statusTone(queued)).toBe("queued");
+    expect(statusTone(ended)).toBeNull();
   });
 
   it("gives a run that failed or was stopped without posting a short line, not a post", () => {

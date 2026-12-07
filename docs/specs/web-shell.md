@@ -91,7 +91,7 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Status bar
 
-`statusItems` in the registry lists the items, `start` (left) and `end` (right). Each is a component that renders a kit `StatusItem`, or nothing when it has nothing to say. The runner and presence items render nothing until the API serves them.
+`statusItems` in the registry lists the items, `start` (left) and `end` (right). Each is a component that renders a kit `StatusItem`, or nothing when it has nothing to say. The runner item renders nothing until the API serves runners. The presence item ("3 here") shows everyone else in the workspace from the live view (`features/live`, `contracts/live.md`) and opens who's here; it renders nothing while you're alone or live is off.
 
 ## What the shell provides
 
@@ -101,6 +101,7 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 | The file tree, live | `useTreeState()`, `useTreeSyncStatus()`, `useWorkspaceStorage()` (`lib/storage/workspace-storage.tsx`) |
 | Opening a file | `navigate(at.file(node))` (`lib/links.ts`): `/w/{ws}/files/{name}-{id}`, or `useFileActions().open(nodeId)` in the files feature |
 | Agents at work, writes in flight | `useAgentActivity()`, `useSyncActivity()` (`shell/runtime/workspace-runtime.tsx`); report run activity with `useWorkspaceRuntime().agentActivity.report(...)` |
+| Who's here, and following | `usePresence()`, `useNodePresence(nodeId)`, `useFollow()` (`features/live/hooks.ts`); `<DocPresence nodeId />` puts the faces and the follow chip in a file's header. Empty while live is off |
 | Opening the palette | `useCommandPalette().open(query)` |
 
 ## Checks

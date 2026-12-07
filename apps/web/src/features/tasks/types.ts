@@ -28,6 +28,16 @@ export interface AuthorRef {
   agent: { id: string; name: string } | null;
 }
 
+/**
+ * Who did an activity item or wrote a comment (contracts/tasks-api.md, "Shapes"): the run behind it,
+ * and, when that run is an agent another run started, its lead's agent ("OpenCode, started by
+ * Claude Code for Alex"). Servers from before 2026-12-06 send neither.
+ */
+export interface ActivityAuthor extends AuthorRef {
+  runId?: string | null;
+  lead?: { agent: { id: string; name: string } } | null;
+}
+
 /** The agent run on a task while it is queued, running or waiting for an approval. */
 export interface TaskRunning {
   runId: string;
@@ -76,6 +86,10 @@ export interface TaskSummary {
   running: TaskRunning | null;
   /** The newest agent run on the task, or null when it has none. Only the file that owns the ID has one. */
   lastRun: TaskLastRun | null;
+  /** When the task file was made. Optional only while servers from before lists had it may answer. */
+  createdAt?: string | null;
+  /** Who made the task: its file's first author, with `agent` when an agent made it for them. */
+  createdBy?: AuthorRef | null;
 }
 
 export interface Task extends TaskSummary {
@@ -110,7 +124,7 @@ export interface Comment {
   id: string;
   taskId: string;
   content: string;
-  author: AuthorRef;
+  author: ActivityAuthor;
   createdAt: string;
 }
 
@@ -125,7 +139,7 @@ export interface ActivityItem {
   type: "comment" | "version" | "run";
   at: string;
   /** For runs: the person the run acts for, with its agent. */
-  by: AuthorRef;
+  by: ActivityAuthor;
   comment?: Comment;
   version?: number;
   restoredFrom?: number | null;

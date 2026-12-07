@@ -1,12 +1,12 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { Public } from '../../auth/decorators/public.decorator.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, unauthorized } from '../../common/lib/errors.js';
-import { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGitUpstreamDto, RunGitUpstreamRequestDto, RunGithubPushDto } from '../dto/github.dto.js';
+import { PushApprovalDto, PushApprovalRequestDto, RemoteGitRunDto, RunGitUpstreamDto, RunGitUpstreamRequestDto, RunGithubBranchDto, RunGithubBranchRequestDto, RunGithubPushDto } from '../dto/github.dto.js';
 import { GithubRunsService } from '../services/github-runs.service.js';
 
 function sameSecret(a: string, b: string): boolean {
@@ -37,6 +37,15 @@ export class GithubInternalController {
     return this.runs.upstream(runId, body.mountId);
   }
 
+  /** The run made its conversation's branch in one of its repos, the first time the agent changed it. Said again, the same answer. */
+  @Post('branches')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  branches(@Req() req: Request, @Param('runId') runId: string, @Body() body: RunGithubBranchRequestDto): Promise<RunGithubBranchDto> {
+    this.checkServiceToken(req);
+    return this.runs.branchMade(runId, body);
+  }
+
   /** The proxy pushed the run's branch. */
   @Post('pushes')
   @HttpCode(204)
@@ -48,12 +57,14 @@ export class GithubInternalController {
   /**
    * A server's run, for the deployment's git proxy to take its tokens (contracts/run-locations.md,
    * "Repos on a server"): while it goes and its runner's lease holds it. The proxy keeps it a minute.
+   * `?scopes=1`: the proxy holds a helper's pushes to its scope, so a helper's repos are listed
+   * (contracts/github.md, "Agents a run starts").
    */
   @Get('remote')
   @Header('Cache-Control', 'no-store')
-  remote(@Req() req: Request, @Param('runId') runId: string): Promise<RemoteGitRunDto> {
+  remote(@Req() req: Request, @Param('runId') runId: string, @Query('scopes') scopes?: string): Promise<RemoteGitRunDto> {
     this.checkServiceToken(req);
-    return this.runs.remoteRun(runId);
+    return this.runs.remoteRun(runId, { scopes: scopes === '1' });
   }
 
   /**

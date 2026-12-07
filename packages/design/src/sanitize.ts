@@ -48,6 +48,8 @@ const SVG_ATTRIBUTES = new Set([
 const SVG_REFERENCES = new Set(["fill", "stroke", "clip-path", "mask"]);
 const SVG_ID = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg";
+/** SVG elements drawn by their own `width` and `height`: without them a rect is nothing. */
+const SVG_SIZED = new Set(["svg", "rect", "mask"]);
 /** `width`, `height`: a number, in px or %. */
 const DIMENSION = /^\d{1,6}(\.\d{1,4})?(px|%)?$/;
 const WHOLE = /^-?\d{1,9}$/;
@@ -198,7 +200,7 @@ function cleanAttributes(element: P5Element, tag: string, svg: boolean, root: bo
       out.attrs.alt = value.slice(0, MAX_ALT_LENGTH);
       continue;
     }
-    if ((tag === "img" || tag === "svg") && (lower === "width" || lower === "height")) {
+    if ((tag === "img" || (svg && SVG_SIZED.has(tag.toLowerCase()))) && (lower === "width" || lower === "height")) {
       if (DIMENSION.test(value.trim())) out.attrs[lower] = value.trim();
       else drop(name);
       continue;

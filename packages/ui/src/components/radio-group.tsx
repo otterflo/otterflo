@@ -38,4 +38,27 @@ function RadioGroupItem({ className, ...props }: RadioPrimitive.Root.Props) {
   )
 }
 
-export { RadioGroup, RadioGroupItem }
+/**
+ * A radio drawn as a card, for choices people pick by looking (the theme picker): any content
+ * inside, a border that turns the accent color when chosen, the hover fill on keyboard focus.
+ * Arrow keys move between the cards of a RadioGroup.
+ */
+function RadioCard({ className, ...props }: RadioPrimitive.Root.Props) {
+  return (
+    <RadioPrimitive.Root
+      data-slot="radio-card"
+      className={cn(
+        "flex min-w-0 cursor-default flex-col rounded-lg border border-border bg-background text-left outline-none hover:bg-accent focus-visible:bg-accent disabled:cursor-not-allowed disabled:opacity-50 data-checked:border-primary",
+        className
+      )}
+      {...props}
+    />
+  )
+}
+
+/** Shown inside a RadioCard only while it is the chosen one. */
+function RadioCardIndicator(props: RadioPrimitive.Indicator.Props) {
+  return <RadioPrimitive.Indicator data-slot="radio-card-indicator" {...props} />
+}
+
+export { RadioCard, RadioCardIndicator, RadioGroup, RadioGroupItem }

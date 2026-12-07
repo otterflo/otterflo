@@ -38,7 +38,7 @@ export function WhereOptionLabel({ option, selected = false }: { option: WhereOp
       <Mark option={option} />
       <span className="flex min-w-0 flex-1 flex-col">
         <span className="flex min-w-0 items-baseline gap-1.5">
-          <span className={cn("truncate", off ? "text-muted-foreground" : selected ? "font-medium text-tint-foreground" : "text-foreground")}>
+          <span className={cn("truncate", off ? "text-muted-foreground" : selected ? "text-tint-foreground" : "text-foreground")}>
             {option.name}
           </span>
           <PresenceWord option={option} />

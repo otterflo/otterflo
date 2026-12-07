@@ -15,11 +15,15 @@ use tower_http::cors::{AllowOrigin, CorsLayer};
 
 use crate::auth::TokenVerifier;
 use crate::config::{Config, KeyConfig};
+use crate::live::{self, Live, LiveConfig};
 use crate::store::{self, Purpose};
 use crate::{AppState, chunks, db, feed, gates, probe, quota, relay, router};
 
 /// How long open requests get to finish after a shutdown signal.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
+
+/// How long live rooms get to write their snapshots after a shutdown signal.
+const LIVE_GRACE: Duration = Duration::from_secs(5);
 
 pub async fn run(config: Config) -> anyhow::Result<()> {
     let pool = connect(&config).await?;
@@ -75,6 +79,14 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         );
     }
     state.encryption = config.storage.encryption.clone();
+    state.live = Arc::new(Live::new(LiveConfig {
+        enabled: config.live,
+        host: live::host_name(config.port),
+        ..LiveConfig::default()
+    }));
+    if !config.live {
+        tracing::info!("LIVE=off: the live view (GET /v1/live) is off");
+    }
 
     let relay_wake = Arc::new(Notify::new());
     let mut tasks = tokio::task::JoinSet::new();
@@ -87,6 +99,11 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
         pool.clone(),
         state.hub.clone(),
         config.redis_url.as_ref().map(|_| relay_wake.clone()),
+        state.shutdown.clone(),
+    ));
+    // Snapshots of closed live rooms, swept even with LIVE=off.
+    tasks.spawn(live::snapshots::run_sweep(
+        pool.clone(),
         state.shutdown.clone(),
     ));
     match &config.redis_url {
@@ -122,6 +139,8 @@ pub async fn run(config: Config) -> anyhow::Result<()> {
             tokio::time::sleep(SHUTDOWN_GRACE).await;
         } => tracing::warn!("requests still open after the grace period; stopping anyway"),
     }
+    // Live rooms write their snapshots and let their leases go, so a restart picks them up.
+    state.live.closed(LIVE_GRACE).await;
     tasks.shutdown().await;
     pool.close().await;
     Ok(())

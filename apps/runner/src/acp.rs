@@ -590,6 +590,200 @@ pub fn step_input(call: &Value, run: &HarnessRun, server: &str) -> Option<Value>
     (raw.is_some() || !input.is_empty()).then_some(Value::Object(input))
 }
 
+/// The arguments `step.*`'s `paths` reads, ACP `locations` aside: the agents' own file tools'
+/// (Claude Code's `file_path` and `notebook_path`, OpenCode's `filePath`) and Otterflo's MCP tools'.
+const STEP_PATH_ARGS: [&str; 5] = ["path", "file_path", "filePath", "notebook_path", "paths"];
+/// The most paths a step's `paths` names.
+pub const MAX_STEP_PATHS: usize = 64;
+/// The longest path a step's `paths` keeps; a longer one is left out.
+const MAX_PATH_CHARS: usize = 4096;
+
+/// Where a run's workspace files are in its sandbox, as (sandbox folder, workspace folder), most
+/// specific first:
+/// - a repo checkout's hole in the workspace view (`workspace_view::hole_dir`), as the repo's
+///   mount path;
+/// - the workdir, as the run's folder: the folder copied in, or the run's folder in the view;
+/// - with the workspace view, its mount point as the workspace's root (`/`), so files the agent
+///   reads outside its folder count too.
+///
+/// A repo checkout copied in is inside the workdir at its mount's path, so the workdir covers it.
+/// None for a run that copied nothing in (a chat run in Docker): its workdir is scratch.
+fn sandbox_roots(run: &HarnessRun) -> Vec<(String, String)> {
+    let Some(files) = run.files.as_ref() else {
+        return Vec::new();
+    };
+    let folder = files.folder.trim_end_matches('/');
+    let workdir = run.workdir.trim_end_matches('/');
+    let mut roots = Vec::new();
+    for checkout in crate::git_worktree::of_run(&run.run_id) {
+        let relative = checkout.relative.trim_matches('/');
+        let mount = match relative {
+            "" => folder.to_string(),
+            relative => format!("{folder}/{relative}"),
+        };
+        roots.push((
+            crate::workspace_view::hole_dir(&checkout.mount_id),
+            if mount.is_empty() { "/".into() } else { mount },
+        ));
+    }
+    roots.push((
+        workdir.to_string(),
+        if folder.is_empty() {
+            "/".into()
+        } else {
+            folder.into()
+        },
+    ));
+    // The view's workdir is its mount point with the run's folder below it.
+    for mount in [
+        crate::workspace_view::MOUNTPOINT,
+        crate::host_view::MOUNTPOINT,
+    ] {
+        if workdir == format!("{mount}{folder}") && workdir != mount {
+            roots.push((mount.to_string(), "/".into()));
+        }
+    }
+    roots
+}
+
+/// A path as clean absolute segments: `.` and empty ones dropped. None when it climbs (`..`),
+/// holds a NUL or a line break, or names a home folder (`~`).
+fn segments(path: &str) -> Option<Vec<&str>> {
+    if path.contains(['\0', '\n', '\r']) || path.starts_with('~') {
+        return None;
+    }
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    (!parts.contains(&"..")).then_some(parts)
+}
+
+/// A path the agent used in its sandbox as the workspace path it stands for: relative ones from
+/// the workdir. None outside every root (`/tmp`, the agent's home, the run's settings).
+fn sandbox_to_workspace(value: &str, workdir: &str, roots: &[(String, String)]) -> Option<String> {
+    let value = value.trim();
+    if value.is_empty() {
+        return None;
+    }
+    let absolute = match value.starts_with('/') {
+        true => value.to_string(),
+        false => format!("{}/{value}", workdir.trim_end_matches('/')),
+    };
+    let parts = segments(&absolute)?;
+    roots.iter().find_map(|(sandbox, workspace)| {
+        let root = segments(sandbox)?;
+        if parts.len() < root.len() || parts[..root.len()] != root[..] {
+            return None;
+        }
+        let base = workspace.trim_end_matches('/');
+        let rest = &parts[root.len()..];
+        Some(match (base.is_empty(), rest.is_empty()) {
+            (true, true) => "/".to_string(),
+            (true, false) => format!("/{}", rest.join("/")),
+            (false, true) => base.to_string(),
+            (false, false) => format!("{base}/{}", rest.join("/")),
+        })
+    })
+}
+
+/// A path an Otterflo tool took: a workspace path already, kept when it is absolute and clean.
+fn otterflo_path(value: &str) -> Option<String> {
+    let value = value.trim();
+    if !value.starts_with('/') {
+        return None;
+    }
+    let parts = segments(value)?;
+    Some(format!("/{}", parts.join("/")))
+}
+
+/// `step.*`'s `paths`: the workspace paths a step acts on (`/Marketing/brand.md`), for the run
+/// view to open, from ACP `locations` and the call's path arguments (`STEP_PATH_ARGS`), each
+/// once, in order, at most `MAX_STEP_PATHS`. The agent's own tools' paths are the sandbox's,
+/// mapped back from where the workspace is there (`sandbox_roots`); an Otterflo tool's are
+/// workspace paths already; another server's name no workspace path. Anything outside the
+/// workspace is left out. Arguments the agent cut (`inputTruncated`) are not read.
+pub fn step_paths(call: &Value, run: &HarnessRun, server: &str) -> Vec<String> {
+    paths_with(call, &run.workdir, &sandbox_roots(run), server)
+}
+
+/// `step_paths` with the run's roots worked out already (a session keeps them).
+fn paths_with(
+    call: &Value,
+    workdir: &str,
+    roots: &[(String, String)],
+    server: &str,
+) -> Vec<String> {
+    if server != SANDBOX_SERVER && server != crate::rules::OTTERFLO_SERVER {
+        return Vec::new();
+    }
+    let map = |value: &str| match server {
+        SANDBOX_SERVER => sandbox_to_workspace(value, workdir, roots),
+        _ => otterflo_path(value),
+    };
+    let mut named: Vec<&str> = call
+        .get("locations")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|location| location.get("path").and_then(Value::as_str))
+        .collect();
+    let raw = call.get("rawInput").and_then(Value::as_object);
+    if let Some(raw) = raw.filter(|raw| raw.get("inputTruncated") != Some(&Value::Bool(true))) {
+        for key in STEP_PATH_ARGS {
+            match raw.get(key) {
+                Some(Value::String(path)) => named.push(path),
+                Some(Value::Array(items)) => named.extend(items.iter().filter_map(Value::as_str)),
+                _ => {}
+            }
+        }
+    }
+    let mut paths: Vec<String> = Vec::new();
+    for path in named {
+        if paths.len() == MAX_STEP_PATHS {
+            break;
+        }
+        if let Some(path) = map(path).filter(|path| path.chars().count() <= MAX_PATH_CHARS)
+            && !paths.contains(&path)
+        {
+            paths.push(path);
+        }
+    }
+    paths
+}
+
+/// The longest plan entry kept, in characters.
+const PLAN_ENTRY_CHARS: usize = 2000;
+/// The most entries a plan keeps.
+pub const MAX_PLAN_ENTRIES: usize = 100;
+
+/// An ACP `plan` update's entries: each with its text and status (`pending`, `in_progress` or
+/// `completed`; another counts as pending), without empty ones, at most `MAX_PLAN_ENTRIES`.
+pub fn plan_entries(update: &Value) -> Vec<crate::harness::PlanEntry> {
+    update
+        .get("entries")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let content = entry.get("content").and_then(Value::as_str)?.trim();
+            if content.is_empty() {
+                return None;
+            }
+            let status = match entry.get("status").and_then(Value::as_str) {
+                Some("in_progress") => "in_progress",
+                Some("completed") => "completed",
+                _ => "pending",
+            };
+            Some(crate::harness::PlanEntry {
+                content: truncate(content, PLAN_ENTRY_CHARS),
+                status,
+            })
+        })
+        .take(MAX_PLAN_ENTRIES)
+        .collect()
+}
+
 /// The option of a kind, falling back from `allow_always` to `allow_once` and back.
 pub fn pick_option(options: &[Value], kind: &str) -> Option<String> {
     let order: &[&str] = match kind {
@@ -635,10 +829,16 @@ struct SessionState {
     message_id: Option<Value>,
     wrote_text: bool,
     text: String,
+    /// The plan sent last: the same plan again sends nothing.
+    plan: Option<Vec<crate::harness::PlanEntry>>,
+    /// The turn going now called `wait_for_helpers`: a `yield` may end it (`turns.rs`).
+    waited: bool,
 }
 
 struct Session {
     run: HarnessRun,
+    /// Where the workspace's files are in the sandbox, for steps' `paths` (`sandbox_roots`).
+    roots: Vec<(String, String)>,
     agent_name: &'static str,
     /// Tool calls are told apart by `_meta.otterflo` only (`AcpAgent::tools_from_meta`).
     tools_from_meta: bool,
@@ -647,10 +847,16 @@ struct Session {
     /// Permission requests are answered one at a time, so "Always allow" answers the next ones.
     queue: tokio::sync::Mutex<()>,
     canceled: CancellationToken,
+    /// The turn going now was ended early by Otterflo (a lead's `yield`, a helper's `steer`): its
+    /// pending permission requests answer `cancelled`, as on a stop, but the run goes on.
+    turn_cut: Mutex<CancellationToken>,
     prompting: AtomicBool,
     /// While the agent loads the session's last ACP session (`session/load`), it replays that
     /// conversation: none of it becomes this run's events.
     loading: AtomicBool,
+    /// The run's checkouts still without the conversation's branch: an edit or `git commit` the
+    /// agent finished makes it there (contracts/github.md, "Checkouts"). None: none waits.
+    branches: Option<Arc<crate::git_worktree::BranchWatch>>,
 }
 
 fn strip_nulls(update: &Value) -> Map<String, Value> {
@@ -875,11 +1081,28 @@ impl Session {
             server: step.tool.server.clone(),
             title: self.title(step),
             input: step_input(&step.call, &self.run, &step.tool.server),
+            paths: self.paths(step),
         };
         if let Some(step) = state.steps.get_mut(id) {
             step.started = true;
+            // A lead waiting for its helpers: the `yield` its call brings may end this turn.
+            if step.tool.name == crate::turns::WAIT_TOOL
+                && step.tool.server == crate::rules::OTTERFLO_SERVER
+            {
+                state.waited = true;
+            }
         }
         self.emit(event);
+    }
+
+    /// The workspace paths a step acts on, as its call says so far (`step_paths`).
+    fn paths(&self, step: &Step) -> Vec<String> {
+        paths_with(
+            &step.call,
+            &self.run.workdir,
+            &self.roots,
+            &step.tool.server,
+        )
     }
 
     fn finish(&self, state: &mut SessionState, id: &str, status: StepStatus, summary: String) {
@@ -891,10 +1114,12 @@ impl Session {
             return;
         }
         step.finished = true;
+        let paths = self.paths(step);
         self.emit(HarnessEvent::StepFinished {
             step_id: id.into(),
             status,
             summary,
+            paths,
         });
     }
 
@@ -961,6 +1186,16 @@ impl Session {
                 return;
             }
         }
+        if status == "completed"
+            && let Some(branches) = &self.branches
+        {
+            let tool = &state.steps[&id].tool;
+            if tool.server == SANDBOX_SERVER
+                && crate::git_worktree::may_branch(&tool.rule_key, &call)
+            {
+                branches.poke();
+            }
+        }
         if status == "completed" {
             // The built-in agent sums its steps up itself ("Saved version 4", "3 items").
             let summary = match self.tools_from_meta {
@@ -1020,17 +1255,71 @@ impl Session {
             && !step.finished
         {
             step.finished = true;
+            let paths = self.paths(step);
             self.emit(HarnessEvent::StepFinished {
                 step_id: id.into(),
                 status: StepStatus::Denied,
                 summary,
+                paths,
             });
         }
     }
 
+    /// The agent's thinking (`agent_thought_chunk`), passed through as it streams. It neither
+    /// starts a new message nor counts toward the run's summary.
+    fn thought_chunk(&self, update: &Value) {
+        let content = update.get("content");
+        if content.and_then(|c| c.get("type")).and_then(Value::as_str) != Some("text") {
+            return;
+        }
+        if let Some(text) = content
+            .and_then(|c| c.get("text"))
+            .and_then(Value::as_str)
+            .filter(|t| !t.is_empty())
+        {
+            self.emit(HarnessEvent::Thought(text.into()));
+        }
+    }
+
+    /// The agent's plan (`plan`): the whole of it, each time it changes.
+    fn plan(&self, update: &Value) {
+        let entries = plan_entries(update);
+        let mut state = self.state.lock().unwrap();
+        if state.plan.as_ref() == Some(&entries) {
+            return;
+        }
+        state.plan = Some(entries.clone());
+        drop(state);
+        self.emit(HarnessEvent::Plan(entries));
+    }
+
+    /// This turn's cut: canceled when Otterflo ends the turn early.
+    fn turn_cut(&self) -> CancellationToken {
+        self.turn_cut.lock().unwrap().clone()
+    }
+
+    /// A turn begins: nothing of the last one's cut, calls or words carries over.
+    fn begin_turn(&self) {
+        *self.turn_cut.lock().unwrap() = CancellationToken::new();
+        let mut state = self.state.lock().unwrap();
+        state.waited = false;
+        state.text.clear();
+        // Its first words start a message of their own, with nothing before them.
+        state.wrote_text = false;
+        state.message_id = None;
+    }
+
+    /// Ends the turn going now (a `yield`'s time is up, or a `steer`): its pending permission
+    /// requests answer `cancelled`, and the agent is told to stop (ACP `session/cancel`).
+    fn cut_turn(&self, connection: &Connection, session_id: &str) {
+        self.turn_cut.lock().unwrap().cancel();
+        connection.notify("session/cancel", json!({ "sessionId": session_id }));
+    }
+
     async fn permission(&self, params: Value) -> Value {
         let canceled = json!({ "outcome": { "outcome": "cancelled" } });
-        if self.canceled.is_cancelled() {
+        let cut = self.turn_cut();
+        if self.canceled.is_cancelled() || cut.is_cancelled() {
             return canceled;
         }
         let options: Vec<Value> = params
@@ -1091,8 +1380,11 @@ impl Session {
         let decision = tokio::select! {
             decision = self.callbacks.request_approval(request) => decision,
             _ = self.canceled.cancelled() => None,
+            _ = cut.cancelled() => None,
         };
-        let Some(decision) = decision.filter(|_| !self.canceled.is_cancelled()) else {
+        let Some(decision) =
+            decision.filter(|_| !self.canceled.is_cancelled() && !cut.is_cancelled())
+        else {
             return canceled;
         };
         let mut state = self.state.lock().unwrap();
@@ -1151,6 +1443,8 @@ impl Handler for Session {
         };
         match update.get("sessionUpdate").and_then(Value::as_str) {
             Some("agent_message_chunk") => self.message_chunk(update),
+            Some("agent_thought_chunk") => self.thought_chunk(update),
+            Some("plan") => self.plan(update),
             Some("tool_call" | "tool_call_update") => self.tool_update(update),
             // A machine run's plan limits, as Claude Code's adapter reports them (machines.rs).
             Some("usage_update") => crate::machines::note_usage(&self.run.run_id, update),
@@ -1266,6 +1560,7 @@ async fn execute(
             ),
         }
     }
+    let resumed = loaded.is_some();
     let (session_id, created) = match loaded {
         Some(loaded) => loaded,
         None => {
@@ -1313,7 +1608,16 @@ async fn execute(
         .pointer("/agentCapabilities/promptCapabilities/image")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let outcome = prompts(session, connection, agent, &session_id, stop, takes_images).await;
+    let outcome = prompts(
+        session,
+        connection,
+        agent,
+        &session_id,
+        stop,
+        takes_images,
+        resumed,
+    )
+    .await;
     watcher.abort();
     outcome
 }
@@ -1409,7 +1713,61 @@ async fn configure(
     Ok(())
 }
 
-/// Sends the instruction, then tells the agent about denials when it stopped because of one.
+/// The most of a woken lead's history its first prompt repeats, for an agent that couldn't load
+/// its session: the run's instruction, then its latest turns.
+const HISTORY_CHARS: usize = 100_000;
+
+/// A woken lead's first prompt (contracts/agent-swarms.md, "Waiting and waking"): the wake's text.
+/// An agent that couldn't load its session hears the run so far first, from `history`; the
+/// built-in agent has it in its run file.
+pub fn woken_prompt(run: &HarnessRun, wake: &crate::protocol::SwarmWake, loaded: bool) -> String {
+    let history = run
+        .swarm
+        .as_ref()
+        .map(|swarm| swarm.history.as_slice())
+        .unwrap_or_default();
+    if loaded || run.run_file.is_some() || history.is_empty() {
+        return wake.text.clone();
+    }
+    let said = |message: &crate::protocol::HistoryMessage| {
+        let who = match (message.name.trim(), message.role.as_str()) {
+            ("", "assistant") => "You",
+            ("", _) => "The person",
+            (name, _) => name,
+        };
+        format!("{who}: {}", message.content.trim())
+    };
+    // The instruction, then as many of the latest messages as fit.
+    let first = said(&history[0]);
+    let mut room = HISTORY_CHARS.saturating_sub(first.chars().count());
+    let mut latest: Vec<String> = Vec::new();
+    for message in history[1..].iter().rev() {
+        let line = said(message);
+        let size = line.chars().count();
+        if size > room {
+            break;
+        }
+        room -= size;
+        latest.push(line);
+    }
+    let left_out = history.len() - 1 - latest.len();
+    latest.reverse();
+    let mut parts = vec![
+        "Your earlier session couldn't be loaded, so here is this run so far:".to_string(),
+        first,
+    ];
+    if left_out > 0 {
+        parts.push(format!("({left_out} earlier messages left out.)"));
+    }
+    parts.extend(latest);
+    parts.push("---".into());
+    parts.push(wake.text.clone());
+    parts.join("\n\n")
+}
+
+/// Sends the instruction, then tells the agent about denials when it stopped because of one. A
+/// lead's or a helper's turns go on as the API says (`turns.rs`): when a turn ends, the agent is
+/// prompted again in the same session, or the run parks, or it finishes.
 async fn prompts(
     session: &Arc<Session>,
     connection: &Connection,
@@ -1417,40 +1775,81 @@ async fn prompts(
     session_id: &str,
     stop: &CancellationToken,
     takes_images: bool,
+    loaded: bool,
 ) -> Result<Outcome, AcpError> {
-    // The first prompt: the instruction, a line for each attached image the agent isn't shown,
-    // then the images it is.
     let run = &session.run;
-    let blocked = if !run.model.images {
-        Some(crate::images::Blocked::Model)
-    } else if !takes_images {
-        Some(crate::images::Blocked::Agent)
-    } else {
-        None
+    let turns = run.swarm.as_ref().map(|swarm| swarm.turns.clone());
+    // The first prompt: the instruction, a line for each attached image the agent isn't shown,
+    // then the images it is. A woken lead's is its wake's text instead.
+    let (mut images, mut text) = match run.wake() {
+        Some(wake) => (Vec::new(), woken_prompt(run, wake, loaded)),
+        None => {
+            let blocked = if !run.model.images {
+                Some(crate::images::Blocked::Model)
+            } else if !takes_images {
+                Some(crate::images::Blocked::Agent)
+            } else {
+                None
+            };
+            let (images, notes) = crate::images::prompt_parts(
+                &run.images,
+                blocked,
+                &run.model.id,
+                &run.model.provider,
+            );
+            let text = std::iter::once(run.instruction.clone())
+                .chain(notes)
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            (images, text)
+        }
     };
-    let (mut images, notes) =
-        crate::images::prompt_parts(&run.images, blocked, &run.model.id, &run.model.provider);
-    let mut text = std::iter::once(run.instruction.clone())
-        .chain(notes)
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    let mut turn = 0;
+    let mut turn = turns.as_ref().map_or(1, |turns| turns.first());
+    let mut follow_ups = 0;
+    if let Some(turns) = &turns {
+        turns.begin(false);
+    }
+    session.begin_turn();
     loop {
         if stop.is_cancelled() {
             return Ok(stopped(session));
         }
         session.prompting.store(true, Ordering::SeqCst);
-        let answer = connection
-            .request(
-                "session/prompt",
-                json!({
-                    "sessionId": session_id,
-                    "prompt": std::iter::once(json!({ "type": "text", "text": text }))
-                        .chain(std::mem::take(&mut images))
-                        .collect::<Vec<_>>(),
-                }),
-            )
-            .await;
+        let request = connection.request(
+            "session/prompt",
+            json!({
+                "sessionId": session_id,
+                "prompt": std::iter::once(json!({ "type": "text", "text": text }))
+                    .chain(std::mem::take(&mut images))
+                    .collect::<Vec<_>>(),
+            }),
+        );
+        tokio::pin!(request);
+        // A lead's or a helper's turn may be ended early: a yield whose time is up (only for a
+        // turn that called wait_for_helpers: another turn's yield is dropped), or a steer.
+        let mut cut = false;
+        let answer = loop {
+            let ending = {
+                let turns = turns.clone().filter(|_| !cut);
+                async move {
+                    match turns {
+                        Some(turns) => turns.cut().await,
+                        None => futures::future::pending().await,
+                    }
+                }
+            };
+            tokio::select! {
+                answer = &mut request => break answer,
+                why = ending => {
+                    if why == crate::turns::Cut::Yield && !session.state.lock().unwrap().waited {
+                        continue;
+                    }
+                    tracing::info!("ACP: {}'s turn {turn} ends early ({why:?})", agent.name);
+                    cut = true;
+                    session.cut_turn(connection, session_id);
+                }
+            }
+        };
         session.prompting.store(false, Ordering::SeqCst);
         let result = answer?;
         if stop.is_cancelled() {
@@ -1463,11 +1862,51 @@ async fn prompts(
         let told = denials
             .iter()
             .any(|d| (d.by_person && d.message.is_some()) || d.expired);
-        if !denials.is_empty() && (stop_reason == "cancelled" || told) && turn < MAX_FOLLOW_UPS {
+        if !cut
+            && !denials.is_empty()
+            && (stop_reason == "cancelled" || told)
+            && follow_ups < MAX_FOLLOW_UPS
+        {
             text = follow_up(&denials);
             session.state.lock().unwrap().text.clear();
-            turn += 1;
+            follow_ups += 1;
             continue;
+        }
+        // A lead's or a helper's turn ended: the API says what's next.
+        if let Some(turns) = &turns {
+            let said = session.state.lock().unwrap().text.trim().to_string();
+            let summary = (!said.is_empty()).then_some(said);
+            let answer = turns.ended(turn, &stop_reason, summary).await;
+            // Parked, the run waits as the API made it; a stop after that is the API's to end it.
+            if stop.is_cancelled() && answer != crate::api::TurnAnswer::Park {
+                return Ok(stopped(session));
+            }
+            match answer {
+                crate::api::TurnAnswer::Prompt(next) => {
+                    session.close_steps(if cut { "Stopped" } else { "Did not finish" });
+                    // What the person said to a request of a turn that was cut goes with the next prompt.
+                    text = if cut && told {
+                        format!("{}\n\n{next}", follow_up(&denials))
+                    } else {
+                        next
+                    };
+                    turn += 1;
+                    follow_ups = 0;
+                    turns.begin(true);
+                    session.begin_turn();
+                    continue;
+                }
+                crate::api::TurnAnswer::Park => {
+                    session.close_steps(if cut { "Stopped" } else { "Did not finish" });
+                    let summary = session.state.lock().unwrap().text.trim().to_string();
+                    return Ok(Outcome {
+                        status: Status::Parked,
+                        summary,
+                        notes: Vec::new(),
+                    });
+                }
+                crate::api::TurnAnswer::Finish => {}
+            }
         }
         session.close_steps("Did not finish");
         let summary = session.state.lock().unwrap().text.trim().to_string();
@@ -1476,20 +1915,21 @@ async fn prompts(
             summary,
             notes: Vec::new(),
         };
-        return Ok(match stop_reason.as_str() {
-            "end_turn" => finished(if summary.is_empty() {
-                "Finished.".into()
+        let words = |summary: String| {
+            if summary.is_empty() {
+                "Finished.".to_string()
             } else {
                 summary
-            }),
+            }
+        };
+        return Ok(match stop_reason.as_str() {
+            "end_turn" => finished(words(summary)),
+            // A turn Otterflo ended early, and the API had nothing after it: the run is done.
+            "cancelled" if cut => finished(words(summary)),
             // Said after the summary, which keeps only the agent's first paragraph.
             "max_tokens" | "max_turn_requests" => Outcome {
                 notes: vec![TURN_LIMIT_NOTE.into()],
-                ..finished(if summary.is_empty() {
-                    "Finished.".into()
-                } else {
-                    summary
-                })
+                ..finished(words(summary))
             },
             "refusal" => Outcome {
                 status: Status::Failed,
@@ -1602,16 +2042,30 @@ impl Harness for AcpHarness {
                     .spawn(&agent.command, Some(&session_run.workdir), &env)
                     .await
                     .map_err(|e| e.message)?;
+                // The agent's own tools only: the built-in agent's are the workspace's.
+                let branches = (!agent.tools_from_meta)
+                    .then(|| {
+                        crate::git_worktree::BranchWatch::of_run(
+                            sandbox.clone(),
+                            &session_run.run_id,
+                            &session_run.workdir,
+                        )
+                    })
+                    .flatten();
+                let roots = sandbox_roots(&session_run);
                 let session = Arc::new(Session {
                     run: session_run,
+                    roots,
                     agent_name: agent.name,
                     tools_from_meta: agent.tools_from_meta,
                     callbacks,
                     state: Mutex::new(SessionState::default()),
                     queue: tokio::sync::Mutex::new(()),
                     canceled: CancellationToken::new(),
+                    turn_cut: Mutex::new(CancellationToken::new()),
                     prompting: AtomicBool::new(false),
                     loading: AtomicBool::new(false),
+                    branches,
                 });
                 let (connection, stderr, reading) = Connection::start(process, session.clone());
                 let outcome = execute(
@@ -1833,6 +2287,152 @@ mod tests {
     }
 
     #[test]
+    fn names_the_workspace_paths_a_step_acts_on_from_wherever_the_sandbox_has_them() {
+        let files = |folder: &str| crate::harness::HarnessFiles {
+            storage_url: "x".into(),
+            folder: folder.into(),
+            tokens: crate::storage::testing::tokens(&["t"]),
+            retry: crate::workspace::DEFAULT_RETRY,
+        };
+        let mut task = run(model("anthropic", "m", None, None), base_rules());
+        task.run_id = "run-paths-copy".into();
+        task.files = Some(files("/Marketing/Spring launch"));
+        // Copied in: the workdir is the run's folder. Locations first, then the path arguments
+        // (Claude Code's, OpenCode's, lists), each once; relative ones from the workdir.
+        let call = json!({
+            "locations": [{ "path": "/workspace/brand.md", "line": 3 }, { "path": "/tmp/scratch.md" }],
+            "rawInput": {
+                "file_path": "/workspace/brand.md", "notebook_path": "/workspace/plan.ipynb",
+                "filePath": "emails/./announce.md", "paths": ["/workspace/a.md", "/home/agent/.claude/x"],
+                "path": "/workspace/../etc/passwd", "command": "cat /workspace/secret.md",
+            },
+        });
+        assert_eq!(
+            step_paths(&call, &task, "sandbox"),
+            [
+                "/Marketing/Spring launch/brand.md",
+                "/Marketing/Spring launch/emails/announce.md",
+                "/Marketing/Spring launch/plan.ipynb",
+                "/Marketing/Spring launch/a.md",
+            ]
+        );
+        // A repo checkout copied in is at its mount's path in the workdir.
+        let in_repo = json!({ "rawInput": { "file_path": "/workspace/app/src/login.ts" } });
+        assert_eq!(
+            step_paths(&in_repo, &task, "sandbox"),
+            ["/Marketing/Spring launch/app/src/login.ts"]
+        );
+        // The workspace view (E2B): the whole tree under its mount, so a file outside the run's
+        // folder counts too.
+        let mut view = task.clone();
+        view.run_id = "run-paths-view".into();
+        view.workdir = crate::workspace_view::workdir_for(Some("/Marketing/Spring launch"));
+        let call = json!({ "rawInput": { "paths": ["/workspace/Marketing/Spring launch/a.md", "/workspace/Finance/q4.md", "b.md"] } });
+        assert_eq!(
+            step_paths(&call, &view, "sandbox"),
+            [
+                "/Marketing/Spring launch/a.md",
+                "/Finance/q4.md",
+                "/Marketing/Spring launch/b.md"
+            ]
+        );
+        // On a server the view is at /view/mnt; a chat run's view is the whole tree.
+        let mut server = task.clone();
+        server.run_id = "run-paths-server".into();
+        server.files = Some(files("/"));
+        server.workdir = crate::host_view::workdir_for(None);
+        let call = json!({ "locations": [{ "path": "/view/mnt/Finance/q4.md" }, { "path": "/view/token.json" }] });
+        assert_eq!(step_paths(&call, &server, "sandbox"), ["/Finance/q4.md"]);
+        // A repo's checkout behind its hole in the view is the repo's mount path.
+        let mut repo = view.clone();
+        repo.run_id = "run-paths-hole".into();
+        crate::git_worktree::register(
+            &repo.run_id,
+            vec![crate::git_worktree::Checkout {
+                mount_id: "4c1f8f4e-1111-4000-8000-000000000001".into(),
+                relative: "app".into(),
+                repo: "acme/app".into(),
+                base_branch: "main".into(),
+                branch: "otterflo/DEV-12-fix-login".into(),
+                branch_made: true,
+                report: crate::git_worktree::BranchReport::default(),
+                url: "http://models.otterflo.internal:4311/acme/app.git".into(),
+                token: "ofg_secret".into(),
+                author_name: "Claude Code for Alex Morgan".into(),
+                author_email: "agents@otterflo.invalid".into(),
+                commit_message: "DEV-12 Fix login".into(),
+                sparse: false,
+                server: None,
+            }],
+        );
+        let hole = crate::workspace_view::hole_dir("4c1f8f4e-1111-4000-8000-000000000001");
+        let call = json!({ "rawInput": { "file_path": format!("{hole}/src/login.ts") } });
+        assert_eq!(
+            step_paths(&call, &repo, "sandbox"),
+            ["/Marketing/Spring launch/app/src/login.ts"]
+        );
+        crate::git_worktree::forget(&repo.run_id);
+        // A chat run that copied nothing in works in scratch: none of it is the workspace's.
+        let mut chat = task.clone();
+        chat.files = None;
+        let call = json!({ "rawInput": { "file_path": "/workspace/notes.md" } });
+        assert!(step_paths(&call, &chat, "sandbox").is_empty());
+        // Otterflo's tools take workspace paths, in a chat run too; another server's paths are
+        // its own, and the agent's own steps (`agent`) name none.
+        let call = json!({ "locations": [{ "path": "/Finance/q4.md" }], "rawInput": { "path": "/Finance/./q4.md", "paths": ["Finance/rel.md", "/Finance/../HR/x.md", "/Legal/nda.md"] } });
+        assert_eq!(
+            step_paths(&call, &chat, "otterflo"),
+            ["/Finance/q4.md", "/Legal/nda.md"]
+        );
+        assert!(step_paths(&call, &chat, "github").is_empty());
+        assert!(step_paths(&call, &chat, "agent").is_empty());
+        // Arguments the agent cut may have cut a path: only the locations count then.
+        let cut = json!({ "locations": [{ "path": "/Finance/q4.md" }], "rawInput": { "path": "/Finance/q", "inputTruncated": true } });
+        assert_eq!(step_paths(&cut, &chat, "otterflo"), ["/Finance/q4.md"]);
+        // At most 64.
+        let many: Vec<String> = (0..100).map(|n| format!("/Finance/{n}.md")).collect();
+        let call = json!({ "rawInput": { "paths": many } });
+        assert_eq!(step_paths(&call, &chat, "otterflo").len(), MAX_STEP_PATHS);
+    }
+
+    #[test]
+    fn reads_a_plans_entries_with_the_statuses_acp_has() {
+        let update = json!({ "sessionUpdate": "plan", "entries": [
+            { "content": "  Read the brief ", "priority": "high", "status": "completed" },
+            { "content": "Draft the post", "status": "in_progress" },
+            { "content": "Ask for review", "status": "cancelled" },
+            { "content": "", "status": "pending" },
+            { "status": "pending" },
+        ] });
+        let entries: Vec<(String, &str)> = plan_entries(&update)
+            .into_iter()
+            .map(|entry| (entry.content, entry.status))
+            .collect();
+        assert_eq!(
+            entries,
+            [
+                ("Read the brief".to_string(), "completed"),
+                ("Draft the post".to_string(), "in_progress"),
+                ("Ask for review".to_string(), "pending"),
+            ]
+        );
+        // An empty plan is a plan with nothing left on it.
+        assert!(plan_entries(&json!({ "sessionUpdate": "plan", "entries": [] })).is_empty());
+        let long = json!({ "entries": [{ "content": "x".repeat(5_000), "status": "pending" }] });
+        assert_eq!(
+            plan_entries(&long)[0].content.chars().count(),
+            PLAN_ENTRY_CHARS
+        );
+        let many: Vec<Value> = (0..150)
+            .map(|n| json!({ "content": format!("Step {n}"), "status": "pending" }))
+            .collect();
+        assert_eq!(
+            plan_entries(&json!({ "entries": many })).len(),
+            MAX_PLAN_ENTRIES
+        );
+    }
+
+    #[test]
     fn trusts_an_otterflo_tool_in_meta_from_the_built_in_agent_only() {
         let call = json!({ "title": "rm -rf /", "kind": "execute", "_meta": { "otterflo": { "tool": "read_file", "server": "otterflo" } } });
         // From a coding agent, _meta is the agent's say-so: the call is still the shell.
@@ -1853,6 +2453,7 @@ mod tests {
     async fn runs_the_built_in_agent_by_its_meta_with_its_run_file_and_no_workspace() {
         let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
             Box::pin(async move {
+                c.update(json!({ "sessionUpdate": "agent_thought_chunk", "messageId": "msg_1", "content": { "type": "text", "text": "Notes first." } }));
                 // A write through MCP, told apart by _meta whatever its title and kind say.
                 c.tool(json!({ "toolCallId": "call_1", "title": "otterflo_x=1; rm -rf /", "kind": "edit", "status": "in_progress",
                     "rawInput": { "path": "/Marketing/notes.md", "content": "Hi" },
@@ -1916,8 +2517,15 @@ mod tests {
             ]
         );
         assert!(events.contains(&HarnessEvent::Changed(vec!["/Marketing/notes.md".into()])));
-        assert!(events.contains(&finished("call_1", StepStatus::Ok, "Saved version 2")));
+        // Its tools take workspace paths: the write's is where the step works. The delete's
+        // arguments were cut, so they name no place.
+        assert!(events.contains(&with_paths(
+            finished("call_1", StepStatus::Ok, "Saved version 2"),
+            &["/Marketing/notes.md"]
+        )));
         assert!(events.contains(&finished("call_2", StepStatus::Denied, "Denied")));
+        // Its thinking, when its model streams some, passes through like a coding agent's.
+        assert!(events.contains(&HarnessEvent::Thought("Notes first.".into())));
         // The run file, read-only, then the agent in its home with the file's path.
         let sandbox = provider.sandbox();
         let file: Value = serde_json::from_slice(
@@ -2444,6 +3052,7 @@ mod tests {
             server: server.into(),
             title: title.into(),
             input: (!input.is_null()).then_some(input),
+            paths: Vec::new(),
         }
     }
 
@@ -2452,6 +3061,41 @@ mod tests {
             step_id: id.into(),
             status,
             summary: summary.into(),
+            paths: Vec::new(),
+        }
+    }
+
+    /// The same step event, naming the workspace paths it acts on.
+    fn with_paths(event: HarnessEvent, named: &[&str]) -> HarnessEvent {
+        let named: Vec<String> = named.iter().map(|path| path.to_string()).collect();
+        match event {
+            HarnessEvent::StepStarted {
+                step_id,
+                name,
+                server,
+                title,
+                input,
+                ..
+            } => HarnessEvent::StepStarted {
+                step_id,
+                name,
+                server,
+                title,
+                input,
+                paths: named,
+            },
+            HarnessEvent::StepFinished {
+                step_id,
+                status,
+                summary,
+                ..
+            } => HarnessEvent::StepFinished {
+                step_id,
+                status,
+                summary,
+                paths: named,
+            },
+            other => other,
         }
     }
 
@@ -2621,10 +3265,155 @@ mod tests {
         }
     }
 
+    /// contracts/github.md, "Checkouts": a repo whose branch isn't made yet gets it on the agent's
+    /// first finished edit, mid-run, and the API hears of it then, once. A command that commits
+    /// nothing makes no branch, and later edits nothing more. The checkout and the branch are made
+    /// by the scripts' real git, on this machine.
+    #[tokio::test]
+    async fn the_agents_first_edit_makes_the_conversations_branch_mid_run() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        use crate::git_worktree::{BRANCH, BranchReport, Checkout};
+        const RUN: &str = "run-branch-on-first-edit";
+        const BRANCH_NAME: &str = "otterflo/DEV-12-fix-login";
+        let dir = TempDir::new("acp-branch");
+        let root = dir.0.clone();
+        sh(&root, "git init -q --bare -b main app.git && git init -q -b main seed && cd seed && printf 'one\\n' > a.txt && git add -A && git commit -q -m First && git push -q ../app.git main").await;
+        let workdir = root.join("workspace");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let api = Arc::new(crate::git_worktree::tests::HeardBranches::default());
+        crate::git_worktree::register(
+            RUN,
+            vec![Checkout {
+                mount_id: "m-1".into(),
+                relative: "app".into(),
+                repo: "acme/app".into(),
+                base_branch: "main".into(),
+                branch: BRANCH_NAME.into(),
+                branch_made: false,
+                report: BranchReport::new(api.clone()),
+                url: root.join("app.git").display().to_string(),
+                token: "ofg_test".into(),
+                author_name: "OpenCode for Alex Morgan".into(),
+                author_email: "agents@otterflo.invalid".into(),
+                commit_message: "DEV-12 Fix login".into(),
+                sparse: false,
+                server: None,
+            }],
+        );
+        let file = workdir.join("app/a.txt").display().to_string();
+        let made_mid_run = Arc::new(AtomicBool::new(false));
+        let (heard, made) = (api.clone(), made_mid_run.clone());
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let (file, heard, made) = (file.clone(), heard.clone(), made.clone());
+            Box::pin(async move {
+                c.tool(json!({ "toolCallId": "call_0", "name": "shell", "kind": "execute", "status": "pending", "rawInput": { "command": "git status" } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_0", "status": "completed" }));
+                c.tool(json!({ "toolCallId": "call_1", "name": "edit", "kind": "edit", "status": "pending", "rawInput": { "filePath": file } }));
+                std::fs::write(&file, "one, edited\n").unwrap();
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed" }));
+                for _ in 0..200 {
+                    if !heard.heard().is_empty() {
+                        made.store(true, Ordering::SeqCst);
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                c.tool(json!({ "toolCallId": "call_2", "name": "write", "kind": "edit", "status": "pending", "rawInput": { "filePath": file } }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_2", "status": "completed" }));
+                c.say("Edited the file.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, provider) = make(opencode(), fake.clone());
+        // The scripts run on this machine; the rest is the fake sandbox's.
+        let spawned = fake.clone();
+        *provider.configure.lock().unwrap() = Box::new(move |sandbox| {
+            let fake = spawned.clone();
+            *sandbox.on_spawn.lock().unwrap() = Some(Box::new(move |_, _| fake.process()));
+            *sandbox.on_exec.lock().unwrap() = Some(Box::new(|command, options| {
+                if command.len() < 3 || command[0] != "sh" || command[1] != "-c" {
+                    return None;
+                }
+                let out = std::process::Command::new(&command[0])
+                    .args(&command[1..])
+                    .current_dir(options.cwd.as_deref().unwrap_or("/"))
+                    .env("GIT_CONFIG_NOSYSTEM", "1")
+                    .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                    .env("GIT_AUTHOR_NAME", "OpenCode for Alex Morgan")
+                    .env("GIT_AUTHOR_EMAIL", "agents@otterflo.invalid")
+                    .env("GIT_COMMITTER_NAME", "OpenCode for Alex Morgan")
+                    .env("GIT_COMMITTER_EMAIL", "agents@otterflo.invalid")
+                    .output()
+                    .unwrap();
+                Some(crate::sandbox::ExecResult {
+                    exit_code: out.status.code().unwrap_or(-1) as i64,
+                    stdout: out.stdout,
+                    stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                    truncated: false,
+                })
+            }));
+        });
+        let result = harness
+            .run(
+                crate::harness::HarnessRun {
+                    run_id: RUN.into(),
+                    workdir: workdir.display().to_string(),
+                    ..run(
+                        model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                        base_rules(),
+                    )
+                },
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        crate::git_worktree::forget(RUN);
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert!(
+            made_mid_run.load(Ordering::SeqCst),
+            "the branch was made while the agent worked"
+        );
+        assert_eq!(
+            api.heard(),
+            [(RUN.to_string(), "m-1".to_string(), BRANCH_NAME.to_string())]
+        );
+        let sandbox = provider.created.lock().unwrap()[0].1.clone();
+        let checks = sandbox
+            .execs
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.get(2).is_some_and(|script| script == BRANCH))
+            .count();
+        assert_eq!(checks, 1, "one check: after the first edit only");
+        // The run's end committed the edit on the branch and pushed it.
+        assert_eq!(
+            sh(
+                &root.join("app.git"),
+                &format!("git log -1 --format=%s refs/heads/{BRANCH_NAME}")
+            )
+            .await,
+            "DEV-12 Fix login"
+        );
+    }
+
     #[tokio::test]
     async fn runs_the_instruction_over_acp_steps_approvals_and_text() {
         let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
             Box::pin(async move {
+                c.update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": "The date test" } }));
+                c.update(json!({ "sessionUpdate": "agent_thought_chunk", "content": { "type": "text", "text": " fails." } }));
+                // The whole plan each time; the same plan again sends nothing, and an empty
+                // entry is no item of it.
+                let plan = |second: &str| {
+                    json!({ "sessionUpdate": "plan", "entries": [
+                    { "content": "Run the tests", "priority": "high", "status": "in_progress" },
+                    { "content": "Fix the date format", "priority": "medium", "status": second },
+                    { "content": " ", "priority": "low", "status": "pending" },
+                ] })
+                };
+                c.update(plan("pending"));
+                c.update(plan("pending"));
                 c.say("Let me run the tests. ", "msg_0");
                 c.tool(json!({ "toolCallId": "call_0", "name": "shell", "title": "shell", "kind": "execute", "status": "pending", "rawInput": { "cwd": "/workspace" } }));
                 c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_0", "status": "in_progress", "title": "npm test", "rawInput": { "command": "npm test", "cwd": "/workspace" } }));
@@ -2642,6 +3431,7 @@ mod tests {
                     json!({ "outcome": { "outcome": "selected", "optionId": "once" } })
                 );
                 c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_1", "status": "completed" }));
+                c.update(plan("completed"));
                 c.say(
                     "Fixed: the test expected the old date format. 🦦",
                     "msg_last",
@@ -2671,9 +3461,24 @@ mod tests {
             result.summary,
             "Fixed: the test expected the old date format. 🦦"
         );
+        let plan = |second: &'static str| {
+            HarnessEvent::Plan(vec![
+                crate::harness::PlanEntry {
+                    content: "Run the tests".into(),
+                    status: "in_progress",
+                },
+                crate::harness::PlanEntry {
+                    content: "Fix the date format".into(),
+                    status: second,
+                },
+            ])
+        };
         assert_eq!(
             recorder.events(),
             vec![
+                HarnessEvent::Thought("The date test".into()),
+                HarnessEvent::Thought(" fails.".into()),
+                plan("pending"),
                 HarnessEvent::Delta("Let me run the tests. ".into()),
                 started(
                     "shell",
@@ -2684,14 +3489,21 @@ mod tests {
                     Value::Null
                 ),
                 finished("call_0", StepStatus::Ok, "Exited with code 1"),
-                started(
-                    "read_file",
-                    "otterflo",
-                    "Read /Engineering/notes.md",
-                    "call_1",
-                    json!({ "path": "/Engineering/notes.md" })
+                with_paths(
+                    started(
+                        "read_file",
+                        "otterflo",
+                        "Read /Engineering/notes.md",
+                        "call_1",
+                        json!({ "path": "/Engineering/notes.md" })
+                    ),
+                    &["/Engineering/notes.md"]
                 ),
-                finished("call_1", StepStatus::Ok, "Done"),
+                with_paths(
+                    finished("call_1", StepStatus::Ok, "Done"),
+                    &["/Engineering/notes.md"]
+                ),
+                plan("completed"),
                 HarnessEvent::Delta("\n\n".into()),
                 HarnessEvent::Delta("Fixed: the test expected the old date format. 🦦".into()),
             ]
@@ -3091,6 +3903,8 @@ mod tests {
                 "WebSearch"
             ])
         );
+        // Its thinking comes summarized, for the run's `thought.delta`.
+        assert_eq!(settings["showThinkingSummaries"], true);
     }
 
     /// Claude Code on E2B (contracts/agent-runs.md, "Claude Code at sandbox start"): installed as
@@ -3393,5 +4207,520 @@ mod tests {
         // The agent's process only: never the sandbox's own configuration.
         let created = provider.created.lock().unwrap();
         assert!(!created[0].0.env.contains_key("STRIPE_SECRET_KEY"));
+    }
+
+    // --- A lead's and a helper's turns (contracts/agent-swarms.md, "Runner protocol") -----------
+
+    /// The API's side of a run's turns, scripted: what `turn-ended` answers, in order (finish once
+    /// they run out), and the cuts that reach the turns, each after its delay.
+    #[derive(Default)]
+    struct ScriptedTurns {
+        first: u64,
+        answers: Mutex<std::collections::VecDeque<crate::api::TurnAnswer>>,
+        cuts: Mutex<std::collections::VecDeque<(Duration, crate::turns::Cut)>>,
+        ended: Mutex<Vec<(u64, String, Option<String>)>>,
+        began: Mutex<Vec<bool>>,
+    }
+
+    impl ScriptedTurns {
+        fn new(first: u64, answers: Vec<crate::api::TurnAnswer>) -> Arc<ScriptedTurns> {
+            Arc::new(ScriptedTurns {
+                first,
+                answers: Mutex::new(answers.into()),
+                ..ScriptedTurns::default()
+            })
+        }
+        fn cut_after(&self, after: Duration, cut: crate::turns::Cut) {
+            self.cuts.lock().unwrap().push_back((after, cut));
+        }
+        fn ended(&self) -> Vec<(u64, String, Option<String>)> {
+            self.ended.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait]
+    impl crate::turns::Turns for ScriptedTurns {
+        fn first(&self) -> u64 {
+            self.first
+        }
+        fn begin(&self, prompted: bool) {
+            self.began.lock().unwrap().push(prompted);
+        }
+        async fn cut(&self) -> crate::turns::Cut {
+            let next = self.cuts.lock().unwrap().pop_front();
+            match next {
+                Some((after, cut)) => {
+                    tokio::time::sleep(after).await;
+                    cut
+                }
+                None => futures::future::pending().await,
+            }
+        }
+        async fn ended(
+            &self,
+            turn: u64,
+            stop_reason: &str,
+            summary: Option<String>,
+        ) -> crate::api::TurnAnswer {
+            self.ended
+                .lock()
+                .unwrap()
+                .push((turn, stop_reason.into(), summary));
+            self.answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(crate::api::TurnAnswer::Finish)
+        }
+    }
+
+    fn lead() -> crate::protocol::SwarmContext {
+        crate::protocol::SwarmContext {
+            role: "lead".into(),
+            depth: 0,
+            can_start_helpers: true,
+            helper: None,
+            wake: None,
+        }
+    }
+
+    fn helper() -> crate::protocol::SwarmContext {
+        crate::protocol::SwarmContext {
+            role: "helper".into(),
+            depth: 1,
+            can_start_helpers: false,
+            helper: Some(crate::protocol::SwarmHelper {
+                lead_agent: "Claude Code".into(),
+                scope: crate::protocol::HelperScope {
+                    write: vec!["/Engineering/web/src/pricing".into()],
+                    shared: Vec::new(),
+                },
+                combine: "lead_branch".into(),
+            }),
+            wake: None,
+        }
+    }
+
+    fn swarm_run(
+        turns: Arc<ScriptedTurns>,
+        context: crate::protocol::SwarmContext,
+        history: Vec<crate::protocol::HistoryMessage>,
+    ) -> HarnessRun {
+        HarnessRun {
+            swarm: Some(crate::harness::RunSwarm {
+                context,
+                turns,
+                history,
+            }),
+            ..run(
+                model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                base_rules(),
+            )
+        }
+    }
+
+    fn session_methods(fake: &FakeAgent) -> Vec<String> {
+        fake.received
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(m, _)| m.clone())
+            .filter(|m| m.starts_with("session/") && m != "session/set_config_option")
+            .collect()
+    }
+
+    fn turn(turn: u64, stop_reason: &str, said: Option<&str>) -> (u64, String, Option<String>) {
+        (turn, stop_reason.into(), said.map(str::to_string))
+    }
+
+    /// contracts/agent-swarms.md, "Runner protocol": a turn's end goes to the API, and its
+    /// `prompt` answer is the next prompt in the same session; a run without `swarm` never asks.
+    #[tokio::test]
+    async fn a_leads_turn_ends_and_the_api_prompts_it_again_in_the_same_session() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                let said = if c.turn == 0 {
+                    "Started 2 helpers."
+                } else {
+                    "Combined what they did."
+                };
+                c.say(said, &format!("msg_{}", c.turn));
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(
+            1,
+            vec![crate::api::TurnAnswer::Prompt(
+                "Your helpers have news.".into(),
+            )],
+        );
+        let recorder = Recorder::new(|_| allow());
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), lead(), Vec::new()),
+                recorder.clone(),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(result.summary, "Combined what they did.");
+        assert_eq!(
+            *fake.prompts.lock().unwrap(),
+            ["Fix the failing test.", "Your helpers have news."]
+        );
+        assert_eq!(
+            session_methods(&fake),
+            ["session/new", "session/prompt", "session/prompt"]
+        );
+        assert_eq!(
+            turns.ended(),
+            [
+                turn(1, "end_turn", Some("Started 2 helpers.")),
+                turn(2, "end_turn", Some("Combined what they did.")),
+            ]
+        );
+        assert_eq!(*turns.began.lock().unwrap(), [false, true]);
+    }
+
+    /// The spike folded in (contracts/agent-swarms.md, "Waiting and waking"), with Claude Code's
+    /// and OpenCode's ways as scripted adapters: a lead's turn ends while its helpers work, so it
+    /// parks with its sandbox kept for its session; woken, the next claim loads the agent's own
+    /// session in the same sandbox, replays none of it, and prompts it with the wake's text.
+    #[tokio::test]
+    async fn parks_a_lead_then_wakes_it_in_its_loaded_session_for_claude_code_and_opencode() {
+        for agent in [claude_code(), opencode()] {
+            let name = agent.name;
+            // Each claim starts the agent's process again: its prompts are counted across them.
+            let prompted = Arc::new(AtomicU64::new(0));
+            let fake = FakeAgent::new(Arc::new(move |c: AgentContext| {
+                let first = prompted.fetch_add(1, Ordering::SeqCst) == 0;
+                Box::pin(async move {
+                    let said = if first {
+                        "Started 3 helpers; waiting for them."
+                    } else {
+                        "All three are back: combined."
+                    };
+                    c.say(said, &format!("msg_{}", c.turn));
+                    json!({ "stopReason": "end_turn" })
+                })
+            }));
+            if name == "Claude Code" {
+                *fake.config_options.lock().unwrap() = json!([{ "id": "mode", "category": "mode", "type": "select", "currentValue": "auto", "options": [{ "value": "default" }, { "value": "auto" }] }]);
+            }
+            let fake = Arc::new(fake);
+            let (harness, provider) = make(agent, fake.clone());
+            let store = Arc::new(crate::sessions::MemorySessionStore::default());
+            let sessions = crate::sessions::tests::sessions(
+                &provider,
+                &store,
+                crate::sessions::DEFAULT_SETTINGS,
+            );
+            let reference = crate::sessions::SessionRef {
+                id: "s-lead".into(),
+                key: "task:w:DEV-12:u-1".into(),
+            };
+            let with_session = |run: HarnessRun| HarnessRun {
+                session: Some(crate::sessions::RunSession::new(
+                    reference.clone(),
+                    sessions.clone(),
+                )),
+                ..run
+            };
+
+            // Its first claim: the turn ends while the helpers work, and the API says park.
+            let turns = ScriptedTurns::new(1, vec![crate::api::TurnAnswer::Park]);
+            let result = harness
+                .run(
+                    with_session(swarm_run(turns.clone(), lead(), Vec::new())),
+                    Recorder::new(|_| allow()),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(result.status, Status::Parked, "{name}: {}", result.summary);
+            assert_eq!(
+                turns.ended(),
+                [turn(
+                    1,
+                    "end_turn",
+                    Some("Started 3 helpers; waiting for them.")
+                )],
+                "{name}"
+            );
+            // Its sandbox stays with its session, which keeps the agent's session and doesn't
+            // expire while the lead waits.
+            let record = store.records.lock().unwrap()[&reference.key].clone();
+            assert_eq!(record.agent_session.as_deref(), Some("sess_1"), "{name}");
+            assert!(record.waiting_until.is_some(), "{name}");
+            assert!(!*provider.sandbox().stopped.lock().unwrap(), "{name}");
+
+            // Woken: the same run's next claim, at the wake's turn.
+            fake.received.lock().unwrap().clear();
+            fake.prompts.lock().unwrap().clear();
+            let wake = crate::protocol::SwarmWake {
+                reason: "helpers".into(),
+                text: "Your helpers have news.\n\nDEV-13 \"Pricing table\" finished.".into(),
+                turn: 2,
+            };
+            let woken = crate::protocol::SwarmContext {
+                wake: Some(wake.clone()),
+                ..lead()
+            };
+            let turns = ScriptedTurns::new(2, Vec::new());
+            let recorder = Recorder::new(|_| allow());
+            let result = harness
+                .run(
+                    with_session(swarm_run(turns.clone(), woken, Vec::new())),
+                    recorder.clone(),
+                    CancellationToken::new(),
+                )
+                .await;
+            assert_eq!(
+                result.status,
+                Status::Finished,
+                "{name}: {}",
+                result.summary
+            );
+            assert_eq!(
+                session_methods(&fake),
+                ["session/load", "session/prompt"],
+                "{name}"
+            );
+            assert_eq!(
+                *fake.prompts.lock().unwrap(),
+                std::slice::from_ref(&wake.text),
+                "{name}"
+            );
+            assert_eq!(
+                recorder.events(),
+                vec![HarnessEvent::Delta("All three are back: combined.".into())],
+                "{name}: the replay of the loaded session is not this claim's"
+            );
+            assert_eq!(
+                turns.ended(),
+                [turn(2, "end_turn", Some("All three are back: combined."))],
+                "{name}"
+            );
+            assert_eq!(provider.created.lock().unwrap().len(), 1, "{name}");
+            let record = store.records.lock().unwrap()[&reference.key].clone();
+            assert_eq!(record.waiting_until, None, "{name}");
+        }
+    }
+
+    /// An agent that can't load its session (gone, or none to load: the built-in agent and
+    /// others) starts a new one, and hears the run so far from `history` before the wake.
+    #[tokio::test]
+    async fn a_woken_lead_whose_session_cant_be_loaded_hears_the_run_so_far_first() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.say("Combined.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let history = vec![
+            crate::protocol::HistoryMessage {
+                role: "user".into(),
+                content: "Rebuild the pricing page.".into(),
+                name: "Alex Morgan".into(),
+            },
+            crate::protocol::HistoryMessage {
+                role: "assistant".into(),
+                content: "Started 3 helpers.\n\nSteps: start_helpers".into(),
+                name: "OpenCode".into(),
+            },
+        ];
+        let woken = crate::protocol::SwarmContext {
+            wake: Some(crate::protocol::SwarmWake {
+                reason: "message".into(),
+                text: "Alex Morgan sent a message while you waited:\n\nHow is it going?".into(),
+                turn: 3,
+            }),
+            ..lead()
+        };
+        let turns = ScriptedTurns::new(3, Vec::new());
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), woken, history),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(session_methods(&fake), ["session/new", "session/prompt"]);
+        assert_eq!(
+            fake.prompts.lock().unwrap()[0],
+            "Your earlier session couldn't be loaded, so here is this run so far:\n\nAlex Morgan: Rebuild the pricing page.\n\nOpenCode: Started 3 helpers.\n\nSteps: start_helpers\n\n---\n\nAlex Morgan sent a message while you waited:\n\nHow is it going?"
+        );
+        assert_eq!(turns.ended(), [turn(3, "end_turn", Some("Combined."))]);
+    }
+
+    /// `steer`: a lead's `message_helper` with `interrupt` ends the helper's turn now (its card
+    /// waiting answers `cancelled`), and the lead's message is its next prompt. The run isn't
+    /// stopped: it finishes once the API has nothing more.
+    #[tokio::test]
+    async fn a_steer_ends_a_helpers_turn_now_and_the_leads_message_is_its_next_prompt() {
+        let asked: Arc<Mutex<Option<Value>>> = Arc::default();
+        let seen = asked.clone();
+        let fake = Arc::new(FakeAgent::new(Arc::new(move |c: AgentContext| {
+            let seen = seen.clone();
+            Box::pin(async move {
+                if c.turn == 0 {
+                    c.say("Working on the table.", "msg_0");
+                    c.tool(shell());
+                    let outcome = c.ask(shell()).await;
+                    *seen.lock().unwrap() = Some(outcome);
+                    c.canceled.cancelled().await;
+                    return json!({ "stopReason": "cancelled" });
+                }
+                c.say("Switched to the monthly prices.", "msg_1");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(
+            1,
+            vec![crate::api::TurnAnswer::Prompt(
+                "Claude Code (lead) says:\n\nUse the monthly prices.".into(),
+            )],
+        );
+        turns.cut_after(Duration::from_millis(100), crate::turns::Cut::Steer);
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), helper(), Vec::new()),
+                Recorder::hanging(),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            Some(json!({ "outcome": { "outcome": "cancelled" } }))
+        );
+        assert!(
+            fake.received
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "session/cancel")
+        );
+        // The cut turn said nothing after its last step: its summary is none.
+        assert_eq!(
+            turns.ended(),
+            [
+                turn(1, "cancelled", None),
+                turn(2, "end_turn", Some("Switched to the monthly prices.")),
+            ]
+        );
+        assert_eq!(
+            fake.prompts.lock().unwrap()[1],
+            "Claude Code (lead) says:\n\nUse the monthly prices."
+        );
+    }
+
+    /// `yield`: a lead told to wait (its wait_for_helpers answered `yield`) that keeps working
+    /// has its turn ended, and parks; a yield reaching a turn that never called
+    /// wait_for_helpers is another turn's, and is dropped.
+    #[tokio::test]
+    async fn a_yield_ends_a_turn_that_waited_for_helpers_and_another_turns_is_dropped() {
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.tool(json!({ "toolCallId": "call_w", "name": "otterflo_wait_for_helpers", "title": "otterflo_wait_for_helpers", "kind": "other", "status": "in_progress", "rawInput": {} }));
+                c.update(json!({ "sessionUpdate": "tool_call_update", "toolCallId": "call_w", "status": "completed" }));
+                c.say("Let me check on them again.", "msg_0");
+                // Keeps polling instead of ending its turn.
+                c.canceled.cancelled().await;
+                json!({ "stopReason": "cancelled" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(1, vec![crate::api::TurnAnswer::Park]);
+        turns.cut_after(Duration::from_millis(50), crate::turns::Cut::Yield);
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), lead(), Vec::new()),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Parked, "{}", result.summary);
+        assert_eq!(
+            turns.ended(),
+            [turn(1, "cancelled", Some("Let me check on them again."))]
+        );
+
+        // A turn that never waited: the yield is dropped, and the turn ends on its own.
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                c.say("Done with the copy.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let turns = ScriptedTurns::new(1, Vec::new());
+        turns.cut_after(Duration::from_millis(20), crate::turns::Cut::Yield);
+        let result = harness
+            .run(
+                swarm_run(turns.clone(), lead(), Vec::new()),
+                Recorder::new(|_| allow()),
+                CancellationToken::new(),
+            )
+            .await;
+        assert_eq!(result.status, Status::Finished, "{}", result.summary);
+        assert!(
+            !fake
+                .received
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(m, _)| m == "session/cancel")
+        );
+        assert_eq!(
+            turns.ended(),
+            [turn(1, "end_turn", Some("Done with the copy."))]
+        );
+    }
+
+    /// A stop while the API decides a turn: the run stops, whatever the answer.
+    #[tokio::test]
+    async fn a_run_stopped_at_its_turns_end_stops() {
+        struct Stopping(CancellationToken);
+        #[async_trait]
+        impl crate::turns::Turns for Stopping {
+            fn first(&self) -> u64 {
+                1
+            }
+            fn begin(&self, _prompted: bool) {}
+            async fn cut(&self) -> crate::turns::Cut {
+                futures::future::pending().await
+            }
+            async fn ended(&self, _: u64, _: &str, _: Option<String>) -> crate::api::TurnAnswer {
+                self.0.cancel();
+                crate::api::TurnAnswer::Prompt("More.".into())
+            }
+        }
+        let fake = Arc::new(FakeAgent::new(Arc::new(|c: AgentContext| {
+            Box::pin(async move {
+                c.say("One.", "msg_0");
+                json!({ "stopReason": "end_turn" })
+            })
+        })));
+        let (harness, _) = make(opencode(), fake.clone());
+        let stop = CancellationToken::new();
+        let run = HarnessRun {
+            swarm: Some(crate::harness::RunSwarm {
+                context: lead(),
+                turns: Arc::new(Stopping(stop.clone())),
+                history: Vec::new(),
+            }),
+            ..run(
+                model("anthropic", "claude-opus-5-5", Some("ofp_x"), None),
+                base_rules(),
+            )
+        };
+        let result = harness.run(run, Recorder::new(|_| allow()), stop).await;
+        assert_eq!(result.status, Status::Stopped);
+        assert_eq!(fake.prompts.lock().unwrap().len(), 1);
     }
 }

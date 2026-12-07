@@ -62,7 +62,7 @@ export const chatCommands: CommandSource = {
           label: `Ask an agent about “${trimmed}”`,
           icon: <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} />,
           meta: agentName,
-          shortcut: "mod+enter",
+          // ⌘↵ asks with sources in Search (W140b): this one is picked from the list.
           run: () => {
             void postChatMessage(
               { workspaceId: workspace.id, queryClient, store, me: { userId: me.user.id, name: me.user.name }, agentName },

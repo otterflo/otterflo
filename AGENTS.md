@@ -40,6 +40,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The API's live Otterflo Cloud clients against the cloud's contract stack (opt-in: `make contract-up` in otterflo-cloud first; mock providers and fakes only, never a provider, a model or GitHub) | `make contract` (`docs/development.md`, "Contract tests with Otterflo Cloud") |
 | The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/agent test:image` |
 | The runner with real sandboxes (needs Docker), the registry proxy included: installs from an internal network, and nothing else reached | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
+| Claude Code's own subagents with the runner's managed settings, in its image against a scripted model (needs Docker and the image; no model call) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test claude_subagents -- --nocapture` |
 | Dependency caches with real sandboxes (needs Docker; reaches npm's registry) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` |
 | The runner on E2B (opt-in: E2B time, temporary tunnels) | `apps/runner/scripts/e2b-spike.sh` (`apps/runner/README.md`, "Tests") |
 | The lazy workspace view with real FUSE mounts (a throwaway container with `/dev/fuse`) | `crates/otterflo-fuse/README.md`, "Mount tests" |
@@ -57,6 +58,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The desktop release's Developer ID checks (profiles, entitlements, signatures) with stand-in profiles, on the Mac; nothing reaches Apple | `apps/desktop/macos/scripts/developer-id-check.sh` |
 | A desktop release without Apple's parts, and its feed read by the app's own updater, on the Mac | `apps/desktop/macos/README.md`, "Releases" |
 | `grep_files` at scale against the dev stack (a benchmark) | `scripts/grep-benchmark.mjs` (its header says how) |
+| The web app's live client against the storage service's live server (opt-in: Docker for a throwaway Postgres, ports 5547, 5603 and 5604) | `apps/web/test/live/run.sh` (`apps/web/test/live/README.md`) |
 
 ## Rules
 

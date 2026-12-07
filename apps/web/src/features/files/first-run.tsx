@@ -23,9 +23,10 @@ import { useFileActions } from "./use-file-actions";
 
 /**
  * An empty folder (W03, first run): its square and "General is empty", then three ways in:
- * upload files (⌘↵, or drop them anywhere here), mount a tool, or connect Claude Code.
+ * upload files (⌘↵, or drop them anywhere here), mount a tool, or connect Claude Code. Files Home
+ * shows it for a workspace with no files yet, with its own `title`.
  */
-export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | undefined }) {
+export function FirstRun({ folder, team, title }: { folder: TreeNode; team: Team | undefined; title?: string }) {
   const navigate = useNavigate();
   const actions = useFileActions();
   const input = useRef<HTMLInputElement>(null);
@@ -67,7 +68,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
             <FolderIcon className="size-[18px]" />
           </span>
         )}
-        <h1 className="text-[20px] leading-[26px] font-semibold tracking-[-0.01em]">{folder.name} is empty</h1>
+        <h1 className="text-[20px] leading-[26px] font-semibold tracking-[-0.01em]">{title ?? `${folder.name} is empty`}</h1>
       </div>
 
       <div className="flex flex-wrap justify-center gap-4 pt-9">
@@ -107,7 +108,7 @@ export function FirstRun({ folder, team }: { folder: TreeNode; team: Team | unde
           }
           text="Mount a database, repo or drive"
           action={
-            <Button variant="outline" onClick={() => void navigate(at.settings("plugins"))}>
+            <Button variant="outline" onClick={() => void navigate({ ...at.plugins(), search: {} })}>
               Connect a tool
             </Button>
           }

@@ -10,7 +10,9 @@ import type { RepoMountDto } from '../dto/github.dto.js';
 import type { RepoPullDto } from '../dto/repo-reads.dto.js';
 import { taskIdFromBranch } from '../lib/branch-names.js';
 import { isGitRef } from '../lib/git-reads.js';
-import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../lib/github-provider.js';
+import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, mergesOf, ProviderError, type PullState } from '../lib/github-provider.js';
+import { checksState } from '../lib/watch.js';
+import { mergeBlock, type MergeCardPull } from '../lib/merge-cards.js';
 import { type GithubToolset, type RepoTarget } from '../lib/mcp-tools.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GithubBranchesService } from './github-branches.service.js';
@@ -196,15 +198,97 @@ export class GithubToolsService {
     );
   }
 
+  /**
+   * The checks on pull requests' heads, for In flight (contracts/agent-swarms.md, "In flight"): by
+   * the caller's key, null where GitHub isn't connected for the repo or doesn't answer.
+   */
+  async headChecks(workspaceId: string, heads: ReadonlyArray<{ key: string; repo: string; installationId: string; headSha: string | null }>): Promise<Map<string, 'passing' | 'failing' | 'pending' | null>> {
+    const found = new Map<string, 'passing' | 'failing' | 'pending' | null>();
+    const configured = heads.length ? await this.provider.isConfigured().catch(() => false) : false;
+    const installation = configured ? await this.installations.forWorkspace(workspaceId) : null;
+    await Promise.all(
+      heads.map(async (head) => {
+        if (!installation || !head.headSha || !this.installations.connected(installation, head.installationId)) return void found.set(head.key, null);
+        const checks = await this.provider.checks(linkOf(installation), head.repo, head.headSha).catch(() => null);
+        found.set(head.key, checksState(checks));
+      }),
+    );
+    return found;
+  }
+
+  // --- merge cards (contracts/agent-swarms.md, "Asking the person": ask_to_merge) ------------------
+
+  /** The repo an ask_to_merge call names, among the mounted repos whose folders the caller can read (a task run: its team's). */
+  async mergeTarget(caller: GithubCaller, input: RepoTarget): Promise<{ mountId: string; repo: string }> {
+    const mount = await this.mountFor(caller, input);
+    if (!mergesOf(this.provider)) throw new ToolError("This server's GitHub connection can't merge pull requests.");
+    return { mountId: mount.id, repo: mount.repo };
+  }
+
+  /** A merge card's pull request now, as the person sees it. Throws a tool error GitHub's way. */
+  async mergeView(actor: Actor, mountId: string, number: number, headSha: string): Promise<MergeCardPull> {
+    const { mount, pull, checks } = await this.readPull(actor, mountId, number);
+    return this.view(mount.repo, pull, checks, headSha);
+  }
+
+  /**
+   * Merges a card's pull request as the App, for its person (contracts/agent-swarms.md, "Asking the
+   * person"): only while its head is still `headSha` (GitHub refuses a moved head too) and GitHub can
+   * merge it. Answers the pull request after, and `merged`; refused, its `blocked` says why.
+   */
+  async mergeAsApp(actor: Actor, mountId: string, number: number, headSha: string): Promise<{ merged: boolean; pull: MergeCardPull }> {
+    const { mount, pull, checks, link } = await this.readPull(actor, mountId, number);
+    const before = this.view(mount.repo, pull, checks, headSha);
+    if (before.blocked) return { merged: false, pull: before };
+    const merges = mergesOf(this.provider)!;
+    const result = await this.calling(mount, () =>
+      merges.merge(link, mount.repo, number, { sha: headSha, message: `Merged by Otterflo for ${displayName(actor)}.` }, { userId: actor.userId }),
+    );
+    if (result.merged) return { merged: true, pull: { ...before, state: 'merged', blocked: null } };
+    // GitHub said no: read it again for why, else its own words.
+    const after = await this.readPull(actor, mountId, number).then((read) => this.view(mount.repo, read.pull, read.checks, headSha)).catch(() => before);
+    return { merged: false, pull: { ...after, blocked: after.blocked ?? `GitHub didn't merge it: ${result.message.replace(/^GitHub answered \d+: /, '')}` } };
+  }
+
+  private async readPull(actor: Actor, mountId: string, number: number) {
+    const mount = await this.mounts.get(actor, mountId).catch(() => {
+      throw new ToolError("This pull request's repo isn't one you can open any more.");
+    });
+    const merges = mergesOf(this.provider);
+    if (!merges) throw new ToolError("This server's GitHub connection can't merge pull requests.");
+    const link = await this.linkFor(mount);
+    const pull = await this.calling(mount, () => merges.pull(link, mount.repo, number));
+    const checks = pull.state === 'open' ? await this.calling(mount, () => this.provider.checks(link, mount.repo, pull.headSha)).catch(() => []) : [];
+    return { mount, pull, checks, link };
+  }
+
+  private view(repo: string, pull: PullState, checks: Awaited<ReturnType<GithubProvider['checks']>>, headSha: string): MergeCardPull {
+    return {
+      repo,
+      number: pull.number,
+      title: pull.title,
+      url: pull.url,
+      state: pull.merged ? 'merged' : pull.state === 'open' ? 'open' : 'closed',
+      checks: checksState(checks),
+      files: pull.changedFiles,
+      lines: pull.additions !== null && pull.deletions !== null ? { added: pull.additions, removed: pull.deletions } : null,
+      blocked: mergeBlock(pull, headSha, checks),
+      headSha: pull.headSha,
+      baseBranch: pull.baseRef,
+    };
+  }
+
   /** A caller other than a run: the conversation's person (who started the branch, or the chat's), or an owner or admin. */
   private async mayWatch(caller: GithubCaller, row: GithubTaskBranch): Promise<boolean> {
-    const rows: Array<{ role: string; chat_owner: string | null }> = await this.dataSource.query(
-      `SELECT m."role", (SELECT c."created_by" FROM "chats" c WHERE c."id" = $3) AS "chat_owner"
+    const rows: Array<{ role: string; chat_owner: string | null; chat_deleted: boolean }> = await this.dataSource.query(
+      `SELECT m."role", (SELECT c."created_by" FROM "chats" c WHERE c."id" = $3) AS "chat_owner",
+              EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = $3 AND c."deleted_at" IS NOT NULL) AS "chat_deleted"
        FROM "workspace_members" m WHERE m."workspace_id" = $1 AND m."user_id" = $2`,
       [row.workspaceId, caller.actor.userId, row.chatId],
     );
     const found = rows[0];
-    if (!found) return false;
+    // A deleted chat's pull request wakes nothing again (contracts/product-api.md, "Pin, archive and delete").
+    if (!found || found.chat_deleted) return false;
     if (/owner|admin/.test(found.role)) return true;
     return row.startedBy === caller.actor.userId || found.chat_owner === caller.actor.userId;
   }
@@ -243,7 +327,7 @@ export class GithubToolsService {
     await this.installations.requireConfigured();
     const installation = await this.installations.forWorkspace(mount.workspaceId);
     if (!installation || !this.installations.connected(installation, mount.installationId)) {
-      throw new ToolError(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);
+      throw new ToolError(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
     }
     return linkOf(installation);
   }

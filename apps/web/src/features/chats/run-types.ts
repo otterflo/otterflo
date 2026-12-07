@@ -8,9 +8,18 @@ import { reroutedFromEvent, waitingFromEvent } from "@/features/run-locations/pl
 import type { RunLocationFields } from "@/features/run-locations/types";
 import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
+import { parseSwarmEvent, type SwarmRunEvent } from "@/features/swarms/events";
+import { parseFollowUp, type FollowUpEvent } from "@/features/swarms/follow-ups";
+import { parseApprovalLead } from "@/features/swarms/parse";
+import type { ApprovalLead } from "@/features/swarms/types";
 
-export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
-export type RunKind = "chat" | "task";
+/**
+ * `waiting_helpers`: a lead whose turn ended while the agents it started work (contracts/agent-swarms.md).
+ * Still going, but not at work: it holds no place and takes messages, which wake it.
+ */
+export type RunStatus = "queued" | "running" | "waiting_approval" | "waiting_helpers" | "finished" | "failed" | "stopped";
+/** `fix`: the built-in agent repairing one file that reads as broken (contracts/agent-runs.md, "Fix with agent"). */
+export type RunKind = "chat" | "task" | "fix";
 export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
 
 export const ACTIVE_RUN_STATUSES: readonly RunStatus[] = ["queued", "running", "waiting_approval"];
@@ -75,6 +84,8 @@ export interface Run extends RunLocationFields {
   createdAt: string;
   startedAt: string | null;
   finishedAt: string | null;
+  /** A fix run's file; null for other runs, and when the run's content is hidden. Older servers leave it out. */
+  path?: string | null;
   /**
    * The routine and its firing that started the run (contracts/routines.md), or null. A routine's
    * run is an ordinary chat or task run acting for the routine's owner. Older servers leave them out.
@@ -135,21 +146,40 @@ export interface Approval {
    * shown as W125's card. Null on other cards.
    */
   plugin?: PluginApproval | null;
+  /** A card an agent asks that a lead started: the lead, for the Inbox's group (contracts/agent-swarms.md, "Approvals"). */
+  lead?: ApprovalLead | null;
+  /** What a `start_helpers` card would start, as the API read the call, and its estimate (features/swarms/parse.ts). */
+  start?: unknown;
+  estimate?: unknown;
+  /** What an `ask_to_merge` card's pull request is now: its title, checks, files and lines. */
+  pullRequest?: unknown;
 }
 
 export type StepStatus = "ok" | "error" | "denied";
 
+/** One item of the agent's plan (`plan.updated`), with ACP's statuses. */
+export interface PlanEntry {
+  content: string;
+  status: "pending" | "in_progress" | "completed";
+}
+
 /**
- * The server-sent events of a run, with their `seq`. In a shared chat, parts that came from a
+ * The server-sent events of a run, with their `seq`, and `at`, when it happened (ms): the event's
+ * own time when the server sends one, else when this tab read it (run-stream.ts). In a shared
+ * chat, parts that came from a
  * folder the reader can't open, or from a data source queried as an audience more open than
  * theirs, or from an app account they couldn't use, arrive redacted (contracts/chat-sharing.md,
  * "Hidden parts"): `hidden` lists the folders, `hiddenDataSources` the data sources and
  * `hiddenPlugins` the accounts, in place of the text, title or summary. A part hidden by data
  * sources or accounts alone has `hidden: []`.
  */
-export type RunEvent =
+export type RunEvent = (
   | { type: "run.started"; seq: number; run: Run | null }
   | { type: "message.delta"; seq: number; text: string; hidden?: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] }
+  /** The agent's thinking as it streams. Hidden where its text would be (contracts/chat-sharing.md). */
+  | { type: "thought.delta"; seq: number; text: string; hidden?: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] }
+  /** The agent's whole plan, each time it changes; `hidden` where its text would be, with no entries. */
+  | { type: "plan.updated"; seq: number; entries: PlanEntry[]; hidden?: string[] }
   | {
       type: "message.completed";
       seq: number;
@@ -165,6 +195,10 @@ export type RunEvent =
       stepId: string;
       tool: { name: string; server: string };
       title: string;
+      /** The workspace paths it acts on (`/Marketing/brand.md`), when the runner sent them: only those the reader can open. */
+      paths?: string[];
+      /** The tool's input, when a server sends it (shown in the step's details). */
+      input?: Record<string, unknown>;
       /** The folder, data source or app account the step used, by name, when it is hidden from this reader. */
       hidden?: string;
       /** What `hidden` names: a folder (`source`), a data source (`dataSource`) or an app account (`plugin`). */
@@ -178,6 +212,8 @@ export type RunEvent =
       summary: string;
       /** A chat's `query_source` or `describe_source` step: what it returned, masked for the run's person. */
       answer?: StepAnswer;
+      /** The workspace paths it acted on, as known when it ended. */
+      paths?: string[];
       /** The step is hidden from this reader after all: the folder or data source, by name, as on `step.started`. */
       hidden?: string;
       hiddenKind?: HiddenKind;
@@ -229,7 +265,12 @@ export type RunEvent =
   /** It waits for an away place (contracts/run-locations.md, "Fields and events"). */
   | { type: "run.waiting"; seq: number; waiting: NonNullable<RunLocationFields["waiting"]> }
   /** It was placed again before it started: where it is now, and why. */
-  | { type: "run.rerouted"; seq: number; location: NonNullable<RunLocationFields["location"]>; fallback: NonNullable<RunLocationFields["fallback"]> };
+  | { type: "run.rerouted"; seq: number; location: NonNullable<RunLocationFields["location"]>; fallback: NonNullable<RunLocationFields["fallback"]> }
+  /** A lead and the agents it started: `helper.*`, `run.waiting_helpers`, `run.woken` (features/swarms/events.ts). */
+  | SwarmRunEvent
+  /** On a helper's events: a message from its lead (features/swarms/follow-ups.ts). */
+  | FollowUpEvent
+) & { at?: number };
 
 /**
  * Why a part of a shared chat is hidden: a folder the reader can't open, a data source, or an app
@@ -250,6 +291,40 @@ const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 /** The folders (or data sources) a hidden part came from. */
 const sources = (value: unknown): string[] => strings(value).filter((name) => name.trim() !== "");
+
+/** At most this many paths on a step, as the API keeps them. */
+const MAX_STEP_PATHS = 64;
+
+/** A step's `paths`: absolute workspace paths, each once; nothing when the event has no list. */
+function stepPaths(value: unknown): { paths?: string[] } {
+  if (!Array.isArray(value)) return {};
+  return { paths: [...new Set(strings(value).filter((path) => path.startsWith("/") && !/[\0\r\n]/.test(path)))].slice(0, MAX_STEP_PATHS) };
+}
+
+/** A step's `input`, when it has one: an object, not a list. */
+function stepInput(value: unknown): { input?: Record<string, unknown> } {
+  return value && typeof value === "object" && !Array.isArray(value) ? { input: value as Record<string, unknown> } : {};
+}
+
+/** When an event happened, in ms: its `at` (ISO 8601 or ms), when the server sends one. */
+function eventTime(value: unknown): number | null {
+  const ms = typeof value === "number" ? value : typeof value === "string" ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(ms) && ms > 0 ? ms : null;
+}
+
+const PLAN_STATUSES: readonly PlanEntry["status"][] = ["pending", "in_progress", "completed"];
+
+/** `plan.updated`'s entries: each `{ content, status }` with words in it; any other status reads as pending. */
+export function parsePlanEntries(value: unknown): PlanEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): PlanEntry[] => {
+    if (!item || typeof item !== "object") return [];
+    const data = item as Data;
+    const content = str(data.content)?.trim();
+    if (!content) return [];
+    return [{ content, status: PLAN_STATUSES.find((each) => each === data.status) ?? "pending" }];
+  });
+}
 
 /** A hidden part's places: its folders (`sources`), data sources (`dataSources`) and app accounts (`plugins`). */
 function hiddenParts(data: Data): { hidden: string[]; hiddenDataSources?: string[]; hiddenPlugins?: string[] } {
@@ -334,6 +409,19 @@ export function parseApproval(value: unknown): Approval | null {
       ? { agent: { id: str((data.agent as Data).id), name: str((data.agent as Data).name)!, device: str((data.agent as Data).device) } }
       : {}),
     ...(hidden ? {} : withPlugin(data.plugin)),
+    ...withSwarmFields(data, hidden),
+  };
+}
+
+/** A lead's agent's card: its lead; a start card's and a merge card's own reading (features/swarms). */
+function withSwarmFields(data: Data, hidden: boolean): Pick<Approval, "lead" | "start" | "estimate" | "pullRequest"> {
+  const lead = parseApprovalLead(data.lead);
+  if (hidden) return lead ? { lead } : {};
+  return {
+    ...(lead ? { lead } : {}),
+    ...(data.start && typeof data.start === "object" ? { start: data.start } : {}),
+    ...(data.estimate && typeof data.estimate === "object" ? { estimate: data.estimate } : {}),
+    ...(data.pullRequest && typeof data.pullRequest === "object" ? { pullRequest: data.pullRequest } : {}),
   };
 }
 
@@ -353,6 +441,13 @@ export function parseApprovals(value: unknown): Approval[] {
  * what the contract says. Fields the client doesn't need are dropped.
  */
 export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
+  const event = parseEvent(type, raw);
+  if (!event) return null;
+  const at = eventTime((raw as Data).at);
+  return at === null ? event : { ...event, at };
+}
+
+function parseEvent(type: string, raw: unknown): RunEvent | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const data = raw as Data;
   const seq = typeof data.seq === "number" && Number.isInteger(data.seq) ? data.seq : null;
@@ -365,6 +460,15 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       const text = str(data.text);
       return text === null ? null : { type, seq, text };
     }
+    case "thought.delta": {
+      if (data.hidden === true) return { type, seq, text: "", ...hiddenParts(data) };
+      const text = str(data.text);
+      return text === null ? null : { type, seq, text };
+    }
+    case "plan.updated":
+      // A hidden plan says nothing of what is on it.
+      if (data.hidden === true) return { type, seq, entries: [], hidden: hiddenParts(data).hidden };
+      return Array.isArray(data.entries) ? { type, seq, entries: parsePlanEntries(data.entries) } : null;
     case "message.completed": {
       if (data.hidden === true) return { type, seq, messageId: str(data.messageId), text: "", ...hiddenParts(data) };
       const text = str(data.text);
@@ -376,7 +480,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       const tool = data.tool && typeof data.tool === "object" ? (data.tool as Data) : {};
       const name = str(tool.name);
       if (!stepId || !name) return null;
-      return { type, seq, stepId, tool: { name, server: str(tool.server) ?? "otterflo" }, title: str(data.title) || name };
+      return { type, seq, stepId, tool: { name, server: str(tool.server) ?? "otterflo" }, title: str(data.title) || name, ...stepPaths(data.paths), ...stepInput(data.input) };
     }
     case "step.finished": {
       const stepId = str(data.stepId);
@@ -388,7 +492,7 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       }
       if (status !== "ok" && status !== "error" && status !== "denied") return null;
       const answer = parseStepAnswer(data.answer);
-      return { type, seq, stepId, status, summary: str(data.summary) ?? "", ...(answer ? { answer } : {}) };
+      return { type, seq, stepId, status, summary: str(data.summary) ?? "", ...(answer ? { answer } : {}), ...stepPaths(data.paths) };
     }
     case "approval.requested": {
       const parsed = parseApproval(data.approval);
@@ -450,7 +554,9 @@ export function parseRunEvent(type: string, raw: unknown): RunEvent | null {
       const rerouted = reroutedFromEvent(data);
       return rerouted ? { type, seq, ...rerouted } : null;
     }
+    case "run.follow_up":
+      return parseFollowUp(seq, data);
     default:
-      return null;
+      return parseSwarmEvent(type, seq, data);
   }
 }

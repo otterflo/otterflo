@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, type ReactNode } from "react";
 import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   AlertCircleIcon,
@@ -38,16 +38,18 @@ import type { Approval, ApprovalDecision } from "../run-types";
 import type { RunViewProps } from "../run-view";
 import { useNow } from "../use-now";
 import { useRun, useRunsStore } from "../use-runs";
-import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, stepCounts, type StepCount } from "./posts";
+import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, statusTone, stepCounts, type StepCount } from "./posts";
 import { ForChip } from "./session-panel";
 import { useSessionPanel } from "./session-split";
+import { ChatAgentsCard } from "@/features/swarms/agents-card";
+import { splitAroundAgents } from "@/features/swarms/reports";
 
 /*
  * A run with posts in the conversation (W47, "Conversation, steps folded"): the agent, who it
  * works for, and what it posted, each post with its time; under the first, "Show steps" with what
- * the run did, which opens its session in the right panel. While it works, one orange line says
- * what it is doing. Approval cards show only to the person they are for; the others see whom the
- * run waits on.
+ * the run did, which opens its session in the right panel. While it works, one line with the
+ * halftone sea says what it is doing, in amber words while it waits for an approval. Approval
+ * cards show only to the person they are for; the others see whom the run waits on.
  */
 
 const COUNT_ICONS: Record<StepCount["kind"], IconSvgElement> = {
@@ -59,7 +61,7 @@ const COUNT_ICONS: Record<StepCount["kind"], IconSvgElement> = {
   web: Globe02Icon,
 };
 
-export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath }: RunViewProps) {
+export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId, live, denyingId, onDenyingChange, openPath, reports }: RunViewProps) {
   const run = useRun(runId, { follow: live });
   const store = useRunsStore();
   const queryClient = useQueryClient();
@@ -102,6 +104,8 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
       onToggleSession={() => session?.toggle(runId)}
       onOpenSession={() => session?.open(runId)}
       openPath={openPath}
+      agents={<ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />}
+      agentsAt={run.swarm?.startedAt ?? null}
       approvalCard={(approval) => {
         const props = {
           approval,
@@ -133,6 +137,8 @@ export function PostsRunBody({
   onOpenSession,
   openPath,
   approvalCard,
+  agents,
+  agentsAt = null,
 }: {
   run: RunState;
   /** The run's posts (and final answer), oldest first. */
@@ -152,13 +158,33 @@ export function PostsRunBody({
   openPath: (path: string) => void;
   /** The card for an approval that waits for this reader. */
   approvalCard: (approval: Approval) => ReactNode;
+  /** A lead's agents, under its posts (features/swarms). */
+  agents?: ReactNode;
+  /** When its first agent started (ms): posts after it read below the agents card, the lead's reply after a wake among them. */
+  agentsAt?: number | null;
 }) {
   const steps = runSteps(run);
   const active = isRunActive(run);
   const status = statusLine(run, agentName, viewerId);
+  const tone = statusTone(run);
   const end = endLine(run, agentName, posts.length > 0, viewerId);
   const pending = pendingApprovals(run);
   const firstAt = posts[0]?.createdAt ?? run.run?.createdAt ?? null;
+  // The posts from before its agents started, its agents card, then the rest (features/swarms).
+  const around = splitAroundAgents(posts, agentsAt);
+  // `index` counts every post (the first one's time is in the header); the steps bar follows the first one from before the agents.
+  const postBlock = (post: Message, index: number, withBar: boolean) => (
+    <div key={post.id} className="flex flex-col gap-2">
+      {index > 0 ? (
+        <span className="flex items-center gap-2 text-xs text-muted-foreground">
+          {clockTime(post.createdAt)}
+          {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
+        </span>
+      ) : null}
+      <Post post={post} onOpen={openPath} />
+      {withBar ? bar : null}
+    </div>
+  );
 
   const bar =
     steps.length > 0 || run.ended ? (
@@ -184,19 +210,11 @@ export function PostsRunBody({
         {posts[0]?.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
       </header>
 
-      {posts.length === 0 ? bar : null}
-      {posts.map((post, index) => (
-        <div key={post.id} className="flex flex-col gap-2">
-          {index > 0 ? (
-            <span className="flex items-center gap-2 text-xs text-muted-foreground">
-              {clockTime(post.createdAt)}
-              {post.source === "final_answer" ? <FinalAnswerMark agentName={agentName} /> : null}
-            </span>
-          ) : null}
-          <Post post={post} onOpen={openPath} />
-          {index === 0 ? bar : null}
-        </div>
-      ))}
+      {around.before.length === 0 ? bar : null}
+      {around.before.map((post, index) => postBlock(post, index, index === 0))}
+
+      {agents}
+      {around.after.map((post, index) => postBlock(post, around.before.length + index, false))}
 
       {pending.map((approval) =>
         approval.requestedFor.userId === viewerId ? (
@@ -213,10 +231,15 @@ export function PostsRunBody({
         <button
           type="button"
           onClick={onOpenSession}
-          className="flex w-fit max-w-full items-center gap-2 rounded-sm text-left text-xs text-agent-foreground outline-none hover:underline focus-visible:underline"
+          data-tone={tone ?? undefined}
+          className={cn(
+            "flex w-fit max-w-full items-center gap-2 rounded-sm text-left text-xs outline-none hover:underline focus-visible:underline",
+            tone === "waiting" ? "font-medium text-warning" : tone === "queued" ? "text-muted-foreground" : "text-tint-foreground",
+          )}
           aria-label={`${status}. Show the steps`}
         >
-          {run.status === "queued" ? <span className="size-1.5 shrink-0 rounded-full bg-agent" /> : <Spinner className="size-3 shrink-0" />}
+          {/* Queued: the sea lies flat until the agent starts. Waiting for someone keeps the moving sea. */}
+          <HalftoneSea state={tone === "queued" ? "done" : "working"} size="row" />
           <span className="truncate">{status}</span>
         </button>
       ) : null}

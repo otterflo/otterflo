@@ -12,6 +12,7 @@ import { DEFAULT_BUDGET, MAX_RUN_MODE, type RunBudget, type RunMode, type RunMod
 import { mergeCaps, resolveCaps } from '../../spend/lib/role-caps.js';
 import type { RunBudgetCaps } from '../../spend/lib/spend-types.js';
 import { RuleChangesService } from '../../tool-rules/services/rule-changes.service.js';
+import { type HelpersSettings, helpersPatchProblem, mergeHelpersSettings, resolveHelpersSettings } from '../../swarms/lib/limits.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { AgentAvailabilityService } from './agent-availability.service.js';
 import type { AgentSettingsDto, UpdateAgentSettingsDto } from '../dto/agent-settings.dto.js';
@@ -31,6 +32,8 @@ export interface ResolvedAgentSettings {
   runBudgetCaps: RunBudgetCaps;
   /** Runs created now talk in posts (contracts/agent-runs.md, "Posts and the session"). */
   agentPosts: boolean;
+  /** Runs that start runs (contracts/agent-swarms.md, "Limits"), with the defaults filled in. */
+  helpers: HelpersSettings;
 }
 
 /**
@@ -89,6 +92,11 @@ export class AgentSettingsService {
     if (input.runBudgetCaps !== undefined) current.runBudgetCaps = mergeCaps(current.runBudgetCaps ?? null, input.runBudgetCaps);
     // Null goes back to the default, off.
     if (input.agentPosts !== undefined) current.agentPosts = input.agentPosts === true;
+    if (input.helpers !== undefined) {
+      const problem = input.helpers ? helpersPatchProblem(input.helpers) : null;
+      if (problem) throw invalid(problem);
+      current.helpers = mergeHelpersSettings(current.helpers ?? null, input.helpers);
+    }
     await this.settings.save(current);
     // The highest run mode caps every run's rules.
     this.ruleChanges.changed(workspaceId);
@@ -109,7 +117,14 @@ export class AgentSettingsService {
       disabledAgents: row?.disabledAgents ?? [],
       runBudgetCaps: resolveCaps(row?.runBudgetCaps, defaultBudget.maxCostCents),
       agentPosts: row?.agentPosts === true,
+      helpers: resolveHelpersSettings(row?.helpers),
     };
+  }
+
+  /** Runs that start runs (contracts/agent-swarms.md, "Limits"), with the defaults filled in. */
+  async helpers(workspaceId: string): Promise<HelpersSettings> {
+    const row = await this.settings.findOne({ where: { workspaceId }, select: { workspaceId: true, helpers: true } });
+    return resolveHelpersSettings(row?.helpers);
   }
 
   /** The agents the workspace turned off, by id. */

@@ -33,6 +33,7 @@ import {
   UpdateChatDto,
 } from '../dto/chats.dto.js';
 import { ChatFilesService } from '../services/chat-files.service.js';
+import { PIN_LIMIT } from '../lib/chat-marks.js';
 import { ChatsService } from '../services/chats.service.js';
 import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
@@ -55,11 +56,20 @@ export class ChatsController {
   ) {}
 
   @Get('workspaces/:id/chats')
-  @ApiOperation({ summary: "The caller's chats in a workspace, theirs and those shared with them, most recently active first" })
+  @ApiOperation({
+    summary: "The caller's chats in a workspace, theirs and those shared with them",
+    description:
+      'The ones the caller pinned first, newest pin first, then the rest most recently active first. Their archived chats are left out; ' +
+      '`archived=true` lists only those, most recently archived first (contracts/product-api.md, "Pin, archive and delete").',
+  })
   @ApiOkResponse({ type: ChatDto, isArray: true })
+  @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiNotFoundResponse({ type: ErrorResponse })
   list(@CurrentActor() actor: Actor, @Param('id') id: string, @Query() query: ListChatsQueryDto): Promise<ChatDto[]> {
-    return this.chats.list(actor, id, query.file ? { nodeId: query.file, path: query.path } : undefined);
+    return this.chats.list(actor, id, {
+      file: query.file ? { nodeId: query.file, path: query.path } : undefined,
+      archived: query.archived === 'true',
+    });
   }
 
   @Post('workspaces/:id/chats')
@@ -90,6 +100,69 @@ export class ChatsController {
   @ApiNotFoundResponse({ type: ErrorResponse })
   rename(@CurrentActor() actor: Actor, @Param('chatId') chatId: string, @Body() body: UpdateChatDto): Promise<ChatDto> {
     return this.chats.rename(actor, chatId, body.title);
+  }
+
+  @Delete('chats/:chatId')
+  @HttpCode(204)
+  @ApiOperation({
+    summary: 'Delete a chat for everyone',
+    description:
+      "Its creator, or an owner or admin of its workspace. A run at work in it is stopped first. The chat, its messages and its members " +
+      'go from every route, list and search, and its runs answer 404; they keep counting in spend. It can\'t be undone ' +
+      '(contracts/product-api.md, "Pin, archive and delete").',
+  })
+  @ApiNoContentResponse()
+  @ApiForbiddenResponse({ type: ErrorResponse, description: `A member it is shared with (only its creator, owners and admins delete it), or: ${NOT_SHARED}` })
+  @ApiNotFoundResponse({ type: ErrorResponse, description: 'No such chat, or it was deleted.' })
+  async remove(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<void> {
+    await this.chats.delete(actor, chatId);
+  }
+
+  // --- the caller's own pin and archive (contracts/product-api.md, "Pin, archive and delete") ---
+
+  @Put('chats/:chatId/pin')
+  @ApiOperation({
+    summary: 'Pin a chat to the top of your lists',
+    description: `Yours only: others don't see it. Newest pin first; at most ${PIN_LIMIT} (409 past that). Pinning an archived chat brings it back.`,
+  })
+  @ApiOkResponse({ type: ChatDto })
+  @ApiConflictResponse({ type: ErrorResponse, description: `You have ${PIN_LIMIT} chats pinned already: \`details.limit\`.` })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  pin(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatDto> {
+    return this.chats.pin(actor, chatId);
+  }
+
+  @Delete('chats/:chatId/pin')
+  @ApiOperation({ summary: 'Unpin a chat', description: 'It goes back among your other chats, by when it was last active.' })
+  @ApiOkResponse({ type: ChatDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  unpin(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatDto> {
+    return this.chats.unpin(actor, chatId);
+  }
+
+  @Put('chats/:chatId/archive')
+  @ApiOperation({
+    summary: 'Archive a chat out of your lists',
+    description:
+      "Yours only: its members still see it, search still finds it, and a run at work in it goes on. It unpins it. List your archived chats " +
+      'with `archived=true`; a message you post in it brings it back.',
+  })
+  @ApiOkResponse({ type: ChatDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  archive(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatDto> {
+    return this.chats.archive(actor, chatId);
+  }
+
+  @Delete('chats/:chatId/archive')
+  @ApiOperation({ summary: 'Bring an archived chat back to your lists' })
+  @ApiOkResponse({ type: ChatDto })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: NOT_SHARED })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  unarchive(@CurrentActor() actor: Actor, @Param('chatId') chatId: string): Promise<ChatDto> {
+    return this.chats.unarchive(actor, chatId);
   }
 
   @Get('chats/:chatId/messages')

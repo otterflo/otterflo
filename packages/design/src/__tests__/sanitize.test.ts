@@ -36,6 +36,25 @@ describe("sanitizeArtboard: elements", () => {
     expect(removed.map((r) => r.name)).toEqual(expect.arrayContaining(["use", "foreignObject", "image", "animate", "set", "animateMotion", "animateTransform"]));
   });
 
+  it("keeps a rect's and a mask's width and height, which draw them", () => {
+    const { html, removed } = clean(
+      '<svg data-oid="v1v1v1" viewBox="0 0 100 40" width="100" height="40">' +
+        '<mask id="m1" x="0" y="0" width="100" height="40"><rect data-oid="r0r0r0" width="100%" height="40" fill="#fff"></rect></mask>' +
+        '<rect data-oid="r1r1r1" x="4" y="4" width="92" height="32" rx="8" fill="#4338CA"></rect>' +
+        '<circle data-oid="c1c1c1" r="4" width="9" height="9"></circle><rect data-oid="r2r2r2" width="calc(1px)" height="10"></rect></svg>',
+    );
+    expect(html).toContain('<rect data-oid="r1r1r1" fill="#4338CA" height="32" rx="8" width="92" x="4" y="4"></rect>');
+    expect(html).toContain('height="40" id="m1" width="100" x="0" y="0"');
+    expect(html).toContain('<rect data-oid="r0r0r0" fill="#fff" height="40" width="100%"></rect>');
+    // A circle is drawn by its radius: width and height mean nothing there. A size that isn't a number goes.
+    expect(html).toContain('<circle data-oid="c1c1c1" r="4"></circle>');
+    expect(html).toContain('<rect data-oid="r2r2r2" height="10"></rect>');
+    expect(removed).toEqual(expect.arrayContaining([
+      { what: "attribute", name: "width", oid: "c1c1c1" },
+      { what: "attribute", name: "width", oid: "r2r2r2" },
+    ]));
+  });
+
   it("drops a dropped element nested in a kept one, and keeps the rest of the kept one", () => {
     expect(inner('<section data-oid="s1s1s1"><h2 data-oid="h2h2h2">Title<script>x()</script></h2><p data-oid="p1p1p1">Body</p></section>')).toBe(
       '\n  <section data-oid="s1s1s1">\n    <h2 data-oid="h2h2h2">Title</h2>\n    <p data-oid="p1p1p1">Body</p>\n  </section>\n',

@@ -315,14 +315,28 @@ pub fn unpack(file: &Path, dir: &Path) -> Result<Option<PathBuf>, String> {
     done
 }
 
+/// `ETXTBSY`: a file just written can't run yet while a process forked meanwhile still holds it.
+const TEXT_FILE_BUSY: i32 = 26;
+
 /// The new binary has to run here and name the release's version.
 fn says_version(binary: &Path, version: &str) -> Result<(), String> {
-    let output = std::process::Command::new(binary)
-        .arg("version")
-        .output()
-        .map_err(|error| {
-            format!("The downloaded runner doesn't run here ({error}). Nothing was installed.")
-        })?;
+    // Another thread may fork while the file was open for writing, and its child keeps the file
+    // until it execs ("Text file busy"): a moment later it runs.
+    let mut tries = 0u64;
+    let output = loop {
+        match std::process::Command::new(binary).arg("version").output() {
+            Ok(output) => break output,
+            Err(error) if error.raw_os_error() == Some(TEXT_FILE_BUSY) && tries < 5 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(50 * tries));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "The downloaded runner doesn't run here ({error}). Nothing was installed."
+                ));
+            }
+        }
+    };
     let said = String::from_utf8_lossy(&output.stdout);
     if output.status.success() && said.split_whitespace().any(|word| word == version) {
         Ok(())

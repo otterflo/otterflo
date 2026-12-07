@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import type { RoutineDto, CreateRoutineDto, UpdateRoutineDto } from '../dto/routines.dto.js';
 import {
@@ -23,8 +24,8 @@ export interface ToolTeamScope {
 
 export const NO_ROUTINES_FROM_ROUTINES = 'This run was started by a routine, so it can\'t create or change routines. Routines can\'t start routines.';
 
-/** What an agent sees of a routine: never a webhook secret. */
-function summary(dto: RoutineDto) {
+/** What an agent sees of a routine, with its page in the app (`url`): never a webhook secret. */
+export function routineForAgent(dto: RoutineDto, links: WorkspaceLinks | null) {
   return {
     id: dto.id,
     name: dto.name,
@@ -38,12 +39,16 @@ function summary(dto: RoutineDto) {
     action: dto.action,
     triggers: dto.triggers,
     maxRunsPerDay: dto.limits.maxRunsPerDay,
+    // Shown, never changed by agents in v1 (contracts/routines.md, "MCP tools").
+    lanes: dto.lanes.map((lane) => ({ name: lane.name, folder: lane.folder?.path ?? null })),
+    keeper: dto.keeper ? { name: dto.keeper.name, backup: dto.keeper.backup?.name ?? null, deadline: dto.keeper.deadline } : null,
     state: dto.state,
     pausedReason: dto.pausedReason,
     runsToday: dto.runsToday,
     nextRunAt: dto.nextRunAt,
     lastFiring: dto.lastFiring,
     canEdit: dto.canEdit,
+    ...(links ? { url: links.routine(dto) } : {}),
   };
 }
 
@@ -78,8 +83,9 @@ export class RoutineToolsService {
     private readonly folders: RoutineFoldersService,
   ) {}
 
-  for(actor: Actor, run: (() => Promise<Run>) | null, team: () => Promise<ToolTeamScope | null>): RoutineToolset {
+  for(actor: Actor, run: (() => Promise<Run>) | null, team: () => Promise<ToolTeamScope | null>, links?: WorkspaceLinksSource): RoutineToolset {
     const workspaceId = actor.apiKey?.workspaceId ?? actor.activeWorkspaceId ?? '';
+    const summary = async (dto: RoutineDto) => routineForAgent(dto, await linksFrom(links));
     const notFromRoutines = async () => {
       if (run && (await run()).routineId) throw new RoutineToolError(NO_ROUTINES_FROM_ROUTINES);
     };
@@ -114,8 +120,11 @@ export class RoutineToolsService {
       list: async ({ team: given, project }) => {
         const folder = await teamNamed(given);
         const projectId = folder && project ? await projectNamed(folder, project) : undefined;
-        const list = await this.routines.list(actor, workspaceId, { ...(folder ? { teamId: folder.id } : {}), ...(projectId ? { projectId } : {}) });
-        return { routines: list.map(summary) };
+        const [list, found] = await Promise.all([
+          this.routines.list(actor, workspaceId, { ...(folder ? { teamId: folder.id } : {}), ...(projectId ? { projectId } : {}) }),
+          linksFrom(links),
+        ]);
+        return { routines: list.map((dto) => routineForAgent(dto, found)) };
       },
       create: async (input: CreateRoutineInput) => {
         await notFromRoutines();
@@ -136,7 +145,7 @@ export class RoutineToolsService {
         // An agent named only by its model keeps the default agent.
         if (body.agent && !body.agent.id) delete (body.agent as { id?: string }).id;
         const created = await this.routines.create(actor, workspaceId, body);
-        return { routine: summary(created) };
+        return { routine: await summary(created) };
       },
       update: async (input: UpdateRoutineInput) => {
         await notFromRoutines();
@@ -163,7 +172,7 @@ export class RoutineToolsService {
         if (Object.keys(changes).length) dto = await this.routines.update(actor, input.id, changes);
         if (input.state === 'paused' && dto.state === 'active') dto = await this.routines.pause(actor, input.id);
         if (input.state === 'active' && dto.state === 'paused') dto = await this.routines.resume(actor, input.id);
-        return { routine: summary(dto) };
+        return { routine: await summary(dto) };
       },
     };
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIX_LINE, instructionsFor, messagesFor } from '../prompt.js';
+import { FIX_LINE, instructionsFor, LEAD_LINE, LINK_LINE, messagesFor, TURN_CHARS, turnMessages } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -62,6 +62,15 @@ describe('the prompt', () => {
     expect(prompt).not.toContain('Answer in the chat.');
   });
 
+  it('tells chat and task runs to link what they mention with the url its tool gave; a fix run talks to nobody', () => {
+    const now = new Date('2026-12-03T12:00:00Z');
+    expect(LINK_LINE).toContain('link it with the url its tool gave, such as [MKT-1 Find 10 social media videos](url)');
+    expect(instructionsFor(file('chat'), { now })).toContain(LINK_LINE);
+    expect(instructionsFor(file('task'), { now })).toContain(LINK_LINE);
+    expect(instructionsFor(file('chat', true), { now, canPost: true })).toContain(LINK_LINE);
+    expect(instructionsFor(file('fix', true), { now, canPost: true })).not.toContain(LINK_LINE);
+  });
+
   it('ends with the workspace map when the run file has one', () => {
     const now = new Date('2026-11-23T12:00:00Z');
     const map = '# Workspace map\n\nAcme: the folders everyone in the workspace can open.\n\n- /General/ · team General (GEN) · empty\n';
@@ -78,5 +87,45 @@ describe('the prompt', () => {
       { role: 'user', content: 'Sam Taylor: Shorter, please.' },
       { role: 'user', content: 'Now save it.' },
     ]);
+  });
+
+  it("puts the session's earlier turns after the chat and before the prompt", () => {
+    // contracts/builtin-agent.md, "session/prompt": a later prompt in the same session goes on from them.
+    const turns = turnMessages('Start helpers for the copy.', 'Started 2 helpers.', ['Start helpers', 'Wait for helpers']);
+    expect(turns).toEqual([
+      { role: 'user', content: 'Start helpers for the copy.' },
+      { role: 'assistant', content: 'Started 2 helpers.\n\nSteps: Start helpers, Wait for helpers' },
+    ]);
+    expect(messagesFor(file('chat'), 'Your helpers have news.', [], turns).slice(-3)).toEqual([
+      ...turns,
+      { role: 'user', content: 'Your helpers have news.' },
+    ]);
+    // A turn that said and did nothing leaves only its prompt; a long one is cut.
+    expect(turnMessages('Hello?', '  ', [])).toEqual([{ role: 'user', content: 'Hello?' }]);
+    expect(turnMessages('x', 'y'.repeat(TURN_CHARS + 50), [])[1]!.content.length).toBe(TURN_CHARS);
+  });
+
+  it("tells a lead how to start helpers, and a helper whose it is, what it may change and where its summary goes", () => {
+    // contracts/agent-swarms.md, "A helper's agent".
+    const now = new Date('2026-12-06T12:00:00Z');
+    const lead = { ...file('task'), swarm: { role: 'lead' as const, depth: 0, canStartHelpers: true, helper: null } };
+    expect(instructionsFor(lead, { now })).toContain(LEAD_LINE);
+    expect(instructionsFor(file('task'), { now })).not.toContain('start_helpers');
+    const helper = {
+      ...file('task'),
+      swarm: {
+        role: 'helper' as const,
+        depth: 1,
+        canStartHelpers: false,
+        helper: { leadAgent: 'Claude Code', scope: { write: ['/Marketing/copy', '/Marketing/sections/2.md'], shared: ['/Marketing/plan.md'] } },
+      },
+    };
+    const prompt = instructionsFor(helper, { now });
+    expect(prompt).toContain(
+      'You are a helper of Claude Code for Alex Morgan. You may change only /Marketing/copy and /Marketing/sections/2.md. Shared files (/Marketing/plan.md) change only through write_file with baseVersion. End with a short summary: it goes back to Claude Code.',
+    );
+    expect(prompt).not.toContain(LEAD_LINE);
+    // A helper that may start helpers of its own (a workspace's depth 2) is told both.
+    expect(instructionsFor({ ...helper, swarm: { ...helper.swarm, canStartHelpers: true } }, { now })).toContain(LEAD_LINE);
   });
 });

@@ -9,7 +9,7 @@ import { type TaskFolder, TasksService } from '../../tasks/services/tasks.servic
 import { Run } from '../entities/run.entity.js';
 import type { RunEndedEvent } from './run-hooks.js';
 import { toRunDto } from '../lib/run-mapper.js';
-import { macIdOf, runnerIdOf } from '../lib/run-types.js';
+import { macIdOf, runnerIdOf, type RunTree } from '../lib/run-types.js';
 import type { RunDto } from '../dto/runs.dto.js';
 import { RunsService } from './runs.service.js';
 import { CheckFixes } from './check-fixes.js';
@@ -28,6 +28,18 @@ const TASK_LOCK = 0x6f66_7274;
 
 function lockTask(manager: EntityManager, workspaceId: string, taskId: string): Promise<unknown> {
   return manager.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [TASK_LOCK, `${workspaceId}:${taskId}`]);
+}
+
+/**
+ * Saves a run's storage narrowing as its task's folder's root alone, before anything asks for it
+ * (RunStorageService.narrowingFor keeps the first one stored): its tokens then list, read and
+ * write that root only. Shared, as a task's run is seen by its team. Its app accounts are worked
+ * out at its first plugin call, as for any task run.
+ */
+async function keepToOwnFolder(tx: EntityManager, runId: string, workspaceId: string, taskId: string, tasks: TasksService): Promise<void> {
+  const folder = await tasks.folderOf(workspaceId, taskId);
+  if (!folder) throw invalid(`${taskId}'s file was not found, so the run has no folder to work in.`);
+  await tx.query(`INSERT INTO "run_storage_scopes" ("run_id", "shared", "roots") VALUES ($1, true, $2) ON CONFLICT DO NOTHING`, [runId, [folder.rootId]]);
 }
 
 /** What a task run is asked to do: the task, its file, and the folder to work in. */
@@ -112,6 +124,16 @@ export class TaskRunsService implements OnModuleInit {
        * `extraInstruction` says what to fix.
        */
       checkedFix?: RunFixesCheck;
+      /**
+       * Keep the run to its task's own folder (a routine lane's run, contracts/routines.md, "What a
+       * lane's run reaches"): its storage narrowing is that folder's root alone, saved with the run.
+       */
+      ownFolderOnly?: boolean;
+      /**
+       * A helper a lead started (contracts/agent-swarms.md): its place in the tree, acting for the
+       * lead's person. Its lines (`extraInstruction`) come after its task's instruction.
+       */
+      helper?: RunTree;
     } = {},
   ): Promise<RunDto> {
     const target = await this.tasks.forRun(actor, taskId, workspaceId);
@@ -145,13 +167,17 @@ export class TaskRunsService implements OnModuleInit {
       where: input.where ?? null,
       taskId: task.id,
       routine: options.routine ?? null,
+      tree: options.helper ?? null,
     });
 
     // Starts on one task take turns, so two at once can't both pass the check.
     const outcome = await this.dataSource.transaction(async (tx): Promise<{ created: Run } | { busy: Run }> => {
       await lockTask(tx, target.workspaceId, task.id);
       const active = await this.runs.activeOnTask(target.workspaceId, task.id, tx);
-      return active ? { busy: active } : { created: await this.runs.insert(prepared, tx) };
+      if (active) return { busy: active };
+      const created = await this.runs.insert(prepared, tx);
+      if (options.ownFolderOnly) await keepToOwnFolder(tx, created.id, target.workspaceId, task.id, this.tasks);
+      return { created };
     });
     if ('busy' in outcome) {
       const { busy } = outcome;

@@ -4,6 +4,7 @@ import type { CallToolResult, InputRequiredResult } from '@modelcontextprotocol/
 import { z } from 'zod';
 import { type RoutineToolset, registerRoutineTools } from '../../routines/lib/routine-tools.js';
 import { type PostToolset, registerPostTools } from '../../chats/lib/post-tools.js';
+import { type ChatToolset, registerChatTools } from '../../chats/lib/chat-tools.js';
 import { type CommentToolset, registerCommentTools } from '../../comments/lib/comment-tools.js';
 import { registerDesignTools } from '../../design/lib/design-tools.js';
 import type { DesignToolContext } from '../../design/lib/design-toolset.js';
@@ -21,12 +22,22 @@ import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib
 import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
 import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
+import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
+import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
 import type { WorkspaceFiles } from './workspace-files.js';
 
 const logger = new Logger('McpTools');
+
+/**
+ * How agents point people at what they found: the tools give each task, file, folder, design,
+ * project, chat and routine a `url`, and Otterflo's chat shows a link to one as a card.
+ */
+export const LINK_ITEMS =
+  'When you mention a task, project, design, file, folder, chat or routine to a person, link it with the url its tool gave, ' +
+  'such as [MKT-1 Find 10 social media videos](url). A link on a line of its own shows as a card.';
 
 export const MCP_INSTRUCTIONS = [
   'Files in an Otterflo workspace, shared by a team and its agents.',
@@ -44,6 +55,7 @@ export const MCP_INSTRUCTIONS = [
   'People comment on designs and files: list_comments, add_comment, reply_comment and resolve_comment.',
   'A folder with design.json is a design: HTML artboards in artboards/ and index.html showing them all. design_get_info first (artboards and the brand kit), then design_write_html one visual group at a time, styled with the --brand-* variables.',
   'Office files and PDFs: read_document reads .pdf, .docx, .xlsx, .pptx and .csv files; convert_document saves a Markdown, HTML, CSV or JSON file as .docx, .pdf, .xlsx or .pptx.',
+  LINK_ITEMS,
 ].join(' ');
 
 const json = (value: unknown) => ({ type: 'text' as const, text: JSON.stringify(value, null, 2) });
@@ -54,7 +66,9 @@ async function run(open: () => Promise<WorkspaceFiles>, call: (files: WorkspaceF
     return await call(await open());
   } catch (error) {
     if (error instanceof ToolError || error instanceof AppError) {
-      return { isError: true, content: [{ type: 'text', text: error.message }] };
+      // A scope's refusal says its code too (contracts/agent-swarms.md, "Errors").
+      const code = error instanceof ToolError ? error.code : undefined;
+      return { isError: true, content: [{ type: 'text', text: error.message }], ...(code ? { _meta: { otterflo: { error: code } } } : {}) };
     }
     logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
     return { isError: true, content: [{ type: 'text', text: 'Something went wrong. Try again.' }] };
@@ -88,6 +102,12 @@ export function createMcpServer(
   github?: () => GithubToolset,
   /** A local session's check_approval and the server's `requestState` check (contracts/agents-anywhere.md, "Waiting"). */
   local?: { checkApproval: CheckApproval; requestState: McpServerOptions['requestState'] },
+  /** The chat tools: for an API key or a sign-in only, never a run token (contracts/product-api.md, "Pin, archive and delete"). */
+  chats?: () => ChatToolset,
+  /** The helper tools, for a run that may lead or a local session, while helpers are on (contracts/agent-swarms.md, "The MCP tools"). */
+  helpers?: HelperToolset,
+  /** ask_person, ask_to_merge and close_card, for runs (contracts/agent-swarms.md, "Asking the person: decision cards"). */
+  decisions?: () => DecisionToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -199,6 +219,8 @@ export function createMcpServer(
   if (sources) registerSourceTools(server, sources, tools);
   // list_routines, create_routine and update_routine (contracts/routines.md).
   if (routines) registerRoutineTools(server, routines, tools);
+  // list_chats, read_chat, update_chat and delete_chat, for keys and sign-ins (contracts/product-api.md, "Pin, archive and delete").
+  if (chats) registerChatTools(server, chats, tools);
   // post_message, for run tokens of runs with posts only (contracts/agent-runs.md, "Posts and the session").
   registerPostTools(server, tools, posts);
   // list_comments, add_comment, reply_comment and resolve_comment (contracts/design.md, "Comments").
@@ -216,6 +238,10 @@ export function createMcpServer(
   if (plugins) registerPluginTools(server, plugins, tools, gate);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
   if (instructions) registerInstructionTools(server, instructions, tools, gate);
+  // start_helpers, list_helpers, get_helper, get_helper_result, wait_for_helpers, message_helper and stop_helper (contracts/agent-swarms.md).
+  if (helpers) registerHelperTools(server, helpers, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // ask_person, ask_to_merge and close_card (contracts/agent-swarms.md, "Asking the person: decision cards").
+  if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);

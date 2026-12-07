@@ -24,9 +24,12 @@ import { isGitPush } from "@/features/github/push-body";
 import { TaskGitPushCard, TaskRunGithub } from "@/features/github/task-code";
 import { PluginApprovalCard, type PluginDecision } from "@/features/plugins/approval-card";
 import { fixNote, wasFixed } from "./task-fixes";
+import { isTaskDecision, TaskDecisionCard } from "@/features/swarms/task-decision-card";
+import { agentWho, leadStartLine, readLead } from "@/features/swarms/activity";
+import { startedByText } from "@/features/swarms/words";
 import type { RunApproval, RunView } from "./run-events";
 import { AgentTile, PersonMark } from "./task-bits";
-import type { ActivityItem, AuthorRef, Change, Run } from "./types";
+import type { ActivityAuthor, ActivityItem, AuthorRef, Change, Run } from "./types";
 
 /*
  * A task's activity (W16–W18): who created it, comments, what changed in each version, and
@@ -145,6 +148,13 @@ function actor(by: AuthorRef): string {
   return by.agent ? agentDisplayName(by.agent) : firstName(by.name);
 }
 
+/** A comment's author: "OpenCode, started by Claude Code for Alex" for an agent another agent started (features/swarms). */
+function commentAuthor(by: ActivityAuthor): string {
+  if (!by.agent) return by.name;
+  const lead = readLead(by.lead);
+  return lead ? startedByText(actor(by), lead.name, firstName(by.name)) : `${actor(by)} for ${firstName(by.name)}`;
+}
+
 export function ActivityPanel({
   items,
   loading,
@@ -214,7 +224,7 @@ export function ActivityPanel({
                   <div className="flex min-w-0 flex-1 flex-col gap-1">
                     <div className="flex h-5 items-center gap-1.5">
                       <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">
-                        {item.by.agent ? `${actor(item.by)} for ${firstName(item.by.name)}` : item.by.name}
+                        {commentAuthor(item.by)}
                       </span>
                       <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(item.at, now)}</span>
                     </div>
@@ -274,7 +284,7 @@ export function ActivityPanel({
                 <EventLine
                   key={`version-${item.version ?? index}-${index}`}
                   mark={line.icon ?? (item.by.agent ? <AgentTile size="sm" /> : <PersonMark name={item.by.name} size={20} />)}
-                  who={actor(item.by)}
+                  who={item.by.agent ? agentWho(actor(item.by), readLead(item.by.lead)) : actor(item.by)}
                   text={line.text}
                   at={timeAgo(item.at, now)}
                 />
@@ -332,12 +342,15 @@ function RunItem({
 }) {
   const forMe = run.startedBy.userId === me;
   const asking = forMe ? (live?.approvals ?? []).filter((approval) => !approval.resolved && approval.requestedFor.userId === me) : [];
+  // An agent another agent started: "Claude Code started OpenCode for Alex" (features/swarms).
+  const lead = readLead(item.by.lead);
+  const start = lead ? leadStartLine(lead, agentDisplayName(run.agent), item.by.name) : null;
   return (
     <>
       <EventLine
-        mark={<PersonMark name={item.by.name} size={20} />}
-        who={firstName(item.by.name)}
-        text={`started ${agentDisplayName(run.agent)}`}
+        mark={start ? <AgentTile size="sm" /> : <PersonMark name={item.by.name} size={20} />}
+        who={start ? start.who : firstName(item.by.name)}
+        text={start ? start.text : `started ${agentDisplayName(run.agent)}`}
         at={timeAgo(item.at, now)}
       />
       <RunCard run={run} live={live} me={me} now={now} onRetry={onRetry} onMoveBack={onMoveBack} onStartAgain={onStartAgain} starting={starting} />
@@ -348,6 +361,9 @@ function RunItem({
         ) : // A push to GitHub (W115a) has its own card: the branch, its commits, Push and open.
         isGitPush(approval.tool) ? (
           <TaskGitPushCard key={approval.id} approval={approval} run={run} workspaceId={workspaceId} taskId={taskId} />
+        ) : // An agent asking with buttons, or to merge (features/swarms).
+        isTaskDecision(approval) ? (
+          <TaskDecisionCard key={approval.id} approval={approval} agent={run.agent} agentName={agentDisplayName(run.agent)} viewerId={me} workspaceId={workspaceId} />
         ) : (
           <ApprovalCard key={approval.id} approval={approval} agentName={agentDisplayName(run.agent)} workspaceId={workspaceId} now={now} />
         ),

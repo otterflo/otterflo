@@ -544,3 +544,52 @@
 .dark .otterflo-page tr.page-agent-change > :last-child::after {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23FF8A3D' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.93 12.78L11.78 10.63C11.48 10.34 11.34 10.19 11.18 10.11C10.88 9.96 10.53 9.96 10.23 10.11C10.07 10.19 9.92 10.34 9.63 10.63C9.34 10.92 9.19 11.07 9.11 11.23C8.96 11.53 8.96 11.88 9.11 12.18C9.19 12.34 9.34 12.48 9.63 12.78L11.78 14.93M13.93 12.78L20.37 19.22C20.66 19.52 20.81 19.66 20.89 19.82C21.04 20.12 21.04 20.47 20.89 20.77C20.81 20.93 20.66 21.08 20.37 21.37C20.08 21.66 19.93 21.81 19.77 21.89C19.47 22.04 19.12 22.04 18.82 21.89C18.66 21.81 18.52 21.66 18.22 21.37L11.78 14.93M13.93 12.78L11.78 14.93M17 2L17.29 2.8C17.68 3.84 17.87 4.36 18.26 4.74C18.64 5.13 19.16 5.32 20.2 5.71L21 6L20.2 6.29C19.16 6.68 18.64 6.87 18.26 7.26C17.87 7.64 17.68 8.16 17.29 9.2L17 10L16.71 9.2C16.32 8.16 16.13 7.64 15.74 7.26C15.36 6.87 14.84 6.68 13.8 6.29L13 6L13.8 5.71C14.84 5.32 15.36 5.13 15.74 4.74C16.13 4.36 16.32 3.84 16.71 2.8L17 2ZM6 4L6.22 4.6C6.51 5.38 6.66 5.77 6.94 6.06C7.23 6.34 7.62 6.49 8.4 6.78L9 7L8.4 7.22C7.62 7.51 7.23 7.66 6.94 7.94C6.66 8.23 6.51 8.62 6.22 9.4L6 10L5.78 9.4C5.49 8.62 5.34 8.23 5.06 7.94C4.77 7.66 4.38 7.51 3.6 7.22L3 7L3.6 6.78C4.38 6.49 4.77 6.34 5.06 6.06C5.34 5.77 5.49 5.38 5.78 4.6L6 4Z'/%3E%3C/svg%3E");
 }
+
+/*
+ * Editing together (the live view, W143; features/live/page-presence.tsx): someone's caret is 2px
+ * in their color with their name on a flag while they type; 3 s after, the flag folds to a cap and
+ * hovering it shows the name. Their selection is 20% of their color (set inline); yours stays the
+ * indigo tint, so the two never mix. Selection never changes weight.
+ */
+.otterflo-page .page-prose .live-caret {
+  position: relative;
+  margin-right: -1px;
+  margin-left: -1px;
+  border-left: 2px solid var(--live-color);
+  word-break: normal;
+  pointer-events: none;
+}
+
+.otterflo-page .page-prose .live-caret-flag {
+  position: absolute;
+  top: -18px;
+  left: -2px;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px 4px 4px 0;
+  background: var(--live-color);
+  color: #ffffff;
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: auto;
+}
+
+.otterflo-page .page-prose .live-caret[data-typing="false"] .live-caret-flag:not(:hover) {
+  top: -3px;
+  left: -4px;
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 1px;
+  font-size: 0;
+  line-height: 0;
+}
+
+.otterflo-page .page-prose .live-selection {
+  border-radius: 2px;
+}

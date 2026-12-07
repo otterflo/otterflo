@@ -9,6 +9,7 @@ import { useTaskFiles } from "@/features/tasks/task-files";
 import { displayName, fileRole } from "./display-name";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
+import { useOpenNode } from "./open-node";
 import { targetFolderId } from "./tree-ops";
 
 const MAX_FILES = 8;
@@ -22,7 +23,7 @@ function folderLabel(entry: FileEntry, state: ReturnType<typeof useTreeState>): 
 
 /**
  * Files in the ⌘K palette: names first, then paths. With no query, the open files. ↵ opens the
- * file in the workbench; ⌥↵ opens it in a tab behind the one in view. Names are the ones Files
+ * file in the workbench (a design in Design); ⌥↵ opens it in a tab behind the one in view. Names are the ones Files
  * shows (W74): pages without ".md", tasks with their status, a project.md as its project.
  */
 export const fileCommands: CommandSource = {
@@ -36,16 +37,16 @@ export const fileCommands: CommandSource = {
     const pathname = useRouterState({ select: (router) => router.location.pathname });
     const store = filesStore(workspace.id);
     const taskFiles = useTaskFiles();
+    const openNode = useOpenNode();
     const nameOf = (item: FileEntry) => displayName(item.node, state);
 
     const open = (nodeId: string, background: boolean) => {
-      const reveal = ancestorsOf(state, nodeId).map((ancestor) => ancestor.id);
       if (background && onFilesPage(pathname)) {
-        store.openFile(nodeId, { background: true, reveal });
+        store.openFile(nodeId, { background: true, reveal: ancestorsOf(state, nodeId).map((ancestor) => ancestor.id) });
         return;
       }
-      store.openFile(nodeId, { reveal });
-      void navigate(at.file(state.nodes.get(nodeId) ?? { id: nodeId }));
+      // A file in the workbench; a design (or a file inside one) full width in Design.
+      openNode(nodeId);
     };
 
     const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => {
