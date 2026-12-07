@@ -24,12 +24,12 @@ describe("the Plugins API (contracts/plugins.md)", () => {
 
   it("starts a connect, reads and cancels its flow, and reconnects (W121a, W121b, W122)", async () => {
     const { calls, api } = recorder();
-    await api.connect("ws-1", { provider: "linkedin", owner: "workspace", usedBy: [{ teamId: "t-marketing", folder: null }] });
+    await api.connect("ws-1", { provider: "notion", owner: "workspace", usedBy: [{ teamId: "t-marketing", folder: null }] });
     await api.flow("flow 1");
     await api.cancelFlow("flow-1");
     await api.reconnect("acc-1");
     expect(calls).toEqual([
-      { method: "POST", path: "/v1/workspaces/ws-1/plugins/accounts/connect", body: { provider: "linkedin", owner: "workspace", usedBy: [{ teamId: "t-marketing", folder: null }] } },
+      { method: "POST", path: "/v1/workspaces/ws-1/plugins/accounts/connect", body: { provider: "notion", owner: "workspace", usedBy: [{ teamId: "t-marketing", folder: null }] } },
       { method: "GET", path: "/v1/plugins/connect-flows/flow%201" },
       { method: "DELETE", path: "/v1/plugins/connect-flows/flow-1" },
       { method: "POST", path: "/v1/plugins/accounts/acc-1/reconnect" },

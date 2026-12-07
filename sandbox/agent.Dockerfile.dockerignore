@@ -1,0 +1,11 @@
+# The built-in agent's image builds from the repository root: send only what it needs.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!packages/typescript-config
+!apps/agent
+**/node_modules
+**/dist
+apps/agent/test
+apps/agent/src/__tests__

@@ -5,11 +5,11 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { invalid } from '../../common/lib/errors.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { InboxRoutineNoticeDto, ListRoutineNoticesQueryDto, MarkRoutineNoticesDoneDto } from '../dto/routines.dto.js';
-import type { PausedReason } from '../lib/routine-types.js';
+import type { NoticeReason } from '../lib/routine-types.js';
 
 interface NoticeRow {
   id: string;
-  reason: PausedReason;
+  reason: NoticeReason;
   message: string;
   created_at: Date;
   done_at: Date | null;
@@ -34,7 +34,7 @@ export class RoutineNoticesService {
 
   /** Adds an item for each recipient: a user id, or null for the owners and admins. */
   async add(
-    input: { workspaceId: string; routineId: string; reason: PausedReason; message: string; recipients: Array<string | null> },
+    input: { workspaceId: string; routineId: string; reason: NoticeReason; message: string; recipients: Array<string | null> },
     manager: EntityManager = this.dataSource.manager,
   ): Promise<void> {
     for (const recipient of new Set(input.recipients)) {

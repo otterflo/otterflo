@@ -19,6 +19,7 @@ import { parseSince } from '../lib/run-events.js';
 import { RunEventsHub } from '../services/run-events.hub.js';
 import { streamRunEvents } from '../lib/run-events.stream.js';
 import { RunDto } from '../dto/runs.dto.js';
+import { HelpersStoppingDto } from '../../swarms/dto/swarms.dto.js';
 import { RunsService } from '../services/runs.service.js';
 import { AllowedWhileSuspended } from '../../workspaces/decorators/allowed-while-suspended.decorator.js';
 
@@ -93,12 +94,13 @@ export class RunsController {
     summary: 'Stop a run',
     description:
       "The person the run works for can stop it, and owners and admins can stop any run in the workspace; so can a chat's creator, for its runs. " +
-      'Records who stopped it (`run.stopped`); the run then ends with `run.finished`, status `stopped`.',
+      'Records who stopped it (`run.stopped`); the run then ends with `run.finished`, status `stopped`. ' +
+      'Stopping a lead stops the agents it started too, pending ones included: `helpersStopping` says how many (contracts/agent-swarms.md, "Stopping").',
   })
-  @ApiAcceptedResponse()
+  @ApiAcceptedResponse({ type: HelpersStoppingDto })
   @ApiForbiddenResponse({ type: ErrorResponse, description: 'The caller can see the run (a task run, or a run in a chat shared with them) but may not stop it.' })
   @ApiNotFoundResponse({ type: ErrorResponse })
-  async stop(@CurrentActor() actor: Actor, @Param('runId') runId: string): Promise<void> {
-    await this.runs.stop(actor, runId);
+  stop(@CurrentActor() actor: Actor, @Param('runId') runId: string): Promise<HelpersStoppingDto> {
+    return this.runs.stop(actor, runId);
   }
 }

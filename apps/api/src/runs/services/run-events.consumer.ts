@@ -6,15 +6,17 @@ import type { Redis } from 'ioredis';
 import pg from 'pg';
 import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
+import { DECISION_CARD_SQL, isDecisionCard } from '../../approvals/lib/decision-cards.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
-import { OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
+import { isHelperResultTool, OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { iamAuthOf, type PgConnection, pgConnection } from '../../database/lib/database-connection.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
+import { ACCOUNT_USE_ROWS, HELPER_USE_REF, isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
 import { isSourceTool, useKey } from '../../sharing/lib/source-uses.js';
+import { HelperUsesService } from '../../sharing/services/helper-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService, type StepUse } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -28,9 +30,12 @@ import {
   cleanError,
   cleanMessageText,
   cleanPerson,
+  cleanPlanEntries,
+  cleanPushed,
   cleanStepFinished,
   cleanStepStarted,
   cleanSummary,
+  cleanUnpushed,
   cleanUsage,
   cleanViewRoots,
 } from '../lib/run-event-data.js';
@@ -52,7 +57,9 @@ import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunStorageService } from './run-storage.service.js';
-import { isActiveStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
+import { RunSweeps } from './run-sweeps.js';
+import { RunEventListeners } from './run-event-listeners.js';
+import { isActiveStatus, isGoingStatus, type PersonRef, type RunStatus, type RunUsage } from '../lib/run-types.js';
 import { onMachine } from '../../machines/lib/anthropic-tokens.js';
 import { cleanPlanLimit } from '../../machines/lib/machine-types.js';
 
@@ -213,6 +220,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
     private readonly runStorage: RunStorageService,
+    // Other modules' sweeps, with this one's: the swarms module's (contracts/agent-swarms.md, "Stuck helpers").
+    private readonly extraSweeps: RunSweeps,
+    // Other modules hear some stored events: the swarms module's helpers (contracts/agent-swarms.md, "Events").
+    private readonly listeners: RunEventListeners,
+    // What the agents a run started used, which reading their results counts as using (contracts/chat-sharing.md, "Hidden parts").
+    private readonly helperUses: HelperUsesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -355,6 +368,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     }
     await this.redis!.xack(RUN_EVENTS_STREAM, RUN_EVENTS_GROUP, streamId);
     if (stored.event) await this.hub.publish(liveEvent(stored.event)).catch((error: unknown) => this.logger.warn(`Run events: ${describe(error)}`));
+    if (stored.event) this.listeners.stored(stored.event);
     if (stored.ended) this.queueHook(stored.ended);
   }
 
@@ -459,11 +473,23 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const roots = mapped?.rows[0]?.roots;
         // The runner says when the run mounts the workspace view (contracts/agent-runs.md, "Events").
         const view = data.workspaceView === true ? { workspaceView: true } : {};
-        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...(roots?.length ? { roots } : {}) }) };
+        // A woken lead's start names the turn it starts (contracts/agent-swarms.md, "Events").
+        const turn = Number.isInteger(data.turn) && (data.turn as number) > 0 ? { turn: data.turn as number } : {};
+        return { changes, data: (updated) => ({ run: toRunDto(updated, person.name), ...view, ...turn, ...(roots?.length ? { roots } : {}) }) };
       }
       case 'message.delta': {
         const text = cleanDelta(data.text);
         return text ? { data: { text } } : null;
+      }
+      case 'thought.delta': {
+        // The agent's thinking: shown in the run view, never saved as a message or a summary.
+        const text = cleanDelta(data.text);
+        return text ? { data: { text } } : null;
+      }
+      case 'plan.updated': {
+        // The agent's whole plan, each time it changes.
+        const entries = cleanPlanEntries(data.entries);
+        return entries ? { data: { entries } } : null;
       }
       case 'message.completed': {
         const text = cleanMessageText(data.text);
@@ -504,6 +530,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'step.started': {
         const step = cleanStepStarted(data);
         if (!step) return null;
+        // Reading a helper's result counts as using what it used, in a task lead too (a helper that leads), so its own lead reads it in turn.
+        if (isTaskRun(run) && isHelperResultTool(step.tool)) {
+          const used = await this.useFor(run, step.tool, data.input);
+          return { data: { ...step, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', HELPER_USE_REF, used) };
+        }
         if (!isChatRun(run)) {
           // A task run's plugin call on someone's own account shows only to that person (contracts/plugins.md, "Task runs").
           const own = isTaskRun(run) && isPluginCallTool(step.tool) ? await this.taskStepUse(client, run, step.tool, data.input) : null;
@@ -514,9 +545,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const used = await this.useFor(run, step.tool, data.input);
         // A source tool's step keeps the key of its call (`answerKey`), to take the call's answer when it finishes.
         const key = isSourceTool(step.tool) ? answerKey(step.tool.name, data.input) : null;
+        // A helper's result hides what follows as a call's own record does, so its row is named for that.
+        const ref = isHelperResultTool(step.tool) ? HELPER_USE_REF : step.stepId;
         return {
           data: { ...step, ...storedUse(used), ...(key ? { answerKey: key } : {}) },
-          after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, used),
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', ref, used),
         };
       }
       case 'view.roots': {
@@ -552,11 +585,14 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'approval.requested': {
         const approval = cleanApproval(data.approval);
         if (!approval) return null;
+        // A decision card (contracts/agent-swarms.md, "Asking the person: decision cards") holds nothing:
+        // the run goes on, or parks at its turn's end, and the card waits for the person past its run.
+        const decision = isDecisionCard(approval);
         // A run someone already stopped gets the approval, but nobody is asked.
-        const status = isActiveStatus(run.status) ? 'pending' : 'canceled';
+        const status = isActiveStatus(run.status) || (decision && !run.finishedAt) ? 'pending' : 'canceled';
         const inserted = await client.query(
-          `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT ("id") DO NOTHING RETURNING *`,
+          `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin", "card")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT ("id") DO NOTHING RETURNING *`,
           [
             approval.id,
             run.id,
@@ -570,11 +606,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
             approval.source,
             approval.expiresAt,
             approval.plugin === null ? null : JSON.stringify(approval.plugin),
+            approval.card === null ? null : JSON.stringify(approval.card),
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown> | undefined;
         if (!row) return null;
-        const changes: Record<string, ColumnValue> = status === 'pending' ? { status: 'waiting_approval' } : {};
+        const changes: Record<string, ColumnValue> = status === 'pending' && !decision && isActiveStatus(run.status) ? { status: 'waiting_approval' } : {};
         const dto = toApprovalDto(rowToApproval(row), run, person.name);
         if (!isChatRun(run)) {
           // A task run's write card for someone's own account shows only to that person (contracts/plugins.md, "Task runs").
@@ -599,22 +636,27 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const expired = data.status === 'expired';
         // A write to an app account nobody answered in time: its card stays, waiting, and the run goes on (contracts/plugins.md, "Waiting actions").
         const waiting = data.status === 'waiting';
-        if (expired && approvalId) {
+        // A decision card closed by its run, or replaced by a newer one (contracts/agent-swarms.md, "Asking the person").
+        const canceled = data.status === 'canceled';
+        if ((expired || canceled) && approvalId) {
           await client.query(
-            `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now() WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending'`,
-            [approvalId, run.id],
+            `UPDATE "approvals" SET "status" = $3, "decided_at" = now() WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending'`,
+            [approvalId, run.id, canceled ? 'canceled' : 'expired'],
           );
         }
+        // Decision cards hold nothing: they never keep a run waiting.
         const open = await client.query(
-          `SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND NOT COALESCE(("plugin"->>'waiting')::boolean, false) LIMIT 1`,
+          `SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND NOT COALESCE(("plugin"->>'waiting')::boolean, false)
+             AND NOT ${DECISION_CARD_SQL} LIMIT 1`,
           [run.id],
         );
         const changes: Record<string, ColumnValue> = run.status === 'waiting_approval' && !open.rowCount ? { status: 'running' } : {};
         const decision = data.decision === 'allow_once' || data.decision === 'always_allow' || data.decision === 'deny' ? data.decision : null;
-        const status = expired ? 'expired' : waiting ? 'waiting' : decision === 'deny' ? 'denied' : 'allowed';
+        const status = expired ? 'expired' : canceled ? 'canceled' : waiting ? 'waiting' : decision === 'deny' ? 'denied' : 'allowed';
+        const ended = expired || canceled || waiting;
         // What the person said with the decision (a denial's reason), as the card has it.
         let message: string | null = null;
-        if (!expired && !waiting && approvalId) {
+        if (!ended && approvalId) {
           const said = await client.query<{ message: string | null }>(`SELECT "message" FROM "approvals" WHERE "id" = $1 AND "run_id" = $2`, [
             approvalId,
             run.id,
@@ -623,18 +665,38 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         }
         return {
           changes,
-          data: { approvalId, status, decision: expired || waiting ? null : decision, by: expired || waiting ? null : cleanPerson(data.by), message },
+          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message },
         };
       }
       // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
       case 'run.rerouted':
       case 'run.waiting':
         return { data };
+      // Runs that start runs (contracts/agent-swarms.md, "Events"): the API writes them as they are
+      // kept. The swarms module changes the runs' status itself (a park, a wake), under its own locks.
+      case 'helper.started':
+      case 'helper.updated':
+      case 'helper.ended':
+      case 'run.waiting_helpers':
+      case 'run.follow_up':
+        return { data };
+      case 'run.woken': {
+        // Waking with its helpers' results counts as using what they used (contracts/chat-sharing.md,
+        // "Hidden parts"): recorded at this event's seq as a step named `helpers`, and kept with the
+        // event, never sent on, so what the lead says next hides from readers who couldn't open it.
+        const used = await this.helperUse(client, run);
+        if (!used) return { data };
+        return { data: { ...data, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', HELPER_USE_REF, used) };
+      }
       case 'run.stopped': {
-        await this.cancelApprovals(client, run.id);
+        // A person's stop takes the run's questions with it: its decision cards go too.
+        await this.cancelApprovals(client, run.id, { decisions: true });
         const by = cleanPerson(data.by);
-        const changes: Record<string, ColumnValue> = isActiveStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
+        // A lead waiting for its helpers is still going: it stops too.
+        const changes: Record<string, ColumnValue> = isGoingStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
         if (data.reason === 'moved') return { changes, data: { by, reason: 'moved', movedTo: data.movedTo } };
+        // A helper its lead's stop or end stopped (contracts/agent-swarms.md, "Stopping").
+        if (data.reason === 'lead_stopped' || data.reason === 'lead_ended') return { changes, data: { by, reason: data.reason } };
         // Its workspace was suspended (contracts/product-api.md, "Suspended workspaces").
         return { changes, data: data.reason === 'workspace_suspended' ? { by, reason: 'workspace_suspended' } : { by } };
       }
@@ -647,9 +709,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const usage = planPaid(run, cleanUsage(data.usage));
         const changedFiles = cleanChangedFiles(data.changedFiles);
         const conflicts = cleanChangedFiles(data.conflicts);
+        // A moved run's place says what it pushed and what it couldn't (contracts/github.md, "Moving keeps the code").
+        const pushed = status === 'stopped' ? cleanPushed(data.pushed) : null;
+        const unpushed = status === 'stopped' ? cleanUnpushed(data.unpushed) : null;
         return {
           changes: { status, summary, usage, changed_files: changedFiles, conflicts, finished_at: NOW },
-          data: { status, summary, usage, changedFiles, conflicts },
+          data: { status, summary, usage, changedFiles, conflicts, ...(pushed ? { pushed } : {}), ...(unpushed ? { unpushed } : {}) },
           ended: true,
           // A chat run with posts that finished without posting: its final answer is its post.
           after: status === 'finished' && isChatRun(run) && run.posts ? () => this.postFinalAnswer(client, run, person) : undefined,
@@ -671,6 +736,16 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const summary = data.summary ? cleanSummary(data.summary) : null;
         if (summary) changes.summary = stored.summary = summary;
         return { changes, data: stored, ended: true };
+      }
+      // The runner parked a lead whose helpers still work (contracts/agent-swarms.md, "Waiting and
+      // waking"): what it used and saved so far, all its turns together. The run goes on; its Run
+      // shows them while it waits, and a stop while it waits ends with them.
+      case 'run.parked': {
+        const usage = planPaid(run, cleanUsage(data.usage));
+        const changedFiles = cleanChangedFiles(data.changedFiles);
+        const conflicts = cleanChangedFiles(data.conflicts);
+        const turn = Number.isInteger(data.turn) && (data.turn as number) > 0 ? (data.turn as number) : null;
+        return { changes: { usage, changed_files: changedFiles, conflicts }, data: { turn, usage, changedFiles, conflicts } };
       }
     }
   }
@@ -712,6 +787,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       const own = await this.pluginUses.ownAmong(run.workspaceId, set);
       return own.length ? { roots: [], sources: null, plugins: { accounts: own, unplaced: true }, unplaced: true } : null;
     }
+  }
+
+  /**
+   * What a lead's helpers that ended used, read on the event's own connection: their tasks' team
+   * folders, what their runs recorded, the data sources their calls looked at and the accounts
+   * they called. Null when the run started none, or they used nothing.
+   */
+  private async helperUse(client: pg.Client, run: Run): Promise<StepUse | null> {
+    const uses = await this.helperUses.ofLead(run.id, null, (sql, params) => client.query(sql, params).then((result) => result.rows as Array<Record<string, unknown>>));
+    if (!uses || (!uses.roots.length && !uses.sources.length && !uses.accounts.length)) return null;
+    return { roots: uses.roots, sources: { uses: uses.sources, all: false }, plugins: { accounts: uses.accounts, unplaced: false } };
   }
 
   /** Records the share roots, data sources and app accounts a chat run's step or approval card used (none: nothing recorded). */
@@ -829,9 +915,15 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     if (isChatRun(run)) await client.query(`DELETE FROM "run_source_answers" WHERE "run_id" = $1`, [run.id]);
   }
 
-  private async cancelApprovals(client: pg.Client, runId: string): Promise<void> {
-    // A write to an app account waits past its run's end (contracts/plugins.md, "Waiting actions").
-    await client.query(`UPDATE "approvals" SET "status" = 'canceled' WHERE "run_id" = $1 AND "status" = 'pending' AND "plugin" IS NULL`, [runId]);
+  private async cancelApprovals(client: pg.Client, runId: string, options: { decisions?: boolean } = {}): Promise<void> {
+    // A write to an app account waits past its run's end (contracts/plugins.md, "Waiting actions"), and
+    // so does a decision card, whose answer goes on as the person's message (contracts/agent-swarms.md,
+    // "Asking the person"), unless the run was stopped.
+    await client.query(
+      `UPDATE "approvals" SET "status" = 'canceled' WHERE "run_id" = $1 AND "status" = 'pending' AND "plugin" IS NULL
+         ${options.decisions ? '' : `AND NOT ${DECISION_CARD_SQL}`}`,
+      [runId],
+    );
   }
 
   /** Numbers the event (`last_seq`) and applies `changes`; returns the run as updated. */
@@ -912,6 +1004,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     await this.sweepHooks(client);
     await this.sweepMcpCards(client);
     await this.sweepResumes(client);
+    await this.extraSweeps.run();
   }
 
   /**
@@ -976,11 +1069,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
   /**
    * Fails runs no runner picked up in time, so they don't wait forever. Runs sent to a remote runner
    * are the runners' sweep's, which names the runner (src/runners/services/runner-sweeps.service.ts).
+   * A lead woken from waiting for its helpers counts from its wake.
    */
   private async sweepQueued(client: pg.Client): Promise<void> {
     const { rows } = await client.query<{ id: string }>(
       `SELECT "id" FROM "runs" WHERE "status" = 'queued' AND "finished_at" IS NULL AND "runner_id" IS NULL
-       AND "created_at" < now() - make_interval(mins => $1) LIMIT 100`,
+       AND COALESCE("woken_at", "created_at") < now() - make_interval(mins => $1) LIMIT 100`,
       [QUEUE_TIMEOUT_MINUTES],
     );
     for (const { id } of rows) {
@@ -1030,7 +1124,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
  * step's own guess (every account, when its input didn't say) hides only that step.
  */
 const PLUGIN_USES_SQL = `(SELECT COALESCE(array_agg(DISTINCT p."account"), '{}') FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
-   WHERE rr."run_id" = $RUN AND (rr."kind" = 'approval' OR rr."ref" = '${PLUGIN_USE_REF}'))`;
+   WHERE rr."run_id" = $RUN AND ${ACCOUNT_USE_ROWS})`;
 
 /** The accounts of a `plugin.used` event: 1 to 50 account ids. */
 function cleanAccounts(value: unknown): string[] | null {
@@ -1064,12 +1158,12 @@ function liveEvent(event: StoredRunEvent): StoredRunEvent {
  */
 function storedUse(used: StepUse): Record<string, unknown> {
   const unplaced = used.unplaced ? { unplaced: true } : {};
-  // A plugin call's accounts, or a write card's own (contracts/chat-sharing.md, "Plugins").
-  if (used.plugins) return { roots: used.roots, pluginUses: used.plugins.accounts, ...unplaced };
-  if (!used.sources) return { roots: used.roots, ...unplaced };
+  // A plugin call's accounts, or a write card's own (contracts/chat-sharing.md, "Plugins"); a helper's result has both.
+  const plugins = used.plugins ? { pluginUses: used.plugins.accounts } : {};
+  if (!used.sources) return { roots: used.roots, ...plugins, ...unplaced };
   // The levels themselves are in `source_level_sets`; the event keeps their id.
   const sourceUses = used.sources.uses.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId }));
-  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}), ...unplaced };
+  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}), ...plugins, ...unplaced };
 }
 
 /** A cloud machine's run is paid by the person's own Claude plan: its tokens count, its cost is 0. */

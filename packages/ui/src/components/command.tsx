@@ -16,7 +16,7 @@ import { matchesShortcut, parseShortcut, type ParsedShortcut } from "@otterflo/u
  * 32px rows at radius 8 with the match in semibold, and a 32px footer of key hints.
  *
  * The palette only draws and steers: the app filters and orders the items. ↑ and ↓ move, ↵ picks
- * the highlighted row, and a row with `shortcut` (⌘↵ for "Ask an agent") answers its key anywhere
+ * the highlighted row, and a row with `shortcut` (⌘↵ for "Ask about …, with sources") answers its key anywhere
  * in the palette.
  */
 
@@ -165,7 +165,7 @@ function Command({
       ctrlKey: event.ctrlKey,
       shiftKey: event.shiftKey,
     }
-    // Rows with their own key ("Ask an agent", ⌘↵) answer it from anywhere in the palette.
+    // Rows with their own key ("Ask about …, with sources", ⌘↵) answer it from anywhere in the palette.
     for (const [, entry] of entries.current) {
       if (entry.shortcut && matchesShortcut(event.nativeEvent, entry.shortcut)) {
         event.preventDefault()

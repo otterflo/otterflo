@@ -1,4 +1,6 @@
 import { Inject, Injectable } from '@nestjs/common';
+import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
+import type { DataSource, Repository } from 'typeorm';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { AppError } from '../../common/lib/errors.js';
 import { ToolError } from '../../mcp/lib/paths.js';
@@ -8,14 +10,25 @@ import type { RepoMountDto } from '../dto/github.dto.js';
 import type { RepoPullDto } from '../dto/repo-reads.dto.js';
 import { taskIdFromBranch } from '../lib/branch-names.js';
 import { isGitRef } from '../lib/git-reads.js';
-import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, ProviderError } from '../lib/github-provider.js';
+import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, mergesOf, ProviderError, type PullState } from '../lib/github-provider.js';
+import { checksState } from '../lib/watch.js';
+import { mergeBlock, type MergeCardPull } from '../lib/merge-cards.js';
 import { type GithubToolset, type RepoTarget } from '../lib/mcp-tools.js';
+import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
+import { GithubBranchesService } from './github-branches.service.js';
 import { GithubInstallationsService, linkOf } from './github-installations.service.js';
 import { RepoMountsService } from './repo-mounts.service.js';
 import { RepoReadsService } from './repo-reads.service.js';
 
 /** At most this many pull requests in a list. */
 const MAX_PULLS = 50;
+
+/** Whether a branch row is the run's own conversation's: its task's or its chat's. */
+function ownsRow(run: Pick<Run, 'kind' | 'taskId' | 'chatId' | 'workspaceId'>, row: Pick<GithubTaskBranch, 'taskId' | 'chatId' | 'workspaceId'>): boolean {
+  if (row.workspaceId !== run.workspaceId) return false;
+  if (run.kind === 'chat') return !!run.chatId && row.chatId === run.chatId;
+  return !!run.taskId && !!row.taskId && row.taskId.toUpperCase() === run.taskId.toUpperCase();
+}
 
 /** Who calls the GitHub tools, and what they reach: a task run its team's folder only. */
 export interface GithubCaller {
@@ -31,8 +44,10 @@ export interface GithubCaller {
 /**
  * The GitHub tools (contracts/agents-anywhere.md, "GitHub tools"), for every caller, through the
  * workspace's GitHub provider: pull requests and checks of the mounted repos whose folders the
- * caller can read; opening and commenting as the App, with a footer naming the agent and person.
- * The rules (Allowed reads, Ask for the two writes) are the MCP server's gate.
+ * caller can read; opening and commenting as the App, with a footer naming the agent and person;
+ * and watching a conversation's pull request (contracts/github.md, "Watching a pull request"). The
+ * rules (Allowed reads and watching, Ask for commenting, and for opening one from a branch that
+ * isn't the run's own conversation's) are the MCP server's gate.
  */
 @Injectable()
 export class GithubToolsService {
@@ -41,6 +56,9 @@ export class GithubToolsService {
     private readonly installations: GithubInstallationsService,
     private readonly mounts: RepoMountsService,
     private readonly reads: RepoReadsService,
+    private readonly conversationBranches: GithubBranchesService,
+    @InjectRepository(GithubTaskBranch) private readonly branches: Repository<GithubTaskBranch>,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
   for(caller: GithubCaller): GithubToolset {
@@ -99,7 +117,7 @@ export class GithubToolsService {
         if (branch === mount.defaultBranch) throw new ToolError(`${branch} is ${mount.repo}'s default branch: open a pull request from another branch.`);
         const run = caller.run ? await caller.run() : null;
         // A task run opens one only from its own task's branch.
-        if (run?.kind === 'task' && taskIdFromBranch(branch) !== run.taskId) {
+        if (run?.kind === 'task' && taskIdFromBranch(branch) !== run.taskId?.toUpperCase()) {
           throw new ToolError(`A run on ${run.taskId ?? 'a task'} opens pull requests from its own task's branch only (otterflo/${run.taskId ?? '<TASK-ID>'}-…).`);
         }
         const base = input.base?.trim() || mount.defaultBranch;
@@ -110,7 +128,11 @@ export class GithubToolsService {
             throw new ToolError(`${branch} isn't on GitHub yet: push it first, then open the pull request.`);
           }
           const open = await this.provider.openPullFrom(link, mount.repo, branch);
-          if (open) return { number: open.number, url: open.url, alreadyOpen: true };
+          if (open) {
+            // A conversation's branch keeps the link (contracts/github.md, "Repo work in every conversation").
+            await this.conversationBranches.linkOpenedByTool(mount.id, branch, open, false);
+            return { number: open.number, url: open.url, alreadyOpen: true };
+          }
           const pull = await this.provider.openPull(
             link,
             mount.repo,
@@ -123,8 +145,25 @@ export class GithubToolsService {
             },
             { userId: caller.actor.userId },
           );
+          // A conversation's branch links it, watched from now on (contracts/github.md, "Watching a pull request").
+          await this.conversationBranches.linkOpenedByTool(mount.id, branch, pull, true);
           return { number: pull.number, url: pull.url };
         });
+      },
+      watch: async (input) => {
+        const mount = await this.mountFor(caller, input);
+        const row = await this.branches.findOneBy({ mountId: mount.id, prNumber: input.number });
+        if (!row) throw new ToolError(`#${input.number} of ${mount.repo} isn't the pull request of an Otterflo task or chat, so there is nothing to watch.`);
+        const run = caller.run ? await caller.run() : null;
+        if (run ? !ownsRow(run, row) : !(await this.mayWatch(caller, row))) {
+          throw new ToolError(
+            run
+              ? `#${input.number} of ${mount.repo} isn't your conversation's pull request: you can watch your own only.`
+              : `#${input.number} of ${mount.repo} isn't yours to watch: its conversation's person, or an owner or admin, turns watching on or off.`,
+          );
+        }
+        const watch = await this.conversationBranches.setWatch(row, input.on);
+        return { repo: mount.repo, number: input.number, branch: row.branch, watch };
       },
       comment: async (input) => {
         const mount = await this.mountFor(caller, input);
@@ -137,6 +176,121 @@ export class GithubToolsService {
         });
       },
     };
+  }
+
+  /**
+   * Whether `open_pull_request` names the run's own conversation's branch: its task's or its
+   * chat's, in a repo it reaches. Then it runs with no rule set (contracts/github.md, "The push rule").
+   */
+  async isOwnBranch(run: Run, args: Record<string, unknown>): Promise<boolean> {
+    const branch = typeof args.branch === 'string' ? args.branch.trim() : '';
+    if (!branch || (run.kind === 'task' ? !run.taskId : !run.chatId)) return false;
+    // The conversation's branch has the same name in each of its repos: the one the call names.
+    const rows = (await this.branches.find({ where: { workspaceId: run.workspaceId, branch }, relations: { mount: true } })).filter((row) => row.mount && ownsRow(run, row));
+    if (!rows.length) return false;
+    const repo = typeof args.repo === 'string' ? args.repo.trim().toLowerCase() : null;
+    if (repo) return rows.some((row) => row.mount!.repo.toLowerCase() === repo);
+    const path = typeof args.path === 'string' ? `/${args.path.trim().replace(/^\/+|\/+$/g, '').toLowerCase()}` : null;
+    if (!path) return false;
+    const ids = new Set(rows.map((row) => row.mountId));
+    return (await this.mounts.forWorkspace(run.workspaceId)).some(
+      (mount) => ids.has(mount.id) && (path === mount.path.toLowerCase() || path.startsWith(`${mount.path.toLowerCase()}/`)),
+    );
+  }
+
+  /**
+   * The checks on pull requests' heads, for In flight (contracts/agent-swarms.md, "In flight"): by
+   * the caller's key, null where GitHub isn't connected for the repo or doesn't answer.
+   */
+  async headChecks(workspaceId: string, heads: ReadonlyArray<{ key: string; repo: string; installationId: string; headSha: string | null }>): Promise<Map<string, 'passing' | 'failing' | 'pending' | null>> {
+    const found = new Map<string, 'passing' | 'failing' | 'pending' | null>();
+    const configured = heads.length ? await this.provider.isConfigured().catch(() => false) : false;
+    const installation = configured ? await this.installations.forWorkspace(workspaceId) : null;
+    await Promise.all(
+      heads.map(async (head) => {
+        if (!installation || !head.headSha || !this.installations.connected(installation, head.installationId)) return void found.set(head.key, null);
+        const checks = await this.provider.checks(linkOf(installation), head.repo, head.headSha).catch(() => null);
+        found.set(head.key, checksState(checks));
+      }),
+    );
+    return found;
+  }
+
+  // --- merge cards (contracts/agent-swarms.md, "Asking the person": ask_to_merge) ------------------
+
+  /** The repo an ask_to_merge call names, among the mounted repos whose folders the caller can read (a task run: its team's). */
+  async mergeTarget(caller: GithubCaller, input: RepoTarget): Promise<{ mountId: string; repo: string }> {
+    const mount = await this.mountFor(caller, input);
+    if (!mergesOf(this.provider)) throw new ToolError("This server's GitHub connection can't merge pull requests.");
+    return { mountId: mount.id, repo: mount.repo };
+  }
+
+  /** A merge card's pull request now, as the person sees it. Throws a tool error GitHub's way. */
+  async mergeView(actor: Actor, mountId: string, number: number, headSha: string): Promise<MergeCardPull> {
+    const { mount, pull, checks } = await this.readPull(actor, mountId, number);
+    return this.view(mount.repo, pull, checks, headSha);
+  }
+
+  /**
+   * Merges a card's pull request as the App, for its person (contracts/agent-swarms.md, "Asking the
+   * person"): only while its head is still `headSha` (GitHub refuses a moved head too) and GitHub can
+   * merge it. Answers the pull request after, and `merged`; refused, its `blocked` says why.
+   */
+  async mergeAsApp(actor: Actor, mountId: string, number: number, headSha: string): Promise<{ merged: boolean; pull: MergeCardPull }> {
+    const { mount, pull, checks, link } = await this.readPull(actor, mountId, number);
+    const before = this.view(mount.repo, pull, checks, headSha);
+    if (before.blocked) return { merged: false, pull: before };
+    const merges = mergesOf(this.provider)!;
+    const result = await this.calling(mount, () =>
+      merges.merge(link, mount.repo, number, { sha: headSha, message: `Merged by Otterflo for ${displayName(actor)}.` }, { userId: actor.userId }),
+    );
+    if (result.merged) return { merged: true, pull: { ...before, state: 'merged', blocked: null } };
+    // GitHub said no: read it again for why, else its own words.
+    const after = await this.readPull(actor, mountId, number).then((read) => this.view(mount.repo, read.pull, read.checks, headSha)).catch(() => before);
+    return { merged: false, pull: { ...after, blocked: after.blocked ?? `GitHub didn't merge it: ${result.message.replace(/^GitHub answered \d+: /, '')}` } };
+  }
+
+  private async readPull(actor: Actor, mountId: string, number: number) {
+    const mount = await this.mounts.get(actor, mountId).catch(() => {
+      throw new ToolError("This pull request's repo isn't one you can open any more.");
+    });
+    const merges = mergesOf(this.provider);
+    if (!merges) throw new ToolError("This server's GitHub connection can't merge pull requests.");
+    const link = await this.linkFor(mount);
+    const pull = await this.calling(mount, () => merges.pull(link, mount.repo, number));
+    const checks = pull.state === 'open' ? await this.calling(mount, () => this.provider.checks(link, mount.repo, pull.headSha)).catch(() => []) : [];
+    return { mount, pull, checks, link };
+  }
+
+  private view(repo: string, pull: PullState, checks: Awaited<ReturnType<GithubProvider['checks']>>, headSha: string): MergeCardPull {
+    return {
+      repo,
+      number: pull.number,
+      title: pull.title,
+      url: pull.url,
+      state: pull.merged ? 'merged' : pull.state === 'open' ? 'open' : 'closed',
+      checks: checksState(checks),
+      files: pull.changedFiles,
+      lines: pull.additions !== null && pull.deletions !== null ? { added: pull.additions, removed: pull.deletions } : null,
+      blocked: mergeBlock(pull, headSha, checks),
+      headSha: pull.headSha,
+      baseBranch: pull.baseRef,
+    };
+  }
+
+  /** A caller other than a run: the conversation's person (who started the branch, or the chat's), or an owner or admin. */
+  private async mayWatch(caller: GithubCaller, row: GithubTaskBranch): Promise<boolean> {
+    const rows: Array<{ role: string; chat_owner: string | null; chat_deleted: boolean }> = await this.dataSource.query(
+      `SELECT m."role", (SELECT c."created_by" FROM "chats" c WHERE c."id" = $3) AS "chat_owner",
+              EXISTS (SELECT 1 FROM "chats" c WHERE c."id" = $3 AND c."deleted_at" IS NOT NULL) AS "chat_deleted"
+       FROM "workspace_members" m WHERE m."workspace_id" = $1 AND m."user_id" = $2`,
+      [row.workspaceId, caller.actor.userId, row.chatId],
+    );
+    const found = rows[0];
+    // A deleted chat's pull request wakes nothing again (contracts/product-api.md, "Pin, archive and delete").
+    if (!found || found.chat_deleted) return false;
+    if (/owner|admin/.test(found.role)) return true;
+    return row.startedBy === caller.actor.userId || found.chat_owner === caller.actor.userId;
   }
 
   /** "Claude Code on Alex's Mac", or the agent alone. */
@@ -173,7 +327,7 @@ export class GithubToolsService {
     await this.installations.requireConfigured();
     const installation = await this.installations.forWorkspace(mount.workspaceId);
     if (!installation || !this.installations.connected(installation, mount.installationId)) {
-      throw new ToolError(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);
+      throw new ToolError(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
     }
     return linkOf(installation);
   }

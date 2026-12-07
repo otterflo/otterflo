@@ -19,6 +19,8 @@ import { DesignDataModule } from './design-data/design-data.module.js';
 import { DesignExportModule } from './design-export/design-export.module.js';
 import { DesktopModule } from './desktop/desktop.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
+import { FilesHomeModule } from './files-home/files-home.module.js';
+import { FixesModule } from './fixes/fixes.module.js';
 import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
 import { InboxModule } from './inbox/inbox.module.js';
@@ -42,7 +44,11 @@ import { SeatsModule } from './seats/seats.module.js';
 import { BillingModule } from './billing/billing.module.js';
 import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
+import { SwarmsModule } from './swarms/swarms.module.js';
+import { DecisionCardsModule } from './decision-cards/decision-cards.module.js';
+import { InFlightModule } from './in-flight/in-flight.module.js';
 import { SearchModule } from './search/search.module.js';
+import { SearchAnswersModule } from './search-answers/search-answers.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
 import { SignupsModule } from './signups/signups.module.js';
@@ -87,6 +93,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     TeamsModule,
     TokensModule,
     FileReviewsModule,
+    // Files Home: Jump back in and Since you were here, and each person's visits (contracts/product-api.md, "Files Home").
+    FilesHomeModule,
     // Chats, and who they are shared with (contracts/chat-sharing.md).
     SharingModule,
     ChatsModule,
@@ -98,18 +106,26 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     DesignReviewModule,
     // Live data in designs: the data endpoint and the binding tools (contracts/design.md, "Live data").
     DesignDataModule,
-    // Design screenshots and exports, through the design renderer (contracts/design.md, "Screenshots and export").
+    // Design screenshots and exports, through the renderer (contracts/design.md, "Screenshots and export").
     DesignExportModule,
+    // Fix with agent: the built-in agent repairs a file that reads as broken (contracts/agent-runs.md).
+    FixesModule,
     ApiKeysModule,
     McpModule,
     // Search across files, tasks and chats, and its index (contracts/search.md).
     SearchModule,
+    SearchAnswersModule,
     // The workspace map (contracts/workspace-map.md).
     WorkspaceMapModule,
     ActivityModule,
     TasksModule,
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
     RunsModule,
+    // Runs that start runs: a lead's helpers, supervised from the database (contracts/agent-swarms.md).
+    SwarmsModule,
+    // Decision cards and In flight (contracts/agent-swarms.md, "Asking the person", "In flight").
+    DecisionCardsModule,
+    InFlightModule,
     ApprovalsModule,
     // The Inbox's reviews and each person's "done" state.
     InboxModule,

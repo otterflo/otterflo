@@ -8,8 +8,13 @@ import {
   cleanError,
   cleanMessageText,
   cleanPerson,
+  cleanPlanEntries,
+  cleanStepFinished,
+  cleanStepPaths,
   cleanStepStarted,
   cleanSummary,
+  MAX_PLAN_ENTRIES,
+  MAX_STEP_PATHS,
 } from '../run-event-data.js';
 
 const id = '7d3f2c1a-5b6e-4f70-8a9b-0c1d2e3f4a5b';
@@ -41,6 +46,52 @@ describe('run event data', () => {
     expect(cleanChangedFiles([`/General/${text}.md`])).toEqual(['/General/ab\uFFFDc.md']);
     expect(cleanPerson({ userId: text, name: text })).toEqual({ userId: 'ab\uFFFDc', name: 'ab\uFFFDc' });
     expect(cleanPerson({ name: 'nobody' })).toBeNull();
+  });
+
+  it("keeps a plan's items with ACP's statuses, the whole plan each time", () => {
+    expect(
+      cleanPlanEntries([
+        { content: '  Read the brief ', priority: 'high', status: 'completed' },
+        { content: `Draft ${HALF_EMOJI}the post`, status: 'in_progress' },
+        { content: 'Ask for review', status: 'cancelled' },
+        { content: ' ', status: 'pending' },
+        { status: 'pending' },
+        'Write it',
+        null,
+      ]),
+    ).toEqual([
+      { content: 'Read the brief', status: 'completed' },
+      { content: 'Draft \uFFFDthe post', status: 'in_progress' },
+      { content: 'Ask for review', status: 'pending' },
+    ]);
+    // An empty plan is a plan with nothing on it; anything else isn't a plan.
+    expect(cleanPlanEntries([])).toEqual([]);
+    expect(cleanPlanEntries({ content: 'x' })).toBeNull();
+    expect(cleanPlanEntries(undefined)).toBeNull();
+    const many = Array.from({ length: 150 }, (_, i) => ({ content: `Step ${i}`, status: 'pending' }));
+    expect(cleanPlanEntries(many)).toHaveLength(MAX_PLAN_ENTRIES);
+    expect(Array.from(cleanPlanEntries([{ content: 'x'.repeat(5000), status: 'pending' }])![0]!.content)).toHaveLength(2000);
+  });
+
+  it("keeps a step's workspace paths: absolute, clean, each once, and only when the runner sent a list", () => {
+    expect(cleanStepPaths(['/Marketing/brand.md', '/Marketing/brand.md', 'relative.md', '/a/../etc/passwd', '/a/./b', `/x\u0000y`, 7, `/General/${HALF_EMOJI}.md`])).toEqual([
+      '/Marketing/brand.md',
+      '/General/\uFFFD.md',
+    ]);
+    expect(cleanStepPaths(Array.from({ length: 100 }, (_, i) => `/General/${i}.md`))).toHaveLength(MAX_STEP_PATHS);
+    expect(cleanStepPaths([`/${'x'.repeat(5000)}`])).toEqual([]);
+    expect(cleanStepPaths('/Marketing/brand.md')).toBeNull();
+    const step = { stepId: 's1', tool: { name: 'read', server: 'sandbox' }, title: 'Read brand.md' };
+    expect(cleanStepStarted({ ...step, paths: ['/Marketing/brand.md', '/tmp/../x'] })).toEqual({ ...step, paths: ['/Marketing/brand.md'] });
+    expect(cleanStepStarted({ ...step, paths: [] })).toEqual({ ...step, paths: [] });
+    expect(cleanStepStarted(step)).toEqual(step);
+    expect(cleanStepFinished({ stepId: 's1', status: 'ok', summary: 'Done', paths: ['/Marketing/brand.md'] })).toEqual({
+      stepId: 's1',
+      status: 'ok',
+      summary: 'Done',
+      paths: ['/Marketing/brand.md'],
+    });
+    expect(cleanStepFinished({ stepId: 's1', status: 'ok', summary: 'Done' })).toEqual({ stepId: 's1', status: 'ok', summary: 'Done' });
   });
 
   it('cuts long text by characters, never through an emoji', () => {

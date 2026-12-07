@@ -6,6 +6,7 @@ import {
   Add01Icon,
   Alert02Icon,
   ArrowReloadHorizontalIcon,
+  CloudDownloadIcon,
   Folder01Icon,
   HugeiconsIcon,
   PauseIcon,
@@ -20,14 +21,15 @@ import { ClaudeCodeMark } from "./claude-code-actions";
 import { FinderFolder } from "./folder-glyphs";
 import { menuBarSummary } from "./menu-bar";
 import { addAccount as addAccountInBrowser } from "./sign-in";
-import { useBridge, useClaudeCode, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "./queries";
+import { useBridge, useClaudeCode, useDesktopAccounts, useDesktopDrives, useDesktopUpdates, useSyncStatus } from "./queries";
 
 const TINTS = ["bg-tint text-primary", "bg-success/15 text-success", "bg-agent-tint text-agent-foreground", "bg-muted text-muted-foreground"];
 
 /**
  * The menu bar extra's panel (D12), in its own small window under the otter: what's syncing, each
  * account's drives with Open folder and Open in Claude Code, then Pause syncing, Open Otterflo,
- * Add an account, Drives and settings, and Quit.
+ * Add an account, Drives and settings, where updates are (as the otter's right-click menu says it),
+ * and Quit.
  */
 export function MenuBarPage() {
   const bridge = useBridge();
@@ -36,6 +38,7 @@ export function MenuBarPage() {
   const drives = useDesktopDrives();
   const sync = useSyncStatus();
   const claude = useClaudeCode();
+  const updates = useDesktopUpdates(shell);
   const panel = useRef<HTMLDivElement>(null);
 
   // The window is transparent: only the panel shows, and the window fits it.
@@ -123,6 +126,16 @@ export function MenuBarPage() {
       <Row icon={<HugeiconsIcon icon={Settings01Icon} strokeWidth={1.75} className="size-3.5" />} shortcut="⌘," onClick={() => open("drives")}>
         Drives and settings…
       </Row>
+      {updates.data ? (
+        <Row
+          icon={<HugeiconsIcon icon={CloudDownloadIcon} strokeWidth={1.75} className="size-3.5" />}
+          shortcut={updates.data.current}
+          disabled={!updates.data.enabled}
+          onClick={() => run(() => shell?.checkForUpdates?.() ?? Promise.resolve())}
+        >
+          {updates.data.label}
+        </Row>
+      ) : null}
       <Row shortcut="⌘Q" onClick={() => void shell?.quit()}>
         Quit Otterflo
       </Row>
@@ -138,12 +151,25 @@ function Separator() {
   );
 }
 
-function Row({ icon, shortcut, onClick, children }: { icon?: ReactNode; shortcut?: string; onClick: () => void; children: ReactNode }) {
+function Row({
+  icon,
+  shortcut,
+  disabled,
+  onClick,
+  children,
+}: {
+  icon?: ReactNode;
+  shortcut?: string;
+  disabled?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm px-2.5 text-left text-sm outline-none hover:bg-black/5 focus-visible:bg-black/5 dark:hover:bg-white/8 dark:focus-visible:bg-white/8"
+      disabled={disabled}
+      className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm px-2.5 text-left text-sm outline-none hover:bg-black/5 focus-visible:bg-black/5 disabled:pointer-events-none disabled:text-muted-foreground dark:hover:bg-white/8 dark:focus-visible:bg-white/8"
     >
       <span aria-hidden className="flex w-3.5 shrink-0 justify-center text-foreground/80">
         {icon}

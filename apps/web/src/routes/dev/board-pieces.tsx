@@ -16,7 +16,7 @@ import { KeepBar } from "@otterflo/ui/components/keep-bar";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { StatusBar, StatusBarGroup, StatusDot, StatusItem } from "@otterflo/ui/components/status-bar";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { ToolTile } from "@otterflo/ui/components/tool-tile";
@@ -106,7 +106,7 @@ function Tabs() {
         }
       >
         <FileTab active icon={file(GridTableIcon)} label="customer tracking.xlsx" signal={<FileTabDot />} onClose={() => {}} />
-        <FileTab icon={file()} label="win-back emails.md" signal={<Spinner className="size-3" />} onClose={() => {}} />
+        <FileTab icon={file()} label="win-back emails.md" signal={<HalftoneSea state="working" size="row" />} onClose={() => {}} />
         <FileTab icon={<ToolTile tool="postgres" size={16} label="" />} label="accounts" onClose={() => {}} />
       </FileTabs>
       <div className="flex h-14 items-center gap-2 px-4 text-sm text-muted-foreground">
@@ -188,8 +188,8 @@ function Chips() {
             </StatusItem>
           </StatusBarGroup>
           <StatusBarGroup>
-            <StatusItem tone="agent">
-              <Spinner className="size-3" />
+            <StatusItem tone="working">
+              <HalftoneSea state="working" size="row" />
               Claude Code for Alex
             </StatusItem>
             <StatusItem>3 here</StatusItem>

@@ -12,11 +12,12 @@ export const SEARCH_INPUT_ID = "search-input";
 /** Search from anywhere. */
 export const SEARCH_HOTKEY = "mod+shift+f";
 
-/** `/search?q=&kind=&team=`. */
+/** `/search?q=&kind=&team=`, and `ask=1` from ⌘K's "Ask about …": answer the query once it opens. */
 export interface SearchAddress {
   q?: string;
   kind?: SearchKind;
   team?: string;
+  ask?: boolean;
 }
 
 export function validateSearchAddress(search: Record<string, unknown>): SearchAddress {
@@ -25,6 +26,7 @@ export function validateSearchAddress(search: Record<string, unknown>): SearchAd
     q: q.trim() ? q : undefined,
     kind: isSearchKind(search.kind) ? search.kind : undefined,
     team: typeof search.team === "string" && search.team ? search.team : undefined,
+    ask: search.ask === true || search.ask === 1 || search.ask === "1" || search.ask === "true" ? true : undefined,
   };
 }
 

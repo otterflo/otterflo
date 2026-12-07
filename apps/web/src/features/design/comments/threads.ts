@@ -28,6 +28,9 @@ export interface DesignComment {
   /** Who wrote it: the person an agent wrote it for. `id` is null for a deleted account. */
   author: { id: string | null; name: string };
   agent: { id: string; name: string } | null;
+  /** The run whose token wrote it, and that run's lead's agent when another run started it (contracts/design.md, "Comments"). Older servers send neither. */
+  runId?: string | null;
+  lead?: { agent: { id: string; name: string } } | null;
   mentions: (CommentMention | string)[];
   resolvedAt: string | null;
   resolvedBy: { id: string | null; name: string } | null;

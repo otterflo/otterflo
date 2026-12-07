@@ -22,7 +22,7 @@ export interface CommentMention {
 }
 
 /**
- * A comment on a file in Files, or on a design (a `.design` folder). A root comment starts a
+ * A comment on a file in Files, or on a design (a folder holding design.json). A root comment starts a
  * thread, and may be pinned (`anchor`); replies have a `parentId` and no pin. The file itself
  * lives in the storage service.
  */
@@ -75,6 +75,13 @@ export class FileComment {
   /** Set when an agent wrote the comment for the person. */
   @Column({ type: 'jsonb', nullable: true })
   authorAgent: { id: string; name: string } | null;
+
+  /**
+   * The run whose token wrote it (contracts/design.md, "Comments"), so screens can say which run
+   * started its agent. Null for people's, API keys', connected agents' and older comments.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  runId: string | null;
 
   /** Root comments: when the thread was resolved, and by whom. */
   @Column({ type: 'timestamptz', nullable: true })

@@ -298,11 +298,6 @@ export class HttpConnectClient implements ConnectClient {
     }
   }
 
-  async connectWithClientCredentials(ws: string, input: { accountId: string; provider: string; owner: string; clientId: string; clientSecret: string; shop?: string }): Promise<ConnectAccount> {
-    const { body } = await this.cloud.request({ method: 'POST', path: '/v1/accounts/client-credentials', workspaceId: ws, body: input, idempotencyKey: writeKey('client') });
-    return toAccount((body.account as Json | undefined) ?? body);
-  }
-
   async upload(ws: string, file: { name: string; size: number; contentType: string }, bytes: Uint8Array): Promise<{ uploadId: string }> {
     const { body } = await this.cloud.request({ method: 'POST', path: '/v1/uploads', workspaceId: ws, body: file, idempotencyKey: writeKey('upload') });
     const putUrl = str(body.putUrl);
@@ -326,7 +321,7 @@ export class HttpConnectClient implements ConnectClient {
     return {
       route: body.route === 'use_oauth' || body.route === 'unsupported' ? body.route : 'imap',
       provider: str(body.provider),
-      useProvider: body.useProvider === 'gmail' || body.useProvider === 'microsoft' ? body.useProvider : null,
+      useProvider: typeof body.useProvider === 'string' && /^[a-z0-9-]{1,40}$/.test(body.useProvider) ? body.useProvider : null,
       source: (str(body.source) as MailDiscovery['source']) ?? null,
       imap: server(body.imap),
       smtp: server(body.smtp),

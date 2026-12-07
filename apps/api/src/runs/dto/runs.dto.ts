@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RunFallbackDto, RunLocationDto, RunWaitingDto } from '../../run-locations/dto/run-locations.dto.js';
+import { RunHelperDto, RunHelpersWaitDto, RunSwarmDto } from '../../swarms/dto/run-swarm-fields.dto.js';
 import { Type } from 'class-transformer';
 import { IsIn, IsInt, IsOptional, IsString, Max, Min } from 'class-validator';
 import {
@@ -161,6 +162,14 @@ export class RunDto {
   })
   contentHidden: boolean;
 
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: '/Marketing/tasks/MKT-1 Draft launch emails.md',
+    description: 'A fix run\'s file (contracts/agent-runs.md, "Fix with agent"). Null for other runs, and with `contentHidden`.',
+  })
+  path: string | null;
+
   @ApiPropertyOptional({ type: RunLocationDto, nullable: true, description: 'Where the run is placed or ran (contracts/run-locations.md).' })
   location?: RunLocationDto | null;
 
@@ -194,6 +203,45 @@ export class RunDto {
   })
   sessionId: string | null;
 
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: "The run that started this one with start_helpers (contracts/agent-swarms.md, \"Run\"), or null: a top-level run, or a local agent's helper.",
+  })
+  parentRunId: string | null;
+
+  @ApiProperty({ type: String, format: 'uuid', nullable: true, description: "The tree's top lead, or null for a top-level run and a local agent's helper." })
+  rootRunId: string | null;
+
+  @ApiProperty({ example: 0, description: '0 for a top-level run, 1 for a helper, 2 for a helper\'s helper.' })
+  depth: number;
+
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: 'The swarm a helper belongs to; null otherwise. The swarm a run leads is `swarm.id` (a depth-1 helper at depth limit 2 has both).',
+  })
+  swarmId: string | null;
+
+  @ApiProperty({
+    type: RunHelperDto,
+    nullable: true,
+    description: "On helpers: its swarm, its lead, its scope, how its code combines, its slice and its attempt. Null otherwise. A chat lead's chat is never named.",
+  })
+  helper: RunHelperDto | null;
+
+  @ApiProperty({ type: RunSwarmDto, nullable: true, description: "On leads: their helpers by state, and the pool they reserved and spent. Null otherwise." })
+  swarm: RunSwarmDto | null;
+
+  @ApiProperty({
+    type: RunHelpersWaitDto,
+    nullable: true,
+    description: "While the run is `waiting_helpers`: since when, until what, and which helpers. Null otherwise. (`waiting` is a different field, for a run waiting for its place.)",
+  })
+  helpersWait: RunHelpersWaitDto | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 
@@ -207,7 +255,7 @@ export class RunDto {
 export class ListRunsQueryDto {
   @ApiPropertyOptional({
     example: 'active',
-    description: '`active` (queued, running or waiting for an approval), `all`, or statuses separated by commas. Default all.',
+    description: '`active` (queued, running, waiting for an approval or for the agents it started), `all`, or statuses separated by commas. Default all.',
   })
   @IsOptional()
   @IsString()

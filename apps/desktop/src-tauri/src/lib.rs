@@ -21,6 +21,8 @@ pub mod folders;
 pub use otterflo_hook as hook_protocol;
 pub mod hook_socket;
 pub mod mac_runs;
+pub mod mcp_socket;
+pub mod notifications;
 pub mod power;
 pub mod random;
 pub mod state;
@@ -140,8 +142,15 @@ pub fn run() {
                 for window in handle.webview_windows().values() {
                     let _ = window.eval(&script);
                 }
-                if matches!(change, Change::Navigate { .. }) {
+                if matches!(change, Change::Navigate { .. } | Change::Notification { .. }) {
                     windows::focus_main(&handle);
+                }
+            });
+            // A click on a notification a page showed (src/notifications.rs) goes back to the pages.
+            let clicks = app.handle().clone();
+            notifications::start(move |id| {
+                if let Some(state) = clicks.try_state::<AppState>() {
+                    state.notify(Change::Notification { id });
                 }
             });
 
@@ -150,6 +159,12 @@ pub fn run() {
             // Updates (src/updates.rs): before the menu, which shows where they are.
             let key = updates::configured_key(app.handle());
             app.manage(updates::Updates::new(updates::source(cfg!(debug_assertions), &key, |name| std::env::var(name).ok())));
+            let notify = app.handle().clone();
+            app.state::<updates::Updates>().set_notifier(move || {
+                if let Some(state) = notify.try_state::<AppState>() {
+                    state.notify(Change::Updates);
+                }
+            });
             tray::create(app)?;
             updates::start(app.handle());
             #[cfg(debug_assertions)]
@@ -177,6 +192,14 @@ pub fn run() {
                 state.refresh_accounts(true).await;
                 // Workspace folders sync in the app itself.
                 state.start_folders().await;
+                // Agents' tokens for otterflo-mcp, once the drives and folders are known, so an
+                // agent that started the app is answered for its folder (src/mcp_socket.rs).
+                let tokens = background.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(error) = mcp_socket::listen(tokens).await {
+                        tracing::warn!("mcp socket: {error}");
+                    }
+                });
                 // Key-based Claude Code connections become its switch (contracts/agents-anywhere.md, "Upgrading a folder").
                 state.upgrade_key_connections().await;
                 tray::keep_status(background.clone());

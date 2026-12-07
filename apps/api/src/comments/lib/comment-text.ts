@@ -1,4 +1,5 @@
 // Comment bodies, mentions and pins (contracts/design.md, "Comments"). Framework-free.
+import { isLegacyDesignName, MANIFEST_FILE } from '@otterflo/design';
 import type { CommentAnchor, CommentMention } from '../entities/file-comment.entity.js';
 
 /** A body is at most this many characters of plain text. */
@@ -67,7 +68,16 @@ export function cleanAnchor(anchor: unknown): CommentAnchor {
   return { artboard, ...(typeof oid === 'string' ? { oid } : {}), x: position(x, 'x'), y: position(y, 'y') };
 }
 
-/** Whether a node is a design: a folder whose name ends in `.design`, in any case. */
-export function isDesignNode(node: { kind: string; name: string }): boolean {
-  return node.kind === 'folder' && /\.design$/i.test(node.name) && node.name.length > '.design'.length;
+/**
+ * Whether a node is a design (contracts/design.md, "Marked by design.json"): a folder holding a
+ * file named design.json, in any case, or a legacy folder whose name ends in `.design`.
+ * `resolve` looks a path up as the caller.
+ */
+export async function isDesignNode(
+  node: { kind: string; name: string; path: string },
+  resolve: (path: string) => Promise<{ kind: string } | null>,
+): Promise<boolean> {
+  if (node.kind !== 'folder') return false;
+  if (isLegacyDesignName(node.name)) return true;
+  return (await resolve(`${node.path}/${MANIFEST_FILE}`))?.kind === 'file';
 }

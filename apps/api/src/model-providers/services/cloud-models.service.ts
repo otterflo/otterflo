@@ -158,23 +158,7 @@ export class CloudModelsService {
       // Hosted names the run's starter, the payer on Free (contracts/plans-and-billing.md, "Hosted sends who"); a self-hosted server never sends a person.
       ...(this.cloud.mode === 'hosted' && run.startedBy ? { userId: run.startedBy } : {}),
     };
-    let minted: MintedModelToken;
-    try {
-      await this.cloud.ensureWorkspace(run.workspaceId);
-      minted = await this.mint(body);
-    } catch (error) {
-      // The cloud lost the workspace: register it and ask once more (nothing was minted).
-      if (error instanceof CloudError && error.status === 404 && error.details?.workspace === 'not_registered') {
-        try {
-          await this.cloud.ensureWorkspace(run.workspaceId, true);
-          minted = await this.mint(body);
-        } catch (again) {
-          throw this.refusal(again, await this.onFree(run.workspaceId));
-        }
-      } else {
-        throw this.refusal(error, await this.onFree(run.workspaceId));
-      }
-    }
+    const minted = await this.mintFor(run.workspaceId, body);
     const baseUrl = minted.baseUrls?.[model.provider as CloudModelProvider];
     if (typeof minted.token !== 'string' || typeof baseUrl !== 'string') {
       await this.revoke(minted.id).catch(() => undefined);
@@ -194,6 +178,56 @@ export class CloudModelsService {
     const maxCostCents = mintedLimit(minted, body.maxCostCents);
     if (maxCostCents < body.maxCostCents) this.logger.log(`Run ${run.id}: the plan has ${maxCostCents}¢ of cloud models left, below the run's ${body.maxCostCents}¢`);
     return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), maxCostCents };
+  }
+
+  /**
+   * A token for one search answer (contracts/search.md, "The model"): its model alone, its worst
+   * case as its limit, 10 minutes, no web, the answer's id as `runId`. Kept nowhere but the caller's
+   * memory: `revokeToken` stops it when the answer ends, and it expires on its own otherwise.
+   */
+  async forAnswer(answer: { id: string; workspaceId: string; userId: string }, model: RunModel, maxCostCents: number): Promise<{ apiKey: string; baseUrl: string; tokenId: string }> {
+    const state = await this.state();
+    if (!state.on) throw conflict(CLOUD_MODEL_MESSAGES.notLinked);
+    const body = {
+      workspaceId: answer.workspaceId,
+      runId: answer.id,
+      models: [model.id],
+      maxCostCents: Math.max(1, Math.ceil(maxCostCents)),
+      expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+      web: false,
+      ...(this.cloud.mode === 'hosted' ? { userId: answer.userId } : {}),
+    };
+    const minted = await this.mintFor(answer.workspaceId, body);
+    const baseUrl = minted.baseUrls?.[model.provider as CloudModelProvider];
+    if (typeof minted.token !== 'string' || typeof baseUrl !== 'string') {
+      await this.revoke(minted.id).catch(() => undefined);
+      throw unavailable(CLOUD_MODEL_MESSAGES.unreachable);
+    }
+    return { apiKey: minted.token, baseUrl: baseUrl.replace(/\/+$/, ''), tokenId: minted.id };
+  }
+
+  /** Stops a token at the cloud. Safe to repeat; a token the cloud no longer has is gone already. */
+  async revokeToken(tokenId: string): Promise<void> {
+    await this.revoke(tokenId);
+  }
+
+  /** One mint for the workspace: registered first, once more if the cloud lost it, refusals in the contract's words. */
+  private async mintFor(workspaceId: string, body: Record<string, unknown>): Promise<MintedModelToken> {
+    try {
+      await this.cloud.ensureWorkspace(workspaceId);
+      return await this.mint(body);
+    } catch (error) {
+      // The cloud lost the workspace: register it and ask once more (nothing was minted).
+      if (error instanceof CloudError && error.status === 404 && error.details?.workspace === 'not_registered') {
+        try {
+          await this.cloud.ensureWorkspace(workspaceId, true);
+          return await this.mint(body);
+        } catch (again) {
+          throw this.refusal(again, await this.onFree(workspaceId));
+        }
+      }
+      throw this.refusal(error, await this.onFree(workspaceId));
+    }
   }
 
   /**

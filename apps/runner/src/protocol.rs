@@ -80,10 +80,111 @@ pub struct RunInfo {
     pub id: String,
     #[serde(default)]
     pub workspace_id: String,
+    /// `task` or `chat`: a chat's repos open no pull request when it ends (contracts/github.md,
+    /// "Chats"). Empty when the API didn't say.
+    #[serde(default)]
+    pub kind: String,
     pub agent: AgentRef,
     pub status: String,
     #[serde(default)]
     pub finished_at: Option<String>,
+    /// What the run used so far, as the API keeps it: a woken lead's earlier turns
+    /// (contracts/agent-swarms.md, "Waiting and waking"). Zero for a run that hasn't worked yet.
+    #[serde(default)]
+    pub usage: Option<RunUsageInfo>,
+    /// The files the run changed so far, as the API keeps them: a woken lead's earlier turns'.
+    #[serde(default)]
+    pub changed_files: Vec<String>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+}
+
+/// A run's usage as the API keeps it (`Run.usage`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunUsageInfo {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    /// None: a model without a price, so the cost isn't known.
+    #[serde(default)]
+    pub cost_cents: Option<f64>,
+}
+
+/// The paths a helper may change (contracts/agent-swarms.md, "Scope"), as workspace paths.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperScope {
+    /// Only this helper changes them while it works: everything else in its folder is read only
+    /// to it.
+    #[serde(default)]
+    pub write: Vec<String>,
+    /// Text files several helpers may change, only through `write_file` with `baseVersion`:
+    /// never in the sandbox.
+    #[serde(default)]
+    pub shared: Vec<String>,
+}
+
+/// A helper's part of the context: who leads it and what it may change.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmHelper {
+    pub lead_agent: String,
+    #[serde(default)]
+    pub scope: HelperScope,
+    /// `lead_branch` or `pull_requests` (contracts/agent-swarms.md, "Repos").
+    #[serde(default)]
+    pub combine: String,
+}
+
+/// A lead's last wake: why, the turn's prompt, and the turn it starts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SwarmWake {
+    /// `helpers`, `message` or `timeout`.
+    pub reason: String,
+    pub text: String,
+    pub turn: u64,
+}
+
+/// The context's `swarm` (contracts/agent-swarms.md, "Runner protocol"): a lead, a run that may
+/// start helpers, or a helper. A run with it calls `turn-ended` when each of its agent's prompts
+/// ends; a run without it ends as it always did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmContext {
+    /// `lead` or `helper`.
+    pub role: String,
+    #[serde(default)]
+    pub depth: u32,
+    /// The run gets the helper tools (`start_helpers` and the rest).
+    #[serde(default)]
+    pub can_start_helpers: bool,
+    #[serde(default)]
+    pub helper: Option<SwarmHelper>,
+    /// Set on a lead's context once it was woken: its `text` is the turn's prompt.
+    #[serde(default)]
+    pub wake: Option<SwarmWake>,
+}
+
+impl SwarmContext {
+    /// A helper's scope: what save-back, the view and the git proxy hold it to. None for a lead.
+    pub fn scope(&self) -> Option<&HelperScope> {
+        self.helper
+            .as_ref()
+            .filter(|_| self.role == "helper")
+            .map(|helper| &helper.scope)
+    }
+}
+
+/// A message of the run's `history`, oldest first: a chat's earlier messages, and for a woken lead
+/// its own earlier turns (contracts/agent-swarms.md, "Runner protocol").
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct HistoryMessage {
+    /// `user` or `assistant`.
+    pub role: String,
+    pub content: String,
+    #[serde(default)]
+    pub name: String,
 }
 
 /// The run's model with its key. The key stays in memory: never log it or send it to Redis.
@@ -246,6 +347,13 @@ pub struct RunContext {
     /// machine"), or null: a run on the person's own Claude plan, in a box of their machine.
     #[serde(default)]
     pub machine: Option<crate::machines::MachineRef>,
+    /// A lead's or a helper's part (contracts/agent-swarms.md, "Runner protocol"), or None: a run
+    /// that neither leads nor helps, or an API from before them.
+    #[serde(default)]
+    pub swarm: Option<SwarmContext>,
+    /// The run's history: a woken lead's agent that can't load its session starts from it.
+    #[serde(default)]
+    pub history: Vec<HistoryMessage>,
     /// The context's own values the built-in agent's run file passes on, as the API sent them
     /// (`SHARED_KEYS`). Never the model's key or the MCP token.
     #[serde(skip)]
@@ -253,7 +361,7 @@ pub struct RunContext {
 }
 
 /// What the built-in agent's run file passes on from the context (contracts/builtin-agent.md).
-pub const SHARED_KEYS: [&str; 8] = [
+pub const SHARED_KEYS: [&str; 9] = [
     "instruction",
     "history",
     "person",
@@ -262,6 +370,7 @@ pub const SHARED_KEYS: [&str; 8] = [
     "rules",
     "approvalTimeoutSeconds",
     "workspaceMap",
+    "swarm",
 ];
 
 /// `model.providerId` of a run on Otterflo Cloud's models (contracts/cloud-services.md, "How a run
@@ -297,10 +406,17 @@ impl RunContext {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum Control {
+    /// `reason: "moved"`: a move's stop. The run commits what is uncommitted in its checkouts as
+    /// "WIP: moved from <from>", pushes its branches under `git_push`, and reports them on its
+    /// `run.finished` (contracts/github.md, "Moving keeps the code").
     #[serde(rename = "stop")]
     Stop {
         #[serde(rename = "runId")]
         run_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        from: Option<String>,
     },
     #[serde(rename = "resume")]
     Resume {
@@ -326,15 +442,52 @@ pub enum Control {
         #[serde(rename = "approvalId")]
         approval_id: String,
     },
+    /// The MCP server answered a lead's `wait_for_helpers` with `yield`: its turn ends after
+    /// `HELPERS_YIELD_SECONDS` of working time if it hasn't ended (contracts/agent-swarms.md,
+    /// "Runner protocol").
+    #[serde(rename = "yield")]
+    Yield {
+        #[serde(rename = "runId")]
+        run_id: String,
+    },
+    /// A lead's `message_helper` with `interrupt`: the helper's turn ends now, and `turn-ended`
+    /// answers the message as its next prompt.
+    #[serde(rename = "steer")]
+    Steer {
+        #[serde(rename = "runId")]
+        run_id: String,
+    },
 }
 
 impl Control {
     pub fn run_id(&self) -> &str {
         match self {
-            Control::Stop { run_id }
+            Control::Stop { run_id, .. }
             | Control::Resume { run_id, .. }
             | Control::Hold { run_id, .. }
-            | Control::Release { run_id, .. } => run_id,
+            | Control::Release { run_id, .. }
+            | Control::Yield { run_id }
+            | Control::Steer { run_id } => run_id,
+        }
+    }
+
+    /// A move's stop: the place it moves from, as people know it (None for any other control).
+    pub fn moved_from(&self) -> Option<String> {
+        match self {
+            Control::Stop {
+                reason: Some(reason),
+                from,
+                ..
+            } if reason == "moved" => Some(
+                from.as_deref()
+                    .map(str::trim)
+                    .filter(|from| !from.is_empty())
+                    .unwrap_or("this runner")
+                    .chars()
+                    .take(200)
+                    .collect(),
+            ),
+            _ => None,
         }
     }
 }
@@ -371,7 +524,11 @@ pub fn parse_control_entry(fields: &[(String, String)]) -> Option<Control> {
             .map(str::to_string)
     };
     match field(fields, "type")? {
-        "stop" => Some(Control::Stop { run_id }),
+        "stop" => Some(Control::Stop {
+            run_id,
+            reason: field(fields, "reason").map(str::to_string),
+            from: field(fields, "from").map(str::to_string),
+        }),
         "hold" => Some(Control::Hold {
             run_id,
             approval_id: approval()?,
@@ -380,6 +537,8 @@ pub fn parse_control_entry(fields: &[(String, String)]) -> Option<Control> {
             run_id,
             approval_id: approval()?,
         }),
+        "yield" => Some(Control::Yield { run_id }),
+        "steer" => Some(Control::Steer { run_id }),
         "resume" => {
             let approval_id = approval()?;
             let decision = Decision::parse(field(fields, "decision")?)?;
@@ -422,8 +581,29 @@ mod tests {
         assert_eq!(parse_run_entry(&fields(&[("runId", "nope")])), None);
         assert_eq!(
             parse_control_entry(&fields(&[("runId", RUN), ("type", "stop")])),
-            Some(Control::Stop { run_id: RUN.into() })
+            Some(Control::Stop {
+                run_id: RUN.into(),
+                reason: None,
+                from: None
+            })
         );
+        // A move's stop names where it moves from (contracts/github.md, "Moving keeps the code").
+        let moved = parse_control_entry(&fields(&[
+            ("runId", RUN),
+            ("type", "stop"),
+            ("reason", "moved"),
+            ("from", "alex-server"),
+        ]))
+        .unwrap();
+        assert_eq!(moved.moved_from().as_deref(), Some("alex-server"));
+        let unnamed: Control = serde_json::from_str(&format!(
+            r#"{{"type":"stop","runId":"{RUN}","reason":"moved"}}"#
+        ))
+        .unwrap();
+        assert_eq!(unnamed.moved_from().as_deref(), Some("this runner"));
+        let plain: Control =
+            serde_json::from_str(&format!(r#"{{"type":"stop","runId":"{RUN}"}}"#)).unwrap();
+        assert_eq!(plain.moved_from(), None);
         assert_eq!(
             parse_control_entry(&fields(&[
                 ("runId", RUN),
@@ -624,5 +804,77 @@ mod tests {
         assert!(is_uuid("3F8E1C2A-0000-4000-8000-00000000000A"));
         assert!(!is_uuid("3f8e1c2a-0000-4000-8000-00000000000"));
         assert!(!is_uuid("3f8e1c2a00004000800000000000001"));
+    }
+
+    /// contracts/agent-swarms.md, "Runner protocol": a lead's and a helper's `swarm`, a woken
+    /// lead's history and its usage so far; `yield` and `steer` on the control stream.
+    #[test]
+    fn reads_a_leads_and_a_helpers_swarm_and_their_controls() {
+        let body = serde_json::json!({
+            "run": { "id": RUN, "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued",
+                     "usage": { "inputTokens": 1200, "outputTokens": 300, "costCents": 4.5 }, "changedFiles": ["/Engineering/plan.md"], "conflicts": [] },
+            "instruction": "Work on DEV-13",
+            "history": [{ "role": "user", "content": "Rebuild the pricing page.", "name": "Alex Morgan" }],
+            "model": { "provider": "anthropic", "id": "claude-sonnet-5-5" },
+            "mcp": { "url": "http://api:4302/internal/mcp", "token": "ofr_x" },
+            "budget": { "maxCostCents": 120, "maxMinutes": 15 },
+            "person": { "userId": "u", "name": "Alex Morgan" }, "workspace": { "id": "w", "name": "Acme" },
+            "swarm": { "role": "helper", "depth": 1, "canStartHelpers": false,
+                       "helper": { "leadAgent": "Claude Code", "scope": { "write": ["/Engineering/web/src/pricing"], "shared": ["/Engineering/web/prices.json"] }, "combine": "lead_branch" } },
+        });
+        let context = RunContext::parse(body.to_string().as_bytes()).unwrap();
+        let swarm = context.swarm.clone().unwrap();
+        assert_eq!(swarm.role, "helper");
+        assert_eq!(swarm.depth, 1);
+        assert!(!swarm.can_start_helpers);
+        let scope = swarm.scope().unwrap();
+        assert_eq!(scope.write, ["/Engineering/web/src/pricing"]);
+        assert_eq!(scope.shared, ["/Engineering/web/prices.json"]);
+        assert_eq!(swarm.helper.as_ref().unwrap().lead_agent, "Claude Code");
+        assert_eq!(context.history[0].name, "Alex Morgan");
+        assert_eq!(context.run.usage.unwrap().cost_cents, Some(4.5));
+        assert_eq!(context.run.changed_files, ["/Engineering/plan.md"]);
+        // The built-in agent's run file passes it on.
+        assert_eq!(context.shared["swarm"]["role"], "helper");
+
+        // A woken lead: no scope, and the turn its claim starts.
+        let lead = serde_json::json!({ "role": "lead", "depth": 0, "canStartHelpers": true,
+            "wake": { "reason": "helpers", "text": "Your helpers have news.", "turn": 3 } });
+        let lead: SwarmContext = serde_json::from_value(lead).unwrap();
+        assert_eq!(lead.scope(), None);
+        assert_eq!(lead.wake.as_ref().unwrap().turn, 3);
+        // A run that neither leads nor helps, and an API from before them: no swarm.
+        let mut plain = body.clone();
+        plain["swarm"] = serde_json::Value::Null;
+        assert!(
+            RunContext::parse(plain.to_string().as_bytes())
+                .unwrap()
+                .swarm
+                .is_none()
+        );
+        plain.as_object_mut().unwrap().remove("swarm");
+        assert!(
+            RunContext::parse(plain.to_string().as_bytes())
+                .unwrap()
+                .swarm
+                .is_none()
+        );
+
+        assert_eq!(
+            parse_control_entry(&fields(&[("runId", RUN), ("type", "yield")])),
+            Some(Control::Yield { run_id: RUN.into() })
+        );
+        assert_eq!(
+            parse_control_entry(&fields(&[("runId", RUN), ("type", "steer")])),
+            Some(Control::Steer { run_id: RUN.into() })
+        );
+        // Between runners, and in a remote runner's work poll, as JSON.
+        let steer: Control =
+            serde_json::from_str(&format!(r#"{{"type":"steer","runId":"{RUN}"}}"#)).unwrap();
+        assert_eq!(steer.run_id(), RUN);
+        assert_eq!(
+            serde_json::to_string(&Control::Yield { run_id: RUN.into() }).unwrap(),
+            format!(r#"{{"type":"yield","runId":"{RUN}"}}"#)
+        );
     }
 }

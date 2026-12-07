@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, LessThan, LessThanOrEqual, MoreThan, Raw, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -8,6 +8,7 @@ import { MY_FILES_NOTE } from '../../my-files/lib/my-files.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
+import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { conflict, emailUnverified, forbidden, invalid, notFound, unavailable } from '../../common/lib/errors.js';
@@ -49,7 +50,7 @@ import { LedgerService, type RunCharge } from '../../spend/services/ledger.servi
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import type { SourceUse } from '../../sharing/lib/source-uses.js';
-import { hiddenAccounts, PLUGIN_USE_REF, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
+import { ACCOUNT_USE_ROWS, hiddenAccounts, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
@@ -63,13 +64,15 @@ import { toRunDto } from '../lib/run-mapper.js';
 import { RunStreamsService } from './run-streams.service.js';
 import { RunContextParts, type RunContextExtras } from './run-context-parts.js';
 import { RunHoldsService } from './run-holds.service.js';
-import { settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
+import { RunCascades, type StopKind } from './run-cascades.js';
+import { RunFields } from './run-fields.js';
+import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
 import {
-  ACTIVE_RUN_STATUSES,
   BUDGET_LIMITS,
   DEFAULT_RUN_MODE,
-  isActiveStatus,
+  GOING_RUN_STATUSES,
+  isGoingStatus,
   type PersonRef,
   RUN_STATUSES,
   type RunBudget,
@@ -77,12 +80,14 @@ import {
   type RunMode,
   type RunModel,
   type RunStatus,
+  type RunTree,
   type RunWhere,
   macIdOf,
   serverIdOf,
   macModelFor,
   isMachineWhere,
   runnerIdOf,
+  runShape,
 } from '../lib/run-types.js';
 import { machineIdOf } from '../../machines/lib/anthropic-tokens.js';
 import { machineSecrets } from '../../machines/lib/machine-types.js';
@@ -134,6 +139,24 @@ export const SCOPED_RUN_OFF: Record<string, ToolRuleValue> = {
   webfetch: 'off',
 };
 
+/**
+ * What a fix run never gets on top (contracts/agent-runs.md, "Fix with agent"): it has no chat to
+ * post in, and it repairs one file, so nothing that reaches past it: data sources, app accounts,
+ * comments, documents or GitHub.
+ */
+export const FIX_RUN_OFF: Record<string, ToolRuleValue> = {
+  post_message: 'off',
+  query_source: 'off',
+  run_plugin_api: 'off',
+  convert_document: 'off',
+  add_comment: 'off',
+  reply_comment: 'off',
+  resolve_comment: 'off',
+  update_instructions: 'off',
+  open_pull_request: 'off',
+  comment_on_pull_request: 'off',
+};
+
 /** How often a long event stream reads its reader's access again, so access changes apply. */
 const READER_REFRESH_MS = 15_000;
 
@@ -170,10 +193,12 @@ export interface StartRunInput {
   /** "Fix the failing check", checked (contracts/github.md, "Fixing a failed check"). */
   fixesCheck?: RunFixesCheck | null;
   /**
-   * The one folder the run may change (onboarding's company knowledge run): its storage token
-   * writes that share root only, and the MCP server keeps its writes in the folder.
+   * The one folder the run may change (onboarding's company knowledge run), or the one file (a fix
+   * run's): its storage token writes that share root only, and the MCP server keeps its writes there.
    */
   writeScope?: RunWriteScope | null;
+  /** The run uses the workspace's fast model as its model (a fix run: contracts/agent-runs.md, "Fast model"). */
+  fast?: boolean;
   /**
    * The team a task run will charge before its task exists: a routine checks a run can start
    * (prepare, saving nothing) before it makes the task. Ignored once `taskId` is given.
@@ -184,6 +209,8 @@ export interface StartRunInput {
    * and My files"). Ignored for every other kind of run.
    */
   myFiles?: boolean;
+  /** A helper's place in its tree: the run that started it, the top lead, its depth and its swarm (contracts/agent-swarms.md). */
+  tree?: RunTree | null;
 }
 
 /** A run that was checked and filled in with the workspace's defaults, ready to save, with who it charges. */
@@ -209,6 +236,10 @@ export type PreparedRun = Pick<
   | 'runnerId'
   | 'writeScope'
   | 'myFiles'
+  | 'parentRunId'
+  | 'rootRunId'
+  | 'depth'
+  | 'swarmId'
 > & { charge: RunCharge; placement?: PlacementRecord | null };
 
 /** What the caller wants to do with a run: see it, read its events, or stop it. */
@@ -270,6 +301,12 @@ export interface RunContext {
   secrets: RunContextExtras['secrets'];
   /** The person's cloud machine a run works on (`where: "machine"`, contracts/agent-runs.md, "Which runs"), or null. */
   machine: { id: string } | null;
+  /**
+   * A lead's or a helper's part, `{ role, depth, canStartHelpers, helper?, wake? }`, or null
+   * (contracts/agent-swarms.md, "Runner protocol"), from RunContextParts. A run with it calls
+   * `turn-ended` when each of its agent's prompts ends.
+   */
+  swarm: RunContextExtras['swarm'];
 }
 
 /** A file attached to the run's chat message, as the run's context carries it. */
@@ -348,6 +385,10 @@ export class RunsService {
     private readonly suspensions: SuspensionGate,
     // Who started it is an editor that day (contracts/plans-and-billing.md, "Counting editors").
     private readonly seats: SeatsService,
+    // Stopping a lead stops the agents it started (contracts/agent-swarms.md, "Stopping"): the swarms module sets it.
+    private readonly cascades: RunCascades,
+    // A Run's `helper`, `swarm` and `helpersWait` (contracts/agent-swarms.md, "Run"): the swarms module fills them.
+    private readonly fields: RunFields,
   ) {
     // A session counts as used when its run ends, too (its TTL runs from then).
     this.hooks.add((event) => this.sessions.touchRun(event.runId));
@@ -403,13 +444,13 @@ export class RunsService {
     // their own plan. An agent for chats they type only (Antigravity) refuses any other start
     // first, before any Mac is looked up.
     const macId = macIdOf(input.where);
-    if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: input.kind, routine: !!input.routine, startedBy: input.startedBy });
-    const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
+    if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: runShape(input.kind), routine: !!input.routine, startedBy: input.startedBy });
+    const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine, planHelper: input.tree?.plan ?? null }) : null;
     // The person's own server (contracts/run-locations.md, "Two kinds"): as a Mac, their own task and chat runs on their own plan.
     const serverId = serverIdOf(input.where);
     const server = serverId ? await this.runnerTargets.server(input.workspaceId, serverId, input.startedBy, { routine: !!input.routine }) : null;
     const agent = mac
-      ? await this.runnerTargets.requireMacAgent(mac, agentId, input.kind)
+      ? await this.runnerTargets.requireMacAgent(mac, agentId, runShape(input.kind))
       : server
         ? await this.runnerTargets.requireServerAgent(server, agentId)
         : runner
@@ -417,7 +458,9 @@ export class RunsService {
           : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
     // The person's own cloud machine (contracts/agent-runs.md, "Which runs"): checks 1 to 6, in order.
-    const machine = isMachineWhere(input.where) ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine }) : null;
+    const machine = isMachineWhere(input.where)
+      ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine, planHelper: input.tree?.plan ?? null })
+      : null;
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
     if (agent.builtIn && input.where && !runner) {
@@ -468,7 +511,9 @@ export class RunsService {
       : onCloud
         ? await this.providers.cloudFastModel(model, settings.fastModel)
         : fastModelFor(model, settings.fastModel);
-    const models = fast.id === model.id ? [model] : [model, fast];
+    // A fix run works on the fast model alone (contracts/agent-runs.md, "Fix with agent").
+    const runModel = input.fast ? { provider: fast.provider, id: fast.id } : model;
+    const models = fast.id === runModel.id ? [runModel] : [runModel, fast];
     await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : []);
     return {
       workspaceId: input.workspaceId,
@@ -477,7 +522,7 @@ export class RunsService {
       messageId: input.messageId ?? null,
       taskId: input.taskId ?? null,
       agent: { id: agent.id, name: agent.name, harness: agent.harness },
-      model,
+      model: runModel,
       budget,
       mode,
       // A Mac's run: what clients show instead of a cost, as the Mac's last heartbeat had the agent signed in.
@@ -496,9 +541,14 @@ export class RunsService {
       firingId: input.routine?.firingId ?? null,
       fixesCheck: input.fixesCheck ?? null,
       // Posts and the session (contracts/agent-runs.md): runs created while the workspace has it on.
-      posts: settings.agentPosts,
+      // A fix run has nobody to post to.
+      posts: input.kind === 'fix' ? false : settings.agentPosts,
       writeScope: input.writeScope ?? null,
       myFiles: input.kind === 'chat' && input.myFiles === true,
+      parentRunId: input.tree?.parentRunId ?? null,
+      rootRunId: input.tree?.rootRunId ?? null,
+      depth: input.tree?.depth ?? 0,
+      swarmId: input.tree?.swarmId ?? null,
       charge,
       placement: placed.placement,
     };
@@ -513,15 +563,28 @@ export class RunsService {
     if (input.kind === 'task' && input.taskId) {
       const folder = await this.tasks.folderOf(input.workspaceId, input.taskId);
       teamId = folder ? await this.ledger.teamOfRoot(input.workspaceId, folder.rootId) : null;
-    } else if (input.kind === 'task' && input.chargeTeamId) {
+    } else if ((input.kind === 'task' || input.kind === 'fix') && input.chargeTeamId) {
+      // A fix run charges the team whose folder holds the file it fixes.
       teamId = input.chargeTeamId;
     }
-    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included };
+    // A helper's slice was reserved from its lead's pool (contracts/spend.md, "Runs that start runs").
+    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included, parentRunId: input.tree?.parentRunId ?? null };
   }
 
-  /** Saves a prepared run and who it charges, in `manager`'s transaction when given. Call `enqueue` after it commits. */
+  /**
+   * Saves a prepared run and who it charges, in `manager`'s transaction when given, else in one of
+   * its own. Call `enqueue` after it commits. A chat run's chat must not be deleted: it is read
+   * `FOR SHARE` in the same transaction, so a deletion either waits for this run to be saved (and
+   * then stops it) or is seen here, and the run is refused (contracts/product-api.md, "Pin,
+   * archive and delete").
+   */
   async insert(prepared: PreparedRun, manager: EntityManager = this.dataSource.manager): Promise<Run> {
+    if (!manager.queryRunner?.isTransactionActive) return this.dataSource.transaction((tx) => this.insert(prepared, tx));
     const { charge, placement, ...row } = prepared;
+    if (row.chatId) {
+      const chats: Array<{ deleted_at: Date | null }> = await manager.query(`SELECT "deleted_at" FROM "chats" WHERE "id" = $1 FOR SHARE`, [row.chatId]);
+      if (!chats[0] || chats[0].deleted_at) throw notFound('Chat not found.');
+    }
     const run = await manager.save(manager.create(Run, row));
     await this.ledger.record(run.id, run.workspaceId, charge, run.budget.maxCostCents, manager);
     // The sandbox it works in: its chat's or task's session for its person (contracts/agent-runs.md, "Sessions").
@@ -554,7 +617,11 @@ export class RunsService {
 
   async get(actor: Actor, runId: string): Promise<RunDto> {
     const { run, contentHidden, sharedChat, taskRun } = await this.findForActor(actor, runId);
-    const dto: RunDto = { ...toRunDto(run, await this.personName(run, actor), { contentHidden }), ...(await this.runLocations.fieldsFor([run])).get(run.id) };
+    const dto: RunDto = {
+      ...toRunDto(run, await this.personName(run, actor), { contentHidden }),
+      ...(await this.runLocations.fieldsFor([run])).get(run.id),
+      ...(await this.fields.for([run], actor)).get(run.id),
+    };
     if (this.sandboxTime.on) dto.usage = { ...dto.usage, sandboxSeconds: run.runnerId ? null : ((await this.sandboxTime.runSeconds([run.id])).get(run.id) ?? 0) };
     if (taskRun) {
       // Its person sees it all; anyone else, nothing of what it said once it used someone's own account.
@@ -625,7 +692,8 @@ export class RunsService {
             // `run.started`: the folders a chat run's workspace map showed (contracts/chat-sharing.md, "The workspace map").
             // `view.roots`: what its workspace view touched (contracts/chat-sharing.md, "The workspace view").
             // `plugin.used`: the app accounts its calls picked (contracts/chat-sharing.md, "Plugins").
-            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used']) },
+            // `run.woken`: what the agents it started used, carried in their results (contracts/chat-sharing.md, "Hidden parts").
+            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'run.woken']) },
             order: { seq: 'ASC' },
           })
         : Promise.resolve([]),
@@ -667,6 +735,13 @@ export class RunsService {
     const isPerson = run.startedBy === actor.userId;
     if (run.kind !== 'task' || !run.taskId) {
       const chat = run.chatId ? await this.chatReaders.find(run.chatId, actor.userId) : null;
+      // A deleted chat's runs are no one's to open, its person's included: they count in spend only.
+      // Its person, owners and admins can still stop one that is somehow at work, without seeing it
+      // (contracts/product-api.md, "Pin, archive and delete").
+      if (run.chatId && !chat) {
+        if (access === 'stop' && (isPerson || membership.role !== 'member')) return { run, contentHidden: true, sharedChat: false, taskRun: false };
+        throw missing;
+      }
       if (isPerson || chat?.access) {
         if (access === 'stop' && !isPerson && chat?.access !== 'owner' && membership.role === 'member') {
           throw forbidden("Only the person this run works for, the chat's creator, or an owner or admin can stop it.");
@@ -696,7 +771,13 @@ export class RunsService {
     else await this.access.requireAdmin(actor, workspaceId, "see the workspace's runs. Ask for your own with startedBy=me");
     const statuses = parseStatuses(query.status);
     const rows = await this.runs.find({
-      where: { workspaceId, ...(own ? { startedBy: actor.userId } : {}), ...(statuses ? { status: In(statuses) } : {}) },
+      where: {
+        workspaceId,
+        ...(own ? { startedBy: actor.userId } : {}),
+        ...(statuses ? { status: In(statuses) } : {}),
+        // A deleted chat's runs stay in spend only (contracts/product-api.md, "Pin, archive and delete").
+        chatId: Raw((column) => notInDeletedChat(column)),
+      },
       order: { createdAt: 'DESC', id: 'DESC' },
       take: Math.min(Math.max(query.limit ?? 100, 1), 200),
     });
@@ -707,9 +788,14 @@ export class RunsService {
     // Someone else's task runs that used someone's own account: no summary or error (contracts/plugins.md, "Task runs").
     const hidden = await taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, rows);
     const placed = await this.runLocations.fieldsFor(rows);
+    const extra = await this.fields.for(rows, actor);
     const seconds = this.sandboxTime.on ? await this.sandboxTime.runSeconds(rows.map((row) => row.id)) : null;
     return rows.map((row) => {
-      const dto = { ...placed.get(row.id), ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }) };
+      const dto = {
+        ...placed.get(row.id),
+        ...toRunDto(row, names.get(row.startedBy) ?? row.startedBy, { contentHidden: row.kind === 'chat' && row.startedBy !== actor.userId }),
+        ...extra.get(row.id),
+      };
       if (seconds) dto.usage = { ...dto.usage, sandboxSeconds: row.runnerId ? null : (seconds.get(row.id) ?? 0) };
       return hidden.has(row.id) ? { ...dto, summary: null, error: null } : dto;
     });
@@ -720,9 +806,9 @@ export class RunsService {
     return isUuid(runId) ? this.runs.findOneBy({ id: runId }) : null;
   }
 
-  /** Whether a run is still going on a task, and which one. */
+  /** Whether a run is still going on a task (a lead waiting for its helpers too), and which one. */
   async activeOnTask(workspaceId: string, taskId: string, manager: EntityManager = this.dataSource.manager): Promise<Run | null> {
-    return manager.findOne(Run, { where: { workspaceId, taskId, status: In([...ACTIVE_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
+    return manager.findOne(Run, { where: { workspaceId, taskId, status: In([...GOING_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
   }
 
   /** The display name of the person a run acts for. */
@@ -732,9 +818,14 @@ export class RunsService {
     return user ? displayName(user) : run.startedBy;
   }
 
-  /** Whether a run is still going in a chat. */
+  /** The run still going in a chat (the newest, if several), a lead waiting for its helpers included, or null. */
+  async goingInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<Run | null> {
+    return manager.findOne(Run, { where: { chatId, status: In([...GOING_RUN_STATUSES]) }, order: { createdAt: 'DESC' } });
+  }
+
+  /** Whether a run is still going in a chat (a lead waiting for its helpers too). */
   async activeInChat(chatId: string, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
-    return manager.existsBy(Run, { chatId, status: In([...ACTIVE_RUN_STATUSES]) });
+    return manager.existsBy(Run, { chatId, status: In([...GOING_RUN_STATUSES]) });
   }
 
   /** The run still going in each of these chats (the newest, if several): chat id → run. */
@@ -742,7 +833,7 @@ export class RunsService {
     const active = new Map<string, { id: string; status: RunStatus }>();
     if (!chatIds.length) return active;
     const rows = await this.runs.find({
-      where: { chatId: In(chatIds), status: In([...ACTIVE_RUN_STATUSES]) },
+      where: { chatId: In(chatIds), status: In([...GOING_RUN_STATUSES]) },
       select: { id: true, chatId: true, status: true, createdAt: true },
       order: { createdAt: 'DESC' },
     });
@@ -752,12 +843,69 @@ export class RunsService {
 
   /**
    * Asks a run to stop. The person is recorded right away (`run.stopped`); the runner ends the
-   * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once.
+   * run with `run.finished` (status `stopped`). A queued run that no runner has read yet ends at once,
+   * and so does a lead waiting for its helpers, which no runner holds. Stopping a lead stops the
+   * agents it started too: `helpersStopping` says how many (contracts/agent-swarms.md, "Stopping").
    */
-  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }): Promise<void> {
+  async stop(actor: Actor, runId: string, movedTo?: { where: string; name: string }, saveFirst?: { from: string }): Promise<{ helpersStopping: number }> {
     const { run } = await this.findForActor(actor, runId, 'stop');
-    if (!isActiveStatus(run.status)) return;
-    await this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo);
+    if (!isGoingStatus(run.status)) return { helpersStopping: 0 };
+    return this.requestStop(run, { userId: actor.userId, name: displayName(actor) }, movedTo, undefined, saveFirst);
+  }
+
+  /**
+   * Stops a run for the swarms module, without access checks: a helper whose lead was stopped or
+   * ended (`reason`), or one its lead stopped (contracts/agent-swarms.md, "Stopping"). As a person's
+   * stop: it saves back, and its run ends `stopped`.
+   */
+  async stopFor(run: Run, by: PersonRef, reason?: 'lead_stopped' | 'lead_ended'): Promise<void> {
+    if (!isGoingStatus(run.status)) return;
+    await this.requestStop(run, by, undefined, undefined, undefined, reason);
+  }
+
+  /**
+   * Stops every active run in a chat, as a person's Stop does, recorded as stopped by `by`: the
+   * chat is being deleted (contracts/product-api.md, "Pin, archive and delete"), by someone who
+   * may. Runs in `except` (asked already) are left alone. Returns the runs it asked to stop.
+   */
+  async stopInChat(chatId: string, by: PersonRef, except: ReadonlySet<string> = new Set()): Promise<string[]> {
+    const active = (await this.runs.find({ where: { chatId, status: In([...GOING_RUN_STATUSES]) } })).filter((run) => !except.has(run.id));
+    for (const run of active) await this.requestStop(run, by);
+    return active.map((run) => run.id);
+  }
+
+  /**
+   * Stops the runs going on tasks whose files were deleted, as a person's Stop does, recorded as
+   * stopped by whoever deleted them: deleting a lead's task stops its tree, as deleting its chat
+   * does (contracts/agent-swarms.md, "Stopping"). Returns the runs it asked to stop.
+   */
+  async stopOnDeletedTasks(workspaceId: string, taskIds: readonly string[], by: PersonRef): Promise<string[]> {
+    if (!taskIds.length) return [];
+    const going = await this.runs.find({ where: { workspaceId, taskId: In([...taskIds]), status: In([...GOING_RUN_STATUSES]) } });
+    for (const run of going) await this.requestStop(run, by);
+    return going.map((run) => run.id);
+  }
+
+  /**
+   * Stops the runs still at work in deleted chats, a batch at a time, as stopped by whoever deleted
+   * each chat (Otterflo once that person is gone): the deleted-chats sweep, for a run a deletion
+   * missed. Returns how many were asked to stop.
+   */
+  async stopInDeletedChats(limit = 100): Promise<number> {
+    const rows: Array<{ id: string; deleted_by: string | null; name: string | null; email: string | null }> = await this.dataSource.query(
+      `SELECT r."id", c."deleted_by", u."name", u."email" FROM "runs" r
+       JOIN "chats" c ON c."id" = r."chat_id" AND c."deleted_at" IS NOT NULL
+       LEFT JOIN "users" u ON u."id" = c."deleted_by"
+       WHERE r."status" IN (${GOING_RUN_STATUSES.map((status) => `'${status}'`).join(', ')})
+       ORDER BY r."created_at" LIMIT ${Math.max(1, Math.floor(limit))}`,
+    );
+    for (const row of rows) {
+      const run = await this.runs.findOneBy({ id: row.id });
+      if (!run || !isGoingStatus(run.status)) continue;
+      const by = row.deleted_by ? { userId: row.deleted_by, name: displayName({ name: row.name ?? '', email: row.email ?? '' }) } : SUSPENSION_STOPPER;
+      await this.requestStop(run, by);
+    }
+    return rows.length;
   }
 
   /**
@@ -765,7 +913,7 @@ export class RunsService {
    * their sessions there: for someone who leaves or is removed. Returns how many runs were asked to stop.
    */
   async stopStartedBy(workspaceId: string, userId: string, by: PersonRef): Promise<number> {
-    const active = await this.runs.find({ where: { workspaceId, startedBy: userId, status: In([...ACTIVE_RUN_STATUSES]) } });
+    const active = await this.runs.find({ where: { workspaceId, startedBy: userId, status: In([...GOING_RUN_STATUSES]) } });
     for (const run of active) await this.requestStop(run, by);
     await this.sessions.endPerson(workspaceId, userId);
     return active.length;
@@ -778,31 +926,56 @@ export class RunsService {
    * Returns how many were asked to stop.
    */
   async stopSuspended(workspaceId: string, workspaceName: string): Promise<number> {
-    const active = await this.runs.find({ where: { workspaceId, status: In([...ACTIVE_RUN_STATUSES]), stoppedBy: IsNull() } });
+    const active = await this.runs.find({ where: { workspaceId, status: In([...GOING_RUN_STATUSES]), stoppedBy: IsNull() } });
     for (const run of active) await this.requestStop(run, SUSPENSION_STOPPER, undefined, stoppedBeforeStartSummary(workspaceName));
     return active.length;
   }
 
-  private async requestStop(run: Run, by: PersonRef, movedTo?: { where: string; name: string }, suspended?: string): Promise<void> {
+  /**
+   * `saveFirst`: a move's stop to a place that can still answer, which commits and pushes the
+   * run's branches before it ends (contracts/github.md, "Moving keeps the code").
+   */
+  private async requestStop(
+    run: Run,
+    by: PersonRef,
+    movedTo?: { where: string; name: string },
+    suspended?: string,
+    saveFirst?: { from: string },
+    cascade?: 'lead_stopped' | 'lead_ended',
+  ): Promise<{ helpersStopping: number }> {
     // A queued run no runner has read yet stops here, and ends at once. Once a runner has read it
-    // (it may be starting it now), the stop goes to the runner, which ends the run.
-    const stoppedHere = run.status === 'queued' && (await this.stopQueued(run.id, by));
-    await this.streams.appendEvent(run.id, 'run.stopped', movedTo ? { by, reason: 'moved', movedTo } : suspended ? { by, reason: 'workspace_suspended' } : { by });
+    // (it may be starting it now), the stop goes to the runner, which ends the run. A lead waiting
+    // for its helpers is held by no runner: it ends at once too.
+    const waiting = run.status === 'waiting_helpers';
+    const stoppedHere = (run.status === 'queued' && (await this.stopQueued(run.id, by))) || (waiting && (await this.stopWaiting(run.id, by)));
+    const reason = movedTo ? { reason: 'moved', movedTo } : suspended ? { reason: 'workspace_suspended' } : cascade ? { reason: cascade } : {};
+    await this.streams.appendEvent(run.id, 'run.stopped', { by, ...reason });
+    // The agents a lead started stop with it, pending ones included.
+    const kind: StopKind = movedTo ? 'moved' : suspended ? 'suspended' : 'stopped';
+    const helpersStopping = await this.cascades.stopped(run, by, kind);
     if (!stoppedHere) {
-      await this.streams.stop(run.id);
-      return;
+      await this.streams.stop(run.id, saveFirst);
+      return { helpersStopping };
     }
     await this.streams.appendEvent(run.id, 'run.finished', {
       status: 'stopped',
-      summary: suspended ?? `Stopped by ${by.name} before it started.`,
+      summary: suspended ?? (waiting ? `Stopped by ${by.name}.` : `Stopped by ${by.name} before it started.`),
       usage: run.usage,
-      changedFiles: [],
+      changedFiles: waiting ? (run.changedFiles ?? []) : [],
+      ...(waiting ? { conflicts: run.conflicts ?? [] } : {}),
     });
+    return { helpersStopping };
   }
 
   /** Stops a run that is still queued and that no runner has read. False when a runner has it. */
   private async stopQueued(runId: string, by: PersonRef): Promise<boolean> {
     const result = await this.runs.update({ id: runId, status: 'queued', claimedAt: IsNull() }, { status: 'stopped', stoppedBy: by });
+    return (result.affected ?? 0) > 0;
+  }
+
+  /** Stops a lead waiting for its helpers, which no runner holds. False when it was woken meanwhile. */
+  private async stopWaiting(runId: string, by: PersonRef): Promise<boolean> {
+    const result = await this.runs.update({ id: runId, status: 'waiting_helpers' }, { status: 'stopped', stoppedBy: by });
     return (result.affected ?? 0) > 0;
   }
 
@@ -881,7 +1054,7 @@ export class RunsService {
       workspaceName: workspace.name,
       userId: run.startedBy,
       personName,
-      kind: run.kind,
+      kind: runShape(run.kind),
       chatId: run.chatId ?? null,
       folder: folder ? { path: folder.path, rootId: folder.rootId } : null,
       // Every harness but the built-in agent's (`otterflo`) works on files in a sandbox.
@@ -906,12 +1079,16 @@ export class RunsService {
     // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
     if (run.myFiles && run.kind === 'chat') parts.notes.push(MY_FILES_NOTE);
     const extras = await this.contextParts.for(run, { remote });
+    // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
+    const fullHistory = await this.contextParts.history(run, history);
+    // Other modules' lines: the repos a chat run didn't get (contracts/github.md, "Chats").
+    parts.notes.push(...(await this.contextParts.notes(run, { remote })));
     return {
       run: toRunDto(run, personName),
       instruction: instructionOf(parts),
       instructionParts: parts,
       attachments: attached,
-      history,
+      history: fullHistory,
       model: { ...runModel, prices },
       // The run's sandbox reaches the internal path (through the gateway when SANDBOX_MCP_URL says so);
       // a remote runner's sandbox reaches the public relay path through its runner.
@@ -952,8 +1129,13 @@ export class RunsService {
     // webfetch is Allowed or Off, never Ask: settled after the mode, which can open it.
     const settled = settleNoAskTools(rulesForMode(cappedMode(run.mode ?? DEFAULT_RUN_MODE, cap), rules));
     const reach = egress ? settled : { ...settled, webfetch: 'off' as ToolRuleValue };
-    // A run kept to one folder can't write anything else or reach the web, whatever its rules say.
-    return run.writeScope ? { ...reach, ...SCOPED_RUN_OFF } : reach;
+    // A run kept to one folder can't write anything else or reach the web, whatever its rules say;
+    // a fix run, kept to one file, reaches nothing past it either.
+    if (!run.writeScope) return reach;
+    if (!run.writeScope.file) return { ...reach, ...SCOPED_RUN_OFF };
+    // A fix run's one save was the person's own ask (the button), so it never makes a card; Off still holds.
+    const save: Record<string, ToolRuleValue> = ruleForTool('write_file', reach, false) === 'off' ? {} : { write_file: 'allowed' };
+    return { ...reach, ...SCOPED_RUN_OFF, ...FIX_RUN_OFF, ...save };
   }
 
   /** The prices a run's context carries: the workspace's, the deployment's for included models, Otterflo Cloud's for its models. */
@@ -1064,7 +1246,7 @@ export class RunsService {
         `SELECT r."agent", r."summary", r."changed_files", r."finished_at",
            COALESCE((SELECT array_agg(DISTINCT u."root") FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = r."id"), '{}') AS "roots",
            COALESCE((SELECT array_agg(DISTINCT p."account") FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
-             WHERE rr."run_id" = r."id" AND (rr."kind" = 'approval' OR rr."ref" = '${PLUGIN_USE_REF}')), '{}') AS "accounts",
+             WHERE rr."run_id" = r."id" AND ${ACCOUNT_USE_ROWS}), '{}') AS "accounts",
            (EXISTS (SELECT 1 FROM "run_roots" rr WHERE rr."run_id" = r."id" AND cardinality(rr."sources") > 0)
              OR EXISTS (SELECT 1 FROM "run_source_calls" c WHERE c."run_id" = r."id")) AS "looked"
          FROM "runs" r
@@ -1154,7 +1336,8 @@ function clamp(value: number, min: number, max: number): number {
 function parseStatuses(value: string | undefined): RunStatus[] | null {
   const text = value?.trim();
   if (!text || text === 'all') return null;
-  if (text === 'active') return [...ACTIVE_RUN_STATUSES];
+  // A lead waiting for its helpers is still going (contracts/agent-swarms.md, "Run").
+  if (text === 'active') return [...GOING_RUN_STATUSES];
   const statuses = text.split(',').map((status) => status.trim());
   const unknown = statuses.filter((status) => !(RUN_STATUSES as readonly string[]).includes(status));
   if (unknown.length) throw invalid(`status must be active, all, or one or more of ${RUN_STATUSES.join(', ')}.`);

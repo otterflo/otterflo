@@ -13,7 +13,7 @@ import { ProviderTile } from "./provider-tile";
  * closes"; contracts/plugins.md, "Through the connect service", step 4). It tells the tab that
  * started the connect, which takes it from there, and closes itself. A browser that keeps it open
  * says what happened (W150): the provider, how it ended, and Back to Otterflo, to the workspace's
- * Settings › Plugins.
+ * Plugins activity.
  */
 export function PluginConnectedPage() {
   const [stayed, setStayed] = useState<ReturnPage | null>(null);

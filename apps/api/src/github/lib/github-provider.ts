@@ -80,6 +80,39 @@ export interface PullInfo {
   baseRef: string;
 }
 
+/**
+ * One pull request with what merging it needs (contracts/agent-swarms.md, "Asking the person":
+ * `ask_to_merge`): GitHub's `mergeable_state` (`clean`, `unstable` and `has_hooks` merge; `blocked`
+ * by a required check or review, `behind`, `dirty` with conflicts and `draft` don't now; `unknown`
+ * while GitHub works it out) and its size.
+ */
+export interface PullState extends PullInfo {
+  mergeableState: string | null;
+  additions: number | null;
+  deletions: number | null;
+  changedFiles: number | null;
+}
+
+/** How a merge went: GitHub refuses one whose head moved past `sha` (409) or that it can't merge now (405). */
+export interface MergeResult {
+  merged: boolean;
+  /** The merge commit. */
+  sha: string | null;
+  message: string;
+}
+
+/** A pull request's merge as the App (contracts/agent-swarms.md, "Asking the person"): optional on a provider. */
+export interface GithubMerges {
+  pull(link: GithubLink, repo: string, number: number): Promise<PullState>;
+  merge(link: GithubLink, repo: string, number: number, input: { sha: string; message: string }, actingFor: ActingFor): Promise<MergeResult>;
+}
+
+/** The provider's merges, when it has them. */
+export function mergesOf(provider: GithubProvider): GithubMerges | null {
+  const candidate = provider as Partial<GithubMerges>;
+  return typeof candidate.pull === 'function' && typeof candidate.merge === 'function' ? (candidate as GithubMerges) : null;
+}
+
 export interface CheckInfo {
   name: string;
   status: string;

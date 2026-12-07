@@ -37,12 +37,12 @@ export class ProjectsController {
   @ApiOperation({
     summary: 'Create a project',
     description:
-      'Creates the folder /<Team>/<Project>/ with project.md and an empty tasks/ folder, as the caller. An existing folder without a project.md becomes the project.',
+      "Creates the folder /<Team>/projects/<Project>/ with project.md and an empty tasks/ folder, as the caller, and the team's projects/ folder when it isn't there yet. An existing folder in projects/ without a project.md becomes the project. `tasks` and `projects`, in any case, are the team's own folders, not project names (400).",
   })
   @ApiCreatedResponse({ type: ProjectDto })
   @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiForbiddenResponse({ type: ErrorResponse })
-  @ApiConflictResponse({ type: ErrorResponse, description: 'The folder is already a project, or a file has that name.' })
+  @ApiConflictResponse({ type: ErrorResponse, description: "The folder is already a project, or a file has its name or the projects folder's." })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateProjectDto): Promise<ProjectDto> {
     return this.projects.create(actor, id, body);
   }
@@ -56,7 +56,10 @@ export class ProjectsController {
   }
 
   @Patch('projects/:projectId')
-  @ApiOperation({ summary: 'Change a project', description: 'Renaming renames its folder. The rest is saved in project.md.' })
+  @ApiOperation({
+    summary: 'Change a project',
+    description: 'Renaming renames its folder, where it is; not to `tasks` or `projects` (400). The rest is saved in project.md.',
+  })
   @ApiOkResponse({ type: ProjectDto })
   @ApiBadRequestResponse({ type: ErrorResponse })
   @ApiNotFoundResponse({ type: ErrorResponse })

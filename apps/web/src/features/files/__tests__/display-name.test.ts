@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
+import { emptyTree, loadTree } from "@/lib/tree/tree-state";
+import { fullTree, node } from "@/test/fixtures";
 import {
   displayName,
   displayNameAt,
   displayNameOfPath,
+  fileRole,
   fileRoleAt,
   isPageName,
   isProjectFilePath,
   isTaskFilePath,
+  isTasksFolderPath,
   pageStem,
   renamedName,
   renameParts,
@@ -86,5 +90,45 @@ describe("the task for a file", () => {
     expect(taskForNode(tasks, { id: "b", path: "/marketing/TASKS/MKT-13 Plan.md" })?.id).toBe("MKT-13");
     expect(taskForNode(tasks, { id: "c", path: "/Marketing/tasks/MKT-12 Draft.md" })).toBeUndefined();
     expect(taskForNode(undefined, { id: "a", path: "/x" })).toBeUndefined();
+  });
+});
+
+describe("Work's folders in Files", () => {
+  const tree = loadTree(
+    emptyTree,
+    fullTree([
+      node({ id: "g", name: "General", kind: "folder" }),
+      node({ id: "t", name: "tasks", kind: "folder", parentId: "g", rootId: "g", path: "/General/tasks" }),
+      node({ id: "p", name: "Test", kind: "folder", parentId: "g", rootId: "g", path: "/General/Test" }),
+      node({ id: "pm", name: "project.md", parentId: "p", rootId: "g", path: "/General/Test/project.md" }),
+      node({ id: "pt", name: "tasks", kind: "folder", parentId: "p", rootId: "g", path: "/General/Test/tasks" }),
+      node({ id: "f", name: "Notes", kind: "folder", parentId: "g", rootId: "g", path: "/General/Notes" }),
+      node({ id: "ps", name: "projects", kind: "folder", parentId: "g", rootId: "g", path: "/General/projects" }),
+      node({ id: "deep", name: "projects", kind: "folder", parentId: "f", rootId: "g", path: "/General/Notes/projects" }),
+    ]),
+  );
+  const at = (id: string) => tree.nodes.get(id)!;
+
+  it("shows a tasks folder as Tasks, a team's or a project's, as Work does", () => {
+    expect(isTasksFolderPath("/General/tasks")).toBe(true);
+    expect(isTasksFolderPath("/General/Test/tasks")).toBe(true);
+    expect(isTasksFolderPath("/tasks")).toBe(false);
+    expect(fileRole(at("t"), tree)).toBe("tasks");
+    expect(displayName(at("t"), tree)).toBe("Tasks");
+    expect(displayName(at("pt"), tree)).toBe("Tasks");
+  });
+
+  it("marks a folder holding project.md as a project, and leaves other folders alone", () => {
+    expect(fileRole(at("p"), tree)).toBe("projectFolder");
+    expect(displayName(at("p"), tree)).toBe("Test");
+    expect(fileRole(at("f"), tree)).toBe("folder");
+    expect(fileRole(at("g"), tree)).toBe("folder");
+  });
+
+  it("shows a team's projects folder as Projects; a projects folder deeper down is an ordinary folder", () => {
+    expect(fileRole(at("ps"), tree)).toBe("projects");
+    expect(displayName(at("ps"), tree)).toBe("Projects");
+    expect(fileRole(at("deep"), tree)).toBe("folder");
+    expect(displayName(at("deep"), tree)).toBe("projects");
   });
 });

@@ -19,13 +19,15 @@ Otterflo uses the local port block 4300.
 | 4312 | The runner's storage proxy, for the workspace view, with `WORKSPACE_VIEW=fuse` only (E2B's default): `contracts/agent-runs.md`, "Storage proxy" | |
 | 4313 | The runner's registry proxy: sandboxes without the internet install packages through it, inside Docker only: `contracts/agent-runs.md`, "Registry proxy" | |
 | none | `demo-db`, the demo data source (Postgres), inside Docker only: see "Demo database" | |
-| 4304 | `design-renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Design renderer" | |
+| 4304 | `renderer`, design screenshots and exports (headless Chromium), on an internal network only: see "Renderer" | |
 
 Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379, object storage 7070, Mailpit 1025). Docker publishes only nginx, Postgres, Redis, object storage and Mailpit to the host.
 
 `*.localhost` names resolve to 127.0.0.1 in browsers, so no `/etc/hosts` entries are needed.
 
 nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter case, as the production proxy must. Those routes are for services inside the network: the runner reaches the API at `http://api:4302` without nginx. `make smoke` checks both.
+
+nginx proxies storage's two WebSockets, the change feed (`/v1/feed`) and the live view (`/v1/live`), with an hour's read timeout and no access log: their clients offer the access token as a subprotocol, in a header. A production front end must proxy both the same way.
 
 nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/downloads/`, and logs neither path. Those are download links (`contracts/access-token.md`, "Download links"): the web app puts one in a file dragged out of the browser, and Chromium may refuse a dragged download from another origin. Whatever serves a front end must route `/_downloads/` to storage's `/v1/downloads/` the same way, production hosting included.
 
@@ -117,7 +119,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `ALLOW_PRIVATE_MAIL_HOSTS` | unset (`true`) | unset (`true`). `false` refuses IMAP and SMTP hosts on private, loopback or link-local addresses: set it on a server many workspaces share |
 | `AGENTS_SERVICE_TOKEN` | `local-only-agents-service-token` | `local-only-agents-service-token` |
 | `API_INTERNAL_URL` | `http://api:4302` | unset (the API uses `API_PUBLIC_URL`) |
-| `DESIGN_RENDERER_URL` | `http://design-renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Design renderer" |
+| `RENDERER_URL` | `http://renderer:4304` | unset (design screenshots and PNG, JPEG, PDF and slides exports answer `503`; SVG exports still work). See "Renderer" |
 | `ALLOW_PRIVATE_MODEL_ENDPOINTS` | unset (`true`) | unset (`true`). See "Private model endpoints" below |
 | `MCP_APPROVAL_TIMEOUT_SECONDS` | unset (`300`) | unset (`300`). How long the MCP server holds an agent's tool call under Ask for the person's answer; at most 540 |
 | `SESSION_TTL_HOURS` | unset (`24`) | unset (`24`). How long a session lasts without a run (`contracts/agent-runs.md`, "Sessions"); then the next run starts a new one. Set it the same as the runner's |
@@ -156,6 +158,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `TOKEN_ISSUER`, `TOKEN_AUDIENCE` | `otterflo-api`, `otterflo-storage` | same |
 | `SERVICE_TOKEN` | `local-only-service-token` | same |
 | `CORS_ORIGINS` | `http://app.otterflo.localhost:4300` | `http://localhost:4301` |
+| `LIVE` | unset (`on`) | unset (`on`). `off` turns the live view off: `GET /v1/live` answers `404` and the web app stays on versions (`contracts/live.md`, "Hosting") |
 
 `STORAGE_BACKEND` picks where chunks are kept: `local` (a folder), `s3` (AWS S3 or an S3-compatible service such as versitygw), `r2`, `b2` or `otterflo-cloud`. [docs/self-hosting/storage.md](self-hosting/storage.md) sets up each one; `STORAGE_ENCRYPTION=on` encrypts the chunks (off in development). On start the service writes, reads and deletes a probe object, and stops with a plain message naming the likely cause if a step fails; `cargo run -p otterflo-storage -- check` runs that check alone. Its integration tests use versitygw too (`apps/storage/README.md`, "Tests").
 
@@ -198,7 +201,7 @@ make sandbox-image
 
 `make sandbox-image-claude-code` and `make sandbox-image-codex` build the other two. Those images install Claude Code and the Codex CLI, which come under their own licenses: build them on your own machine only, and never publish them. The OpenCode image (MIT) may be published later.
 
-`make sandbox-image-otterflo-agent` builds the built-in agent's image, `otterflo-sandbox:otterflo-agent-<version>`, from `apps/otterflo-agent` (`sandbox/otterflo-agent.Dockerfile`, with the repository as its context). It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
+`make sandbox-image-agent` builds the built-in agent's image, `otterflo-sandbox:agent-<version>`, from `apps/agent` (`sandbox/agent.Dockerfile`, with the repository as its context). It speaks ACP, so the runner starts it like any coding agent (`contracts/builtin-agent.md`). It is ours, so it may be published. Without it, the built-in agent's runs fail, saying the image is not on this machine.
 
 Every agent's version is set in `sandbox/versions.ts` (`sandbox/README.md`).
 
@@ -241,11 +244,12 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, installs through the registry proxy, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` | Dependency caches (`contracts/agent-runs.md`, "Dependency caches"): a Node and a Rust repo whose second run starts from the cache. It reaches npm's registry. With `OTTERFLO_RUNNER_E2B=1` too, a cache template on E2B (it costs a little E2B time) |
 | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
+| `SMOKE_SWARM=1 make smoke` | Agents a run starts (`contracts/agent-swarms.md`): the built-in agent leads a task, starts one agent through `start_helpers` after its card, parks while that agent works in a sandbox of its own and saves a note, and is woken by its end. The scripted model plays both (`SCRIPTED_SWARM`). Needs the built-in agent's image |
 | `scripts/compose.sh -f .docker/docker-compose.cloud-models.yml up -d --wait app`, then `SMOKE_BUILTIN=1 SMOKE_CLOUD_MODELS=1 make smoke` | A run on Otterflo Cloud's models (`contracts/cloud-services.md`, "Models"): the API on the fake cloud, linked by a fake key, with no included models; the built-in agent's calls go through the runner's model proxy to a fake model gateway in the `app` container (`sandbox/fixtures/fake-model-gateway.mjs`), which takes only the run's `ofcm_` token and passes them to the scripted model; then the gateway refuses a used-up allowance and the run stops. `make up` afterwards puts the API back |
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
 | `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in the root `.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
 | `apps/runner/scripts/e2b-view.sh` | Opt-in, the same way: the workspace view and the registry proxy in a live E2B sandbox, through temporary tunnels to the storage proxy and the registry proxy (`contracts/workspace-view.md`, "Runs"; `contracts/agent-runs.md`, "Registry proxy") |
-| `pnpm --filter @otterflo/otterflo-agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
+| `pnpm --filter @otterflo/agent test:image` | The built-in agent's image over ACP, started as the runner starts it (read-only, tmpfs volumes, no capabilities), against a scripted model and a fake MCP server that holds calls for approvals |
 
 Each needs the images it runs, and skips without them. Their containers and networks are removed when they end: the smoke test's runs keep their sessions' sandboxes until its Start fresh removes them.
 
@@ -257,7 +261,7 @@ The Docker stack includes the scripted model (`sandbox/fixtures/scripted-model.m
 docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 app node /repo/sandbox/fixtures/scripted-model.mjs
 ```
 
-It answers every run the same scripted way, at no cost. To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
+It answers every run the same scripted way, at no cost, and a question in Search with its first source's first sentence, cited (`contracts/search.md`, "Answers"). To include real models, set `INCLUDED_MODELS_PROVIDER`, `INCLUDED_MODELS_API_KEY` and `INCLUDED_MODELS` for the API (`make up` passes them through), and unset `INCLUDED_MODELS_BASE_URL`. A workspace that adds a model provider of its own stops using them.
 
 ### Private model endpoints
 
@@ -276,14 +280,15 @@ The Docker stack runs the API with `OTTERFLO_CLOUD=fake` and `IMAP_PLUGIN=fake` 
 
 - **Linking:** a server admin (the oldest workspace's owners, or `SERVER_ADMIN_EMAILS`) starts a link; its address is the fake link page, `GET /v1/server/cloud/fake/link`, which links at once (`?deny=1` says no, `?error=expired` and `plan_required` too) and comes back to the server as app.otterflo.com would. Or paste any fake key, `ofck_test_<name>_<letters and digits>` (`ofck_test_dev_0001`): keys with the same `<name>` share one fake instance; `ofck_test_refused_0000` is refused.
 - **Approving a service** the key lacks: `PATCH /v1/server/cloud` answers `202` with the fake's approval page, `GET /v1/server/cloud/fake/approve`, which approves at once, queues `instance.updated` and comes back through the server's `/v1/server/cloud/approve/return` as app.otterflo.com would (`?deny=1` says no).
-- **Connecting:** the fake's sign-in, `GET /v1/plugins/cloud/fake/consent/:sessionId`, connects a made-up account (`?account=hello@acme.example`; `?also=` adds a second asset of the same consent), says no (`?deny=1`) or plays an organization whose admin must approve Otterflo first (`?admin=1`: the flow ends `admin_consent_required` with the admin's link), and comes back to Otterflo as Otterflo Cloud would. Stripe connects with any pasted key of 16 characters or more (`rejected` in it is refused; `sk_` and `pk_` keys are refused as Stripe's would be).
+- **Providers:** the fake lists IMAP, Notion (the first provider back in the connect service's catalog) and made-up `sample-*` providers for what Notion doesn't do: `sample-app` connects with a pasted key and has an API that writes only sometimes (`sample-app.request`: `list…` and `get…` methods only read), a post with media and a spend change; `sample-review` is in the provider's review (gray in the catalog) and `sample-off` isn't set up (left out). `OTTERFLO_CLOUD_FAKE_SEED`'s `connect` adds providers and APIs.
+- **Connecting:** the fake's sign-in, `GET /v1/plugins/cloud/fake/consent/:sessionId`, connects a made-up account (`?account=hello@acme.example`), says no (`?deny=1`) or plays an organization whose admin must approve Otterflo first (`?admin=1`: the flow ends `admin_consent_required` with the admin's link), and comes back to Otterflo as Otterflo Cloud would. A key provider connects with any pasted key of 16 characters or more (`rejected` in it is refused).
+- **Reconnecting:** an account the connect service marks `needs_reconnect` says why on its row and page. `engine_changed` is an account whose provider the connect service now connects another way: it asks to reconnect the provider once it's back in the catalog; `revoked`, one whose provider stopped the sign-in. `account.reconnected` (a refresh that worked again) makes it active.
 - **Events** queue in the fake cloud; the events reader long-polls them in development as it would the real queue.
 - **Plugin events for routines:** `POST /v1/routines/fake/plugin-events` with `{ accountId, type, item }` (`type` such as `email.received`, `item` such as `{ "from": "Riley Hayes <riley@globex.example>", "subject": "Pricing for 40 seats" }`) puts the item in the fake account's mailbox and queues its thin `provider.event`, so a routine's plugin trigger fires about a minute later (`contracts/routines.md`, "Plugin"). Signed in, as a member of the account's workspace.
 - **GitHub through Otterflo Cloud:** with no `GITHUB_APP_ID`, `GITHUB_PROVIDER=auto` is the `cloud` provider, on once the server is linked with `github` on. Install on GitHub goes to the fake install page, `GET /v1/github/cloud/fake/install/:sessionId` (`?installation_id=` picks one of the fake GitHub's, `?deny=1` or `?error=installation_in_use` fail), which comes back to `GET /v1/github/setup` as Otterflo Cloud's Setup URL would. Seed the fake GitHub with `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.github` (`GITHUB_FAKE_SEED`'s shape; a repo's `gitUrl` is the upstream its git tokens give the runner).
 - **Models:** a workspace with no provider of its own runs on Otterflo Cloud's models only without included models (the stack's scripted included model wins otherwise); `.docker/docker-compose.cloud-models.yml` starts the API that way for the smoke test ("Tests with real sandboxes").
-- **Shopify** connects with a merchant's own app on the fake: any store and client ID, and a secret with `rejected` (refused), `not-permitted` (another organization's store) or `unreachable` in it fails as it says.
 - **Storage:** the fake's storage credentials are made up unless `OTTERFLO_CLOUD_FAKE_SEED`'s `cloud.storage` points them at a store (the dev stack's versitygw: `{"cloud":{"storage":{"endpoint":"http://objects:7070","bucket":"otterflo-dev","region":"us-east-1","accessKeyId":"otterflo","secretAccessKey":"local-only-objects-secret"}}}`).
-- **IMAP:** the form's settings lookup goes through the fake connect service while the server is linked (any domain has `imap.<domain>`; Gmail and Outlook.com say to connect with their own sign-in; `nomail.<domain>` finds nothing), else this server's own lookup, which reads real DNS. The fake mail client takes the password `correct-app-password`; `wrong`, `app-password-required`, `imap-disabled` and `too-many-attempts` fail as their names say, and the host `closed.acme.example` is unreachable.
+- **IMAP:** the form's settings lookup goes through the fake connect service while the server is linked (any domain has `imap.<domain>`; Gmail and Outlook.com take no password, and offer no sign-in instead while neither is in the catalog; `nomail.<domain>` finds nothing), else this server's own lookup, which reads real DNS. The fake mail client takes the password `correct-app-password`; `wrong`, `app-password-required`, `imap-disabled` and `too-many-attempts` fail as their names say, and the host `closed.acme.example` is unreachable.
 - The fakes keep everything in memory; restarting the API forgets them (a link stored in Postgres then binds a new fake instance on its next request). Tests never call Otterflo Cloud. Neither fake runs in production.
 
 ### Contract tests with Otterflo Cloud
@@ -304,6 +309,9 @@ The suite plays the browser: app.otterflo.com's link and approval pages through 
 | `VITE_STORAGE_URL` | `http://storage.otterflo.localhost:4300` | `http://localhost:4303` |
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 | `VITE_DOWNLOADS_URL` | unset | unset |
+| `VITE_LIVE` | `on` | unset (`on`) |
+
+`VITE_LIVE` turns the live view on (the default: presence and editing together through storage's `/v1/live`, `contracts/live.md`, whenever it answers), `off`, or `fake`: a live server inside the tab that speaks the same messages, saves versions through storage and hears outside writes from the change feed, for trying live editing without the storage service's own. Pages keep working on versions whenever live is off or unreachable.
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 
@@ -320,15 +328,15 @@ The values above are for local development only. Production secrets never go in 
 - **Add it to a workspace:** `OTTERFLO_API_KEY=ofk_… node .docker/demo-db/add-demo-source.mjs`, with an owner's or admin's API key. It makes the team folders Customer data, Customer success and Finance when the workspace has none by those names, adds the source in Customer data with its audiences and rules, and tests it. Put people in those teams to see one query visible, masked or refused. `OTTERFLO_API_URL` defaults to `http://api.otterflo.localhost:4300`.
 - **Tests.** The runner's connector tests read it, opt-in: `docker compose -p otterflo -f .docker/docker-compose.dev.yml exec -T -e OTTERFLO_SOURCES_PG=1 storage cargo test -p otterflo-runner --test sources_postgres`. The API's `test/sources.e2e-spec.ts` reads it through a source worker it starts in the `runner` container (`otterflo-runner sources --until-stdin-closes`, on the suites' Redis database), and is skipped, saying why, without `demo-db` or the runner.
 
-## Design renderer
+## Renderer
 
-`design-renderer` (`apps/design-renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"), and prints the PDFs `convert_document` makes (`contracts/documents.md`, "The renderer's paged PDFs"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/design-renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
+`renderer` (`apps/renderer`) draws design artboards with headless Chromium, for `design_screenshot` and the PNG, JPEG, PDF and slides exports (`contracts/design.md`, "Screenshots and export"), and prints the PDFs `convert_document` makes (`contracts/documents.md`, "The renderer's paged PDFs"). It runs `playwright-core` 1.65.1 in Playwright's image `mcr.microsoft.com/playwright:v1.65.1-noble`, whose browser matches it: change both together (`apps/renderer/package.json` and the `PLAYWRIGHT_VERSION` in its Dockerfile).
 
-- **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `DESIGN_RENDERER_URL`.
-- **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-design-renderer:local node dist/derive-key.js`.
+- **Reach.** It is on the compose network `renderer` (`internal: true`), with the `app` container and nothing else, so it has no way out. It publishes no port and nginx has no route to it. The API reaches it at `RENDERER_URL`.
+- **Its key.** The API signs each call with a short-lived token, keyed by BLAKE3 `derive_key("otterflo-design-renderer 2026-11-25 render calls", STORAGE_SERVICE_TOKEN)`, the way download links derive theirs. The renderer gets that key as `RENDERER_KEY` (64 hex characters) and never the service token. For another token: `printf %s "$STORAGE_SERVICE_TOKEN" | docker run --rm -i otterflo-renderer:local node dist/derive-key.js`.
 - **What it does with a call.** JavaScript is off, every request the page makes is refused except the call's own assets and fonts (served from memory under `https://design.invalid/`), and it sanitizes each artboard again. A new browser context per call, 30 s a call, 4 at once and 32 waiting, then `503`; a body of at most 64 MiB. The container is read-only with a tmpfs `/tmp`, no capabilities, 2 GiB of memory, and Chromium gets none of the service's environment.
-- **Changing it.** The dev stack builds the image; after changing `apps/design-renderer` or `packages/design`: `docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build design-renderer`.
-- **Tests.** `pnpm --filter @otterflo/design-renderer test` runs the unit tests with a fake browser. `OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/design-renderer test:docker` builds the image and draws with real Chromium: PNG, JPEG, PDF page sizes, one element, `maxSide`, the key, and that a page reaches nothing outside the call. The API's `test/design-data-export.e2e-spec.ts` uses a fake renderer that checks the API's tokens.
+- **Changing it.** The dev stack builds the image; after changing `apps/renderer` or `packages/design`: `docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build renderer`.
+- **Tests.** `pnpm --filter @otterflo/renderer test` runs the unit tests with a fake browser. `OTTERFLO_RENDERER_DOCKER=1 pnpm --filter @otterflo/renderer test:docker` builds the image and draws with real Chromium: PNG, JPEG, PDF page sizes, one element, `maxSide`, the key, and that a page reaches nothing outside the call. The API's `test/design-data-export.e2e-spec.ts` uses a fake renderer that checks the API's tokens.
 
 ## A remote runner
 
@@ -348,7 +356,7 @@ The compose profile `remote-runner` runs the runner in remote mode (`contracts/r
    curl -sS http://api.otterflo.localhost:4300/v1/workspaces/$WS/runners -H "authorization: Bearer $OTTERFLO_API_KEY"
    ```
 
-3. A task run on it: `POST /v1/tasks/<task id>/runs?workspaceId=$WS` with `{"agent":"otterflo","model":{"provider":"openai-compatible","id":"local-model"},"where":"runner:<runner id>"}`. It needs the built-in agent's image (`make sandbox-image-otterflo-agent`); against the default model address it ends with `run.failed`.
+3. A task run on it: `POST /v1/tasks/<task id>/runs?workspaceId=$WS` with `{"agent":"otterflo","model":{"provider":"openai-compatible","id":"local-model"},"where":"runner:<runner id>"}`. It needs the built-in agent's image (`make sandbox-image-agent`); against the default model address it ends with `run.failed`.
 4. demo-db through it: add a source with `"runnerId":"<runner id>"` and no `connection`, then give the runner its settings, which never reach the API:
 
    ```
@@ -391,7 +399,7 @@ The Otterflo app for macOS (`apps/desktop`, `contracts/desktop.md`) is the one p
 | `OTTERFLO_CODEX_ACP=<program>`, `OTTERFLO_ANTIGRAVITY_ACP=<program>` | The same for Codex's adapter, and instead of Antigravity's `agy` (started with `agy`'s arguments, `acp --gemini-dir …`): no run uses your ChatGPT or Google login |
 | `OTTERFLO_UPDATE_FEED=<url>`, `OTTERFLO_UPDATE_PUBKEY=<key>` | Look for updates at that feed, checked with that public key (else the one in `tauri.conf.json`). Without a feed, debug builds never look, so a development build never replaces itself with a release. Release builds ignore both |
 
-- **Releases.** `macos/scripts/release.sh <version> <out dir>` builds, signs with the Developer ID, notarizes and packs a release and its update feed; `--unsigned` skips Apple's parts, to try it on any Mac (`apps/desktop/macos/README.md`, "Releases").
+- **Releases.** `macos/scripts/release.sh <version> <out dir>` builds, signs with the Developer ID, notarizes and packs a release; `scripts/release-feed.sh` signs its update with the update key and writes the feed. `--unsigned` skips Apple's parts, to try it on any Mac. Otterflo's own releases build in public (`.github/workflows/desktop-release.yml`, with build provenance) and are signed for updates in Otterflo Cloud (`apps/desktop/macos/README.md`, "Releases").
 
 - **Claude Code.** The app runs `claude --version`, `claude auth status` (it keeps only the email and the plan) and `claude mcp add|remove`. For a task or chat run the person sends to this Mac, it also starts `claude-agent-acp` (Claude Code's ACP adapter: the person's own on `PATH`, else the one Install put in the app's data folder, `claude-agent-acp`, with `npm ci` from `sandbox/claude-code/`; `contracts/desktop.md`, "Installing the adapter") with `CLAUDE_CODE_EXECUTABLE` naming their own `claude` and `CLAUDE_CODE_ENTRYPOINT=otterflo`, without a parent Claude Code session's variables, so it runs on their own Claude plan. To try Install again, delete that folder. To try Run my tasks on this Mac without your Claude login, use a debug build with `OTTERFLO_CLAUDE_ACP` (above). To try Connect without touching your own Claude Code, start the app with `CLAUDE_CONFIG_DIR` set to an empty folder: `claude mcp …` and the hook's `settings.json` then go there, and `CLAUDE_CONFIG_DIR=<that folder> claude mcp list`, run in the drive's folder, shows the connection.
 - **Antigravity.** Turning it on and pressing Install downloads Google's `agy` 1.5.14 (about 86 MB, pinned in `src/antigravity/pin.json`, checked by size, SHA-512 and SHA-256) into the app's data folder, `antigravity/versions/`; Sign in runs it with `acp --login` in a profile of the app's own per account (`antigravity/profiles/`), where `agy` keeps its Google sign-in (`contracts/desktop.md`, "Antigravity"). To try Install again, delete `antigravity/versions/` (it is read-only: `chmod -R u+w` first). To try it without your Google account, use a debug build with `OTTERFLO_ANTIGRAVITY_ACP` (above). Its tests use a stand-in `agy` and a local server, never Google. Raising the pin: a release at least 7 days old, its `version`, `url` and `sha512` from Google's manifest while it is the current one (`https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/darwin_arm64.json` and `darwin_amd64.json`), the size and SHA-256 from the download; before going past 1.5.15, check two accounts each keep their own sign-in (1.5.16 changed how `agy` keeps one over SSH).
@@ -415,6 +423,7 @@ The API deletes what the Privacy Policy says it keeps for a limited time (`contr
 - **Sign-in sessions** within 90 days after they end (expire). Signing out deletes one at once.
 - **Company lookups' email address and client address** within 30 days after the lookup: cleared on a lookup a workspace was made from, and any other lookup deleted.
 - **Plugin actions** (what an agent did with an app account, in a line: `contracts/plugins.md`, "Actions") 90 days after the call.
+- **Agents' asks for plugins and members' requests to an admin** (`contracts/plugins.md`, "Agents asked for", "Asking an admin") 90 days after they were last made.
 
 The sweep takes what is a day short of each limit (89, 29 and 89 days), since it runs once a day.
 
@@ -484,8 +493,8 @@ src/users/
 ### Tests
 
 - A unit test goes in a `__tests__` folder inside the folder that holds the file it tests, in every TypeScript app and package. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
-- Test files are named `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, and `*.test.ts` in `apps/web`.
-- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), its contract suite against Otterflo Cloud (`apps/api/test/contract`, `*.contract-spec.ts`) and the built-in agent's image test (`apps/otterflo-agent/test`). Rust's integration tests, such as the runner's real-Docker tests, are in each crate's `tests/` folder.
+- Test files are named `*.spec.ts` in `apps/api` and `apps/agent`, and `*.test.ts` in `apps/web`.
+- Suites that start the app or need running services stay in their app's `test/` folder: the API's end-to-end suites (`apps/api/test`), its contract suite against Otterflo Cloud (`apps/api/test/contract`, `*.contract-spec.ts`) and the built-in agent's image test (`apps/agent/test`). Rust's integration tests, such as the runner's real-Docker tests, are in each crate's `tests/` folder.
 - Tests read no settings file: the API's loader (`src/config/lib/env-files.ts`) skips the root `.env` and `apps/api/.env` under Vitest and with `NODE_ENV=test`, so a run sees only what its suite sets (`test/setup/test-app.ts`) and what you pass in. Run the e2e suites in the `app` container with only their own settings too, since that container carries the dev stack's included model, which changes what a run start answers: `docker exec -w /repo/apps/api otterflo-app-1 sh -c 'env -i PATH="$PATH" HOME="$HOME" E2E_ADMIN_DATABASE_URL=postgres://otterflo:otterflo@postgres:5432/postgres E2E_DATABASE_NAME=otterflo_api_test_<you> E2E_REDIS_URL=redis://redis:6379/<n> npx vitest run --config ./vitest.config.e2e.ts'`.
 - Builds leave tests out.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.

@@ -1,0 +1,312 @@
+import { designDisplayName } from "@otterflo/design";
+import type { AgentRef } from "@/lib/storage/types";
+import { ancestorsOf, getNode, nodeAtPath, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { displayName, displayNameOfPath, isDesignNode } from "../display-name";
+import type { FilesHome, HomeChange, HomeComment, HomePerson, HomeRun, HomeSuggestion, SuggestionReason } from "./api";
+
+/*
+ * Since you were here, as rows (contracts/product-api.md, "Files Home", "In the web app"): an
+ * agent's changes one row per run, people's one row per file, three or more files one person added
+ * to one folder one row, comments one row per file. Files inside a design count as the design. A
+ * file made and deleted since the last visit isn't shown, and nor is one that left the person's
+ * view. Plain TypeScript over the tree, so each rule is tested on its own.
+ */
+
+/** A file on a row or a card: as the tree has it now, or as its last change left it once deleted. */
+export interface HomeFile {
+  nodeId: string;
+  name: string;
+  path: string;
+  rootId: string;
+  mediaType: string | null;
+  kind: "file" | "design";
+  /** Deleted since. */
+  gone: boolean;
+}
+
+export type HomeActor =
+  | { kind: "person"; userId: string | null; name: string }
+  | { kind: "agent"; agent: AgentRef; userId: string | null; name: string };
+
+export type HomeVerb = "changed" | "edited" | "added" | "renamed" | "moved" | "deleted" | "commented";
+
+export interface HomeRow {
+  key: string;
+  /** Who did it: the newest of them on a file's row. */
+  actor: HomeActor;
+  /** Other people who changed the same file. */
+  others: HomeActor[];
+  verb: HomeVerb;
+  files: HomeFile[];
+  /** The newest change in the row. */
+  at: string;
+  /** An agent's row: its run, when the change named one. */
+  run: HomeRun | null;
+  /** A comment's row: the newest comment, and how many there are. */
+  comment: { body: string; count: number } | null;
+}
+
+/** "Everyone", "People" or "Agents". */
+export type HomeWho = "everyone" | "people" | "agents";
+
+/** Three or more files one person added to one folder read as one row. */
+export const BULK_ADD = 3;
+
+interface NodeRef {
+  nodeId: string;
+  name: string;
+  path: string;
+  rootId: string;
+  mediaType: string | null;
+  nodeKind: "file" | "folder";
+}
+
+const parentPath = (path: string) => path.slice(0, path.lastIndexOf("/")) || "/";
+const newer = (a: string, b: string) => (Date.parse(a) >= Date.parse(b) ? a : b);
+
+function designFile(design: TreeNode, state: TreeState): HomeFile {
+  return {
+    nodeId: design.id,
+    name: designDisplayName(design.name),
+    path: pathOf(state, design.id) ?? design.path,
+    rootId: design.rootId,
+    mediaType: null,
+    kind: "design",
+    gone: false,
+  };
+}
+
+/** The design a node sits in, if any. */
+function designAround(state: TreeState, node: TreeNode): TreeNode | null {
+  return ancestorsOf(state, node.id).find((ancestor) => isDesignNode(ancestor, state)) ?? null;
+}
+
+/** The design a path sits in, for a file that is gone: its folders as the tree has them now. */
+function designAtPath(state: TreeState, path: string): TreeNode | null {
+  let folder = parentPath(path);
+  while (folder !== "/") {
+    const node = nodeAtPath(state, folder);
+    if (node && isDesignNode(node, state)) return node;
+    folder = parentPath(folder);
+  }
+  return null;
+}
+
+/**
+ * What a change or a comment is about, as a row shows it: the file, or the design it is in. Null
+ * for a plain folder, and for a node the tree doesn't have that `deleted` doesn't name (it left the
+ * person's view, or went with its folder).
+ */
+export function homeFileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string> = new Set()): HomeFile | null {
+  const node = getNode(state, ref.nodeId);
+  if (node) {
+    const design = isDesignNode(node, state) ? node : designAround(state, node);
+    if (design) return designFile(design, state);
+    if (node.kind !== "file") return null;
+    return {
+      nodeId: node.id,
+      name: displayName(node, state),
+      path: pathOf(state, node.id) ?? node.path,
+      rootId: node.rootId,
+      mediaType: node.mediaType ?? null,
+      kind: "file",
+      gone: false,
+    };
+  }
+  const design = designAtPath(state, ref.path);
+  if (design) return designFile(design, state);
+  if (ref.nodeKind !== "file" || !deleted.has(ref.nodeId)) return null;
+  return { nodeId: ref.nodeId, name: displayNameOfPath(ref.path) || ref.name, path: ref.path, rootId: ref.rootId, mediaType: ref.mediaType, kind: "file", gone: true };
+}
+
+const agentOf = (change: HomeChange): HomeActor =>
+  change.by.agent
+    ? { kind: "agent", agent: change.by.agent, userId: change.by.userId, name: change.by.name }
+    : { kind: "person", userId: change.by.userId, name: change.by.name };
+
+interface AgentGroup {
+  key: string;
+  actor: HomeActor;
+  runId: string | null;
+  at: string;
+  files: Map<string, HomeFile>;
+  created: Set<string>;
+}
+
+interface FileGroup {
+  file: HomeFile;
+  people: Map<string, HomeActor>;
+  kinds: Set<HomeChange["kind"]>;
+  created: boolean;
+  at: string;
+}
+
+/** What people did to a file since the last visit, in one word. */
+function fileVerb(group: FileGroup): HomeVerb {
+  if (group.file.gone) return "deleted";
+  if (group.created) return "added";
+  const kinds = [...group.kinds];
+  if (kinds.every((kind) => kind === "rename")) return "renamed";
+  if (kinds.every((kind) => kind === "move" || kind === "rename")) return "moved";
+  return "edited";
+}
+
+/** The rows of Since you were here, newest first. */
+export function homeRows(home: Pick<FilesHome, "changes" | "runs" | "comments">, state: TreeState): HomeRow[] {
+  const runs = new Map(home.runs.map((run) => [run.id, run]));
+  const deleted = new Set(home.changes.filter((change) => change.kind === "delete").map((change) => change.nodeId));
+  const agents = new Map<string, AgentGroup>();
+  const files = new Map<string, FileGroup>();
+
+  // Newest first, so the first change seen of anything is its newest.
+  for (const change of home.changes) {
+    const file = homeFileOf(state, change, deleted);
+    if (!file) continue;
+    const createdHere = change.kind === "create" && change.nodeId === file.nodeId;
+    if (change.by.agent) {
+      const key = change.by.runId ? `run:${change.by.runId}` : `agent:${change.by.agent.id}:${change.by.userId}`;
+      let group = agents.get(key);
+      if (!group) {
+        group = { key, actor: agentOf(change), runId: change.by.runId, at: change.at, files: new Map(), created: new Set() };
+        agents.set(key, group);
+      }
+      group.at = newer(group.at, change.at);
+      if (!group.files.has(file.nodeId)) group.files.set(file.nodeId, file);
+      if (createdHere) group.created.add(file.nodeId);
+      continue;
+    }
+    let group = files.get(file.nodeId);
+    if (!group) {
+      group = { file, people: new Map(), kinds: new Set(), created: false, at: change.at };
+      files.set(file.nodeId, group);
+    }
+    group.at = newer(group.at, change.at);
+    if (!group.people.has(change.by.userId)) group.people.set(change.by.userId, agentOf(change));
+    group.kinds.add(change.kind);
+    if (createdHere) group.created = true;
+  }
+
+  const rows: HomeRow[] = [];
+  for (const group of agents.values()) {
+    // A file the run made and then deleted was never there for anyone.
+    const shown = [...group.files.values()].filter((file) => !(file.gone && group.created.has(file.nodeId)));
+    if (!shown.length) continue;
+    rows.push({ key: group.key, actor: group.actor, others: [], verb: "changed", files: shown, at: group.at, run: group.runId ? (runs.get(group.runId) ?? null) : null, comment: null });
+  }
+
+  // People's rows, one per file; a file made and deleted since the last visit isn't shown.
+  const people: HomeRow[] = [];
+  for (const group of files.values()) {
+    if (group.file.gone && group.created) continue;
+    const [actor, ...others] = [...group.people.values()];
+    people.push({ key: `file:${group.file.nodeId}`, actor: actor!, others, verb: fileVerb(group), files: [group.file], at: group.at, run: null, comment: null });
+  }
+  // Three or more files one person added to one folder: one row.
+  const bulk = new Map<string, HomeRow[]>();
+  for (const row of people) {
+    if (row.verb !== "added" || row.others.length) continue;
+    const key = `${row.actor.userId}|${parentPath(row.files[0]!.path)}`;
+    bulk.set(key, [...(bulk.get(key) ?? []), row]);
+  }
+  const merged = new Set<HomeRow>();
+  for (const [key, added] of bulk) {
+    if (added.length < BULK_ADD) continue;
+    for (const row of added) merged.add(row);
+    rows.push({
+      key: `added:${key}`,
+      actor: added[0]!.actor,
+      others: [],
+      verb: "added",
+      files: added.flatMap((row) => row.files),
+      at: added.map((row) => row.at).reduce(newer),
+      run: null,
+      comment: null,
+    });
+  }
+  rows.push(...people.filter((row) => !merged.has(row)));
+
+  rows.push(...commentRows(home.comments, state));
+  return rows.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.key.localeCompare(b.key));
+}
+
+/** One row per file commented on, with its newest comment. */
+function commentRows(comments: readonly HomeComment[], state: TreeState): HomeRow[] {
+  const byFile = new Map<string, HomeRow>();
+  for (const comment of comments) {
+    const file = homeFileOf(state, comment);
+    if (!file) continue;
+    const row = byFile.get(file.nodeId);
+    if (row) {
+      row.comment!.count += 1;
+      continue;
+    }
+    const actor: HomeActor = comment.agent
+      ? { kind: "agent", agent: comment.agent, userId: comment.author.userId, name: comment.author.name }
+      : { kind: "person", userId: comment.author.userId, name: comment.author.name };
+    byFile.set(file.nodeId, { key: `comment:${file.nodeId}`, actor, others: [], verb: "commented", files: [file], at: comment.at, run: null, comment: { body: comment.body, count: 1 } });
+  }
+  return [...byFile.values()];
+}
+
+/** The rows for "Everyone", "People" or "Agents". */
+export function filterRows(rows: readonly HomeRow[], who: HomeWho): HomeRow[] {
+  if (who === "everyone") return [...rows];
+  return rows.filter((row) => (who === "agents" ? row.actor.kind === "agent" : row.actor.kind === "person"));
+}
+
+// Jump back in ------------------------------------------------------------------------------
+
+/** "recent": no reason from the API; one of the newest files someone else changed, to fill the row. */
+export type CardReason = SuggestionReason | "recent";
+
+export interface HomeCard {
+  file: HomeFile;
+  reason: CardReason;
+  at: string;
+  by: HomePerson | null;
+  runId: string | null;
+  /** The file's newest version, for its preview. */
+  version: number | null;
+  size: number | null;
+}
+
+/**
+ * Jump back in's cards: the API's suggestions as the tree has their files now (a design's file as
+ * the design), one per file, then the newest files someone else changed until there are `minimum`.
+ * Files the tree doesn't have are left out. At most `limit`.
+ */
+export function homeCards(suggestions: readonly HomeSuggestion[], state: TreeState, options: { me: string; minimum?: number; limit?: number }): HomeCard[] {
+  const { minimum = 4, limit = 8 } = options;
+  const cards: HomeCard[] = [];
+  const seen = new Set<string>();
+  const add = (file: HomeFile | null, card: Omit<HomeCard, "file" | "version" | "size">) => {
+    if (!file || file.gone || seen.has(file.nodeId) || cards.length >= limit) return;
+    seen.add(file.nodeId);
+    const node = getNode(state, file.nodeId);
+    cards.push({ ...card, file, version: node?.version ?? null, size: node?.size ?? null });
+  };
+  for (const suggestion of suggestions) {
+    add(homeFileOf(state, suggestion), { reason: suggestion.reason, at: suggestion.at, by: suggestion.by, runId: suggestion.runId });
+  }
+  if (cards.length < minimum && state.loaded) {
+    for (const node of newestByOthers(state, options.me, limit * 4)) {
+      if (cards.length >= minimum) break;
+      const file = homeFileOf(state, { nodeId: node.id, name: node.name, path: node.path, rootId: node.rootId, mediaType: node.mediaType ?? null, nodeKind: node.kind });
+      add(file, { reason: "recent", at: node.updatedAt, by: { userId: node.updatedBy.userId, name: node.updatedBy.name, agent: node.updatedBy.agent ?? null }, runId: null });
+    }
+  }
+  return cards;
+}
+
+/** The newest files someone else (or an agent) changed, newest first, at most `count`. */
+function newestByOthers(state: TreeState, me: string, count: number): TreeNode[] {
+  const best: TreeNode[] = [];
+  for (const node of state.nodes.values()) {
+    if (node.kind !== "file" || (node.updatedBy.userId === me && !node.updatedBy.agent)) continue;
+    if (best.length === count && node.updatedAt <= best[best.length - 1]!.updatedAt) continue;
+    best.push(node);
+    best.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    if (best.length > count) best.pop();
+  }
+  return best;
+}

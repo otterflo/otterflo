@@ -42,18 +42,45 @@ export function SaveStatus({ status, onRetry }: { status: "saved" | "saving" | "
   );
 }
 
-/** Where the file is: its team folder, its folders, its name. */
-export function Breadcrumb({ node, trailing, className }: { node: TreeNode; trailing?: ReactNode; className?: string }) {
+/**
+ * Where the file is: its team folder, its folders, its name. `leading` goes before it (Design's
+ * back button); with `onAncestor`, the folders are links (Design's way to a folder in Files).
+ */
+export function Breadcrumb({
+  node,
+  leading,
+  trailing,
+  onAncestor,
+  className,
+}: {
+  node: TreeNode;
+  leading?: ReactNode;
+  trailing?: ReactNode;
+  onAncestor?: (folder: TreeNode) => void;
+  className?: string;
+}) {
   const state = useTreeState();
   const { byRoot } = useTeamsByRoot();
   const chain = ancestorsOf(state, node.id);
   return (
     <div className={cn("flex h-8 shrink-0 items-center gap-1.5", className)}>
+      {leading}
       <nav aria-label="File location" className="flex min-w-0 flex-1 items-center gap-1.5">
         {chain.map((ancestor, index) => (
           <Fragment key={ancestor.id}>
             {index === 0 ? <TeamFolderSquare team={byRoot.get(ancestor.id) ?? { color: "indigo" }} size={14} /> : null}
-            <span className="truncate text-xs text-muted-foreground">{ancestor.name}</span>
+            {onAncestor ? (
+              <button
+                type="button"
+                title={`Show ${ancestor.name} in Files`}
+                onClick={() => onAncestor(ancestor)}
+                className="truncate rounded-sm text-xs text-muted-foreground transition-colors outline-none hover:text-foreground focus-visible:text-foreground focus-visible:underline focus-visible:underline-offset-4"
+              >
+                {ancestor.name}
+              </button>
+            ) : (
+              <span className="truncate text-xs text-muted-foreground">{ancestor.name}</span>
+            )}
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
           </Fragment>
         ))}

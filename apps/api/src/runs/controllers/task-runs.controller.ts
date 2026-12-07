@@ -1,4 +1,4 @@
-import { Body, Controller, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, HttpCode, Param, Post, Query } from '@nestjs/common';
 import {
   ApiBadRequestResponse,
   ApiBearerAuth,
@@ -6,6 +6,7 @@ import {
   ApiCookieAuth,
   ApiCreatedResponse,
   ApiNotFoundResponse,
+  ApiOkResponse,
   ApiOperation,
   ApiTags,
 } from '@nestjs/swagger';
@@ -14,7 +15,7 @@ import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { TaskWorkspaceQueryDto } from '../../tasks/dto/tasks.dto.js';
 import { RunDto } from '../dto/runs.dto.js';
-import { StartTaskRunDto } from '../dto/task-runs.dto.js';
+import { MAX_BATCH_TASKS, StartedTaskRunsDto, StartTaskRunDto, StartTaskRunsDto } from '../dto/task-runs.dto.js';
 import { TaskRunsService } from '../services/task-runs.service.js';
 
 @ApiTags('Tasks')
@@ -42,5 +43,28 @@ export class TaskRunsController {
     @Body() body: StartTaskRunDto,
   ): Promise<RunDto> {
     return this.taskRuns.start(actor, taskId, body, query.workspaceId);
+  }
+}
+
+/** Starting several tasks at once (contracts/github.md, "Running several at once"). */
+@ApiTags('Tasks')
+@ApiCookieAuth()
+@ApiBearerAuth()
+@Controller('v1/workspaces/:id/task-runs')
+export class WorkspaceTaskRunsController {
+  constructor(private readonly taskRuns: TaskRunsService) {}
+
+  @Post()
+  @HttpCode(200)
+  @ApiOperation({
+    summary: 'Start agents on several tasks',
+    description:
+      `At most ${MAX_BATCH_TASKS} tasks, with one agent, mode and place. Each run starts exactly as POST /v1/tasks/{taskId}/runs would, ` +
+      'one after another; a task already running, or one the caller can\'t run, is skipped with that start\'s own words.',
+  })
+  @ApiOkResponse({ type: StartedTaskRunsDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: `No tasks, or more than ${MAX_BATCH_TASKS}.` })
+  startMany(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: StartTaskRunsDto): Promise<StartedTaskRunsDto> {
+    return this.taskRuns.startMany(actor, id, body);
   }
 }

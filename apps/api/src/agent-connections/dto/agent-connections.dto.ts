@@ -107,6 +107,14 @@ export class AgentClientDto {
   state: 'waiting' | 'signedIn';
 }
 
+export class AgentClientTokenDto {
+  @ApiProperty({ description: 'A 10-minute access token for the workspace’s MCP address, as an OAuth sign-in gives. No refresh token: the app asks again.' })
+  accessToken: string;
+
+  @ApiProperty({ example: 1796342400, description: 'When it ends, in unix seconds.' })
+  expiresAt: number;
+}
+
 export class ConsentWorkspaceDto {
   @ApiProperty({ format: 'uuid' })
   id: string;

@@ -40,8 +40,8 @@ import { chatAgents } from "@/features/chats/picker";
 import { postChatMessage } from "@/features/chats/send";
 import { useRunsStore } from "@/features/chats/use-runs";
 import { FileIcon } from "@/features/files/file-icon";
-import { filesStore, useFilesState } from "@/features/files/files-store";
-import { nodeDelta, targetFolderId } from "@/features/files/tree-ops";
+import { useFilesState } from "@/features/files/files-store";
+import { targetFolderId } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "@/features/files/use-teams";
 import { errorMessage, tasksApi } from "@/features/tasks/api";
@@ -51,7 +51,7 @@ import { DEFAULT_KIT_PATH } from "../brand-kit/kit-folder";
 import { useBrandKit } from "../brand-kit/kit-data";
 import { KitMark } from "../brand-kit/kit-mark";
 import { createDesign } from "./api";
-import { DESIGN_EXTENSION, designName, designNameProblem, designStem, suggestedDesignName } from "./names";
+import { designName, designNameProblem, suggestedDesignName } from "./names";
 import { fillInstruction, folderTrail, requestStatus, requestTaskInput, requestTitle, suggestedSources, type SourceFile } from "./request";
 import { closeNewDesign, NEW_DESIGN_SHORTCUT, openNewDesign, useNewDesign } from "./store";
 import { TemplateCard } from "./template-card";
@@ -130,14 +130,14 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   const templates: readonly Template[] = TEMPLATES;
   const [templateId, setTemplateId] = useState(templates[0]?.id ?? "blank");
   const template = templates.find((candidate) => candidate.id === templateId) ?? templates[0];
-  const [typed, setTyped] = useState(() => designStem(suggestedDesignName(templateId, isTaken)));
+  const [typed, setTyped] = useState(() => suggestedDesignName(templateId, isTaken));
   const [nameTouched, setNameTouched] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
   const nameInput = useRef<HTMLInputElement>(null);
 
   function pickTemplate(id: string) {
     setTemplateId(id);
-    if (!nameTouched) setTyped(designStem(suggestedDesignName(id, isTaken)));
+    if (!nameTouched) setTyped(suggestedDesignName(id, isTaken));
     setNameError(null);
   }
 
@@ -216,16 +216,14 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
       return;
     }
 
-    // The tree learns of the new folder from the change feed; take it now, so the tab opens.
+    // The tree learns of the new design from the change feed; take it now, its design.json
+    // included (the API writes it first), so the design opens as one at once.
     try {
-      const node = session ? await session.storage.getNode(created.nodeId) : null;
-      const delta = node && session ? nodeDelta(session.tree.getState(), node) : null;
-      if (delta) session?.tree.load(delta);
+      await session?.sync.refresh();
     } catch {
       // The change feed brings it a moment later.
     }
 
-    let chatId: string | null = null;
     if (track && team) {
       try {
         const task = await createTask.mutateAsync(
@@ -251,7 +249,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
       }
     } else if (filling && agent.kind === "runner") {
       try {
-        const sent = await postChatMessage(
+        await postChatMessage(
           { workspaceId: workspace.id, queryClient, store: runs, me: { userId: me.user.id, name: me.user.name }, agentName: agentDisplayName(agent.entry) },
           null,
           {
@@ -260,7 +258,6 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
             agent: { id: agent.id },
           },
         );
-        chatId = sent.chatId;
       } catch (error) {
         toast.error(`${agent.name} couldn't start`, { description: errorMessage(error, "Ask from a chat instead.") });
       }
@@ -268,9 +265,10 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
 
     setBusy(false);
     closeNewDesign();
-    actions.open(created.nodeId);
-    filesStore(workspace.id).select(created.nodeId);
-    void navigate({ ...at.file({ id: created.nodeId, name }), search: chatId ? { chat: chatId } : {} });
+    // Files keeps the new design selected, its preview in a tab; the design opens full width in
+    // Design, where an agent filling it shows on the canvas (contracts/design.md, "Where a design opens").
+    actions.preview(created.nodeId);
+    void navigate(at.design({ id: created.nodeId, name }));
   }
 
   function onGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {
@@ -344,9 +342,8 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
                 setNameError(null);
               }}
               onFocus={(event) => event.currentTarget.select()}
-              className="max-w-full min-w-[1ch] bg-transparent text-sm text-foreground outline-none [field-sizing:content]"
+              className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none"
             />
-            <span className="text-sm text-muted-foreground select-none">{DESIGN_EXTENSION}</span>
           </div>
         </div>
         {nameError ? (
@@ -406,7 +403,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
           <>
             <HugeiconsIcon icon={KanbanIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
             <span className="shrink-0 text-xs text-muted-foreground">Also in Work</span>
-            <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || `${templateId}${DESIGN_EXTENSION}`)]} />
+            <Trail parts={[team.name, taskStatusLabels[status], requestTitle(designName(typed) || templateId)]} />
           </>
         ) : filling ? (
           <>

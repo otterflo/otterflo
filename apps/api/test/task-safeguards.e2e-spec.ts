@@ -187,8 +187,8 @@ describe('task files that do not read cleanly (e2e)', () => {
 
     // Not a task file; a file the person can't see; nothing at all.
     const project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
-    const projectFile = nodeAt('/Marketing/Spring launch/project.md')!;
-    expect(project.path).toBe('/Marketing/Spring launch');
+    const projectFile = nodeAt('/Marketing/projects/Spring launch/project.md')!;
+    expect(project.path).toBe('/Marketing/projects/Spring launch');
     expect((await repair(alex, { nodeId: projectFile.id }).expect(400)).body.error.message).toMatch(/isn't a task file/);
     await repair(sam, { nodeId }).expect(404);
     await repair(alex, { nodeId: '00000000-0000-4000-8000-000000000000' }).expect(404);
@@ -215,7 +215,7 @@ describe('task files that do not read cleanly (e2e)', () => {
       task: true,
       error: null,
       recovered: true,
-      fields: { id: 'MKT-9', title: 'Plan: the webinar', status: 'in_progress', priority: 'none', assignee: null, reviewer: null, labels: [], due: null, design: null },
+      fields: { id: 'MKT-9', title: 'Plan: the webinar', status: 'in_progress', priority: 'none', assignee: null, reviewer: null, labels: [], due: null, design: null, parent: null },
     });
     const broken = (await check(sam, { path, text: '---\nid: MKT-9\nstatus: whenever\n---\n' }).expect(200)).body;
     expect(broken).toMatchObject({ task: true, recovered: false, fields: { status: null }, error: expect.stringMatching(/The status "whenever"/) });

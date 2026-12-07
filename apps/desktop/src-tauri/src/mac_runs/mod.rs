@@ -18,18 +18,21 @@
 //! - [`agents`]: the agents a Mac runs, and what differs between them.
 //! - [`run`]: one run, from its context to its last event.
 //! - [`limits`]: the person's plan limits, as the agents report them.
+//! - [`repos`]: the conversation's worktrees of the repos cloned here, its pushes, and their cleanup.
 
 pub mod acp;
 pub mod agents;
 pub mod client;
 pub mod events;
+pub mod git_push;
 pub mod limits;
+pub mod repos;
 pub mod rules;
 pub mod run;
 pub mod signal;
 pub mod store;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -68,6 +71,8 @@ const CARD_PROBE_EVERY: Duration = Duration::from_secs(60);
 const RECONCILE_EVERY: Duration = Duration::from_secs(60);
 /// How long a quitting app waits for its runs to end.
 const QUIT_WAIT: Duration = Duration::from_secs(5);
+/// How often the conversations' worktrees are looked at for cleanup.
+const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// What the app says when the API refuses a Mac's token.
 pub const REFUSED_MESSAGE: &str =
@@ -93,6 +98,14 @@ pub trait Host: Send + Sync {
     async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo;
     /// Opens a link in the person's browser (Google's sign-in page for Antigravity).
     fn open_link(&self, url: &str);
+    /// Where the workspace's repos are on this Mac: its drive's clones, or its workspace folder's.
+    async fn repo_home(&self, _user_id: &str, _workspace_id: &str) -> Option<repos::RepoHome> {
+        None
+    }
+    /// The person's own git, found on the login shell's `PATH`.
+    async fn git(&self) -> Option<crate::folders::git::Git> {
+        None
+    }
 }
 
 // Views -------------------------------------------------------------------------------------------
@@ -261,8 +274,8 @@ pub struct MacRuns {
     runs: Mutex<HashMap<String, Arc<RunHandle>>>,
     /// Runs claimed or being claimed, not yet running, by run id with their Mac's key.
     starting: Mutex<HashMap<String, String>>,
-    /// Stops that came for runs still starting.
-    stops: Mutex<HashSet<String>>,
+    /// Stops that came for runs still starting, with why (a person's, or a move).
+    stops: Mutex<HashMap<String, StopReason>>,
     /// What the app found of each agent a Mac runs.
     agents: Mutex<BTreeMap<Harness, AgentInfo>>,
     /// Why a Mac turned off by itself (its token refused), by key, for D19.
@@ -286,6 +299,8 @@ pub struct MacRuns {
     probing: AtomicBool,
     /// Keeps this Mac awake while its runs go, as each Mac's `keepAwake` says (src/power.rs).
     power: Arc<Awake>,
+    /// The conversations' worktrees (`worktrees.json`), for cleanup and the folder's page.
+    worktrees: Arc<repos::WorktreeStore>,
 }
 
 impl MacRuns {
@@ -301,7 +316,7 @@ impl MacRuns {
             channels: Mutex::new(HashMap::new()),
             runs: Mutex::new(HashMap::new()),
             starting: Mutex::new(HashMap::new()),
-            stops: Mutex::new(HashSet::new()),
+            stops: Mutex::new(HashMap::new()),
             agents: Mutex::new(Harness::ALL.into_iter().map(|harness| (harness, AgentInfo::none(harness))).collect()),
             messages: Mutex::new(HashMap::new()),
             limits: Mutex::new(BTreeMap::new()),
@@ -316,6 +331,7 @@ impl MacRuns {
             last_probe: Mutex::new(None),
             probing: AtomicBool::new(false),
             power: Awake::mac(),
+            worktrees: Arc::new(repos::WorktreeStore::load(&data_dir.join(repos::WORKTREES_FILE))),
         }))
     }
 
@@ -374,6 +390,31 @@ impl MacRuns {
                 me.reconcile().await;
             }
         });
+        let me = self.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(RECONCILE_EVERY).await;
+                me.sweep_worktrees().await;
+                tokio::time::sleep(SWEEP_EVERY.saturating_sub(RECONCILE_EVERY)).await;
+            }
+        });
+    }
+
+    /// The conversations' worktrees that are done with go (`repos::WorktreeStore::sweep`).
+    async fn sweep_worktrees(&self) {
+        let Some(host) = self.host().cloned() else { return };
+        if self.worktrees.records().is_empty() {
+            return;
+        }
+        let Some(git) = host.git().await else { return };
+        let pulls = ApiPullRequests { client: &self.client, host: &host, answers: tokio::sync::Mutex::new(HashMap::new()) };
+        let sweep = self.worktrees.sweep(&git, unix_now(), &pulls).await;
+        if !sweep.removed.is_empty() {
+            tracing::info!("Removed {} worktrees whose work is done.", sweep.removed.len());
+        }
+        if !sweep.removed.is_empty() || !sweep.with_changes.is_empty() {
+            host.changed();
+        }
     }
 
     /// Every agent, looked for again; with `probe`, Codex is asked about its account and limits.
@@ -1169,7 +1210,7 @@ impl MacRuns {
                 match handle {
                     Some(handle) => handle.control(control),
                     None if control.get("type").and_then(Value::as_str) == Some("stop") && self.starting.lock().unwrap().contains_key(run_id) => {
-                        self.stops.lock().unwrap().insert(run_id.to_string());
+                        self.stops.lock().unwrap().insert(run_id.to_string(), StopReason::of_stop(control));
                     }
                     None => {}
                 }
@@ -1198,8 +1239,9 @@ impl MacRuns {
         let outbox = Outbox::start(Arc::new(LeasePoster { client: self.client.clone(), lease: lease.clone(), run_id: run_id.clone() }));
         let handle = RunHandle::new(&run_id, &channel.key);
         self.runs.lock().unwrap().insert(run_id.clone(), handle.clone());
-        if self.stops.lock().unwrap().contains(&run_id) {
-            handle.end(StopReason::Stop);
+        let stopped = self.stops.lock().unwrap().get(&run_id).copied();
+        if let Some(reason) = stopped {
+            handle.end(reason);
         }
         done(&self);
         self.changed();
@@ -1275,8 +1317,27 @@ impl MacRuns {
             }
             _ => agent.command(),
         };
+        // The repos of the run's context that are cloned here get the conversation's worktrees.
+        let setup = match &record {
+            Some(record) if !spec.repos.is_empty() => match host.repo_home(&record.user_id, &record.workspace_id).await {
+                Some(home) => Some(repos::RepoSetup {
+                    git: host.git().await,
+                    home,
+                    store: self.worktrees.clone(),
+                    place_id: record.key(),
+                    task_id: spec.task_id.clone(),
+                    chat_id: spec.chat_id.clone(),
+                }),
+                None => None,
+            },
+            _ => None,
+        };
+        let had_repos = setup.is_some();
         let io: Arc<dyn RunIo> = Arc::new(LeaseIo { client: self.client.clone(), lease, run_id, host, macs: self.clone(), harness, profile, user });
-        run::execute(spec, root, command, outbox, handle, io).await;
+        run::execute(spec, root, command, outbox, handle, io, setup).await;
+        if had_repos {
+            self.sweep_worktrees().await;
+        }
     }
 
     /// A window a run's adapter reported (Claude Code's `usage_update`, or the error of a prompt
@@ -1361,6 +1422,85 @@ impl RunIo for LeaseIo {
             self.macs.antigravity_signed_out(&self.user);
         }
     }
+
+    async fn pushed(&self, push: &Value) {
+        for delay in [1u64, 2, 4, 8] {
+            match self.client.pushed(&self.lease, &self.run_id, push).await {
+                Ok(()) => return,
+                Err(error) if error.transient() => tokio::time::sleep(Duration::from_secs(delay)).await,
+                Err(error) => {
+                    tracing::warn!("The API didn't take a push of the run's branch: {}", error.message);
+                    return;
+                }
+            }
+        }
+    }
+
+    async fn branch_made(&self, branch: &Value) {
+        let mut last = String::new();
+        for delay in [1u64, 2, 4, 8] {
+            match self.client.branch_made(&self.lease, &self.run_id, branch).await {
+                Ok(_) => return,
+                Err(error) if error.transient() => {
+                    last = error.message;
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                }
+                Err(error) => {
+                    last = error.message;
+                    break;
+                }
+            }
+        }
+        // The push report makes the API's record of the branch too: nothing is lost.
+        tracing::warn!("The API didn't take the run's new branch: {last}");
+    }
+
+    async fn turn_ended(&self, turn: &Value) -> Option<Value> {
+        // The same turn again answers the same: a try that timed out is safe to repeat.
+        for delay in [1u64, 2, 4, 8, 16] {
+            match self.client.turn_ended(&self.lease, &self.run_id, turn).await {
+                Ok(answer) => return Some(answer),
+                Err(error) if error.transient() => tokio::time::sleep(Duration::from_secs(delay)).await,
+                Err(error) => {
+                    tracing::warn!("The API didn't take the run's turn end: {}", error.message);
+                    return None;
+                }
+            }
+        }
+        None
+    }
+}
+
+/// The pull requests of the conversations whose worktrees a sweep looks at, as the API knows
+/// them: `GET /v1/tasks/:taskId/pull-requests` or `GET /v1/chats/:chatId/branches`, with the
+/// account's session, once per conversation and sweep. When the API can't say (signed out, a
+/// server without the route, offline), git's guess stands.
+struct ApiPullRequests<'a> {
+    client: &'a Client,
+    host: &'a Arc<dyn Host>,
+    answers: tokio::sync::Mutex<HashMap<String, Option<Value>>>,
+}
+
+#[async_trait]
+impl repos::PullRequests for ApiPullRequests<'_> {
+    async fn state(&self, record: &repos::WorktreeRecord) -> Option<repos::PullRequest> {
+        let (user, workspace) = record.account()?;
+        let key = match (&record.task_id, &record.chat_id) {
+            (Some(task), _) => format!("task:{workspace}:{task}"),
+            (None, Some(chat)) => format!("chat:{chat}"),
+            (None, None) => return None,
+        };
+        let mut answers = self.answers.lock().await;
+        if !answers.contains_key(&key) {
+            let answer = match (self.host.session(user), &record.task_id, &record.chat_id) {
+                (Some(session), Some(task), _) => self.client.task_branches(&session, workspace, task).await.ok(),
+                (Some(session), None, Some(chat)) => self.client.chat_branches(&session, chat).await.ok(),
+                _ => None,
+            };
+            answers.insert(key.clone(), answer);
+        }
+        repos::pull_request_in(answers.get(&key)?.as_ref()?, &record.mount_id, &record.branch)
+    }
 }
 
 /// The account of a Mac's key, `<userId>.<workspaceId>` (workspace ids have no dots).
@@ -1431,6 +1571,16 @@ impl Host for AppHost {
 
     async fn shell_path(&self) -> String {
         crate::claude_code::detect::shell_path_or_default().await
+    }
+
+    async fn repo_home(&self, user_id: &str, workspace_id: &str) -> Option<repos::RepoHome> {
+        use tauri::Manager;
+        self.0.state::<crate::state::AppState>().repo_home(&crate::drive_host::domain_id(user_id, workspace_id)).await
+    }
+
+    async fn git(&self) -> Option<crate::folders::git::Git> {
+        use tauri::Manager;
+        self.0.state::<crate::state::AppState>().person_git().await
     }
 
     async fn agent(&self, harness: Harness, path_var: &str, probe: bool) -> AgentInfo {
@@ -1709,12 +1859,14 @@ mod tests {
         assert_eq!(view.agents[1].install, InstallView { state: "idle", message: None, version: "2.9.0".into(), update: false, progress: None });
         let command = claude.command().unwrap();
         assert_eq!(command.program, PathBuf::from("/c/claude-agent-acp"));
-        // Only the person's own claude, the app as the entrypoint, and their PATH: no key, base URL or model.
+        // Only the person's own claude, the app as the entrypoint, its to-do tools for the run's
+        // plan, and their PATH: no key, base URL or model.
         assert_eq!(
             command.env,
             vec![
                 ("CLAUDE_CODE_EXECUTABLE".to_string(), "/c/claude".to_string()),
                 ("CLAUDE_CODE_ENTRYPOINT".to_string(), "otterflo".to_string()),
+                ("CLAUDE_CODE_ENABLE_TODO_TOOLS".to_string(), "1".to_string()),
                 ("PATH".to_string(), "/c:/usr/bin".to_string())
             ]
         );
@@ -1729,7 +1881,7 @@ mod tests {
 
     #[test]
     fn starts_the_adapter_without_a_parent_sessions_variables() {
-        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 2), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
+        for (agent, set_count) in [(claude(Some("/c/claude"), Some("/c/claude-agent-acp")), 3), (codex(Some("/c/codex"), Some("/c/codex-acp")), 1)] {
             let command = agent.command().unwrap();
             let process = run::adapter_command(&command, Path::new("/tmp"));
             let set: HashMap<String, Option<String>> = process
@@ -1747,6 +1899,7 @@ mod tests {
                     assert_eq!(command.remove.len(), 19);
                     assert_eq!(set.get("CLAUDE_CODE_ENTRYPOINT"), Some(&Some("otterflo".to_string())));
                     assert_eq!(set.get("CLAUDE_CODE_EXECUTABLE"), Some(&Some("/c/claude".to_string())));
+                    assert_eq!(set.get("CLAUDE_CODE_ENABLE_TODO_TOOLS"), Some(&Some("1".to_string())));
                 }
                 Harness::Codex => {
                     assert_eq!(set.get("CODEX_PATH"), Some(&Some("/c/codex".to_string())));
@@ -2001,5 +2154,82 @@ mod tests {
         assert!(is_uuid("11111111-1111-4111-8111-111111111111"));
         assert!(!is_uuid("11111111-1111-4111-8111-11111111111"));
         assert!(!is_uuid("../etc/passwd/xxxxxxxxxxxxxxxxxxxxxxxxx"));
+    }
+
+    /// A stand-in for the API's task and chat branch reads: a task's answer, a chat route that
+    /// isn't there (`404`). It counts the requests and keeps their first lines and bearer tokens.
+    async fn branches_api() -> (url::Url, Arc<Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = url::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    while !String::from_utf8_lossy(&request).contains("\r\n\r\n") {
+                        let Ok(n) = socket.read(&mut buf).await else { return };
+                        if n == 0 {
+                            return;
+                        }
+                        request.extend_from_slice(&buf[..n]);
+                    }
+                    let text = String::from_utf8_lossy(&request).to_string();
+                    let first = text.lines().next().unwrap_or_default().to_string();
+                    let bearer = text.lines().find_map(|line| line.to_lowercase().starts_with("authorization:").then(|| line[14..].trim().to_string())).unwrap_or_default();
+                    kept.lock().unwrap().push(format!("{first} {bearer}"));
+                    let (code, body) = if first.starts_with("GET /v1/tasks/t1/pull-requests?workspaceId=w1 ") {
+                        (200, json!([
+                            { "mountId": "m1", "branch": "otterflo/DEV-12-fix", "pullRequest": { "number": 14, "state": "merged" } },
+                            { "mountId": "m2", "branch": "otterflo/DEV-12-fix", "pullRequest": null },
+                        ]))
+                    } else {
+                        (404, json!({ "error": { "code": "not_found", "message": "Not found." } }))
+                    };
+                    let body = body.to_string();
+                    let _ = socket
+                        .write_all(format!("HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes())
+                        .await;
+                });
+            }
+        });
+        (url, seen)
+    }
+
+    #[tokio::test]
+    async fn asks_the_api_once_per_conversation_about_its_pull_requests() {
+        use repos::{PullRequest, PullRequests, WorktreeRecord};
+        let (url, seen) = branches_api().await;
+        let client = Client::new(url, "test").unwrap();
+        let host: Arc<dyn Host> = fake(None, Vec::new(), Some("session-token".into()));
+        let pulls = ApiPullRequests { client: &client, host: &host, answers: tokio::sync::Mutex::new(HashMap::new()) };
+        let record = |mount: &str, task: Option<&str>, chat: Option<&str>| WorktreeRecord {
+            path: "/w".into(),
+            clone: "/c".into(),
+            root: "/".into(),
+            place_id: "u1.w1".into(),
+            mount_id: mount.into(),
+            repo: "acme/app".into(),
+            branch: "otterflo/DEV-12-fix".into(),
+            base_branch: "main".into(),
+            conversation: "task-DEV-12".into(),
+            last_run_at: 0,
+            pushed: true,
+            changed: false,
+            task_id: task.map(str::to_string),
+            chat_id: chat.map(str::to_string),
+            detached: false,
+        };
+        assert_eq!(pulls.state(&record("m1", Some("t1"), None)).await, Some(PullRequest::Merged));
+        assert_eq!(pulls.state(&record("m2", Some("t1"), None)).await, Some(PullRequest::None));
+        assert_eq!(pulls.state(&record("m3", Some("t1"), None)).await, None, "not in the answer: git's guess");
+        // A server without the chats' route: git's guess.
+        assert_eq!(pulls.state(&record("m1", None, Some("c1"))).await, None);
+        assert_eq!(pulls.state(&record("m1", None, None)).await, None);
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen, ["GET /v1/tasks/t1/pull-requests?workspaceId=w1 HTTP/1.1 Bearer session-token", "GET /v1/chats/c1/branches HTTP/1.1 Bearer session-token"]);
     }
 }

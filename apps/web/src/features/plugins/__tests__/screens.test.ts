@@ -2,9 +2,10 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
-import { ACTIONS, CATALOG, EMAIL_CARD, EMAIL_INPUT, HELLO_ACCOUNT, ME, PLUGINS, POST_CARD, TEAMS } from "./fixtures";
+import { ACTIVITY, ASKED, CATALOG, EMAIL_CARD, EMAIL_INPUT, HELLO_ACCOUNT, LATELY, ME, PLUGINS, POST_CARD, TEAMS } from "./fixtures";
 
 let role: "owner" | "admin" | "member" = "owner";
+let search: Record<string, unknown> = {};
 
 vi.mock("@tanstack/react-router", async (original) => ({
   ...(await original<typeof import("@tanstack/react-router")>()),
@@ -12,6 +13,7 @@ vi.mock("@tanstack/react-router", async (original) => ({
   useNavigate: () => () => undefined,
   useRouterState: () => ({}),
   useParams: () => ({}),
+  useSearch: () => search,
 }));
 vi.mock("@/lib/api/use-workspace", async (original) => ({
   ...(await original<typeof import("@/lib/api/use-workspace")>()),
@@ -21,12 +23,14 @@ vi.mock("@/lib/api/use-workspace", async (original) => ({
   }),
 }));
 
+const { PluginsHomePage } = await import("../home-page");
 const { PluginsPage } = await import("../plugins-page");
 const { AccountView } = await import("../account-page");
 const { cardImageSrc, PluginApprovalCard } = await import("../approval-card");
 const { pluginKeys } = await import("../api");
 const { queryKeys } = await import("@/lib/api/queries");
 const { taskKeys } = await import("@/features/tasks/queries");
+const { settingsKeys } = await import("@/features/settings/api");
 
 const teams = Object.values(TEAMS).map((team, index) => ({ ...team, key: team.name.slice(0, 3).toUpperCase(), color: "indigo", icon: "home", rootId: `root-${index}`, isGeneral: false, memberCount: 3, isMember: true }));
 
@@ -38,103 +42,193 @@ function render(element: ReturnType<typeof createElement>, seed: (client: QueryC
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
 }
 
-const page = (_link: null, catalog = CATALOG, plugins = PLUGINS) =>
-  render(createElement(PluginsPage), (client) => {
+const COUNTS = { reads: 5, changes: 3, triggers: 0 };
+const WITH_COUNTS = { ...CATALOG, entries: CATALOG.entries.map((entry) => ({ ...entry, counts: COUNTS })) };
+
+const home = (catalog = WITH_COUNTS, plugins = PLUGINS, asked = ASKED) =>
+  render(createElement(PluginsHomePage), (client) => {
     client.setQueryData(pluginKeys.list("ws-1"), plugins);
     client.setQueryData(pluginKeys.catalog("ws-1"), catalog);
+    client.setQueryData(pluginKeys.activity("ws-1"), ACTIVITY);
+    client.setQueryData(pluginKeys.asked("ws-1"), asked);
   });
 
-describe("Settings › Plugins (W120)", () => {
-  it("shows the grouped rows with whose each is, their rules, and each group's Connect chips", () => {
+const notLinked = (canLink: boolean) => ({
+  cloud: { mode: "self_hosted" as const, ready: false, canLink },
+  entries: WITH_COUNTS.entries.map((entry) => (entry.via === "cloud" ? { ...entry, available: false, reason: "not_linked" as const, connected: 0 } : entry)),
+});
+
+describe("The Plugins home (W142)", () => {
+  it("shows what is connected, with who added it, its week and its newest item", () => {
     role = "owner";
-    const html = page(null);
+    search = {};
+    const html = home();
     expect(html).toContain(">Plugins<");
-    expect(html).toContain("Accounts Acme’s agents can use, each with its own access.");
-    expect(html).toContain("Add plugin");
-    for (const text of ["Reads run on their own", "Changes ask a person first", "Yours only run for you", "Shared ones pick their folders", "Agent rules"]) expect(html).toContain(text);
-    for (const text of ["Email", "2 connected", "alex@acme.example", "Gmail · only runs for Alex", "Yours", "Gmail · Support and Sales can use it", "Reads run · sending asks"]) expect(html).toContain(text);
-    expect(html).toContain("GitHub · 4 repos, 3 in Files");
-    expect(html).toContain("prod database · in Customer data · through Alex’s Mac");
-    expect(html).toContain("Read-only");
-    expect(html).toContain('aria-label="Connect Microsoft email"');
-    expect(html).toContain("Spend changes always ask");
-    // Cloud never says PrimaryAPI (default 3).
-    expect(html).not.toContain("PrimaryAPI");
-    expect(html).not.toContain("Connections");
+    expect(html).toContain('placeholder="Search plugins, reads and triggers"');
+    expect(html).toContain("Agent rules");
+    expect(html).toContain(">Connected<");
+    for (const text of ["alex@acme.example", "Email (IMAP) · only runs for Alex · Added by Dana Brooks", "Email (IMAP) · Support and Sales can use it · Added by Dana Brooks", "GitHub · 4 repos, 3 in Files"]) {
+      expect(html).toContain(text);
+    }
+    expect(html).toContain("10 in the last 7 days");
+    expect(html).toContain("Sent a reply to riley@globex.example · Claude Code ·");
+    expect(html).toContain("Nothing yet");
   });
 
-  it("gives a member Connect chips only for their own accounts", () => {
-    role = "member";
-    const html = page(null, { ...CATALOG, entries: CATALOG.entries.map((entry) => ({ ...entry, connected: 0 })) });
-    expect(html).toContain('aria-label="Connect Discord"');
-    expect(html).not.toContain('aria-label="Connect GitHub"');
-    expect(html).not.toContain('aria-label="Connect Postgres"');
+  it("shows what agents asked for, how often and where, with Connect", () => {
     role = "owner";
+    search = {};
+    const html = home();
+    expect(html).toContain("Agents asked for");
+    expect(html).toContain("Asked 4×");
+    expect(html).toContain("Spring launch notes · Claude Code for Sam Taylor");
+    expect(home(WITH_COUNTS, PLUGINS, [])).not.toContain("Agents asked for");
   });
 
-  it("grays app accounts' chips with a lock while the server isn't linked, under one line to link it (W132); IMAP, GitHub and Postgres stay", () => {
+  it("shows the catalog by group, each card with what it reads, changes and starts, and Connect", () => {
     role = "owner";
-    const notLinked = (canLink: boolean) => ({
-      cloud: { mode: "self_hosted" as const, ready: false, canLink },
-      entries: CATALOG.entries.map((entry) => (entry.via === "cloud" ? { ...entry, available: false, reason: "not_linked" as const, connected: 0 } : { ...entry, connected: 0 })),
-    });
-    const html = page(null, notLinked(true), []);
-    expect(html).not.toContain('aria-label="Connect Microsoft email"');
-    expect(html).toContain('aria-label="Microsoft email: link this server to Otterflo Cloud to connect it"');
-    expect(html).toContain("Link this server to Otterflo Cloud to connect Gmail, Slack and more");
-    expect(html).toContain(">Link this server<");
-    expect(html).toContain('aria-label="Connect IMAP email"');
-    expect(html).toContain('aria-label="Connect Postgres"');
+    search = {};
+    const html = home();
+    expect(html).toContain(">Browse<");
+    // Each card names its group.
+    for (const title of ["Dev and chat", "Social", "Ads", "Commerce", "More"]) expect(html).toContain(`>${title}<`);
+    expect(html).toContain('aria-label="5 reads, 3 changes, 0 triggers"');
+    expect(html).toContain(">Connect<");
+    // GitHub is connected: its page.
+    expect(html).toContain(">Open<");
+    expect(html).toContain("Email · 2 connected");
     expect(html).not.toContain("PrimaryAPI");
-    // A member sees who can link it, and the chips stay locked (default 3).
+  });
+
+  it("gives a member Ask an admin for what they can't connect (Q5), and a server admin the link while the server isn't linked (W132)", () => {
     role = "member";
-    const member = page(null, notLinked(false), []);
-    expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Gmail, Slack and more.");
+    search = {};
+    const member = home(notLinked(false), PLUGINS, []);
+    expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Notion and more.");
+    expect(member).toContain("Ask an admin");
     expect(member).not.toContain(">Link this server<");
-    expect(member).toContain('aria-label="Gmail: link this server to Otterflo Cloud to connect it"');
     role = "owner";
+    const admin = home(notLinked(true), PLUGINS, []);
+    expect(admin).toContain("Link this server to Otterflo Cloud to connect Notion and more.");
+    expect(admin).toContain(">Link this server<");
+    expect(admin).toContain("Link first");
+    expect(admin).not.toContain("Ask an admin");
   });
 
-  it("shows no lock and no line once the server is linked", () => {
+  it("shows one group of the catalog alone for a category", () => {
     role = "owner";
-    const html = page(null);
-    expect(html).not.toContain("link this server to Otterflo Cloud");
-    expect(html).not.toContain("Link this server");
+    search = { category: "email" };
+    const html = home();
+    expect(html).toContain(">Email<");
+    expect(html).toContain("IMAP email");
+    expect(html).not.toContain(">Connected<");
+    expect(html).not.toContain("Agents asked for");
+    expect(html).not.toContain("Sample Chat");
+    search = {};
   });
 });
 
-describe("An account (W122)", () => {
-  it("shows its header, rules, who can use it, recent actions and Disconnect", () => {
-    role = "owner";
-    const html = render(createElement(AccountView, { account: HELLO_ACCOUNT }), (client) => {
-      client.setQueryData([...pluginKeys.actions(HELLO_ACCOUNT.id), 5], ACTIONS);
+describe("Settings › Plugins: the owner parts (Q1)", () => {
+  const rules = {
+    workspace: [],
+    personal: [],
+    defaults: "",
+    tools: [
+      { tool: "list_plugins", title: "List plugins", source: "otterflo", readOnly: true, group: { id: "plugins", title: "Use plugins" }, default: "allowed", takes: ["allowed", "ask", "off"] },
+      { tool: "run_plugin_api", title: "Run a plugin API", source: "otterflo", readOnly: false, group: { id: "plugins", title: "Use plugins" }, default: "allowed", takes: ["allowed", "ask", "off"] },
+      { tool: "query_source", title: "Query a data source", source: "otterflo", readOnly: true, group: { id: "data", title: "Query data sources" }, default: "ask", takes: ["allowed", "ask", "off"] },
+      { tool: "write_file", title: "Write files", source: "otterflo", readOnly: false, group: { id: "write", title: "Write files" }, default: "ask", takes: ["allowed", "ask", "off"] },
+    ],
+  };
+  const settings = (catalog: typeof CATALOG | ReturnType<typeof notLinked>) =>
+    render(createElement(PluginsPage), (client) => {
+      client.setQueryData(pluginKeys.catalog("ws-1"), catalog);
+      client.setQueryData(settingsKeys.toolRules("ws-1"), rules);
     });
+
+  it("keeps the Otterflo Cloud link and the agent rules for plugins, and leads to the Plugins activity", () => {
+    role = "owner";
+    const html = settings(CATALOG);
+    expect(html).toContain(">Plugins<");
+    expect(html).toContain("Open Plugins");
+    expect(html).toContain("App accounts connect through Otterflo Cloud’s connect service");
+    expect(html).toContain("Agent rules for plugins");
+    for (const text of ["Use plugins", "Query data sources"]) expect(html).toContain(text);
+    expect(html).not.toContain("Write files");
+    // The rows and chips moved to the Plugins activity.
+    expect(html).not.toContain("alex@acme.example");
+    expect(html).not.toContain("Add plugin");
+  });
+
+  it("offers a server admin Link this server while the server isn't linked", () => {
+    role = "owner";
+    expect(settings(notLinked(true))).toContain(">Link this server<");
+    role = "member";
+    const member = settings(notLinked(false));
+    expect(member).toContain("A server admin can link this server to Otterflo Cloud to connect Notion and more.");
+    expect(member).toContain("Only owners and admins can change these.");
+    role = "owner";
+  });
+});
+
+describe("An account's page (W142b, W122)", () => {
+  const page = (account = HELLO_ACCOUNT, items = LATELY) =>
+    render(createElement(AccountView, { account }), (client) => {
+      client.setQueryData(pluginKeys.activity("ws-1", account.id), {
+        pages: [{ plugins: [{ ...ACTIVITY.plugins[0]!, id: account.id }], items, next: null }],
+        pageParams: [null],
+      });
+    });
+
+  it("shows its header, what it can do in groups with their exceptions, Lately, who can use it and Disconnect", () => {
+    role = "owner";
+    const html = page();
     expect(html).toContain("hello@acme.example");
     expect(html).toContain("Connected");
-    expect(html).toContain("Gmail · Acme’s · added by Dana Brooks on Nov 20");
-    expect(html).toContain("Reconnect");
-    for (const text of ["Reads run on their own", "Sending asks a person", "2 teams use it"]) expect(html).toContain(text);
-    for (const text of ["Read email and attachments", "Write drafts", "Send email and replies", "Archive, label and move", "Delete email", "Runs", "Asks first", "Off"]) expect(html).toContain(text);
+    for (const text of ["Email (IMAP)", "Support and Sales can use it", "Every agent, same rules", "Added by Dana Brooks · Nov 20"]) expect(html).toContain(text);
+    expect(html).toContain("Use in a chat");
+    // Reads run; changes ask, but drafts run and deleting is off.
+    for (const text of [">Reads<", ">Changes<", ">Triggers<", "Search mail", "Read an email", "Save a draft", "Send an email", "Reply", "Move to a folder", "Delete email"]) expect(html).toContain(text);
+    expect(html).toContain('aria-label="Reads: Runs"');
+    expect(html).toContain('aria-label="Changes: Asks first"');
+    expect(html).toContain('aria-label="Save a draft: Runs"');
+    expect(html).toContain('aria-label="Delete email: Off"');
+    expect(html).toContain("2 routines");
+    expect(html).toContain("10 this week");
+    expect(html).toContain("Sent a reply to riley@globex.example");
+    expect(html).toContain("Send email and replies · Claude Code for Sam Taylor · task SUP-41");
+    expect(html).toContain("Sam Taylor said yes");
+    expect(html).toContain("Read email and attachments · Routine · Sort the support inbox");
     expect(html).toContain("Every folder");
     expect(html).toContain("Only the Leads folder");
     expect(html).toContain("Add a team or folder");
     expect(html).toContain("Marketing and Development can’t see it.");
-    expect(html).toContain("Sent a reply to riley@globex.example");
-    expect(html).toContain("Claude Code for Sam · task SUP-41");
-    expect(html).toContain("Sam Taylor said yes");
-    expect(html).toContain("Routine · Sort the support inbox");
     expect(html).toContain("Disconnect hello@acme.example");
     expect(html).toContain("Agents stop using it now. 2 routines that need it will pause.");
   });
 
-  it("shows the rules without menus, and no Reconnect or Disconnect, to someone who can't manage it", () => {
-    const html = render(createElement(AccountView, { account: { ...HELLO_ACCOUNT, canManage: false } }), (client) => {
-      client.setQueryData([...pluginKeys.actions(HELLO_ACCOUNT.id), 5], []);
+  it("says an account whose provider's connector went needs reconnecting, and why it can't yet", () => {
+    role = "owner";
+    const message = "Otterflo Cloud changed how it connects Slack, so this sign-in ended. Reconnect Slack when it’s back in Plugins.";
+    const gone = { ...HELLO_ACCOUNT, provider: "slack", providerName: "Slack", status: "needs_reconnect" as const, statusMessage: message };
+    const html = render(createElement(AccountView, { account: gone }), (client) => {
+      client.setQueryData(pluginKeys.catalog("ws-1"), CATALOG);
     });
-    expect(html).not.toContain("Reconnect");
+    expect(html).toContain("Needs reconnecting");
+    expect(html).toContain(message);
+    expect(html).toContain("Slack isn’t available to connect right now.");
+    // Not connected: no chat can use it now.
+    expect(html).not.toContain("Use in a chat");
+  });
+
+  it("shows the rules without menus, and no Disconnect, to someone who can't manage it", () => {
+    role = "member";
+    const html = page({ ...HELLO_ACCOUNT, canManage: false }, []);
     expect(html).not.toContain("Disconnect hello@acme.example");
     expect(html).not.toContain("Add a team or folder");
+    expect(html).not.toContain('aria-label="Changes: Asks first"');
     expect(html).toContain("No agent has used it yet.");
+    role = "owner";
   });
 });
 
@@ -142,7 +236,7 @@ describe("Write cards (W125)", () => {
   const card = (plugin = EMAIL_CARD, viewer = ME.id, extra: Record<string, unknown> = {}) =>
     renderToStaticMarkup(
       createElement(PluginApprovalCard, {
-        approval: { id: "ap-1", title: plugin === EMAIL_CARD ? "Send this email to 3 people?" : "Post to LinkedIn as Acme?", input: plugin === EMAIL_CARD ? EMAIL_INPUT : { text: "x" }, requestedFor: { userId: ME.id, name: "Dana Brooks" }, plugin, ...extra },
+        approval: { id: "ap-1", title: plugin === EMAIL_CARD ? "Send this email to 3 people?" : "Post to Sample App as Acme?", input: plugin === EMAIL_CARD ? EMAIL_INPUT : { text: "x" }, requestedFor: { userId: ME.id, name: "Dana Brooks" }, plugin, ...extra },
         agentName: "Claude Code",
         viewerId: viewer,
         deciding: undefined,
@@ -153,7 +247,7 @@ describe("Write cards (W125)", () => {
   it("shows every address, the subject and the text of a batch, with Send to 3, Edit the draft and Not now", () => {
     const html = card();
     expect(html).toContain("Send this email to 3 people?");
-    expect(html).toContain("Gmail · hello@acme.example");
+    expect(html).toContain("Email (IMAP) · hello@acme.example");
     for (const address of ["riley@globex.example", "jamie@brightside.example", "morgan@harbor.example"]) expect(html).toContain(address);
     expect(html).toContain("Your Acme trial: a quick setup call?");
     expect(html).toContain("Hi Riley, thanks for trying Acme this week.");
@@ -167,7 +261,7 @@ describe("Write cards (W125)", () => {
 
   it("shows a post's text and image, with Post now and Edit the post", () => {
     const html = card(POST_CARD);
-    expect(html).toContain("Post to LinkedIn as Acme?");
+    expect(html).toContain("Post to Sample App as Acme?");
     expect(html).toContain("Checkout is twice as fast this month.");
     // Through Otterflo's API, which fetches it for the people who see the card.
     expect(html).toContain(`src="${cardImageSrc("ap-1", "https://api.otterflo.example/media/1").replaceAll("&", "&amp;")}"`);
@@ -200,7 +294,7 @@ describe("Write cards in a chat and in the Inbox", () => {
       runId: "r1",
       tool: "otterflo:run_plugin_api",
       title: "Send this email to 3 people?",
-      details: "Claude Code would send it through Gmail · hello@acme.example.",
+      details: "Claude Code would send it through Email (IMAP) · hello@acme.example.",
       input: EMAIL_INPUT,
       requestedFor: { userId: ME.id, name: ME.name },
       status: "pending",

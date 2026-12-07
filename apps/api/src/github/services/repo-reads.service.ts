@@ -371,7 +371,7 @@ export class RepoReadsService {
     await this.installations.requireConfigured();
     const installation = await this.installations.forWorkspace(mount.workspaceId);
     if (!this.installations.connected(installation, mount.installationId)) {
-      throw unavailable(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Settings › Plugins.`);
+      throw unavailable(`GitHub isn't connected for ${mount.repo} right now. An owner or admin installs the App again in Plugins.`);
     }
     return { actor, mount, link: linkOf(installation!) };
   }
@@ -459,6 +459,36 @@ export class RepoReadsService {
     }
   }
 
+  /**
+   * A conversation's branch against its base: commits ahead and behind, from a mirror, else one
+   * REST compare; null when it isn't on GitHub or can't be read now (contracts/github.md, "REST
+   * for repo work", ChatBranch).
+   */
+  async aheadBehind(
+    actor: Actor,
+    link: GithubLink,
+    mount: { workspaceId: string; repo: string; defaultBranch: string },
+    base: string,
+    branch: string,
+  ): Promise<{ ahead: number; behind: number } | null> {
+    const ctx: Ctx = { actor, link, mount: { workspaceId: mount.workspaceId, repo: mount.repo, defaultBranch: mount.defaultBranch } as RepoMountDto };
+    try {
+      const mirrored = await this.fromMirror<MirrorCompare>(ctx, 'compare', { base, heads: [branch] });
+      const found = mirrored?.[branch];
+      if (found) return { ahead: found.ahead, behind: found.behind };
+    } catch {
+      // A base the mirror doesn't have: REST says.
+    }
+    const reads = readsOf(this.provider);
+    if (!reads) return null;
+    try {
+      const compared = await reads.compare(link, mount.repo, base, branch);
+      return { ahead: compared.aheadBy, behind: compared.behindBy };
+    } catch {
+      return null;
+    }
+  }
+
   /** A provider's failure as the API's error: 404 says `missing`, a rate limit says when it resets. */
   private problem(error: unknown, missing: string): AppError {
     if (error instanceof AppError) return error;
@@ -493,7 +523,7 @@ export class RepoReadsService {
        FROM "github_task_branches" b
        LEFT JOIN "users" u ON u."id" = b."started_by"
        LEFT JOIN "runs" r ON r."id" = b."last_run_id"
-       WHERE b."mount_id" = $1`,
+       WHERE b."mount_id" = $1 AND b."task_id" IS NOT NULL`,
       [mount.id],
     );
     const titles = await this.taskTitles(

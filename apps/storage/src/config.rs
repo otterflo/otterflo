@@ -24,6 +24,9 @@ pub struct Config {
     pub commit_limits: CommitLimits,
     /// `WORKSPACE_STORAGE_LIMIT_BYTES`: what one workspace may store. Unset: no limit.
     pub workspace_storage_limit: Option<u64>,
+    /// `LIVE`: presence and editing together (`GET /v1/live`, contracts/live.md). On unless
+    /// `off`.
+    pub live: bool,
 }
 
 /// Where token signing keys come from.
@@ -53,6 +56,16 @@ fn var(name: &str) -> Option<String> {
 
 fn required(name: &str) -> anyhow::Result<String> {
     var(name).with_context(|| format!("{name} is not set (docs/development.md lists the values)"))
+}
+
+/// `on` or `off`, or `default` when unset.
+fn switch(name: &str, default: bool) -> anyhow::Result<bool> {
+    match var(name).map(|value| value.to_ascii_lowercase()).as_deref() {
+        None => Ok(default),
+        Some("on") => Ok(true),
+        Some("off") => Ok(false),
+        Some(_) => bail!("{name} must be on or off"),
+    }
 }
 
 /// A whole number of at least 1, or `default` when unset.
@@ -118,6 +131,7 @@ impl Config {
                     .unwrap_or(CommitLimits::default().bytes_per_minute),
             },
             workspace_storage_limit: bytes("WORKSPACE_STORAGE_LIMIT_BYTES")?,
+            live: switch("LIVE", true)?,
         })
     }
 }

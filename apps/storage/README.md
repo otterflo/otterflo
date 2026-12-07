@@ -1,6 +1,6 @@
 # otterflo-storage
 
-The storage service: the file tree, file contents (chunks in object storage: a local folder, AWS S3, Cloudflare R2, Backblaze B2, Otterflo Cloud or another S3-compatible service, encrypted on the server when `STORAGE_ENCRYPTION` is on), history (versions and Rewind) and the live change feed. The wire contracts are `contracts/storage-api.yaml`, `contracts/access-token.md`, `contracts/change-events.md` and `contracts/object-storage.md` at the repository root.
+The storage service: the file tree, file contents (chunks in object storage: a local folder, AWS S3, Cloudflare R2, Backblaze B2, Otterflo Cloud or another S3-compatible service, encrypted on the server when `STORAGE_ENCRYPTION` is on), history (versions and Rewind), the live change feed, and the live view: who is where, and pages several people edit at once. The wire contracts are `contracts/storage-api.yaml`, `contracts/access-token.md`, `contracts/change-events.md`, `contracts/object-storage.md` and `contracts/live.md` at the repository root.
 
 ## Running it
 
@@ -36,6 +36,7 @@ The service starts without the product API: it fetches the API's signing keys on
 | `COMMIT_READBACK_LIMIT_PER_WORKSPACE` | no (`2`) | The same, per workspace |
 | `COMMIT_READBACK_BYTES_PER_MINUTE` | no (16 GiB) | Bytes one workspace's commits may read back a minute on this instance; past it, `503` with `Retry-After` |
 | `WORKSPACE_STORAGE_LIMIT_BYTES` | no (none) | What one workspace may store, in bytes (`5000000000` is 5 GB): each chunk once and every version's inline content. At the limit, new chunks and inline versions get `403 plan_limit` |
+| `LIVE` | no (`on`) | The live view (`GET /v1/live`, "Live view" below). `off`: the route answers `404` and the web app stays on versions |
 | `RUST_LOG` | no (`info,otterflo_storage=debug`) | Log filter |
 | `DEV_JWKS_JSON` | development only | A JWK Set that replaces the `JWKS_URL` fetch. Debug builds only; release builds refuse to start with it set |
 | `DEV_SIGNING_KEY` | development only | The private key `dev-token` signs with |
@@ -80,6 +81,19 @@ With `STORAGE_ENCRYPTION=on`, `src/encryption/` seals every chunk before it reac
 
 The crypto is aws-lc-rs's (AES-256-GCM, HKDF-SHA256, HMAC-SHA256), the library the service already uses for TLS: no new crate.
 
+## Live view
+
+`GET /v1/live` (`contracts/live.md`) is one WebSocket per tab: the workspace's presence and the rooms the tab joins. Its token travels as the subprotocol `bearer.<token>`, as on the feed, and the first frame must be `hello`.
+
+- **Presence** (`src/live/presence.rs`): every session sees the others, cut for each viewer by what its token may list: which file someone has open goes only to sessions that can list its root. Each person present gets a color index (0 to 7). A dropped socket stays listed as `reconnecting` for 30 seconds, and a tab that comes back within them keeps its entry.
+- **Rooms** (`src/live/room.rs`, one task each): awareness for any file, in the y-protocols format, with each entry's `user.userId` checked against its session. A page room (a markdown file of at most 2 MiB) also holds a Yjs document on `yrs`. Its first session with `write` seeds it from the file's latest version, exactly once per generation; one session, the writer, serializes it and sends `flush`, which saves a version as `PUT /v1/nodes/{id}/content` does, by the person who edited most recently, with everyone who edited in `editors`. Versions saved outside the room arrive from the feed's hub as `outside`, and the writer merges them.
+- **Snapshots** (`src/live/snapshots.rs`): each page room's document is written to `storage.live_rooms` at most every 2 seconds while it changes and when it closes, so a restart keeps every room's generation. The row is also the room's lease: one instance holds a room, renewing every 10 seconds, and a join on another instance while the lease is live closes with 4409.
+- Limits: 20 rooms a session, 50 sessions a room, 4 MiB frames, 2 MiB pages, 8 MiB of Yjs state; 60 sync frames a second (bursts of 120), 20 awareness frames and 5 `view` messages, and every other frame (unknown, invalid or oversized ones included) 20 a second. Past a rate the session gets `rate_limited` and close code 4429.
+- Memory: 10 sockets a person and 1,000 a workspace (more close with 1013); 40 rooms a person across their sockets, 16 of them page rooms; 64 page rooms and 1,000 presence rooms in memory a workspace, counted apart, where empty ones close early to make way; pages charged at 60 times their Yjs state (the most any shape of page was measured to cost in memory), 512 MiB a workspace and 1.5 GiB an instance, sized for a 4 GiB host (a page that takes either past it leaves with `too_large`); 4 awareness client ids a session in a room, of at most 16 KiB each; 16 MiB waiting for a socket, which must take each frame within 10 seconds (otherwise the session ends, and its client reconnects).
+- A move or a delete always reaches its room: when the room's inbox is full, it gets a flag to look its file up again on its next tick. A session closing (an expired token, say) leaves its rooms first, then sends what was already queued for at most a second.
+- Updates that depend on changes the room doesn't have are refused (`error` `invalid`): the room never keeps them waiting. Everything yrs does with what a client sent runs under `catch_unwind`; a document yrs fails on is let go unsaved, and its sessions rejoin from the last snapshot.
+- Logs record joins, seeds, saves and closes by node and session, never document text or awareness contents.
+
 ## Tokens without the product API (development only)
 
 ```sh
@@ -109,13 +123,15 @@ The integration tests need Postgres, Redis and versitygw from `make infra` (or `
 
 `tests/encryption.rs` runs the service on an encrypted local folder, checks the key check's messages and the database check, rotates the key and runs `rekey` and `key drop` as a process, migrates between plain and encrypted stores (local folders and versitygw, with the same fixed test key in the shared dev bucket), and measures the format's overhead. `tests/cloud.rs` runs `otterflo-cloud` against a fake of the product API's credentials route (`tests/common/fake_api.rs`) and the fake S3: the start-up messages, the refresh before the credentials expire, and `503` once they run out.
 
+`tests/live.rs` runs the live view over real WebSockets with a Yjs client: presence cut by access, one seed under concurrent joins, read-only sessions, saves with `createdBy` and `editors`, an agent's version as `outside`, a second instance (4409, then a restart that keeps the generation), token refresh, and the limits and close codes.
+
 `tests/live_backends.rs` runs the check and `migrate` against real AWS S3, R2 and B2 buckets. It is opt-in: `#[ignore]`, and each provider needs a settings file named by `OTTERFLO_LIVE_S3`, `OTTERFLO_LIVE_R2` or `OTTERFLO_LIVE_B2` (its header says how). Ask before running it: it makes real requests with real keys.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `src/routes/` | HTTP handlers, one file per area (tree, nodes, files, downloads, sync, internal, feed) |
+| `src/routes/` | HTTP handlers, one file per area (tree, nodes, files, downloads, sync, internal, feed, live) |
 | `src/ops.rs` | Changes to the tree: one transaction each, with its change event |
 | `src/db.rs` | Queries |
 | `src/ingest.rs` | Server-side chunking of uploads |
@@ -128,6 +144,7 @@ The integration tests need Postgres, Redis and versitygw from `make infra` (or `
 | `src/migrate.rs` | `otterflo-storage migrate` |
 | `src/rekey.rs` | `otterflo-storage rekey`, and the scan `key drop` runs |
 | `src/feed.rs` | The WebSocket feed and the `LISTEN otterflo_changes` fan-out |
+| `src/live/` | The live view: sessions (`session.rs`), presence and each workspace's rooms (`presence.rs`), rooms and their Yjs documents (`room.rs`), awareness (`awareness.rs`), snapshots and leases (`snapshots.rs`), the messages (`wire.rs`) |
 | `src/relay.rs` | The Redis Stream relay (outbox table, at-least-once) and stream trimming |
 | `src/auth.rs` | Access tokens (EdDSA JWTs, JWKS cache) and the service token |
 | `src/downloads.rs` | Download links: their tickets (HS256 JWTs the service signs itself) and `Content-Disposition` |
@@ -149,3 +166,4 @@ Migrations only add: new tables, columns and indexes, never a drop or a rename. 
 - The Redis Stream `otterflo:changes` is trimmed every 5 minutes to what its consumer groups haven't acknowledged (`contracts/change-events.md`).
 - The token signing keys are fetched again in the background once they are 10 minutes old.
 - The live feed takes its token as a WebSocket subprotocol (`bearer.<token>`), so it stays out of URLs and logs. `access_token` in the query string still works for one release, with a warning.
+- Live rooms' snapshots are swept every 10 minutes: clean ones a day after their room closed, ones with unsaved edits after 30 days, and those of deleted files.

@@ -13,8 +13,9 @@ import Foundation
 //   <App Group>/Drives/<domain id>/generated/ the files Otterflo writes for agents at the drive's
 //                                             top, and their record (the app writes them;
 //                                             `apps/desktop/src-tauri/src/agent_files`)
-//   <App Group>/Drives/<domain id>/repos.json the workspace's repo folders, read only here (the app
-//                                             writes it)
+//   <App Group>/Drives/<domain id>/repos.json the workspace's repo folders, left out of the drive
+//                                             for the app's links to their clones (the app writes
+//                                             it)
 
 /// One drive: an account and a workspace. The domain's identifier is `<userId>.<workspaceId>`.
 public struct DriveRecord: Codable, Equatable, Sendable {
@@ -117,7 +118,8 @@ public struct SharedContainer: Sendable {
 }
 
 /// The workspace's repo folders (`/Development/web`), as the app last read them from the product
-/// API. Git owns what is in them, so on the drive they are read only.
+/// API. Git owns what is in them, so the drive leaves them out and the app puts a link to a clone
+/// outside the drive at each one's path (contracts/desktop.md, "Repo folders on a drive").
 public struct RepoFoldersFile: Codable, Equatable, Sendable {
     public var version: Int
     public var repos: [String]

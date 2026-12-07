@@ -659,8 +659,8 @@ pub fn finish_env(run_id: &str, env: &mut BTreeMap<String, String>) {
 /// tools kept from the config folder, and cross-session messages off (`SendMessage`, and
 /// `ListAgents`, which finds the person's other sessions), which could carry one conversation
 /// into another box ("Hardening"). Its own subagents (`Agent`, `Workflow`) stay
-/// on, on the person's plan, also once runs on the workspace's keys deny them
-/// (contracts/agent-swarms.md).
+/// on, on the person's plan, though runs on the workspace's keys deny them
+/// (contracts/agent-swarms.md, "An agent's own subagents inside one run").
 pub fn harden_settings(settings: &mut Value) {
     let deny = settings
         .pointer_mut("/permissions/deny")
@@ -1864,6 +1864,15 @@ mod tests {
             "models.otterflo.internal,localhost,api.anthropic.com,claude.ai,platform.claude.com"
         );
         assert!(full["no_proxy"].contains("platform.claude.com"));
+        // Claude Code's to-do tools are on there too, for the run's plan; still no model.
+        let mut harness_run = crate::agents::tests::run(
+            crate::agents::tests::model("anthropic", "claude-opus-5-5", None, None),
+            crate::rules::Rules::new(),
+        );
+        harness_run.run_id = run.into();
+        let claude = (crate::agents::claude_code().env)(&harness_run);
+        assert_eq!(claude["CLAUDE_CODE_ENABLE_TODO_TOOLS"], "1");
+        assert!(!claude.contains_key("ANTHROPIC_MODEL"));
         forget(run);
         assert_eq!(agent_env(run), None);
         let mut other =
@@ -1879,12 +1888,14 @@ mod tests {
     fn hardens_a_machine_runs_settings() {
         let mut settings =
             crate::agents::claude_managed_settings(&crate::rules::Rules::new(), &["otterflo"]);
-        // As runs on the workspace's keys will have them (contracts/agent-swarms.md).
-        for tool in ["Agent", "Workflow"] {
-            settings["permissions"]["deny"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!(tool));
+        // Runs on the workspace's keys deny Claude Code's own subagents (contracts/agent-swarms.md).
+        for tool in crate::agents::CLAUDE_SUBAGENT_TOOLS {
+            assert!(
+                settings["permissions"]["deny"]
+                    .as_array()
+                    .unwrap()
+                    .contains(&json!(tool))
+            );
         }
         harden_settings(&mut settings);
         harden_settings(&mut settings);

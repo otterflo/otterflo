@@ -24,6 +24,7 @@ import { authProvidersQuery, queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authClient } from "@/lib/auth/auth-client";
 import { GoogleMark } from "@/features/auth/auth-layout";
+import { ColorThemeRow } from "./color-theme-picker";
 import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
 
@@ -32,15 +33,16 @@ const accountKeys = {
   devices: ["account", "devices"] as const,
 };
 
-const THEMES = [
+const MODES = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "system", label: "System" },
 ] as const;
 
 /**
- * W27, Account: the person's name and email, how they sign in (password, Google), the theme, and
- * the devices they're signed in on. All through the Better Auth client; the theme is the shell's.
+ * W27, Account: the person's name and email, how they sign in (password, Google), the theme and
+ * mode, and the devices they're signed in on. All through the Better Auth client; the theme and mode
+ * are this device's.
  */
 export function AccountPage() {
   const { me } = useActiveWorkspace();
@@ -109,7 +111,8 @@ export function AccountPage() {
 
       <SettingsSection title="Appearance">
         <SettingsCard>
-          <ThemeRow />
+          <ColorThemeRow />
+          <ModeRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -216,14 +219,14 @@ function GoogleRow({ email, accountId }: { email: string; accountId: string | nu
   );
 }
 
-/** Light, dark or system: the same per-device choice as the user menu's Theme. */
-function ThemeRow() {
+/** Light, dark or system: the same per-device choice as the user menu's Mode. Each theme has both. */
+function ModeRow() {
   const { theme = "system", setTheme } = useTheme();
   return (
-    <SettingsRow label="Theme" labelId="theme-label" height={52} controlWidth="auto">
+    <SettingsRow label="Mode" labelId="mode-label" height={52} controlWidth="auto">
       <Tabs value={theme} onValueChange={(value) => setTheme(String(value))}>
-        <TabsList aria-labelledby="theme-label">
-          {THEMES.map((item) => (
+        <TabsList aria-labelledby="mode-label">
+          {MODES.map((item) => (
             <TabsTrigger key={item.value} value={item.value}>
               {item.label}
             </TabsTrigger>

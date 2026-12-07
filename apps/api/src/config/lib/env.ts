@@ -100,11 +100,11 @@ export const envSchema = z
      */
     API_INTERNAL_URL: httpUrl.optional(),
     /**
-     * The design renderer (apps/design-renderer), on its internal network: design screenshots and
+     * The renderer (apps/renderer), on its internal network: design screenshots and
      * PNG, JPEG, PDF and slides exports. Unset: those answer 503; SVG exports still work. Calls are
      * signed with a key derived from STORAGE_SERVICE_TOKEN (contracts/design.md).
      */
-    DESIGN_RENDERER_URL: httpUrl.optional(),
+    RENDERER_URL: httpUrl.optional(),
     /**
      * Whether model providers may use addresses on private networks (loopback, private, link-local),
      * such as a local model server. On by default for self-hosting; turn it off on shared servers.

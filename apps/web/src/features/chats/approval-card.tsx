@@ -1,10 +1,11 @@
 import { useState, type FormEvent, type KeyboardEvent } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import {
   ArrowRight01Icon,
   CheckmarkSquare02Icon,
@@ -24,6 +25,7 @@ import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
 import { initials } from "@/lib/api/use-workspace";
 import { FileIcon } from "@/features/files/file-icon";
 import { PluginApprovalCard } from "@/features/plugins/approval-card";
+import { DecisionCard, DecisionOutcomeRow, isReadableDecision } from "@/features/swarms/decision-card";
 import { ApprovalInput } from "./approval-input";
 import { approvalOutcome, approvalPlace, approvalQuestion, canAllow, isSandboxTool, offersAlwaysAllow, toolName } from "./approval-text";
 import { baseName, clockTime, firstName, timeLeft } from "./format";
@@ -32,6 +34,8 @@ import { hiddenPlaces } from "./hidden-text";
 import { APPROVAL_SHORTCUTS, STOP_SHORTCUT } from "./keys";
 import type { Approval, ApprovalDecision, PersonRef } from "./run-types";
 import { useNow } from "./use-now";
+import { NameText } from "./work-line";
+import { approvalPath, titleParts } from "./work-lines";
 
 /*
  * The approval card (W06): the agent stopped and asks. The person the run acts for answers with
@@ -83,6 +87,8 @@ export function ApprovalCard({
   /** `inputs`: a write card's edited calls (W125's Edit the draft). */
   onDecide: (decision: ApprovalDecision, message?: string, inputs?: Array<Record<string, unknown> | null>) => void;
 }) {
+  // An agent asking with buttons, or to merge a pull request (features/swarms/decision-card.tsx).
+  if (isReadableDecision(approval)) return <DecisionCard approval={approval} agent={agent} agentName={agentName} viewerId={viewerId} deciding={deciding} onDecide={onDecide} />;
   // A write to an app account shows what goes out, with Send, Edit and Not now (W125).
   if (approval.plugin) {
     return (
@@ -126,12 +132,16 @@ function ToolApprovalCard({
   const place = approvalPlace(approval);
 
   return (
-    <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 bg-background">
+    // It stands on its own while it waits, in amber, the color for "needs you" (the chat flow).
+    <Card data-approval-card={approval.id} aria-label={approvalQuestion(approval.title)} className="gap-0 border-warning/55 bg-background">
       <div className="flex flex-col gap-3 p-3.5">
         <div className="flex items-start gap-3">
           <ToolMark approval={approval} agent={agent} />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <span className="text-sm font-semibold text-foreground">{approvalQuestion(approval.title)}</span>
+            <span className="text-sm font-semibold text-foreground">
+              {/* The file it is about opens from its question. */}
+              <NameText parts={titleParts(approvalQuestion(approval.title), approvalPath(approval))} />
+            </span>
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
               <AgentTile size="xs" />
               <span className="truncate">{agentName}</span>
@@ -196,6 +206,7 @@ function ToolApprovalCard({
           ) : null}
           <Button
             shortcut={APPROVAL_SHORTCUTS.allow_once}
+                showShortcut
             loading={deciding === "allow_once"}
             disabled={!allowable || (busy && deciding !== "allow_once")}
             onClick={() => onDecide("allow_once")}
@@ -251,12 +262,11 @@ function DenyForm({
       <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={onCancel}>
         Cancel
       </Button>
-      <Button type="submit" variant="destructive" loading={deciding === "deny"} disabled={busy && deciding !== "deny"}>
-        Deny
-        <Kbd aria-hidden variant="quiet" size="sm">
-          ↵
-        </Kbd>
-      </Button>
+      <KeyTooltip keys="enter">
+        <Button type="submit" variant="destructive" loading={deciding === "deny"} disabled={busy && deciding !== "deny"}>
+          Deny
+        </Button>
+      </KeyTooltip>
     </form>
   );
 }
@@ -346,14 +356,13 @@ export function HiddenApprovalCard({
           </Button>
           <span className="flex-1" />
           {onStop ? (
-            // ⌘. belongs to the chat's own Stop (in the composer), so the chip here is only a hint.
-            <Button variant="outline" loading={stopping} onClick={onStop} className="pr-1.5 pl-2.25">
-              <span aria-hidden className="size-[9px] shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
-              Stop
-              <Kbd aria-hidden variant="quiet" size="sm">
-                {formatShortcut(STOP_SHORTCUT, platform)}
-              </Kbd>
-            </Button>
+            // ⌘. belongs to the chat's own Stop (in the composer), so the tooltip here is only a hint.
+            <KeyTooltip keys={STOP_SHORTCUT}>
+              <Button variant="outline" loading={stopping} onClick={onStop} className="pl-2.25">
+                <span aria-hidden className="size-[9px] shrink-0 rounded-[2px] bg-current" data-icon="inline-start" />
+                Stop
+              </Button>
+            </KeyTooltip>
           ) : null}
           <Button variant="secondary" disabled aria-label="Allow once: you can't see what it asks">
             <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} data-icon="inline-start" className="size-3" />
@@ -432,6 +441,7 @@ export function ApprovalOutcomeRow({
   expired?: boolean;
 }) {
   const status = expired && approval.status === "pending" ? "expired" : approval.status;
+  if (isReadableDecision(approval)) return <DecisionOutcomeRow approval={{ ...approval, status }} by={by} viewerId={viewerId} />;
   const icon =
     status === "allowed" ? Tick02Icon : status === "denied" ? UnavailableIcon : status === "expired" ? Clock01Icon : MinusSignCircleIcon;
   return (
@@ -442,7 +452,9 @@ export function ApprovalOutcomeRow({
         aria-hidden
         className={cn("size-4 shrink-0", status === "allowed" ? "text-success" : "text-muted-foreground")}
       />
-      <span className="min-w-0 flex-1 truncate text-sm text-foreground">{approvalQuestion(approval.title)}</span>
+      <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+        <NameText parts={titleParts(approvalQuestion(approval.title), approvalPath(approval))} />
+      </span>
       <span className="max-w-[55%] shrink-0 truncate text-xs text-muted-foreground" title={approval.message ?? undefined}>
         {approvalOutcome({ ...approval, status }, by, viewerId)}
       </span>

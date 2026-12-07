@@ -1,8 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { type ActsAs, GITHUB_PROVIDERS, type GithubProviderId } from '../lib/github-provider.js';
-import { MOUNT_STATUSES, type MountStatus, PR_STATES, type PullRequestState } from '../lib/github-types.js';
+import { MOUNT_STATUSES, type MountStatus, PR_STATES, PUSHED_FILES, type PullRequestState, WATCH_STOPS, type WatchStop } from '../lib/github-types.js';
 import { CheckDto } from './repo-reads.dto.js';
 
 // --- requests -----------------------------------------------------------------------------------
@@ -31,10 +31,54 @@ export class CreateRepoMountDto {
   path: string;
 }
 
+/** `POST /v1/chats/:chatId/pull-requests` (contracts/github.md, "REST for repo work"). */
+export class OpenChatPullRequestDto {
+  @ApiProperty({ format: 'uuid', description: "The repo mount whose chat branch it opens from." })
+  @IsUUID('all')
+  mountId: string;
+
+  @ApiProperty({ required: false, maxLength: 250, description: "Default: the chat's title." })
+  @IsOptional()
+  @Trim()
+  @IsString()
+  @Length(1, 250)
+  title?: string;
+
+  @ApiProperty({ required: false, maxLength: 60000, description: "Markdown. Default: the latest run's summary and a link to the chat." })
+  @IsOptional()
+  @IsString()
+  @MaxLength(60_000)
+  body?: string;
+
+  @ApiProperty({ required: false, default: false })
+  @IsOptional()
+  @IsBoolean()
+  draft?: boolean;
+}
+
+/** `PUT /v1/chats/:chatId/branches/:mountId/watch` and the task's twin. */
+export class SetWatchDto {
+  @ApiProperty({ description: 'Watch the pull request, or stop.' })
+  @IsBoolean()
+  on: boolean;
+}
+
 export class RunGitUpstreamRequestDto {
   @ApiProperty({ format: 'uuid' })
   @IsUUID('all')
   mountId: string;
+}
+
+/** `POST …/runs/:runId/github/branches`: the run made its conversation's branch in one of its repos. */
+export class RunGithubBranchRequestDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID('all')
+  mountId: string;
+
+  @ApiProperty({ example: 'otterflo/chat-4f0e2a77-tidy-the-styles', description: "The context's `branch` for the repo." })
+  @IsString()
+  @Length(1, 255)
+  branch: string;
 }
 
 export class RunGithubPushDto {
@@ -242,6 +286,21 @@ class PullRequestDto {
   mergedAt: Date | null;
 }
 
+/** Watching a pull request (contracts/github.md, "Watching a pull request"). */
+export class WatchDto {
+  @ApiProperty({ description: "Watched: failed checks, others' reviews and conflicts wake the conversation." })
+  on: boolean;
+
+  @ApiProperty({ type: String, enum: WATCH_STOPS, nullable: true, description: 'Why watching stopped; null while on.' })
+  stoppedReason: WatchStop | null;
+
+  @ApiProperty({ description: 'Wakes so far.' })
+  wakes: number;
+
+  @ApiProperty({ type: String, nullable: true, description: "Why a wake didn't happen, such as a Mac that stayed offline for a day." })
+  note: string | null;
+}
+
 export class TaskBranchDto {
   @ApiProperty({ format: 'uuid' })
   mountId: string;
@@ -272,6 +331,76 @@ export class TaskBranchDto {
 
   @ApiProperty({ type: CheckDto, isArray: true, nullable: true, description: "Check runs on the branch's head; null without a head or when GitHub can't be read." })
   checks?: CheckDto[] | null;
+
+  @ApiProperty({ type: WatchDto })
+  watch: WatchDto;
+}
+
+class ChatPullRequestDto {
+  @ApiProperty({ example: 14 })
+  number: number;
+
+  @ApiProperty({ example: 'https://github.com/acme/app/pull/14' })
+  url: string;
+
+  @ApiProperty()
+  title: string;
+
+  @ApiProperty({ enum: PR_STATES })
+  state: PullRequestState;
+
+  @ApiProperty()
+  draft: boolean;
+
+  @ApiProperty({ type: String, enum: ['passing', 'failing', 'pending'], nullable: true, description: "The checks on its head; null with none, or when GitHub can't be read." })
+  checks: 'passing' | 'failing' | 'pending' | null;
+}
+
+/** A chat's branch in one repo, for its branch strip (contracts/github.md, "REST for repo work"). */
+export class ChatBranchDto {
+  @ApiProperty({ format: 'uuid' })
+  mountId: string;
+
+  @ApiProperty({ example: 'acme/app' })
+  repo: string;
+
+  @ApiProperty({ example: '/Engineering/projects/acme/app' })
+  path: string;
+
+  @ApiProperty({ example: 'otterflo/chat-4f0e2a77-tidy-the-styles' })
+  branch: string;
+
+  @ApiProperty({ example: 'main' })
+  baseBranch: string;
+
+  @ApiProperty({ type: Number, nullable: true, description: "Commits ahead of baseBranch; null while it isn't on GitHub or can't be read." })
+  ahead: number | null;
+
+  @ApiProperty({ type: Number, nullable: true, description: 'Commits behind baseBranch; null as for ahead.' })
+  behind: number | null;
+
+  @ApiProperty({ type: String, nullable: true })
+  pushedSha: string | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true })
+  pushedAt: Date | null;
+
+  @ApiProperty({ type: ChatPullRequestDto, nullable: true })
+  pullRequest: ChatPullRequestDto | null;
+
+  @ApiProperty({ type: WatchDto })
+  watch: WatchDto;
+}
+
+export class OpenedPullRequestDto {
+  @ApiProperty({ example: 14 })
+  number: number;
+
+  @ApiProperty({ example: 'https://github.com/acme/app/pull/14' })
+  url: string;
+
+  @ApiProperty({ required: false, description: 'True when one was open for the branch already: that one.' })
+  alreadyOpen?: true;
 }
 
 export class RunGitUpstreamDto {
@@ -286,6 +415,18 @@ export class RunGitUpstreamDto {
 
   @ApiProperty({ type: String, format: 'date-time' })
   expiresAt: string;
+}
+
+/** The conversation's branch in the repo, as the API keeps it: the one the run said, or the one it had. */
+export class RunGithubBranchDto {
+  @ApiProperty({ format: 'uuid' })
+  mountId: string;
+
+  @ApiProperty({ example: 'otterflo/chat-4f0e2a77-tidy-the-styles' })
+  branch: string;
+
+  @ApiProperty({ example: 'main' })
+  baseBranch: string;
 }
 
 export class WebhookResultDto {
@@ -317,7 +458,19 @@ export class RemoteGitRunDto {
   @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it asks." })
   gitPush: string | null;
 
-  @ApiProperty({ type: Object, isArray: true, description: "The context's `repos`." })
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    example: { write: ['/Engineering/app/src/pricing'], shared: [] },
+    description: "A helper's scope, as its context's `swarm.helper.scope` has it: the proxy holds its pushes to it. Null for any other run.",
+  })
+  helperScope: { write: string[]; shared: string[] } | null;
+
+  @ApiProperty({
+    type: Object,
+    isArray: true,
+    description: "The context's `repos`. A helper's run lists them only when the proxy asks with `?scopes=1`, saying it holds a helper's pushes to its scope.",
+  })
   repos: unknown[];
 }
 
@@ -336,6 +489,24 @@ export class PushApprovalRequestDto {
   @ApiProperty({ type: Object, description: 'As the proxy sends it for its own runs: repo, branch, baseBranch, commits, files, forced…' })
   @IsObject()
   input: Record<string, unknown>;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description: `A helper's push only: every file the push's own commits change, as the proxy checked them against its scope (never the branch's diff), at most ${PUSHED_FILES.max} of them. Missing for a helper's push: refused.`,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(PUSHED_FILES.max)
+  @IsString({ each: true })
+  @MaxLength(PUSHED_FILES.nameLength, { each: true })
+  pushedFiles?: string[];
+
+  @ApiProperty({ required: false, description: 'How many files the push changes in all: more than `pushedFiles` lists, it is refused.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  pushedFileCount?: number;
 }
 
 export class PushApprovalDto {
@@ -347,4 +518,11 @@ export class PushApprovalDto {
 
   @ApiProperty({ description: 'Nobody answered in time (`decision` is deny).' })
   expired: boolean;
+
+  @ApiProperty({
+    required: false,
+    enum: ['scope'],
+    description: "Otterflo refused the push itself, asking nobody: `scope`, a helper's push outside its scope (or one whose files can't be checked). `message` is the refusal in the proxy's words. Left out when a person answered or nobody did in time.",
+  })
+  refused?: 'scope';
 }

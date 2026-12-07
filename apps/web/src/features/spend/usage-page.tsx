@@ -45,6 +45,7 @@ import {
   unpricedModels,
   type TeamRow,
 } from "./usage";
+import { treeCostLine } from "@/features/swarms/words";
 
 /*
  * Usage (W42): what a month's runs cost, against the workspace's budget, by team (against each
@@ -179,7 +180,8 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
   const spent = budget ? budget.spentCents : totals.costCents;
   const level = budget && limit ? budgetLevel(budget.spentCents, limit, budget.heldCents) : "ok";
   const left = daysLeft(month);
-  const average = totals.runs ? totals.costCents / totals.runs : 0;
+  // Search answers count in the total, never in runs (contracts/spend.md, "Search answers").
+  const average = totals.runs ? Math.max(0, totals.costCents - usage.answers.costCents) / totals.runs : 0;
   return (
     <section aria-label="Total" className="flex flex-col rounded-xl border border-border">
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3 px-4 pt-4 pb-3.5">
@@ -194,6 +196,7 @@ function TotalCard({ usage, month, budget, manager }: { usage: Usage; month: str
         </div>
         <Stat label="Runs" value={totals.runs.toLocaleString("en-US")} />
         <Stat label="Average run" value={formatCents(average)} />
+        {usage.answers.count > 0 ? <Stat label="Search answers" value={formatCents(usage.answers.costCents)} /> : null}
         {pace !== null ? <Stat label="On pace for" value={formatCents(Math.round(pace / 100) * 100, { whole: true })} /> : null}
       </div>
       {budget && limit ? (
@@ -590,7 +593,9 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
             ? `${run.person.name}'s chat`
             : run.kind === "task"
               ? (task?.title ?? "Task")
-              : ((run.chatId ? chatTitles.get(run.chatId) : null) ?? "New chat");
+              : run.kind === "fix"
+                ? "Fix with agent"
+                : ((run.chatId ? chatTitles.get(run.chatId) : null) ?? "New chat");
           return (
             <div
               key={run.runId}
@@ -626,6 +631,8 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
                     {run.status === "stopped" ? "Stopped" : "Failed"}
                   </span>
                 ) : null}
+                {/* A lead: the agents it started and what its whole tree cost (features/swarms). */}
+                {treeCostLine(run) ? <span className="shrink-0 truncate text-xs text-muted-foreground tabular-nums">{treeCostLine(run)}</span> : null}
               </span>
               <span role="cell" className="flex w-47.5 min-w-0 shrink-0 items-center gap-1.5 text-xs max-md:hidden">
                 <AgentLogo agent={agents.data?.find((agent) => agent.id === run.agent.id) ?? { id: run.agent.id }} size={16} builtInMark="wand" />

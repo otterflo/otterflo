@@ -10,7 +10,8 @@
 //   started_by: user:<id>
 //   labels: [email, launch]
 //   due: 2026-12-04
-//   design: /Marketing/Spring launch/social-posts.design
+//   design: /Marketing/projects/Spring launch/Social posts
+//   parent: MKT-11
 //   rank: a0V
 //   ---
 //
@@ -77,7 +78,7 @@ const PRIORITY_ALIASES: Record<string, TaskPriority> = {
 };
 
 /** The fields Otterflo reads from a task file, by the names the API gives them. */
-export const TASK_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'rank'] as const;
+export const TASK_FIELDS = ['id', 'title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'parent', 'rank'] as const;
 export type TaskField = (typeof TASK_FIELDS)[number];
 
 /** Each field's key in the file. */
@@ -92,6 +93,7 @@ const KEY: Record<TaskField, string> = {
   labels: 'labels',
   due: 'due',
   design: 'design',
+  parent: 'parent',
   rank: 'rank',
 };
 /** The keys in the order a task file lists them. */
@@ -108,7 +110,8 @@ const EXAMPLE: Record<TaskField, string> = {
   startedBy: 'started_by: user:<id>',
   labels: 'labels: [email, launch]',
   due: 'due: 2026-12-04',
-  design: 'design: /Marketing/Spring launch/social-posts.design',
+  design: 'design: /Marketing/projects/Spring launch/Social posts',
+  parent: 'parent: DEV-12',
   rank: 'rank: a0',
 };
 
@@ -174,8 +177,13 @@ export interface TaskFields {
   labels: string[];
   /** YYYY-MM-DD. */
   due: string | null;
-  /** The workspace path of the `.design` folder the task tracks. */
+  /** The workspace path of the design's folder the task tracks. */
   design: string | null;
+  /**
+   * The task whose run started this one's agent ("DEV-12": contracts/agent-swarms.md, "Task").
+   * Written only by start_helpers; a file edited by hand keeps what it says, and it grants nothing.
+   */
+  parent: string | null;
   rank: string | null;
 }
 
@@ -224,6 +232,7 @@ export function unreadableTask(fileName: string, error: string, description = ''
     labels: [],
     due: null,
     design: null,
+    parent: null,
     rank: null,
     description,
     error,
@@ -382,11 +391,21 @@ function readTask(text: string, fileName: string): TaskRead {
     if (!design) {
       cannot(
         'design',
-        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/Spring launch/social-posts.design, or remove the line.`,
+        `"${shown(data.design)}" isn't the path of a design. Write it like /Marketing/projects/Spring launch/Social posts, or remove the line.`,
       );
     }
   } else {
     stray('design');
+  }
+
+  let parent: string | null = null;
+  if (has('parent')) {
+    const raw = readText(data.parent);
+    const parsed = raw ? parseTaskId(raw) : null;
+    if (parsed) parent = parsed.id;
+    else cannot('parent', `The parent "${shown(data.parent)}" isn't a task ID. Write it like DEV-12, or remove the line.`);
+  } else {
+    stray('parent');
   }
 
   let rank: string | null = null;
@@ -410,6 +429,7 @@ function readTask(text: string, fileName: string): TaskRead {
       labels,
       due,
       design,
+      parent,
       rank,
       description,
       error: problems.message,
@@ -446,6 +466,7 @@ export function renderTaskFile(fields: TaskFields & { id: string }, description 
       ['labels', fields.labels.length ? fields.labels : null],
       ['due', fields.due],
       ['design', fields.design],
+      ['parent', fields.parent],
       ['rank', fields.rank],
     ],
     bodyFor(description),
@@ -463,6 +484,7 @@ export interface TaskChanges {
   labels?: string[];
   due?: string | null;
   design?: string | null;
+  parent?: string | null;
   rank?: string | null;
   description?: string;
 }
@@ -470,7 +492,7 @@ export interface TaskChanges {
 /** A field's value as the file holds it: no labels is no line. */
 const fileValue = (field: TaskField, value: unknown) => (field === 'labels' && Array.isArray(value) && !value.length ? null : value);
 
-const CHANGE_FIELDS = ['title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'rank'] as const;
+const CHANGE_FIELDS = ['title', 'status', 'priority', 'assignee', 'reviewer', 'startedBy', 'labels', 'due', 'design', 'parent', 'rank'] as const;
 
 /** Whether the changes change what the file says: a field it can't read always does. */
 function changesAnything(parsed: ParsedTaskFile, changes: TaskChanges): boolean {
@@ -503,6 +525,7 @@ export function updateTaskFile(text: string, changes: TaskChanges, fileName = ''
     labels: changes.labels === undefined ? undefined : fileValue('labels', changes.labels),
     due: changes.due,
     design: changes.design,
+    parent: changes.parent,
     rank: changes.rank,
   };
   const spelled = front.recovered ? [...present].filter((field) => !parsed.unreadable.includes(field)) : [...reworded];

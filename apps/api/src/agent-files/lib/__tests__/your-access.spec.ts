@@ -18,7 +18,7 @@ const facts = (over: Partial<AccessFacts> = {}): AccessFacts => ({
   plugins: [
     {
       handle: 'hello@acme.example',
-      providerName: 'Gmail',
+      providerName: 'Email (IMAP)',
       whose: 'workspace',
       abilities: [
         { id: 'read', rule: 'allowed' },
@@ -46,7 +46,7 @@ describe('renderYourAccess', () => {
       '- Folders: /General (can edit), /Development (can edit), /Marketing (can edit)',
       '- Repos: /Development/web · acme/web (main). Push with your own git; pull requests through open_pull_request (asks first)',
       '- Databases: Orders in /General (postgres, as Everyone; some columns are masked)',
-      "- Plugins: hello@acme.example (Gmail, the workspace's): read Allowed, send Asks first, delete Off",
+      "- Plugins: hello@acme.example (Email (IMAP), the workspace's): read Allowed, send Asks first, delete Off",
       '- Secrets Otterflo runs may use: SENTRY_DSN, STRIPE_TEST_KEY (names only; never in this folder)',
       '- Budgets: a run for you may spend up to $5.00; monthly: Acme $500.00',
       expect.stringMatching(/^- Rules: reading runs, writing files asks first, .*queries ask first, plugin calls follow each account's rules, .*\. Mode: Ask before changes \(Acme allows up to Full access\)$/),
@@ -64,12 +64,12 @@ describe('renderYourAccess', () => {
   it('lists the first 12 folders and 10 databases, then a count; past 10 plugin accounts, a count per provider', () => {
     const folders = Array.from({ length: 20 }, (_, i) => ({ path: `/Team ${String(i + 1).padStart(2, '0')}`, canEdit: i % 2 === 0 }));
     const databases = Array.from({ length: 14 }, (_, i) => ({ name: `DB${i + 1}`, folder: '/General', kind: 'postgres', audience: null, masked: false }));
-    const plugins = Array.from({ length: 12 }, (_, i) => ({ handle: `box${i}@acme.example`, providerName: i < 8 ? 'Gmail' : 'Slack', whose: 'yours' as const, abilities: [] }));
+    const plugins = Array.from({ length: 12 }, (_, i) => ({ handle: `box${i}@acme.example`, providerName: i < 8 ? 'Email (IMAP)' : 'Notion', whose: 'yours' as const, abilities: [] }));
     const text = renderYourAccess(facts({ folders, databases, plugins }));
     expect(text).toContain('/Team 12 (read only), … and 8 more (workspace_map)');
     expect(text).not.toContain('/Team 13');
     expect(text).toContain('DB10 in /General (postgres, as the default audience), … and 4 more (list_sources)');
-    expect(text).toContain("- Plugins: 12 accounts (Gmail 8, Slack 4); list_plugins shows each one's rules");
+    expect(text).toContain("- Plugins: 12 accounts (Email (IMAP) 8, Notion 4); list_plugins shows each one's rules");
   });
 
   it('applies run_plugin_api over each ability: Off turns plugins off, Ask makes every call ask', () => {
@@ -97,10 +97,12 @@ describe('renderYourAccess', () => {
     );
     expect(text).toContain("This task's run reaches what everyone in Marketing can open, and changes files in /Marketing/Spring launch only.");
     expect(text).toContain('- Folders: /General (read only), /Marketing (can edit)');
-    expect(text).toContain('Pushes go through Otterflo (git_push asks first)');
+    // Pushes of the conversation's own branch run with no rule set (contracts/github.md, "The push rule").
+    expect(text).toContain('Pushes go through Otterflo (git_push runs)');
+    expect(text).toContain('pull requests through open_pull_request (runs for your own branch, asks first for others)');
     expect(text).toContain('- Secrets this run may get: SENTRY_DSN, STRIPE_TEST_KEY');
     expect(text).toContain('- Budgets: this run may spend up to $2.50; no monthly budgets');
-    expect(text).toMatch(/shell commands ask first, editing code asks first, pushing to GitHub asks first, fetching web pages is off\. Mode: Accept edits$/);
+    expect(text).toMatch(/shell commands ask first, editing code asks first, pushing to GitHub runs, fetching web pages is off\. Mode: Accept edits$/);
   });
 
   it("says a shared chat's run reaches only what every reader can open", () => {
@@ -111,7 +113,7 @@ describe('renderYourAccess', () => {
   it('keeps the section within its budget, cutting the longest lines at a separator', () => {
     const plugins = Array.from({ length: 10 }, (_, i) => ({
       handle: `a-very-long-mailbox-name-${i}@acme.example`,
-      providerName: 'Gmail',
+      providerName: 'Email (IMAP)',
       whose: 'workspace' as const,
       abilities: ['read', 'draft', 'send', 'organize', 'delete'].map((id) => ({ id, rule: 'ask' as const })),
     }));

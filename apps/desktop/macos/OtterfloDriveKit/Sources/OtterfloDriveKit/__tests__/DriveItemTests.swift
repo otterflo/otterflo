@@ -34,9 +34,10 @@ final class DriveItemTests: XCTestCase {
     }
 
     func testContentTypes() {
+        // A design is a plain folder, marked by its design.json (contracts/desktop.md, "Marks and locks on the drive").
         let design = item(EngineItem(id: "d", parentId: "team", name: "spring-campaign.design", kind: .folder, version: "1"))
-        XCTAssertEqual(design.contentType.identifier, "com.otterflo.design")
-        XCTAssertTrue(design.contentType.conforms(to: .package), "a design shows as one item")
+        XCTAssertEqual(design.contentType, .folder)
+        XCTAssertFalse(design.contentType.conforms(to: .package))
         XCTAssertEqual(item(file("m", name: "launch-plan.md")).contentType, UTType(filenameExtension: "md"))
         XCTAssertEqual(item(file("c", name: "leads.csv")).contentType, .commaSeparatedText)
         XCTAssertEqual(item(file("x", name: "Makefile")).contentType, .data)
@@ -102,6 +103,16 @@ final class DriveItemTests: XCTestCase {
 
         let keptRoot = item(EngineItem(id: "root", parentId: nil, name: "", kind: .folder, version: "1"), kept: true)
         XCTAssertEqual(keptRoot.contentPolicy, .downloadEagerlyAndKeepDownloaded)
+    }
+
+    func testMarkedFoldersShowTheirGlyph() {
+        let design = item(EngineItem(id: "d", parentId: "team", name: "Social posts", kind: .folder, version: "1", mark: .design))
+        XCTAssertEqual(design.decorations?.map(\.rawValue), ["\(prefix).designFolder"])
+        let tasks = item(EngineItem(id: "t", parentId: "team", name: "tasks", kind: .folder, version: "1", mark: .tasks), kept: true)
+        XCTAssertEqual(tasks.decorations?.map(\.rawValue), ["\(prefix).tasksFolder", "\(prefix).onThisMac", "\(prefix).keptLabel"])
+        var file = file("n1")
+        file.mark = .design
+        XCTAssertEqual(item(file).decorations?.map(\.rawValue), [], "only folders take a glyph")
     }
 
     func testDecorationsAreNamedAfterTheExtension() {

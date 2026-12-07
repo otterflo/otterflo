@@ -3,8 +3,12 @@ import type { Redis } from 'ioredis';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { EVENT_SEQ_TTL_SECONDS, eventSeqKey, ME_EVENTS_CHANNEL } from '../lib/notify.js';
 
-/** The events of `GET /v1/me/events` (contracts/agents-anywhere.md, "Keeping them current"). */
-export type MeEventType = 'agent-files' | 'agent-connections' | 'approval';
+/**
+ * The events of `GET /v1/me/events` (contracts/agents-anywhere.md, "Keeping them current"), and
+ * `github.branch.updated` when a conversation's branch, its pull request or its watch changes
+ * (contracts/github.md, "REST for repo work").
+ */
+export type MeEventType = 'agent-files' | 'agent-connections' | 'approval' | 'github.branch.updated';
 
 /** One event for one person, with its number in that person's sequence. */
 export interface MeEvent {

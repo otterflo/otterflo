@@ -192,9 +192,10 @@ async fn the_start_explains_what_the_api_said() {
         "{err:#}"
     );
     // Nothing listening.
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let closed = format!("http://{}", listener.local_addr().unwrap());
-    drop(listener);
+    // Port 1: nothing listens there, and it is never handed out to a test's server (they bind
+    // port 0, which picks from the ephemeral range). A port bound and dropped here could be, and
+    // then a fake S3 answered.
+    let closed = "http://127.0.0.1:1".to_string();
     let err = store::open_with(
         &cloud(&closed, &key, fake_api::TOKEN),
         Purpose::Serve,

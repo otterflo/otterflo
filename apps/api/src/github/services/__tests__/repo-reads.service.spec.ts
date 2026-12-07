@@ -100,7 +100,7 @@ function service(fake: FakeGithubProvider, options: Options = {}) {
       return mount;
     },
     taskBranches: async (): Promise<TaskBranchDto[]> => [
-      { mountId: mount.id, repo: 'acme/web', path: '/Development/web', branch: TASK_BRANCH, baseBranch: 'main', pushedSha: fake.repos.get('acme/web')!.branches.get(TASK_BRANCH)!.sha, pushedAt: new Date(), pullRequest: null },
+      { mountId: mount.id, repo: 'acme/web', path: '/Development/web', branch: TASK_BRANCH, baseBranch: 'main', pushedSha: fake.repos.get('acme/web')!.branches.get(TASK_BRANCH)!.sha, pushedAt: new Date(), pullRequest: null, watch: { on: false, stoppedReason: null, wakes: 0, note: null } },
     ],
   };
   const installation = { installationId: '9001', workspaceId: 'ws-1', suspendedAt: null };
@@ -285,7 +285,7 @@ describe('the reads of a mounted repo (contracts/github.md, "Reads")', () => {
       expect(await failure(service(github(), { configured: false }).reads.tree(actor, mount.id, {}))).toMatchObject({ status: 503 });
       expect(await failure(service(github(), { connected: false }).reads.branches(actor, mount.id))).toEqual({
         status: 503,
-        message: "GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Settings › Plugins.",
+        message: "GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Plugins.",
       });
     });
   });

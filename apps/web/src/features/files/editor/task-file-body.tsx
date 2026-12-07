@@ -53,6 +53,10 @@ export interface TaskFileBodyProps extends FileBodyProps {
   saveState: SaveState;
   /** A raw-text save the guard held back, or null. */
   hold: TaskSaveHold | null;
+  /** The raw text is read only: someone else is editing the live description (contracts/live.md, "Raw source"). */
+  sourceLocked?: boolean;
+  /** What says so, above the raw text. */
+  sourceNotice?: ReactNode;
 }
 
 /** "MKT-12 Draft launch emails.md" → "Draft launch emails", for a file the API hasn't read yet. */
@@ -123,7 +127,7 @@ function usePropertyChanges(node: FileBodyProps["node"], workspaceId: string, ta
 }
 
 export function TaskFileBody(props: TaskFileBodyProps) {
-  const { node, value, onChange, onSaveNow, editable, review, reviewing, mode, workspaceId, saveState, hold } = props;
+  const { node, value, onChange, onSaveNow, editable, review, reviewing, mode, workspaceId, saveState, hold, sourceLocked = false, sourceNotice } = props;
   const { taskOf, loading, failed, sharesId } = useTaskFiles();
   const task = taskOf(node);
   const { busy, flush, change } = usePropertyChanges(node, workspaceId, task, saveState, onSaveNow);
@@ -157,7 +161,7 @@ export function TaskFileBody(props: TaskFileBodyProps) {
         ) : (
           <PropertiesPlaceholder loading={loading} failed={failed} className="px-10 pt-3.5 pb-3" />
         )}
-        <TaskSource value={value} onChange={onChange} onSaveNow={onSaveNow} editable={editable} hold={hold} />
+        <TaskSource value={value} onChange={onChange} onSaveNow={onSaveNow} editable={editable && !sourceLocked} hold={hold} notice={sourceNotice} />
       </div>
     );
   }
@@ -205,6 +209,7 @@ function TaskPage({
   editable,
   review,
   reviewing,
+  live,
   task,
   loading,
   failed,
@@ -262,6 +267,7 @@ function TaskPage({
           editable={editable && !busy}
           review={shownReview}
           reviewing={reviewing}
+          live={live}
         />
       </div>
     </div>
@@ -387,12 +393,14 @@ function TaskSource({
   onSaveNow,
   editable,
   hold,
+  notice,
 }: {
   value: string;
   onChange: (text: string) => void;
   onSaveNow: () => void;
   editable: boolean;
   hold: TaskSaveHold | null;
+  notice?: ReactNode;
 }) {
   // The split follows the person's typing; text from outside (a save elsewhere, Undo) splits again.
   const split = useRef<{ text: string; parts: TaskTextParts }>({ text: value, parts: splitTaskText(value) });
@@ -414,6 +422,7 @@ function TaskSource({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-10 pt-3.5 pb-24">
+      {notice}
       {head ? (
         <div className="mb-3.5 overflow-hidden rounded-md border border-border bg-sidebar">
           <div className="flex h-7 items-center gap-1.5 border-b border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground">

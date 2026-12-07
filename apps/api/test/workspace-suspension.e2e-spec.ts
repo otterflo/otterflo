@@ -191,7 +191,7 @@ describe('suspended workspaces (e2e)', () => {
     expect((listed.body.result.tools as Json[]).length).toBeGreaterThan(0);
     for (const [id, name, args] of [
       [3, 'list_files', { path: '/' }],
-      [4, 'run_plugin_api', { api: 'gmail.send', input: {} }],
+      [4, 'run_plugin_api', { api: 'notion.pages.create', input: {} }],
     ] as const) {
       const called = await t.browser().post('/mcp').set(headers).send({ jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args } }).expect(200);
       expect(called.body).toMatchObject({ id, result: { isError: true, content: [{ type: 'text', text: expect.stringMatching(change) }] } });

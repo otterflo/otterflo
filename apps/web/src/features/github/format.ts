@@ -1,4 +1,4 @@
-import type { Check, GitPushInput, MadeBy, RepoMount, TaskBranch } from "./types";
+import type { ChatBranch, ChatPullRequest, Check, GitPushInput, MadeBy, OpenedPullRequest, RepoMount, TaskBranch, Watch } from "./types";
 
 /** `web` from `acme/web`. */
 export function repoName(repo: string): string {
@@ -136,6 +136,57 @@ export function filesChip(push: Pick<GitPushInput, "fileCount" | "additions" | "
 export function pushedLine(branch: Pick<TaskBranch, "commitsAhead" | "pullRequest">): string {
   const commits = branch.commitsAhead ? `Pushed ${plural(branch.commitsAhead, "commit")}` : "Pushed the branch";
   return branch.pullRequest ? `${commits}, opened #${branch.pullRequest.number}` : commits;
+}
+
+/** A chat's branch against its base: "3 commits ahead of main", "Not pushed yet". */
+export function aheadLine(branch: Pick<ChatBranch, "ahead" | "behind" | "baseBranch" | "pushedAt">): string {
+  if (!branch.pushedAt && !branch.ahead) return "Not pushed yet";
+  if (branch.ahead === null) return "On GitHub";
+  const ahead = branch.ahead > 0 ? `${plural(branch.ahead, "commit")} ahead of ${branch.baseBranch}` : `Even with ${branch.baseBranch}`;
+  return branch.behind ? `${ahead}, ${branch.behind.toLocaleString("en-US")} behind` : ahead;
+}
+
+/** Why a watch stopped, in words, or null while it watches or was never on. */
+export function watchStopText(watch: Pick<Watch, "on" | "stoppedReason"> | null | undefined): string | null {
+  if (!watch || watch.on) return null;
+  switch (watch.stoppedReason) {
+    case "merged":
+      return "Stopped when it merged";
+    case "closed":
+      return "Stopped when it closed";
+    case "no_progress":
+      return "Stopped after 10 tries without new commits";
+    case "turned_off":
+      return "Turned off";
+    case "no_access":
+      return "Stopped: no access to the repo's folder";
+    default:
+      return null;
+  }
+}
+
+/** A merged or closed pull request has nothing left to watch: the toggle stays off. */
+export function watchFinished(watch: Pick<Watch, "stoppedReason"> | null | undefined): boolean {
+  return watch?.stoppedReason === "merged" || watch?.stoppedReason === "closed";
+}
+
+/** The chat strip's one-word checks, as the summary the Code card's badge reads. */
+export function chatChecksSummary(checks: ChatPullRequest["checks"]): Pick<CheckSummary, "state" | "short"> {
+  switch (checks) {
+    case "failing":
+      return { state: "failed", short: "Checks failed" };
+    case "passing":
+      return { state: "passed", short: "Checks passed" };
+    case "pending":
+      return { state: "running", short: "Checks running" };
+    default:
+      return { state: "none", short: "No checks" };
+  }
+}
+
+/** What Open pull request says once it answered: "Opened #482", or "#482 is already open". */
+export function openedText(result: Pick<OpenedPullRequest, "number" | "alreadyOpen">): string {
+  return result.alreadyOpen ? `#${result.number} is already open` : `Opened #${result.number}`;
 }
 
 /** "Claude Code for Alex", or the person's name. */

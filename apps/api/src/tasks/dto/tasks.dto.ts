@@ -21,7 +21,7 @@ import { RUN_STATUSES, type RunStatus } from '../../runs/lib/run-types.js';
 import { isDesignPath } from '../lib/design-path.js';
 import { isIsoDate } from '../lib/fields.js';
 import { isRank } from '../lib/rank.js';
-import { TASK_FIELDS, TASK_PRIORITIES, TASK_STATUSES, type TaskField, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
+import { TASK_FIELDS, TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES, type TaskField, type TaskPriority, type TaskStatus } from '../lib/task-file.js';
 
 /** YYYY-MM-DD, a date that exists. */
 export const IsCalendarDate = () =>
@@ -42,13 +42,13 @@ const IsRank = () =>
     },
   });
 
-/** A design's workspace path, such as /Marketing/Spring launch/social-posts.design. */
+/** A design's workspace path, such as /Marketing/projects/Spring launch/Social posts. */
 const IsDesignPath = () =>
   ValidateBy({
     name: 'isDesignPath',
     validator: {
       validate: (value) => isDesignPath(value),
-      defaultMessage: buildMessage((each) => `${each}$property must be the path of a .design folder, such as /Marketing/Spring launch/social-posts.design`),
+      defaultMessage: buildMessage((each) => `${each}$property must be the path of a design's folder, such as /Marketing/projects/Spring launch/Social posts`),
     },
   });
 
@@ -114,7 +114,7 @@ export class CreateTaskDto {
   @Matches(new RegExp(REVIEWER_PATTERN), { message: REVIEWER_MESSAGE })
   reviewer?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design', description: 'The design the task tracks: a .design folder\'s path.' })
+  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: 'The design the task tracks: its folder\'s path.' })
   @IsOptional()
   @IsDesignPath()
   design?: string | null;
@@ -172,7 +172,7 @@ export class UpdateTaskDto {
   @Matches(new RegExp(REVIEWER_PATTERN), { message: REVIEWER_MESSAGE })
   reviewer?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design', description: "A .design folder's path; null clears it." })
+  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: "A design folder's path; null clears it." })
   @IsOptional()
   @IsDesignPath()
   design?: string | null;
@@ -251,6 +251,14 @@ export class ListTasksQueryDto {
   @IsString()
   @MaxLength(200)
   q?: string;
+
+  @ApiPropertyOptional({
+    example: 'DEV-12',
+    description: "A task ID: the tasks whose front matter names it as `parent`, the helper tasks of a task lead (contracts/agent-swarms.md, \"Task\").",
+  })
+  @IsOptional()
+  @Matches(new RegExp(TASK_ID_PATTERN), { message: 'parent must be a task ID such as DEV-12.' })
+  parent?: string;
 }
 
 export class RepairTaskDto {
@@ -337,12 +345,79 @@ export class AuthorDto {
   agent: AgentDto | null;
 }
 
+/** A helper run's lead, as an author shows it (contracts/tasks-api.md, "Shapes"). */
+export class AuthorLeadDto {
+  @ApiProperty({ type: AgentDto, description: "The lead's agent: the run (or local agent) that started this one." })
+  agent: AgentDto;
+}
+
+/**
+ * Who did something in a task's activity, or wrote a comment, with the run behind it and that run's
+ * lead: screens say "OpenCode, started by Claude Code for Alex Morgan" (contracts/agent-swarms.md).
+ */
+export class ActivityAuthorDto extends AuthorDto {
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: "The run behind it: a version's run (as the storage service records it), a comment's run, or the run itself. Null when there is none.",
+  })
+  runId: string | null;
+
+  @ApiProperty({
+    type: AuthorLeadDto,
+    nullable: true,
+    description: 'Set when that run is an agent another run started (contracts/agent-swarms.md): its lead\'s agent. Worked out when read.',
+  })
+  lead: AuthorLeadDto | null;
+}
+
 export class TaskLastRunDto {
   @ApiProperty({ enum: RUN_STATUSES, example: 'finished' })
   status: RunStatus;
 
   @ApiProperty({ example: 3, description: 'How many files the run changed (its `changedFiles`).' })
   changedFiles: number;
+}
+
+/** The task whose run started this task's agent (the front matter's `parent`). */
+export class TaskParentDto {
+  @ApiProperty({ example: 'DEV-12' })
+  id: string;
+
+  @ApiProperty({ type: String, nullable: true, example: 'Rebuild the pricing page', description: "Null when the reader can't reach the parent task, or it is gone." })
+  title: string | null;
+}
+
+class LeadAgentRefDto {
+  @ApiProperty({ example: 'claude-code' })
+  id: string;
+
+  @ApiProperty({ example: 'Claude Code' })
+  name: string;
+}
+
+/** The newest run on the task that a lead started (contracts/agent-swarms.md, "Task"). */
+export class TaskHelperOfDto {
+  @ApiProperty({ format: 'uuid', description: 'The helper run.' })
+  runId: string;
+
+  @ApiProperty({ format: 'uuid' })
+  swarmId: string;
+
+  @ApiProperty({ type: LeadAgentRefDto, description: "The lead's agent: \"started by Claude Code\"." })
+  leadAgent: LeadAgentRefDto;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    example: 'DEV-12',
+    description: 'The lead\'s task: "Started from DEV-12". Null for a chat lead (shown as "a chat run for <startedFor>", never its chat) and a local agent.',
+  })
+  leadTaskId: string | null;
+
+  @ApiProperty({ example: 'Alex Morgan', description: 'The person the runs act for.' })
+  startedFor: string;
 }
 
 export class TaskSummaryDto {
@@ -374,8 +449,22 @@ export class TaskSummaryDto {
   @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
   due: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design', description: 'The design the task tracks.' })
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: 'The design the task tracks.' })
   design: string | null;
+
+  @ApiProperty({
+    type: TaskParentDto,
+    nullable: true,
+    description: "The task whose run started this one's agent (`parent: DEV-12` in the file), written only by start_helpers; null otherwise. It grants nothing.",
+  })
+  parent: TaskParentDto | null;
+
+  @ApiProperty({
+    type: TaskHelperOfDto,
+    nullable: true,
+    description: 'The newest run on the task that a lead started, or null: the "Started from DEV-12" line.',
+  })
+  helperOf: TaskHelperOfDto | null;
 
   @ApiProperty({ type: String, nullable: true, example: 'a0V' })
   rank: string | null;
@@ -386,7 +475,7 @@ export class TaskSummaryDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   projectId: string | null;
 
-  @ApiProperty({ example: '/Marketing/Spring launch/tasks/MKT-12 Draft launch emails.md' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch/tasks/MKT-12 Draft launch emails.md' })
   path: string;
 
   @ApiProperty({ format: 'uuid', description: 'The task file in the storage service.' })
@@ -432,6 +521,16 @@ export class TaskSummaryDto {
     description: "The task's newest agent run, of any status, with how many files it changed; null when it has none. In the same query as the list.",
   })
   lastRun: TaskLastRunDto | null;
+
+  @ApiProperty({ type: String, format: 'date-time', nullable: true, description: "When the task file was made: its first version's time." })
+  createdAt: Date | null;
+
+  @ApiProperty({
+    type: AuthorDto,
+    nullable: true,
+    description: "Who made the task: the author of the file's first version, with `agent` set when an agent made it for the person. Null for a file the index met before it kept authors.",
+  })
+  createdBy: AuthorDto | null;
 }
 
 export class TaskDto extends TaskSummaryDto {
@@ -443,12 +542,6 @@ export class TaskDto extends TaskSummaryDto {
 
   @ApiProperty({ type: RefDto, nullable: true, description: "Who started the task's latest agent run." })
   startedBy: RefDto | null;
-
-  @ApiProperty({ type: String, format: 'date-time', nullable: true })
-  createdAt: Date | null;
-
-  @ApiProperty({ type: AuthorDto, nullable: true })
-  createdBy: AuthorDto | null;
 
   @ApiProperty({ type: AuthorDto, nullable: true })
   updatedBy: AuthorDto | null;
@@ -464,15 +557,15 @@ export class CommentDto {
   @ApiProperty()
   content: string;
 
-  @ApiProperty({ type: AuthorDto })
-  author: AuthorDto;
+  @ApiProperty({ type: ActivityAuthorDto, description: 'The person, with the agent that wrote it for them, its run and that run\'s lead.' })
+  author: ActivityAuthorDto;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 }
 
 export class ChangeDto {
-  @ApiProperty({ example: 'status', description: 'title, status, priority, assignee, reviewer, labels, due, design, rank, description or id.' })
+  @ApiProperty({ example: 'status', description: 'title, status, priority, assignee, reviewer, labels, due, design, parent, rank, description or id.' })
   field: string;
 
   @ApiProperty({ nullable: true, example: 'todo', description: 'Left out for description.' })
@@ -489,8 +582,8 @@ export class ActivityItemDto {
   @ApiProperty({ type: String, format: 'date-time', description: 'For runs: when the run started.' })
   at: Date;
 
-  @ApiProperty({ type: AuthorDto, description: 'For runs: the person the run acts for, with its agent.' })
-  by: AuthorDto;
+  @ApiProperty({ type: ActivityAuthorDto, description: 'For runs: the person the run acts for, with its agent. With the run behind the item and its lead.' })
+  by: ActivityAuthorDto;
 
   @ApiPropertyOptional({ type: CommentDto, description: 'For comments.' })
   comment?: CommentDto;
@@ -503,6 +596,11 @@ export class ActivityItemDto {
 
   @ApiPropertyOptional({ type: Number, nullable: true, description: 'For versions made by Rewind: the version restored.' })
   restoredFrom?: number | null;
+
+  @ApiPropertyOptional({
+    description: 'For versions a Fix with agent run saved (contracts/agent-runs.md, "Fix with agent"): the activity says "Fixed by Otterflo for Alex Morgan".',
+  })
+  fixed?: boolean;
 
   @ApiPropertyOptional({
     type: ChangeDto,
@@ -538,8 +636,11 @@ export class CheckedFieldsDto {
   @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
   due: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Spring launch/social-posts.design' })
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts' })
   design: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: 'DEV-12', description: 'The parent task: the task whose run started this one\'s agent.' })
+  parent: string | null;
 }
 
 export class CheckTaskResultDto {

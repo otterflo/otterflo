@@ -4,7 +4,8 @@
 //
 // When something changes (an account signs in, a drive turns on, Claude Code edits a file), the
 // app dispatches `otterflo-desktop` on window with `detail.what`: "accounts", "drives",
-// "claude-code", "sync", "mac-runs" or "navigate" (with `detail.page`).
+// "claude-code", "sync", "mac-runs", "navigate" (with `detail.page`) or "notification" (with
+// `detail.id`: the person clicked a notification `notify` showed).
 (() => {
   const origin = __OTTERFLO_WEB_ORIGIN__;
   if (window.location.origin !== origin || "otterfloDesktop" in window) return;
@@ -53,7 +54,7 @@
     dismissMovedFile: (workspaceId, path, options) => call("dismissMovedFile", workspaceId, path, options ?? null),
     openIn: (workspaceId, app, options) => call("openIn", workspaceId, app ?? null, options ?? null),
     // This Mac
-    syncStatus: () => call("syncStatus"),
+    syncStatus: (options) => call("syncStatus", options ?? null),
     pauseSync: (on) => call("pauseSync", on),
     // Run my tasks on this Mac (D19)
     macRuns: (workspaceId, options) => call("macRuns", workspaceId, options ?? null),
@@ -69,6 +70,8 @@
     cancelAntigravitySignIn: (workspaceId, options) => call("cancelAntigravitySignIn", workspaceId, options ?? null),
     signOutAntigravity: (workspaceId, options) => call("signOutAntigravity", workspaceId, options ?? null),
     setAntigravityPath: (workspaceId, path, options) => call("setAntigravityPath", workspaceId, path ?? null, options ?? null),
+    // Notifications: { id, title, body }; a click dispatches "notification" with its id.
+    notify: (notice) => call("notify", notice ?? null),
   });
 
   // The menu bar extra's own actions: not part of the bridge.
@@ -77,6 +80,8 @@
     hideMenuBar: () => call("shell.hideMenuBar"),
     resize: (height) => call("shell.resize", height),
     quit: () => call("shell.quit"),
+    updates: () => call("shell.updates"),
+    checkForUpdates: () => call("shell.checkForUpdates"),
   });
 
   Object.defineProperty(window, "otterfloDesktop", { value: bridge, enumerable: false });

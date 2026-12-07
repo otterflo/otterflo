@@ -7,6 +7,8 @@ import { PROPOSAL_TOOLS, readProposal } from "@/features/routines/proposal";
 import { readGitPush } from "@/features/github/format";
 import { GitPushBody, isGitPush } from "@/features/github/push-body";
 import { PluginPreviewBody } from "@/features/plugins/approval-card";
+import { readStartCard } from "@/features/swarms/parse";
+import { StartAgentsBody } from "@/features/swarms/start-card";
 import { approvalInputText, inputWasCut, previewLines, toolName } from "./approval-text";
 import type { Approval } from "./run-types";
 
@@ -22,7 +24,7 @@ export function ApprovalInput({
   mine,
   className,
 }: {
-  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "id" | "requestedFor" | "plugin">>;
+  approval: Pick<Approval, "tool" | "input" | "details" | "inputTruncated"> & Partial<Pick<Approval, "id" | "requestedFor" | "plugin" | "start" | "estimate">>;
   agentName: string;
   /** The viewer answers this one: the note says what they can do. */
   mine: boolean;
@@ -41,6 +43,10 @@ export function ApprovalInput({
   // A push to GitHub (W115a): the branch, its commits and the files they change, not raw JSON.
   const push = isGitPush(toolName(approval.tool)) ? readGitPush(approval.input) : null;
   if (push) return <GitPushBody push={push} />;
+  // A start of agents (features/swarms): each run it would start, the estimate, and what it always asks about. A cut
+  // input still shows the API's own reading of the call, never the cut call; Allow stays off.
+  const start = toolName(approval.tool) === "start_helpers" ? readStartCard(inputWasCut(approval) ? { start: approval.start, estimate: approval.estimate } : approval) : null;
+  if (start) return <StartAgentsBody card={start} cut={inputWasCut(approval) ? { mine, agentName } : null} />;
   return (
     <>
       {text && preview ? (

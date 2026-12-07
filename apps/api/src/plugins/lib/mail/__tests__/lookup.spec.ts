@@ -34,7 +34,9 @@ describe("the server's own mail-settings lookup", () => {
     const gmail = await lookUpMailSettings('riley@gmail.com', none);
     expect(gmail).toMatchObject({ route: 'imap', provider: 'Gmail', source: 'preset', useProvider: null, imap: { host: 'imap.gmail.com', port: 993, security: 'tls' }, auth: { kind: 'app_password' } });
     expect((await lookUpMailSettings('riley@gmail.com', none, new Set(['gmail']))).useProvider).toBe('gmail');
-    expect(await lookUpMailSettings('riley@outlook.com', none)).toMatchObject({ route: 'use_oauth', useProvider: 'microsoft', imap: null });
+    // Microsoft takes no passwords over IMAP; its own sign-in is offered only where the connect service has it.
+    expect(await lookUpMailSettings('riley@outlook.com', none)).toMatchObject({ route: 'use_oauth', useProvider: null, imap: null });
+    expect((await lookUpMailSettings('riley@outlook.com', none, new Set(['microsoft']))).useProvider).toBe('microsoft');
     expect(await lookUpMailSettings('riley@icloud.com', none)).toMatchObject({ imap: { host: 'imap.mail.me.com' }, smtp: { host: 'smtp.mail.me.com', port: 587, security: 'starttls' } });
     expect(await lookUpMailSettings('riley@proton.me', none)).toMatchObject({ route: 'unsupported', provider: 'Proton Mail' });
     expect(none.asked).toEqual([]);
@@ -63,7 +65,7 @@ describe("the server's own mail-settings lookup", () => {
   it('knows who hosts a domain by its MX hosts', async () => {
     const workspace = await lookUpMailSettings('sales@acme.example', dns({ mx: { 'acme.example': ['aspmx.l.google.com.'] } }), new Set(['gmail']));
     expect(workspace).toMatchObject({ route: 'imap', provider: 'Google Workspace', source: 'mx', useProvider: 'gmail', imap: { host: 'imap.gmail.com' } });
-    expect(await lookUpMailSettings('sales@acme.example', dns({ mx: { 'acme.example': ['acme-example.mail.protection.outlook.com'] } }))).toMatchObject({ route: 'use_oauth', provider: 'Microsoft 365', useProvider: 'microsoft' });
+    expect(await lookUpMailSettings('sales@acme.example', dns({ mx: { 'acme.example': ['acme-example.mail.protection.outlook.com'] } }))).toMatchObject({ route: 'use_oauth', provider: 'Microsoft 365', useProvider: null });
     expect(await lookUpMailSettings('sales@acme.example', dns({ mx: { 'acme.example': ['in1-smtp.messagingengine.com'] } }))).toMatchObject({ provider: 'Fastmail', imap: { host: 'imap.fastmail.com' } });
   });
 

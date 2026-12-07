@@ -1,3 +1,4 @@
+import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { FileTooLargeError, StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { Author, StorageNode, StorageVersion } from '../../storage/lib/storage.types.js';
@@ -22,6 +23,8 @@ export interface FileEntry {
   mediaType?: string | null;
   updatedAt: string;
   updatedBy: string;
+  /** Its page in the app, when the server knows its address: agents link what they mention with it. */
+  url?: string;
 }
 
 /** What write_file (and convert_document) saves: text, or bytes with their media type. */
@@ -38,14 +41,20 @@ export function describeAuthor(author: Author | undefined): string {
   return author.agent ? `${author.agent.name} for ${author.name}` : author.name;
 }
 
-function entry(node: StorageNode): FileEntry {
+function entry(node: StorageNode, links: WorkspaceLinks | null): FileEntry {
   return {
     path: node.path,
     kind: node.kind,
     ...(node.kind === 'file' ? { size: node.size ?? null, version: node.version ?? null, mediaType: node.mediaType ?? null } : {}),
     updatedAt: node.updatedAt,
     updatedBy: describeAuthor(node.updatedBy),
+    ...urlOf(node, links),
   };
+}
+
+/** `url`: a file's or a folder's page in the app (a design's and a project's folder too), or nothing. */
+function urlOf(node: Pick<StorageNode, 'id' | 'name'>, links: WorkspaceLinks | null): { url?: string } {
+  return links ? { url: links.file(node) } : {};
 }
 
 const depthOf = (path: string) => pathSegments(path).length;
@@ -93,30 +102,49 @@ export class WorkspaceFiles {
    */
   seesImages = true;
 
+  /**
+   * Where items' links in the app come from: listings, reads and writes then give each file and
+   * folder its `url`. Set by the MCP controller; without it, answers have no `url`.
+   */
+  links: WorkspaceLinksSource | null = null;
+
   constructor(private readonly storage: StorageSession) {}
 
   /** Up to MAX_ENTRIES nodes `depth` levels below a folder, from the storage service's listing. */
   async listFiles(input: { path?: string; depth?: number }) {
     const path = normalizePath(input.path);
     const depth = Math.min(Math.max(input.depth ?? 2, 1), 5);
+    const links = await linksFrom(this.links);
     let base: StorageNode | null = null;
     if (path !== '/') {
       base = await this.storage.resolve(path).catch((error) => explain(error, path));
       if (!base) throw new ToolError(`Nothing at ${path}. Use list_files with path "/" to see the team folders.`);
-      if (base.kind === 'file') return { path: base.path, entries: [entry(base)], truncated: false };
+      if (base.kind === 'file') return { path: base.path, entries: [entry(base, links)], truncated: false };
     }
     const listing = await this.storage
       .list({ ...(base ? { under: base.id } : {}), depth, limit: MAX_ENTRIES })
       .catch((error) => explain(error, path));
     // The service lists the shallowest first, so a cut keeps the top levels; shown as a tree reads.
-    return { path: base?.path ?? '/', depth, entries: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
+    return {
+      path: base?.path ?? '/',
+      depth,
+      ...(base ? urlOf(base, links) : {}),
+      entries: listing.nodes.map((node) => entry(node, links)).sort(byPath),
+      truncated: listing.truncated,
+    };
   }
 
   async readFile(input: { path: string; version?: number }) {
     const path = normalizePath(input.path);
-    const node = await this.file(path);
+    const [node, links] = await Promise.all([this.file(path), linksFrom(this.links)]);
+    const read = await this.read(node, path, input.version);
+    return links ? { ...read, meta: { ...read.meta, ...urlOf(node, links) } } : read;
+  }
+
+  /** read_file's answer for a file: its details, and its text, its image or a note. */
+  private async read(node: StorageNode, path: string, version: number | undefined) {
     // Read a version by its number, so the content is the one whose size is checked here.
-    const wanted = await this.versionOf(node, input.version);
+    const wanted = await this.versionOf(node, version);
     // An image comes back as an image (contracts/agent-runs.md, "Images in a run"); a file that
     // isn't one after all reads on as below.
     if (maybeImage(node.path, wanted.mediaType)) {
@@ -183,7 +211,7 @@ export class WorkspaceFiles {
     const text = typeof input.content === 'string' ? input.content : null;
     const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
     const { parent, name } = splitPath(path);
-    const existing = await this.storage.resolve(path).catch((error) => explain(error, path));
+    const [existing, links] = await Promise.all([this.storage.resolve(path).catch((error) => explain(error, path)), linksFrom(this.links)]);
 
     if (existing) {
       if (existing.kind === 'folder') throw new ToolError(`${existing.path} is a folder.`);
@@ -201,6 +229,7 @@ export class WorkspaceFiles {
           size: saved.version.size,
           created: false,
           ...taskProblem(saved.node.path, text),
+          ...urlOf(saved.node, links),
         };
       } catch (error) {
         if (error instanceof StorageError && error.status === 409) throw this.conflict(existing.path, baseVersion, error.current);
@@ -220,6 +249,7 @@ export class WorkspaceFiles {
         size: created.version.size,
         created: true,
         ...taskProblem(created.node.path, text),
+        ...urlOf(created.node, links),
       };
     } catch (error) {
       if (error instanceof StorageError && error.status === 409) {
@@ -233,8 +263,8 @@ export class WorkspaceFiles {
   async searchFiles(input: { query: string }) {
     const query = input.query.trim();
     if (!query) throw new ToolError('Search for part of a file or folder name.');
-    const listing = await this.storage.list({ match: query, limit: MAX_MATCHES }).catch((error) => explain(error, '/'));
-    return { query: input.query, matches: listing.nodes.map(entry).sort(byPath), truncated: listing.truncated };
+    const [listing, links] = await Promise.all([this.storage.list({ match: query, limit: MAX_MATCHES }).catch((error) => explain(error, '/')), linksFrom(this.links)]);
+    return { query: input.query, matches: listing.nodes.map((node) => entry(node, links)).sort(byPath), truncated: listing.truncated };
   }
 
   /**
@@ -348,29 +378,92 @@ export class WorkspaceFiles {
 }
 
 /**
- * The files of a run kept to one folder (`writeScope`, contracts/onboarding.md): it reads as any
- * run of its person does, and writes and restores inside `folder` only.
+ * Where a run's writes through the MCP tools may go. Each part refuses on its own:
+ * - `folder`: a run kept to one folder (`writeScope`, contracts/onboarding.md) writes inside it only;
+ *   a fix run's is one file (`file: true`, contracts/agent-runs.md, "Fix with agent").
+ * - `helper`: a helper's scope (contracts/agent-swarms.md, "Scope"): inside its `write` paths, and its
+ *   `shared` files only through write_file with baseVersion.
+ * - `held`: a lead's own writes stay out of a working helper's `write` paths (`scope_held`).
+ */
+export interface WriteGuard {
+  folder?: { path: string; file?: boolean };
+  helper?: { write: string[]; shared: string[] };
+  /** The working helper whose scope holds a path, or null: read at each write, since helpers end meanwhile. */
+  held?: (path: string) => Promise<{ helper: string; path: string } | null>;
+  /** More of the guard, read at the first write only: a run's reads stay free of it (RunScopeService.writesOf). */
+  extra?: () => Promise<WriteGuard | null>;
+}
+
+/** How a write changes a file: a whole new version (write_file and convert_document), or a rewind (restore_version). */
+export type WriteKind = { kind: 'write'; baseVersion?: number } | { kind: 'restore' } | { kind: 'other' };
+
+/** "/A", "/A and /B", "/A, /B and /C". */
+function pathsWords(paths: readonly string[]): string {
+  if (paths.length <= 1) return paths[0] ?? 'nothing';
+  return `${paths.slice(0, -1).join(', ')} and ${paths.at(-1)}`;
+}
+
+/** Whether `path` is `folder` or inside it, regardless of case, at whole names. */
+function within(path: string, folder: string): boolean {
+  const p = path.toLowerCase();
+  const f = folder.toLowerCase().replace(/\/+$/, '');
+  return p === f || p.startsWith(`${f}/`);
+}
+
+/**
+ * Why a guard refuses a change to `input` (normalized), or null when it may go: the first part that
+ * refuses. Tool errors carry the contract's code (`scope_outside`, `scope_held`) for a helper and a lead.
+ */
+export async function guardRefusal(guard: WriteGuard, input: string, how: WriteKind = { kind: 'write' }): Promise<ToolError | null> {
+  const path = normalizePath(input);
+  const folder = guard.folder;
+  if (folder?.file && path !== folder.path) return new ToolError(`This run can only change ${folder.path}.`);
+  if (folder && !folder.file && !path.startsWith(`${folder.path}/`)) return new ToolError(`This run can only change files in ${folder.path}.`);
+  const scope = guard.helper;
+  if (scope) {
+    const written = scope.write.some((write) => within(path, write));
+    const shared = !written && scope.shared.some((file) => within(path, file));
+    if (!written && !shared) {
+      return new ToolError(`This helper may change only ${pathsWords(scope.write)}. Say what else needs changing in your summary.`, 'scope_outside');
+    }
+    // Shared files change only through write_file with baseVersion, a new version each time, never overwritten unseen.
+    if (shared && !(how.kind === 'write' && how.baseVersion !== undefined)) {
+      return new ToolError(
+        `${path} is shared with other helpers: change it only with write_file and the baseVersion you read, so nobody's change is overwritten.`,
+        'scope_outside',
+      );
+    }
+  }
+  const held = guard.held ? await guard.held(path) : null;
+  if (held) return new ToolError(`${held.path} is ${held.helper}'s until it ends. Change it once ${held.helper} ended, or ask it with message_helper.`, 'scope_held');
+  const more = guard.extra ? await guard.extra() : null;
+  return more ? guardRefusal(more, path, how) : null;
+}
+
+/**
+ * The files of a run whose writes are kept somewhere (WriteGuard): it reads as any run of its person
+ * does, and writes and restores only where its guard lets it.
  */
 export class ScopedWorkspaceFiles extends WorkspaceFiles {
-  constructor(
-    storage: StorageSession,
-    private readonly scopeFolder: string,
-  ) {
+  private readonly guard: WriteGuard;
+
+  constructor(storage: StorageSession, scope: { path: string; file?: boolean } | WriteGuard) {
     super(storage);
+    this.guard = 'path' in scope ? { folder: scope as { path: string; file?: boolean } } : scope;
   }
 
-  private inside(input: string): void {
-    const path = normalizePath(input);
-    if (!path.startsWith(`${this.scopeFolder}/`)) throw new ToolError(`This run can only change files in ${this.scopeFolder}.`);
+  private async inside(input: string, how: WriteKind): Promise<void> {
+    const refusal = await guardRefusal(this.guard, input, how);
+    if (refusal) throw refusal;
   }
 
   override async writeFile(input: WriteFileInput) {
-    this.inside(input.path);
+    await this.inside(input.path, { kind: 'write', ...(input.baseVersion !== undefined ? { baseVersion: input.baseVersion } : {}) });
     return super.writeFile(input);
   }
 
   override async restoreVersion(input: { path: string; version: number }) {
-    this.inside(input.path);
+    await this.inside(input.path, { kind: 'restore' });
     return super.restoreVersion(input);
   }
 }

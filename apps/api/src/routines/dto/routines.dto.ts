@@ -36,6 +36,8 @@ import {
   type FiringKind,
   type FiringStatus,
   LIMITS,
+  NOTICE_REASONS,
+  type NoticeReason,
   PAUSED_REASONS,
   type PausedReason,
   SKIP_REASONS,
@@ -47,6 +49,7 @@ import {
   PLUGIN_EVENTS,
 } from '../lib/routine-types.js';
 import { GITHUB_TRIGGER_EVENTS } from '../../github/lib/github-types.js';
+import { CombinedIntoDto, RoutineKeeperDto, RoutineKeeperInputDto, RoutineLaneDto, RoutineLaneInputDto, RoutineResultDto } from './routine-lanes.dto.js';
 
 /** What `on` takes: changes for event triggers, GitHub's events for GitHub triggers. */
 const TRIGGER_ON = [...EVENT_KINDS, ...GITHUB_TRIGGER_EVENTS];
@@ -223,12 +226,32 @@ export class PluginConditionDto {
 }
 
 export class RoutineLimitsInputDto {
+  @ApiPropertyOptional({ minimum: 1, maximum: LIMITS.maxLanesAtOnce, default: LIMITS.defaultLanesAtOnce, description: 'Lane runs going at once, at most (contracts/routines.md, "Lanes").' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(LIMITS.maxLanesAtOnce)
+  maxLanesAtOnce?: number;
+
   @ApiPropertyOptional({ minimum: 1, maximum: LIMITS.maxRunsPerDay, default: LIMITS.defaultRunsPerDay })
   @IsOptional()
   @IsInt()
   @Min(1)
   @Max(LIMITS.maxRunsPerDay)
   maxRunsPerDay?: number;
+
+  @ApiPropertyOptional({
+    minimum: 0,
+    maximum: LIMITS.maxHelpers,
+    default: 0,
+    description:
+      "Agents each of its runs may start, at most the workspace's `helpers.routines.maxPerLead` (contracts/routines.md, \"Agents its runs start\"). 0 turns them off.",
+  })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(LIMITS.maxHelpers)
+  maxHelpers?: number;
 }
 
 export class CreateRoutineDto {
@@ -292,6 +315,21 @@ export class CreateRoutineDto {
   @ValidateNested()
   @Type(() => RoutineLimitsInputDto)
   limits?: RoutineLimitsInputDto;
+
+  @ApiPropertyOptional({ type: RoutineLaneInputDto, isArray: true, maxItems: LIMITS.lanes, description: 'One run per lane at each firing, each in its own team folder (contracts/routines.md, "Lanes").' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(LIMITS.lanes)
+  @ValidateNested({ each: true })
+  @Type(() => RoutineLaneInputDto)
+  lanes?: RoutineLaneInputDto[];
+
+  @ApiPropertyOptional({ type: RoutineKeeperInputDto, nullable: true, description: 'Who keeps what it makes, by when, and the backup (contracts/routines.md, "Keeper").' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => RoutineKeeperInputDto)
+  keeper?: RoutineKeeperInputDto | null;
 }
 
 export class UpdateRoutineDto {
@@ -360,6 +398,21 @@ export class UpdateRoutineDto {
   @ValidateNested()
   @Type(() => RoutineLimitsInputDto)
   limits?: RoutineLimitsInputDto;
+
+  @ApiPropertyOptional({ type: RoutineLaneInputDto, isArray: true, maxItems: LIMITS.lanes, description: 'One run per lane at each firing, each in its own team folder (contracts/routines.md, "Lanes").' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(LIMITS.lanes)
+  @ValidateNested({ each: true })
+  @Type(() => RoutineLaneInputDto)
+  lanes?: RoutineLaneInputDto[];
+
+  @ApiPropertyOptional({ type: RoutineKeeperInputDto, nullable: true, description: 'Who keeps what it makes, by when, and the backup (contracts/routines.md, "Keeper").' })
+  @IsOptional()
+  @ValidateIf((_, value) => value !== null)
+  @ValidateNested()
+  @Type(() => RoutineKeeperInputDto)
+  keeper?: RoutineKeeperInputDto | null;
 }
 
 export class ListRoutinesQueryDto {
@@ -437,7 +490,7 @@ export class RoutineFolderDto {
   @ApiProperty({ example: 'Spring launch' })
   name: string;
 
-  @ApiProperty({ example: '/Marketing/Spring launch' })
+  @ApiProperty({ example: '/Marketing/projects/Spring launch' })
   path: string;
 }
 
@@ -539,10 +592,10 @@ export class PluginTriggerAccountRefDto {
   @ApiProperty({ example: 'sales@acme.example' })
   handle: string;
 
-  @ApiProperty({ example: 'gmail' })
+  @ApiProperty({ example: 'imap' })
   provider: string;
 
-  @ApiProperty({ example: 'Gmail' })
+  @ApiProperty({ example: 'Email (IMAP)' })
   providerName: string;
 
   @ApiProperty({ example: 'connected', description: '`connected`, `needs_reconnect` or `disconnected`.' })
@@ -550,8 +603,14 @@ export class PluginTriggerAccountRefDto {
 }
 
 export class RoutineLimitsDto {
+  @ApiProperty({ example: 3 })
+  maxLanesAtOnce: number;
+
   @ApiProperty({ example: 24 })
   maxRunsPerDay: number;
+
+  @ApiProperty({ example: 0, description: 'Agents each of its runs may start; 0: none (contracts/routines.md, "Agents its runs start").' })
+  maxHelpers: number;
 }
 
 export class LastFiringDto {
@@ -613,6 +672,15 @@ export class RoutineDto {
 
   @ApiProperty({ type: RoutineLimitsDto })
   limits: RoutineLimitsDto;
+
+  @ApiProperty({ type: RoutineLaneDto, isArray: true, description: '`[]` for a routine without lanes.' })
+  lanes: RoutineLaneDto[];
+
+  @ApiProperty({ type: RoutineKeeperDto, nullable: true })
+  keeper: RoutineKeeperDto | null;
+
+  @ApiProperty({ type: CombinedIntoDto, nullable: true, description: 'The routine with lanes this copy was combined into.' })
+  combinedInto: CombinedIntoDto | null;
 
   @ApiProperty({ enum: ROUTINE_STATES })
   state: RoutineState;
@@ -750,6 +818,9 @@ export class FiringDto {
   })
   plugin: Record<string, unknown> | null;
 
+  @ApiProperty({ type: RoutineResultDto, isArray: true, nullable: true, description: 'One per lane (then `run` is null), or one for a routine with a keeper; null otherwise.' })
+  results: RoutineResultDto[] | null;
+
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
 }
@@ -783,8 +854,8 @@ export class InboxRoutineNoticeDto {
   @ApiProperty({ enum: ['routine_paused'] })
   kind: 'routine_paused';
 
-  @ApiProperty({ enum: PAUSED_REASONS })
-  reason: PausedReason;
+  @ApiProperty({ enum: NOTICE_REASONS })
+  reason: NoticeReason;
 
   @ApiProperty()
   message: string;
@@ -839,13 +910,13 @@ export class PluginTriggerAccountDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
 
-  @ApiProperty({ example: 'gmail' })
+  @ApiProperty({ example: 'imap' })
   provider: string;
 
-  @ApiProperty({ example: 'Gmail' })
+  @ApiProperty({ example: 'Email (IMAP)' })
   providerName: string;
 
-  @ApiProperty({ example: 'email', description: "W120's group: `email`, `dev_and_chat`, `social`, `commerce`, …" })
+  @ApiProperty({ example: 'email', description: "W120's group: `email`, `dev_and_chat`, `files_and_data`, …" })
   group: string;
 
   @ApiProperty({ example: 'sales@acme.example' })
@@ -863,7 +934,7 @@ export class PluginTriggerAccountDto {
   @ApiProperty({ type: String, nullable: true, example: 'Support only · Sales can’t use it' })
   why: string | null;
 
-  @ApiProperty({ example: 'Gmail · Acme’s · Sales can use it' })
+  @ApiProperty({ example: 'Email (IMAP) · Acme’s · Sales can use it' })
   line: string;
 
   @ApiProperty({ type: PluginTriggerEventDto, isArray: true })

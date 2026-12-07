@@ -73,6 +73,11 @@ describe('MCP task tools (e2e)', () => {
       'list_routines',
       'create_routine',
       'update_routine',
+      // contracts/product-api.md, "Pin, archive and delete", for keys and sign-ins: test/chat-pin-archive-delete.e2e-spec.ts covers these.
+      'list_chats',
+      'read_chat',
+      'update_chat',
+      'delete_chat',
       // contracts/design.md, "Comments": test/comments.e2e-spec.ts covers these.
       'list_comments',
       'add_comment',
@@ -106,6 +111,8 @@ describe('MCP task tools (e2e)', () => {
       'get_checks',
       'open_pull_request',
       'comment_on_pull_request',
+      // contracts/github.md, "Watching a pull request".
+      'watch_pull_request',
       // contracts/plugins.md, "Agent tools": run_plugin_api comes last, outside the rules gate's wrapping.
       'list_plugins',
       'find_plugin_apis',
@@ -114,6 +121,14 @@ describe('MCP task tools (e2e)', () => {
       'run_plugin_api',
       'get_instructions',
       'update_instructions',
+      // contracts/agent-swarms.md, "The MCP tools".
+      'start_helpers',
+      'list_helpers',
+      'get_helper',
+      'get_helper_result',
+      'wait_for_helpers',
+      'message_helper',
+      'stop_helper',
       'check_approval',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
@@ -132,7 +147,7 @@ describe('MCP task tools (e2e)', () => {
       assignee: { id: 'agent:claude-code', name: 'Claude Code' },
       team: 'Marketing',
       project: 'Spring launch',
-      path: '/Marketing/Spring launch/tasks/MKT-1 Draft launch emails.md',
+      path: '/Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md',
       version: 1,
       createdBy: 'Claude Code for Alex Morgan',
     });

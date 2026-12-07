@@ -5,6 +5,7 @@
 import { type ChatMapScope, chatMapScope } from '../../workspace-map/lib/chat-scope.js';
 import type { RootAccess } from '../../workspace-map/lib/view.js';
 import type { RootGrants, StorageAction } from '../../tokens/lib/access-token.js';
+import type { RunKind } from './run-types.js';
 
 /**
  * A run's narrowing, kept from its start. `roots` null: none. `shared`: a chat was shared, or a
@@ -38,13 +39,41 @@ export function teamNarrowing(personId: string, members: ReadonlyArray<{ userId:
 }
 
 /**
+ * What a helper's lead may read (contracts/access-token.md, "Run tokens"): the roots of its own
+ * narrowing, with a task lead's own folder, which its token always reads; null when the lead is
+ * narrowed to nothing (it reads every root its person can open).
+ */
+export function leadReads(narrowing: RunStorageNarrowing, ownRoot: string | null): string[] | null {
+  if (narrowing.roots === null) return null;
+  return [...new Set([...narrowing.roots, ...(ownRoot ? [ownRoot] : [])])].sort();
+}
+
+/**
+ * A helper's narrowing (contracts/access-token.md, "Run tokens", "A helper is narrowed twice"): the
+ * roots in both its team's narrowing and what its lead may read. `lead` null: its lead narrows
+ * nothing more. Its own task's folder is added to its tokens as for any task run (runTokenOptions).
+ */
+export function helperNarrowing(team: RunStorageNarrowing, lead: readonly string[] | null): RunStorageNarrowing {
+  if (lead === null) return team;
+  if (team.roots === null) return { shared: team.shared, roots: [...new Set(lead)].sort() };
+  const reads = new Set(lead);
+  return { shared: team.shared, roots: team.roots.filter((root) => reads.has(root)) };
+}
+
+/** A helper's app accounts (contracts/plugins.md, "Task runs"): those in both its team's set and its lead's usable accounts, in its team's order. */
+export function helperAccounts(team: readonly string[], lead: readonly string[]): string[] {
+  const usable = new Set(lead);
+  return team.filter((id) => usable.has(id));
+}
+
+/**
  * The options for a run's token. A task run writes the share root of its task's folder only, and
  * reads within its team's narrowing, its folder's root always included; a chat run writes nothing
  * (its files change through the MCP server's tools, with their approvals) and reads within its
  * narrowing.
  */
 export function runTokenOptions(
-  run: { kind: 'task' | 'chat' },
+  run: { kind: RunKind },
   input: { taskRoot?: string | null; narrowing?: RunStorageNarrowing | null },
 ): RunTokenOptions {
   const only = input.narrowing?.roots;

@@ -168,10 +168,10 @@ describe("what unlinking stops (W129b)", () => {
   it("counts accounts, routines, workspaces on cloud models and GitHub through the App", () => {
     const rows = stopRows(LINKED, USES);
     expect(rows.map((row) => row.title)).toEqual(["12 app accounts disconnect", "Runs on Otterflo Cloud models stop", "GitHub through Otterflo’s App is forgotten"]);
-    expect(rows[0]!.line).toBe("Revoked at Gmail, Slack and the rest within the hour. 3 routines pause.");
+    expect(rows[0]!.line).toBe("Revoked at Notion, Email (IMAP) and the rest within the hour. 3 routines pause.");
     expect(rows[1]!.line).toBe("At their next model call. 2 workspaces have no model key of their own.");
-    const one = stopRows({ ...LINKED, services: { ...LINKED.services, models: { ...LINKED.services.models, on: false }, github: { ...LINKED.services.github, on: false } } }, { ...USES, accounts: 1, providers: ["Gmail"], routines: 0 });
-    expect(one).toEqual([{ service: "plugins", title: "1 app account disconnects", line: "Revoked at Gmail within the hour." }]);
+    const one = stopRows({ ...LINKED, services: { ...LINKED.services, models: { ...LINKED.services.models, on: false }, github: { ...LINKED.services.github, on: false } } }, { ...USES, accounts: 1, providers: ["Notion"], routines: 0 });
+    expect(one).toEqual([{ service: "plugins", title: "1 app account disconnects", line: "Revoked at Notion within the hour." }]);
   });
 });
 

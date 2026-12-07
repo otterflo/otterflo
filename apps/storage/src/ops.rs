@@ -17,7 +17,7 @@ use crate::AppState;
 use crate::auth::{Access, Action, Grants, MoveTicket, TokenError};
 use crate::db::{self, FileState, NewNode, NewVersion, NodeRow, Stamp, VersionRow};
 use crate::error::{ApiError, ApiResult};
-use crate::model::{self, Author, ChangeKind, CommitResult, Event, Node, NodeKind};
+use crate::model::{self, Author, ChangeKind, CommitResult, Editor, Event, Node, NodeKind};
 use crate::names::{self, MAX_DEPTH};
 use crate::repo_folders;
 
@@ -322,6 +322,7 @@ pub async fn create_child(
                     content,
                     media_type,
                     restored_from: None,
+                    editors: &[],
                 },
                 stamp,
             )
@@ -424,6 +425,9 @@ pub struct SaveVersion<'a> {
     pub media_type: Option<&'a str>,
     /// Set for Rewind: the version whose content this is.
     pub restored_from: Option<i32>,
+    /// People who edited it together in a live page, most recent first (`contracts/live.md`,
+    /// "Flush"); empty for every other save.
+    pub editors: &'a [Editor],
 }
 
 pub async fn save_version(
@@ -468,6 +472,7 @@ pub async fn save_version(
             content: save.content,
             media_type: save.media_type,
             restored_from: save.restored_from,
+            editors: save.editors,
         },
         stamp,
     )

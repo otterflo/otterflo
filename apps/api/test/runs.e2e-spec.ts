@@ -136,6 +136,8 @@ describe('agent runs (e2e)', () => {
       runBudgetCaps: { member: 500, admin: 5_000, owner: 100_000 },
       // Posts and the session (contracts/agent-runs.md): off until an owner or admin turns it on.
       agentPosts: false,
+      // Runs that start runs (contracts/agent-swarms.md, "Limits"): the decided defaults.
+      helpers: { enabled: true, maxPerLead: 8, maxAtOnce: 4, maxDepth: 1, retries: 2, routines: { maxPerLead: 4, maxAtOnce: 2 }, plans: 'allowed' },
       agents: expect.arrayContaining([
         { id: 'otterflo', name: 'Otterflo', harness: 'otterflo', builtIn: true, enabled: true },
         { id: 'codex', name: 'Codex', harness: 'codex', builtIn: false, enabled: false },
@@ -154,6 +156,14 @@ describe('agent runs (e2e)', () => {
     const off = await owner.agent.patch(path).send({ defaultAgent: 'codex' }).expect(400);
     expect(off.body.error.message).toMatch(/Codex isn't available/);
     await owner.agent.patch(path).send({ defaultBudget: { maxCostCents: 0, maxMinutes: 10 } }).expect(400);
+    // Runs that start runs: a value left out stays, values above a column's most answer 400, null goes back to the defaults.
+    const limited = await owner.agent.patch(path).send({ helpers: { maxPerLead: 20, routines: { maxAtOnce: 3 }, plans: 'off' } }).expect(200);
+    expect(limited.body.helpers).toEqual({ enabled: true, maxPerLead: 20, maxAtOnce: 4, maxDepth: 1, retries: 2, routines: { maxPerLead: 4, maxAtOnce: 3 }, plans: 'off' });
+    const over = await owner.agent.patch(path).send({ helpers: { maxAtOnce: 17 } }).expect(400);
+    expect(over.body.error.message).toBe('helpers.maxAtOnce can be at most 16.');
+    await member.agent.patch(path).send({ helpers: { enabled: false } }).expect(403);
+    expect((await member.agent.get(path).expect(200)).body.helpers.maxPerLead).toBe(20);
+    expect((await owner.agent.patch(path).send({ helpers: null }).expect(200)).body.helpers).toMatchObject({ maxPerLead: 8, plans: 'allowed', routines: { maxAtOnce: 2 } });
     // Back to the built-in model, for the runs below.
     await owner.agent.patch(path).send({ defaultModel: null }).expect(200);
   });
@@ -266,6 +276,11 @@ describe('agent runs (e2e)', () => {
         run: { kind: 'chat', chatId, taskId: null, agent: { id: 'otterflo', name: 'Otterflo' } },
         // A local session's card names its agent here instead (contracts/agents-anywhere.md, "Attribution").
         agent: null,
+        // Not a card of an agent another run started (contracts/agent-swarms.md, "Approvals").
+        lead: null,
+        // Neither a start card nor a merge card (contracts/agent-swarms.md, "Approvals", "Asking the person").
+        start: null,
+        pullRequest: null,
       },
     ]);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/approvals`).expect(200)).body).toEqual([]);
@@ -527,6 +542,52 @@ describe('agent runs (e2e)', () => {
   };
   const storedEvents = async (runId: string) =>
     (await t.db.query('SELECT type, data FROM run_events WHERE run_id = $1 ORDER BY seq', [runId])).rows as Array<{ type: string; data: Record<string, unknown> }>;
+
+  it("stores and streams the agent's thinking, its whole plan and the paths its steps work on", async () => {
+    const runId = await chatRun();
+    await emit(runId, 'run.started', {});
+    await emit(runId, 'thought.delta', { text: 'The date test ' });
+    await emit(runId, 'thought.delta', { text: 'fails.' });
+    await emit(runId, 'plan.updated', { entries: [{ content: 'Run the tests', priority: 'high', status: 'in_progress' }, { content: 'Fix the dates', status: 'pending' }] });
+    await emit(runId, 'step.started', { stepId: 's1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit dates.ts', paths: ['/General/app/dates.ts', '/tmp/x', 'rel.md'] });
+    await emit(runId, 'step.finished', { stepId: 's1', status: 'ok', summary: 'Done', paths: ['/General/app/dates.ts'] });
+    await emit(runId, 'plan.updated', { entries: [{ content: 'Run the tests', status: 'completed' }, { content: 'Fix the dates', status: 'completed' }] });
+    // Not a plan: skipped, as any event whose data isn't valid.
+    await emit(runId, 'plan.updated', { entries: 'Fix the dates' });
+    await emit(runId, 'message.completed', { text: 'Fixed the dates.' });
+    await emit(runId, 'run.finished', { status: 'finished', summary: 'Fixed the dates.', usage: ZERO, changedFiles: [] });
+    await waitForStatus(runId, 'finished');
+    const events = await readEvents(runId);
+    expect(events.map((e) => e.event)).toEqual([
+      'run.started',
+      'thought.delta',
+      'thought.delta',
+      'plan.updated',
+      'step.started',
+      'step.finished',
+      'plan.updated',
+      'message.completed',
+      'run.finished',
+    ]);
+    expect(events[1]!.data).toEqual({ seq: 2, text: 'The date test ' });
+    expect(events[3]!.data).toEqual({
+      seq: 4,
+      entries: [
+        { content: 'Run the tests', status: 'in_progress' },
+        { content: 'Fix the dates', status: 'pending' },
+      ],
+    });
+    // A relative path isn't stored; `/tmp/x` is, but names no team folder, so no reader opens it.
+    const stored = await storedEvents(runId);
+    expect(stored[4]!.data).toMatchObject({ paths: ['/General/app/dates.ts', '/tmp/x'] });
+    expect(events[4]!.data).toEqual({ seq: 5, stepId: 's1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit dates.ts', paths: ['/General/app/dates.ts'] });
+    expect(events[5]!.data).toMatchObject({ stepId: 's1', status: 'ok', paths: ['/General/app/dates.ts'] });
+    expect(events[6]!.data).toMatchObject({ entries: [{ status: 'completed' }, { status: 'completed' }] });
+    // Thinking is never the run's message or summary.
+    expect(await run(runId)).toMatchObject({ summary: 'Fixed the dates.' });
+    const { rows } = await t.db.query(`SELECT content FROM chat_messages WHERE run_id = $1 AND role = 'assistant'`, [runId]);
+    expect(rows.map((row: { content: string }) => row.content)).toEqual(['Fixed the dates.']);
+  });
 
   it('stores an event with NUL and half an emoji, cleaned, and every event after it', async () => {
     const runId = await chatRun();

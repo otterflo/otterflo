@@ -8,6 +8,14 @@
 	<string>Otterflo</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleSymbolName</key>
+			<string>$(OTTERFLO_DRIVE_SYMBOL)</string>
+		</dict>
+	</dict>
 	<key>CFBundleIdentifier</key>
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
@@ -144,27 +152,75 @@
 				<key>Label</key>
 				<string>Kept on this Mac</string>
 			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).tasksFolder</string>
+				<key>Category</key>
+				<string>FolderBadge</string>
+				<key>BadgeImageType</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).badge.tasks</string>
+				<key>Label</key>
+				<string>Tasks</string>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).projectFolder</string>
+				<key>Category</key>
+				<string>FolderBadge</string>
+				<key>BadgeImageType</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).badge.project</string>
+				<key>Label</key>
+				<string>Project</string>
+			</dict>
+			<dict>
+				<key>Identifier</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).designFolder</string>
+				<key>Category</key>
+				<string>FolderBadge</string>
+				<key>BadgeImageType</key>
+				<string>$(PRODUCT_BUNDLE_IDENTIFIER).badge.design</string>
+				<key>Label</key>
+				<string>Design</string>
+			</dict>
 		</array>
 	</dict>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>
 			<key>UTTypeIdentifier</key>
-			<string>com.otterflo.design</string>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).badge.tasks</string>
 			<key>UTTypeDescription</key>
-			<string>Otterflo design</string>
+			<string>Tasks</string>
 			<key>UTTypeConformsTo</key>
 			<array>
-				<string>com.apple.package</string>
-				<string>public.composite-content</string>
+				<string>com.apple.icon-decoration.badge</string>
 			</array>
-			<key>UTTypeTagSpecification</key>
-			<dict>
-				<key>public.filename-extension</key>
-				<array>
-					<string>design</string>
-				</array>
-			</dict>
+			<key>UTTypeIconFile</key>
+			<string>badge-tasks.icns</string>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).badge.project</string>
+			<key>UTTypeDescription</key>
+			<string>Project</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.icon-decoration.badge</string>
+			</array>
+			<key>UTTypeIconFile</key>
+			<string>badge-project.icns</string>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).badge.design</string>
+			<key>UTTypeDescription</key>
+			<string>Design</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>com.apple.icon-decoration.badge</string>
+			</array>
+			<key>UTTypeIconFile</key>
+			<string>badge-design.icns</string>
 		</dict>
 	</array>
 </dict>

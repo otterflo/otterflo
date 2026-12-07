@@ -73,7 +73,8 @@ describe("moving", () => {
       nodes: [node({ id: "brief-2", name: "brief.md", parentId: "m-launch", rootId: "m" })],
       removed: [],
     });
-    expect(checkMove(state, "brief", "s")).toBe("Moving between team folders isn't available yet.");
+    // Into another team folder: allowed here; the API's move ticket decides (contracts/access-token.md).
+    expect(checkMove(state, "brief", "s")).toBeNull();
     expect(checkMove(state, "brief", "pipeline")).toBe("Drop it on a folder.");
     expect(checkMove(state, "brief", "m-launch")).toBe("“Launch” already has something named “brief.md”.");
     expect(checkMove(state, "m", "s")).toBe("Team folders stay at the top.");

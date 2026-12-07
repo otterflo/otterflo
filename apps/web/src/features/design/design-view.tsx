@@ -1,5 +1,6 @@
 import type { DesignOp } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,18 +10,23 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { KeepBar } from "@otterflo/ui/components/keep-bar";
-import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
 import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { cn } from "@otterflo/ui/lib/utils";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { Breadcrumb, SaveStatus } from "@/features/files/editor/file-bar";
 import { AgentBanner } from "./activity/agent-banner";
 import { useDesignActivity } from "./activity/use-activity";
+import { useDesignPresence } from "@/features/live/design-presence";
+import { DocPresence } from "@/features/live/doc-presence";
+import { useLiveSession } from "@/features/live/hooks";
+import { useDesignBuild } from "./activity/use-build";
+import { useFrameLoaders } from "./activity/use-frame-loaders";
 import { useDesignReview } from "./activity/use-review";
 import type { TextEditing } from "./canvas/artboard-host";
 import { withAssetUrls } from "./canvas/artboard-html";
@@ -45,10 +51,12 @@ import { engineFor, useDesign } from "./use-design";
 import.meta.glob("./*/register.ts", { eager: true });
 
 /*
- * A design open in Files (W105–W112, contracts/design.md): the file bar, the toolbar, the
- * Artboards and Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom
- * the Keep and Rewind bar and the plug-ins' bars. While an agent designs, an orange banner sits
- * over the canvas with Stop.
+ * A design open full width in Design (W105–W112, W136b; contracts/design.md, "Where a design
+ * opens"): the bar with the way back and the design's place, the toolbar, the Artboards and
+ * Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom the Keep and
+ * Rewind bar and the plug-ins' bars. While an agent designs, a banner with the halftone sea sits
+ * over the canvas with Stop, the sea moves beside the name of the artboard it writes, and the
+ * layers it writes build in as a dot screen.
  */
 
 const EMPTY: DesignSelection = { artboard: null, oids: [] };
@@ -56,11 +64,21 @@ const NARROW = 820;
 
 /**
  * Where each open design was left, for this page's life: the view and the selection come back
- * when its tab is shown again, or when the chat is shown or hidden beside it.
+ * when it is opened again, after a trip to Files or a chat.
  */
 const remembered = new Map<string, { view: Viewport; selection: DesignSelection }>();
 
-export function DesignView({ node }: { node: TreeNode }) {
+export function DesignView({
+  node,
+  leading,
+  onAncestor,
+}: {
+  node: TreeNode;
+  /** Before the design's place in the bar: the way back (designs/design-page.tsx). */
+  leading?: ReactNode;
+  /** A folder in the design's place was clicked: show it in Files. */
+  onAncestor?: (folder: TreeNode) => void;
+}) {
   const { session, state, design, css, fontsLoaded, readOnly, files } = useDesign(node);
   const controller = useMemo(() => new CanvasController(), []);
   const extensions = useMemo(() => designExtensions(), []);
@@ -84,6 +102,15 @@ export function DesignView({ node }: { node: TreeNode }) {
   }, [node.id, view, selection]);
 
   const activity = useDesignActivity(node.id);
+  // The live view: people's pointers and selections here, and agents at work here as present.
+  const designPresence = useDesignPresence(node.id, selection);
+  const live = useLiveSession();
+  useEffect(() => {
+    if (!live) return;
+    const source = `design:${node.id}`;
+    live.agents.setDesign(source, node.id, activity.runs);
+    return () => live.agents.setDesign(source, node.id, []);
+  }, [live, node.id, activity.runs]);
   const order = useMemo(() => state.artboards.map((artboard) => artboard.id), [state.artboards]);
   const review = useDesignReview(files, order);
 
@@ -112,7 +139,7 @@ export function DesignView({ node }: { node: TreeNode }) {
   }, [node.id, selection, state.artboards]);
   useEffect(() => () => setDesignFocus(node.id, null), [node.id]);
 
-  // Narrow (the chat or a task beside it): the canvas keeps the room, the layers panel goes.
+  // Narrow (a small window): the canvas keeps the room, the layers panel goes.
   useLayoutEffect(() => {
     const element = rootRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -426,6 +453,9 @@ export function DesignView({ node }: { node: TreeNode }) {
     () => new Set(activity.runs.flatMap((each) => ((each.current ?? each.last)?.artboard ? [(each.current ?? each.last)!.artboard!] : []))),
     [activity.runs],
   );
+  const frameLoaders = useFrameLoaders(designing);
+  // Only what an agent writes while the person watches builds: it starts once the design has drawn.
+  const build = useDesignBuild(node.id, state.loaded);
   const badges = useMemo(() => {
     const map = new Map<string, ArtboardBadge>();
     for (const id of review?.created ?? []) map.set(id, { kind: "new" });
@@ -466,16 +496,21 @@ export function DesignView({ node }: { node: TreeNode }) {
     >
       <Breadcrumb
         node={node}
-        className="border-b border-border pr-2 pl-4"
+        leading={leading}
+        onAncestor={onAncestor}
+        className={cn("border-b border-border pr-2", leading ? "pl-2" : "pl-4")}
         trailing={
           <>
+            {/* Who's here, and the follow chip (the live view). */}
+            <DocPresence nodeId={node.id} />
             {!readOnly ? <SaveStatus status={state.saveState} onRetry={state.saveState === "unsaved" ? () => session.flush() : undefined} /> : null}
             <span aria-hidden className="h-4 w-px bg-border" />
-            <label className="flex h-6 cursor-default items-center gap-1.5 rounded-sm pr-1.25 pl-1.5 text-xs font-medium text-foreground hover:bg-accent">
-              <Switch checked={htmlOpen} onCheckedChange={(checked) => setHtmlOpen(checked)} aria-label="HTML" />
-              HTML
-              <Kbd keys="shift+mod+m" size="xs" variant="quiet" />
-            </label>
+            <KeyTooltip keys="shift+mod+m">
+              <label className="flex h-6 cursor-default items-center gap-1.5 rounded-sm pr-1.5 pl-1.5 text-xs font-medium text-foreground hover:bg-accent">
+                <Switch checked={htmlOpen} onCheckedChange={(checked) => setHtmlOpen(checked)} aria-label="HTML" />
+                HTML
+              </label>
+            </KeyTooltip>
             <DropdownMenu>
               <Tooltip>
                 <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />} />}>
@@ -572,7 +607,12 @@ export function DesignView({ node }: { node: TreeNode }) {
               canvasClicks={extensions.canvasClicks}
               overlays={extensions.overlays}
               agents={activity.targets.map((target) => ({ artboard: target.artboard, oids: target.oids, name: target.run.agent.name }))}
+              people={designPresence.people}
+              onPointer={designPresence.setPointer}
               badges={badges}
+              frameLoaders={frameLoaders}
+              buildOf={build.phasesOf}
+              onArtboardDrawn={build.drawn}
               createArtboard={(rect) => void addArtboard(rect)}
               layoutKey={fontsLoaded}
               onPointerDownCapture={() => rootRef.current?.focus({ preventScroll: true })}

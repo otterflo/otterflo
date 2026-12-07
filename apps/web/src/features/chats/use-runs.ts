@@ -6,6 +6,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
 import { agentDisplayName } from "@/lib/agents";
+import { applyBranchUpdated } from "@/features/github/api";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { taskKeys } from "@/features/tasks/queries";
 import { chatKeys, chatsApi } from "./api";
@@ -37,6 +38,8 @@ export function runsStore(workspaceId: string, queryClient: QueryClient): RunsSt
         }
         if (change.type === "ended") {
           if (change.chatId) void queryClient.invalidateQueries({ queryKey: queryKeys.messages(change.chatId) });
+          // Its end-of-run push may have moved the chat's branches (contracts/github.md, "Chats").
+          if (change.chatId) applyBranchUpdated(queryClient, { workspaceId, chatId: change.chatId });
           void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspaceId) });
           void queryClient.invalidateQueries({ queryKey: chatKeys.allApprovals(workspaceId) });
           // A run that changed files is a review now (the API counts its changes once it ends).
@@ -82,7 +85,8 @@ export function useRun(runId: string | null | undefined, options: { follow?: boo
   const enabled = options.enabled ?? true;
   const id = runId ?? "";
   const subscribe = useCallback((listener: () => void) => (id ? store.subscribeRun(id, listener) : () => {}), [store, id]);
-  const state = useSyncExternalStore(subscribe, () => (id ? store.getRun(id) : NO_RUN));
+  const read = () => (id ? store.getRun(id) : NO_RUN);
+  const state = useSyncExternalStore(subscribe, read, read);
   useEffect(() => {
     if (!id || !enabled) return;
     return store.watch(id, { follow: options.follow });
@@ -92,7 +96,7 @@ export function useRun(runId: string | null | undefined, options: { follow?: boo
 
 export function useActiveRuns(): readonly ActiveRun[] {
   const store = useRunsStore();
-  return useSyncExternalStore(store.subscribeActive, store.getActiveRuns);
+  return useSyncExternalStore(store.subscribeActive, store.getActiveRuns, store.getActiveRuns);
 }
 
 /**

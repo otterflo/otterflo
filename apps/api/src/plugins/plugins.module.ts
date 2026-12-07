@@ -12,11 +12,15 @@ import { AccountsController, WorkspaceAccountsController } from './controllers/a
 import { CardMediaController } from './controllers/card-media.controller.js';
 import { ConnectFlowsController } from './controllers/connect-flows.controller.js';
 import { FakeConnectController } from './controllers/fake-connect.controller.js';
+import { PluginRequestsInboxController } from './controllers/plugin-requests-inbox.controller.js';
 import { PluginsController } from './controllers/plugins.controller.js';
 import { PluginAccountAccess } from './entities/plugin-account-access.entity.js';
+import { PluginAsk } from './entities/plugin-ask.entity.js';
 import { PluginAccount } from './entities/plugin-account.entity.js';
 import { PluginCall } from './entities/plugin-call.entity.js';
 import { PluginConnectFlow } from './entities/plugin-connect-flow.entity.js';
+import { PluginRequestDone } from './entities/plugin-request-done.entity.js';
+import { PluginRequest } from './entities/plugin-request.entity.js';
 import { CARD_MEDIA_FETCH_POLICY, DEFAULT_CARD_MEDIA_POLICY } from './lib/card-media.js';
 import { CardMediaService } from './services/card-media.service.js';
 import { ConnectFlowsService } from './services/connect-flows.service.js';
@@ -28,18 +32,21 @@ import { MailSettingsService } from './services/mail-settings.service.js';
 import { PluginAccountsService } from './services/plugin-accounts.service.js';
 import { PluginCallsService } from './services/plugin-calls.service.js';
 import { PluginEventsService } from './services/plugin-events.service.js';
+import { PluginRequestsService } from './services/plugin-requests.service.js';
+import { PluginsHomeService } from './services/plugins-home.service.js';
 import { PluginsListService } from './services/plugins-list.service.js';
 
 /**
  * Plugins (contracts/plugins.md): app accounts through Otterflo Cloud's connect service (or IMAP
  * mailboxes on Otterflo's own client), the umbrella list and catalog, connect flows, the agent
  * tools' calls with their write cards, and the connect service's events from the cloud module's
- * reader. Databases (SourcesModule) and GitHub (GithubModule) keep their modules; their routes are
- * under /plugins too.
+ * reader, and the Plugins activity's home (Lately, agents' asks, members' requests to an admin).
+ * Databases (SourcesModule) and GitHub (GithubModule) keep their modules; their routes are under
+ * /plugins too.
  */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, Run]),
+    TypeOrmModule.forFeature([PluginAccount, PluginAccountAccess, PluginConnectFlow, PluginCall, PluginOwnerTag, PluginAsk, PluginRequest, PluginRequestDone, Run]),
     CloudModule,
     WorkspacesModule,
     TasksModule,
@@ -55,6 +62,7 @@ import { PluginsListService } from './services/plugins-list.service.js';
     ConnectFlowsController,
     FakeConnectController,
     CardMediaController,
+    PluginRequestsInboxController,
   ],
   providers: [
     ConnectService,
@@ -66,6 +74,8 @@ import { PluginsListService } from './services/plugins-list.service.js';
     PluginCallsService,
     PluginEventsService,
     PluginsListService,
+    PluginsHomeService,
+    PluginRequestsService,
     // Images on write cards (lib/card-media.ts): the e2e tests point the fetcher at a local server.
     { provide: CARD_MEDIA_FETCH_POLICY, useValue: DEFAULT_CARD_MEDIA_POLICY },
     CardMediaService,

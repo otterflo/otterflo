@@ -189,6 +189,25 @@ describe("a run's events", () => {
     expect(view.status).toBe("finished");
     expect(view.approvals[0]?.resolved?.status).toBe("canceled");
   });
+
+  it("follows the agent's thinking and its plan, as a chat does", () => {
+    const thinking = play([
+      ["run.started", { seq: 1, run: { id: "run-1" } }],
+      ["thought.delta", { seq: 2, text: "Read the brief first." }],
+      ["plan.updated", { seq: 3, entries: [{ content: "Read the brief", status: "in_progress" }, { content: "Write the FAQ", status: "pending" }] }],
+    ]);
+    expect(thinking).toMatchObject({ status: "running", thinking: true });
+    expect(thinking.plan).toEqual([
+      { content: "Read the brief", status: "in_progress" },
+      { content: "Write the FAQ", status: "pending" },
+    ]);
+    // Doing something else ends the thinking; the plan stays until the next one.
+    const acting = play([["step.started", { seq: 4, stepId: "s1", tool: { name: "read", server: "sandbox" }, title: "Read brief.md", paths: ["/Marketing/brief.md"] }]], thinking);
+    expect(acting).toMatchObject({ thinking: false, plan: thinking.plan });
+    expect(acting.steps[0]).toMatchObject({ paths: ["/Marketing/brief.md"] });
+    // A plan hidden from the reader shows none.
+    expect(play([["plan.updated", { seq: 5, hidden: true, sources: ["Finance"] }]], acting).plan).toBeNull();
+  });
 });
 
 describe("task text", () => {

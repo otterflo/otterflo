@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { ASK_ONLY_TOOLS, defaultRule, NO_ASK_TOOLS, ruleForTool, rulesTaken, settleNoAskTools, TOOL_CATALOG, TOOL_GROUPS, type ToolInfo, toolsByGroup } from '../tool-catalog.js';
+import {
+  ASK_ONLY_TOOLS,
+  BUTTON_TOOLS,
+  DECISION_TOOLS,
+  defaultRule,
+  HELPER_TOOLS,
+  NO_ASK_TOOLS,
+  OWN_BRANCH_TOOLS,
+  ruleForTool,
+  ruleKeyOf,
+  rulesTaken,
+  settleNoAskTools,
+  TOOL_CATALOG,
+  TOOL_GROUPS,
+  type ToolInfo,
+  toolsByGroup,
+} from '../tool-catalog.js';
 
 describe('tool groups for the agent rules page', () => {
   it('lists every tool once, by group, in the page order, leaving out empty groups', () => {
@@ -7,7 +23,7 @@ describe('tool groups for the agent rules page', () => {
     expect(tools.map((tool) => tool.tool).sort()).toEqual(TOOL_CATALOG.map((tool) => tool.tool).sort());
     const groups = [...new Set(tools.map((tool) => tool.group.id))];
     // Nothing moves, renames or deletes yet, so that group is left out.
-    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect(groups).toEqual(['read', 'write', 'design', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.map((tool) => [tool.tool, tool.group.title])).toEqual([
       ['list_files', 'Read files and tasks'],
       ['read_file', 'Read files and tasks'],
@@ -36,6 +52,7 @@ describe('tool groups for the agent rules page', () => {
       ['get_pull_request', 'Read files and tasks'],
       ['get_checks', 'Read files and tasks'],
       ['write_file', 'Write files'],
+      ['fix_file', 'Write files'],
       ['convert_document', 'Write files'],
       ['add_comment', 'Edit designs'],
       ['reply_comment', 'Edit designs'],
@@ -66,15 +83,30 @@ describe('tool groups for the agent rules page', () => {
       ['list_routines', 'Routines'],
       ['create_routine', 'Routines'],
       ['update_routine', 'Routines'],
+      ['list_chats', 'Chats'],
+      ['read_chat', 'Chats'],
+      ['update_chat', 'Chats'],
+      ['delete_chat', 'Chats'],
       ['update_instructions', 'Change agent instructions'],
       ['shell', 'Run shell commands'],
       ['edit', 'Edit code'],
       ['git_push', 'GitHub'],
       ['open_pull_request', 'GitHub'],
       ['comment_on_pull_request', 'GitHub'],
+      ['watch_pull_request', 'GitHub'],
+      ['merge_pull_request', 'GitHub'],
       ['use_secret', 'Use secrets'],
       ['webfetch', 'Fetch web pages'],
       ['post_message', 'Post to people'],
+      ['ask_person', 'Post to people'],
+      ['close_card', 'Post to people'],
+      ['start_helpers', 'Start and manage agents'],
+      ['list_helpers', 'Start and manage agents'],
+      ['get_helper', 'Start and manage agents'],
+      ['get_helper_result', 'Start and manage agents'],
+      ['wait_for_helpers', 'Start and manage agents'],
+      ['message_helper', 'Start and manage agents'],
+      ['stop_helper', 'Start and manage agents'],
     ]);
   });
 
@@ -89,6 +121,7 @@ describe('tool groups for the agent rules page', () => {
       'Query data sources',
       'Use plugins',
       'Routines',
+      'Chats',
       'Change agent instructions',
       'Run shell commands',
       'Edit code',
@@ -96,10 +129,11 @@ describe('tool groups for the agent rules page', () => {
       'Use secrets',
       'Fetch web pages',
       'Post to people',
+      'Start and manage agents',
     ]);
     const mover: ToolInfo = { tool: 'move_file', title: 'Move a file', source: 'otterflo', readOnly: false, group: 'move' };
     const tools = toolsByGroup([...TOOL_CATALOG, mover]);
-    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post']);
+    expect([...new Set(tools.map((tool) => tool.group.id))]).toEqual(['read', 'write', 'design', 'move', 'restore', 'tasks', 'data', 'plugins', 'routines', 'chats', 'instructions', 'shell', 'code', 'git', 'secrets', 'web', 'post', 'helpers']);
     expect(tools.find((tool) => tool.tool === 'move_file')?.group).toEqual({ id: 'move', title: 'Move, rename and delete' });
   });
 
@@ -129,6 +163,13 @@ describe('tool groups for the agent rules page', () => {
       ['ask', 'allowed/ask/off'],
       ['ask', 'allowed/ask/off'],
     ]);
+    // Chats (contracts/product-api.md, "Pin, archive and delete"): reading runs, pins and archives are the person's own, deleting asks.
+    expect([shown.list_chats, shown.read_chat, shown.update_chat, shown.delete_chat]).toEqual([
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['allowed', 'allowed/ask/off'],
+      ['ask', 'ask/off'],
+    ]);
     // Comments (contracts/design.md): listing reads; writing them is in the design group, Allowed by default.
     expect([shown.list_comments, shown.add_comment, shown.reply_comment, shown.resolve_comment]).toEqual([
       ['allowed', 'allowed/ask/off'],
@@ -145,6 +186,18 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('design_write_html', { '*': 'off' }, false)).toBe('off');
   });
 
+  it('takes only Allowed or Off for fix_file, Allowed when nothing is set, and Ask reads as Allowed', () => {
+    // contracts/agent-runs.md, "Fix with agent": the button is the person's ask, so it never makes a card.
+    expect([...BUTTON_TOOLS]).toEqual(['fix_file']);
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
+    expect(shown.fix_file).toEqual(['write', 'allowed', 'allowed/off']);
+    expect(ruleForTool('fix_file', {}, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { '*': 'ask' }, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { fix_file: 'ask' }, false)).toBe('allowed');
+    expect(ruleForTool('fix_file', { fix_file: 'off' }, false)).toBe('off');
+    expect(ruleForTool('fix_file', { '*': 'off' }, false)).toBe('off');
+  });
+
   it("settles webfetch in a run's rules: Off unless a rule allows it, never Ask", () => {
     expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
     expect(settleNoAskTools({ '*': 'ask', write_file: 'allowed' })).toEqual({ '*': 'ask', write_file: 'allowed', webfetch: 'off' });
@@ -159,8 +212,21 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('shell', {}, false)).toBe('ask');
   });
 
+  it('lets pushes and watching run with no rule; opening and commenting on a pull request ask (contracts/github.md, "The push rule")', () => {
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, tool.default]));
+    expect(shown).toMatchObject({ git_push: 'allowed', watch_pull_request: 'allowed', open_pull_request: 'ask', comment_on_pull_request: 'ask' });
+    expect([...OWN_BRANCH_TOOLS]).toEqual(['open_pull_request']);
+    expect(ruleForTool('git_push', {}, false)).toBe('allowed');
+    // A rule a person or the workspace saved stays as it is.
+    expect(ruleForTool('git_push', { git_push: 'ask' }, false)).toBe('ask');
+    expect(ruleForTool('git_push', { git_push: 'off' }, false)).toBe('off');
+    expect(ruleForTool('git_push', { '*': 'ask' }, false)).toBe('ask');
+    // Runs' rules don't write it out: the runner's default is the same (apps/runner/src/rules.rs).
+    expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+  });
+
   it('takes only Ask or Off for use_secret: secrets in chats ask each time (contracts/secrets.md)', () => {
-    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret']);
+    expect([...ASK_ONLY_TOOLS]).toEqual(['use_secret', 'delete_chat', 'merge_pull_request']);
     expect(rulesTaken('use_secret')).toEqual(['ask', 'off']);
     expect(defaultRule('use_secret', false)).toBe('ask');
     expect(ruleForTool('use_secret', {}, false)).toBe('ask');
@@ -171,5 +237,43 @@ describe('tool groups for the agent rules page', () => {
     expect(ruleForTool('use_secret', { '*': 'allowed', use_secret: 'off' }, false)).toBe('off');
     // Runs' rules don't list it: the API applies it to the context's secrets.
     expect(settleNoAskTools({})).toEqual({ webfetch: 'off' });
+  });
+
+  it('takes only Ask or Off for delete_chat: Full access or a `*` of Allowed never skips its card', () => {
+    expect(rulesTaken('delete_chat')).toEqual(['ask', 'off']);
+    expect(defaultRule('delete_chat', false)).toBe('ask');
+    expect(ruleForTool('delete_chat', {}, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { delete_chat: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('delete_chat', { delete_chat: 'off' }, false)).toBe('off');
+    expect(toolsByGroup().find((tool) => tool.tool === 'delete_chat')).toMatchObject({ default: 'ask', takes: ['ask', 'off'] });
+  });
+  it("starts agents only when asked; reads, messages and stops them by default (contracts/agent-swarms.md, \"The MCP tools\")", () => {
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
+    expect(shown.start_helpers).toEqual(['helpers', 'ask', 'allowed/ask/off']);
+    for (const tool of ['list_helpers', 'get_helper', 'get_helper_result', 'wait_for_helpers', 'message_helper', 'stop_helper']) {
+      expect(shown[tool], tool).toEqual(['helpers', 'allowed', 'allowed/ask/off']);
+    }
+    // Accept edits doesn't cover a start; Full access does (a `*` of Allowed).
+    expect(ruleForTool('start_helpers', { write_file: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('start_helpers', { '*': 'allowed' }, false)).toBe('allowed');
+    expect(ruleForTool('message_helper', { '*': 'ask' }, false)).toBe('ask');
+    expect(HELPER_TOOLS.map((tool) => tool.title)).toEqual(['Start agents', 'List agents', 'Get an agent', "Get an agent's result", 'Wait for agents', 'Message an agent', 'Stop an agent']);
+    // Screens say agents, never helpers.
+    expect(HELPER_TOOLS.every((tool) => !/helper/i.test(tool.title))).toBe(true);
+  });
+
+  it('asks the person and closes a card by default; a merge takes Ask or Off only, and ask_to_merge follows it', () => {
+    const shown = Object.fromEntries(toolsByGroup().map((tool) => [tool.tool, [tool.group.id, tool.default, tool.takes.join('/')]]));
+    expect(shown.ask_person).toEqual(['post', 'allowed', 'allowed/ask/off']);
+    expect(shown.close_card).toEqual(['post', 'allowed', 'allowed/ask/off']);
+    expect(shown.merge_pull_request).toEqual(['git', 'ask', 'ask/off']);
+    expect(ruleKeyOf('ask_to_merge')).toBe('merge_pull_request');
+    expect(ruleKeyOf('write_file')).toBe('write_file');
+    // Otterflo never merges on its own: neither Full access nor an Allowed rule skips the card.
+    expect(ruleForTool('merge_pull_request', { '*': 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('merge_pull_request', { merge_pull_request: 'allowed' }, false)).toBe('ask');
+    expect(ruleForTool('merge_pull_request', { merge_pull_request: 'off' }, false)).toBe('off');
+    expect(DECISION_TOOLS.map((tool) => tool.tool)).toEqual(['ask_person', 'close_card', 'merge_pull_request']);
   });
 });

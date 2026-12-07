@@ -4,6 +4,8 @@
 use std::path::PathBuf;
 
 use super::AppState;
+use crate::folders::git::Git;
+use crate::mac_runs::repos::RepoHome;
 
 impl AppState {
     /// The signed-in account with this workspace: the one named, else the active one first.
@@ -20,5 +22,19 @@ impl AppState {
     /// workspace folder.
     pub(crate) async fn workspace_root(&self, id: &str) -> Option<PathBuf> {
         self.place(id).await.ok().flatten()
+    }
+
+    /// Where the workspace's repos are on this Mac (contracts/github.md, "On a Mac"): a drive's
+    /// clones in `~/Otterflo/.repos/<name>`, else its workspace folder's repo folders.
+    pub(crate) async fn repo_home(&self, id: &str) -> Option<RepoHome> {
+        if let Some(domain) = self.domain(id).await.ok().flatten() {
+            return RepoHome::for_drive(&domain.path, self.drive_repos.repos_root());
+        }
+        self.folder_root(id).map(|folder| RepoHome::for_folder(&folder))
+    }
+
+    /// The person's own git, as the repo folders use it.
+    pub(crate) async fn person_git(&self) -> Option<Git> {
+        self.folders.shared().git().await
     }
 }

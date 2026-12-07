@@ -16,6 +16,20 @@ export const PLUGIN_CALL_TOOLS: ReadonlySet<string> = new Set(['run_plugin_api',
 /** The step the API records for `plugin.used` in `run_roots` (`ref`). */
 export const PLUGIN_USE_REF = 'plugin';
 
+/**
+ * The step the API records in `run_roots` (`ref`) for what a run read of the agents it started:
+ * `run.woken` and a `get_helper_result` step count as using what they used (contracts/chat-sharing.md,
+ * "Hidden parts").
+ */
+export const HELPER_USE_REF = 'helpers';
+
+/**
+ * The `run_roots` rows (as `rr`) whose accounts hide what follows them: a call's own record
+ * (`plugin.used`), a write card's account, and what a run read of the agents it started. A plugin
+ * step's own guess (every account, when its input didn't say) hides only that step.
+ */
+export const ACCOUNT_USE_ROWS = `(rr."kind" = 'approval' OR rr."ref" IN ('${PLUGIN_USE_REF}', '${HELPER_USE_REF}'))`;
+
 /** The name shown for an account that no longer exists. */
 export const GONE_ACCOUNT = 'a removed account';
 
@@ -217,7 +231,7 @@ export async function taskRunsHiddenFrom(query: RunQuery, readerId: string, runs
     `SELECT DISTINCT rr."run_id", p."account", a."owner_kind", a."owner_user_id"
        FROM "run_roots" rr CROSS JOIN LATERAL unnest(rr."plugins") AS p("account")
        LEFT JOIN "plugin_accounts" a ON a."id" = p."account"
-      WHERE rr."run_id" = ANY($1::uuid[]) AND (rr."kind" = 'approval' OR rr."ref" = '${PLUGIN_USE_REF}')`,
+      WHERE rr."run_id" = ANY($1::uuid[]) AND ${ACCOUNT_USE_ROWS}`,
     [tasks.map((run) => run.id)],
   )) as Array<{ run_id: string; account: string; owner_kind: string | null; owner_user_id: string | null }>;
   const person = new Map(tasks.map((run) => [run.id, run.startedBy]));

@@ -5,13 +5,19 @@ import { MyFilesModule } from '../my-files/my-files.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SharingModule } from '../sharing/sharing.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
+import { SessionsModule } from '../sessions/sessions.module.js';
 import { TokensModule } from '../tokens/tokens.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ChatsController } from './controllers/chats.controller.js';
 import { ChatFilesService } from './services/chat-files.service.js';
 import { ChatPostsService } from './services/chat-posts.service.js';
+import { ChatSweepService } from './services/chat-sweep.service.js';
+import { ChatToolsService } from './services/chat-tools.service.js';
 import { ChatsService } from './services/chats.service.js';
+import { ChatLeads } from './services/chat-leads.js';
+import { ChatAnswers } from './services/chat-answers.js';
+import { ChatMark } from './entities/chat-mark.entity.js';
 import { ChatMember } from './entities/chat-member.entity.js';
 import { ChatMessage } from './entities/chat-message.entity.js';
 import { Chat } from './entities/chat.entity.js';
@@ -19,7 +25,7 @@ import { Chat } from './entities/chat.entity.js';
 /** Chats, their messages and their sharing (contracts/chat-sharing.md). */
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Chat, ChatMessage, ChatMember, User]),
+    TypeOrmModule.forFeature([Chat, ChatMessage, ChatMember, ChatMark, User]),
     WorkspacesModule,
     RunsModule,
     AgentSettingsModule,
@@ -30,12 +36,17 @@ import { Chat } from './entities/chat.entity.js';
     SearchIndexModule,
     // Attaching from the person's own My files, and From chats (contracts/product-api.md).
     MyFilesModule,
+    // Deleting a chat ends its sessions (contracts/product-api.md, "Pin, archive and delete").
+    SessionsModule,
   ],
   controllers: [ChatsController],
   // ChatPostsService: post_message on the MCP server (contracts/agent-runs.md, "Posts and the session").
   // ChatFilesService: a chat's own files (contracts/product-api.md, "Pasting and dropping files into a message").
-  providers: [ChatsService, ChatPostsService, ChatFilesService],
+  // ChatToolsService: list_chats, read_chat, update_chat and delete_chat on the MCP server (contracts/product-api.md, "Pin, archive and delete").
+  // ChatSweepService: finishes deletions (contracts/product-api.md, "Pin, archive and delete").
+  // ChatLeads and ChatAnswers: the swarms and decision cards modules set them (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
+  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService, ChatSweepService, ChatLeads, ChatAnswers],
   // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
-  exports: [ChatPostsService, ChatsService, ChatFilesService],
+  exports: [ChatPostsService, ChatsService, ChatFilesService, ChatToolsService, ChatLeads, ChatAnswers],
 })
 export class ChatsModule {}

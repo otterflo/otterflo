@@ -25,7 +25,7 @@ import {
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tabs, TabsList, TabsTrigger } from "@otterflo/ui/components/tabs";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
@@ -55,6 +55,8 @@ import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at, idFromSlug, namedParam } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { firstName } from "@/features/chats/format";
+import { SpokenAs } from "@/features/chats/working-word";
+import { workingText } from "@/features/chats/working-words";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { formatCents, monthLabel, currentMonth } from "@/features/spend/money";
 import { modelLabel } from "@/features/tasks/format";
@@ -63,7 +65,7 @@ import { Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams } from "@/feat
 import type { Run } from "@/features/tasks/types";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { errorText, firingsQuery, ownerLeftRefusal, routineKeys, routineQuery, useDeleteRoutine, useRoutineAction, useRunNow } from "./api";
-import { OutcomeIcon, TONE_TEXT, TRIGGER_ICONS } from "./bits";
+import { isAgentTone, OutcomeIcon, TONE_TEXT, TRIGGER_ICONS } from "./bits";
 import {
   canResume,
   canTakeOver,
@@ -79,12 +81,15 @@ import {
   runResult,
   whenLabel,
   type FiringTab,
+  type Outcome,
   type Tone,
 } from "./display";
 import { nextTimes } from "./cron";
 import { describeTrigger } from "./triggers";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { eventLine, firedByLine, listeningLine, problemWords, shortHandle, triggerFact } from "./plugin-triggers";
+import { keeperLine } from "./lanes";
+import { LanesFact, LanesTable, LaneStates } from "./lanes-section";
 import { shownSecrets } from "./secret-store";
 import type { Firing, FiringPluginEvent, Routine } from "./types";
 import { useActiveRoutineRuns, useRuns } from "./use-routines";
@@ -187,6 +192,8 @@ function RoutineView({ routine }: { routine: Routine }) {
   );
   const monthCost = thisMonth.reduce((sum, firing) => sum + (runs.get(firing.run!.id)?.usage.costCents ?? 0), 0);
   const running = activeRun ?? withRuns.map((firing) => runs.get(firing.run!.id)).find((run) => run && isRunActive(run.status)) ?? null;
+  // A routine with lanes: its lanes' runs going now (contracts/routines.md, "Results").
+  const lanesRunning = routine.lanes.length ? list.flatMap((firing) => firing.results ?? []).filter((result) => result.lane && result.state === "running").length : 0;
 
   const doRunNow = () =>
     runNow.mutate(routine.id, {
@@ -194,7 +201,12 @@ function RoutineView({ routine }: { routine: Routine }) {
         switch (outcome.kind) {
           case "started":
             toast.success(paused ? "Running once" : "Running now", {
-              description: routine.action.kind === "chat" ? "It posts in its chat." : "It makes a task and starts it.",
+              description:
+                routine.action.kind === "chat"
+                  ? "It posts in its chat."
+                  : routine.lanes.length
+                    ? `It makes a task in each of its ${routine.lanes.length} lanes.`
+                    : "It makes a task and starts it.",
             });
             break;
           case "still_running":
@@ -255,7 +267,7 @@ function RoutineView({ routine }: { routine: Routine }) {
                 <HugeiconsIcon icon={BubbleChatIcon} strokeWidth={1.75} className="size-3.5" />
                 Its chat
               </Link>
-            ) : routine.action.kind === "task" && team ? (
+            ) : routine.action.kind === "task" && team && !routine.lanes.length ? (
               <Link {...at.team(team)} className={headerLink}>
                 <HugeiconsIcon icon={CheckmarkSquare02Icon} strokeWidth={1.75} className="size-3.5" />
                 Its tasks
@@ -321,9 +333,19 @@ function RoutineView({ routine }: { routine: Routine }) {
         />
         <StateBadge routine={routine} />
         {running ? (
-          <span className="flex h-5 shrink-0 items-center gap-1.5 rounded-sm bg-agent-tint px-1.5 text-xs font-medium text-agent-foreground">
-            <Spinner className="size-3" aria-hidden />
+          <span
+            className={cn(
+              "flex h-5 shrink-0 items-center gap-1.5 rounded-sm px-1.5 text-xs font-medium",
+              running.status === "waiting_approval" ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground",
+            )}
+          >
+            <HalftoneSea state="working" size="row" />
             {running.status === "waiting_approval" ? "Waiting for you" : `Running · ${runClock(runDuration(running, now) ?? 0)}`}
+          </span>
+        ) : lanesRunning ? (
+          <span className="flex h-5 shrink-0 items-center gap-1.5 rounded-sm bg-tint px-1.5 text-xs font-medium text-tint-foreground">
+            <HalftoneSea state="working" size="row" />
+            Running · {lanesRunning} {lanesRunning === 1 ? "lane" : "lanes"}
           </span>
         ) : null}
       </PageHeader>
@@ -353,9 +375,12 @@ function RoutineView({ routine }: { routine: Routine }) {
               />
             ) : null}
             <Instruction routine={routine} />
+            {routine.lanes.length ? <LanesTable routine={routine} firings={list} viewerId={me.user.id} loading={firings.isPending} /> : null}
             {!webhookOnly ? (
               <>
-                <RunsTable routine={routine} firings={withRuns} runs={runs} thisMonth={thisMonth.length} monthCost={monthCost} now={now} loading={firings.isPending} />
+                {routine.lanes.length ? null : (
+                  <RunsTable routine={routine} firings={withRuns} runs={runs} thisMonth={thisMonth.length} monthCost={monthCost} now={now} loading={firings.isPending} />
+                )}
                 <FiringsList routine={routine} firings={list} tab={search.tab ?? "all"} loading={firings.isPending} />
               </>
             ) : null}
@@ -491,6 +516,15 @@ function PausedBanner({ routine, lastError }: { routine: Routine; lastError: str
             <span className="min-w-0 truncate text-foreground" title={lastError}>
               {lastError}
             </span>
+          ) : null}
+          {/* A combined copy says where its lane went (contracts/routines.md, "Combining copies"). */}
+          {reason === "combined" && routine.combinedInto?.name ? (
+            <Link
+              {...at.routine({ id: routine.combinedInto.id, name: routine.combinedInto.name })}
+              className="min-w-0 truncate font-medium text-link outline-none hover:underline focus-visible:underline"
+            >
+              {routine.combinedInto.name}
+            </Link>
           ) : null}
           <span className="shrink-0 text-xs text-muted-foreground">
             {when ? `${when} · ` : ""}
@@ -640,7 +674,7 @@ function RunsTable({
           <span className="min-w-0 flex-1">Fired by</span>
           <span className="w-12 shrink-0 text-right">Time</span>
           <span className="w-12 shrink-0 text-right">Cost</span>
-          <span className="w-40 shrink-0">Result</span>
+          <span className="w-48 shrink-0">Result</span>
         </div>
         {loading ? (
           <div className="flex h-9 items-center px-3 text-xs text-muted-foreground">Loading runs</div>
@@ -657,65 +691,78 @@ function RunsTable({
 function RunRow({ routine, firing, run, now }: { routine: Routine; firing: Firing; run: Run | null; now: Date }) {
   const status = run?.status ?? firing.run?.status ?? "queued";
   const active = isRunActive(status);
-  const plain = run ? runResult(run) : { tone: (active ? "agent" : status === "failed" ? "destructive" : "success") as Tone, label: active ? "Working" : status === "failed" ? "Failed" : "Done" };
+  // Before its run is read, the firing's word for it: at work, the run's otter word.
+  const working = workingText(firing.run?.id);
+  const plain: Outcome = run
+    ? runResult(run)
+    : active
+      ? { tone: "agent", label: working.text, spoken: working.spoken }
+      : { tone: status === "failed" ? "destructive" : "success", label: status === "failed" ? "Failed" : "Done" };
   // A plugin's run that failed on its account: what to do, in W154's words ("Reconnect sales@").
   const account = firing.plugin?.events[0]?.account.handle;
-  const result = account && run?.status === "failed" && /connected again|reconnect/i.test(run.error ?? "") ? { tone: "destructive" as Tone, label: `Reconnect ${shortHandle(account)}` } : plain;
+  const result: Outcome = account && run?.status === "failed" && /connected again|reconnect/i.test(run.error ?? "") ? { tone: "destructive", label: `Reconnect ${shortHandle(account)}` } : plain;
   const took = run ? runDuration(run, now) : null;
   const cost = run?.usage.costCents;
-  const icon: Tone = active ? "agent" : status === "failed" ? "destructive" : status === "stopped" ? "muted" : "success";
+  const waiting = status === "waiting_approval";
+  const icon: Tone = waiting ? "waiting" : active ? "agent" : status === "failed" ? "destructive" : status === "stopped" ? "muted" : "success";
   return (
-    <div className={cn("flex h-8.5 items-center gap-3 border-b border-border pr-3 pl-3 last:border-b-0", active && "bg-agent-tint")}>
+    <div className={cn("flex h-8.5 items-center gap-3 border-b border-border pr-3 pl-3 last:border-b-0", active && "bg-tint")}>
       <span className="flex w-3.5 shrink-0 justify-center">
         <OutcomeIcon tone={icon} />
       </span>
-      <span className={cn("w-24 shrink-0 truncate text-sm", active ? "font-medium text-agent-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
+      <span className={cn("w-24 shrink-0 truncate text-sm", active ? "text-tint-foreground" : "text-foreground")}>{rowTime(firing.receivedAt, now)}</span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-muted-foreground">
         <FiringMark firing={firing} />
         <span className="truncate">
           {firing.trigger.kind === "manual" ? `Run now${firing.by ? ` · ${firstName(firing.by.name)}` : ""}` : firing.plugin ? firedByLine(firing) : firingLine(firing, routine)}
         </span>
         {active && run ? (
-          <span className="flex h-4.5 shrink-0 items-center gap-1 rounded-sm border border-agent/25 bg-background pr-1.5 pl-1 text-2xs font-medium text-agent-foreground">
+          <span
+            className={cn(
+              "flex h-4.5 shrink-0 items-center gap-1 rounded-sm border bg-background pr-1.5 pl-1 text-2xs font-medium",
+              run.status === "waiting_approval" ? "border-warning/25 text-warning" : "border-tint-foreground/20 text-tint-foreground",
+            )}
+          >
             <AgentLogo agent={{ id: run.agent.id }} size={12} builtInMark="wand" />
             {run.status === "waiting_approval" ? "Waiting for you" : `${run.agent.name} working`}
           </span>
         ) : null}
       </span>
-      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-agent-foreground" : "text-muted-foreground")}>{took !== null ? runClock(took) : "–"}</span>
-      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-agent-foreground" : "text-foreground")}>
+      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-tint-foreground" : "text-muted-foreground")}>{took !== null ? runClock(took) : "–"}</span>
+      <span className={cn("w-12 shrink-0 text-right text-xs tabular-nums", active ? "text-tint-foreground" : "text-foreground")}>
         {typeof cost === "number" ? formatCents(cost) : "–"}
       </span>
-      <span className="flex w-40 shrink-0 items-center gap-1.5 text-xs">
-        <RunResultLink routine={routine} run={run} tone={result.tone} label={result.label} />
+      <span className="flex w-48 shrink-0 items-center gap-1.5 text-xs">
+        <RunResultLink routine={routine} run={run} tone={result.tone} label={result.label} spoken={result.spoken} />
       </span>
     </div>
   );
 }
 
-function RunResultLink({ routine, run, tone, label }: { routine: Routine; run: Run | null; tone: Tone; label: string }) {
+function RunResultLink({ routine, run, tone, label, spoken }: { routine: Routine; run: Run | null; tone: Tone; label: string; spoken?: string }) {
   const chatId = run?.chatId ?? (routine.action.kind === "chat" ? routine.action.chatId : null);
-  const textClass = cn("truncate", tone === "destructive" ? TONE_TEXT.destructive : tone === "agent" ? cn(TONE_TEXT.agent, "font-medium") : "text-foreground");
+  const textClass = cn("truncate", tone === "destructive" ? TONE_TEXT.destructive : isAgentTone(tone) ? cn(TONE_TEXT[tone], "font-medium") : "text-foreground");
   const icon = run?.kind === "task" ? CheckmarkSquare02Icon : BubbleChatIcon;
+  const text = <SpokenAs spoken={spoken}>{label}</SpokenAs>;
   if (run?.taskId) {
     return (
       <Link {...at.task({ id: run.taskId })} title={run.error ?? undefined} className="flex min-w-0 items-center gap-1.5 outline-none hover:underline focus-visible:underline">
         <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 text-foreground">{run.taskId}</span>
-        <span className={textClass}>{label}</span>
+        <span className={textClass}>{text}</span>
       </Link>
     );
   }
   if (chatId && tone !== "destructive") {
     return (
       <Link {...at.chat({ id: chatId, title: routine.name })} className="flex min-w-0 items-center gap-1.5 outline-none hover:underline focus-visible:underline">
-        {tone === "agent" ? null : <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
-        <span className={textClass}>{label}</span>
-        {tone === "agent" ? <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0 text-agent-foreground" /> : null}
+        {isAgentTone(tone) ? null : <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />}
+        <span className={textClass}>{text}</span>
+        {isAgentTone(tone) ? <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3 shrink-0", TONE_TEXT[tone])} /> : null}
       </Link>
     );
   }
-  return <span className={textClass} title={run?.error ?? undefined}>{label}</span>;
+  return <span className={textClass} title={run?.error ?? undefined}>{text}</span>;
 }
 
 // Firings -------------------------------------------------------------------------------------
@@ -803,7 +850,8 @@ function FiringsList({ routine, firings, tab, loading }: { routine: Routine; fir
 const CHIP: Record<Tone, string> = {
   muted: "bg-muted text-muted-foreground",
   success: "bg-success/10 text-success",
-  agent: "bg-agent-tint text-agent-foreground",
+  agent: "bg-tint text-tint-foreground",
+  waiting: "bg-warning/10 text-warning",
   destructive: "bg-destructive/10 text-destructive",
   warning: "bg-warning/10 text-warning",
 };
@@ -811,13 +859,14 @@ const CHIP: Record<Tone, string> = {
 function FiringChip({ tone, label }: { tone: Tone; label: string }) {
   return (
     <span className={cn("flex h-5 max-w-72 shrink-0 items-center gap-1 rounded-sm px-1.5 text-xs font-medium", CHIP[tone])} title={label}>
-      {tone === "agent" ? <Spinner className="size-3" aria-hidden /> : <OutcomeIcon tone={tone} className={cn("size-3", tone === "muted" && "text-muted-foreground")} />}
+      {isAgentTone(tone) ? <HalftoneSea state="working" size="row" /> : <OutcomeIcon tone={tone} className={cn("size-3", tone === "muted" && "text-muted-foreground")} />}
       <span className="truncate">{label}</span>
     </span>
   );
 }
 
 function FiringRow({ routine, firing, now }: { routine: Routine; firing: Firing; now: Date }) {
+  const { me } = useActiveWorkspace();
   const problem = firing.status === "failed_to_start" ? problemWords(firing) : null;
   const outcome = problem ? { tone: "destructive" as Tone, label: `Failed to start · ${problem}` } : firingOutcome(firing);
   const event = firing.plugin?.events[0];
@@ -836,7 +885,8 @@ function FiringRow({ routine, firing, now }: { routine: Routine; firing: Firing;
           sender and subject for {firstName(routine.owner.name)} only
         </span>
       ) : null}
-      <FiringChip tone={outcome.tone} label={outcome.label} />
+      {/* Which lanes are done, waiting for review, failed or late (contracts/routines.md, "Results"). */}
+      {firing.status === "started" && firing.results?.length ? <LaneStates results={firing.results} viewerId={me.user.id} /> : <FiringChip tone={outcome.tone} label={outcome.label} />}
     </div>
   );
 }
@@ -959,11 +1009,17 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
               </span>
               <span className="flex items-center gap-2">
                 <HugeiconsIcon icon={InboxIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
-                In review for {mine ? "you" : firstName(routine.owner.name)}
+                In review for {routine.keeper ? (routine.keeper.userId === me.user.id ? "you" : firstName(routine.keeper.name)) : mine ? "you" : firstName(routine.owner.name)}
               </span>
             </span>
           )}
         </Fact>
+        {routine.lanes.length ? (
+          <Fact label="Lanes">
+            <LanesFact routine={routine} />
+          </Fact>
+        ) : null}
+        {routine.keeper ? <Fact label="Keeper">{keeperLine(routine.keeper, me.user.id)}</Fact> : null}
       </dl>
       <div className="my-4 h-px bg-border" />
       <dl className="flex flex-col gap-3">
@@ -972,8 +1028,8 @@ function Facts({ routine, thisMonth, monthCost }: { routine: Routine; thisMonth:
         </Fact>
         <Fact label="Budget">
           <span>
-            {routine.budget.maxCostCents !== null ? `${formatCents(routine.budget.maxCostCents)} a run` : "Workspace default"}
-            <span className="text-muted-foreground"> · one at a time</span>
+            {routine.budget.maxCostCents !== null ? `${formatCents(routine.budget.maxCostCents)} ${routine.lanes.length ? "a lane" : "a run"}` : "Workspace default"}
+            <span className="text-muted-foreground"> · {routine.lanes.length ? "one at a time in each lane" : "one at a time"}</span>
           </span>
         </Fact>
         <Fact label={monthLabel(currentMonth())}>

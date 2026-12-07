@@ -12,6 +12,10 @@
 # this refuses to go on unless that certificate belongs to DEVELOPMENT_TEAM (its subject's OU), or
 # when APPLE_SIGNING_IDENTITY (what `tauri build` signs the app with) names another identity.
 # It reads only the certificate's subject and prints nothing of the certificate.
+#
+# Every reader in a pipe here reads to the end (no `exit` in awk, no `head`): scripts that source
+# this run with `pipefail`, and a writer cut off early (`security` listing the keychain) dies of
+# SIGPIPE, which ended release builds with exit 141 and no message.
 
 otterflo_signing_fail() {
   echo "signing: error: $*" >&2
@@ -21,7 +25,7 @@ otterflo_signing_fail() {
 otterflo_signing_setting() {
   local file="$1" key="$2"
   [[ -f "$file" ]] || return 0
-  sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*\\([A-Za-z0-9]*\\).*/\\1/p" "$file" | head -n 1
+  sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*\\([A-Za-z0-9]*\\).*/\\1/p" "$file" | awk 'NR == 1'
 }
 
 # The OU (team id) of the certificate whose SHA-1 is $1, from the keychains on the search list.
@@ -31,13 +35,13 @@ otterflo_certificate_team() {
   security find-certificate -a -Z -p 2>/dev/null \
     | awk -v sha="$sha" '
         /^SHA-1 hash:/ { current = toupper($3) }
-        /-----BEGIN CERTIFICATE-----/ { if (current == sha) copying = 1 }
+        /-----BEGIN CERTIFICATE-----/ { if (current == sha && !done) copying = 1 }
         copying { print }
-        /-----END CERTIFICATE-----/ { if (copying) exit }
+        /-----END CERTIFICATE-----/ { if (copying) { copying = 0; done = 1 } }
       ' \
     | openssl x509 -noout -subject -nameopt multiline 2>/dev/null \
     | sed -n 's/^[[:space:]]*organizationalUnitName[[:space:]]*=[[:space:]]*//p' \
-    | head -n 1
+    | awk 'NR == 1'
 }
 
 otterflo_signing_file="${OTTERFLO_SIGNING_FILE:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Signing.local.xcconfig}"

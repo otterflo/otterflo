@@ -17,6 +17,8 @@ export interface IndexedAuthor {
 @Index(['workspaceId', 'taskId'])
 @Index(['workspaceId', 'rootId', 'status'])
 @Index(['workspaceId', 'projectKey'])
+// A task lead's helper tasks, by their `parent` (created by a migration: partial).
+@Index('idx_task_index_workspace_id_parent', { synchronize: false })
 export class TaskIndexRow {
   /** The file's node in the storage service. */
   @PrimaryColumn({ type: 'uuid' })
@@ -82,9 +84,13 @@ export class TaskIndexRow {
   @Column({ type: 'text', nullable: true })
   due: string | null;
 
-  /** The workspace path of the `.design` folder the task tracks. */
+  /** The workspace path of the design's folder the task tracks. */
   @Column({ type: 'text', nullable: true })
   design: string | null;
+
+  /** The task whose run started this one's agent ("DEV-12", contracts/agent-swarms.md, "Task"), from the front matter's `parent`. */
+  @Column({ type: 'text', nullable: true })
+  parent: string | null;
 
   /** A fractional index; compare with COLLATE "C". */
   @Column({ type: 'text', nullable: true })

@@ -46,6 +46,24 @@ pub struct Agent {
     pub name: String,
 }
 
+/// A person who edited a version together with others in a live page (`contracts/live.md`,
+/// "Flush").
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Editor {
+    pub user_id: String,
+    pub name: String,
+}
+
+impl From<&Author> for Editor {
+    fn from(author: &Author) -> Self {
+        Self {
+            user_id: author.user_id.clone(),
+            name: author.name.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Hash)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeKind {
@@ -102,6 +120,10 @@ pub struct Version {
     pub created_at: DateTime<Utc>,
     pub created_by: Author,
     pub restored_from: Option<i32>,
+    /// People who edited this version together in a live page, most recent first; empty for
+    /// saves that didn't come from a room.
+    #[serde(default)]
+    pub editors: Vec<Editor>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

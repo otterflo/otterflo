@@ -9,11 +9,25 @@ export interface RunContextExtras {
   secrets: unknown[];
   /** The generated AGENTS.md and CLAUDE.md for the run's person and reach (contracts/agents-anywhere.md, "In a run"), or null. */
   agentFiles: { files: Array<{ path: string; content: string }>; generation: number } | null;
+  /**
+   * A lead's or a helper's part (contracts/agent-swarms.md, "Runner protocol"): `{ role, depth,
+   * canStartHelpers, helper?, wake? }`, or null for a run that neither leads nor helps.
+   */
+  swarm: object | null;
+  /** A lead's: what its pool has left for its own work. Left out: the run's own `budget`. */
+  budget?: { maxCostCents: number; maxMinutes: number };
 }
 
-export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null };
+/** A `history` entry, as the run context carries it. */
+export interface HistoryEntry {
+  role: 'user' | 'assistant';
+  content: string;
+  name: string;
+}
 
-type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K]>;
+export const NO_EXTRAS: RunContextExtras = { repos: [], secrets: [], agentFiles: null, swarm: null };
+
+type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: boolean }) => Promise<RunContextExtras[K] | undefined>;
 
 /**
  * Lets modules that depend on RunsModule add to the runner's context without RunsModule
@@ -23,14 +37,46 @@ type Part<K extends keyof RunContextExtras> = (run: Run, options: { remote: bool
 @Injectable()
 export class RunContextParts {
   private readonly parts = new Map<keyof RunContextExtras, Part<keyof RunContextExtras>>();
+  private readonly noteParts: Array<(run: Run, options: { remote: boolean }) => Promise<string[]>> = [];
+  private historyPart: ((run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>) | null = null;
+
+  /**
+   * What another module adds to a run's `history`, after the run's own (the chat's earlier
+   * messages): a woken lead's earlier turns (contracts/agent-swarms.md, "Runner protocol").
+   */
+  setHistory(part: (run: Run, base: HistoryEntry[]) => Promise<HistoryEntry[]>): void {
+    this.historyPart = part;
+  }
+
+  async history(run: Run, base: HistoryEntry[]): Promise<HistoryEntry[]> {
+    return this.historyPart ? this.historyPart(run, base) : base;
+  }
 
   set<K extends keyof RunContextExtras>(key: K, part: Part<K>): void {
     this.parts.set(key, part as Part<keyof RunContextExtras>);
   }
 
+  /**
+   * Lines another module adds to the run's instruction, after Otterflo's own notes: the GitHub
+   * module lists the repos a chat run didn't get (contracts/github.md, "Chats").
+   */
+  addNotes(part: (run: Run, options: { remote: boolean }) => Promise<string[]>): void {
+    this.noteParts.push(part);
+  }
+
+  async notes(run: Run, options: { remote: boolean }): Promise<string[]> {
+    const lines: string[] = [];
+    for (const part of this.noteParts) lines.push(...(await part(run, options)));
+    return lines;
+  }
+
   async for(run: Run, options: { remote: boolean }): Promise<RunContextExtras> {
     const extras: RunContextExtras = { ...NO_EXTRAS };
-    for (const [key, part] of this.parts) (extras as Record<keyof RunContextExtras, unknown>)[key] = await part(run, options);
+    for (const [key, part] of this.parts) {
+      const value = await part(run, options);
+      // A part with nothing to say leaves the run's own value (the woken lead's `history` and `budget`).
+      if (value !== undefined) (extras as Record<keyof RunContextExtras, unknown>)[key] = value;
+    }
     return extras;
   }
 }

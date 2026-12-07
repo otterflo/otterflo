@@ -8,7 +8,7 @@ import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
 import { Alert02Icon } from "@hugeicons/core-free-icons"
 
 import { Badge } from "@otterflo/ui/components/badge"
-import { Spinner } from "@otterflo/ui/components/spinner"
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 import { TaskAddButton } from "@otterflo/ui/components/task-board"
 import { TaskAssigneeMark } from "@otterflo/ui/components/task-card"
 import { TaskPriorityIcon, TaskStatusIcon } from "@otterflo/ui/components/task-icons"
@@ -79,13 +79,13 @@ interface TaskListRowProject {
   icon?: React.ReactNode
 }
 
-/** An agent working on the task, for the orange chip after the title. */
+/** An agent working on the task, for the chip after the title with the halftone sea. */
 interface TaskListRowRun {
   agentName: string
   startedFor: string
   /** Replaces "<agent> for <person>", such as "Waiting for you · test email" (W20). */
   label?: string
-  /** Waiting for a person: a still dot instead of the spinner. */
+  /** Waiting for a person: the chip keeps its sea, and its words turn amber. */
   waiting?: boolean
 }
 
@@ -103,7 +103,7 @@ type TaskListRowProps = useRender.ComponentProps<"div"> & {
   project?: TaskListRowProject | null
   assignee?: TaskAssignee | null
   avatarUrl?: string
-  /** An agent working on it: an orange chip after the title. */
+  /** An agent working on it: an indigo chip after the title, with the halftone sea. */
   running?: TaskListRowRun | null
   /** Waiting for review: an indigo chip after the title, such as "Alex to review · 3 files". */
   review?: { label: string } | null
@@ -153,14 +153,16 @@ function TaskListRow({
                 {title}
               </span>
               {running ? (
-                <span className="flex h-[18px] shrink-0 items-center gap-[5px] rounded-sm bg-agent-tint pr-1.5 pl-1 text-2xs font-medium whitespace-nowrap text-agent-foreground">
-                  {running.waiting ? (
-                    <span className="flex size-2.5 shrink-0 items-center justify-center">
-                      <span className="size-1.5 rounded-full bg-agent" />
-                    </span>
-                  ) : (
-                    <Spinner className="size-2.5" strokeWidth={2.5} />
+                <span
+                  data-slot="task-row-run"
+                  data-waiting={running.waiting ? "" : undefined}
+                  className={cn(
+                    "flex h-[18px] shrink-0 items-center gap-[5px] rounded-sm pr-1.5 pl-1 text-2xs font-medium whitespace-nowrap",
+                    running.waiting ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground"
                   )}
+                >
+                  {/* Waiting for a person keeps the sea; the words turn amber. */}
+                  <HalftoneSea state="working" size="glyph" />
                   {running.label ?? `${running.agentName} for ${running.startedFor}`}
                 </span>
               ) : review ? (

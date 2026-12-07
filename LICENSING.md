@@ -38,4 +38,4 @@ The licenses cover the code, not the Otterflo name or logo. See [TRADEMARK.md](T
 
 ## Contributing
 
-Before outside contributions are accepted, contributors will be asked to sign a contributor license agreement. It grants a license to the contribution; contributors keep their copyright.
+Outside contributions need the [Contributor License Agreement](CLA.md), agreed to in the pull request ([CONTRIBUTING.md](CONTRIBUTING.md)). It grants a license to the contribution; contributors keep their copyright.

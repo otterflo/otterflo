@@ -78,7 +78,7 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
 
   /** Every step, each on its own: one that fails leaves the others to run. */
   async sweep(now: Date = new Date()): Promise<SweepResult> {
-    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0 };
+    const result: SweepResult = { sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0, pluginAsks: 0 };
     try {
       result.sessions = await this.deleteEndedSessions(now);
     } catch (error) {
@@ -94,9 +94,14 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
     } catch (error) {
       this.logger.warn(`Retention sweep, plugin actions: ${error instanceof Error ? error.message : String(error)}`);
     }
-    if (result.sessions || result.lookupsDeleted || result.lookupsCleared || result.pluginActions) {
+    try {
+      result.pluginAsks = await this.deletePluginAsks(now);
+    } catch (error) {
+      this.logger.warn(`Retention sweep, plugin asks and requests: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    if (result.sessions || result.lookupsDeleted || result.lookupsCleared || result.pluginActions || result.pluginAsks) {
       this.logger.log(
-        `Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared, ${result.pluginActions} plugin actions deleted.`,
+        `Retention sweep: ${result.sessions} sessions deleted, ${result.lookupsDeleted} lookups deleted, ${result.lookupsCleared} lookups cleared, ${result.pluginActions} plugin actions deleted, ${result.pluginAsks} plugin asks and requests deleted.`,
       );
     }
     return result;
@@ -157,6 +162,31 @@ export class RetentionService implements OnApplicationBootstrap, BeforeApplicati
         [before, BATCH],
       ),
     );
+  }
+
+  /**
+   * Deletes agents' asks for plugins last made, and members' requests to an admin made, 89 days or
+   * more before `now` (contracts/plugins.md, "Agents asked for", "Asking an admin").
+   */
+  async deletePluginAsks(now: Date): Promise<number> {
+    const before = cutoff(now, RETENTION.pluginAskDays - SWEEP_MARGIN_DAYS);
+    const asks = await this.inBatches(() =>
+      this.dataSource.query(
+        `DELETE FROM "plugin_asks" WHERE ("run_id", "provider") IN (
+           SELECT "run_id", "provider" FROM "plugin_asks" WHERE "last_at" < $1 LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING 1`,
+        [before, BATCH],
+      ),
+    );
+    const requests = await this.inBatches(() =>
+      this.dataSource.query(
+        `DELETE FROM "plugin_requests" WHERE "id" IN (
+           SELECT "id" FROM "plugin_requests" WHERE "created_at" < $1 LIMIT $2 FOR UPDATE SKIP LOCKED)
+         RETURNING 1`,
+        [before, BATCH],
+      ),
+    );
+    return asks + requests;
   }
 
   /** Runs a statement until it changes fewer than BATCH rows; the rows it changed in all. */

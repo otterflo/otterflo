@@ -361,10 +361,10 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
       const accounts = (
         await t.db.query(
           `INSERT INTO plugin_accounts (id, workspace_id, provider, via, owner_kind, handle, status) VALUES
-             (gen_random_uuid(), $1, 'gmail', 'cloud', 'workspace', 'hello@acme.example', 'connected'),
-             (gen_random_uuid(), $1, 'gmail', 'cloud', 'workspace', 'sales@acme.example', 'needs_reconnect'),
-             (gen_random_uuid(), $1, 'slack', 'cloud', 'workspace', 'acme', 'connected'),
-             (gen_random_uuid(), $1, 'linkedin', 'cloud', 'workspace', 'Acme', 'disconnected'),
+             (gen_random_uuid(), $1, 'imap', 'cloud', 'workspace', 'hello@acme.example', 'connected'),
+             (gen_random_uuid(), $1, 'imap', 'cloud', 'workspace', 'sales@acme.example', 'needs_reconnect'),
+             (gen_random_uuid(), $1, 'notion', 'cloud', 'workspace', 'Acme', 'connected'),
+             (gen_random_uuid(), $1, 'slack', 'cloud', 'workspace', 'acme', 'disconnected'),
              (gen_random_uuid(), $1, 'imap', 'direct', 'workspace', 'support@acme.example', 'connected')
            RETURNING id`,
           [ws],
@@ -375,14 +375,14 @@ describe('Otterflo Cloud: linking this server, its key, its events and storage c
       ).rows[0].id as string;
       await t.db.query(
         `INSERT INTO plugin_calls (workspace_id, account_id, account_handle, provider, user_id, agent, api, ability, writes, summary, outcome, routine_id)
-         VALUES ($1, $2, 'hello@acme.example', 'gmail', $3, '{"id": "otterflo", "name": "Otterflo"}', 'gmail.messages.list', 'read', false, 'Read the inbox', 'ran', $4)`,
+         VALUES ($1, $2, 'hello@acme.example', 'imap', $3, '{"id": "otterflo", "name": "Otterflo"}', 'imap.search', 'read', false, 'Read the inbox', 'ran', $4)`,
         [ws, accounts[0], admin.userId, routine],
       );
       await t.db.query(`INSERT INTO github_installations (workspace_id, provider, installation_id, account_login, account_type, repository_selection) VALUES ($1, 'cloud', '9201', 'acme', 'Organization', 'selected')`, [ws]);
       try {
         const uses = (await admin.agent.get('/v1/server/cloud/uses').expect(200)).body;
-        // The disconnected account and the server's own IMAP mailbox don't count.
-        expect(uses).toMatchObject({ accounts: 3, providers: ['Gmail', 'Slack'], routines: 1, github: { workspaces: 1, logins: ['acme'] }, storage: { inUse: true } });
+        // The disconnected account (one of a provider whose connector was removed) and the server's own IMAP mailbox don't count.
+        expect(uses).toMatchObject({ accounts: 3, providers: ['Email (IMAP)', 'Notion'], routines: 1, github: { workspaces: 1, logins: ['acme'] }, storage: { inUse: true } });
         expect(uses.workspacesOnCloudModels).toBeGreaterThanOrEqual(1);
         expect(JSON.stringify(uses)).not.toContain('hello@acme.example');
         await sam.agent.get('/v1/server/cloud/uses').expect(403);

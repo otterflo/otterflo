@@ -50,6 +50,8 @@ struct Options {
     refresh: Option<bool>,
     /// `setLeftOut`: also move the team folder's files here to the Trash once it is left out.
     trash: Option<bool>,
+    /// `syncStatus`: read this drive's repo mounts and check its repos and links now (its page opened).
+    refresh_repos: Option<String>,
 }
 
 fn arg<T: DeserializeOwned>(args: &[Value], index: usize, name: &str) -> BridgeResult<T> {
@@ -228,7 +230,7 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
         }
 
         // This Mac
-        "syncStatus" => json(state.sync_status().await?),
+        "syncStatus" => json(state.sync_status(options(&args, 0)?.refresh_repos.as_deref()).await?),
         "pauseSync" => {
             state.pause_sync(arg(&args, 0, "on")?).await?;
             json(())
@@ -288,6 +290,12 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             json(app.state::<Arc<MacRuns>>().set_antigravity_path(&arg::<String>(&args, 0, "workspaceId")?, path.as_deref(), options.user_id.as_deref()).await?)
         }
 
+        // Notifications (src/notifications.rs): the page decides when; a click comes back as `notification`.
+        "notify" => {
+            crate::notifications::show(&crate::notifications::notice(args.first())?).await?;
+            json(())
+        }
+
         // The menu bar extra's own actions (window.otterfloDesktopShell, src/bridge.js).
         "shell.openWindow" => {
             let page: Option<String> = arg(&args, 0, "page")?;
@@ -314,11 +322,34 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             tracing::warn!(window = %app_label(&app), "page: {}", message.chars().take(2000).collect::<String>());
             json(())
         }
+        // Where updates are, as the menu's item says it; null in a build that doesn't look.
+        "shell.updates" => {
+            let current = app.package_info().version.to_string();
+            json(app.try_state::<crate::updates::Updates>().and_then(|updates| updates.status(&current)))
+        }
+        // As the menu's item: installs a downloaded release and restarts, or looks now.
+        "shell.checkForUpdates" => {
+            crate::updates::chosen(&app);
+            json(())
+        }
         // As the menu's Quit: a downloaded update goes in place first (src/updates.rs).
         "shell.quit" => {
             crate::updates::quit(&app);
             json(())
         }
         other => Err(BridgeError::new("invalid", format!("No bridge method {other}."))),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clicked_notification_reaches_the_pages_with_its_id() {
+        assert_eq!(
+            event_script(&Change::Notification { id: "agents:ws-1:run-2".into() }),
+            r#"window.dispatchEvent(new CustomEvent("otterflo-desktop", { detail: {"what":"notification","id":"agents:ws-1:run-2"} }));"#
+        );
     }
 }

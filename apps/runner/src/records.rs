@@ -2,6 +2,10 @@
 //! restart. A run is claimed once, recorded while it goes, and forgotten when its last event is
 //! out. Each runner sends a heartbeat; another runner ends the runs of one that went quiet.
 //!
+//! A lead that parks while the agents it started work is forgotten too: no runner holds it
+//! (contracts/agent-swarms.md, "Waiting and waking"). What its next claim carries on from is kept
+//! apart ([`ParkedRun`]), and each wake is a claim of its own ([`claim_key`]).
+//!
 //! On startup a runner ends the runs it still has on record with a clear `run.failed` and
 //! removes their sandboxes: picking a run back up (reattaching to its sandbox) isn't possible
 //! yet, because an ACP agent's stdio ends with the runner that held it. Sessions' sandboxes
@@ -29,6 +33,41 @@ pub const RUNNER_LABEL: &str = "dev.otterflo.runner";
 /// stop that is cut short (a kill).
 pub const STOPPING_PREFIX: &str = "otterflo:runner:stopping:";
 pub const STOPPING_SECONDS: u64 = 3;
+/// What a parked lead carries into its next claim, by run (`ParkedRun`).
+pub const PARKED_PREFIX: &str = "otterflo:runner:parked:";
+/// A parked lead's record keeps this long: the API wakes a lead within a day
+/// (`HELPERS_WAIT_HOURS`), and a woken run that no runner takes fails within minutes.
+const PARKED_SECONDS: u64 = 7 * 24 * 3600;
+
+/// What a claim of a run is called: the run itself for its start, and a woken lead's turn for
+/// each wake (contracts/agent-swarms.md, "Waiting and waking"), so each starts once.
+pub fn claim_key(run_id: &str, wake_turn: Option<u64>) -> String {
+    match wake_turn {
+        Some(turn) => format!("{run_id}:turn:{turn}"),
+        None => run_id.to_string(),
+    }
+}
+
+/// A lead parked while the agents it started work: no runner holds it, so what its next claim
+/// carries on from is kept here, by run. Its next claim counts from zero, and reports the run's
+/// totals with these.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ParkedRun {
+    /// The turn it parked after.
+    pub turn: u64,
+    pub carried: crate::turns::Carried,
+    /// What it saved so far, all its claims together: its last event lists them.
+    #[serde(default)]
+    pub changed_files: Vec<String>,
+    #[serde(default)]
+    pub conflicts: Vec<String>,
+    /// Files its save-backs didn't save, and why.
+    #[serde(default)]
+    pub skipped: Vec<(String, String)>,
+    #[serde(default)]
+    pub deleted: Vec<String>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +100,21 @@ pub trait RunStore: Send + Sync {
     /// Marks a runner as stopping on purpose (ending its runs), or as done with that.
     async fn set_stopping(&self, owner: &str, stopping: bool) -> anyhow::Result<()>;
     async fn is_stopping(&self, owner: &str) -> anyhow::Result<bool>;
+    /// Keeps what a parked lead carries into its next claim.
+    async fn park(&self, run_id: &str, parked: &ParkedRun) -> anyhow::Result<()> {
+        let _ = (run_id, parked);
+        Ok(())
+    }
+    /// What a parked lead carries, for its next claim; None when nothing was kept.
+    async fn parked(&self, run_id: &str) -> anyhow::Result<Option<ParkedRun>> {
+        let _ = run_id;
+        Ok(None)
+    }
+    /// Forgets it: the run ended.
+    async fn unpark(&self, run_id: &str) -> anyhow::Result<()> {
+        let _ = run_id;
+        Ok(())
+    }
 }
 
 /// Removes sandboxes by label, for the sweep. The Docker provider does it.
@@ -211,6 +265,36 @@ impl RunStore for RedisStore {
             .await?;
         Ok(found == 1)
     }
+
+    async fn park(&self, run_id: &str, parked: &ParkedRun) -> anyhow::Result<()> {
+        let mut redis = self.redis.clone();
+        let _: String = redis::cmd("SET")
+            .arg(format!("{PARKED_PREFIX}{run_id}"))
+            .arg(serde_json::to_string(parked)?)
+            .arg("EX")
+            .arg(PARKED_SECONDS)
+            .query_async(&mut redis)
+            .await?;
+        Ok(())
+    }
+
+    async fn parked(&self, run_id: &str) -> anyhow::Result<Option<ParkedRun>> {
+        let mut redis = self.redis.clone();
+        let found: Option<String> = redis::cmd("GET")
+            .arg(format!("{PARKED_PREFIX}{run_id}"))
+            .query_async(&mut redis)
+            .await?;
+        Ok(found.and_then(|text| serde_json::from_str(&text).ok()))
+    }
+
+    async fn unpark(&self, run_id: &str) -> anyhow::Result<()> {
+        let mut redis = self.redis.clone();
+        let _: i64 = redis::cmd("DEL")
+            .arg(format!("{PARKED_PREFIX}{run_id}"))
+            .query_async(&mut redis)
+            .await?;
+        Ok(())
+    }
 }
 
 /// Records kept in memory, for tests.
@@ -220,6 +304,7 @@ pub struct MemoryStore {
     pub runs: Mutex<HashMap<String, RunRecord>>,
     pub alive: Mutex<HashMap<String, i64>>,
     pub stopping: Mutex<Vec<String>>,
+    pub parked: Mutex<HashMap<String, ParkedRun>>,
 }
 
 #[async_trait]
@@ -266,6 +351,20 @@ impl RunStore for MemoryStore {
     }
     async fn is_stopping(&self, owner: &str) -> anyhow::Result<bool> {
         Ok(self.stopping.lock().unwrap().iter().any(|o| o == owner))
+    }
+    async fn park(&self, run_id: &str, parked: &ParkedRun) -> anyhow::Result<()> {
+        self.parked
+            .lock()
+            .unwrap()
+            .insert(run_id.into(), parked.clone());
+        Ok(())
+    }
+    async fn parked(&self, run_id: &str) -> anyhow::Result<Option<ParkedRun>> {
+        Ok(self.parked.lock().unwrap().get(run_id).cloned())
+    }
+    async fn unpark(&self, run_id: &str) -> anyhow::Result<()> {
+        self.parked.lock().unwrap().remove(run_id);
+        Ok(())
     }
 }
 
@@ -415,6 +514,63 @@ mod tests {
         assert!(store.close("run-1").await.unwrap());
         assert!(!store.close("run-1").await.unwrap());
         assert!(!store.claim("run-1", "runner-a").await.unwrap());
+    }
+
+    /// contracts/agent-swarms.md, "Waiting and waking": each wake of a lead is a claim of its
+    /// own, and a parked lead's carry-over waits for its next claim.
+    #[tokio::test]
+    async fn claims_each_wake_of_a_lead_once_and_keeps_what_it_carries() {
+        let store = MemoryStore::default();
+        assert!(
+            store
+                .claim(&claim_key("run-1", None), "runner-a")
+                .await
+                .unwrap()
+        );
+        assert_eq!(claim_key("run-1", Some(2)), "run-1:turn:2");
+        assert!(
+            store
+                .claim(&claim_key("run-1", Some(2)), "runner-b")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !store
+                .claim(&claim_key("run-1", Some(2)), "runner-a")
+                .await
+                .unwrap()
+        );
+        assert!(
+            store
+                .claim(&claim_key("run-1", Some(3)), "runner-a")
+                .await
+                .unwrap()
+        );
+
+        assert_eq!(store.parked("run-1").await.unwrap(), None);
+        let parked = ParkedRun {
+            turn: 2,
+            carried: crate::turns::Carried {
+                input_tokens: 10,
+                output_tokens: 2,
+                cost_cents: Some(0.5),
+                working_seconds: 30,
+                spent_cents: 0.5,
+            },
+            changed_files: vec!["/Marketing/plan.md".into()],
+            ..ParkedRun::default()
+        };
+        store.park("run-1", &parked).await.unwrap();
+        assert_eq!(store.parked("run-1").await.unwrap(), Some(parked.clone()));
+        // As Redis keeps it.
+        let text = serde_json::to_string(&parked).unwrap();
+        assert!(
+            text.contains(r#""changedFiles":["/Marketing/plan.md"]"#),
+            "{text}"
+        );
+        assert_eq!(serde_json::from_str::<ParkedRun>(&text).unwrap(), parked);
+        store.unpark("run-1").await.unwrap();
+        assert_eq!(store.parked("run-1").await.unwrap(), None);
     }
 
     #[tokio::test]

@@ -187,6 +187,7 @@ function Card({ approval, workspaceId }: { approval: Approval; workspaceId: stri
               ) : null}
               <Button
                 shortcut={APPROVAL_SHORTCUTS.allow_once}
+                showShortcut
                 disabled={!allowable || busy}
                 loading={busy && decide.variables?.decision === "allow_once"}
                 onClick={() => decide.mutate({ decision: "allow_once" })}

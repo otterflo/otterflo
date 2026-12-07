@@ -8,6 +8,7 @@ import type { DocumentKind } from '../entities/search-document.entity.js';
 import { decodeCursor, encodeCursor, type SearchCursor } from '../lib/cursor.js';
 import { hitPattern, type ParsedQuery } from '../lib/query.js';
 import { type ReaderScope, type ResultKind, resultKindOf } from '../lib/scope.js';
+import { formatOf, readableText } from '../lib/readable.js';
 import { hasHit, plainSnippet, type SnippetPart, snippetOf } from '../lib/snippet.js';
 
 export const MAX_RESULTS = 50;
@@ -37,6 +38,13 @@ export interface SearchHit {
 export interface SearchPage {
   results: SearchHit[];
   nextCursor: string | null;
+}
+
+/** A result with the readable text of the part it was found in, and the share root it is in (files and tasks). */
+export interface ResultText {
+  hit: SearchHit;
+  text: string;
+  rootId: string | null;
 }
 
 /** The best visible row of a result, as the query returns it. */
@@ -83,9 +91,30 @@ export class SearchQueryService {
   async search(workspaceId: string, scope: ReaderScope, query: ParsedQuery, options: { limit?: number; cursor?: SearchCursor | null } = {}): Promise<SearchPage> {
     const limit = Math.min(Math.max(options.limit ?? DEFAULT_RESULTS, 1), MAX_RESULTS);
     if (!scope.documentKinds.length || !isUuid(workspaceId)) return { results: [], nextCursor: null };
+    const rows = await this.bestRows(workspaceId, scope, query, limit + 1, options.cursor ?? null);
+    const page = rows.slice(0, limit);
+    const last = page.at(-1);
+    return {
+      results: (await this.describe(workspaceId, page, hitPattern(query))).map(({ hit }) => hit),
+      nextCursor: rows.length > limit && last ? encodeCursor({ rank: last.rank_text, updatedAt: last.updated_at_text, key: last.key }) : null,
+    };
+  }
+
+  /**
+   * The best `limit` results with the readable text of the part each was found in (the
+   * description, comment or message for tasks and chats), and the share root it is in: what an
+   * answer reads (contracts/search.md, "Answers"). The same rows, in the same order, as `search`.
+   */
+  async withText(workspaceId: string, scope: ReaderScope, query: ParsedQuery, limit: number): Promise<ResultText[]> {
+    if (!scope.documentKinds.length || !isUuid(workspaceId) || limit < 1) return [];
+    const rows = await this.bestRows(workspaceId, scope, query, Math.min(limit, MAX_RESULTS), null);
+    return this.describe(workspaceId, rows, hitPattern(query));
+  }
+
+  /** Each result's best visible row, best first: `limit` of them, after `cursor`. */
+  private async bestRows(workspaceId: string, scope: ReaderScope, query: ParsedQuery, limit: number, cursor: SearchCursor | null): Promise<BestRow[]> {
     const chatsAllowed = scope.chats.kind !== 'none' && isUuid(scope.userId);
     const onlyChat = scope.chats.kind === 'one' ? scope.chats.chatId : null;
-    const cursor = options.cursor ?? null;
     const rows: BestRow[] = await this.dataSource.query(
       `WITH q AS (SELECT to_tsquery('simple', $2::text) AS query),
        matched AS (
@@ -113,7 +142,7 @@ export class SearchQueryService {
          UNION ALL
          SELECT m.id, m.rank, m.updated_at, 'c:' || m.chat_id::text
          FROM matched m
-         JOIN chats c ON c.id = m.chat_id AND c.workspace_id = $1::uuid
+         JOIN chats c ON c.id = m.chat_id AND c.workspace_id = $1::uuid AND c.deleted_at IS NULL
          LEFT JOIN chat_messages cm ON cm.id = m.message_id AND cm.chat_id = m.chat_id
          WHERE m.kind IN ('chat', 'message') AND $6::boolean AND ($7::uuid IS NULL OR m.chat_id = $7::uuid)
            AND (c.created_by = $8::uuid OR EXISTS (SELECT 1 FROM chat_members mem WHERE mem.chat_id = c.id AND mem.user_id = $8::uuid))
@@ -150,22 +179,20 @@ export class SearchQueryService {
         cursor?.rank ?? null,
         cursor?.updatedAt ?? null,
         cursor?.key ?? null,
-        limit + 1,
+        limit,
         chatsAllowed ? await this.sourceUses.visibleKeys(workspaceId, scope.userId) : [],
         // The app accounts the reader could use: an agent's message after a call on another is hidden from them (contracts/chat-sharing.md, "Plugins").
         chatsAllowed && isUuid(scope.userId) ? await this.pluginUses.usable(workspaceId, scope.userId) : [],
       ],
     );
-    const page = rows.slice(0, limit);
-    const last = page.at(-1);
-    return {
-      results: await this.describe(workspaceId, page, hitPattern(query)),
-      nextCursor: rows.length > limit && last ? encodeCursor({ rank: last.rank_text, updatedAt: last.updated_at_text, key: last.key }) : null,
-    };
+    return rows;
   }
 
-  /** Results from their best rows: the task a comment is on, team names, task statuses and chat titles. */
-  private async describe(workspaceId: string, rows: BestRow[], pattern: RegExp): Promise<SearchHit[]> {
+  /**
+   * Results from their best rows: the task a comment is on, team names, task statuses and chat
+   * titles. Snippets come from the rows' readable text (contracts/search.md, "Readable text").
+   */
+  private async describe(workspaceId: string, rows: BestRow[], pattern: RegExp): Promise<ResultText[]> {
     if (!rows.length) return [];
     const taskNodes = rows.filter((row) => row.kind === 'comment').map((row) => row.key.slice(2));
     const nodeIds = [...new Set([...rows.map((row) => row.node_id).filter((id): id is string => !!id), ...taskNodes])];
@@ -191,7 +218,9 @@ export class SearchQueryService {
     const statusByNode = new Map(statuses.map((row) => [row.node_id, row.status]));
     const chatById = new Map(chats.map((chat) => [chat.id, chat]));
 
-    return rows.map((row): SearchHit => {
+    return rows.map((row): ResultText => {
+      const text = readableText(row.body, formatOf(row.kind, row.title));
+      const read = (hit: SearchHit, rootId: string | null): ResultText => ({ hit, text, rootId });
       const kind = resultKindOf(row.kind);
       const base = {
         kind,
@@ -210,14 +239,17 @@ export class SearchQueryService {
       if (row.kind === 'chat' || row.kind === 'message') {
         const title = chatById.get(row.chat_id!)?.title ?? null;
         const inMessage = row.kind === 'message';
-        return {
-          ...base,
-          title,
-          chatId: row.chat_id,
-          messageId: inMessage ? row.message_id : null,
-          matchedIn: inMessage ? 'message' : 'title',
-          snippet: inMessage ? (snippetOf(row.body, pattern) ?? plainSnippet(row.body)) : (snippetOf(row.title, pattern) ?? plainSnippet(row.title)),
-        };
+        return read(
+          {
+            ...base,
+            title,
+            chatId: row.chat_id,
+            messageId: inMessage ? row.message_id : null,
+            matchedIn: inMessage ? 'message' : 'title',
+            snippet: inMessage ? (snippetOf(text, pattern) ?? plainSnippet(text)) : (snippetOf(row.title, pattern) ?? plainSnippet(row.title)),
+          },
+          null,
+        );
       }
       // A file or a task file: the row itself, or for a comment the task file it is on.
       const owner = row.kind === 'comment' ? taskByNode.get(row.key.slice(2)) : null;
@@ -237,18 +269,18 @@ export class SearchQueryService {
         status: kind === 'task' && nodeId ? (statusByNode.get(nodeId) ?? null) : null,
       };
       if (row.kind === 'comment') {
-        return { ...shared, commentId: row.comment_id, matchedIn: 'comment', snippet: snippetOf(row.body, pattern) ?? plainSnippet(row.body) };
+        return read({ ...shared, commentId: row.comment_id, matchedIn: 'comment', snippet: snippetOf(text, pattern) ?? plainSnippet(text) }, rootId);
       }
-      const { matchedIn, snippet } = fileSnippet(row, pattern);
-      return { ...shared, matchedIn, snippet };
+      const { matchedIn, snippet } = fileSnippet(row, text, pattern);
+      return read({ ...shared, matchedIn, snippet }, rootId);
     });
   }
 }
 
-/** Where a file's or task file's hit is, and its snippet: the text first, then the name or title, then the folder. */
-function fileSnippet(row: BestRow, pattern: RegExp): { matchedIn: MatchedIn; snippet: SnippetPart[] } {
+/** Where a file's or task file's hit is, and its snippet: the readable text first, then the name or title, then the folder. */
+function fileSnippet(row: BestRow, text: string, pattern: RegExp): { matchedIn: MatchedIn; snippet: SnippetPart[] } {
   const task = row.kind === 'task';
-  const fromBody = snippetOf(row.body, pattern);
+  const fromBody = snippetOf(text, pattern);
   if (fromBody) return { matchedIn: task ? 'description' : 'content', snippet: fromBody };
   const title = task && row.task_id ? `${row.task_id} ${row.title}` : row.title;
   const fromTitle = snippetOf(title, pattern);

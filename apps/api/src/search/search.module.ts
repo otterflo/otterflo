@@ -34,6 +34,7 @@ import { SearchIndexModule } from './search-index.module.js';
     SearchGrepService,
     SearchToolsFactory,
   ],
-  exports: [SearchToolsFactory, SearchBackfillService],
+  // SearchQueryService: what search answers read (contracts/search.md, "Answers").
+  exports: [SearchToolsFactory, SearchBackfillService, SearchQueryService],
 })
 export class SearchModule {}

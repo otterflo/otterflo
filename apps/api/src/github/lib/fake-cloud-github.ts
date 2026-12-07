@@ -8,7 +8,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Env } from '../../config/lib/env.js';
 import type { FakeAnswer, FakeCloud, FakeInstance, FakeRequest } from '../../cloud/lib/fake-cloud.js';
 import { FakeError } from '../../cloud/lib/fake-cloud.js';
-import { FakeGithubProvider, type FakeSeed } from '../services/fake-github.provider.js';
+import { FakeGithubProvider, type FakeMergeMethod, type FakeSeed } from '../services/fake-github.provider.js';
 import { GITHUB_SETUP_PATH, GITHUB_UPSTREAM_HEADER, type InstallSession, type InstallSessionError } from './cloud-github.js';
 import { basicTokenAuthorization, type GithubLink, ProviderError } from './github-provider.js';
 import { fakeRequestedBy } from '../../plugins/lib/fake-connect-client.js';
@@ -53,6 +53,34 @@ const GITHUB_ID = /^[1-9][0-9]{0,18}$/;
 const SESSION_MS = 30 * 60_000;
 /** A delivery over this goes as `payloadUrl` (the cloud's 256 KB). */
 const INLINE_MAX_BYTES = 256 * 1024;
+/** A pull request's number in a pass-through path, as the cloud reads it. */
+const PULL_NUMBER = /^[1-9][0-9]{0,9}$/;
+
+/**
+ * What a merge's JSON body may hold through the cloud's pass-through (contracts/cloud-services.md,
+ * "The three seams" (b)): what the product sends, `sha` (required, 40 lower-case hex), `merge_method`
+ * and `commit_message`, and nothing else.
+ */
+const MERGE_FIELDS: Record<string, (value: unknown) => boolean> = {
+  sha: (value) => typeof value === 'string' && /^[0-9a-f]{40}$/.test(value),
+  merge_method: (value) => value === 'merge' || value === 'squash' || value === 'rebase',
+  commit_message: (value) => typeof value === 'string' && value.length <= 65_536,
+};
+const MERGE_BODY_HINT = 'Send the GitHub call’s body as a JSON object with sha, and optionally merge_method and commit_message: nothing else.';
+
+/** A merge's body when it fits MERGE_FIELDS, else null (the cloud's `400`). */
+function mergeBody(raw: string | Uint8Array | undefined): { sha: string; merge_method?: FakeMergeMethod; commit_message?: string } | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(typeof raw === 'string' ? raw : Buffer.from(raw ?? '').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const body = value as Record<string, unknown>;
+  for (const [key, field] of Object.entries(body)) if (!Object.hasOwn(MERGE_FIELDS, key) || !MERGE_FIELDS[key]!(field)) return null;
+  return Object.hasOwn(body, 'sha') ? (body as { sha: string; merge_method?: FakeMergeMethod; commit_message?: string }) : null;
+}
 
 export class FakeCloudGithub {
   /** GitHub itself, in memory: seed installations, repos, branches, pull requests and checks on it. */
@@ -307,6 +335,21 @@ export class FakeCloudGithub {
         const body = request.body as { title?: string; head?: string; base?: string; body?: string; draft?: boolean };
         const pull = await this.github.openPull(link, repo, { title: String(body.title ?? ''), head: String(body.head ?? ''), base: String(body.base ?? ''), body: String(body.body ?? ''), draft: !!body.draft }, { userId: '' });
         return github(201, this.pullJson({ ...pull, author: 'otterflo[bot]', createdAt: null, updatedAt: null }));
+      }
+      // A merge card's pull request: read fresh, and merged on the person's Merge. Neither takes a query.
+      const pullNumber = parts[0] === 'pulls' && PULL_NUMBER.test(parts[1] ?? '') ? Number(parts[1]) : null;
+      if (method === 'GET' && pullNumber && parts.length === 2) {
+        if ([...query.keys()].length) return this.notAllowlisted();
+        const pull = await this.github.pull(link, repo, pullNumber);
+        const size = pull.additions !== null && pull.deletions !== null && pull.changedFiles !== null ? { additions: pull.additions, deletions: pull.deletions, changed_files: pull.changedFiles } : {};
+        return github(200, { ...this.pullJson({ ...pull, author: null, createdAt: null, updatedAt: null }), mergeable_state: pull.mergeableState ?? 'unknown', ...size });
+      }
+      if (method === 'PUT' && pullNumber && parts.length === 3 && parts[2] === 'merge') {
+        if ([...query.keys()].length) return this.notAllowlisted();
+        const body = mergeBody(request.raw);
+        if (!body) throw new FakeError(400, 'invalid', MERGE_BODY_HINT);
+        const merged = await this.github.mergeAnswer(link, repo, pullNumber, { sha: body.sha, message: body.commit_message ?? '', method: body.merge_method ?? 'merge' }, { userId: '' });
+        return github(merged.status, merged.body);
       }
       if (method === 'GET' && parts[0] === 'commits' && parts.length === 3 && parts[2] === 'check-runs') {
         const checks = await this.github.checks(link, repo, parts[1]!);

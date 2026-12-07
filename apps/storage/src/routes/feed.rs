@@ -29,8 +29,8 @@ pub struct FeedQuery {
     access_token: Option<String>,
 }
 
-/// The token offered as a `bearer.<token>` subprotocol, if any.
-fn offered_token(headers: &HeaderMap) -> Option<&str> {
+/// The token offered as a `bearer.<token>` subprotocol, if any (the feed's and the live view's).
+pub(super) fn offered_token(headers: &HeaderMap) -> Option<&str> {
     headers
         .get_all(SEC_WEBSOCKET_PROTOCOL)
         .iter()

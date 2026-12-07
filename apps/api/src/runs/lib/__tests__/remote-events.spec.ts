@@ -15,6 +15,12 @@ describe("a remote runner's events", () => {
     expect(() => parseRemoteEvents([])).toThrow(AppError);
     expect(() => parseRemoteEvents([{ seq: 1, type: 'step.started', data: [] }])).toThrow(AppError);
     expect(() => parseRemoteEvents(Array.from({ length: 101 }, (_, i) => ({ seq: i + 1, type: 'message.delta', data: { text: 'x' } })))).toThrow(AppError);
+    // The agent's thinking and plan, from a server's runner or a Mac.
+    const progress = parseRemoteEvents([
+      { seq: 1, type: 'thought.delta', data: { text: 'Checking the tests.' } },
+      { seq: 2, type: 'plan.updated', data: { entries: [{ content: 'Fix the date format', status: 'in_progress' }] } },
+    ]);
+    expect(progress.map((event) => event.type)).toEqual(['thought.delta', 'plan.updated']);
     // Every event has its number, whole, from 1, going up.
     for (const seqs of [[undefined], [0], [1.5], ['2'], [2, 2], [3, 1]]) {
       expect(() => parseRemoteEvents(seqs.map((seq) => ({ seq, type: 'message.delta', data: { text: 'x' } }))), JSON.stringify(seqs)).toThrow(AppError);
@@ -30,9 +36,11 @@ describe("a remote runner's events", () => {
 
   it("can't narrow a shared chat's hidden parts, stand in for the MCP server's cards, or claim files outside its folder", () => {
     const task = { kind: 'task' as const, folder: '/Marketing/Spring launch' };
-    expect(remoteEventData('step.started', { stepId: 's1', tool: { name: 'read' }, input: { path: '/General/a.md' } }, task)).toEqual({
+    // Its input goes; the paths it shows stay, as they hide nothing (a reader sees only those they open).
+    expect(remoteEventData('step.started', { stepId: 's1', tool: { name: 'read' }, input: { path: '/General/a.md' }, paths: ['/General/a.md'] }, task)).toEqual({
       stepId: 's1',
       tool: { name: 'read' },
+      paths: ['/General/a.md'],
     });
     expect(remoteEventData('approval.requested', { approval: { id: 'a', tool: 'shell', source: 'mcp' } }, task)).toEqual({
       approval: { id: 'a', tool: 'shell', source: 'worker' },
@@ -50,6 +58,38 @@ describe("a remote runner's events", () => {
     // A chat run copies nothing in, so it changed nothing.
     expect(remoteEventData('run.failed', { error: 'x', changedFiles: ['/General/a.md'] }, { kind: 'chat', folder: null })).toEqual({ error: 'x', changedFiles: [] });
     expect(remoteEventData('run.failed', { error: 'x' }, task)).toEqual({ error: 'x' });
+    // A lead parked on a server keeps its changed files inside its folder too (contracts/agent-swarms.md).
+    expect(
+      remoteEventData('run.parked', { turn: 1, changedFiles: ['/Marketing/Spring launch/plan.md', '/Finance/q4.xlsx'], conflicts: [] }, task),
+    ).toEqual({ turn: 1, changedFiles: ['/Marketing/Spring launch/plan.md'], conflicts: [] });
+    expect(parseRemoteEvents([{ seq: 1, type: 'run.parked', data: { turn: 1 } }])[0]!.type).toBe('run.parked');
+  });
+});
+
+describe("a moved run's report of its branches (contracts/github.md, \"Moving keeps the code\")", () => {
+  const MOUNT = '4c1f8f4e-1111-4000-8000-000000000001';
+  const mac = { kind: 'task' as const, folder: '/Engineering', mac: true };
+
+  it('keeps pushed and unpushed on a stopped run, well formed only', () => {
+    const data = remoteEventData(
+      'run.finished',
+      {
+        status: 'stopped',
+        summary: 'Stopped.',
+        pushed: [{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', sha: 'A'.repeat(40) }, { mountId: 'nope', branch: 'x', sha: 'b'.repeat(40) }],
+        unpushed: [{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', reason: 'git_push is off' }, { mountId: MOUNT, branch: 'has space', reason: 'x' }, 'junk'],
+      },
+      mac,
+    );
+    expect(data.pushed).toEqual([{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', sha: 'a'.repeat(40) }]);
+    expect(data.unpushed).toEqual([{ mountId: MOUNT, branch: 'otterflo/ENG-1-fix', reason: 'git_push is off' }]);
+  });
+
+  it('drops them from a run that finished, and when they are not lists', () => {
+    const finished = remoteEventData('run.finished', { status: 'finished', pushed: [{ mountId: MOUNT, branch: 'b', sha: 'a'.repeat(40) }] }, mac);
+    expect('pushed' in finished).toBe(false);
+    const odd = remoteEventData('run.finished', { status: 'stopped', pushed: 'all of it', unpushed: { a: 1 } }, mac);
+    expect('pushed' in odd || 'unpushed' in odd).toBe(false);
   });
 });
 

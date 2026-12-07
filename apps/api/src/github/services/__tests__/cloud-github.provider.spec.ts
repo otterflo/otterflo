@@ -3,6 +3,7 @@ import { CloudClient } from '../../../cloud/lib/cloud-client.js';
 import { FakeCloud } from '../../../cloud/lib/fake-cloud.js';
 import type { CloudService } from '../../../cloud/services/cloud.service.js';
 import type { Env } from '../../../config/lib/env.js';
+import { GITHUB_UPSTREAM_HEADER } from '../../lib/cloud-github.js';
 import { providerProblem } from '../../lib/provider-errors.js';
 import { ProviderError } from '../../lib/github-provider.js';
 import { CloudGithubProvider } from '../cloud-github.provider.js';
@@ -41,7 +42,7 @@ function setup(options: { services?: Array<'plugins' | 'models' | 'github' | 'st
   github.addInstallation('9001', 'acme');
   github.addRepo('9001', 'acme/app', { defaultBranch: 'main', files: { 'README.md': '# App\n', 'src/index.ts': 'export {};\n' } });
   github.addRepo('9002', 'other/secret');
-  return { fake, provider, github, instance, row };
+  return { fake, provider, github, instance, row, client };
 }
 
 /** Plays the browser: the install page, then the server's setup route's query. */
@@ -126,6 +127,58 @@ describe('the cloud GitHub provider (contracts/cloud-services.md, "GitHub: the `
     expect(fake.requests.length).toBe(before);
     // Each went to the installation's pass-through, as a workspace route.
     expect(fake.requests.filter((request) => request.path.startsWith('/v1/github/installations/9001/api/')).every((request) => request.workspaceId === WS)).toBe(true);
+  });
+
+  it("reads and merges a merge card's pull request through the pass-through, with the body the cloud takes", async () => {
+    const { provider, github, client } = setup();
+    await install(provider);
+    const link = { installationId: '9001', workspaceId: WS };
+    const message = 'Merged by Otterflo for Alex Morgan.';
+    const open = async (branch: string) => {
+      const { sha } = github.pushBranch('acme/app', branch, { files: { 'src/index.ts': `export const branch = '${branch}';\n` } });
+      const { number } = await provider.openPull(link, 'acme/app', { title: branch, head: branch, base: 'main', body: 'Done.', draft: false });
+      return { number, headSha: sha };
+    };
+    const first = await open('otterflo/DEV-1-x');
+    github.sizes.set('acme/app#1', { additions: 3, deletions: 1, changedFiles: 1 });
+    expect(await provider.pull(link, 'acme/app', first.number)).toMatchObject({ number: 1, state: 'open', headSha: first.headSha, mergeableState: 'clean', additions: 3, deletions: 1, changedFiles: 1 });
+
+    // acme/app takes squash merges only: the first merge finds that, the next ones go straight to it.
+    github.mergeMethods.set('acme/app', ['squash']);
+    provider.fake!.calls.length = 0;
+    expect(await provider.merge(link, 'acme/app', 1, { sha: first.headSha, message }, { userId: 'u1' })).toMatchObject({ merged: true });
+    const second = await open('otterflo/DEV-2-y');
+    expect(await provider.merge(link, 'acme/app', 2, { sha: 'f'.repeat(40), message }, { userId: 'u1' })).toEqual({
+      merged: false,
+      sha: null,
+      message: 'GitHub answered 409: Head branch was modified. Review and try the merge again.',
+    });
+    expect(await provider.merge(link, 'acme/app', 2, { sha: second.headSha, message }, { userId: 'u1' })).toMatchObject({ merged: true });
+    expect(provider.fake!.calls.filter((call) => call.startsWith('PUT'))).toEqual([
+      'PUT /repos/acme/app/pulls/1/merge',
+      'PUT /repos/acme/app/pulls/1/merge',
+      'PUT /repos/acme/app/pulls/2/merge',
+      'PUT /repos/acme/app/pulls/2/merge',
+    ]);
+    expect(github.merges.map((merge) => [merge.number, merge.method, merge.message])).toEqual([
+      [1, 'squash', message],
+      [2, 'squash', message],
+    ]);
+
+    // As the cloud: any other field, a body without sha, or a query is refused before GitHub.
+    const through = (method: 'GET' | 'PUT', path: string, extra: { body?: unknown; query?: Record<string, string> } = {}) =>
+      client
+        .passThrough({ method, path: `/v1/github/installations/9001/api/repos/acme/app/pulls/${path}`, workspaceId: WS, upstreamHeader: GITHUB_UPSTREAM_HEADER, ...(method === 'PUT' ? { idempotencyKey: `k-${path}` } : {}), ...extra })
+        .catch((error: unknown) => error);
+    const third = await open('otterflo/DEV-3-z');
+    for (const body of [{ sha: third.headSha, commit_title: 'Merge' }, { merge_method: 'squash' }, { sha: third.headSha.toUpperCase() }, { sha: third.headSha, merge_method: 'fast-forward' }]) {
+      expect(await through('PUT', '3/merge', { body })).toMatchObject({ status: 400, code: 'invalid', message: 'Send the GitHub call’s body as a JSON object with sha, and optionally merge_method and commit_message: nothing else.' });
+    }
+    expect(await through('GET', '3', { query: { per_page: '1' } })).toMatchObject({ status: 404, details: { reason: 'not_allowlisted' } });
+    expect(await through('GET', '03')).toMatchObject({ status: 404, details: { reason: 'not_allowlisted' } });
+    // sha alone reaches GitHub, whose default method acme/app doesn't take: GitHub's 405 comes back as it is.
+    expect(await through('PUT', '3/merge', { body: { sha: third.headSha } })).toMatchObject({ status: 405, text: expect.stringContaining('Merge commits are not allowed') });
+    expect(github.merges).toHaveLength(2);
   });
 
   it("tells GitHub's 404 from the cloud's: a repo it can't see is GitHub's, a link that is gone is the cloud's", async () => {

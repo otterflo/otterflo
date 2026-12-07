@@ -91,7 +91,7 @@ export interface StorageKey {
 export interface CloudUses {
   /** App accounts connected through Otterflo Cloud, in every workspace. */
   accounts: number;
-  /** Up to three of their providers' names, most accounts first ("Gmail", "Slack"). */
+  /** Up to three of their providers' names, most accounts first ("Notion", "Email (IMAP)"). */
   providers: string[];
   /** Active routines whose runs used one of those accounts in the last 30 days: they pause. */
   routines: number;

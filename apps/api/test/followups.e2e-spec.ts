@@ -345,6 +345,17 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
     const moved = await storage(alex, 'PATCH', `/v1/nodes/${file.id}`, { parentId: archive.id, moveTicket: issued.body.ticket });
     expect(moved).toMatchObject({ status: 200, body: { rootId: sales.rootId, path: '/Sales/Archive/brief.md' } });
 
+    // A signed-in person's own My files is theirs to move from: into a team folder with a ticket.
+    const mine = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.myFilesRootId as string;
+    const note = (await storage(alex, 'POST', `/v1/files?parentId=${mine}&name=note.md`, undefined, 'Note')).body.node;
+    const out = await alex.agent.post(tickets).send({ nodeId: note.id, parentId: archive.id }).expect(201);
+    expect(await storage(alex, 'PATCH', `/v1/nodes/${note.id}`, { parentId: archive.id, moveTicket: out.body.ticket })).toMatchObject({
+      status: 200,
+      body: { rootId: sales.rootId, path: '/Sales/Archive/note.md' },
+    });
+    // Another person's My files stays out of reach.
+    await casey.agent.post(tickets).send({ nodeId: note.id, parentId: mine }).expect(404);
+
     // What the API refuses.
     expect((await alex.agent.post(tickets).send({ nodeId: other.id, parentId: marketing.rootId }).expect(400)).body.error.message).toMatch(/same team folder/);
     await alex.agent.post(tickets).send({ nodeId: marketing.rootId, parentId: archive.id }).expect(400);

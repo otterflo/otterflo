@@ -79,7 +79,7 @@ describe('retention (e2e)', () => {
     const polled = (await alex.agent.get(`/v1/onboarding/lookups/${madeWorkspace}`).expect(200)).body;
     expect(polled).toMatchObject({ id: madeWorkspace, held: true, findings: null });
     // Sweeping again changes nothing more.
-    expect(await retention.sweep()).toEqual({ sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0 });
+    expect(await retention.sweep()).toEqual({ sessions: 0, lookupsDeleted: 0, lookupsCleared: 0, pluginActions: 0, pluginAsks: 0 });
   });
 
   it("deletes plugin actions 90 days after their call (contracts/plugins.md, \"Actions\")", async () => {
@@ -89,7 +89,7 @@ describe('retention (e2e)', () => {
       (
         await t.db.query(
           `INSERT INTO plugin_calls (workspace_id, account_handle, provider, user_id, agent, api, ability, writes, summary, outcome, created_at)
-           VALUES ($1, 'hello@acme.example', 'gmail', $2, '{"id":"otterflo","name":"Otterflo"}', 'gmail.search', 'read', false, 'Read 14 new emails', 'ran', $3) RETURNING id`,
+           VALUES ($1, 'hello@acme.example', 'imap', $2, '{"id":"otterflo","name":"Otterflo"}', 'imap.search', 'read', false, 'Read 14 new emails', 'ran', $3) RETURNING id`,
           [workspaceId, alex.userId, createdAt],
         )
       ).rows[0].id as string;
@@ -108,6 +108,7 @@ describe('retention (e2e)', () => {
       lookupsDeleted: expect.any(Number),
       lookupsCleared: expect.any(Number),
       pluginActions: expect.any(Number),
+      pluginAsks: expect.any(Number),
     });
     expect(await retention.runIfDue()).toBeNull();
     const ttl = await t.redis.pttl(SWEEP_LOCK_KEY);

@@ -12,50 +12,49 @@ import {
   AlertDialogTitle,
 } from "@otterflo/ui/components/alert-dialog";
 import { Button } from "@otterflo/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
   ArrowLeft01Icon,
-  Cancel01Icon,
-  Clock01Icon,
+  Calendar03Icon,
+  FlashIcon,
   HugeiconsIcon,
   LockIcon,
   MagicWand01Icon,
   MoreHorizontalIcon,
-  PlayIcon,
-  Shield01Icon,
-  Tick02Icon,
   Unlink03Icon,
+  UserIcon,
   UserMultipleIcon,
-  ViewIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
 import { at, idFromSlug } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
-import { timeAgo } from "@/features/chats/format";
-import { accountQuery, actionsQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
+import { firstName, plural } from "@/features/chats/format";
+import { accountGroups, accountRulesPatch, type AbilityGroup } from "./abilities";
+import { accountQuery, catalogQuery, pluginsApi, useDisconnectAccount, useUpdateAccount } from "./api";
 import { ConnectDialog, type ConnectStart } from "./connect-dialog";
-import { accountByline, accountFacts, actionOutcome, actionPlace, cantSeeLine, disconnectLine } from "./format";
+import { cantSeeLine, disconnectLine, providerLine, reconnectBlock, usedByLine } from "./format";
 import { openBlankTab } from "./hand-off";
 import { verdict } from "./imap";
-import { OwnerChip, StatusWord } from "./plugin-bits";
+import { StatusWord } from "./plugin-bits";
+import { abilityRow, AbilityColumns, LatelyList, PluginHeader, PluginTopBar, StartRoutine, type AbilityColumn, type ColumnRow, type PluginFact } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
-import { AbilitiesHeading, AbilityRows } from "./rules";
+import { startersFor } from "./starters";
 import { UsedByList } from "./used-by";
-import type { Account, PluginAction } from "./types";
+import type { Account } from "./types";
 
 /*
- * A connected account (W122): who it is and whose, Reconnect, the summary line; what agents may
- * do and who can use it side by side; its recent agent actions; Disconnect, which says how many
- * routines pause (default 8: allowed, they pause, owners get an Inbox item).
+ * An app account's page in the Plugins activity (W142b, W122; contracts/plugins.md, "A plugin's
+ * page"): who it is and whose, Use in a chat; what it can do as reads, changes and triggers, one
+ * rule per group; Lately and the starter routines of its triggers; then who can use it and
+ * Disconnect, which says how many routines pause (default 8).
  */
 
-/** The settings column for a plugin's own page: 896 wide, centered, sections 24 apart. */
+/** The settings column for a plugin page that is a form: 896 wide, centered (Connect Postgres). */
 export function PluginColumn({ children }: { children: ReactNode }) {
   return (
     <ShortcutScope page className="flex flex-1 flex-col items-center px-6 pt-8 pb-16">
@@ -64,11 +63,12 @@ export function PluginColumn({ children }: { children: ReactNode }) {
   );
 }
 
-/** "‹ Plugins", above the account. */
+/** "‹ Plugins", above a plugin form. */
 export function BackToPlugins() {
   return (
     <Link
-      {...at.settings("plugins")}
+      {...at.plugins()}
+      search={{}}
       className="flex h-4.5 w-fit items-center gap-1.5 pl-0.5 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground"
     >
       <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
@@ -86,231 +86,205 @@ export function AccountPage() {
   if (!accountId || account.isError) {
     const gone = !accountId || isApiError(account.error, "not_found");
     return (
-      <PluginColumn>
-        <BackToPlugins />
-        <div className="flex flex-col items-center gap-2 rounded-lg border border-border px-6 py-12 text-center">
-          <h1 className="text-md font-semibold">{gone ? "This account isn’t here" : "Can’t open this account"}</h1>
-          <p className="max-w-96 text-xs text-muted-foreground">
-            {gone ? "It was disconnected, or it isn’t one you can see." : account.error instanceof Error ? account.error.message : null}
-          </p>
-          {!gone ? (
-            <Button variant="outline" size="sm" onClick={() => void account.refetch()}>
-              Try again
-            </Button>
-          ) : null}
-        </div>
-      </PluginColumn>
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 bg-background pb-16 text-center">
+        <h1 className="text-md font-semibold">{gone ? "This account isn’t here" : "Can’t open this account"}</h1>
+        <p className="max-w-96 text-xs text-muted-foreground">
+          {gone ? "It was disconnected, or it isn’t one you can see." : account.error instanceof Error ? account.error.message : null}
+        </p>
+        {gone ? (
+          <Link {...at.plugins()} search={{}} className="text-xs text-link hover:underline">
+            Back to Plugins
+          </Link>
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => void account.refetch()}>
+            Try again
+          </Button>
+        )}
+      </div>
     );
   }
-  if (!account.data) return <AccountSkeleton />;
+  if (!account.data) return <PluginPageSkeleton />;
   return <AccountView account={account.data} />;
+}
+
+/** A column's rows: the APIs each ability covers, or the ability itself when none are known, so every rule shows. */
+function rowsOf(group: AbilityGroup): ColumnRow[] {
+  return group.items.flatMap((item) =>
+    item.covers.length ? item.covers.map((title, index) => abilityRow(`${item.id}:${index}`, title, item)) : [abilityRow(item.id, item.label, item)],
+  );
+}
+
+/** The words a new chat starts with (Q6): the account, named so the agent picks it. */
+export function inChatText(account: Pick<Account, "handle" | "providerName">): string {
+  return `Use ${account.handle} (${account.providerName}) to `;
 }
 
 export function AccountView({ account }: { account: Account }) {
   const { workspace, me } = useActiveWorkspace();
   const update = useUpdateAccount(workspace.id);
   const [reconnecting, setReconnecting] = useState<ConnectStart | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
   const [testing, setTesting] = useState(false);
   const direct = account.via === "direct";
-  // A mailbox on Otterflo's own client has no sign-in to redo: Test again checks what is saved.
+  const catalog = useQuery({ ...catalogQuery(workspace.id), enabled: !direct && account.canManage });
+  // A provider that isn't in the catalog now (its connector removed, until it's back): no sign-in to send people to.
+  const blocked = direct ? null : reconnectBlock(account, catalog.data);
+  const groups = accountGroups(account);
+  const triggers = account.triggers ?? [];
+  const routines = account.routinesUsing.length;
+  const columns: AbilityColumn[] = [
+    { kind: "reads", group: groups.reads, rows: rowsOf(groups.reads), empty: "It reads nothing." },
+    { kind: "changes", group: groups.changes, rows: rowsOf(groups.changes), empty: "It changes nothing." },
+    {
+      kind: "triggers",
+      group: null,
+      rows: triggers.map((trigger) => ({ key: trigger.event, label: trigger.label, icon: FlashIcon, item: null, hint: trigger.hint })),
+      aside: routines ? <span className="text-xs text-muted-foreground">{plural(routines, "routine", "routines")}</span> : null,
+      empty: direct ? "This server’s own mail client sends no events, so routines can’t start on it." : "Nothing here starts routines yet.",
+    },
+  ];
+  const owned = account.owner.kind === "person";
+  const mine = owned && account.owner.kind === "person" && account.owner.userId === me.user.id;
+  const facts: PluginFact[] = [
+    { key: "provider", icon: account.accountKind === "mailbox" ? UserIcon : FlashIcon, text: providerLine(account.providerName, account.accountKind) },
+    {
+      key: "who",
+      icon: UserMultipleIcon,
+      text: owned ? (mine ? "Only runs for you" : `Only runs for ${firstName(account.owner.kind === "person" ? account.owner.name : "")}`) : usedByLine(account.usedBy),
+    },
+    { key: "agents", icon: MagicWand01Icon, text: "Every agent, same rules" },
+    ...(account.createdBy
+      ? [{ key: "added", icon: Calendar03Icon as IconSvgElement, text: `Added by ${account.createdBy.userId === me.user.id ? "you" : account.createdBy.name} · ${new Date(account.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` }]
+      : []),
+  ];
   const testAgain = async () => {
     setTesting(true);
     try {
       const result = await pluginsApi.test(account.id);
-      const said = verdict(result);
       if (result.ok) toast.success("All good", { description: "Signed in, found the inbox and can send." });
-      else toast.error("A check failed", { description: said.text });
+      else toast.error("A check failed", { description: verdict(result).text });
     } catch (error) {
       toast.error("The test didn't run", { description: error instanceof Error ? error.message : undefined });
     } finally {
       setTesting(false);
     }
   };
-  const facts = accountFacts(account, me.user.id);
   const cantSee = cantSeeLine(account.cantSee);
-  return (
-    <PluginColumn>
-      <BackToPlugins />
-      <section aria-label={account.handle} className="flex flex-col rounded-lg border border-border bg-background">
-        <div className="flex items-center gap-3 p-4">
-          <ProviderTile provider={account.provider} name={account.providerName} size={36} />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex min-w-0 items-center gap-2">
-              <h1 className="truncate text-sm font-semibold text-foreground">{account.handle}</h1>
-              <AccountStatus account={account} />
-            </div>
-            <p className="truncate text-xs text-muted-foreground">{accountByline(account, workspace.name, me.user.id)}</p>
-          </div>
-          <OwnerChip owner={account.owner} viewerId={me.user.id} workspace={workspace} />
-          {account.canManage ? (
-            direct ? (
-              <Button variant="outline" loading={testing} onClick={() => void testAgain()}>
-                Test again
-              </Button>
-            ) : (
-              <Button
-                variant="outline"
-                onClick={() =>
-                  // The tab opens on the click; the dialog points it at the provider.
-                  setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })
-                }
-              >
-                Reconnect
-              </Button>
-            )
-          ) : null}
-          {account.canManage ? <AccountMenu account={account} /> : null}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-b-lg border-t border-border bg-sidebar px-4 py-2.5">
-          {facts.map((fact) => (
-            <span key={fact.key} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <HugeiconsIcon icon={FACT_ICONS[fact.key]} strokeWidth={1.75} aria-hidden className="size-3.75 shrink-0" />
-              {fact.text}
-            </span>
-          ))}
-        </div>
-      </section>
-      {account.statusMessage && account.status !== "connected" ? (
-        <p className="-mt-3 pl-0.5 text-xs text-warning">{account.statusMessage}</p>
-      ) : null}
+  const teamIds = owned ? null : (account.usedBy ?? []).filter((entry) => entry.folder === null).map((entry) => entry.teamId);
 
-      <div className="flex items-start gap-5">
-        <section aria-label="What agents may do" className="flex min-w-0 flex-1 basis-0 flex-col gap-2">
-          <AbilitiesHeading strong className="pl-0.5" />
-          <AbilityRows account={account} workspaceId={workspace.id} />
-        </section>
-        {account.owner.kind === "workspace" ? (
-          <section aria-label="Who can use it" className="flex w-85 shrink-0 flex-col gap-2">
-            <h2 className="pl-0.5 text-sm font-semibold text-foreground">Who can use it</h2>
-            <UsedByList
-              value={account.usedBy ?? []}
-              workspaceId={workspace.id}
-              canManage={account.canManage}
-              busy={update.isPending}
-              onChange={(next) =>
-                update.mutate(
-                  { accountId: account.id, patch: { usedBy: next.map(({ teamId, folder }) => ({ teamId, folder })) } },
-                  { onError: (error) => toast.error("Couldn't change who can use it", { description: error instanceof Error ? error.message : undefined }) },
-                )
-              }
-            />
-            {cantSee ? (
-              <p className="flex items-start gap-2 rounded-md bg-sidebar px-3 py-2.5 text-xs text-muted-foreground">
-                <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
-                {cantSee}
-              </p>
+  return (
+    <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      <PluginTopBar
+        tile={<ProviderTile provider={account.provider} name={account.providerName} size={16} />}
+        name={account.handle}
+        actions={
+          account.canManage ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-48">
+                {direct ? (
+                  <DropdownMenuItem disabled={testing} onClick={() => void testAgain()}>
+                    Test again
+                  </DropdownMenuItem>
+                ) : (
+                  <DropdownMenuItem
+                    disabled={!!blocked}
+                    // The tab opens on the click; the dialog points it at the provider.
+                    onClick={() => setReconnecting({ kind: "reconnect", account, tab: openBlankTab() })}
+                  >
+                    Reconnect
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onClick={() => setDisconnecting(true)}>
+                  Disconnect
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null
+        }
+      />
+      <div className="@container min-h-0 flex-1 overflow-y-auto">
+        <div className="flex min-w-0 flex-col gap-5 px-6 pt-5 pb-16">
+          <PluginHeader
+            tile={<ProviderTile provider={account.provider} name={account.providerName} size={44} />}
+            name={account.handle}
+            status={<AccountStatus account={account} />}
+            facts={facts}
+            useInChat={account.status === "connected" ? inChatText(account) : null}
+          />
+          {account.statusMessage && account.status !== "connected" ? <p className="-mt-2 text-xs text-warning">{account.statusMessage}</p> : null}
+          {blocked && account.canManage && account.status !== "connected" ? <p className="-mt-2 text-xs text-muted-foreground">{blocked}</p> : null}
+
+          <AbilityColumns
+            columns={columns}
+            canManage={account.canManage}
+            busy={update.isPending}
+            onChange={(changes) => {
+              if (!changes.length) return;
+              update.mutate(
+                { accountId: account.id, patch: { rules: accountRulesPatch(changes, account) } },
+                { onError: (error) => toast.error("Couldn't change the rule", { description: error instanceof Error ? error.message : undefined }) },
+              );
+            }}
+          />
+
+          <div className="flex min-w-0 flex-col items-stretch gap-3 @4xl:flex-row @4xl:items-start">
+            <LatelyList workspaceId={workspace.id} pluginId={account.id} viewerId={me.user.id} empty="No agent has used it yet." />
+            <StartRoutine starters={startersFor({ kind: "account", triggers })} teamIds={teamIds} accountId={account.id} />
+          </div>
+
+          <section aria-label="Connection" className="flex min-w-0 flex-col gap-3 @4xl:flex-row @4xl:items-start">
+            {account.owner.kind === "workspace" ? (
+              <div className="flex min-w-0 flex-1 basis-0 flex-col gap-2">
+                <h2 className="pl-0.5 text-sm font-semibold text-foreground">Who can use it</h2>
+                <UsedByList
+                  value={account.usedBy ?? []}
+                  workspaceId={workspace.id}
+                  canManage={account.canManage}
+                  busy={update.isPending}
+                  onChange={(next) =>
+                    update.mutate(
+                      { accountId: account.id, patch: { usedBy: next.map(({ teamId, folder }) => ({ teamId, folder })) } },
+                      { onError: (error) => toast.error("Couldn't change who can use it", { description: error instanceof Error ? error.message : undefined }) },
+                    )
+                  }
+                />
+                {cantSee ? (
+                  <p className="flex items-start gap-2 rounded-md bg-sidebar px-3 py-2.5 text-xs text-muted-foreground">
+                    <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
+                    {cantSee}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+            {account.canManage ? (
+              <div className="flex min-w-0 flex-1 basis-0 items-center gap-4 rounded-[10px] border border-border p-4 @4xl:mt-7">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.handle}</h2>
+                  <p className="text-xs text-muted-foreground">{disconnectLine(account)}</p>
+                </div>
+                <Button variant="outline" className="border-destructive/25 text-destructive hover:bg-destructive/8" onClick={() => setDisconnecting(true)}>
+                  <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.8} data-icon="inline-start" className="size-3.5" />
+                  Disconnect
+                </Button>
+              </div>
             ) : null}
           </section>
-        ) : null}
+        </div>
       </div>
-
-      <RecentActions accountId={account.id} viewerId={me.user.id} />
-
-      {account.canManage ? <DisconnectCard account={account} /> : null}
       <ConnectDialog start={reconnecting} onClose={() => setReconnecting(null)} />
-    </PluginColumn>
+      <DisconnectConfirm account={account} open={disconnecting} onOpenChange={setDisconnecting} />
+    </ShortcutScope>
   );
 }
-
-const FACT_ICONS: Record<"reads" | "changes" | "people" | "used", IconSvgElement> = {
-  reads: ViewIcon,
-  changes: Shield01Icon,
-  people: UserMultipleIcon,
-  used: Clock01Icon,
-};
 
 function AccountStatus({ account }: { account: Account }) {
   if (account.status === "connected") return <StatusWord tone="success">Connected</StatusWord>;
   if (account.status === "needs_reconnect") return <StatusWord tone="warning">Needs reconnecting</StatusWord>;
   return <StatusWord tone="muted">Disconnected</StatusWord>;
-}
-
-function AccountMenu({ account }: { account: Account }) {
-  const [confirming, setConfirming] = useState(false);
-  return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="More" />}>
-          <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="w-44">
-          <DropdownMenuItem variant="destructive" onClick={() => setConfirming(true)}>
-            Disconnect
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <DisconnectConfirm account={account} open={confirming} onOpenChange={setConfirming} />
-    </>
-  );
-}
-
-/** Recent agent actions: the newest five, each with where it ran and how it went. */
-function RecentActions({ accountId, viewerId }: { accountId: string; viewerId: string }) {
-  const actions = useQuery(actionsQuery(accountId));
-  if (actions.isPending) return <Skeleton className="h-40 w-full rounded-lg" />;
-  if (actions.isError) return null;
-  return (
-    <section aria-label="Recent agent actions" className="flex flex-col gap-2">
-      <h2 className="pl-0.5 text-sm font-semibold text-foreground">Recent agent actions</h2>
-      {actions.data.length === 0 ? (
-        <p className="rounded-lg border border-dashed border-border-focus/60 px-4 py-5 text-center text-xs text-muted-foreground">No agent has used it yet.</p>
-      ) : (
-        <ul className="flex flex-col rounded-lg border border-border">
-          {actions.data.map((action) => (
-            <ActionRow key={action.id} action={action} viewerId={viewerId} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-const OUTCOME_STYLE = {
-  success: { chip: "bg-success/8 text-success", icon: Tick02Icon },
-  muted: { chip: "bg-muted text-muted-foreground", icon: PlayIcon },
-  agent: { chip: "bg-agent-tint text-agent-foreground", icon: Clock01Icon },
-  destructive: { chip: "bg-destructive/6 text-destructive", icon: Cancel01Icon },
-} as const;
-
-export function ActionRow({ action, viewerId }: { action: PluginAction; viewerId: string }) {
-  const outcome = actionOutcome(action, viewerId);
-  const style = OUTCOME_STYLE[outcome.tone];
-  return (
-    <li className="flex h-13 shrink-0 items-center gap-3 border-b border-border px-4 last:border-b-0">
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-agent-tint">
-        <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} aria-hidden className="size-3 text-agent" />
-      </span>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-sm font-medium text-foreground">{action.summary}</span>
-        <span className="truncate text-xs text-muted-foreground">{actionPlace(action)}</span>
-      </span>
-      {/* Wide enough for "Alex Morgan said yes": a longer name truncates, never the verb's chip column. */}
-      <span className="flex w-40 shrink-0">
-        <span className={cn("flex h-5.5 max-w-full items-center gap-1.25 rounded-[11px] px-2 text-xs font-medium", style.chip)}>
-          <HugeiconsIcon icon={style.icon} strokeWidth={2.6} aria-hidden className={cn("size-2.75 shrink-0", outcome.tone === "muted" && "fill-current")} />
-          <span className="truncate">{outcome.text}</span>
-        </span>
-      </span>
-      <span className="w-21 shrink-0 text-right text-xs text-muted-foreground">{timeAgo(action.at)}</span>
-    </li>
-  );
-}
-
-function DisconnectCard({ account }: { account: Account }) {
-  const [confirming, setConfirming] = useState(false);
-  return (
-    <section aria-label={`Disconnect ${account.handle}`} className="flex items-center gap-4 rounded-lg border border-border p-4">
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <h2 className="truncate text-sm font-semibold text-foreground">Disconnect {account.handle}</h2>
-        <p className="text-xs text-muted-foreground">{disconnectLine(account)}</p>
-      </div>
-      <Button variant="outline" className="h-8 border-destructive/25 text-destructive hover:bg-destructive/8" onClick={() => setConfirming(true)}>
-        <HugeiconsIcon icon={Unlink03Icon} strokeWidth={1.8} data-icon="inline-start" className="size-3.5" />
-        Disconnect
-      </Button>
-      <DisconnectConfirm account={account} open={confirming} onOpenChange={setConfirming} />
-    </section>
-  );
 }
 
 /** The confirm says how many routines pause (W122; default 8). */
@@ -345,7 +319,7 @@ function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; 
                   toast.success(`${account.handle} is disconnected`, {
                     description: answer.pausedRoutines.length ? `${answer.pausedRoutines.length === 1 ? "1 routine" : `${answer.pausedRoutines.length} routines`} paused.` : undefined,
                   });
-                  void navigate(at.settings("plugins"));
+                  void navigate({ ...at.plugins(), search: {} });
                 },
                 onError: (error) => toast.error("Couldn't disconnect", { description: error instanceof Error ? error.message : undefined }),
               })
@@ -359,15 +333,24 @@ function DisconnectConfirm({ account, open, onOpenChange }: { account: Account; 
   );
 }
 
-function AccountSkeleton() {
+export function PluginPageSkeleton() {
   return (
-    <PluginColumn>
-      <Skeleton className="h-4.5 w-20" />
-      <Skeleton className="h-27 w-full rounded-lg" />
-      <div className="flex gap-5">
-        <Skeleton className="h-64 flex-1 rounded-lg" />
-        <Skeleton className="h-40 w-85 rounded-lg" />
+    <div aria-busy="true" aria-label="Loading the plugin" className="flex flex-1 flex-col bg-background">
+      <div className="h-[38px] border-b border-border" />
+      <div className="flex flex-col gap-5 px-6 pt-5">
+        <div className="flex items-center gap-3.5">
+          <Skeleton className="size-11 rounded-[10px]" />
+          <div className="flex flex-col gap-2">
+            <Skeleton className="h-4 w-48" />
+            <Skeleton className="h-3 w-72" />
+          </div>
+        </div>
+        <div className="grid grid-cols-3 gap-3">
+          <Skeleton className="h-48 rounded-[10px]" />
+          <Skeleton className="h-48 rounded-[10px]" />
+          <Skeleton className="h-48 rounded-[10px]" />
+        </div>
       </div>
-    </PluginColumn>
+    </div>
   );
 }

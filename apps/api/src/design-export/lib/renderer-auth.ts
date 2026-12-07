@@ -1,11 +1,11 @@
-// The design renderer's call tokens (apps/design-renderer/src/auth.ts): HS256, signed with a key
+// The renderer's call tokens (apps/renderer/src/auth.ts): HS256, signed with a key
 // derived from the service token the way the storage service derives its download link key
 // (BLAKE3 derive_key, contracts/access-token.md). The service token itself never reaches the
 // renderer. Framework-free.
 import { createHmac, randomUUID } from 'node:crypto';
 import { blake3 } from '@noble/hashes/blake3.js';
 
-/** Must match the renderer's KEY_CONTEXT. */
+/** Must match the renderer's KEY_CONTEXT (and AUDIENCE its AUDIENCE): both keep its first name, design-renderer. */
 export const RENDERER_KEY_CONTEXT = 'otterflo-design-renderer 2026-11-25 render calls';
 const ISSUER = 'otterflo-api';
 const AUDIENCE = 'otterflo-design-renderer';

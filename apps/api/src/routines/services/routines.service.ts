@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, type EntityManager, In, LessThan, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, IsNull, LessThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService, type ResolvedAgentSettings } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -22,6 +22,7 @@ import { DEFAULT_RUN_MODE, type RunMode } from '../../runs/lib/run-types.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { checkCap } from '../../spend/lib/role-caps.js';
 import { spendError } from '../../spend/lib/spend-errors.js';
+import { RoutineHelperLimits } from '../../swarms/services/swarm-seams.js';
 import { User } from '../../users/entities/user.entity.js';
 import type {
   RoutineActionInputDto,
@@ -36,13 +37,16 @@ import type {
 } from '../dto/routines.dto.js';
 import { RoutineFiring } from '../entities/routine-firing.entity.js';
 import { Routine } from '../entities/routine.entity.js';
-import { type Action, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
+import type { RoutineKeeperInputDto, RoutineLaneInputDto } from '../dto/routine-lanes.dto.js';
+import { defaultDeadlineZone, LANE_TASK_ACTION, LaneError, normalizeKeeper, normalizeLanes } from '../lib/lanes.js';
+import { type Action, type Keeper, type Lane, type RoutineAgent, type RoutineBudget, LIMITS, type Trigger } from '../lib/routine-types.js';
 import { newHookId, newWebhookSecret } from '../lib/signature.js';
 import { hasWebhook, nextRunOf, normalizeTriggers, TriggerError, type TriggerInput, withNextSlots } from '../lib/triggers.js';
 import { RoutineFoldersService, type FolderRef, type Reach, type TeamFolder } from './routine-folders.service.js';
 import { RoutineNoticesService } from './routine-notices.service.js';
 import { RoutinePluginsService } from './routine-plugins.service.js';
 import { RoutineListeningService } from './routine-listening.service.js';
+import { RoutineLanesService } from './routine-lanes.service.js';
 import { providerName } from '../../plugins/services/plugin-accounts.service.js';
 import type { FiringPlugin, PluginTrigger } from '../lib/routine-types.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
@@ -85,10 +89,11 @@ export function actorFor(user: Pick<User, 'id' | 'name' | 'email' | 'image'>, wo
 
 /**
  * Routines (contracts/routines.md): who sees and changes them, and their fields. Firing
- * them is RoutineFiringService's; the scheduler, the change listener and webhooks call it.
+ * them is RoutineFiringService's; the scheduler, the change listener and webhooks call it. The
+ * swarms module reads a routine's `limits.maxHelpers` through RoutineHelperLimits.
  */
 @Injectable()
-export class RoutinesService {
+export class RoutinesService implements OnModuleInit {
   private readonly sealer: Sealer;
   private readonly publicUrl: string;
 
@@ -108,9 +113,20 @@ export class RoutinesService {
     private readonly plugins: RoutinePluginsService,
     private readonly listening: RoutineListeningService,
     private readonly runLocations: RunLocationSettingsService,
+    private readonly lanes: RoutineLanesService,
+    private readonly helperLimits: RoutineHelperLimits,
   ) {
     this.sealer = keyring.sealer('routine-webhook-secret');
     this.publicUrl = env.API_PUBLIC_URL;
+  }
+
+  onModuleInit(): void {
+    // A routine's run may start agents only once its owner let it (contracts/routines.md, "Agents its runs start").
+    this.helperLimits.set(async (routineId) => {
+      if (!isUuid(routineId)) return null;
+      const row = await this.routines.findOne({ where: { id: routineId }, select: { id: true, maxHelpers: true } });
+      return row?.maxHelpers ?? null;
+    });
   }
 
   hookUrl(hookId: string): string {
@@ -208,6 +224,8 @@ export class RoutinesService {
     ]);
     const runStatus = new Map(runs.map((run) => [run.id, run.status]));
     const names = new Map(users.map((user) => [user.id, displayName(user)]));
+    // Each lane's result, and a kept routine's (contracts/routines.md, "Results").
+    const results = await this.lanes.resultsOf(rows.map((row) => row.id));
     return rows.map((row) => ({
       id: row.id,
       routineId: row.routineId,
@@ -225,13 +243,20 @@ export class RoutinesService {
       by: row.byUserId ? { userId: row.byUserId, name: names.get(row.byUserId) ?? 'Former member' } : null,
       github: (row.github as unknown as Record<string, unknown> | null) ?? null,
       plugin: row.plugin ? pluginFor(row.plugin, isOwner) : null,
+      results: results.get(row.id) ?? null,
       createdAt: row.createdAt,
     }));
   }
 
   // --- changing --------------------------------------------------------------------------------
 
-  async create(actor: Actor, workspaceId: string, input: CreateRoutineDto): Promise<RoutineDto> {
+  /** `inTransaction`: more to do in the transaction that saves it (combining copies pauses them). */
+  async create(
+    actor: Actor,
+    workspaceId: string,
+    input: CreateRoutineDto,
+    options: { inTransaction?: (tx: EntityManager, saved: Routine) => Promise<void> } = {},
+  ): Promise<RoutineDto> {
     const reach = await this.reachIn(actor, workspaceId);
     const id = randomUUID();
     const teams = await this.folders.teams(workspaceId);
@@ -241,10 +266,16 @@ export class RoutinesService {
     const agent = await this.agentFor(workspaceId, input.agent, settings, null, reach.role);
     const mode = this.modeFor(input.mode ?? DEFAULT_RUN_MODE, settings);
     const budget = this.budgetFor(input.budget, reach, settings, { maxCostCents: null, maxMinutes: null });
-    const action = this.actionFor(input.action, null);
+    // Lanes run as tasks: with lanes and no action, a task in each lane's folder (contracts/routines.md, "Lanes").
+    const action = this.actionFor(input.action ?? (input.lanes?.length ? { ...LANE_TASK_ACTION } : undefined), null);
     const now = new Date();
     const triggers = this.triggersFor(input.triggers, [], now);
     await this.plugins.checkTriggers(workspaceId, actor.userId, folder, action.kind, triggers);
+    const lanes = this.lanesFor(input.lanes ?? [], []);
+    const keeper = this.keeperFor(input.keeper, triggers);
+    const maxRunsPerDay = input.limits?.maxRunsPerDay ?? Math.max(LIMITS.defaultRunsPerDay, lanes.length);
+    await this.lanes.check({ workspaceId, ownerReach: reach, folder, lanes, keeper, action, triggers, maxRunsPerDay, teams });
+    const maxHelpers = await this.maxHelpersFor(workspaceId, input.limits?.maxHelpers ?? 0);
     const secret = hasWebhook(triggers) ? newWebhookSecret() : null;
 
     const saved = await this.dataSource.transaction(async (tx) => {
@@ -254,7 +285,7 @@ export class RoutinesService {
         throw conflict(`This workspace has ${LIMITS.perWorkspace} routines, the most it can have. Delete one before you add another.`);
       }
       const chatId = action.kind === 'chat' ? await this.newChat(tx, workspaceId, actor.userId, input.name, agent.id) : null;
-      return tx.save(
+      const routine = await tx.save(
         tx.create(Routine, {
           id,
           workspaceId,
@@ -269,7 +300,11 @@ export class RoutinesService {
           instruction: input.instruction,
           action,
           triggers,
-          maxRunsPerDay: input.limits?.maxRunsPerDay ?? LIMITS.defaultRunsPerDay,
+          maxRunsPerDay,
+          lanes,
+          keeper,
+          maxLanesAtOnce: input.limits?.maxLanesAtOnce ?? LIMITS.defaultLanesAtOnce,
+          maxHelpers,
           state: 'active',
           pausedReason: null,
           pausedAt: null,
@@ -281,6 +316,8 @@ export class RoutinesService {
           consecutiveFailures: 0,
         }),
       );
+      await options.inTransaction?.(tx, routine);
+      return routine;
     });
     if (saved.chatId) this.searchIndex.chatChanged(saved.chatId);
     this.pluginsChanged(saved.triggers);
@@ -313,6 +350,9 @@ export class RoutinesService {
     if (input.instruction !== undefined) patch.instruction = input.instruction;
     if (input.action !== undefined) patch.action = this.actionFor(input.action, current.action);
     if (input.limits?.maxRunsPerDay !== undefined) patch.maxRunsPerDay = input.limits.maxRunsPerDay;
+    if (input.limits?.maxLanesAtOnce !== undefined) patch.maxLanesAtOnce = input.limits.maxLanesAtOnce;
+    if (input.limits?.maxHelpers !== undefined) patch.maxHelpers = await this.maxHelpersFor(workspaceId, input.limits.maxHelpers);
+    if (input.lanes !== undefined) patch.lanes = this.lanesFor(input.lanes, current.lanes);
     let secret: string | null = null;
     if (input.triggers) {
       const triggers = this.triggersFor(input.triggers, current.triggers, now);
@@ -326,6 +366,22 @@ export class RoutinesService {
         patch.hookId = null;
         patch.webhookSecretSealed = null;
       }
+    }
+    if (input.keeper !== undefined) patch.keeper = this.keeperFor(input.keeper, patch.triggers ?? current.triggers);
+    // Lanes and a keeper hold with what it does now: its action, triggers, runs a day and folders (contracts/routines.md, "Lanes", "Keeper").
+    if (input.lanes !== undefined || input.keeper !== undefined || input.action !== undefined || input.triggers || input.limits?.maxRunsPerDay !== undefined || input.folder) {
+      const folder = movedTo ?? (await this.folderFor(workspaceId, current.teamId, current.projectId));
+      await this.lanes.check({
+        workspaceId,
+        ownerReach: view.reach,
+        folder,
+        lanes: patch.lanes ?? current.lanes,
+        keeper: patch.keeper !== undefined ? patch.keeper : current.keeper,
+        action: patch.action ?? current.action,
+        triggers: patch.triggers ?? current.triggers,
+        maxRunsPerDay: patch.maxRunsPerDay ?? current.maxRunsPerDay,
+        teams: await this.folders.teams(workspaceId),
+      });
     }
     // Its plugin triggers' accounts must be ones its runs could use, in its folder with its action.
     if (input.triggers || input.folder || input.action !== undefined) {
@@ -559,16 +615,51 @@ export class RoutinesService {
     }
   }
 
+  /**
+   * `limits.maxHelpers` as sent: 0 to the workspace's cap for a routine's tree, `helpers.routines.maxPerLead`
+   * (never above its `maxPerLead`). A cap lowered later caps the tree at its next start (limitsFor).
+   */
+  private async maxHelpersFor(workspaceId: string, value: number): Promise<number> {
+    if (value === 0) return 0;
+    const helpers = await this.settings.helpers(workspaceId);
+    const cap = Math.min(helpers.routines.maxPerLead, helpers.maxPerLead);
+    if (value > cap) {
+      throw invalid(`This workspace lets a routine's runs start at most ${cap} agent${cap === 1 ? '' : 's'}.`, { maxHelpers: cap });
+    }
+    return value;
+  }
+
+  /** The lanes as sent, tidied; who may open their folders is RoutineLanesService.check's. */
+  private lanesFor(inputs: RoutineLaneInputDto[], existing: readonly Lane[]): Lane[] {
+    try {
+      return normalizeLanes(inputs, existing);
+    } catch (error) {
+      if (error instanceof LaneError) throw invalid(error.message);
+      throw error;
+    }
+  }
+
+  /** The keeper as sent (null: none); its deadline's time zone defaults to the first schedule's. */
+  private keeperFor(input: RoutineKeeperInputDto | null | undefined, triggers: readonly Trigger[]): Keeper | null {
+    if (!input) return null;
+    try {
+      return normalizeKeeper(input, defaultDeadlineZone(triggers));
+    } catch (error) {
+      if (error instanceof LaneError) throw invalid(error.message);
+      throw error;
+    }
+  }
+
   /** A chat of the owner's for a `chat` action, named after the routine, with its agent. */
   async newChat(manager: EntityManager, workspaceId: string, ownerId: string, name: string, agentId: string): Promise<string> {
     const chat = await manager.save(manager.create(Chat, { workspaceId, createdBy: ownerId, title: name, agentId }));
     return chat.id;
   }
 
-  /** Whether a chat is there and its owner's. */
+  /** Whether a chat is there, not deleted, and its owner's. */
   async ownChat(manager: EntityManager, chatId: string | null, ownerId: string): Promise<boolean> {
     if (!chatId) return false;
-    return manager.existsBy(Chat, { id: chatId, createdBy: ownerId });
+    return manager.existsBy(Chat, { id: chatId, createdBy: ownerId, deletedAt: IsNull() });
   }
 
   private async dtoWith(saved: Saved, actor: Actor, reach: Reach): Promise<RoutineDto> {
@@ -576,12 +667,21 @@ export class RoutinesService {
     return saved.webhookSecret ? { ...dto!, webhookSecret: saved.webhookSecret } : dto!;
   }
 
+  /** The names of the routines these copies were combined into, for a caller who can see them. */
+  private async combinedNames(rows: Routine[], reach: Reach): Promise<Map<string, string>> {
+    const ids = [...new Set(rows.flatMap((row) => (row.combinedIntoId ? [row.combinedIntoId] : [])))];
+    if (!ids.length) return new Map();
+    const found = await this.routines.findBy({ id: In(ids) });
+    return new Map(found.filter((row) => this.folders.canRead(reach, row.teamId)).map((row) => [row.id, row.name]));
+  }
+
   /** Routines as the caller sees them, with names, folders, today's runs and the last firing, in a few queries. */
   async toDtos(rows: Routine[], actor: Pick<Actor, 'userId'>, reach: Reach): Promise<RoutineDto[]> {
     if (!rows.length) return [];
     const workspaceId = rows[0]!.workspaceId;
     const ids = rows.map((row) => row.id);
-    const userIds = [...new Set(rows.flatMap((row) => [row.ownerId, ...(row.pausedBy ? [row.pausedBy] : [])]))];
+    const userIds = [...new Set(rows.flatMap((row) => [row.ownerId, ...(row.pausedBy ? [row.pausedBy] : []), ...keepersOf(row)]))];
+    const combined = await this.combinedNames(rows, reach);
     const pluginIds = rows.flatMap((row) => row.triggers.flatMap((trigger) => (trigger.kind === 'plugin' ? [trigger.accountId] : [])));
     const pluginAccounts = pluginIds.length ? await this.plugins.accountsByIds(workspaceId, pluginIds) : new Map();
     const [teams, projects, users, today, last] = await Promise.all([
@@ -590,7 +690,7 @@ export class RoutinesService {
       this.users.findBy({ id: In(userIds) }),
       this.dataSource.query(
         `SELECT "routine_id", count(*)::int AS "count" FROM "runs"
-         WHERE "routine_id" = ANY($1::uuid[]) AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+         WHERE "routine_id" = ANY($1::uuid[]) AND "parent_run_id" IS NULL AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
          GROUP BY 1`,
         [ids],
       ) as Promise<Array<{ routine_id: string; count: number }>>,
@@ -649,7 +749,9 @@ export class RoutinesService {
             }
           }
         }),
-        limits: { maxRunsPerDay: row.maxRunsPerDay },
+        limits: { maxLanesAtOnce: row.maxLanesAtOnce, maxRunsPerDay: row.maxRunsPerDay, maxHelpers: row.maxHelpers },
+        ...lanesOf(row, teams, names),
+        combinedInto: row.combinedIntoId ? { id: row.combinedIntoId, name: combined.get(row.combinedIntoId) ?? null } : null,
         state: row.state,
         pausedReason: row.pausedReason,
         pausedAt: row.pausedAt,
@@ -668,19 +770,48 @@ export class RoutinesService {
   }
 }
 
+/** The people a routine's lanes and keeper name. */
+function keepersOf(row: Routine): string[] {
+  const keeper = row.keeper ? [row.keeper.userId, ...(row.keeper.backupUserId ? [row.keeper.backupUserId] : [])] : [];
+  return [...keeper, ...row.lanes.flatMap((lane) => (lane.keeperId ? [lane.keeperId] : []))];
+}
+
+/** A routine's lanes and keeper as clients see them (contracts/routines.md, "Lanes", "Keeper"). */
+function lanesOf(row: Routine, teams: Map<string, TeamFolder>, names: Map<string, string>): Pick<RoutineDto, 'lanes' | 'keeper'> {
+  const person = (userId: string) => ({ userId, name: names.get(userId) ?? 'Former member' });
+  return {
+    lanes: row.lanes.map((lane) => {
+      const team = teams.get(lane.teamId);
+      return {
+        id: lane.id,
+        name: lane.name,
+        folder: team ? { teamId: lane.teamId, projectId: null, name: team.name, path: `/${team.name}` } : null,
+        keeper: lane.keeperId ? person(lane.keeperId) : null,
+        inputs: lane.inputs.map((input) => ({ name: input.name, value: input.value })),
+      };
+    }),
+    keeper: row.keeper
+      ? {
+          ...person(row.keeper.userId),
+          backup: row.keeper.backupUserId ? person(row.keeper.backupUserId) : null,
+          deadline: row.keeper.deadline ? { time: row.keeper.deadline.time, day: row.keeper.deadline.day, timeZone: row.keeper.deadline.timeZone } : null,
+        }
+      : null,
+  };
+}
+
 /**
  * A plugin firing as one reader sees it (contracts/routines.md, "Plugin"): what Otterflo read of
- * each event (sender, subject, channel, text) and why it matched go to the owner only; everyone
+ * each event (sender, subject, text) and why it matched go to the owner only; everyone
  * else sees which account and which kind of event, with `hidden` when something was held back.
  */
 export function pluginFor(plugin: FiringPlugin, isOwner: boolean): Record<string, unknown> {
   return {
-    events: plugin.events.map(({ key: _key, item, matched, interaction, ...event }) => ({
+    events: plugin.events.map(({ key: _key, item, matched, ...event }) => ({
       ...event,
       item: isOwner ? item : null,
       matched: isOwner ? matched : null,
-      interaction: isOwner ? (interaction ?? null) : null,
-      hidden: !isOwner && (!!item || !!matched || !!interaction),
+      hidden: !isOwner && (!!item || !!matched),
     })),
     total: plugin.total,
     problem: plugin.problem,

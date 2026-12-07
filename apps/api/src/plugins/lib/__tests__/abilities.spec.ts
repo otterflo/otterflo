@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { abilitiesOf, abilityOf, abilityTakes, defaultAbilityRule, groupOf, stricter } from '../abilities.js';
+import { abilitiesOf, abilitiesWithApis, abilityLabel, abilityOf, abilityTakes, defaultAbilityRule, groupOf, stricter } from '../abilities.js';
 
 describe('abilities (contracts/plugins.md, "Rules")', () => {
   it('reads run and changes ask when nothing is set; ads spend only asks or is off', () => {
@@ -16,7 +16,7 @@ describe('abilities (contracts/plugins.md, "Rules")', () => {
   });
 
   it("labels each provider's abilities as the boards do, with its headline change", () => {
-    expect(abilitiesOf('gmail', 'hello@acme.example')).toEqual({
+    expect(abilitiesOf('imap')).toEqual({
       abilities: [
         { id: 'read', label: 'Read email and attachments' },
         { id: 'draft', label: 'Write drafts' },
@@ -26,15 +26,43 @@ describe('abilities (contracts/plugins.md, "Rules")', () => {
       ],
       headline: { ability: 'send', label: 'sending' },
     });
-    expect(abilitiesOf('linkedin', 'Acme').abilities.map((ability) => ability.label)).toEqual([
-      'Read posts, comments and stats',
-      'Post and reply as Acme',
-      'Delete posts and comments',
-      'Send direct messages',
+    expect(abilitiesOf('notion')).toEqual({
+      abilities: [
+        { id: 'read', label: 'Read pages and databases' },
+        { id: 'change', label: 'Create and edit pages' },
+      ],
+      headline: { ability: 'change', label: 'changes' },
+    });
+    // Any other provider, a removed one among them: the generic words.
+    expect(abilitiesOf('something-new')).toEqual({
+      abilities: [
+        { id: 'read', label: 'Read' },
+        { id: 'change', label: 'Make changes' },
+      ],
+      headline: { ability: 'change', label: 'changes' },
+    });
+    expect(abilitiesOf('slack').abilities.map((ability) => ability.label)).toEqual(['Read', 'Make changes']);
+  });
+
+  it('adds the abilities its APIs carry that its provider does not list, in order, with the generic words', () => {
+    expect(abilitiesWithApis('something-new', ['spend', 'read', 'post', 'change'])).toEqual([
+      { id: 'read', label: 'Read' },
+      { id: 'change', label: 'Make changes' },
+      { id: 'post', label: 'Post and reply' },
+      { id: 'spend', label: 'Change budgets and spend' },
     ]);
-    expect(abilitiesOf('google-ads', 'Acme').headline).toEqual({ ability: 'spend', label: 'spend changes' });
-    expect(abilitiesOf('stripe', 'Acme').headline).toEqual({ ability: 'refund', label: 'refunds' });
-    expect(abilitiesOf('something-new', 'x').abilities.map((ability) => ability.id)).toEqual(['read', 'change']);
+    // A change beyond a provider's own list is "Other changes".
+    expect(abilitiesWithApis('imap', ['read', 'send', 'change']).map((ability) => ability.label)).toEqual([
+      'Read email and attachments',
+      'Write drafts',
+      'Send email and replies',
+      'Archive, label and move',
+      'Delete email',
+      'Other changes',
+    ]);
+    expect(abilityLabel('notion', 'change')).toBe('Create and edit pages');
+    expect(abilityLabel('imap', 'change')).toBe('Other changes');
+    expect(abilityLabel('something-new', 'refund')).toBe('Refund payments');
   });
 
   it("takes each API's ability from the connect service; an unknown or mislabeled write is a change, so it asks", () => {
@@ -50,8 +78,9 @@ describe('abilities (contracts/plugins.md, "Rules")', () => {
   });
 
   it('puts providers in W120 groups, and new ones in More', () => {
-    expect(groupOf('gmail')).toBe('email');
+    expect(groupOf('imap')).toBe('email');
     expect(groupOf('github')).toBe('dev_and_chat');
+    expect(groupOf('notion')).toBe('files_and_data');
     expect(groupOf('postgres')).toBe('files_and_data');
     expect(groupOf('cloudflare')).toBe('more');
   });

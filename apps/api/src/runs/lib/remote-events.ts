@@ -4,6 +4,7 @@
 // every runner's (run-event-data.ts). Framework-free.
 import { createHash } from 'node:crypto';
 import { invalid } from '../../common/lib/errors.js';
+import { cleanPushed, cleanUnpushed } from './run-event-data.js';
 import { MAX_EVENT_DATA_BYTES, type RunEventType } from './run-events.js';
 
 /** What a remote runner may send. `approval.resolved`, `run.stopped` and `post.created` are the API's. */
@@ -11,11 +12,14 @@ export const REMOTE_EVENT_TYPES = [
   'run.started',
   'message.delta',
   'message.completed',
+  'thought.delta',
+  'plan.updated',
   'step.started',
   'step.finished',
   'approval.requested',
   'run.finished',
   'run.failed',
+  'run.parked',
 ] as const satisfies readonly RunEventType[];
 export type RemoteEventType = (typeof REMOTE_EVENT_TYPES)[number];
 
@@ -36,7 +40,7 @@ export function eventFingerprint(event: Pick<RemoteEvent, 'type' | 'data'>): str
 /** The run the events are for: a task run's folder keeps its changed files. */
 export interface RemoteRun {
   kind: 'chat' | 'task';
-  /** The task run's folder, such as "/Marketing/Spring launch"; null for chat runs, or when unknown. */
+  /** The task run's folder, such as "/Marketing/projects/Spring launch"; null for chat runs, or when unknown. */
   folder: string | null;
   /** A run on its person's own Mac: their Claude plan, so its usage costs the workspace nothing. */
   mac?: boolean;
@@ -88,7 +92,7 @@ function keepInside(value: unknown, run: RemoteRun): string[] {
  * An event's data as a remote runner may have it:
  * - `step.started` loses `input`, so the step counts as every folder its person can open;
  * - `approval.requested` is the runner's own card (`source: "worker"`);
- * - `run.finished` and `run.failed` keep only changed files inside a task run's folder;
+ * - `run.finished`, `run.failed` and `run.parked` keep only changed files inside a task run's folder;
  * - on a person's Mac, their `usage` costs nothing, whatever the Mac says.
  */
 export function remoteEventData(type: RemoteEventType, data: Record<string, unknown>, run: RemoteRun): Record<string, unknown> {
@@ -102,14 +106,23 @@ export function remoteEventData(type: RemoteEventType, data: Record<string, unkn
       const approval = data.approval && typeof data.approval === 'object' ? (data.approval as Record<string, unknown>) : null;
       return approval ? { ...data, approval: { ...approval, source: 'worker' } } : data;
     }
-    case 'run.finished':
+    case 'run.finished': {
+      // A moved run's report of its branches (contracts/github.md, "Moving keeps the code"): kept
+      // when well formed, on a stopped run only; anything else is dropped.
+      const { pushed, unpushed, ...rest } = data;
+      const stopped = data.status === 'stopped';
+      const kept = stopped ? { pushed: cleanPushed(pushed), unpushed: cleanUnpushed(unpushed) } : { pushed: null, unpushed: null };
       return {
-        ...data,
+        ...rest,
         changedFiles: keepInside(data.changedFiles, run),
         conflicts: keepInside(data.conflicts, run),
         ...(run.mac ? { usage: planUsage(data.usage) } : {}),
+        ...(kept.pushed ? { pushed: kept.pushed } : {}),
+        ...(kept.unpushed ? { unpushed: kept.unpushed } : {}),
       };
-    case 'run.failed': {
+    }
+    case 'run.failed':
+    case 'run.parked': {
       const out = { ...data };
       if ('changedFiles' in out) out.changedFiles = keepInside(out.changedFiles, run);
       if ('conflicts' in out) out.conflicts = keepInside(out.conflicts, run);

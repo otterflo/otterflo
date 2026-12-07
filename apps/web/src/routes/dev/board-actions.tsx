@@ -145,7 +145,7 @@ function ShortcutDemo() {
       <Card className="w-[420px] gap-0 p-3">
         <div className="flex flex-col gap-0.5 pb-3">
           <span className="text-sm font-semibold">Send 3 check-in emails?</span>
-          <span className="text-xs text-muted-foreground">From Alex's Gmail. Sending is set to Ask.</span>
+          <span className="text-xs text-muted-foreground">From Alex's mailbox. Sending is set to Ask.</span>
         </div>
         <div className="flex items-center gap-2">
           <Button variant="ghost" shortcut="mod+backspace" onClick={() => setLast("Deny · approval card")}>
@@ -322,7 +322,7 @@ function Inputs() {
             <Switch defaultChecked /> Turn it into a channel
           </Label>
           <Label className="gap-2.5">
-            <Switch /> Also post to Slack
+            <Switch /> Also post in the team chat
           </Label>
           <Label className="gap-2.5">
             <Switch defaultChecked disabled /> Required by Dana

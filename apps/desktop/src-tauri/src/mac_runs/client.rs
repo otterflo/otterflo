@@ -249,6 +249,44 @@ impl Client {
         let url = self.url(&["v1", "runner", "runs", run_id, "approvals", approval_id, "expire"]);
         self.send(self.http.post(url).bearer_auth(lease)).await
     }
+
+    /// `GET /v1/tasks/:taskId/pull-requests?workspaceId=`, with the account's session: the task's
+    /// branches, each with its pull request (`[{ mountId, branch, pullRequest: { state } | null }]`).
+    pub async fn task_branches(&self, session: &str, workspace_id: &str, task_id: &str) -> Result<Value, ClientError> {
+        let mut url = self.url(&["v1", "tasks", task_id, "pull-requests"]);
+        url.query_pairs_mut().append_pair("workspaceId", workspace_id);
+        self.send(self.http.get(url).bearer_auth(session)).await
+    }
+
+    /// `GET /v1/chats/:chatId/branches`, with the account's session: the chat's branches, each with
+    /// its pull request.
+    pub async fn chat_branches(&self, session: &str, chat_id: &str) -> Result<Value, ClientError> {
+        let url = self.url(&["v1", "chats", chat_id, "branches"]);
+        self.send(self.http.get(url).bearer_auth(session)).await
+    }
+
+    /// `POST /v1/runner/runs/:id/github/pushes` with `{ mountId, branch, before, after, commits,
+    /// forced }`: the run's branch moved on GitHub, pushed from this Mac's worktree.
+    pub async fn pushed(&self, lease: &str, run_id: &str, push: &Value) -> Result<(), ClientError> {
+        let url = self.url(&["v1", "runner", "runs", run_id, "github", "pushes"]);
+        self.send(self.http.post(url).bearer_auth(lease).json(push)).await.map(|_| ())
+    }
+
+    /// `POST /v1/runner/runs/:id/github/branches` with `{ mountId, branch }`: the conversation's
+    /// branch was made in this Mac's worktree, the first time the agent changed the repo. The
+    /// answer: `{ mountId, branch, baseBranch }`.
+    pub async fn branch_made(&self, lease: &str, run_id: &str, branch: &Value) -> Result<Value, ClientError> {
+        let url = self.url(&["v1", "runner", "runs", run_id, "github", "branches"]);
+        self.send(self.http.post(url).bearer_auth(lease).json(branch)).await
+    }
+
+    /// `POST /v1/runner/runs/:id/turn-ended` with `{ turn, stopReason, usage, spentCents, summary }`:
+    /// a lead's or a helper's turn ended (contracts/agent-swarms.md, "Runner protocol"). The
+    /// answer: `{ next: "finish" | "prompt" | "park" }`, with `text` for a prompt.
+    pub async fn turn_ended(&self, lease: &str, run_id: &str, turn: &Value) -> Result<Value, ClientError> {
+        let url = self.url(&["v1", "runner", "runs", run_id, "turn-ended"]);
+        self.send(self.http.post(url).bearer_auth(lease).json(turn)).await
+    }
 }
 
 #[cfg(test)]

@@ -162,10 +162,13 @@ export class SecretsService {
     if (!isUuid(secretId)) throw missing;
     // A deleted secret's trail stays: its id is still in secret_uses.
     const rows: Array<Record<string, unknown>> = await this.db.query(
-      `SELECT su."run_id", su."use", su."approval_id", su."used_at", r."kind", r."agent", r."chat_id", r."task_id", r."routine_id",
+      // A deleted chat's runs stay in the trail, with no chat to open (contracts/product-api.md, "Pin, archive and delete").
+      `SELECT su."run_id", su."use", su."approval_id", su."used_at", r."kind", r."agent",
+              CASE WHEN dc."deleted_at" IS NULL THEN r."chat_id" END AS "chat_id", r."task_id", r."routine_id",
               r."started_by", u."name" AS "person_name", u."email" AS "person_email"
        FROM "secret_uses" su
        LEFT JOIN "runs" r ON r."id" = su."run_id"
+       LEFT JOIN "chats" dc ON dc."id" = r."chat_id"
        LEFT JOIN "users" u ON u."id" = r."started_by"
        WHERE su."workspace_id" = $1 AND su."secret_id" = $2
        ORDER BY su."used_at" DESC

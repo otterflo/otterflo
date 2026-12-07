@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { checkBrand, fontStack, type BrandKit, type BrandWarning } from "@otterflo/design";
+import { useEffect, useState, type ReactNode } from "react";
+import { fontStack, type BrandKit } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
-import { Kbd } from "@otterflo/ui/components/kbd";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -45,7 +45,6 @@ import {
 import { COLORS_FILE, TOKENS_FILE, VOICE_FILE } from "./kit-folder";
 import { KitMark } from "./kit-mark";
 import { colorLabel, fontLabel, isDarkColor, isLightColor, radiusLabel, sampleRadius, sizesLabel } from "./labels";
-import { resolveSuggestion, warningLabel } from "./swap";
 import type { BrandVoice } from "./voice";
 
 /*
@@ -80,11 +79,12 @@ export function KitFolderView({ node }: { node: TreeNode }) {
         node={node}
         className="border-b border-border pr-2 pl-4"
         trailing={
-          <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-[5px] pl-1.5 hover:bg-accent">
-            <Switch checked={kitView} onCheckedChange={(checked) => setKitView(Boolean(checked))} aria-label="Kit view" />
-            <span className="text-xs font-medium text-foreground">Kit view</span>
-            <Kbd keys={KIT_VIEW_SHORTCUT} variant="quiet" size="xs" />
-          </label>
+          <KeyTooltip keys={KIT_VIEW_SHORTCUT}>
+            <label className="flex h-6 cursor-pointer items-center gap-1.5 rounded-sm pr-1.5 pl-1.5 hover:bg-accent">
+              <Switch checked={kitView} onCheckedChange={(checked) => setKitView(Boolean(checked))} aria-label="Kit view" />
+              <span className="text-xs font-medium text-foreground">Kit view</span>
+            </label>
+          </KeyTooltip>
         }
       />
       {kitView ? <KitView kitPath={path} /> : <FolderFiles folder={node} />}
@@ -168,7 +168,6 @@ export function KitView({ kitPath }: { kitPath: string }) {
       ) : null}
       <div className="flex flex-wrap gap-3.5">
         <VoiceCard voice={voice} folder={folder} writable={writable} name={name} />
-        {kit && (kit.colors.length > 0 || kit.fonts.length > 0) ? <ChecksCard kit={kit} name={name} /> : null}
       </div>
     </div>
   );
@@ -548,150 +547,4 @@ function Words({ label, words, tone }: { label: string; words: string[]; tone: "
       ))}
     </div>
   );
-}
-
-/**
- * "Checks in the canvas" (W107): a small artboard with an off-brand font and color, checked
- * with the canvas's own `checkBrand` against this kit, its warnings beside it. Swap works here
- * too, on the sample only.
- */
-function ChecksCard({ kit, name }: { kit: BrandKit; name: string }) {
-  const sample = useMemo(() => checksSample(kit), [kit]);
-  const [swapped, setSwapped] = useState<ReadonlySet<string>>(new Set());
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    setSwapped(new Set());
-    setDismissed(new Set());
-  }, [kit]);
-
-  const fontWarning = sample.warnings.find((warning) => warning.kind === "off-brand-font" && warning.oid === "hdl001");
-  const colorWarning = sample.warnings.find((warning) => warning.kind === "off-brand-color" && warning.oid === "cta001");
-  const tint = kit.colors.find((color) => color.role === "muted")?.value ?? `color-mix(in oklab, ${kit.colors.find((color) => color.role === "primary")?.value ?? "#4338CA"} 10%, #FFFFFF)`;
-  const ink = kit.colors.find((color) => color.role === "text")?.value ?? "#14142B";
-  const primary = kit.colors.find((color) => color.role === "primary")?.value ?? "#4338CA";
-  const body = kit.fonts.find((font) => font.id === "body") ?? kit.fonts[kit.fonts.length - 1];
-  const fontOn = fontWarning && !swapped.has("font");
-  const colorOn = colorWarning && !swapped.has("color");
-  const outline = "outline-[1.5px] outline-offset-2 outline-dashed outline-warning";
-  const chips = [
-    fontWarning && !dismissed.has("font") && !swapped.has("font") ? { key: "font", warning: fontWarning, top: 126 } : null,
-    colorWarning && !dismissed.has("color") && !swapped.has("color") ? { key: "color", warning: colorWarning, top: 176 } : null,
-  ].filter((chip): chip is { key: string; warning: BrandWarning; top: number } => chip !== null);
-
-  return (
-    <Card className="min-w-[360px] flex-[1.2_1_0%]">
-      <SectionTitle title="Checks in the canvas" source="warn, never block" />
-      <div className="relative min-h-[260px] flex-1 overflow-hidden rounded-md border border-border bg-muted">
-        <div className="absolute top-7 left-4 flex h-[200px] w-[172px] flex-col gap-2 p-4 shadow-[0_1px_2px_#0e0f1214]" style={{ background: tint }}>
-          <div className="flex items-center gap-1" style={{ color: primary }}>
-            <KitMark className="size-2.5" strokeWidth={3} />
-            <span className="text-[8px] leading-2.5 font-bold" style={{ color: ink, fontFamily: body ? fontStack(body.family) : undefined }}>
-              {name}
-            </span>
-          </div>
-          <div className="flex-1" />
-          <div className={cn(fontOn && outline)}>
-            <span
-              className="block text-[20px] leading-[22px] font-bold"
-              style={{ color: ink, fontFamily: fontOn ? sample.font : (resolveSuggestion(fontWarning?.suggestion ?? "", kit) ?? undefined) }}
-            >
-              Webinar on March 19
-            </span>
-          </div>
-          <div className="flex pt-1">
-            <span
-              className={cn("flex h-5 items-center rounded-full px-2.5 text-[8px] leading-2.5 font-bold text-white", colorOn && outline)}
-              style={{ background: colorOn ? sample.color : (resolveSuggestion(colorWarning?.suggestion ?? "", kit) ?? primary), fontFamily: body ? fontStack(body.family) : undefined }}
-            >
-              Save a seat
-            </span>
-          </div>
-        </div>
-        {chips.length > 0 ? (
-          <svg aria-hidden className="pointer-events-none absolute top-0 left-0 h-full w-full">
-            {chips.map((chip) => (
-              <line key={chip.key} x1={chip.key === "font" ? 178 : 108} y1={chip.top + 15} x2={212} y2={chip.top + 15} stroke="var(--color-warning)" strokeDasharray="2 2" />
-            ))}
-          </svg>
-        ) : null}
-        {chips.map((chip) => (
-          <div key={chip.key} className="absolute left-[212px]" style={{ top: chip.top }}>
-            <WarningChip
-              label={warningLabel(chip.warning, kit)}
-              onSwap={() => setSwapped((set) => new Set([...set, chip.key]))}
-              onDismiss={() => setDismissed((set) => new Set([...set, chip.key]))}
-            />
-          </div>
-        ))}
-      </div>
-    </Card>
-  );
-}
-
-/** A brand warning's chip: what is off-brand, what to use, Swap, and ✕ (W107). Shared with the canvas. */
-export function WarningChip({
-  label,
-  onSwap,
-  onDismiss,
-  onSelect,
-  disabled,
-}: {
-  label: string;
-  onSwap?: () => void;
-  onDismiss?: () => void;
-  /** Clicking the words selects the element. */
-  onSelect?: () => void;
-  disabled?: boolean;
-}) {
-  const words = (
-    <>
-      <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-warning" />
-      <span className="text-xs font-medium whitespace-nowrap text-foreground">{label}</span>
-    </>
-  );
-  return (
-    <div className="flex h-[30px] items-center gap-2 rounded-md bg-popover pr-1 pl-2 shadow-[0_4px_12px_#0e0f1214,0_0_0_1px_color-mix(in_oklab,var(--color-warning)_35%,transparent)]">
-      {onSelect ? (
-        <button type="button" onClick={onSelect} className="flex items-center gap-2 outline-none">
-          {words}
-        </button>
-      ) : (
-        words
-      )}
-      {onSwap ? (
-        <button
-          type="button"
-          disabled={disabled}
-          onClick={onSwap}
-          className="flex h-[22px] items-center rounded-sm bg-accent px-2 text-xs font-medium text-foreground outline-none hover:bg-kbd focus-visible:bg-kbd disabled:opacity-50"
-        >
-          Swap
-        </button>
-      ) : null}
-      {onDismiss ? (
-        <button
-          type="button"
-          aria-label="Dismiss"
-          onClick={onDismiss}
-          className="flex size-[22px] shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:bg-accent"
-        >
-          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} aria-hidden className="size-3" />
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-/** The sample's off-brand font and color, checked against the kit. */
-function checksSample(kit: BrandKit): { font: string; color: string; warnings: BrandWarning[] } {
-  const families = new Set(kit.fonts.map((font) => font.family.toLowerCase()));
-  const font = families.has("arial") ? "Georgia" : "Arial";
-  const colors = new Set(kit.colors.map((color) => color.value.toUpperCase()));
-  const color = colors.has("#6366F1") ? "#F97316" : "#6366F1";
-  const html =
-    `<div data-artboard data-oid="kitsampl" style="width: 172px; height: 200px;">` +
-    `<h1 data-oid="hdl001" style="font-family: ${font}; font-size: 20px;">Webinar on March 19</h1>` +
-    `<div data-oid="cta001" style="background: ${color}; color: #FFFFFF;">Save a seat</div>` +
-    `</div>`;
-  return { font, color, warnings: checkBrand(html, kit) };
 }

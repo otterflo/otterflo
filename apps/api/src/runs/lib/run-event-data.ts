@@ -1,6 +1,7 @@
 // Checks and trims what the runner sends in events, before the API stores or acts on it. Text is
 // cut by characters, never in the middle of one, and loses NUL: Postgres refuses NUL and half
 // an emoji, and one such event used to stop event storage for every run.
+import type { ApprovalCard } from '../../approvals/entities/approval.entity.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { PersonRef, RunUsage } from './run-types.js';
@@ -25,6 +26,55 @@ export function cleanChangedFiles(value: unknown): string[] {
     .filter((path): path is string => typeof path === 'string' && path.startsWith('/') && path.length <= 4096)
     .map((path) => safeText(path));
   return [...new Set(paths)].slice(0, 500);
+}
+
+/** At most this many branches in a moved run's `pushed` or `unpushed`. */
+export const MAX_MOVED_BRANCHES = 50;
+
+/** A branch a moved run pushed before it stopped (contracts/github.md, "Moving keeps the code"). */
+export interface MovedPush {
+  mountId: string;
+  branch: string;
+  sha: string;
+}
+
+/** A branch a moved run couldn't push: its changes stay where the run was. */
+export interface MovedUnpushed {
+  mountId: string;
+  branch: string;
+  reason: string;
+}
+
+const BRANCH = (value: unknown): string | null => (typeof value === 'string' && value.trim() && value.length <= 255 && !/[\0\s]/.test(value) ? value : null);
+
+/**
+ * `run.finished`'s `pushed: [{ mountId, branch, sha }]` after a move's stop: what the place pushed
+ * of its conversation's branches. Entries that aren't well formed are left out; null when there is
+ * no list.
+ */
+export function cleanPushed(value: unknown): MovedPush[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .flatMap((item): MovedPush[] => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const branch = BRANCH(entry.branch);
+      const sha = typeof entry.sha === 'string' && /^[0-9a-f]{40}$/i.test(entry.sha) ? entry.sha.toLowerCase() : null;
+      return isUuid(entry.mountId) && branch && sha ? [{ mountId: (entry.mountId as string).toLowerCase(), branch, sha }] : [];
+    })
+    .slice(0, MAX_MOVED_BRANCHES);
+}
+
+/** `run.finished`'s `unpushed: [{ mountId, branch, reason }]` after a move's stop: what stayed where the run was. */
+export function cleanUnpushed(value: unknown): MovedUnpushed[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .flatMap((item): MovedUnpushed[] => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const branch = BRANCH(entry.branch);
+      const reason = text(entry.reason, 300)?.trim() || 'It was not pushed.';
+      return isUuid(entry.mountId) && branch ? [{ mountId: (entry.mountId as string).toLowerCase(), branch, reason }] : [];
+    })
+    .slice(0, MAX_MOVED_BRANCHES);
 }
 
 /** At most this many share roots in one `view.roots`. */
@@ -56,6 +106,60 @@ export function cleanMessageText(value: unknown): string | null {
   return text(value, 200 * 1024);
 }
 
+/** At most this many items in a `plan.updated`. */
+export const MAX_PLAN_ENTRIES = 100;
+/** The longest plan item kept, in characters. */
+export const MAX_PLAN_ENTRY_CHARS = 2000;
+
+export type PlanEntryStatus = 'pending' | 'in_progress' | 'completed';
+
+/** One item of the agent's plan (`plan.updated`). */
+export interface PlanEntry {
+  content: string;
+  status: PlanEntryStatus;
+}
+
+/**
+ * `plan.updated`'s `entries`, the agent's whole plan (contracts/agent-runs.md, "Events"): each
+ * `{ content, status }`, without empty ones; a status other than `in_progress` or `completed`
+ * counts as `pending`. At most MAX_PLAN_ENTRIES. Null when it isn't a list; an empty list is a
+ * plan with nothing on it.
+ */
+export function cleanPlanEntries(value: unknown): PlanEntry[] | null {
+  if (!Array.isArray(value)) return null;
+  return value
+    .flatMap((item): PlanEntry[] => {
+      const entry = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const content = text(entry.content, MAX_PLAN_ENTRY_CHARS)?.trim();
+      if (!content) return [];
+      const status: PlanEntryStatus = entry.status === 'in_progress' || entry.status === 'completed' ? entry.status : 'pending';
+      return [{ content, status }];
+    })
+    .slice(0, MAX_PLAN_ENTRIES);
+}
+
+/** At most this many paths on a step. */
+export const MAX_STEP_PATHS = 64;
+const MAX_PATH_CHARS = 4096;
+
+/**
+ * A step's `paths`: the workspace paths it acts on, for the run view to open. Each absolute,
+ * without `.` or `..` parts, at most 4096 characters; distinct; at most MAX_STEP_PATHS. Others
+ * are left out. Null when the runner sent no list (a runner from before them).
+ */
+export function cleanStepPaths(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const paths = value.filter(
+    (path): path is string =>
+      typeof path === 'string' &&
+      path.startsWith('/') &&
+      Array.from(path).length <= MAX_PATH_CHARS &&
+      !/[\0\n\r]/.test(path) &&
+      !path.split('/').some((part) => part === '.' || part === '..'),
+  );
+  return [...new Set(paths.map((path) => safeText(path)))].slice(0, MAX_STEP_PATHS);
+}
+
 /** A person named in an event (`by`): `{ userId, name }`, or null. */
 export function cleanPerson(value: unknown): PersonRef | null {
   const person = (value && typeof value === 'object' ? value : null) as Record<string, unknown> | null;
@@ -68,27 +172,37 @@ export interface StepStarted {
   stepId: string;
   tool: { name: string; server: string };
   title: string;
+  /** The workspace paths it acts on (`cleanStepPaths`); left out when the runner sent none. */
+  paths?: string[];
 }
+
+/** `{ paths }` when the event has a list of them, else nothing. */
+const withPaths = (data: Record<string, unknown>): { paths?: string[] } => {
+  const paths = cleanStepPaths(data.paths);
+  return paths ? { paths } : {};
+};
 
 export function cleanStepStarted(data: Record<string, unknown>): StepStarted | null {
   const stepId = text(data.stepId, 200);
   const tool = (data.tool && typeof data.tool === 'object' ? data.tool : {}) as Record<string, unknown>;
   const name = text(tool.name, 100);
   if (!stepId || !name) return null;
-  return { stepId, tool: { name, server: text(tool.server, 100) ?? 'otterflo' }, title: text(data.title, 200) ?? name };
+  return { stepId, tool: { name, server: text(tool.server, 100) ?? 'otterflo' }, title: text(data.title, 200) ?? name, ...withPaths(data) };
 }
 
 export interface StepFinished {
   stepId: string;
   status: 'ok' | 'error' | 'denied';
   summary: string;
+  /** The workspace paths it acted on, as known when it ended; left out when the runner sent none. */
+  paths?: string[];
 }
 
 export function cleanStepFinished(data: Record<string, unknown>): StepFinished | null {
   const stepId = text(data.stepId, 200);
   const status = data.status === 'error' || data.status === 'denied' ? data.status : data.status === 'ok' ? 'ok' : null;
   if (!stepId || !status) return null;
-  return { stepId, status, summary: text(data.summary, 500) ?? '' };
+  return { stepId, status, summary: text(data.summary, 500) ?? '', ...withPaths(data) };
 }
 
 export interface RequestedApproval {
@@ -103,6 +217,11 @@ export interface RequestedApproval {
   expiresAt: Date | null;
   /** A write to an app account: its account, API and preview (contracts/plugins.md, "Approval cards for writes"). */
   plugin: Record<string, unknown> | null;
+  /**
+   * What the card carries beside its input: a start card's `start`, a decision card's key
+   * (contracts/agent-swarms.md, "Approvals", "Asking the person"). The MCP server's cards only.
+   */
+  card: ApprovalCard | null;
 }
 
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -126,7 +245,19 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
     source,
     expiresAt: expires && !Number.isNaN(expires.getTime()) ? expires : null,
     plugin: cleanPlugin(approval.plugin),
+    // The API writes it; a runner's card (`worker`) never carries one.
+    card: source === 'mcp' ? cleanCard(approval.card) : null,
   };
+}
+
+const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge'];
+
+/** A card's data: an object with a known `kind`, as JSON, at most 128 KiB. */
+function cleanCard(value: unknown): ApprovalCard | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const card = safeJson(value as Record<string, unknown>);
+  if (!CARD_KINDS.includes(String(card.kind))) return null;
+  return JSON.stringify(card).length > 2 * MAX_INPUT_BYTES ? null : (card as unknown as ApprovalCard);
 }
 
 /** A plugin card's data: an object, as JSON, at most 128 KiB (its preview holds the text that goes out). */

@@ -34,8 +34,8 @@ x-node-env: &node-env
   AGENTS_SERVICE_TOKEN: local-only-agents-service-token
   # How services inside the network reach the API, and its MCP server.
   API_INTERNAL_URL: http://api:4302
-  # The design renderer, on its internal network (the design-renderer service below).
-  DESIGN_RENDERER_URL: http://design-renderer:4304
+  # The renderer, on its internal network (the renderer service below).
+  RENDERER_URL: http://renderer:4304
   # Included models (docs/development.md, "Included models in development"): the scripted model, so
   # onboarding can be walked without paid calls. Override with real ones from the environment.
   INCLUDED_MODELS_PROVIDER: ${INCLUDED_MODELS_PROVIDER:-openai-compatible}
@@ -56,6 +56,8 @@ x-node-env: &node-env
   VITE_API_URL: http://api.otterflo.localhost:${NGINX_PORT:-4300}
   VITE_STORAGE_URL: http://storage.otterflo.localhost:${NGINX_PORT:-4300}
   VITE_HMR_CLIENT_PORT: ${NGINX_PORT:-4300}
+  # The web app's live view (docs/development.md, "Web app"): on, off, or fake (an in-tab live server).
+  VITE_LIVE: ${VITE_LIVE:-on}
   # The API's own settings from the root .env (unset there: unset here; the API's defaults).
   BETTER_AUTH_SECRET:
   GOOGLE_CLIENT_ID:
@@ -127,8 +129,8 @@ x-node: &node
     - node-modules-web:/repo/apps/web/node_modules
     - node-modules-ui:/repo/packages/ui/node_modules
     - node-modules-design:/repo/packages/design/node_modules
-    - node-modules-otterflo-agent:/repo/apps/otterflo-agent/node_modules
-    - node-modules-design-renderer:/repo/apps/design-renderer/node_modules
+    - node-modules-agent:/repo/apps/agent/node_modules
+    - node-modules-renderer:/repo/apps/renderer/node_modules
     # The desktop app builds on the host (docs/development.md, "The desktop app"); its Tauri CLI
     # still installs here, so it stays out of the host's folder.
     - node-modules-desktop:/repo/apps/desktop/node_modules
@@ -226,6 +228,8 @@ services:
       # API's JWKS, from the root .env. Unset there: unset here.
       DEV_SIGNING_KEY:
       DEV_JWKS_JSON:
+      # The live view, on unless the root .env says LIVE=off.
+      LIVE:
       RUST_LOG: info,otterflo_storage=debug
       STORAGE_PORT: "4303"
       DATABASE_URL: postgres://otterflo:otterflo@postgres:5432/otterflo
@@ -270,7 +274,7 @@ services:
     networks:
       default:
         aliases: [api, web]
-      # The API reaches the design renderer here, and nothing else is on it.
+      # The API reaches the renderer here, and nothing else is on it.
       renderer: {}
     healthcheck:
       test:
@@ -475,17 +479,17 @@ services:
       timeout: 5s
       retries: 10
 
-  # The design renderer (apps/design-renderer): headless Chromium for design screenshots and
+  # The renderer (apps/renderer): headless Chromium for design screenshots and
   # exports (contracts/design.md). Only the API reaches it, on the `renderer` network, which has no
   # way out (internal: true): no host port, no nginx route. It gets the key derived from the service
   # token, never the token: RENDERER_KEY is local-only-service-token's
   # (printf %s "$STORAGE_SERVICE_TOKEN" | node dist/derive-key.js in the image). After changing
-  # apps/design-renderer: docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build design-renderer
-  design-renderer:
+  # apps/renderer: docker compose -p otterflo -f .docker/docker-compose.dev.yml up -d --build renderer
+  renderer:
     build:
       context: ..
-      dockerfile: apps/design-renderer/Dockerfile
-    image: otterflo-design-renderer:local
+      dockerfile: apps/renderer/Dockerfile
+    image: otterflo-renderer:local
     environment:
       RENDERER_KEY: 6c11c576d1b76e7a9fdef192829a3438d694f65f8ca58d20d48b85f3f6d46446
     networks: [renderer]
@@ -532,8 +536,8 @@ volumes:
   node-modules-web:
   node-modules-ui:
   node-modules-design:
-  node-modules-otterflo-agent:
-  node-modules-design-renderer:
+  node-modules-agent:
+  node-modules-renderer:
   node-modules-desktop:
   api-dist:
   cargo-registry:
@@ -541,6 +545,6 @@ volumes:
   remote-runner-data:
 
 networks:
-  # The design renderer's network: the API and the renderer, and no way out.
+  # The renderer's network: the API and the renderer, and no way out.
   renderer:
     internal: true

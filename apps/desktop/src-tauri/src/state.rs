@@ -24,7 +24,8 @@ use crate::claude_code::open::OpenApp;
 use crate::claude_code::{self, hooks};
 use crate::config::Config;
 use crate::drive_host::{self, DomainSpec, DomainState, DriveHost, SyncState};
-use crate::folders::Folders;
+use crate::drives::repos::DriveRepos;
+use crate::folders::{Folders, RowView};
 use crate::hook_protocol;
 
 /// What changed, for the pages to read again (`otterflo-desktop` events, src/bridge.js).
@@ -42,6 +43,11 @@ pub enum Change {
     Agents,
     /// Show a page in the workbench window: `this-mac`, `drives`, `claude-code`, `conflict`.
     Navigate { page: String },
+    /// Where updates are moved on: checking, a download, ready to install (`updates`, src/updates.rs).
+    Updates,
+    /// The person clicked the notification a page showed with `notify` (`notification`, with its
+    /// id, src/notifications.rs): the page opens what it is about.
+    Notification { id: String },
 }
 
 /// An error for the person, as the bridge rejects with it.
@@ -163,6 +169,18 @@ pub struct DriveSyncView {
     pub space_used: Option<u64>,
     /// Today's edits by Claude Code on this Mac (D14).
     pub claude_code_edits: Vec<edits::FileEdits>,
+    /// A drive's repos, as D18b's repo rows (contracts/desktop.md, "Repo folders on a drive").
+    /// Left out for a workspace folder, whose repos are `folderStatus()`'s.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repos: Option<Vec<RowView>>,
+    /// Runs' worktrees of its repos that hold uncommitted work, kept until it is committed
+    /// ("1 worktree with changes": contracts/github.md, "On a Mac", "Cleanup").
+    #[serde(skip_serializing_if = "is_zero")]
+    pub worktrees_with_changes: u32,
+}
+
+fn is_zero(count: &u32) -> bool {
+    *count == 0
 }
 
 // The state ----------------------------------------------------------------------------------
@@ -176,6 +194,8 @@ pub struct AppState {
     drives: Arc<dyn DriveHost>,
     /// Workspace folders (src/folders).
     folders: Arc<Folders>,
+    /// Each drive's repos: cloned outside the drive, linked in (src/drives/repos.rs).
+    drive_repos: Arc<DriveRepos>,
     accounts_file: PathBuf,
     accounts: Mutex<AccountList>,
     refreshed: Mutex<Option<Instant>>,
@@ -235,8 +255,10 @@ impl AppState {
             });
         });
         let folders = Arc::new(Folders::new(&config.data_dir, &config.home, api.clone(), config.api_url.as_str(), &config.device_name, secrets.clone(), agent_files));
+        let drive_repos = Arc::new(DriveRepos::new(folders.shared().clone(), &config.home, folders.paused()));
         Ok(Self {
             folders,
+            drive_repos,
             accounts: Mutex::new(store::load(&accounts_file)),
             claude: Mutex::new(claude_code::Store::load(&claude_file)),
             edits: Mutex::new(Log::load(&edits_file)),
@@ -470,6 +492,7 @@ impl AppState {
             .filter(|id| id.starts_with(&format!("{user_id}.")))
             .collect();
         for id in ids {
+            self.drive_repos.remove(&id);
             self.drives.remove_domain(&id).await?;
         }
         // Its workspace folders stop; their files stay on this Mac.
@@ -522,6 +545,10 @@ impl AppState {
             if domains.iter().any(|domain| domain.id == spec.id) {
                 let _ = self.drives.add_domain(&spec).await;
             }
+        }
+        // A drive's link may have a new name: its clones follow.
+        if let Ok(domains) = self.drives.domains().await {
+            self.drive_repos.sync(&domains);
         }
     }
 
@@ -600,6 +627,8 @@ impl AppState {
             if self.claude.lock().unwrap().connections.contains_key(&spec.id) {
                 self.disconnect(workspace_id, Some(&spec.user_id)).await?;
             }
+            // Its repos' links go first; their clones stay.
+            self.drive_repos.remove(&spec.id);
             self.drives.remove_domain(&spec.id).await?;
         }
         self.write_roots().await;
@@ -633,6 +662,10 @@ impl AppState {
         if let Ok(domain) = self.drive_of(&path).await {
             return Ok((domain.id, domain.path));
         }
+        // A drive's clones, outside the drive (Show in Finder on a drive's repo).
+        if let Some(found) = self.drive_repos.clones_holding(&path) {
+            return Ok(found);
+        }
         self.folders
             .records()
             .into_iter()
@@ -656,11 +689,18 @@ impl AppState {
         Ok(())
     }
 
-    pub async fn sync_status(&self) -> BridgeResult<Vec<DriveSyncView>> {
+    /// `syncStatus()`. `refresh` names a drive whose repos are read and checked now (its page
+    /// opened).
+    pub async fn sync_status(&self, refresh: Option<&str>) -> BridgeResult<Vec<DriveSyncView>> {
         let domains = self.drives.domains().await?;
+        if let Some(keeper) = refresh.and_then(|id| self.drive_repos.keeper(id)) {
+            keeper.refresh();
+        }
+        let no_git = self.folders.shared().git().await.is_none();
         let statuses = self.drives.sync_status().await?;
         let since = now_secs() - now_secs() % 86_400;
         let edits = self.edits.lock().unwrap().clone();
+        let worktrees = crate::mac_runs::repos::WorktreeStore::load(&self.config.data_dir.join(crate::mac_runs::repos::WORKTREES_FILE));
         let mut folders = Vec::new();
         for record in self.folders.records().into_iter().filter(|record| !domains.iter().any(|domain| domain.id == record.id)) {
             let (state, pending) = self.folders.sync_state(&record.id);
@@ -670,6 +710,8 @@ impl AppState {
                 None => None,
             };
             folders.push(DriveSyncView {
+                repos: None,
+                worktrees_with_changes: worktrees.with_changes(&record.id),
                 claude_code_edits: edits.files(&record.id, since),
                 space_used,
                 conflicts: running.map(|folder| folder_actions::conflict_views(&folder.conflicts())).unwrap_or_default(),
@@ -687,6 +729,8 @@ impl AppState {
                     None => path.display().to_string(),
                 };
                 DriveSyncView {
+                    repos: Some(self.drive_repo_rows(&status.id, no_git)),
+                    worktrees_with_changes: worktrees.with_changes(&status.id),
                     claude_code_edits: edits.files(&status.id, since),
                     space_used: domain.and_then(|d| d.on_this_mac),
                     conflicts: status
@@ -703,8 +747,22 @@ impl AppState {
             .collect())
     }
 
+    /// A drive's repos as D18b's repo rows; without git, those still to clone say so.
+    fn drive_repo_rows(&self, id: &str, no_git: bool) -> Vec<RowView> {
+        let mut rows = self.drive_repos.keeper(id).map(|keeper| keeper.rows()).unwrap_or_default();
+        if no_git {
+            for row in rows.iter_mut().filter(|row| row.is_copying()) {
+                row.state = "failed".into();
+                row.message = Some("Git isn't installed on this Mac. Install it, then try again.".into());
+            }
+        }
+        rows
+    }
+
     pub async fn pause_sync(&self, on: bool) -> BridgeResult<()> {
         self.drives.pause_sync(on).await?;
+        // A drive's repos pause with it.
+        self.drive_repos.pause(on);
         let names = |record: &crate::folders::FolderRecord| {
             self.accounts
                 .lock()
@@ -720,7 +778,14 @@ impl AppState {
 
     /// The drives' folders for the hook helper: each `~/Otterflo` path and where it points.
     pub async fn write_roots(&self) {
-        let domains = self.drives.domains().await.unwrap_or_default();
+        let domains = match self.drives.domains().await {
+            Ok(domains) => {
+                // Each drive's repos are kept while it is on this Mac (src/drives/repos.rs).
+                self.drive_repos.sync(&domains);
+                domains
+            }
+            Err(_) => Vec::new(),
+        };
         // The drives' generated files are kept with the folders' (src/agent_files).
         self.folders.shared().agent_files.sync_drives(self.drive_places(&domains));
         let places = domains
@@ -778,6 +843,12 @@ impl AppState {
             },
             device: self.config.device_name.clone(),
         }
+    }
+
+    /// A signed-in person's workspace's name, for the sentences `otterflo-mcp` shows.
+    pub fn known_workspace_name(&self, user_id: &str, workspace_id: &str) -> Option<String> {
+        let accounts = self.accounts.lock().unwrap();
+        accounts.accounts.iter().filter(|account| account.user_id == user_id).flat_map(|account| account.workspaces.iter()).find(|ws| ws.id == workspace_id).map(|ws| ws.name.clone())
     }
 
     /// `~/Library/Application Support/Otterflo`: the hook's socket and the drives' folders, where
@@ -948,6 +1019,10 @@ impl AppState {
         let agent = edits::label_agent(edit.agent.as_deref());
         let roots = self.roots.lock().unwrap().clone();
         let Some((drive_id, path)) = edits::locate(Path::new(&edit.path), &roots) else { return };
+        // In a drive's repo (through its link), the edit is the repo's, not Otterflo's.
+        if self.drive_repos.keeper(&drive_id).is_some_and(|keeper| keeper.in_repo(&path)) {
+            return;
+        }
         if let Some(folder) = self.folder_root(&drive_id) {
             // In a repo folder, or anywhere that never syncs, it isn't Otterflo's change.
             if !self.folder_syncs_path(&drive_id, &path) {

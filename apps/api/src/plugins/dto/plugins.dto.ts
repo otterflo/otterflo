@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { IsArray, IsBoolean, IsIn, IsInt, IsObject, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 
 /** One entry of who can use a workspace account: a team, whole (`folder` null) or one folder in it. */
 export class UsedByEntryDto {
@@ -13,7 +13,7 @@ export class UsedByEntryDto {
 
 /** POST …/plugins/accounts/connect (W121a). */
 export class ConnectAccountDto {
-  @ApiProperty({ example: 'linkedin', description: "The connect service's provider id, as the catalog lists it." })
+  @ApiProperty({ example: 'notion', description: "The connect service's provider id, as the catalog lists it." })
   @IsString()
   @MaxLength(40)
   provider: string;
@@ -34,25 +34,6 @@ export class ConnectWithKeyDto extends ConnectAccountDto {
   @IsString()
   @MaxLength(512)
   apiKey: string;
-}
-
-/** POST …/plugins/accounts/client-credentials: a merchant's own app (Shopify), by its client id and secret. */
-export class ConnectWithClientCredentialsDto extends ConnectAccountDto {
-  @ApiPropertyOptional({ example: 'acme.myshopify.com', description: "Shopify: the store's myshopify.com address (its name alone, or its admin address, is read as that)." })
-  @IsOptional()
-  @IsString()
-  @MaxLength(255)
-  shop?: string;
-
-  @ApiProperty({ description: "The app's client ID." })
-  @IsString()
-  @MaxLength(512)
-  clientId: string;
-
-  @ApiProperty({ description: "The app's client secret: it goes to Otterflo Cloud only, never stored or logged here." })
-  @IsString()
-  @MaxLength(4096)
-  clientSecret: string;
 }
 
 /** POST …/plugins/accounts/imap (W123): the connect service's mail login, plus who owns it and who uses it. */
@@ -137,9 +118,76 @@ export class ActionsQueryDto {
 }
 
 export class ListAccountsQueryDto {
-  @ApiPropertyOptional({ example: 'gmail' })
+  @ApiPropertyOptional({ example: 'notion' })
   @IsOptional()
   @IsString()
   @MaxLength(40)
   provider?: string;
+}
+
+/** GET …/plugins/activity: Lately (contracts/plugins.md, "Activity"). */
+export class ActivityQueryDto {
+  @ApiPropertyOptional({ format: 'uuid', description: "One plugin's id (an account, the GitHub link or a database), for its page." })
+  @IsOptional()
+  @IsString()
+  plugin?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 100, default: 20 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(100)
+  limit?: number;
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'The `next` of the previous page: items before it.' })
+  @IsOptional()
+  @IsISO8601()
+  before?: string;
+}
+
+/** POST …/plugins/requests: Ask an admin (contracts/plugins.md, "Asking an admin"). */
+export class RequestPluginDto {
+  @ApiProperty({ example: 'notion', description: "A catalog entry's provider." })
+  @IsString()
+  @Matches(/^[a-z0-9][a-z0-9-]{0,39}$/, { message: 'provider is a provider id, such as notion' })
+  provider: string;
+}
+
+export const PLUGIN_REQUEST_FILTERS = ['open', 'handled', 'all'] as const;
+
+/** GET …/inbox/plugin-requests. */
+export class ListPluginRequestsQueryDto {
+  @ApiPropertyOptional({ enum: PLUGIN_REQUEST_FILTERS, default: 'all' })
+  @IsOptional()
+  @IsIn(PLUGIN_REQUEST_FILTERS)
+  status?: (typeof PLUGIN_REQUEST_FILTERS)[number];
+
+  @ApiPropertyOptional({ type: String, format: 'date-time', description: 'Only items made (handled ones: marked done or connected) at or after it.' })
+  @IsOptional()
+  @IsISO8601()
+  since?: string;
+
+  @ApiPropertyOptional({ minimum: 1, maximum: 200, default: 100 })
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(200)
+  limit?: number;
+}
+
+/** POST …/inbox/plugin-requests/done. */
+export class MarkPluginRequestsDoneDto {
+  @ApiPropertyOptional({ type: [String], format: 'uuid' })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(200)
+  @IsUUID('all', { each: true })
+  requestIds?: string[];
+
+  @ApiPropertyOptional({ description: 'Every item still open.' })
+  @IsOptional()
+  @IsBoolean()
+  all?: boolean;
 }

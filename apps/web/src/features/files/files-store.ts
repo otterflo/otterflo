@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from "react";
 import { isBoolean, isStringArray, readStored, writeStored } from "@/lib/local-storage";
-import { keepVersion, parseKept, type KeptVersions } from "./review";
+import { keepVersion, keepVersions, parseKept, type KeptVersions } from "./review";
+import { HOME_ID } from "./home/home-tab";
 import {
   activateTab,
   closeOtherTabs,
   closeTab,
+  deactivateTabs,
   emptyTabs,
   moveTab,
   openTab,
@@ -134,6 +136,12 @@ export class FilesStore {
     this.#set({ tabs: activateTab(this.#state.tabs, id), selectedId: id });
   }
 
+  /** Files Home (features/files/home): no tab in view, the tabs kept for the next file, its row selected. */
+  goHome(): void {
+    const tabs = deactivateTabs(this.#state.tabs);
+    if (tabs !== this.#state.tabs || this.#state.selectedId !== HOME_ID) this.#set({ tabs, selectedId: HOME_ID });
+  }
+
   moveTab(id: string, toIndex: number): void {
     this.#set({ tabs: moveTab(this.#state.tabs, id, toIndex) });
   }
@@ -221,6 +229,12 @@ export class FilesStore {
 
   keep(id: string, version: number): void {
     const kept = keepVersion(this.#state.kept, id, version);
+    if (kept !== this.#state.kept) this.#set({ kept });
+  }
+
+  /** Keep all: every file's version in one write of the kept map. */
+  keepMany(entries: ReadonlyArray<{ nodeId: string; version: number }>): void {
+    const kept = keepVersions(this.#state.kept, entries);
     if (kept !== this.#state.kept) this.#set({ kept });
   }
 }

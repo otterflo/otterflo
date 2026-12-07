@@ -129,12 +129,12 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await call(agent, 'list_files', { path: '/' })).isError).toBeFalsy();
 
     // write_file asks by default: the call waits for an approval card, with the input as checked.
-    const held = call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Hello', notInTheSchema: 'dropped' });
+    const held = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Hello', notInTheSchema: 'dropped' });
     const card = await heldCard('write_file', runId);
     expect(card).toMatchObject({
       title: 'Save agent.md',
-      details: 'Otterflo wants to save /Marketing/Spring launch/agent.md.',
-      input: { path: '/Marketing/Spring launch/agent.md', content: 'Hello' },
+      details: 'Otterflo wants to save /Marketing/projects/Spring launch/agent.md.',
+      input: { path: '/Marketing/projects/Spring launch/agent.md', content: 'Hello' },
       requestedFor: { userId: alex.userId, name: 'Alex Morgan' },
       status: 'pending',
       run: { kind: 'task', agent: { id: 'otterflo', name: 'Otterflo' } },
@@ -157,7 +157,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect((await controls(runId)).some((control) => control.type === 'resume')).toBe(false);
 
     // Denied: the agent hears why.
-    const denied = call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Again' });
+    const denied = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Again' });
     const second = await heldCard('write_file', runId);
     await alex.agent.post(`/v1/approvals/${second.id}`).send({ decision: 'deny', message: 'Not that file.' }).expect(200);
     expect(await denied).toEqual({
@@ -167,11 +167,11 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     });
 
     // Always allow: a rule for the person, so the next call runs at once.
-    const always = call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Third' });
+    const always = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Third' });
     const third = await heldCard('write_file', runId);
     await alex.agent.post(`/v1/approvals/${third.id}`).send({ decision: 'always_allow' }).expect(200);
     expect((await always).isError).toBeFalsy();
-    expect((await call(agent, 'write_file', { path: '/Marketing/Spring launch/agent.md', content: 'Fourth' })).isError).toBeFalsy();
+    expect((await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/agent.md', content: 'Fourth' })).isError).toBeFalsy();
     expect((await pending()).filter((item) => item.runId === runId)).toEqual([]);
     await unrule('write_file', true);
 
@@ -191,7 +191,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const { runId, token } = await startedRun();
     const agent = await connect(token);
     const startedAt = Date.now();
-    const timedOut = await call(agent, 'write_file', { path: '/Marketing/Spring launch/late.md', content: 'x' });
+    const timedOut = await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/late.md', content: 'x' });
     expect(Date.now() - startedAt).toBeGreaterThanOrEqual(2_900);
     expect(timedOut).toEqual({
       isError: true,
@@ -209,11 +209,11 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     expect(late.body.error.message).toMatch(/timed out/);
     expect((await pending()).filter((item) => item.runId === runId)).toEqual([]);
     await eventually(async () => ((await run(runId)).status === 'running' ? true : undefined));
-    expect([...t.storage.nodes.values()].some((node) => t.storage.pathOf(node) === '/Marketing/Spring launch/late.md')).toBe(false);
+    expect([...t.storage.nodes.values()].some((node) => t.storage.pathOf(node) === '/Marketing/projects/Spring launch/late.md')).toBe(false);
 
     // A second one times out too; after that, calls that need an approval are refused at once.
-    await call(agent, 'write_file', { path: '/Marketing/Spring launch/late.md', content: 'y' });
-    const refused = await call(agent, 'write_file', { path: '/Marketing/Spring launch/late.md', content: 'z' });
+    await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/late.md', content: 'y' });
+    const refused = await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/late.md', content: 'z' });
     expect(refused.content[0]!.text).toMatch(/^2 approvals in this run went unanswered/);
     expect((await t.db.query(`SELECT count(*)::int AS n FROM approvals WHERE run_id = $1`, [runId])).rows[0].n).toBe(2);
   }, 30_000);
@@ -222,7 +222,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const { runId, token } = await startedRun();
     const controller = new AbortController();
     const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
-    const body = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write_file', arguments: { path: '/Marketing/Spring launch/gone.md', content: 'x' } } };
+    const body = { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'write_file', arguments: { path: '/Marketing/projects/Spring launch/gone.md', content: 'x' } } };
     const request = fetch(`${t.url}/internal/mcp`, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal }).catch(() => null);
     const card = await heldCard('write_file', runId);
     controller.abort();
@@ -234,10 +234,10 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
   it("MCP: applies the run's mode, capped at the workspace's highest mode when the call is made", async () => {
     const { runId, token } = await startedRun({ agent: 'otterflo', mode: 'full_access' });
     const agent = await connect(token);
-    expect((await call(agent, 'write_file', { path: '/Marketing/Spring launch/full.md', content: 'x' })).isError).toBeFalsy();
+    expect((await call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/full.md', content: 'x' })).isError).toBeFalsy();
     // An owner lowers the cap while the run works: its calls follow the cap from now on.
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ maxRunMode: 'ask_before_changes' }).expect(200);
-    const held = call(agent, 'write_file', { path: '/Marketing/Spring launch/full.md', content: 'y' });
+    const held = call(agent, 'write_file', { path: '/Marketing/projects/Spring launch/full.md', content: 'y' });
     const card = await heldCard('write_file', runId);
     await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
     expect((await held).isError).toBe(true);
@@ -357,7 +357,7 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const created = (await start(alex, taskId, { agent: 'opencode', mode: 'accept_edits' }).expect(201)).body;
     expect(created).toMatchObject({ agent: { id: 'opencode', name: 'OpenCode', harness: 'opencode' }, sandbox: { kind: 'docker' } });
     const ctx = await contextOf(created.id);
-    expect(ctx).toMatchObject({ folder: '/Marketing/Spring launch', storageUrl: process.env.STORAGE_INTERNAL_URL, rules: { edit: 'allowed', write_file: 'allowed' } });
+    expect(ctx).toMatchObject({ folder: '/Marketing/projects/Spring launch', storageUrl: process.env.STORAGE_INTERNAL_URL, rules: { edit: 'allowed', write_file: 'allowed' } });
     // One MCP token for the whole run: a coding agent can't fetch another one mid-run.
     expect(new Date(ctx.mcp.expiresAt).getTime()).toBeGreaterThan(Date.now() + 23 * 3_600_000);
 
@@ -387,13 +387,13 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     const { runId } = await startedRun();
     await emit(runId, 'run.finished', {
       status: 'finished',
-      summary: 'Drafted it. Not saved, because someone else changed it during the run: /Marketing/Spring launch/plan.md.',
+      summary: 'Drafted it. Not saved, because someone else changed it during the run: /Marketing/projects/Spring launch/plan.md.',
       usage: ZERO,
-      changedFiles: ['/Marketing/Spring launch/emails.md'],
-      conflicts: ['/Marketing/Spring launch/plan.md', 'not a path'],
+      changedFiles: ['/Marketing/projects/Spring launch/emails.md'],
+      conflicts: ['/Marketing/projects/Spring launch/plan.md', 'not a path'],
     });
     await eventually(async () => ((await run(runId)).finishedAt ? true : undefined));
-    expect(await run(runId)).toMatchObject({ changedFiles: ['/Marketing/Spring launch/emails.md'], conflicts: ['/Marketing/Spring launch/plan.md'] });
+    expect(await run(runId)).toMatchObject({ changedFiles: ['/Marketing/projects/Spring launch/emails.md'], conflicts: ['/Marketing/projects/Spring launch/plan.md'] });
   });
 
   it('lists the tools rules cover, sandbox tools included, for one settings page', async () => {

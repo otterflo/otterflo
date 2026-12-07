@@ -1,0 +1,52 @@
+name: Contributor agreement
+
+# Outside contributors agree to CLA.md by checking its box in the pull request description
+# (.github/pull_request_template.md). Maintainers, collaborators and bots don't need to. This runs on
+# `pull_request`, never `pull_request_target`: a fork's pull request gets a read-only token and no
+# secrets, and the description is read from the event, never run as code.
+#
+# A reminder, not a lock: a pull request can change this file too. The lock is that outside pull
+# requests run CI only after a maintainer approves, and merge only after one reviews them.
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  check:
+    name: Contributor agreement
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: The agreement box
+        env:
+          # GitHub labels members whose org membership is private as CONTRIBUTOR, so maintainers are named here.
+          MAINTAINERS: TheBossDragon
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: |
+          for maintainer in $MAINTAINERS; do
+            if [[ ${AUTHOR,,} == "${maintainer,,}" ]]; then
+              echo "$AUTHOR is a maintainer: no agreement needed."
+              exit 0
+            fi
+          done
+          case "$ASSOCIATION" in
+            OWNER|MEMBER|COLLABORATOR)
+              echo "$AUTHOR is a maintainer ($ASSOCIATION): no agreement needed."
+              exit 0 ;;
+          esac
+          if [[ $AUTHOR_TYPE == Bot ]]; then
+            echo "$AUTHOR is a bot: no agreement needed."
+            exit 0
+          fi
+          if printf '%s' "$BODY" | grep -Eiq '^[[:space:]]*[-*][[:space:]]*\[[xX]\][[:space:]]*I agree to the \[?Otterflo Contributor License Agreement'; then
+            echo "$AUTHOR agreed to the contributor agreement."
+            exit 0
+          fi
+          echo "::error::Check the contributor agreement box in the pull request description (CLA.md). Edit the description; this check runs again."
+          exit 1

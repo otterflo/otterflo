@@ -28,6 +28,7 @@ import {
   type RunModel,
   type RunSandbox,
   type RunStatus,
+  type RunTurnEnded,
   type RunUsage,
 } from '../lib/run-types.js';
 import type { RunFixesCheck } from '../lib/check-fix.js';
@@ -43,6 +44,12 @@ export interface RunWriteScope {
   rootId: string;
   /** A workspace path: `/General/Company`. */
   path: string;
+  /**
+   * True when `path` is one file, the only one the run may change: a fix run's
+   * (contracts/agent-runs.md, "Fix with agent"). Its node, so one fix at a time per file holds.
+   */
+  file?: boolean;
+  nodeId?: string;
 }
 
 @Entity({ name: 'runs' })
@@ -57,6 +64,12 @@ export interface RunWriteScope {
 @Index('idx_runs_routine_id_created_at', { synchronize: false })
 // A remote runner's runs, for its work poll and the runners' sweeps (created by a migration).
 @Index('idx_runs_runner_id_status', { synchronize: false })
+// The active fix runs by the file they may change: one at a time per file (created by a migration).
+@Index('idx_runs_fix_node_active', { synchronize: false })
+// A tree of runs started by runs (contracts/agent-swarms.md): by its top lead, and by the swarm a helper belongs to (created by a migration).
+@Index('idx_runs_root_run_id', { synchronize: false })
+@Index('idx_runs_swarm_id', { synchronize: false })
+@Index('idx_runs_parent_run_id', { synchronize: false })
 @Check(`"kind" IN (${list(RUN_KINDS)})`)
 @Check(`"status" IN (${list(RUN_STATUSES)})`)
 @Check(`"mode" IN (${list(RUN_MODES)})`)
@@ -107,8 +120,9 @@ export class Run {
 
   /**
    * The one folder the run may change, or null for no such limit: onboarding's company knowledge
-   * run (contracts/onboarding.md). Its storage token writes `rootId` only, and the MCP server keeps
-   * its writes under `path` and its task, routine and web tools Off.
+   * run (contracts/onboarding.md), or the one file a fix run may change (`file`, contracts/agent-runs.md,
+   * "Fix with agent"). Its storage token writes `rootId` only, and the MCP server keeps its writes
+   * under `path` (or to it, for a file) and its task, routine and web tools Off.
    */
   @Column({ type: 'jsonb', nullable: true })
   writeScope: RunWriteScope | null;
@@ -227,6 +241,40 @@ export class Run {
   @Index()
   @Column({ type: 'uuid', nullable: true })
   sessionId: string | null;
+
+  /**
+   * The run that started this one with `start_helpers` (contracts/agent-swarms.md, "Run"), or null:
+   * a top-level run, or a local agent's helper. No foreign keys on these four: a tree's rows outlive
+   * nothing, and the swarm's own rows say who belongs where.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  parentRunId: string | null;
+
+  /** The tree's top lead, or null for a top-level run and a local agent's helper. */
+  @Column({ type: 'uuid', nullable: true })
+  rootRunId: string | null;
+
+  /** 0 for a top-level run, 1 for a helper, 2 for a helper's helper. */
+  @Column({ type: 'integer', default: 0 })
+  depth: number;
+
+  /** The swarm a helper belongs to; null otherwise. The swarm a run leads is found by `swarms.lead_run_id`. */
+  @Column({ type: 'uuid', nullable: true })
+  swarmId: string | null;
+
+  /**
+   * When a lead waiting for its helpers was last woken (queued again), or null: a woken run's
+   * "queued too long" counts from then, not from its creation.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  wokenAt: Date | null;
+
+  /**
+   * The runner's last `turn-ended` for this run and what the API answered (contracts/agent-swarms.md,
+   * "Runner protocol"), so a repeat of the same turn gets the same answer. Null until the first.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  turnEnded: RunTurnEnded | null;
 
   @Column({ type: 'uuid' })
   workspaceId: string;

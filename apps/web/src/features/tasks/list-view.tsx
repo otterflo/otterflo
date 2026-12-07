@@ -1,11 +1,16 @@
 import { Link } from "@tanstack/react-router";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { Folder01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { ProjectIcon } from "./work-icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { at } from "@/lib/links";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { SelectionBar } from "./batch-bar";
+import { RunGroupStrip } from "./run-groups";
+import { selectableIds, selectionKey, useTaskSelection } from "./selection";
 import { FOLDED_STATUSES, groupByStatus, isOverdue, LIST_STATUSES, needsFixing, taskKey, unplacedTasks } from "./board";
 import { firstName, formatDay, todayIso } from "./format";
 import { NeedsFixingGroupHeader, ProblemListRow } from "./needs-fixing";
@@ -25,6 +30,7 @@ export function ListView({
   loading,
   onAdd,
   lane = "folder",
+  scopeName,
 }: {
   tasks: readonly TaskSummary[];
   projects: ReadonlyMap<string, Project>;
@@ -32,12 +38,34 @@ export function ListView({
   onAdd?: (status: TaskStatus) => void;
   /** The project lane: a folder icon on a team's list, the team's square across teams, empty in a project. */
   lane?: "folder" | "team" | "none";
+  /** Where agents started here work: the team's or project's name. The workspace's by default. */
+  scopeName?: string;
 }) {
+  const { workspace } = useActiveWorkspace();
   const groups = useMemo(() => groupByStatus(tasks), [tasks]);
   const unplaced = useMemo(() => unplacedTasks(tasks), [tasks]);
   const [folded, setFolded] = useState<ReadonlySet<TaskStatus>>(FOLDED_STATUSES);
   const now = useNow();
   const visibleGroups = LIST_STATUSES.filter((status) => (groups.get(status)?.length ?? 0) > 0);
+
+  // Several tasks at once ("Running several at once"): the rows each open group shows, in order.
+  const shownIds = useMemo(
+    () => new Map(LIST_STATUSES.map((status) => [status, folded.has(status) ? [] : selectableIds(groups.get(status) ?? [])] as const)),
+    [groups, folded],
+  );
+  const order = useMemo(() => LIST_STATUSES.flatMap((status) => shownIds.get(status) ?? []), [shownIds]);
+  const groupOf = useCallback((id: string) => [...shownIds.values()].find((ids) => ids.includes(id)) ?? [], [shownIds]);
+  const selection = useTaskSelection(order, groupOf);
+  const titles = useMemo(() => new Map(tasks.flatMap((task) => (task.id ? [[task.id, task.title] as const] : []))), [tasks]);
+  const [picking, setPicking] = useState(false);
+  const rowProps = (task: TaskSummary) =>
+    task.id
+      ? {
+          selected: selection.isSelected(task.id),
+          onClick: (event: MouseEvent) => selection.onTaskClick(event, task.id!),
+          onKeyDown: (event: KeyboardEvent) => selection.onTaskKeyDown(event, task.id!),
+        }
+      : {};
 
   if (loading) {
     return (
@@ -50,41 +78,69 @@ export function ListView({
   }
 
   return (
-    <TaskList className="rounded-none border-0" aria-label="Tasks">
-      {unplaced.length > 0 ? (
-        <>
-          <NeedsFixingGroupHeader count={unplaced.length} />
-          {unplaced.map((task) => (
-            <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} />
-          ))}
-        </>
+    <div
+      className="flex flex-col"
+      onKeyDown={(event) => {
+        // Escape from anywhere in the list clears what is selected; with the picker open it closes the picker alone.
+        if (picking || event.defaultPrevented || selection.ids.length === 0 || selectionKey(event) !== "clear") return;
+        event.preventDefault();
+        selection.clear();
+      }}
+    >
+      <RunGroupStrip workspaceId={workspace.id} workspaceName={workspace.name} className="px-4 pt-3 pb-3" />
+      <TaskList className="rounded-none border-0" aria-label="Tasks">
+        {unplaced.length > 0 ? (
+          <>
+            <NeedsFixingGroupHeader count={unplaced.length} />
+            {unplaced.map((task) => (
+              <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} />
+            ))}
+          </>
+        ) : null}
+        {visibleGroups.map((status) => {
+          const rows = groups.get(status) ?? [];
+          const isFolded = folded.has(status);
+          return (
+            <Fragment key={status}>
+              <TaskListGroupHeader
+                status={status}
+                count={rows.length}
+                onAdd={onAdd ? () => onAdd(status) : undefined}
+                className="cursor-default pr-3 pl-4 last:border-b"
+                aria-expanded={!isFolded}
+                onClick={(event) => {
+                  if ((event.target as HTMLElement).closest("button")) return;
+                  setFolded((current) => {
+                    const next = new Set(current);
+                    if (next.has(status)) next.delete(status);
+                    else next.add(status);
+                    return next;
+                  });
+                }}
+              />
+              {isFolded ? null : rows.map((task) => <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} {...rowProps(task)} />)}
+            </Fragment>
+          );
+        })}
+      </TaskList>
+      {selection.ids.length > 0 ? (
+        <div className="pointer-events-none sticky bottom-4 flex justify-center px-3 pt-3">
+          <SelectionBar
+            className="pointer-events-auto"
+            workspaceId={workspace.id}
+            taskIds={selection.ids}
+            titles={titles}
+            scopeName={scopeName ?? workspace.name}
+            open={picking}
+            onOpenChange={setPicking}
+            onClear={() => {
+              setPicking(false);
+              selection.clear();
+            }}
+          />
+        </div>
       ) : null}
-      {visibleGroups.map((status) => {
-        const rows = groups.get(status) ?? [];
-        const isFolded = folded.has(status);
-        return (
-          <Fragment key={status}>
-            <TaskListGroupHeader
-              status={status}
-              count={rows.length}
-              onAdd={onAdd ? () => onAdd(status) : undefined}
-              className="cursor-default pr-3 pl-4 last:border-b"
-              aria-expanded={!isFolded}
-              onClick={(event) => {
-                if ((event.target as HTMLElement).closest("button")) return;
-                setFolded((current) => {
-                  const next = new Set(current);
-                  if (next.has(status)) next.delete(status);
-                  else next.add(status);
-                  return next;
-                });
-              }}
-            />
-            {isFolded ? null : rows.map((task) => <ListRow key={taskKey(task)} task={task} projects={projects} lane={lane} now={now} />)}
-          </Fragment>
-        );
-      })}
-    </TaskList>
+    </div>
   );
 }
 
@@ -96,6 +152,9 @@ export function ListRow({
   now,
   waiting,
   you,
+  selected = false,
+  onClick,
+  onKeyDown,
 }: {
   task: TaskSummary;
   projects: ReadonlyMap<string, Project>;
@@ -105,6 +164,10 @@ export function ListRow({
   waiting?: Approval | null;
   /** The person viewing, for "Ready for your review" (My tasks). */
   you?: string;
+  /** Picked to run with others ("Running several at once"). */
+  selected?: boolean;
+  onClick?: (event: MouseEvent) => void;
+  onKeyDown?: (event: KeyboardEvent) => void;
 }) {
   const { byId } = useTaskTeams();
   const changes = changedFilesLabel(task);
@@ -116,7 +179,7 @@ export function ListRow({
     place = {
       name: project.name,
       teamColor: team?.color ?? "indigo",
-      icon: <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />,
+      icon: <ProjectIcon strokeWidth={1.75} className="size-3.5 text-muted-foreground" />,
     };
   } else if (lane === "team" && (project || team)) {
     place = { name: project?.name ?? team!.name, teamColor: team?.color ?? "indigo", teamIcon: team ? teamIconFor(team) : undefined };
@@ -157,6 +220,9 @@ export function ListRow({
   return (
     <TaskListRow
       render={<Link {...at.task({ id: task.id!, title: task.title })} />}
+      selected={selected}
+      onClick={onClick}
+      onKeyDown={onKeyDown}
       className="px-4 last:border-b"
       title={task.title}
       taskId={task.id!}

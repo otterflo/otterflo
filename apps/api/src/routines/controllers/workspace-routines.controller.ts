@@ -23,6 +23,8 @@ import {
   PluginTriggerAccountsDto,
   PluginTriggerAccountsQueryDto,
 } from '../dto/routines.dto.js';
+import { CombineRoutinesDto, CopyGroupDto } from '../dto/routine-lanes.dto.js';
+import { RoutineCopiesService } from '../services/routine-copies.service.js';
 import { RoutinePluginsService } from '../services/routine-plugins.service.js';
 import { RoutinesService } from '../services/routines.service.js';
 
@@ -35,6 +37,7 @@ export class WorkspaceRoutinesController {
   constructor(
     private readonly routines: RoutinesService,
     private readonly plugins: RoutinePluginsService,
+    private readonly copies: RoutineCopiesService,
   ) {}
 
   @Get()
@@ -61,6 +64,34 @@ export class WorkspaceRoutinesController {
   @ApiConflictResponse({ type: ErrorResponse, description: 'The workspace has 100 routines.' })
   create(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CreateRoutineDto): Promise<RoutineDto> {
     return this.routines.create(actor, id, body);
+  }
+
+  @Get('combinable')
+  @ApiOperation({
+    summary: 'Your routines that differ only by their folder',
+    description:
+      'Groups of your own routines that are copies of one routine, one per team folder (contracts/routines.md, "Combining copies"): each group can become one routine with a lane per copy.',
+  })
+  @ApiOkResponse({ type: CopyGroupDto, isArray: true })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  combinable(@CurrentActor() actor: Actor, @Param('id') id: string): Promise<CopyGroupDto[]> {
+    return this.copies.combinable(actor, id);
+  }
+
+  @Post('combine')
+  @ApiOperation({
+    summary: 'Combine copies into one routine with lanes',
+    description:
+      'Makes a routine in `folder` with a lane per copy, and pauses the copies (`combined`) in the same transaction. They are never deleted. ' +
+      'The routines must be yours, and copies of each other: the same but for their folder.',
+  })
+  @ApiCreatedResponse({ type: RoutineDto })
+  @ApiBadRequestResponse({ type: ErrorResponse, description: "They aren't copies of each other (the first difference, in words)." })
+  @ApiForbiddenResponse({ type: ErrorResponse, description: "One isn't yours, or you can't open `folder`." })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  @ApiConflictResponse({ type: ErrorResponse, description: 'The workspace has 100 routines.' })
+  combine(@CurrentActor() actor: Actor, @Param('id') id: string, @Body() body: CombineRoutinesDto): Promise<RoutineDto> {
+    return this.copies.combine(actor, id, body);
   }
 
   @Get('plugin-accounts')

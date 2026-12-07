@@ -13,12 +13,16 @@ import {
   type DesktopChange,
   type DesktopDrive,
   type DesktopFolders,
+  type DesktopUpdates,
   type DriveSyncStatus,
   type FolderPlan,
+  type FolderRow,
   type FolderStatus,
   type MacRuns,
   type OtterfloDesktop,
+  type OtterfloDesktopShell,
 } from "./bridge";
+import { driveRepos } from "./folder";
 import { macRunsBusy } from "./mac-runs";
 
 export const desktopKeys = {
@@ -36,6 +40,7 @@ export const desktopKeys = {
   /** D19's card, per account and workspace. */
   macRunsAll: ["desktop", "mac-runs"] as const,
   macRuns: (userId: string, workspaceId: string) => ["desktop", "mac-runs", userId, workspaceId] as const,
+  updates: ["desktop", "updates"] as const,
 };
 
 /** Which queries an app change makes stale. */
@@ -51,7 +56,10 @@ export function staleKeys(change: DesktopChange): (readonly string[])[] {
       return [desktopKeys.macRunsAll];
     case "sync":
       return [desktopKeys.sync, desktopKeys.folders];
+    case "updates":
+      return [desktopKeys.updates];
     case "navigate":
+    case "notification":
       return [];
   }
 }
@@ -101,6 +109,38 @@ export function useSyncStatus() {
     queryFn: () => bridge.syncStatus(),
     // Sync moves on its own; the app also says when.
     refetchInterval: 15_000,
+  });
+}
+
+/**
+ * A drive's repos for its page, as D18b's repo rows. Opening the page asks the app to read the
+ * drive's repos and check each one and its link now. `repos` is null in apps from before drives
+ * had repos (the section then doesn't show).
+ */
+export function useDriveRepos(drive: DesktopDrive | undefined): { repos: FolderRow[] | null; isPending: boolean } {
+  const bridge = useBridge();
+  const queryClient = useQueryClient();
+  const sync = useSyncStatus();
+  const driveId = drive?.mode === "drive" ? drive.id : undefined;
+  useEffect(() => {
+    if (!driveId) return;
+    void bridge
+      .syncStatus({ refreshRepos: driveId })
+      .then((statuses) => queryClient.setQueryData(desktopKeys.sync, statuses))
+      .catch(() => undefined);
+  }, [bridge, driveId, queryClient]);
+  return { repos: driveId ? driveRepos(sync.data, driveId) : null, isPending: sync.isPending };
+}
+
+/**
+ * Where the app's updates are, for the menu bar panel's row. Null data in a build that doesn't look
+ * for updates, and in apps older than the shell's `updates` (the row then doesn't show).
+ */
+export function useDesktopUpdates(shell: OtterfloDesktopShell | null) {
+  useDesktopEvents();
+  return useQuery<DesktopUpdates | null>({
+    queryKey: desktopKeys.updates,
+    queryFn: async () => (shell?.updates ? await shell.updates() : null),
   });
 }
 

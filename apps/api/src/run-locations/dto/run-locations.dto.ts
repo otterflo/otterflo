@@ -37,6 +37,11 @@ export class PutRunOrderDto {
   @Min(60)
   @Max(1800)
   moveAfterSeconds?: number;
+
+  @ApiPropertyOptional({ description: '"Agents my runs start may use my plan" (contracts/run-locations.md, "Agents a run starts on your plan"). Left out: it stays as it was.' })
+  @IsOptional()
+  @IsBoolean()
+  helpersOnMyPlan?: boolean;
 }
 
 export class PlaceBillingDto {
@@ -82,6 +87,9 @@ export class RunOrderDto {
 
   @ApiProperty({ example: 120 })
   moveAfterSeconds: number;
+
+  @ApiProperty({ description: '"Agents my runs start may use my plan": off by default (contracts/run-locations.md, "Agents a run starts on your plan").' })
+  helpersOnMyPlan: boolean;
 }
 
 export class PlacesQueryDto {
@@ -196,6 +204,17 @@ export class RunLocationDto extends PlaceRefDto {
   billing: PlaceBillingDto;
 }
 
+export class NotPushedDto {
+  @ApiProperty({ format: 'uuid' })
+  mountId: string;
+
+  @ApiProperty({ example: 'acme/app' })
+  repo: string;
+
+  @ApiProperty({ example: 'git_push is off', description: 'Why, in the old place’s words.' })
+  reason: string;
+}
+
 export class RunFallbackDto {
   @ApiProperty({ type: PlaceRefDto })
   from: PlaceRefDto;
@@ -211,6 +230,14 @@ export class RunFallbackDto {
 
   @ApiProperty({ format: 'date-time' })
   at: string;
+
+  @ApiProperty({
+    type: NotPushedDto,
+    isArray: true,
+    required: false,
+    description: "On a moved run: the repos whose changes the old place couldn't push, which stay there (contracts/github.md, \"Moving keeps the code\").",
+  })
+  notPushed?: NotPushedDto[];
 }
 
 export class RunWaitingDto {

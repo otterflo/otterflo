@@ -24,6 +24,10 @@ export const RUN_EVENT_TYPES = [
   'run.started',
   'message.delta',
   'message.completed',
+  // The agent's thinking as it streams (`{ text }`), and its whole plan each time it changes
+  // (`{ entries: [{ content, status }] }`): contracts/agent-runs.md, "Events".
+  'thought.delta',
+  'plan.updated',
   'step.started',
   'step.finished',
   'approval.requested',
@@ -40,6 +44,17 @@ export const RUN_EVENT_TYPES = [
   // The API's own, from placing (contracts/run-locations.md, "Fields and events").
   'run.rerouted',
   'run.waiting',
+  // The API's own, for runs that start runs (contracts/agent-swarms.md, "Events"): a lead's helpers
+  // on its events, its park and wake, and a lead's message on a helper's events.
+  'helper.started',
+  'helper.updated',
+  'helper.ended',
+  'run.waiting_helpers',
+  'run.woken',
+  'run.follow_up',
+  // The runner's, when it parked a lead whose helpers still work: what the run used and saved so
+  // far, all its turns together (contracts/agent-swarms.md, "Waiting and waking").
+  'run.parked',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

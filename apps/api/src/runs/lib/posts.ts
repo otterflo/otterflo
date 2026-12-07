@@ -3,6 +3,7 @@
 // posts are given. Framework-free.
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText } from '../../common/lib/safe-text.js';
+import { type RunKind, runShape } from './run-types.js';
 
 /** The MCP tool, and its rule key. */
 export const POST_TOOL = 'post_message';
@@ -71,7 +72,7 @@ export function finalAnswerText(events: readonly SessionEvent[]): string | null 
 
 /**
  * What a coding agent's run with posts is told after its instruction. The built-in agent's prompt
- * says the same in its own words (apps/otterflo-agent).
+ * says the same in its own words (apps/agent).
  */
 export function postingInstruction(kind: 'chat' | 'task'): string {
   return kind === 'task'
@@ -97,7 +98,7 @@ export function runSummaryLine(agentName: string, summary: string | null, change
 /** The changed files a summary in the history names, at most. */
 const SUMMARY_PATHS = 20;
 
-type PostingRun = { posts: boolean; kind: 'chat' | 'task'; agent: { harness: string } };
+type PostingRun = { posts: boolean; kind: RunKind; agent: { harness: string } };
 
 /**
  * What a coding agent's run with posts is told after its instruction (the built-in agent's prompt
@@ -105,7 +106,7 @@ type PostingRun = { posts: boolean; kind: 'chat' | 'task'; agent: { harness: str
  */
 export function postingNote(run: PostingRun): string | null {
   if (!run.posts || run.agent.harness === BUILT_IN_HARNESS) return null;
-  return postingInstruction(run.kind);
+  return postingInstruction(runShape(run.kind));
 }
 
 /**

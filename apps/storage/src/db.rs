@@ -14,7 +14,7 @@ use uuid::Uuid;
 
 use crate::auth::RootFilter;
 use crate::error::{ApiError, ApiResult};
-use crate::model::{Author, ChangeKind, Event, Node, NodeKind, Version};
+use crate::model::{Author, ChangeKind, Editor, Event, Node, NodeKind, Version};
 use crate::names::MAX_DEPTH;
 
 /// Name of the Postgres channel that carries change notifications between instances.
@@ -231,6 +231,8 @@ pub struct VersionRow {
     pub restored_from: Option<i32>,
     pub created_at: DateTime<Utc>,
     pub created_by: Json<Author>,
+    /// Who edited it together in a live page (`contracts/live.md`); empty otherwise.
+    pub editors: Json<Vec<Editor>>,
 }
 
 impl VersionRow {
@@ -244,6 +246,7 @@ impl VersionRow {
             created_at: self.created_at,
             created_by: self.created_by.0.clone(),
             restored_from: self.restored_from,
+            editors: self.editors.0.clone(),
         }
     }
 
@@ -807,7 +810,7 @@ pub async fn usage(conn: &mut PgConnection, workspace_id: Uuid) -> sqlx::Result<
 // ---------------------------------------------------------------------------------------------
 
 const VERSION_COLUMNS: &str = "id, node_id, version, size, content_hash, media_type, inline_data, chunker, \
-     restored_from, created_at, created_by";
+     restored_from, created_at, created_by, editors";
 
 pub struct NewVersion<'a> {
     pub workspace_id: Uuid,
@@ -816,6 +819,8 @@ pub struct NewVersion<'a> {
     pub content: &'a Content,
     pub media_type: Option<&'a str>,
     pub restored_from: Option<i32>,
+    /// Who edited it together in a live page; empty otherwise.
+    pub editors: &'a [Editor],
 }
 
 pub async fn insert_version(
@@ -829,8 +834,8 @@ pub async fn insert_version(
     };
     let row: VersionRow = sqlx::query_as(AssertSqlSafe(format!(
         "INSERT INTO storage.versions (node_id, workspace_id, version, size, content_hash, media_type, \
-             inline_data, chunker, restored_from, created_at, created_by) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING {VERSION_COLUMNS}"
+             inline_data, chunker, restored_from, created_at, created_by, editors) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING {VERSION_COLUMNS}"
     )))
     .bind(new.node_id)
     .bind(new.workspace_id)
@@ -843,6 +848,7 @@ pub async fn insert_version(
     .bind(new.restored_from)
     .bind(stamp.at)
     .bind(Json(stamp.by))
+    .bind(Json(new.editors))
     .fetch_one(&mut *conn)
     .await?;
     let chunks = new.content.manifest_chunks();
@@ -897,7 +903,7 @@ pub async fn version(
 pub async fn versions(conn: &mut PgConnection, node_id: Uuid) -> sqlx::Result<Vec<VersionRow>> {
     sqlx::query_as(
         "SELECT id, node_id, version, size, content_hash, media_type, NULL::bytea AS inline_data, chunker, \
-             restored_from, created_at, created_by \
+             restored_from, created_at, created_by, editors \
          FROM storage.versions WHERE node_id = $1 ORDER BY version DESC",
     )
     .bind(node_id)

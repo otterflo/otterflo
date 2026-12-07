@@ -256,6 +256,9 @@ impl RemoteRunner {
             view: host_views.as_ref().map(|views| views.proxy.clone()),
             host_view: host_views,
             registry,
+            helpers_yield: config.helpers_yield,
+            // A parked lead's carry-over, in its record file: its wake comes back to this runner.
+            parked: Some(store.clone()),
         });
         let images = parse_images(config.images.as_deref(), &default_images());
         tracing::info!(
@@ -656,6 +659,9 @@ impl RemoteRunner {
                 && matches!(control, Control::Stop { .. })
                 && local.starting.contains(&run_id)
             {
+                if let Some(from) = control.moved_from() {
+                    crate::git_worktree::mark_moved(&run_id, &from);
+                }
                 local.stops.insert(run_id);
                 return;
             }
@@ -670,6 +676,7 @@ impl RemoteRunner {
             tracing::warn!("Run {run_id}: could not forget it: {error}");
         }
         self.runs.close(run_id);
+        crate::git_worktree::forget_moved(run_id);
         let mut local = self.local.lock().unwrap();
         local.starting.remove(run_id);
         local.stops.remove(run_id);

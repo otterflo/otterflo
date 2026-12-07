@@ -139,6 +139,11 @@ export interface DesignManifest {
   format: 1;
   /** Artboard ids in the Artboards panel's order. */
   order: string[];
+  /**
+   * Each artboard's file in `artboards/`, by its id: `{ "k3f9x2ab": "instagram-post.html" }`
+   * (contracts/design.md, "Marked by design.json"). Missing for designs whose files are still `<id>.html`.
+   */
+  files?: Record<string, string>;
   /** The brand kit's folder; null or missing means `/General/Company/brand`. */
   brandKit?: string | null;
   /** The template the design started from. */

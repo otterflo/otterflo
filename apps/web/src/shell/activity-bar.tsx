@@ -1,16 +1,16 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 44 wide on the sidebar gray, 32px items with 22px muted icons, 8px
- * apart. The open activity is tinted with an indigo icon. Clicking the open activity again hides
- * or shows its side panel. At the bottom, `footer`: help and the workspace square (W75), whose
- * menu holds Settings, so bottom activities don't get a button of their own.
+ * The activity bar (W04): 60 wide on the sidebar gray. Each item is its 24px icon over its name
+ * (10px), 52 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
+ * indigo name. Clicking the open activity again hides or shows its side panel. At the bottom,
+ * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
+ * whose menu holds Settings, so bottom activities don't get a button of their own.
  */
 export function ActivityBar({
   activities,
@@ -35,13 +35,19 @@ export function ActivityBar({
   return (
     <nav
       aria-label="Activities"
-      className="flex w-11 shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
+      className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pt-1.5 pb-2"
     >
-      <div className="flex flex-col items-center gap-2">{top.map(item)}</div>
+      <div className="flex flex-col items-center gap-1">{top.map(item)}</div>
       <div className="flex flex-col items-center gap-2">{footer}</div>
     </nav>
   );
 }
+
+/** An activity bar item: icon over name, 52 wide, tinted while open (`data-active`). Other items in the bar use it too. */
+export const activityItemClass = cn(
+  "flex w-[52px] flex-col items-center gap-1 rounded-lg px-0.5 pt-2 pb-1.5 text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
+  "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
+);
 
 function ActivityBarItem({
   activity,
@@ -53,42 +59,37 @@ function ActivityBarItem({
   onToggleSidePanel: () => void;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Link
-            {...at.activity(activity.path)}
-            aria-label={activity.label}
-            aria-current={active ? "page" : undefined}
-            data-active={active ? "" : undefined}
-            onClick={(event) => {
-              if (!active || !activity.sidePanel) return;
-              event.preventDefault();
-              onToggleSidePanel();
-            }}
-            className={cn(
-              "relative flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground",
-              "data-active:bg-tint data-active:text-tint-foreground data-active:hover:bg-tint data-active:focus-visible:bg-tint-hover",
-            )}
-          />
-        }
-      >
-        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-[22px]" />
-        {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} /> : null}
-      </TooltipTrigger>
-      <TooltipContent side="right">{activity.label}</TooltipContent>
-    </Tooltip>
+    <Link
+      {...at.activity(activity.path)}
+      aria-current={active ? "page" : undefined}
+      data-active={active ? "" : undefined}
+      onClick={(event) => {
+        if (!active || !activity.sidePanel) return;
+        event.preventDefault();
+        onToggleSidePanel();
+      }}
+      className={activityItemClass}
+    >
+      <span className="relative flex">
+        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-6" />
+        {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} onTint={active} /> : null}
+      </span>
+      <span className={"max-w-full truncate text-[10px] leading-[13px] font-medium"}>{activity.label}</span>
+    </Link>
   );
 }
 
-/** The count over an item: indigo with a 2px ring in the bar's gray, 10px bold. */
-function ActivityBadge({ useBadge }: { useBadge: () => number | null | undefined }) {
+/** The count on an item's icon: indigo with a 2px ring in the color behind it, 10px bold. */
+function ActivityBadge({ useBadge, onTint }: { useBadge: () => number | null | undefined; onTint: boolean }) {
   const count = useBadge();
   if (!count) return null;
   return (
     <span
       aria-label={`${count} new`}
-      className="absolute -top-0.5 left-[18px] flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 border-sidebar bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums"
+      className={cn(
+        "absolute -top-1.5 left-4 flex h-4 min-w-4 items-center justify-center rounded-[6px] border-2 bg-primary px-1 text-[10px] leading-3 font-bold text-primary-foreground tabular-nums",
+        onTint ? "border-tint" : "border-sidebar",
+      )}
     >
       {count > 99 ? "99+" : count}
     </span>

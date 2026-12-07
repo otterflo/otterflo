@@ -52,9 +52,31 @@ export class Chat {
   @Column({ type: 'uuid', nullable: true })
   filesRootId: string | null;
 
+  /**
+   * When a deleted chat's files root was archived in storage. Null until then: the deleted-chats
+   * sweep (ChatSweepService) tries again while it is null.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  filesArchivedAt: Date | null;
+
   @Column({ type: 'uuid' })
   createdBy: string;
   @ManyToOne(() => User, { onDelete: 'CASCADE' })
   @JoinColumn({ name: 'created_by' })
   creator?: Relation<User>;
+
+  /**
+   * When the chat was deleted for everyone (contracts/product-api.md, "Pin, archive and delete"):
+   * every route, list and search leaves it out from then on. The row stays, with its messages and
+   * runs, because its runs' spend still counts. Null while the chat lasts.
+   */
+  @Column({ type: 'timestamptz', nullable: true })
+  deletedAt: Date | null;
+
+  /** Who deleted it: its creator, or an owner or admin. Null while it lasts, or once that person is deleted. */
+  @Column({ type: 'uuid', nullable: true })
+  deletedBy: string | null;
+  @ManyToOne(() => User, { onDelete: 'SET NULL' })
+  @JoinColumn({ name: 'deleted_by' })
+  deleter?: Relation<User>;
 }

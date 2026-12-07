@@ -8,8 +8,8 @@ Each team gets a task board. Projects group tasks and own a folder. A task can b
 
 | Concept | What it is | Where it lives |
 |---|---|---|
-| Project | A goal with a lead, a status, a target date and a folder | A folder in a team folder, such as `/Marketing/Spring launch/`, with its details in `project.md` |
-| Task | Title, description, status, assignee (a person or an agent), priority, labels, due date | A Markdown file in the project's `tasks/` folder, such as `/Marketing/Spring launch/tasks/MKT-12 Draft launch emails.md` |
+| Project | A goal with a lead, a status, a target date and a folder | A folder in the team folder's `projects/` folder, such as `/Marketing/projects/Spring launch/`, with its details in `project.md` |
+| Task | Title, description, status, assignee (a person or an agent), priority, labels, due date | A Markdown file in the project's `tasks/` folder, such as `/Marketing/projects/Spring launch/tasks/MKT-12 Draft launch emails.md` |
 | Board | Board and list views over tasks, by team, by project, or "My tasks" | Built by the product API from an index of task files |
 | Run | One agent working on one task | The product API's `runs`, shown in the task's activity |
 
@@ -28,7 +28,7 @@ reviewer: user:alex       # optional: who approves
 started_by: user:alex
 labels: [email, launch]
 due: 2026-12-04
-design: /Marketing/Spring launch/social-posts.design # optional: the design it tracks
+design: /Marketing/projects/Spring launch/social-posts.design # optional: the design it tracks
 rank: a0V                  # order within its column
 ---
 

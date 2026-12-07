@@ -47,16 +47,18 @@ import {
   PencilEdit02Icon,
   Upload01Icon,
 } from "@otterflo/ui/lib/icons";
-import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
+import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, findChild, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
+import { childrenOf, findChild, getNode, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
 import { MapTreeRow } from "@/features/workspace-map/map-tree-row";
+import { HomeTreeRow } from "./home/home-tree-row";
+import { isHome } from "./home/home-tab";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
 import { isBrandKitFolder } from "@/features/design/brand-kit/kit-folder";
@@ -67,6 +69,7 @@ import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
 import { askRepoDrop, dropLabel, RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
+import { NodeFaces } from "@/features/live/node-faces";
 import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
 import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
@@ -74,6 +77,7 @@ import { FilesChatsSection } from "./chats-section";
 import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
+import { nodeTarget } from "./open-node";
 import { showsAgentEdit } from "./review";
 import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
 import { checkMove, freeName, targetFolderId } from "./tree-ops";
@@ -85,16 +89,20 @@ import { copyToFiles } from "@/features/chats/chat-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
-/** A link that opens a file in the workbench: `/w/{ws}/files/{name}-{id}` (contracts/web-addresses.md). */
-export function fileLink(workspaceSlug: string, node: FileRef): string {
-  return urlIn(workspaceSlug, at.file(node));
+/**
+ * A link that opens a node where it opens (contracts/web-addresses.md): a file in the workbench,
+ * `/w/{ws}/files/{name}-{id}`; with the tree, a design full width in Design, `/w/{ws}/design/{name}-{id}`.
+ */
+export function fileLink(workspaceSlug: string, node: FileRef, state?: TreeState): string {
+  return urlIn(workspaceSlug, state ? nodeTarget(state, node) : at.file(node));
 }
 
 /**
  * The Files side panel (W04): team folders and their files. Click a file to open it, a folder
- * to open or close it. Drag to move within a team folder, drop files from the computer to
- * upload, drag a file out of the browser to save a copy on the computer (Chromium, ./drag-out),
- * right-click for more. Keys: arrows move, Enter opens, F2 renames, ⌫ deletes.
+ * to open or close it, a design to see its preview (a double click or ⌘↵ opens it in Design).
+ * Drag to move within a team folder, drop files from the computer to upload, drag a file out of
+ * the browser to save a copy on the computer (Chromium, ./drag-out), right-click for more. Keys:
+ * arrows move, Enter opens, F2 renames, ⌫ deletes.
  */
 export function FilesSidePanel() {
   const { workspace } = useActiveWorkspace();
@@ -127,17 +135,26 @@ export function FilesSidePanel() {
   const expandTimer = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
 
-  // A first visit opens General, as on the first-run board (W03).
+  // A first visit opens General in the tree, as on the first-run board (W03); Files Home shows beside it (W139).
   useEffect(() => {
-    if (!state.loaded || !general || files.selectedId !== null || files.tabs.tabs.length > 0) return;
+    if (!state.loaded || !general || (files.selectedId !== null && !isHome(files.selectedId)) || files.tabs.tabs.length > 0) return;
     store.expand([general.id]);
-    store.select(general.id);
   }, [state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
+
+  // Back from another activity (Design, say), the selected row is in view again: Files is as the
+  // person left it (contracts/design.md, "Where a design opens").
+  const scrolledToSelection = useRef(false);
+  useEffect(() => {
+    if (scrolledToSelection.current || !state.loaded || !files.selectedId || typeof CSS === "undefined") return;
+    scrolledToSelection.current = true;
+    const id = files.selectedId;
+    requestAnimationFrame(() => treeRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: "nearest" }));
+  }, [state.loaded, files.selectedId]);
 
   // Files that were deleted or moved out of reach leave their tabs and selection.
   useEffect(() => {
-    // A database table's tab (W39) and the map's (W116) aren't nodes: they stay.
-    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id));
+    // A database table's tab (W39), the map's (W116) and Home's row (W139) aren't nodes: they stay.
+    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id) || isHome(id));
   }, [state, store]);
 
   const busyFolders = useMemo(() => {
@@ -202,10 +219,20 @@ export function FilesSidePanel() {
     store.startEdit({ mode: "rename", nodeId: node.id });
   }
 
+  /** A design opens full width in Design; Files keeps it selected, its preview in a tab. */
+  function openInDesign(node: TreeNode) {
+    actions.preview(node.id);
+    actions.open(node.id);
+  }
+
   function activate(node: TreeNode) {
     setFocusId(node.id);
-    // A design is a folder that opens as one file (contracts/design.md, "In Files").
-    if (node.kind === "folder" && !isDesignNode(node)) {
+    // A design is a folder that shows as one file: its preview (contracts/design.md, "Where a design opens").
+    if (isDesignNode(node, state)) {
+      actions.preview(node.id);
+      return;
+    }
+    if (node.kind === "folder") {
       store.select(node.id);
       // A brand kit opens its Kit view too (W107), and stays open in the tree.
       // A repo folder opens its repo's tab too (W114a).
@@ -222,7 +249,9 @@ export function FilesSidePanel() {
 
   // Keyboard: a roving focus over the visible rows.
   const nodeRows = rows.filter((row): row is Extract<ExplorerRow, { type: "node" }> => row.type === "node");
-  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (files.selectedId ?? nodeRows[0]?.node.id ?? null);
+  // Home's row (W139) isn't a node: with it selected, Tab reaches the tree at its first row.
+  const selectedNode = isHome(files.selectedId) ? null : files.selectedId;
+  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (selectedNode ?? nodeRows[0]?.node.id ?? null);
 
   function focusRow(id: string | null | undefined) {
     if (!id) return;
@@ -257,7 +286,7 @@ export function FilesSidePanel() {
         focusRow(nodeRows[nodeRows.length - 1]?.node.id);
         return;
       case "ArrowRight":
-        if (node.kind !== "folder" || isDesignNode(node)) return;
+        if (node.kind !== "folder" || isDesignNode(node, state)) return;
         event.preventDefault();
         if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
         else focusRow(childrenOf(state, node.id)[0]?.id);
@@ -270,7 +299,9 @@ export function FilesSidePanel() {
       case "Enter":
       case " ":
         event.preventDefault();
-        activate(node);
+        // ⌘↵ on a design opens it in Design; ↵ and Space show its preview, as a click does.
+        if (isDesignNode(node, state) && matchesShortcut(event.nativeEvent, "mod+enter")) openInDesign(node);
+        else activate(node);
         return;
       case "F2":
         event.preventDefault();
@@ -296,7 +327,7 @@ export function FilesSidePanel() {
   }
 
   /** Where a drop on a row lands: the folder itself, else the row's folder (a design counts as a file). */
-  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node) ? node.id : node.parentId);
+  const dropFolderId = (node: TreeNode) => (node.kind === "folder" && !isDesignNode(node, state) ? node.id : node.parentId);
 
   function onRowDragOver(event: DragEvent, node: TreeNode) {
     const kind = dragKind(event);
@@ -518,7 +549,8 @@ export function FilesSidePanel() {
                 />
               }
             >
-              {/* W116: the workspace map, first in the tree. */}
+              {/* W139: Files Home, first in the tree; then the workspace map (W116). */}
+              <HomeTreeRow />
               <MapTreeRow />
               {rows.map((row) =>
                 row.type === "create" ? (
@@ -546,13 +578,19 @@ export function FilesSidePanel() {
                       taskStatus={row.node.kind === "file" ? (taskFiles.taskOf(row.node)?.status ?? null) : null}
                       depth={row.depth}
                       team={row.node.parentId === null ? byRoot.get(row.node.id) : undefined}
-                      expanded={row.node.kind === "folder" && !isDesignNode(row.node) ? files.expanded.has(row.node.id) : undefined}
+                      expanded={row.node.kind === "folder" && !isDesignNode(row.node, state) ? files.expanded.has(row.node.id) : undefined}
                       selected={files.selectedId === row.node.id}
                       focusable={currentFocus === row.node.id}
                       renaming={files.edit?.mode === "rename" && files.edit.nodeId === row.node.id}
                       dropTarget={dropTargetId === row.node.id}
                       repo={repos.mountOf(row.node)}
                       repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
+                      presence={
+                        // Who else has the file open (the live view, features/live).
+                        row.node.kind === "file" || isDesignNode(row.node, state) ? (
+                          <NodeFaces nodeId={row.node.id} edgeClassName={files.selectedId === row.node.id ? "border-tint" : "border-sidebar"} />
+                        ) : null
+                      }
                       trailing={
                         agents.nodes.has(row.node.id) ? (
                           <TreeAgentWorking />
@@ -564,9 +602,12 @@ export function FilesSidePanel() {
                           <TreeReadOnly />
                         ) : fileRole(row.node, state) === "project" ? (
                           <ProjectProgress progress={progressOf(row.node.parentId)} />
+                        ) : fileRole(row.node, state) === "projectFolder" && !files.expanded.has(row.node.id) ? (
+                          <ProjectProgress progress={progressOf(row.node.id)} />
                         ) : null
                       }
                       onActivate={() => activate(row.node)}
+                      onOpen={isDesignNode(row.node, state) ? () => openInDesign(row.node) : undefined}
                       onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
                       onRename={async (name) => {
                         store.startEdit(null);
@@ -596,7 +637,7 @@ export function FilesSidePanel() {
               <ExplorerMenu
                 node={menuNode}
                 writable={writable(menuNode?.id ?? general?.id ?? null)}
-                onOpen={(node) => actions.open(node.id)}
+                onOpen={(node) => (isDesignNode(node, state) ? openInDesign(node) : actions.open(node.id))}
                 onNewPage={(node) => void newPage(node?.id ?? null)}
                 onNewFile={(node) => startCreate("file", node?.id ?? null)}
                 onNewFolder={(node) => startCreate("folder", node?.id ?? null)}
@@ -609,7 +650,7 @@ export function FilesSidePanel() {
                 onDownload={(node) => void actions.download(node.id)}
                 onCopyLink={(node) => {
                   void navigator.clipboard
-                    .writeText(fileLink(workspace.slug, node))
+                    .writeText(fileLink(workspace.slug, node, state))
                     .then(() => toast.success("Link copied"))
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}
@@ -670,7 +711,9 @@ function ExplorerNodeRow({
   repo,
   repoBranch,
   trailing,
+  presence,
   onActivate,
+  onOpen,
   onToggle,
   onRename,
   onCancelRename,
@@ -696,7 +739,11 @@ function ExplorerNodeRow({
   /** The branch its open code tab shows, else its default. */
   repoBranch?: string | null;
   trailing: ReactNode;
+  /** Who else has the file open (the live view). */
+  presence?: ReactNode;
   onActivate: () => void;
+  /** A double click: a design opens in Design (a click shows its preview). */
+  onOpen?: () => void;
   onToggle: () => void;
   onRename: (name: string) => Promise<void>;
   onCancelRename: () => void;
@@ -724,7 +771,7 @@ function ExplorerNodeRow({
     <MyFilesSquare />
   ) : isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
-  ) : node.kind === "folder" && role !== "design" ? (
+  ) : node.kind === "folder" && role === "folder" ? (
     <FolderIcon />
   ) : (
     <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
@@ -743,10 +790,12 @@ function ExplorerNodeRow({
       dropTarget={dropTarget}
       icon={icon}
       trailing={trailing}
+      presence={presence}
       title={isRoot && isMyFilesRoot(node) ? `${label} · only you` : label}
       draggable={!isRoot && !renaming}
       onToggle={onToggle}
       onClick={onActivate}
+      onDoubleClick={onOpen}
       onPointerEnter={
         draggableOut
           ? () => {
@@ -890,14 +939,15 @@ function ExplorerMenu({
   onCopyLink: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
 }) {
-  // A design opens like a file; its files are downloaded and dated one by one, inside it.
-  const design = isDesignNode(node);
+  // A design opens like a file (in Design); its files are downloaded and dated one by one, inside it.
+  const state = useTreeState();
+  const design = isDesignNode(node, state);
   if (node && (node.kind === "file" || design)) {
     return (
       <>
         <DropdownMenuItem inset onClick={() => onOpen(node)}>
-          Open
-          <DropdownMenuShortcut>↵</DropdownMenuShortcut>
+          {design ? "Open in Design" : "Open"}
+          <DropdownMenuShortcut>{design ? "⌘↵" : "↵"}</DropdownMenuShortcut>
         </DropdownMenuItem>
         {design ? null : (
           <DropdownMenuItem onClick={() => onDownload(node)}>

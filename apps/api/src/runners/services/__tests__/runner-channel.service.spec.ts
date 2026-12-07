@@ -16,6 +16,9 @@ describe("a remote runner's channel", () => {
       message: null,
       by: { userId: 'u', name: 'Alex Morgan' },
     });
+    // A move's stop to a place that answers: save first (contracts/github.md, "Moving keeps the code").
+    expect(parseControl({ runId: RUN, type: 'stop', reason: 'moved', from: "Alex's MacBook Pro" })).toEqual({ runId: RUN, type: 'stop', reason: 'moved', from: "Alex's MacBook Pro" });
+    expect(parseControl({ runId: RUN, type: 'stop', reason: 'whatever' })).toEqual({ runId: RUN, type: 'stop' });
     expect(parseControl({ runId: 'nope', type: 'stop' })).toBeNull();
     expect(parseControl({ runId: RUN, type: 'restart' })).toBeNull();
   });

@@ -1,6 +1,6 @@
 import type { DesignOp, ParsedNode } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Tree, TreeAgentDot, TreeRow, TreeRowInput } from "@otterflo/ui/components/tree";
 import { Add01Icon, Cancel01Icon, HashtagIcon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
@@ -180,10 +180,10 @@ function ArtboardsSection({
               className={cn(
                 "relative flex h-6.5 shrink-0 cursor-default items-center gap-2 rounded-sm px-2 text-sm outline-none hover:bg-sidebar-accent",
                 active && "bg-accent hover:bg-accent",
-                agent && "bg-agent-tint text-agent-foreground hover:bg-agent-tint",
+                agent && "bg-tint text-tint-foreground hover:bg-tint",
               )}
             >
-              <HugeiconsIcon icon={HashtagIcon} strokeWidth={1.5} aria-hidden className={cn("size-4 shrink-0", agent ? "text-agent-foreground" : active ? "text-foreground" : "text-muted-foreground")} />
+              <HugeiconsIcon icon={HashtagIcon} strokeWidth={1.5} aria-hidden className={cn("size-4 shrink-0", agent ? "text-tint-foreground" : active ? "text-foreground" : "text-muted-foreground")} />
               {renaming === artboard.id ? (
                 <RenameField
                   initial={name}
@@ -193,10 +193,10 @@ function ArtboardsSection({
                   }}
                 />
               ) : (
-                <span className={cn("min-w-0 flex-1 truncate", active && "font-medium")}>{name}</span>
+                <span className="min-w-0 flex-1 truncate">{name}</span>
               )}
               {agent ? (
-                <Spinner className="size-3 shrink-0" aria-label="An agent is designing this" />
+                <HalftoneSea state="working" size="row" label="An agent is designing this" />
               ) : created.has(artboard.id) || changed.has(artboard.id) ? (
                 <TreeAgentDot label={created.has(artboard.id) ? "Made by an agent" : "Changed by an agent"} />
               ) : (

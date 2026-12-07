@@ -26,4 +26,20 @@ final class DecorationsTests: XCTestCase {
     func testAConflictOutranksEverything() {
         XCTAssertEqual(badges(.conflict, kept: true, onThisMac: true).first, .conflict)
     }
+
+    // contracts/desktop.md, "Marks and locks on the drive".
+    func testMarkedFoldersGetTheirGlyphBesideTheirBadges() {
+        func glyphs(_ mark: FolderMark, _ state: EngineItem.SyncState = .upToDate) -> [Decoration] {
+            BadgeState(syncState: state, isKept: false, isOnThisMac: false, mark: mark).decorations
+        }
+        XCTAssertEqual(glyphs(.tasks), [.tasksFolder])
+        XCTAssertEqual(glyphs(.projects), [.projectFolder])
+        XCTAssertEqual(glyphs(.project), [.projectFolder])
+        XCTAssertEqual(glyphs(.design), [.designFolder])
+        XCTAssertEqual(glyphs(.design, .downloading), [.designFolder, .syncing], "a category of its own")
+        XCTAssertEqual(Decoration.tasksFolder.glyph, "tasks")
+        XCTAssertEqual(Decoration.projectFolder.glyph, "project")
+        XCTAssertEqual(Decoration.designFolder.glyph, "design")
+        XCTAssertNil(Decoration.syncing.glyph)
+    }
 }

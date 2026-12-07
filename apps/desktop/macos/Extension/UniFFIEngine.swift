@@ -171,8 +171,25 @@ final class UniFFIEngine: SyncEngine, @unchecked Sendable {
                 read: caps.read, write: caps.write, rename: caps.rename, reparent: caps.reparent, delete: caps.delete,
                 addChildren: caps.addChildren
             ),
-            lastEditor: Self.editor(item)
+            lastEditor: Self.editor(item), mark: item.mark.map(Self.map), lock: item.lock.map(Self.map)
         )
+    }
+
+    /// The engine's marks and locks (contracts/desktop.md, "Marks and locks on the drive").
+    static func map(_ mark: FolderMark) -> OtterfloDriveKit.FolderMark {
+        switch mark {
+        case .tasks: return .tasks
+        case .projects: return .projects
+        case .project: return .project
+        case .design: return .design
+        }
+    }
+
+    static func map(_ lock: ItemLock) -> OtterfloDriveKit.ItemLock {
+        switch lock {
+        case .otterflosFile: return .otterflosFile
+        case .fixedFolder: return .fixedFolder
+        }
     }
 
     /// "Alex Morgan", or "Claude Code for Alex Morgan".

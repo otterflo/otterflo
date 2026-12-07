@@ -45,7 +45,7 @@ import { SettingsPage } from "@/features/settings/settings-page";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { accountInitials, afterSignOut, staysSignedIn } from "./accounts";
 import { bridgeErrorMessage, desktopFolders, type DesktopAccount, type DesktopDrive, type DriveSyncStatus } from "./bridge";
-import { folderTarget } from "./folder";
+import { driveRepos, folderTarget, reposStay } from "./folder";
 import { useClaudeCodeActions } from "./claude-code-actions";
 import { drivesByAccount, formatBytes, spaceShares } from "./format";
 import { useBridge, useDesktopAccounts, useDesktopDrives, useSyncStatus } from "./queries";
@@ -92,8 +92,9 @@ export function DrivesPage() {
       return;
     }
     const pending = sync.data?.find((status) => status.driveId === drive.id)?.pending ?? 0;
-    // Turning a drive off removes its files from this Mac: ask when something hasn't uploaded.
-    if (!on && (pending > 0 || drive.claudeCode)) {
+    const repos = driveRepos(sync.data, drive.id)?.length ?? 0;
+    // Turning a drive off removes its files from this Mac: ask when something hasn't uploaded, or repos' clones stay.
+    if (!on && (pending > 0 || drive.claudeCode || repos > 0)) {
       setRemoving(drive);
       return;
     }
@@ -105,6 +106,8 @@ export function DrivesPage() {
   const list = drives.data ?? [];
   const groups = drivesByAccount(list);
   const accountOf = (userId: string) => accounts.data?.find((account) => account.userId === userId);
+  // The drive's clones stay when it goes (contracts/desktop.md, "Repo folders on a drive").
+  const reposLine = removing ? reposStay(driveRepos(sync.data, removing.id)?.length ?? 0) : null;
 
   return (
     <SettingsPage
@@ -163,6 +166,7 @@ export function DrivesPage() {
               {(sync.data?.find((status) => status.driveId === removing?.id)?.pending ?? 0) > 0
                 ? " Some changes haven’t uploaded yet: they upload first."
                 : ""}
+              {reposLine ? ` ${reposLine}` : ""}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

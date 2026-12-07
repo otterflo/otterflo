@@ -6,19 +6,19 @@
 #      extension and the helper, then the app, each with the hardened runtime and a secure
 #      timestamp (scripts/build-extension.sh, scripts/developer-id.sh);
 #   2. notarizes the app with Apple's notary service, staples the ticket and asks Gatekeeper;
-#   3. packs the stapled app as the update (a .tar.gz) and signs it with the update key, for
-#      that version (`tauri signer sign --app-version`), so the app's updater
-#      (src-tauri/src/updates.rs) takes it only as that version;
+#   3. packs the stapled app as the update (a .tar.gz);
 #   4. makes the DMG people download, signs, notarizes and staples it;
-#   5. writes the update feed, latest.json, and SHA256SUMS.
+#   5. writes SHA256SUMS of the two.
+# The update key isn't needed here: ../../scripts/release-feed.sh signs the update and writes the
+# feed, wherever the key is (Otterflo's own releases: otterflo-cloud, after this repository's
+# public desktop workflow built, notarized and attested the app).
 #
 # Usage: release.sh [--unsigned] <version> <out dir>
 #
-# The out dir holds what goes to releases.otterflo.com, at the same paths:
+# The out dir, at releases.otterflo.com's paths:
 #   desktop/<version>/Otterflo_<version>_aarch64.dmg
-#   desktop/<version>/Otterflo_<version>_aarch64.app.tar.gz (and .sig)
+#   desktop/<version>/Otterflo_<version>_aarch64.app.tar.gz
 #   desktop/<version>/SHA256SUMS
-#   desktop/latest.json                       the feed; uploaded last
 #
 # Settings (the workflow that runs it sets them; a person can too):
 #   OTTERFLO_SIGNING_FILE          an xcconfig with DEVELOPMENT_TEAM and OTTERFLO_SIGNING_IDENTITY
@@ -28,17 +28,15 @@
 #   OTTERFLO_NOTARY_KEY_PATH       an App Store Connect API key (.p8) for notarytool,
 #   OTTERFLO_NOTARY_KEY_ID           its key id,
 #   OTTERFLO_NOTARY_ISSUER           and its issuer id
-#   TAURI_SIGNING_PRIVATE_KEY      the update key (or TAURI_SIGNING_PRIVATE_KEY_PATH),
-#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  and its password
-#   OTTERFLO_RELEASES_URL          where the files are served (default https://releases.otterflo.com)
-#   OTTERFLO_RELEASE_NOTES         a file with the feed's notes (default "Otterflo <version>")
+#   OTTERFLO_NOTARY_TIMEOUT        how long to wait for Apple, each time (default 1h; notarytool's
+#                                  --timeout)
 #
 # The update key's public half is tauri.conf.json's `plugins.updater.pubkey`, built into the app:
-# the release refuses to go on while it is empty, or when the update is signed with another key.
+# the release refuses to go on while it is empty.
 #
 # --unsigned: everything but Apple, to try the release on any Mac. The app is signed to run
 # locally, nothing is notarized, and OTTERFLO_UPDATE_PUBKEY may stand in for the update key's
-# public half (it is built into this build too). Never for people.
+# public half (it is built into this build too; give release-feed.sh the same). Never for people.
 #
 # The version is stamped into this checkout's tauri.conf.json and Cargo.toml for the build, then
 # put back.
@@ -76,7 +74,6 @@ tauri="$desktop/node_modules/.bin/tauri"
 
 [[ "$(uname -s)" == Darwin && "$(uname -m)" == arm64 ]] || die "releases build on a Mac with Apple silicon (the drive extension is arm64 only)"
 [[ -x "$tauri" ]] || die "no Tauri CLI: pnpm install --frozen-lockfile --filter @otterflo/desktop"
-[[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]] || die "no update key: set TAURI_SIGNING_PRIVATE_KEY (and TAURI_SIGNING_PRIVATE_KEY_PASSWORD)"
 
 # The update key's public half, as the app will hold it.
 pubkey="$(node -p "require(process.argv[1]).plugins.updater.pubkey" "$conf")"
@@ -148,12 +145,13 @@ built="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Co
 [[ "$built" == "$version" ]] || die "the app says version $built, not $version"
 [[ -d "$app/Contents/PlugIns/OtterfloDrive.appex" ]] || die "the app has no drive extension"
 [[ -x "$app/Contents/Helpers/otterflo-hook" ]] || die "the app has no hook helper"
+[[ -x "$app/Contents/Helpers/otterflo-mcp" ]] || die "the app has no MCP helper"
 
 notarize() {
   local file="$1" result id status
   say "notarizing $(basename "$file") (this waits for Apple)"
   result="$(xcrun notarytool submit "$file" --key "$OTTERFLO_NOTARY_KEY_PATH" --key-id "$OTTERFLO_NOTARY_KEY_ID" \
-    --issuer "$OTTERFLO_NOTARY_ISSUER" --wait --timeout 1h --output-format json)" || true
+    --issuer "$OTTERFLO_NOTARY_ISSUER" --wait --timeout "${OTTERFLO_NOTARY_TIMEOUT:-1h}" --output-format json)" || true
   id="$(node -p 'JSON.parse(process.argv[1]).id || ""' "$result" 2>/dev/null || true)"
   status="$(node -p 'JSON.parse(process.argv[1]).status || ""' "$result" 2>/dev/null || true)"
   if [[ "$status" != "Accepted" ]]; then
@@ -167,9 +165,9 @@ notarize() {
 
 if [[ -z "$unsigned" ]]; then
   # 1, again: the app's own signature, with its entitlements, the hardened runtime and a timestamp
-  # whatever Tauri passed; the extension and the helper are signed already, inside it.
+  # whatever Tauri passed; the extension and the helpers are signed already, inside it.
   otterflo_sign "$app" "$identity" "$here/build/Otterflo.entitlements"
-  for code in "$app/Contents/Helpers/otterflo-hook" "$app/Contents/PlugIns/OtterfloDrive.appex" "$app"; do
+  for code in "$app/Contents/Helpers/otterflo-hook" "$app/Contents/Helpers/otterflo-mcp" "$app/Contents/PlugIns/OtterfloDrive.appex" "$app"; do
     otterflo_check_signed "$code" "$team" || exit 1
   done
   codesign --verify --deep --strict --verbose=2 "$app"
@@ -190,17 +188,11 @@ if [[ -z "$unsigned" ]]; then
   spctl --assess --type execute --verbose=2 "$app"
 fi
 
-# 3. The update: the (stapled) app, as Tauri's updater unpacks it, signed for this version.
+# 3. The update: the (stapled) app, as Tauri's updater unpacks it. release-feed.sh signs it.
 rm -rf "$dir"
 mkdir -p "$dir"
 update="$dir/$name.app.tar.gz"
 COPYFILE_DISABLE=1 tar -czf "$update" -C "$(dirname "$app")" Otterflo.app
-"$tauri" signer sign --app-version "$version" "$update" >/dev/null
-[[ -s "$update.sig" ]] || die "the update wasn't signed"
-# The key id in the signature is the key id of the public half the app holds (both minisign).
-key_id() { base64 --decode <<<"$1" | sed -n 2p | base64 --decode | xxd -p -s 2 -l 8; }
-[[ "$(key_id "$(cat "$update.sig")")" == "$(key_id "$pubkey")" ]] \
-  || die "the update is signed with another key than the one in tauri.conf.json (plugins.updater.pubkey)"
 
 # 4. The DMG: the app and a link to Applications.
 stage="$(mktemp -d)/Otterflo"
@@ -217,23 +209,8 @@ if [[ -z "$unsigned" ]]; then
   spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"
 fi
 
-# 5. The feed and the sums.
-notes="Otterflo $version"
-if [[ -n "${OTTERFLO_RELEASE_NOTES:-}" ]]; then
-  notes="$(cat "$OTTERFLO_RELEASE_NOTES")"
-fi
-node -e '
-  const fs = require("fs");
-  const [file, version, url, signature, notes] = process.argv.slice(1);
-  const feed = {
-    version,
-    notes,
-    pub_date: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-    platforms: { "darwin-aarch64": { url, signature: fs.readFileSync(signature, "utf8").trim() } },
-  };
-  fs.writeFileSync(file, JSON.stringify(feed, null, 2) + "\n");
-' "$out/desktop/latest.json" "$version" "$releases/desktop/$version/$name.app.tar.gz" "$update.sig" "$notes"
-(cd "$dir" && shasum -a 256 "$name.dmg" "$name.app.tar.gz" "$name.app.tar.gz.sig" >SHA256SUMS)
+# 5. The sums of what this built (release-feed.sh adds the update's signature).
+(cd "$dir" && shasum -a 256 "$name.dmg" "$name.app.tar.gz" >SHA256SUMS)
 
-say "done: $out/desktop"
+say "done: $out/desktop (next: scripts/release-feed.sh $version $out, with the update key)"
 find "$out/desktop" -type f | sed "s|^$out/||" | sort

@@ -16,6 +16,7 @@ import {
   hasEdits,
   personalize,
   pluginSections,
+  reconnectBlock,
   rowSubtitle,
   rowTitle,
   ruleLabel,
@@ -25,7 +26,7 @@ import {
   teamList,
   usedByLine,
 } from "../format";
-import { ACTIONS, ALEX_GMAIL, CATALOG, EMAIL_CARD, EMAIL_INPUT, GITHUB, HELLO_ACCOUNT, HELLO_GMAIL, LINKEDIN, ME, PLUGINS, POST_CARD, POSTGRES } from "./fixtures";
+import { ACTIONS, ALEX_MAIL, CATALOG, EMAIL_CARD, EMAIL_INPUT, GITHUB, HELLO_ACCOUNT, HELLO_MAIL, NOTION, ME, PLUGINS, POST_CARD, POSTGRES } from "./fixtures";
 
 describe("W120's groups", () => {
   it("lists the groups in the contract's order, each with its rows, then its Connect chips", () => {
@@ -33,16 +34,20 @@ describe("W120's groups", () => {
     expect(sections.map((section) => section.title)).toEqual(["Email", "Dev and chat", "Social", "Ads", "Commerce", "Files and data", "More"]);
     const email = sections[0]!;
     expect(email.rows.map((row) => row.name)).toEqual(["alex@acme.example", "hello@acme.example"]);
-    // Gmail is connected already: only what isn't yet gets a chip.
-    expect(email.chips.map((chip) => chip.provider)).toEqual(["microsoft", "imap"]);
-    expect(sections[1]!.chips.map((chip) => chip.provider)).toEqual(["discord"]);
+    // IMAP is connected already: only what isn't yet gets a chip.
+    expect(email.chips).toEqual([]);
+    expect(sections[1]!.chips.map((chip) => chip.provider)).toEqual(["sample-chat"]);
+    const files = sections.find((section) => section.group === "files_and_data")!;
+    expect(files.rows.map((row) => row.provider)).toEqual(["notion", "postgres"]);
+    expect(files.chips).toEqual([]);
   });
 
-  it("says Ads' spend changes always ask, and offers a provider that only takes a pasted key (Stripe) its own chip", () => {
+  it("says Ads' spend changes always ask, and offers a provider that only takes a pasted key its own chip", () => {
     const sections = pluginSections(PLUGINS, CATALOG, "owner");
     expect(sections.find((section) => section.group === "ads")).toMatchObject({ rows: [], note: "Spend changes always ask" });
-    expect(sections.find((section) => section.group === "commerce")?.chips.map((entry) => entry.provider)).toEqual(["stripe-keys"]);
-    expect(connectAction(CATALOG.entries.find((entry) => entry.provider === "stripe-keys")!, "member")).toBe("api_key");
+    expect(sections.find((section) => section.group === "commerce")?.chips.map((entry) => entry.provider)).toEqual(["sample-app"]);
+    expect(connectAction(CATALOG.entries.find((entry) => entry.provider === "sample-app")!, "member")).toBe("api_key");
+    expect(connectAction(CATALOG.entries.find((entry) => entry.provider === "notion")!, "member")).toBe("oauth");
     expect(groupCount(0)).toBe("None yet");
     expect(groupCount(2)).toBe("2 connected");
   });
@@ -58,21 +63,18 @@ describe("W120's groups", () => {
     expect(connectAction(imap, "member")).toBe("imap");
     expect(connectAction({ ...imap, available: false, reason: "not_linked" }, "owner")).toBeNull();
     expect(addableEntries(CATALOG, "member").flatMap((group) => group.entries.map((item) => item.provider))).toEqual([
-      "gmail",
-      "microsoft",
       "imap",
-      "discord",
-      "linkedin",
-      "instagram",
-      "meta-ads",
-      "google-ads",
-      "stripe-keys",
-      "google-calendar",
+      "sample-chat",
+      "sample-social",
+      "sample-ads",
+      "sample-app",
+      "notion",
+      "sample-more",
     ]);
   });
 
   it("puts a provider the table doesn't name in More", () => {
-    const odd = { ...LINKEDIN, id: "acc-odd", group: "cloud" as never, provider: "cloudflare", providerName: "Cloudflare", name: "acme.example" };
+    const odd = { ...NOTION, id: "acc-odd", group: "cloud" as never, provider: "something-new", providerName: "Something New", name: "acme.example" };
     const more = pluginSections([odd], undefined, "owner").find((section) => section.group === "more");
     expect(more?.rows.map((row) => row.id)).toEqual(["acc-odd"]);
   });
@@ -80,20 +82,20 @@ describe("W120's groups", () => {
 
 describe("W120's rows", () => {
   it("titles and subtitles each kind as the board does", () => {
-    expect(rowTitle(ALEX_GMAIL)).toBe("alex@acme.example");
-    expect(rowSubtitle(ALEX_GMAIL)).toBe("Gmail · only runs for Alex");
-    expect(rowSubtitle(HELLO_GMAIL)).toBe("Gmail · Support and Sales can use it");
-    expect(rowSubtitle(LINKEDIN)).toBe("LinkedIn page · Marketing can use it");
+    expect(rowTitle(ALEX_MAIL)).toBe("alex@acme.example");
+    expect(rowSubtitle(ALEX_MAIL)).toBe("Email (IMAP) · only runs for Alex");
+    expect(rowSubtitle(HELLO_MAIL)).toBe("Email (IMAP) · Support and Sales can use it");
+    expect(rowSubtitle(NOTION)).toBe("Notion workspace · Marketing can use it");
     expect(rowSubtitle(GITHUB)).toBe("GitHub · 4 repos, 3 in Files");
     // The list doesn't ask GitHub how many repos the App sees (contracts/plugins.md, "The plugin list").
     expect(rowSubtitle({ ...GITHUB, detail: { repos: null, mounted: 3 } })).toBe("GitHub · 3 repos in Files");
     expect(rowTitle(POSTGRES)).toBe("Postgres");
     expect(rowSubtitle(POSTGRES)).toBe("prod database · in Customer data · through Alex’s Mac");
-    expect(rowSubtitle({ ...HELLO_GMAIL, usedBy: [] })).toBe("Gmail · Nobody can use it yet");
+    expect(rowSubtitle({ ...HELLO_MAIL, usedBy: [] })).toBe("Email (IMAP) · Nobody can use it yet");
   });
 
   it("sums the rules up: reads, then the headline change; Read-only when nothing can change", () => {
-    expect(ruleSummary(HELLO_GMAIL.rules)).toBe("Reads run · sending asks");
+    expect(ruleSummary(HELLO_MAIL.rules)).toBe("Reads run · sending asks");
     expect(ruleSummary(GITHUB.rules)).toBe("Reads run · pushing asks");
     expect(ruleSummary(POSTGRES.rules)).toBe("Read-only");
     expect(ruleSummary({ reads: "ask", changes: { ability: "post", label: "posting", rule: "allowed" }, readOnly: false })).toBe("Reads ask · posting runs");
@@ -110,10 +112,23 @@ describe("W120's rows", () => {
     expect(statusNote({ kind: "account", status: "connected" })).toBeNull();
   });
 
+  it("lets an account be reconnected only while its provider has a sign-in in the catalog", () => {
+    const account = { provider: "notion", providerName: "Notion" };
+    // Before the catalog loads, nothing is held back.
+    expect(reconnectBlock(account, undefined)).toBeNull();
+    expect(reconnectBlock(account, CATALOG)).toBeNull();
+    // A provider whose connector went (needs_reconnect, engine_changed) waits until it is back.
+    expect(reconnectBlock({ provider: "slack", providerName: "Slack" }, CATALOG)).toBe("Slack isn’t available to connect right now.");
+    const offline = { ...CATALOG, entries: CATALOG.entries.map((entry) => (entry.provider === "notion" ? { ...entry, available: false, reason: "cloud_unreachable" as const } : entry)) };
+    expect(reconnectBlock(account, offline)).toBe("Notion isn’t available to connect right now.");
+    // A key has no sign-in to redo.
+    expect(reconnectBlock({ provider: "sample-app", providerName: "Sample App" }, CATALOG)).toBe("Sample App connects with a key: disconnect it, then connect it again.");
+  });
+
   it("opens every row but someone else's own account", () => {
-    expect(canOpen(ALEX_GMAIL, ME.id)).toBe(true);
-    expect(canOpen(ALEX_GMAIL, "u-other")).toBe(false);
-    expect(canOpen(HELLO_GMAIL, "u-other")).toBe(true);
+    expect(canOpen(ALEX_MAIL, ME.id)).toBe(true);
+    expect(canOpen(ALEX_MAIL, "u-other")).toBe(false);
+    expect(canOpen(HELLO_MAIL, "u-other")).toBe(true);
   });
 
   it("names teams the way people say them", () => {
@@ -153,6 +168,8 @@ describe("W122, an account", () => {
       text: "Dana Brooks said no",
       tone: "destructive",
     });
+    // An Off rule refused it: nothing reached the account.
+    expect(actionOutcome({ outcome: "refused", decidedBy: null, waitingFor: null }, ME.id)).toEqual({ text: "Off · didn’t run", tone: "muted" });
     expect(actionPlace(ACTIONS[0]!)).toBe("Claude Code for Sam · task SUP-41");
     expect(actionPlace(ACTIONS[1]!)).toBe("Routine · Sort the support inbox");
     expect(actionPlace({ ...ACTIONS[0]!, person: { userId: "u-dana", name: "Dana Brooks" }, where: { kind: "folder", path: "/Sales/Leads" } })).toBe(
@@ -176,7 +193,7 @@ describe("W125, a write card", () => {
 
   it("reads a batch's calls, one call's input, or run_plugin_api's own input", () => {
     expect(cardCalls(EMAIL_INPUT, 3)).toHaveLength(3);
-    expect(cardCalls({ api: "linkedin.post", input: { text: "Hi" } }, 1)).toEqual([{ text: "Hi" }]);
+    expect(cardCalls({ api: "sample-app.create_post", input: { text: "Hi" } }, 1)).toEqual([{ text: "Hi" }]);
     expect(cardCalls({ text: "Hi" }, 1)).toEqual([{ text: "Hi" }]);
   });
 
@@ -206,7 +223,7 @@ describe("W125, a write card", () => {
     expect(editedInputs(single, { message: { to: "riley@globex.example, jamie@brightside.example" } }, { removed: ["jamie@brightside.example"] })).toEqual([
       { message: { to: "riley@globex.example" } },
     ]);
-    expect(editedInputs(POST_CARD, { api: "linkedin.post", input: { text: "Old" } }, { text: "New" })).toEqual([{ text: "New" }]);
+    expect(editedInputs(POST_CARD, { api: "sample-app.create_post", input: { text: "Old" } }, { text: "New" })).toEqual([{ text: "New" }]);
     expect(hasEdits(POST_CARD, { text: "New" })).toBe(true);
   });
 });

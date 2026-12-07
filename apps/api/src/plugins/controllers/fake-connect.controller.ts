@@ -7,10 +7,9 @@ import { ConnectService } from '../services/connect.service.js';
 
 /**
  * The fake connect service's consent screen (`OTTERFLO_CLOUD=fake`, tests and development only):
- * a session's address lands here, "connects" a made-up account (`?account=`, and `?also=` for a
- * second asset of the same consent), says no (`?deny=1`) or plays an organization whose admin must
- * approve Otterflo first (`?admin=1`), and sends the browser on to the session's redirect, as
- * Otterflo Cloud would.
+ * a session's address lands here, "connects" a made-up account (`?account=`), says no (`?deny=1`)
+ * or plays an organization whose admin must approve Otterflo first (`?admin=1`), and sends the
+ * browser on to the session's redirect, as Otterflo Cloud would.
  */
 @ApiExcludeController()
 @Public()
@@ -22,7 +21,6 @@ export class FakeConnectController {
   consent(
     @Param('sessionId') sessionId: string,
     @Query('account') account: string | undefined,
-    @Query('also') also: string | undefined,
     @Query('deny') deny: string | undefined,
     @Query('admin') admin: string | undefined,
     @Res() res: Response,
@@ -33,7 +31,6 @@ export class FakeConnectController {
     try {
       next = fake.consent(sessionId, {
         account: typeof account === 'string' ? account.slice(0, 200) : undefined,
-        also: typeof also === 'string' ? also.slice(0, 200) : undefined,
         deny: deny === '1',
         adminConsent: admin === '1',
       });

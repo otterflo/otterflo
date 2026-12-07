@@ -1,3 +1,4 @@
+import type { WriteGuard } from '../../mcp/lib/workspace-files.js';
 import { Injectable } from '@nestjs/common';
 import type { ParsedChild, ParsedNode } from '@otterflo/design';
 import type { Actor } from '../../auth/lib/actor.js';
@@ -22,6 +23,8 @@ export interface CommentToolsContext {
   storage: () => Promise<StorageSession>;
   /** The folder a run is kept to (onboarding's company knowledge run), or null. */
   writeScope?: () => Promise<string | null>;
+  /** A helper's scope and a lead's held paths (contracts/agent-swarms.md, "Scope"). */
+  writeGuard?: () => Promise<WriteGuard | null>;
 }
 
 /** Whether an element with this oid is in the tree. */
@@ -69,7 +72,9 @@ export class CommentToolsService {
       agent: context.agent,
       viaMcp: true,
       see: async (nodeId) => (await context.storage()).node(nodeId),
+      resolve: async (path) => (await context.storage()).resolve(path),
       ...(context.writeScope ? { writeScope: context.writeScope } : {}),
+      ...(context.writeGuard ? { writeGuard: context.writeGuard } : {}),
     };
     /** The node at a path, as the person sees it. */
     const nodeAt = async (given: string): Promise<StorageNode> => {
@@ -104,7 +109,9 @@ export class CommentToolsService {
       add: async (input) => {
         const node = await nodeAt(input.path);
         if (input.oid && !input.artboard) throw new ToolError('Give the artboard the layer is in, with oid.');
-        if (input.artboard && !isDesignNode(node)) throw new ToolError('Pins go on designs. Leave out artboard to comment on the whole file.');
+        if (input.artboard && !(await isDesignNode(node, (path) => access.resolve(path).catch(() => null)))) {
+          throw new ToolError('Pins go on designs. Leave out artboard to comment on the whole file.');
+        }
         const anchor = input.artboard ? await pinOn(node, input.artboard, input.oid) : undefined;
         return { comment: forAgent(await this.comments.create(access, node.id, { body: input.text, anchor })) };
       },

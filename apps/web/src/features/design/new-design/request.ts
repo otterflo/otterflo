@@ -1,3 +1,4 @@
+import { isLegacyDesignName } from "@otterflo/design";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import type { CreateTaskInput } from "@/features/tasks/types";
 import { designStem } from "./names";
@@ -22,7 +23,7 @@ export interface SourceFile {
 
 /**
  * `POST /v1/workspaces/:id/tasks` with the design request keys (contracts/design.md, "Design
- * requests"): `reviewer` (`user:<id>`) and `design` (the `.design` folder's path).
+ * requests"): `reviewer` (`user:<id>`) and `design` (the design folder's path).
  */
 export type DesignRequestInput = CreateTaskInput & { reviewer?: string; design?: string };
 
@@ -90,7 +91,7 @@ export function suggestedSources(
   files: ReadonlyArray<SourceFile & { updatedAt?: string | null }>,
   activeNodeId: string | null,
 ): SourceFile[] {
-  const inFolder = files.filter((file) => parentPath(file.path).toLowerCase() === folderPath.toLowerCase() && !/\.design$/i.test(file.name));
+  const inFolder = files.filter((file) => parentPath(file.path).toLowerCase() === folderPath.toLowerCase() && !isLegacyDesignName(file.name));
   const active = activeNodeId ? inFolder.find((file) => file.nodeId === activeNodeId) : undefined;
   if (active) return [pick(active)];
   const pages = inFolder.filter((file) => /\.(md|markdown|txt)$/i.test(file.name));

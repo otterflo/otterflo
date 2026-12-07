@@ -1,4 +1,4 @@
-// Blocks as the HTML the design renderer prints to a paged PDF (contracts/documents.md, "The
+// Blocks as the HTML the renderer prints to a paged PDF (contracts/documents.md, "The
 // renderer's paged PDFs"): one artboard root holding plain elements the artboard sanitizer keeps,
 // styled by a print stylesheet sent as the call's CSS. Elements are styled by tag and by
 // `data-name`, the one attribute the sanitizer keeps for that. No links, scripts or images.

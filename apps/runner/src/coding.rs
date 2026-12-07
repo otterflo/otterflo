@@ -8,7 +8,7 @@ use crate::events::{EventSink, EventWriter};
 use crate::harness::{Harness, HarnessFiles, HarnessModel, HarnessRun, McpServer, Status};
 use crate::protocol::{ModelRef, RunContext};
 use crate::proxy::{Api as ProxyApi, Lending, ModelProxy, ProxyRoute, ProxyRun};
-use crate::records::RUNNER_LABEL;
+use crate::records::{ParkedRun, RUNNER_LABEL};
 use crate::rules::{OTTERFLO_SERVER, Rule, Rules, ToolRef, harness_rules, rule_for};
 use crate::sandbox::SandboxNetwork;
 use crate::segment::{Approvals, SaveReport, Segment, StopReason};
@@ -548,6 +548,9 @@ pub enum Ended {
     Finished(String),
     Stopped,
     Failed(String),
+    /// A lead parked while the agents it started work: it goes on when the API wakes it
+    /// (contracts/agent-swarms.md, "Waiting and waking").
+    Parked,
 }
 
 /// What a coding run needs from the runner.
@@ -591,6 +594,12 @@ pub struct Coding {
     /// The registry proxy: coding agents' sandboxes on `internal` install packages through it
     /// (contracts/agent-runs.md, "Registry proxy"). None: they reach no registry.
     pub registry: Option<Arc<crate::registry_proxy::RegistryProxy>>,
+    /// `HELPERS_YIELD_SECONDS`: how much working time a lead's turn may take after a `yield`
+    /// before the runner ends it (contracts/agent-swarms.md, "Runner protocol").
+    pub helpers_yield: std::time::Duration,
+    /// Where a parked lead's carry-over waits for its next claim (`records::ParkedRun`): the
+    /// runner's records. None: a woken lead carries on from the API's record of the run.
+    pub parked: Option<Arc<dyn crate::records::RunStore>>,
 }
 
 /// Writes the last events that could not be written before, and forgets each run whose event
@@ -631,6 +640,13 @@ impl Coding {
         self.view.is_some()
             && ctx.is_coding()
             && (self.storage_url.is_some() || ctx.storage_url.is_some())
+            // A helper that may change nothing gets a copy, whose save-back saves nothing: the
+            // view has no way to be read only for it (contracts/agent-swarms.md, "Scope").
+            && ctx
+                .swarm
+                .as_ref()
+                .and_then(|swarm| swarm.scope())
+                .is_none_or(|scope| !scope.write.is_empty())
     }
 
     /// Ends a run that can't start because its context can't be read: its person left the
@@ -663,12 +679,23 @@ impl Coding {
         track: impl FnOnce(Arc<Segment>),
     ) -> Ended {
         let events = EventSink::new(self.writer.clone(), &ctx.run.id);
+        // A woken lead goes on from its earlier claims: what they used and saved.
+        let carried = self.carried_in(&ctx).await;
         let segment = Segment::new(ctx.clone(), events.clone(), approvals);
+        if let Some(parked) = &carried {
+            segment.changed(&parked.changed_files);
+            segment.conflicted(&parked.conflicts);
+            segment.not_saved(&parked.skipped, &parked.deleted, None);
+        }
         track(segment.clone());
         // The API names a view run's checkouts by their paths in the view (contracts/github.md).
         let mut started = json!({ "run": ctx.run_raw });
         if self.mounts_view(&ctx) {
             started["workspaceView"] = json!(true);
+        }
+        // A woken lead's run.started names the turn it starts (contracts/agent-swarms.md, "Events").
+        if let Some(wake) = ctx.swarm.as_ref().and_then(|swarm| swarm.wake.as_ref()) {
+            started["turn"] = json!(wake.turn);
         }
         events.send("run.started", started);
         let harness_id = ctx.run.agent.harness.clone();
@@ -691,15 +718,107 @@ impl Coding {
                         ctx.model.provider,
                         ctx.model.id
                     );
-                    self.run_harness(harness, &segment).await
+                    self.run_harness(harness, &segment, carried.as_ref()).await
                 }
             },
         };
-        let ended = self.finish(&ctx, &segment, &events, result).await;
+        let ended = self
+            .finish(&ctx, &segment, &events, result, carried.as_ref())
+            .await;
         segment.dispose();
         crate::secrets::forget(&ctx.run.id);
         crate::machines::forget(&ctx.run.id);
         ended
+    }
+
+    /// What a woken lead carries on from (contracts/agent-swarms.md, "Waiting and waking"): what
+    /// its runner kept when it parked, else the API's record of the run. None for any other run.
+    async fn carried_in(&self, ctx: &RunContext) -> Option<ParkedRun> {
+        let wake = ctx.swarm.as_ref()?.wake.as_ref()?;
+        let kept = match &self.parked {
+            Some(store) => store.parked(&ctx.run.id).await.unwrap_or_else(|error| {
+                tracing::warn!(
+                    "Run {}: what it carries from its earlier turns can't be read ({error}); it goes on from the API's record",
+                    ctx.run.id
+                );
+                None
+            }),
+            None => None,
+        };
+        Some(kept.unwrap_or_else(|| {
+            let usage = ctx.run.usage.unwrap_or_default();
+            ParkedRun {
+                turn: wake.turn.saturating_sub(1),
+                carried: crate::turns::Carried {
+                    input_tokens: usage.input_tokens,
+                    output_tokens: usage.output_tokens,
+                    cost_cents: usage.cost_cents,
+                    working_seconds: 0,
+                    spent_cents: usage.cost_cents.unwrap_or(0.0),
+                },
+                changed_files: ctx.run.changed_files.clone(),
+                conflicts: ctx.run.conflicts.clone(),
+                ..ParkedRun::default()
+            }
+        }))
+    }
+
+    /// Parks a lead (contracts/agent-swarms.md, "Waiting and waking"): `turn-ended` answered
+    /// `park`, and its files are saved, its tokens closed and its place free. It sends no last
+    /// event: the API made it `waiting_helpers`, and wakes it later. `run.parked` tells the API
+    /// what it used and saved so far, and the runner's records keep what its next claim carries
+    /// on from.
+    async fn park(
+        &self,
+        ctx: &RunContext,
+        segment: &Arc<Segment>,
+        events: &Arc<EventSink>,
+        before: crate::turns::Carried,
+        carried: Option<&ParkedRun>,
+    ) {
+        let claim = segment.usage();
+        let turn = segment
+            .signals()
+            .last_turn()
+            .max(carried.map_or(0, |parked| parked.turn));
+        let report = segment.save_report();
+        let changed = segment.changed_files();
+        let parked = ParkedRun {
+            turn,
+            carried: before.after(claim, segment.active(), claim.cost_cents.unwrap_or(0.0)),
+            changed_files: changed.clone(),
+            conflicts: report.conflicts.clone(),
+            skipped: report.skipped.clone(),
+            deleted: report.deleted.clone(),
+        };
+        if let Some(store) = &self.parked
+            && let Err(error) = store.park(&ctx.run.id, &parked).await
+        {
+            tracing::warn!(
+                "Run {}: could not keep what it carries into its next turn ({error}); it goes on from the API's record",
+                ctx.run.id
+            );
+        }
+        if let Some(error) = &report.save_error {
+            tracing::warn!(
+                "Run {}: parked with files it could not save ({error}); its next turn saves them",
+                ctx.run.id
+            );
+        }
+        let data = json!({
+            "turn": turn,
+            "usage": before.usage_with(claim).rounded(),
+            "workingSeconds": parked.carried.working_seconds,
+            "changedFiles": changed,
+            "conflicts": report.conflicts,
+        });
+        if let Err(error) = events.send_final("run.parked", data).await {
+            tracing::warn!("Run {}: could not say it parked: {error}", ctx.run.id);
+        }
+        tracing::info!(
+            "Run {}: parked after turn {turn}: it waits for the agents it started",
+            ctx.run.id
+        );
     }
 
     /// With ALLOW_PRIVATE_MODEL_ENDPOINTS off, why the run's model endpoint can't be called.
@@ -718,8 +837,14 @@ impl Coding {
         private_endpoint_problem(base.as_deref()?).await
     }
 
-    async fn run_harness(&self, harness: Arc<dyn Harness>, segment: &Arc<Segment>) -> Ended {
+    async fn run_harness(
+        &self,
+        harness: Arc<dyn Harness>,
+        segment: &Arc<Segment>,
+        carried: Option<&ParkedRun>,
+    ) -> Ended {
         let ctx = segment.ctx.clone();
+        let carried_usage = carried.map(|parked| parked.carried).unwrap_or_default();
         // Coding agents' own model clients are tried only with these providers.
         if ctx.is_coding() && !CODING_PROVIDERS.contains(&ctx.model.provider.as_str()) {
             return Ended::Failed(format!(
@@ -769,30 +894,43 @@ impl Coding {
             self.networks,
             Networks::PerRun { egress: true } | Networks::EgressOnly
         );
-        // A task run's repos: mirrors refreshed and its tokens let in, before anything starts
-        // (contracts/github.md, "Checkouts"). A server's go through the deployment's git proxy.
-        let mut checkouts = match (&self.git, built_in || ctx.repos.is_empty()) {
-            (_, true) => Vec::new(),
+        // A task's or a chat's repos: mirrors refreshed and its tokens let in, before anything
+        // starts (contracts/github.md, "Checkouts" and "Chats"). A server's go through the
+        // deployment's git proxy. A task needs its repos; a chat goes on without them, as it
+        // may not need them at all.
+        let chat = ctx.run.kind == "chat";
+        let opened = match (&self.git, built_in || ctx.repos.is_empty()) {
+            (_, true) => Ok(Vec::new()),
+            // This server's runner tells the API itself of the branches its run makes.
             (None, false) if self.server_repos => {
-                match crate::git_worktree::server_checkouts(&ctx) {
-                    Ok(checkouts) => checkouts,
-                    Err(message) => return Ended::Failed(message),
-                }
+                crate::git_worktree::server_checkouts(&ctx).map(|mut checkouts| {
+                    for checkout in &mut checkouts {
+                        checkout.report = crate::git_worktree::BranchReport::new(self.api.clone());
+                    }
+                    checkouts
+                })
             }
-            (None, false) => {
-                return Ended::Failed(format!(
-                    "This task works on {}, and this runner can't check repos out (its git proxy is off).",
-                    ctx.repos
-                        .iter()
-                        .map(|repo| repo.repo.as_str())
-                        .collect::<Vec<_>>()
-                        .join(", ")
-                ));
+            (None, false) => Err(format!(
+                "This {} works on {}, and this runner can't check repos out (its git proxy is off).",
+                if chat { "chat" } else { "task" },
+                ctx.repos
+                    .iter()
+                    .map(|repo| repo.repo.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )),
+            (Some(git), false) => git.open(&ctx, segment.clone(), self.api.clone()).await,
+        };
+        let mut checkouts = match opened {
+            Ok(checkouts) => checkouts,
+            Err(message) if chat => {
+                tracing::warn!(
+                    "Run {}: its chat's repos aren't checked out: {message}",
+                    ctx.run.id
+                );
+                Vec::new()
             }
-            (Some(git), false) => match git.open(&ctx, segment.clone(), self.api.clone()).await {
-                Ok(checkouts) => checkouts,
-                Err(message) => return Ended::Failed(message),
-            },
+            Err(message) => return Ended::Failed(message),
         };
         let view_on = self.mounts_view(&ctx);
         // A sandbox without the internet reaches the package registries through the registry
@@ -842,9 +980,13 @@ impl Coding {
                 route,
                 meter: segment.clone(),
                 web: !built_in && web_allowed(&ctx.rules, egress),
-                // A run that spends the workspace's money borrows it in slices (contracts/spend.md).
+                // A run that spends the workspace's money borrows it in slices (contracts/spend.md),
+                // reporting its spend so far: a woken lead's earlier turns' too.
                 lending: ctx.spend.filter(|terms| terms.borrow).map(|terms| Lending {
-                    lender: Arc::new(ApiLender::new(self.api.clone(), &ctx.run.id)),
+                    lender: Arc::new(
+                        ApiLender::new(self.api.clone(), &ctx.run.id)
+                            .spent_before(carried_usage.spent_cents),
+                    ),
                     slice_cents: terms.slice_cents,
                 }),
             })
@@ -869,6 +1011,25 @@ impl Coding {
                     workspace_id: ctx.workspace.id.clone(),
                     storage_url: storage_url.clone(),
                     write_under: ctx.folder.clone(),
+                    // A helper changes only its scope's `write` paths (contracts/agent-swarms.md,
+                    // "Scope"), spelled as its folder is: the view compares names as they are.
+                    write_scope: ctx
+                        .swarm
+                        .as_ref()
+                        .and_then(|swarm| swarm.scope())
+                        .map(|scope| {
+                            scope
+                                .write
+                                .iter()
+                                .map(|path| {
+                                    crate::workspace_view::spelled_under(
+                                        ctx.folder.as_deref(),
+                                        path,
+                                    )
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     callbacks: segment.clone(),
                     host: self.host_view.clone(),
                 });
@@ -894,7 +1055,7 @@ impl Coding {
                 &crate::git_worktree::instruction_notes(
                     &ctx.instruction,
                     &checkouts,
-                    &ctx.person.name,
+                    crate::git_worktree::RepoRun::of(&ctx),
                 ),
                 &secrets,
             ),
@@ -971,6 +1132,19 @@ impl Coding {
                 _ => None,
             },
             images,
+            // A lead's or a helper's turns go through the API (contracts/agent-swarms.md, "Runner
+            // protocol"); a run without `swarm` ends with its agent's first answer, as always.
+            swarm: ctx.swarm.as_ref().map(|context| crate::harness::RunSwarm {
+                context: context.clone(),
+                turns: Arc::new(crate::turns::RunTurns {
+                    api: self.api.clone(),
+                    segment: segment.clone(),
+                    first: context.wake.as_ref().map_or(1, |wake| wake.turn.max(1)),
+                    carried: carried_usage,
+                    yield_after: self.helpers_yield,
+                }),
+                history: ctx.history.clone(),
+            }),
         };
         // A person's cloud machine: a place on it, woken, signed in, the conversation's box.
         let network = run.network;
@@ -1027,6 +1201,10 @@ impl Coding {
             result.save_error.as_deref(),
         );
         segment.noted(&notes);
+        // Parked once the API said so: a stop after that is the API's to end the run with.
+        if result.status == Status::Parked {
+            return Ended::Parked;
+        }
         if segment.stop.is_cancelled() || result.status == Status::Stopped {
             return Ended::Stopped;
         }
@@ -1046,10 +1224,14 @@ impl Coding {
         segment: &Arc<Segment>,
         events: &Arc<EventSink>,
         result: Ended,
+        carried: Option<&ParkedRun>,
     ) -> Ended {
         let reason = segment.stop_reason();
         let changed = segment.changed_files();
         let result = match (reason, result) {
+            // The API made it wait for its helpers before the stop came: it ends the run itself
+            // if the stop was for the run, and a parked run holds nothing a shutdown loses.
+            (Some(_), Ended::Parked) => Ended::Parked,
             (Some(StopReason::Shutdown), _) => Ended::Failed(crate::records::interrupted_message(
                 &ctx.run.agent.name,
                 changed.len(),
@@ -1059,7 +1241,13 @@ impl Coding {
             (None, result) => result,
         };
         segment.complete_message().await;
-        let usage = segment.usage().rounded();
+        // The run's totals: a woken lead's earlier turns and this claim's.
+        let before = carried.map(|parked| parked.carried).unwrap_or_default();
+        let usage = before.usage_with(segment.usage()).rounded();
+        if result == Ended::Parked {
+            self.park(ctx, segment, events, before, carried).await;
+            return result;
+        }
         let report = segment.save_report();
         let conflicts = report.conflicts.clone();
         let notes = segment.notes();
@@ -1077,10 +1265,13 @@ impl Coding {
             Ended::Stopped => {
                 let summary = explained(&segment.stop_text());
                 tracing::info!("Run {}: stopped", ctx.run.id);
-                (
-                    "run.finished",
-                    json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }),
-                )
+                let mut data = json!({ "status": "stopped", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts });
+                // A move's stop says what it pushed and what stays here (contracts/github.md, "Moving keeps the code").
+                if let Some(report) = crate::git_worktree::take_moved_report(&ctx.run.id) {
+                    data["pushed"] = json!(report.pushed);
+                    data["unpushed"] = json!(report.unpushed);
+                }
+                ("run.finished", data)
             }
             Ended::Finished(summary) => {
                 let base = if summary.trim().is_empty() {
@@ -1095,7 +1286,20 @@ impl Coding {
                     json!({ "status": "finished", "summary": summary, "usage": usage, "changedFiles": changed, "conflicts": conflicts }),
                 )
             }
+            Ended::Parked => unreachable!("a parked run sends no last event"),
         };
+        // A woken lead that ended carries nothing on.
+        if carried.is_some()
+            && let Some(store) = &self.parked
+            && let Err(error) = store.unpark(&ctx.run.id).await
+        {
+            tracing::warn!(
+                "Run {}: could not forget what it carried: {error}",
+                ctx.run.id
+            );
+        }
+        // A run that failed as it moved reports no branches: nothing of the move is kept.
+        crate::git_worktree::forget_moved(&ctx.run.id);
         // A machine run that ended at the plan's limit says which and when it resets.
         if kind == "run.failed"
             && let Some(limit) = crate::machines::take_plan_limit(&ctx.run.id)
@@ -1773,6 +1977,11 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
     struct FakeApi {
         expired: Mutex<Vec<String>>,
         tokens: Mutex<usize>,
+        /// `turn-ended`: each body as sent, and the answers, in order (finish once they run out).
+        turns: Mutex<Vec<Value>>,
+        answers: Mutex<std::collections::VecDeque<crate::api::TurnAnswer>>,
+        /// The spend each borrow reported so far.
+        borrows: Mutex<Vec<f64>>,
     }
 
     #[async_trait]
@@ -1815,6 +2024,36 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                 .map(|r| json!({ "name": "IGNORED", "valueRef": r, "value": format!("{r}-value-0123456789") }))
                 .collect();
             Ok(serde_json::from_value(json!({ "secrets": secrets, "refused": [] })).unwrap())
+        }
+        async fn turn_ended(
+            &self,
+            _run_id: &str,
+            ended: &crate::api::TurnEnded,
+        ) -> Result<crate::api::TurnAnswer, ApiError> {
+            self.turns
+                .lock()
+                .unwrap()
+                .push(serde_json::to_value(ended).unwrap());
+            Ok(self
+                .answers
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(crate::api::TurnAnswer::Finish))
+        }
+        async fn borrow_spend(
+            &self,
+            _run_id: &str,
+            spent_cents: f64,
+            _min_cents: f64,
+            want_cents: f64,
+        ) -> Result<crate::api::SpendGrant, crate::api::BorrowError> {
+            self.borrows.lock().unwrap().push(spent_cents);
+            Ok(crate::api::SpendGrant {
+                granted_cents: want_cents,
+                borrowed_cents: want_cents,
+                held_cents: want_cents,
+            })
         }
     }
 
@@ -1920,6 +2159,9 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         let api = Arc::new(FakeApi {
             expired: Mutex::default(),
             tokens: Mutex::new(0),
+            turns: Mutex::default(),
+            answers: Mutex::default(),
+            borrows: Mutex::default(),
         });
         let proxy = Arc::new(
             ModelProxy::start(ProxyOptions {
@@ -1959,6 +2201,8 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             view: None,
             host_view: None,
             registry: None,
+            helpers_yield: crate::turns::DEFAULT_YIELD,
+            parked: None,
         };
         Setup {
             coding,
@@ -2026,6 +2270,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     input: Some(
                         json!({ "command": "npm test", "cwd": "/Marketing/Spring launch" }),
                     ),
+                    paths: Vec::new(),
                 });
                 let request = ApprovalRequest {
                     tool: "shell".into(),
@@ -2039,6 +2284,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     step_id: "s1".into(),
                     status: StepStatus::Ok,
                     summary: "Done".into(),
+                    paths: Vec::new(),
                 });
                 callbacks.event(HarnessEvent::Delta("Drafted the three emails.".into()));
                 HarnessResult {
@@ -2212,6 +2458,7 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
             "approvalTimeoutSeconds": 300,
             "workspaceMap": "# Workspace map\n\n- /Marketing/ · team Marketing (MKT)\n",
+            "swarm": { "role": "lead", "depth": 0, "canStartHelpers": true },
         });
         let ctx = Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap());
         let approvals = Arc::new(TestApprovals {
@@ -2246,6 +2493,11 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
         );
         assert_eq!(file["rules"], json!({ "*": "ask" }));
         assert_eq!(file["mcpToolTimeoutMs"], 360_000);
+        // A lead's part, for its prompt's lines (contracts/builtin-agent.md, "Run file").
+        assert_eq!(
+            file["swarm"],
+            json!({ "role": "lead", "depth": 0, "canStartHelpers": true })
+        );
         // The workspace map is in the run file (contracts/workspace-map.md), not in the sandbox's files.
         assert!(
             file["workspaceMap"]
@@ -2904,11 +3156,13 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
                     server: "sandbox".into(),
                     title: format!("echo {SECRET_VALUE}"),
                     input: Some(json!({ "command": format!("curl -u {SECRET_VALUE}: https://api.stripe.example") })),
+                    paths: Vec::new(),
                 });
                 callbacks.event(HarnessEvent::StepFinished {
                     step_id: "s1".into(),
                     status: StepStatus::Ok,
                     summary: format!("Printed {SECRET_VALUE}"),
+                    paths: Vec::new(),
                 });
                 HarnessResult::new(
                     Status::Finished,
@@ -2984,5 +3238,165 @@ Deleted in the sandbox but kept in the workspace: /Data/a.md, /Data/b.md, /Data/
             })
         }))
         .await
+    }
+
+    /// A lead's context: a run that may start helpers, woken at `wake` when given; it spends the
+    /// workspace's money in slices.
+    fn lead_context(base_url: &str, wake: Option<u64>) -> Arc<RunContext> {
+        let mut body: Value = serde_json::from_str(
+            &serde_json::to_string(&json!({
+                "run": { "id": RUN, "workspaceId": "w", "kind": "task", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+                "instruction": "Work on the task MKT-1: Draft launch emails",
+                "model": { "provider": "openai", "id": "gpt-6.2-sol", "apiKey": "sk-workspace-real-key", "baseUrl": base_url },
+                "mcp": { "url": "http://api:4302/mcp", "token": format!("ofr_test.{RUN}") },
+                "rules": { "*": "allowed" },
+                "budget": { "maxCostCents": 500, "maxMinutes": 30 },
+                "spend": { "borrow": true, "sliceCents": 100 },
+                "person": { "userId": "b7c1a3e0-0000-4000-8000-000000000001", "name": "Alex Morgan" },
+                "workspace": { "id": "w", "name": "Acme" },
+                "folder": "/Marketing/Spring launch", "storageUrl": "http://storage.test",
+                "swarm": { "role": "lead", "depth": 0, "canStartHelpers": true },
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        if let Some(turn) = wake {
+            body["swarm"]["wake"] =
+                json!({ "reason": "helpers", "text": "Your helpers have news.", "turn": turn });
+        }
+        Arc::new(RunContext::parse(body.to_string().as_bytes()).unwrap())
+    }
+
+    /// contracts/agent-swarms.md, "Waiting and waking": a lead's turn ends while its helpers work
+    /// and `turn-ended` answers `park`. The run sends no last event; `run.parked` says what it used
+    /// and saved so far, and the runner's records keep that for its next claim. Woken, that claim
+    /// names its turn, reports the run's totals at each turn's end and to the ledger, and ends
+    /// with them, every turn's files included.
+    #[tokio::test]
+    async fn parks_a_lead_without_a_last_event_and_its_wake_carries_on_with_the_runs_totals() {
+        let (model_url, _) =
+            fake_model(json!({ "prompt_tokens": 1000, "completion_tokens": 100 })).await;
+        let setup = setup(Box::new(|run, callbacks, _stop| {
+            Box::pin(async move {
+                let swarm = run.swarm.clone().expect("a lead's run has its turns");
+                assert_eq!(call_model(&run, "gpt-6.2-sol").await, 200);
+                let woken = swarm.context.wake.is_some();
+                let said = if woken {
+                    "Combined their work."
+                } else {
+                    "Started 2 helpers."
+                };
+                callbacks.event(HarnessEvent::Delta(said.into()));
+                let answer = swarm
+                    .turns
+                    .ended(swarm.turns.first(), "end_turn", Some(said.into()))
+                    .await;
+                HarnessResult {
+                    changed_files: vec![if woken {
+                        "/Marketing/Spring launch/emails.md".into()
+                    } else {
+                        "/Marketing/Spring launch/plan.md".into()
+                    }],
+                    ..HarnessResult::new(
+                        if answer == crate::api::TurnAnswer::Park {
+                            Status::Parked
+                        } else {
+                            Status::Finished
+                        },
+                        said,
+                    )
+                }
+            })
+        }))
+        .await;
+        let store = Arc::new(crate::records::MemoryStore::default());
+        let coding = Coding {
+            parked: Some(store.clone()),
+            ..setup.coding
+        };
+        let approvals = || {
+            Arc::new(TestApprovals {
+                api: setup.api.clone(),
+                answer: Mutex::new(None),
+            })
+        };
+
+        // The first claim parks.
+        setup
+            .api
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(crate::api::TurnAnswer::Park);
+        let ended = coding
+            .run(lead_context(&model_url, None), approvals(), |_| {})
+            .await;
+        assert_eq!(ended, Ended::Parked);
+        let events = setup.memory.of(RUN);
+        assert_eq!(
+            kinds(&events),
+            ["run.started", "message.completed", "run.parked"]
+        );
+        // 1,000 input and 100 output tokens of gpt-6.2-sol: 0.3 cents.
+        assert_eq!(
+            events.last().unwrap().1,
+            json!({
+                "turn": 1,
+                "usage": { "inputTokens": 1000, "outputTokens": 100, "costCents": 0.3 },
+                "workingSeconds": 0,
+                "changedFiles": ["/Marketing/Spring launch/plan.md"],
+                "conflicts": [],
+            })
+        );
+        assert_eq!(
+            setup.api.turns.lock().unwrap()[0],
+            json!({
+                "turn": 1,
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 1000, "outputTokens": 100, "costCents": 0.3, "workingSeconds": 0 },
+                "spentCents": 0.3,
+                "summary": "Started 2 helpers.",
+            })
+        );
+        let parked = store.parked.lock().unwrap()[RUN].clone();
+        assert_eq!(parked.turn, 1);
+        assert_eq!(parked.carried.cost_cents, Some(0.3));
+
+        // Woken: the next claim, at turn 2, carries on from the first.
+        setup.memory.events.lock().unwrap().clear();
+        let ended = coding
+            .run(lead_context(&model_url, Some(2)), approvals(), |_| {})
+            .await;
+        assert_eq!(ended, Ended::Finished("Combined their work.".into()));
+        let events = setup.memory.of(RUN);
+        assert_eq!(events[0].0, "run.started");
+        assert_eq!(events[0].1["turn"], 2);
+        assert_eq!(
+            setup.api.turns.lock().unwrap()[1],
+            json!({
+                "turn": 2,
+                "stopReason": "end_turn",
+                "usage": { "inputTokens": 2000, "outputTokens": 200, "costCents": 0.6, "workingSeconds": 0 },
+                "spentCents": 0.6,
+                "summary": "Combined their work.",
+            })
+        );
+        let (kind, finished) = events.last().unwrap();
+        assert_eq!(kind, "run.finished");
+        assert_eq!(
+            finished["usage"],
+            json!({ "inputTokens": 2000, "outputTokens": 200, "costCents": 0.6 })
+        );
+        assert_eq!(
+            finished["changedFiles"],
+            json!([
+                "/Marketing/Spring launch/plan.md",
+                "/Marketing/Spring launch/emails.md"
+            ])
+        );
+        // The ledger heard the run's spend so far at each claim's first borrow.
+        assert_eq!(*setup.api.borrows.lock().unwrap(), [0.0, 0.3]);
+        // Nothing is carried on once it ended.
+        assert!(store.parked.lock().unwrap().is_empty());
     }
 }

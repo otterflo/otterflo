@@ -26,7 +26,7 @@ export class ExportDesignDto {
   @IsIn([1, 2, 3])
   scale?: 1 | 2 | 3;
 
-  @ApiPropertyOptional({ description: 'A folder to save the files in, as you, instead of downloading them.', example: '/Marketing/Spring launch/exports' })
+  @ApiPropertyOptional({ description: 'A folder to save the files in, as you, instead of downloading them.', example: '/Marketing/projects/Spring launch/exports' })
   @IsOptional()
   @IsString()
   @Length(1, 4096)
@@ -34,7 +34,7 @@ export class ExportDesignDto {
 }
 
 export class ExportedFileDto {
-  @ApiProperty({ example: '/Marketing/Spring launch/exports/Instagram post@2x.png' }) path: string;
+  @ApiProperty({ example: '/Marketing/projects/Spring launch/exports/Instagram post@2x.png' }) path: string;
   @ApiProperty() nodeId: string;
 }
 

@@ -24,8 +24,8 @@ Notes for coding agents working in this repository. The [README](README.md) list
 ## Tests
 
 - Every unit test goes in a `__tests__` folder inside the folder that holds the file it tests. `apps/api/src/tasks/lib/__tests__/rank.spec.ts` tests `apps/api/src/tasks/lib/rank.ts`.
-- Use the app's name pattern: `*.spec.ts` in `apps/api` and `apps/otterflo-agent`, `*.test.ts` in `apps/web`.
-- End-to-end and integration suites stay in their app's `test/` folder: `apps/api/test`, `apps/otterflo-agent/test`.
+- Use the app's name pattern: `*.spec.ts` in `apps/api` and `apps/agent`, `*.test.ts` in `apps/web`.
+- End-to-end and integration suites stay in their app's `test/` folder: `apps/api/test`, `apps/agent/test`.
 - Rust keeps cargo's conventions: unit tests in a `#[cfg(test)]` module in the file they test, integration tests in the crate's `tests/` folder.
 
 ## Checks
@@ -38,8 +38,9 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | Spelling, then Rust and TypeScript unit tests, in Docker | `make test` |
 | API end-to-end tests (needs `make infra`) | `pnpm --filter @otterflo/api test:e2e`. Otterflo Cloud (the link, its events and the connect service) and plugins run on the fake cloud and the fake mail client (`OTTERFLO_CLOUD=fake`, `IMAP_PLUGIN=fake`, also the Docker stack's defaults): no test calls Otterflo Cloud or a mail server (`docs/development.md`, "Otterflo Cloud and plugins in development") |
 | The API's live Otterflo Cloud clients against the cloud's contract stack (opt-in: `make contract-up` in otterflo-cloud first; mock providers and fakes only, never a provider, a model or GitHub) | `make contract` (`docs/development.md`, "Contract tests with Otterflo Cloud") |
-| The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/otterflo-agent test:image` |
+| The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/agent test:image` |
 | The runner with real sandboxes (needs Docker), the registry proxy included: installs from an internal network, and nothing else reached | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
+| Claude Code's own subagents with the runner's managed settings, in its image against a scripted model (needs Docker and the image; no model call) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test claude_subagents -- --nocapture` |
 | Dependency caches with real sandboxes (needs Docker; reaches npm's registry) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` |
 | The runner on E2B (opt-in: E2B time, temporary tunnels) | `apps/runner/scripts/e2b-spike.sh` (`apps/runner/README.md`, "Tests") |
 | The lazy workspace view with real FUSE mounts (a throwaway container with `/dev/fuse`) | `crates/otterflo-fuse/README.md`, "Mount tests" |
@@ -57,6 +58,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The desktop release's Developer ID checks (profiles, entitlements, signatures) with stand-in profiles, on the Mac; nothing reaches Apple | `apps/desktop/macos/scripts/developer-id-check.sh` |
 | A desktop release without Apple's parts, and its feed read by the app's own updater, on the Mac | `apps/desktop/macos/README.md`, "Releases" |
 | `grep_files` at scale against the dev stack (a benchmark) | `scripts/grep-benchmark.mjs` (its header says how) |
+| The web app's live client against the storage service's live server (opt-in: Docker for a throwaway Postgres, ports 5547, 5603 and 5604) | `apps/web/test/live/run.sh` (`apps/web/test/live/README.md`) |
 
 ## Rules
 

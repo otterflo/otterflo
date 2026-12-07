@@ -11,7 +11,7 @@ Indigo is the main color of the product. The four Spectrum colors appear togethe
 | Primary | `#4A12E0` indigo | Buttons, links, the selected tab, focus outlines on cells. 8.6:1 on white, so it is safe for text |
 | Primary foreground | `#FFFFFF` | Text on indigo |
 | Tint | `#F0ECFE` | Selected rows (file tree, lists) with indigo text |
-| Agent | `#EA580C` orange | The dot, spinner and wand for agent activity (3.6:1 on white) |
+| Agent | `#EA580C` orange | The dot and wand for agent activity, and agents' outlines and cursors on a design (3.6:1 on white). An agent working now is the halftone sea, in indigo (below) |
 | Agent tint | `#FFF3EA` | Background of content an agent changed |
 | Agent text | `#C2410C` | Text about agent activity (5.2:1 on white, 4.75:1 on the agent tint) |
 | Ink | `#0E0F12` | Headings and primary text |
@@ -31,9 +31,23 @@ Dark mode keeps the same roles with calmer colors, and no pink:
 | Primary hover and focus | `#685EF7` | Clearly lighter, so keyboard focus is visible (white text 4.6:1) |
 | Link | `#9BABFD` (8.0:1) | Links, the selected tab and indigo text |
 | Tint | `#212538` with `#A4BBFF` text | Selected rows |
-| Agent | `#FF8A3D` orange | Dots, spinners, wands and agent text |
+| Agent | `#FF8A3D` orange | Dots, wands and agent text |
 | Agent tint | `#2B2019` | Barely there, on content an agent changed |
 | Destructive | `#FA695C` | Warm red for text and icons (5.3:1 in dialogs); redder than the agent orange and never pink |
+
+### The halftone sea
+
+The halftone sea (`HalftoneSea` in `packages/ui`) is Otterflo's mark for "an agent is working", here, now, and it means nothing else:
+
+- One meaning only: never a texture, a divider, a background or a loader for data.
+- Small and contained, never behind text: `glyph` (16×12) in an icon's slot, `row` (22×12) beside 12px text, `icon` (22×16) on the activity bar, `header` (34×18) in a header or banner, `frame` (64×28) beside an artboard's name on the design canvas.
+- Indigo while working (the theme's selection color in a color theme: it draws in the tint foreground), flat and gray when done. Words that sit with a working sea in a strip, chip or status line are indigo (tint foreground); step titles in a list stay ink.
+- A run at work with nothing more exact to say shows its otter word instead of "Working" ("Paddling", "Paddling for 42s · $0.04"): one of 32, picked from the run's id, so everyone watching sees the same word (`apps/web/src/features/chats/working-words.ts`). Labels that say more stay: "Thinking", a step's name, "Waiting for you", "Worked for 1m 12s". Screen readers hear "Working".
+- A run waiting for the person keeps its sea, and its words turn amber (the warning color). The Running item's one badge is amber then.
+- The tide rises with progress only where the steps are known.
+- Under reduced motion it is one still frame; the words carry the state.
+
+Loading data, saving and uploads keep the plain spinner (`Spinner variant="current"`). On a design, layers an agent writes show as an indigo dot screen, then resolve through a growing dot mask (render-time only; exports and Present never show it).
 
 ### Team colors
 
@@ -47,6 +61,38 @@ Each team folder shows a small rounded square with its color as a gradient (`lin
 | `red` | `#FF3A64` | `#FF4A2A` |
 | `orange` | `#FF7A30` | `#FF9636` |
 | `saffron` | `#FFC23D` | `#FFD24D` |
+
+### File icons
+
+Folders and files look different at a glance, as in a code editor. A folder is blue with a light fill (`--folder`, `--folder-fill`); a project's folder, a repo's folder and a `tasks` folder take the same blue, and only the folder outline fills. Each file kind has its own color, which wins over the color around it: sheets green, PDFs red, images, video and audio pink, code teal, designs violet. Pages, text and other files stay gray. In a tree's selected row the icons take the selection's color, and a folder fills with its tint. `FileIcon`, `FolderIcon`, `DesignIcon` and `NodeIcon` draw this; `fileIconColor` says each kind's color.
+
+| Token | Light | Dark |
+|---|---|---|
+| `--folder` | `#2F7FD8` | `#6AAEF0` |
+| `--folder-fill` | `#D9E9FB` | `#1C3452` |
+| `--file-sheet` | `#16A34A` | `#4ADE80` |
+| `--file-pdf` | `#DC2626` | `#F87171` |
+| `--file-media` | `#C026D3` | `#E879F9` |
+| `--file-code` | `#0D9488` | `#2DD4BF` |
+| `--file-design` | `#7C3AED` | `#A78BFA` |
+
+### Themes
+
+A person picks a color theme in Settings › Account › Appearance (or "Use the … theme" in the command palette), apart from Light, Dark or System. Both choices are per device. Every theme has a light and a dark side; Otterflo's own indigo look is the default.
+
+| Theme | Feel | Accent, light / dark | Folders, light / dark |
+|---|---|---|---|
+| Otterflo | Indigo, the brand | `#4A12E0` / `#5437EB` | `#2F7FD8` / `#6AAEF0` |
+| Kelp | Sea green | `#0D7356` / `#0B7358` | `#1F8A66` / `#5CC9A0` |
+| Riverbed | Slate and river blue | `#1F56D6` / `#2459D6` | `#2D6CCC` / `#7AA8F5` |
+| Sandbar | Warm paper and plum | `#7B2D57` / `#9A3B6E` | `#9A4F76` / `#DC94B8` |
+| Pebble | Graphite | `#171717` / `#EDEDED` | `#3D3D3D` / `#CFCFCF` |
+
+- **What a theme changes:** surfaces, text, borders, the accent (buttons, links, focus), the selection tint, and the file icons' colors. Each file kind keeps a color of its own within the theme's palette, so the kinds still tell apart.
+- **What stays in every theme:** agent orange, success, warning and destructive, the team colors and the brand blend. These colors mean something, so a theme never moves them.
+- **Contrast:** text 4.5:1 or more on the surfaces it sits on, icons 3:1 or more on the background and the sidebar, in light and dark.
+- **Pebble's links** are the color of its text, so they are underlined.
+- **In code:** `packages/ui/src/styles/themes.css` holds each theme's tokens. `data-theme` on `<html>` picks one; no attribute is Otterflo's look. An element with `data-theme` and its own `light` or `dark` class shows that theme by itself, which is how the picker draws its previews. `apps/web/src/lib/theme/color-theme.ts` saves and applies the choice, and `/dev/themes` shows every theme side by side in development builds.
 
 ### The brand blend
 
@@ -73,6 +119,8 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 | Geist Mono | Code, terminal output, API keys and file contents shown as code. Nothing else |
 
 Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.
+
+Selection never changes weight. A selected row, tab, menu item or activity shows it with color and its background (indigo text on the tint, or a check); its text keeps the weight it has when not selected, so nothing shifts when the selection moves.
 
 ## Sizes and density
 

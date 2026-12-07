@@ -1,15 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Input } from "@otterflo/ui/components/input";
-import { Kbd, ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
+import { ShortcutScope, useKbdPlatform } from "@otterflo/ui/components/kbd";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
+  Alert02Icon,
   ArrowRight01Icon,
   CheckmarkCircle02Icon,
   Clock01Icon,
   HugeiconsIcon,
+  MagicWand01Icon,
   Message01Icon,
   Tick02Icon,
   TickDouble02Icon,
@@ -28,12 +31,17 @@ import { clockTime, isToday, plural, timeAgo, timeLeft } from "@/features/chats/
 import { APPROVAL_SHORTCUTS } from "@/features/chats/keys";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
 import { useNow } from "@/features/chats/use-now";
+import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { AccessListItem, isAccessItem, type AccessItem } from "./access-rows";
 import { reviewOutcomeParts, type InboxReview } from "./api";
 import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
 import { useInboxItems, type InboxItem } from "./use-inbox";
+import { inLeadGroup } from "@/features/swarms/group";
+import { isReadableDecision } from "@/features/swarms/decision-card";
+import { InboxDecisionItem } from "@/features/swarms/inbox-rows";
+import { InboxReviewAll } from "@/features/swarms/review-all";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
@@ -67,7 +75,9 @@ export function InboxPage() {
   const registeredNeedsYou = filter === "all" ? registered.needsYou.filter(fromKind) : [];
   const registeredHandled = filter === "all" || filter === "done" ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
 
-  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from));
+  // Under All, an agent's card sits in its lead's group (features/swarms/inbox-rows.tsx); filters list it on its own.
+  const grouped = (item: InboxItem) => filter === "all" && !search.from && item.kind === "approval" && inLeadGroup(item.approval);
+  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from) && !grouped(item));
   const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
   const showHandled = inbox.historyAvailable && (filter === "all" || filter === "done");
   // One list by time, whatever kind each row is.
@@ -78,7 +88,11 @@ export function InboxPage() {
   const handled = useMemo(() => mergeNewestFirst(ownHandled.map(ownRow), registeredHandled.map(registeredRow)), [ownHandled, registeredHandled]);
   const rows = useMemo(() => [...needsYou, ...(showHandled ? handled : [])], [needsYou, handled, showHandled]);
 
-  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  // A notification about a lead's agents opens its group (features/swarms/notify.ts).
+  const [selectedKey, setSelectedKey] = useState<string | null>(search.lead ? `agents:${search.lead}` : null);
+  useEffect(() => {
+    if (search.lead) setSelectedKey(`agents:${search.lead}`);
+  }, [search.lead]);
   const [denying, setDenying] = useState<string | null>(null);
   const [deciding, setDeciding] = useState<Record<string, ApprovalDecision>>({});
   const selected = rows.find((row) => row.key === selectedKey) ?? needsYou[0] ?? null;
@@ -113,6 +127,11 @@ export function InboxPage() {
     const item = row.own;
     if (isAccessItem(item)) {
       void navigate(at.chat(item.entry.chat));
+      return;
+    }
+    // A fix run has no chat or task: it opens in the run sheet.
+    if (item.kind === "review" && item.review.kind === "fix") {
+      openRunSheet({ runId: item.review.runId, ...(item.context?.title ? { title: item.context.title } : {}), ...(item.review.path ? { path: item.review.path } : {}) });
       return;
     }
     const from = item.kind === "review" ? item.review : item.approval.run;
@@ -197,6 +216,11 @@ export function InboxPage() {
         />
       );
     }
+    // An agent asking with buttons, or to merge: the decision card itself (features/swarms).
+    if (!isHandled && item.kind === "approval" && isSelected && isReadableDecision(item.approval)) {
+      const answer = (decision: ApprovalDecision, message?: string) => void decide(item.approval, decision, message);
+      return <InboxDecisionItem key={item.key} itemKey={item.key} approval={item.approval} agent={item.agent} agentName={item.agentName} viewerId={me.user.id} deciding={deciding[item.approval.id]} onDecide={answer} />;
+    }
     if (!isHandled && item.kind === "approval" && isSelected) {
       return (
         <ExpandedApproval
@@ -212,7 +236,16 @@ export function InboxPage() {
         />
       );
     }
-    return <CollapsedRow key={item.key} item={item} selected={isSelected} onSelect={select} onOpen={() => open(row)} viewerId={me.user.id} handled={isHandled} />;
+    const collapsed = <CollapsedRow key={item.key} item={item} selected={isSelected} onSelect={select} onOpen={() => open(row)} viewerId={me.user.id} handled={isHandled} />;
+    // A lead's review, selected: Keep all and Rewind all with the files its agents changed (features/swarms).
+    if (!isSelected || isHandled || item.kind !== "review") return collapsed;
+    const leadFiles = Math.max(0, (item.review.files ?? 0) - (item.review.kept ?? 0) - (item.review.rewound ?? 0));
+    return (
+      <Fragment key={item.key}>
+        {collapsed}
+        <InboxReviewAll runId={item.review.runId} leadFiles={leadFiles} />
+      </Fragment>
+    );
   };
 
   return (
@@ -310,6 +343,33 @@ function ReviewLine({ review, agentName, handled }: { review: InboxReview; agent
           </span>
         </>
       ) : null}
+      {review.routine ? <RoutineKeep routine={review.routine} handled={handled} /> : null}
+    </span>
+  );
+}
+
+/** A routine's result the person keeps: "Monday client report · Fernway · keep by 11:30, then Sam", or late (contracts/routines.md, "Keeper"). */
+function RoutineKeep({ routine, handled }: { routine: NonNullable<InboxReview["routine"]>; handled: boolean }) {
+  const by = routine.dueAt ? new Date(routine.dueAt).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", hour12: false }) : null;
+  const then = routine.backup ? `, then ${routine.backup.name.split(/\s+/)[0]}` : "";
+  return (
+    <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+      <span aria-hidden>·</span>
+      <span className="truncate">
+        {routine.name}
+        {routine.lane ? ` · ${routine.lane}` : ""}
+      </span>
+      {!handled && routine.late ? (
+        <span className="flex shrink-0 items-center gap-1 font-medium text-warning">
+          <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden className="size-3" />
+          late
+        </span>
+      ) : !handled && by ? (
+        <span className="shrink-0">
+          · keep by {by}
+          {then}
+        </span>
+      ) : null}
     </span>
   );
 }
@@ -337,7 +397,10 @@ function CollapsedRow({
   viewerId: string;
   handled?: boolean;
 }) {
-  const title = item.kind === "review" ? (item.context?.title ?? (item.review.kind === "chat" ? "Chat" : "Task")) : approvalLabel(item.approval);
+  const title =
+    item.kind === "review"
+      ? (item.context?.title ?? (item.review.kind === "chat" ? "Chat" : item.review.kind === "fix" ? "Fix with agent" : "Task"))
+      : approvalLabel(item.approval);
   return (
     <div
       role="listitem"
@@ -358,6 +421,8 @@ function CollapsedRow({
             {/* W30: a chat run's review carries the chat's mark beside the chat's title. */}
             {item.review.kind === "chat" ? (
               <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
+            ) : item.review.kind === "fix" ? (
+              <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
             ) : null}
             {item.context?.id ? <span className="shrink-0 text-muted-foreground">{item.context.id}</span> : null}
             <button type="button" onClick={onOpen} className={cn("truncate text-left font-semibold outline-none hover:underline focus-visible:underline", handled && "font-medium text-muted-foreground")}>
@@ -391,12 +456,11 @@ function CollapsedRow({
       <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">{handled ? (isToday(item.at) ? clockTime(item.at) : timeAgo(item.at)) : timeAgo(item.at)}</span>
       {selected && item.kind === "review" && !handled ? (
         // W30: the selected review says where ↵ goes. The page's ↵ opens it; this is the same, by pointer.
-        <Button variant="outline" onClick={onOpen} className="absolute top-3.25 right-4 pr-1.5">
-          {item.review.kind === "chat" ? "Open chat" : "Open task"}
-          <Kbd aria-hidden variant="quiet" size="sm">
-            ↵
-          </Kbd>
-        </Button>
+        <KeyTooltip keys="enter">
+          <Button variant="outline" onClick={onOpen} className="absolute top-3.25 right-4">
+            {item.review.kind === "chat" ? "Open chat" : item.review.kind === "fix" ? "Open run" : "Open task"}
+          </Button>
+        </KeyTooltip>
       ) : null}
     </div>
   );
@@ -490,12 +554,11 @@ function ExpandedApproval({
             <Button type="button" variant="ghost" shortcut="escape" disabled={busy} onClick={() => onDenyingChange(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="destructive" loading={deciding === "deny"}>
-              Deny
-              <Kbd aria-hidden variant="quiet" size="sm">
-                ↵
-              </Kbd>
-            </Button>
+            <KeyTooltip keys="enter">
+              <Button type="submit" variant="destructive" loading={deciding === "deny"}>
+                Deny
+              </Button>
+            </KeyTooltip>
           </form>
         ) : (
           <div className="flex items-center gap-2">
@@ -526,6 +589,7 @@ function ExpandedApproval({
                 ) : null}
                 <Button
                   shortcut={APPROVAL_SHORTCUTS.allow_once}
+                showShortcut
                   loading={deciding === "allow_once"}
                   disabled={!allowable || (busy && deciding !== "allow_once")}
                   onClick={() => onDecide("allow_once")}

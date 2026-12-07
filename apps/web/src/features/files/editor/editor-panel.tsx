@@ -17,6 +17,7 @@ import { KeepBar } from "@otterflo/ui/components/keep-bar";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -42,7 +43,7 @@ import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
 import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
 import { KitFolderView } from "@/features/design/brand-kit/kit-view";
-import { DesignView } from "@/features/design/design-view";
+import { DesignPreview } from "@/features/design/preview/design-preview";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
@@ -50,6 +51,7 @@ import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
 import { NodeIcon } from "../node-icon";
+import { recordFileReviews } from "../file-reviews";
 import { blobPreview, viewedMediaType } from "../preview";
 import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
@@ -63,6 +65,13 @@ import { SheetView } from "./sheet-view";
 import { TaskFileBody } from "./task-file-body";
 import { CodeView, TextEditor } from "./text-views";
 import { useAgentReview } from "./use-review";
+import { KeepAllFiles } from "@/features/runs/keep-all-files";
+import { DocPresence } from "@/features/live/doc-presence";
+import { useFollow } from "@/features/live/hooks";
+import { NodeFaces } from "@/features/live/node-faces";
+import { LiveConnectionNotice, LiveDraftBar, SourceReadOnlyNotice, useRoomPeople } from "@/features/live/page-notices";
+import { pageMode, useLivePage } from "@/features/live/use-live-page";
+import { useReviewActions, useToReview } from "@/features/runs/use-review";
 import { retryDelay } from "./autosave";
 import { Breadcrumb, SaveStatus } from "./file-bar";
 import { ViewingVersion } from "./viewing-version";
@@ -151,9 +160,9 @@ export function EditorPanel({
           if (isCodeTab(id)) return <CodeFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
           const tab = getNode(state, id);
           if (!tab) return null;
-          const working = agents.nodes.has(id) || (isDesignNode(tab) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
+          const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
           const signal = working ? (
-            <Spinner className="size-3" aria-label="An agent is working on this" />
+            <HalftoneSea state="working" size="row" label="An agent is working on this" />
           ) : files.drafts[id] ? (
             <FileTabDot variant="unsaved" />
           ) : showsAgentEdit(tab, files.kept[id] ?? null) ? (
@@ -162,6 +171,8 @@ export function EditorPanel({
           // W74: pages without ".md", tasks with their status, project.md as its project.
           const role = fileRole(tab, state);
           const label = displayName(tab, state);
+          // Who else has it open (the live view): faces before the tab's own signal.
+          const faces = tab.kind === "file" || isDesignNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
           return (
             <FileTab
               key={id}
@@ -181,7 +192,16 @@ export function EditorPanel({
               }
               label={label}
               title={tab.path}
-              signal={signal}
+              signal={
+                faces ? (
+                  <span className="flex items-center gap-1.5 empty:hidden">
+                    {faces}
+                    {signal}
+                  </span>
+                ) : (
+                  signal
+                )
+              }
               onSelect={() => store.activate(id)}
               onClose={() => requestClose([id])}
               closeLabel={`Close ${label}`}
@@ -201,10 +221,10 @@ export function EditorPanel({
           ) : node && session && repoMount ? (
             // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
             <RepoFolderView key={node.id} node={node} mount={repoMount} />
-          ) : node && session && isDesignNode(node) ? (
-            // A design opens on its canvas, full width (contracts/design.md, "In Files").
-            <DesignView key={node.id} node={node} />
-          ) : node && session && node.kind === "folder" && !isDesignNode(node) ? (
+          ) : node && session && isDesignNode(node, state) ? (
+            // A design shows its preview here; it opens full width in Design (contracts/design.md, "Where a design opens").
+            <DesignPreview key={node.id} node={node} />
+          ) : node && session && node.kind === "folder" && !isDesignNode(node, state) ? (
             // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
             <KitFolderView key={node.id} node={node} />
           ) : node && session ? (
@@ -341,6 +361,21 @@ function FileEditor({
   const bodyRef = useRef<HTMLDivElement>(null);
   const hunkIndex = useRef(-1);
 
+  // Editing together (contracts/live.md): a page joins its room in the background and goes live
+  // once the room is ready and nothing waits to be saved as a version. Versions first: with live
+  // off, unreachable or refused, the page works on versions as it always has.
+  const live = useLivePage({ nodeId: node.id, body: taskPath ? "description" : "whole", enabled: kind === "markdown" && viewing === null && !tooLarge && !waitingForType });
+  const [wasLive, setWasLive] = useState(false);
+  const liveMode = pageMode({ wasLive, snapshot: live?.snapshot ?? null, versionsBusy: Boolean(draft) || saving || Boolean(conflict) });
+  useEffect(() => {
+    const now = liveMode !== "versions";
+    if (now !== wasLive) setWasLive(now);
+  }, [liveMode, wasLive]);
+  const livePage = liveMode === "live" ? live : null;
+  const roomPeople = useRoomPeople(live?.room);
+  // The raw text doesn't edit the live page: read only while someone else is in it.
+  const sourceLocked = Boolean(livePage) && roomPeople.length > 0;
+
   // While a newer version loads (someone else's save), the body keeps the text it has instead of
   // unmounting, so an editor keeps its selection and history and just reloads.
   const text = useQuery({
@@ -456,6 +491,8 @@ function FileEditor({
     setKeeping(true);
     store.keep(node.id, review.changes.latestVersion);
     setKeeping(false);
+    // On the server too, so the Keep follows the person and the Inbox counts it.
+    void recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "kept", agent: review.changes.agent }]);
   }
 
   async function rewind() {
@@ -469,13 +506,30 @@ function FileEditor({
     const ok = await actions.restore(node.id, baseVersion);
     setRewinding(false);
     if (ok) {
+      void recordFileReviews(workspaceId, [{ nodeId: node.id, version: latestVersion, decision: "rewound", agent, rewoundTo: baseVersion }]);
       toast(`Rewound ${agent.name}'s changes`, {
         action: { label: "Undo", onClick: () => void actions.restore(node.id, latestVersion) },
       });
     }
   }
 
-  const saveState = conflict || failures > 0 || hold ? "unsaved" : draft || saving ? "saving" : "saved";
+  // The same agent's changes waiting in other files: Keep all of them from here.
+  const toReview = useToReview();
+  const reviewActions = useReviewActions();
+  const group = review ? toReview.groupOf(node.id) : null;
+  const keepAllExtra =
+    group && group.files.length > 1 ? (
+      <KeepAllFiles
+        group={group}
+        currentId={node.id}
+        onKeepAll={() => reviewActions.keepAll(group.files)}
+        onOpenFile={(file) => actions.open(file.nodeId)}
+      />
+    ) : undefined;
+
+  const versionsState = conflict || failures > 0 || hold ? "unsaved" : draft || saving ? "saving" : "saved";
+  // A live page is saved by its room: "Saving…" while your own edits wait for a save.
+  const saveState = livePage && versionsState === "saved" ? (livePage.snapshot.unsaved ? "saving" : "saved") : versionsState;
   const textValue = draft?.text ?? text.data?.text ?? "";
   const hunks = reviewing ? (review?.hunks ?? []) : [];
 
@@ -483,19 +537,59 @@ function FileEditor({
     node,
     value: textValue,
     onChange: setDraftText,
-    onSaveNow: () => void save(),
-    editable,
+    // ⌘S: a live page's writer saves now; a draft (the raw text) saves as a version.
+    onSaveNow: () => (livePage && !draft ? void livePage.room.flushNow() : void save()),
+    editable: editable && !(livePage?.snapshot.readOnly ?? false),
     review,
     reviewing,
+    live: livePage,
   };
+
+  // Following an agent: its latest change in view.
+  const follow = useFollow();
+  const followingAgent = follow.status === "following" && follow.target.kind === "agent";
+  const latestReview = reviewing ? (review?.changes.latestVersion ?? null) : null;
+  useEffect(() => {
+    if (!followingAgent || latestReview === null) return;
+    const frame = requestAnimationFrame(() => {
+      const marks = bodyRef.current?.querySelectorAll<HTMLElement>("[data-hunk-index]");
+      marks?.[marks.length - 1]?.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [followingAgent, latestReview]);
 
   let body: ReactNode;
   if (waitingForType) body = <ContentSkeleton />;
   else if (isTextKind(kind)) {
     if (text.isPending) body = <ContentSkeleton />;
     else if (text.isError) body = <LoadError onRetry={() => void text.refetch()} />;
-    else if (taskPath) body = <TaskFileBody {...bodyProps} mode={bodyMode} workspaceId={workspaceId} saveState={saveState} hold={hold} />;
-    else if (editing) body = <TextEditor label={`Edit ${displayName(node, tree)}`} value={textValue} onSave={() => void save()} onChange={(next) => setDraftText(crlf ? next.replace(/\r?\n/g, "\r\n") : next)} />;
+    else if (liveMode === "resync") body = <ContentSkeleton />;
+    else if (taskPath)
+      body = (
+        <TaskFileBody
+          {...bodyProps}
+          mode={bodyMode}
+          workspaceId={workspaceId}
+          // Property changes needn't wait for a live description: its room merges them.
+          saveState={livePage && versionsState === "saved" ? "saved" : versionsState}
+          hold={hold}
+          sourceLocked={sourceLocked}
+          sourceNotice={sourceLocked ? <SourceReadOnlyNotice people={roomPeople} onSwitch={() => setBodyMode("rich")} className="-mx-10 mb-3.5 px-10" /> : null}
+        />
+      );
+    else if (editing)
+      body = (
+        <>
+          {sourceLocked ? <SourceReadOnlyNotice people={roomPeople} onSwitch={() => setBodyMode("rich")} className="px-7" /> : null}
+          <TextEditor
+            label={`Edit ${displayName(node, tree)}`}
+            value={textValue}
+            readOnly={sourceLocked}
+            onSave={() => void save()}
+            onChange={(next) => setDraftText(crlf ? next.replace(/\r?\n/g, "\r\n") : next)}
+          />
+        </>
+      );
     else if (kind === "markdown") body = <MarkdownBody {...bodyProps} />;
     else if (kind === "csv" || kind === "tsv") body = <SheetBody {...bodyProps} />;
     else body = <CodeView text={textValue} hunks={hunks} />;
@@ -546,6 +640,8 @@ function FileEditor({
         className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"}
         trailing={
           <>
+            {/* Who's here, and the follow chip (the live view). */}
+            <DocPresence nodeId={node.id} room={live?.room ?? null} />
             {editable ? (
               <SaveStatus status={saveState} onRetry={conflict || hold ? undefined : () => void save()} />
             ) : null}
@@ -594,6 +690,8 @@ function FileEditor({
           </Alert>
         </div>
       ) : null}
+      {livePage ? <LiveConnectionNotice snapshot={livePage.snapshot} className={roomy ? "pr-4 pl-7" : "pr-3 pl-4"} /> : null}
+      {livePage?.snapshot.draft ? <LiveDraftBar room={livePage.room} className="px-4 pb-2" /> : null}
       <div ref={bodyRef} className="flex min-h-0 flex-1 flex-col">
         {body}
       </div>
@@ -607,6 +705,7 @@ function FileEditor({
           onKeep={() => void keep()}
           rewinding={rewinding}
           keeping={keeping}
+          extra={keepAllExtra}
         />
       ) : null}
       <AlertDialog open={confirmDiscardNew} onOpenChange={setConfirmDiscardNew}>
@@ -625,6 +724,8 @@ function FileEditor({
               shortcut="mod+backspace"
               onClick={async () => {
                 setConfirmDiscardNew(false);
+                // Recorded first: once the file is gone, it can't be.
+                if (review) await recordFileReviews(workspaceId, [{ nodeId: node.id, version: review.changes.latestVersion, decision: "rewound", agent: review.changes.agent }]);
                 await actions.remove(node.id);
               }}
             >

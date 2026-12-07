@@ -7,7 +7,6 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { Kbd } from "@otterflo/ui/components/kbd";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
@@ -123,7 +122,8 @@ function ExportPanel({ api, onClose }: { api: DesignApi; onClose: () => void }) 
 
   const node = getNode(state, design.nodeId);
   const team = node ? byRoot.get(node.rootId) : undefined;
-  const link = urlIn(workspace.slug, at.file({ id: design.nodeId, name: design.name }));
+  // The design's own address: it opens full width in Design (contracts/web-addresses.md).
+  const link = urlIn(workspace.slug, at.design({ id: design.nodeId, name: design.name }));
 
   async function copyAsHtml() {
     const chosen = api.selection.artboard ? design.artboards.filter((artboard) => artboard.id === api.selection.artboard) : design.artboards;
@@ -143,7 +143,6 @@ function ExportPanel({ api, onClose }: { api: DesignApi; onClose: () => void }) 
         <span className="flex-1 text-xs text-muted-foreground">
           {ids.length} {ids.length === 1 ? "artboard" : "artboards"}
         </span>
-        <Kbd keys="escape" variant="quiet" size="sm" />
       </div>
 
       <div role="radiogroup" aria-label="Format" className="flex gap-1.5 px-3">

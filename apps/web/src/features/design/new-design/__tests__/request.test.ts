@@ -3,8 +3,8 @@ import { fillInstruction, folderTrail, parentPath, requestStatus, requestTaskInp
 
 const plan = {
   teamId: "team-1",
-  designName: "social-posts.design",
-  designPath: "/Marketing/Spring launch/social-posts.design",
+  designName: "Social posts",
+  designPath: "/Marketing/Spring launch/Social posts",
   reviewerId: "user-ps",
   agent: null,
   sources: [{ nodeId: "n1", name: "launch-plan.md", path: "/Marketing/Spring launch/launch-plan.md" }],
@@ -12,19 +12,20 @@ const plan = {
 
 describe("design requests", () => {
   it("titles the task after the design", () => {
+    expect(requestTitle("Social posts")).toBe("Design Social posts");
     expect(requestTitle("social-posts.design")).toBe("Design social-posts");
-    expect(requestTitle(".design")).toBe("Design untitled");
+    expect(requestTitle("  ")).toBe("Design untitled");
   });
 
   it("makes a task labeled design, with the reviewer and the design's path", () => {
     const input = requestTaskInput(plan);
     expect(input).toMatchObject({
       teamId: "team-1",
-      title: "Design social-posts",
+      title: "Design Social posts",
       status: "todo",
       labels: ["design"],
       reviewer: "user:user-ps",
-      design: "/Marketing/Spring launch/social-posts.design",
+      design: "/Marketing/Spring launch/Social posts",
     });
     expect(input.assignee).toBeUndefined();
     expect(input.description).toContain("/Marketing/Spring launch/launch-plan.md");
@@ -33,7 +34,7 @@ describe("design requests", () => {
   it("assigns an assistant on the task, and leaves an agent that runs to the run", () => {
     const assistant = requestTaskInput({ ...plan, agent: { id: "cursor", kind: "assistant" } });
     expect(assistant.assignee).toBe("agent:cursor");
-    expect(assistant.description).toMatch(/^Fill the design \/Marketing\/Spring launch\/social-posts\.design from \/Marketing\/Spring launch\/launch-plan\.md\./);
+    expect(assistant.description).toMatch(/^Fill the design \/Marketing\/Spring launch\/Social posts from \/Marketing\/Spring launch\/launch-plan\.md\./);
 
     const runner = requestTaskInput({ ...plan, agent: { id: "claude-code", kind: "runner" } });
     expect(runner.assignee).toBeUndefined();

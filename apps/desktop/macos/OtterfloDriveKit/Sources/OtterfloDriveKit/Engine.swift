@@ -45,12 +45,18 @@ public struct EngineItem: Equatable, Sendable {
     public var capabilities: EngineCapabilities?
     /// The display name of whoever changed it last, for Finder's "Last modified by".
     public var lastEditor: String?
+    /// The glyph Finder draws on a folder (contracts/desktop.md, "Marks and locks on the drive").
+    public var mark: FolderMark?
+    /// Otterflo's own: `capabilities` leave out what it can't do, and a change that reaches the
+    /// extension anyway is put back.
+    public var lock: ItemLock?
 
     public init(
         id: String, parentId: String?, name: String, kind: Kind, size: Int64? = nil,
         version: String, metadataVersion: String? = nil, created: Date? = nil, modified: Date? = nil,
         childCount: Int? = nil, syncState: SyncState = .upToDate, canWrite: Bool = true,
-        capabilities: EngineCapabilities? = nil, lastEditor: String? = nil
+        capabilities: EngineCapabilities? = nil, lastEditor: String? = nil, mark: FolderMark? = nil,
+        lock: ItemLock? = nil
     ) {
         self.id = id
         self.parentId = parentId
@@ -66,6 +72,8 @@ public struct EngineItem: Equatable, Sendable {
         self.canWrite = canWrite
         self.capabilities = capabilities
         self.lastEditor = lastEditor
+        self.mark = mark
+        self.lock = lock
     }
 
     public var fullVersion: EngineVersion { EngineVersion(content: version, metadata: metadataVersion) }
@@ -254,7 +262,8 @@ public protocol SyncEngine: AnyObject, Sendable {
     /// A soft delete in Otterflo, restorable from version history.
     func delete(id: String, baseVersion: EngineVersion) async throws
 
-    /// Whether a new item never syncs (`.DS_Store`, `.claude/settings.local.json`, swap files…).
+    /// Whether a new item never syncs (`.DS_Store`, `.claude/settings.local.json`, swap files…), or
+    /// is at a repo folder's path or in one, such as the app's link to the repo's clone.
     func isNeverSynced(parentId: String, name: String) async -> Bool
 
     /// Keeps `listener` until `stopFeed`: the caller may hold no other reference to it.
@@ -262,8 +271,10 @@ public protocol SyncEngine: AnyObject, Sendable {
     func stopFeed()
     func status() async -> EngineStatus
 
-    /// The workspace's repo folders (`/Development/web`): read only from the next item handed out,
-    /// and a folder holding one can't be renamed, moved or deleted. Returns whether they changed.
+    /// The workspace's repo folders (`/Development/web`): the drive leaves them out, with everything
+    /// in them, so the app's link to a clone outside the drive can take each one's path; a folder
+    /// holding one can't be renamed, moved or deleted (contracts/desktop.md, "Repo folders on a
+    /// drive"). Returns whether they changed.
     func setRepoFolders(_ paths: [String]) -> Bool
 }
 
@@ -277,7 +288,7 @@ public enum RepoPlace: Equatable, Sendable {
     case outside
     /// A folder with a repo folder inside it: it can't be renamed, moved or deleted.
     case holds
-    /// A repo folder, or in one: nothing can change.
+    /// A repo folder, or in one: left out of the drive (and nothing could change there).
     case inside
 
     /// `path` and `repos` are workspace paths (`/Development/web`), compared without regard to case.

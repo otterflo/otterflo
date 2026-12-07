@@ -44,9 +44,14 @@
 //! The extension reads each account's session token from the Keychain item `accounts::keychain`
 //! writes (service `com.otterflo.desktop.session`, account = user id, group
 //! `<team>.com.otterflo.desktop`), and the drive's details from `drives.json` (`shared`).
+//!
+//! `repos`: each drive's repo folders, cloned by the person's git outside the drive and linked in
+//! at their paths (`DriveRepos`, kept by `AppState` for every drive, real or stand-in).
 
+pub mod folder_files;
 pub mod links;
 pub mod provider;
+pub mod repos;
 pub mod shared;
 pub mod space;
 

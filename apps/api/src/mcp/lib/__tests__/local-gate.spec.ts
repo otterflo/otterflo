@@ -19,8 +19,8 @@ function fakeApprovals(outcome: LocalOutcome = { status: 'waiting', approvalId: 
   const calls: string[] = [];
   const approvals = {
     nobodyAnswering: async () => nobody,
-    createLocalCard: async (_s: LocalSession, tool: string) => {
-      calls.push(`card ${tool}`);
+    createLocalCard: async (_s: LocalSession, tool: string, _args: unknown, _digest: string, card?: { title: string } | null) => {
+      calls.push(card ? `card ${tool}: ${card.title}` : `card ${tool}`);
       return { approvalId: 'a-1', expiresAt: EXPIRES };
     },
     holdLocal: async (input: { approvalId: string; progress?: unknown }) => {
@@ -35,10 +35,22 @@ function fakeApprovals(outcome: LocalOutcome = { status: 'waiting', approvalId: 
   return { approvals, calls };
 }
 
-function gate(approvals: McpApprovalsService, options: { era?: 'legacy' | 'modern'; form?: boolean; url?: boolean } = {}) {
+function gate(
+  approvals: McpApprovalsService,
+  options: {
+    era?: 'legacy' | 'modern';
+    form?: boolean;
+    url?: boolean;
+    rules?: Record<string, 'allowed' | 'ask' | 'off'>;
+    describe?: ConstructorParameters<typeof LocalToolGate>[0]['describe'];
+    callRules?: ConstructorParameters<typeof LocalToolGate>[0]['callRules'];
+  } = {},
+) {
   return new LocalToolGate({
     session,
-    rules: { write_file: 'ask', restore_version: 'off', read_file: 'allowed' },
+    rules: options.rules ?? { write_file: 'ask', restore_version: 'off', read_file: 'allowed' },
+    describe: options.describe,
+    ...(options.callRules ? { callRules: options.callRules } : {}),
     approvals,
     signal: new AbortController().signal,
     era: options.era ?? 'modern',
@@ -108,5 +120,37 @@ describe("a local session's rules", () => {
       'Nobody is answering approvals for Claude Code on Alex’s Mac right now, so write_file did not run.',
     );
     expect(quiet.calls).toEqual([]);
+  });
+
+  // contracts/product-api.md, "Pin, archive and delete".
+  it("names the chat on delete_chat's card and in the terminal, and Full access never skips it", async () => {
+    const { approvals, calls } = fakeApprovals();
+    const describe = async (tool: string, input: Record<string, unknown>) =>
+      tool !== 'delete_chat' ? null : input.chatId === 'gone' ? ('refused' as const) : { title: 'Delete “Q3 plan”, shared with 2 people', details: 'Claude Code wants to delete “Q3 plan” for everyone.' };
+    const local = gate(approvals, { form: true, rules: { '*': 'allowed' }, describe });
+    const asked = (await local.check('delete_chat', false, { chatId: 'c-1' }, ctx())) as { inputRequests?: Record<string, { params?: { message?: string } }> };
+    expect(JSON.stringify(asked.inputRequests)).toContain('Otterflo: Delete “Q3 plan”, shared with 2 people? (delete_chat)');
+    expect(calls).toEqual(['card delete_chat: Delete “Q3 plan”, shared with 2 people']);
+    // No such chat (or not theirs to delete): nothing to ask about, and the tool refuses it itself.
+    expect(await local.check('delete_chat', false, { chatId: 'gone' }, ctx())).toBeNull();
+    // Other tools keep their usual words (and here, Full access).
+    expect(await local.check('write_file', false, args, ctx())).toBeNull();
+    expect(calls).toHaveLength(1);
+  });
+
+  // contracts/agent-swarms.md, "Approvals": a local agent's start_helpers follows its connection's rule, with the start's own card.
+  it("cards a local agent's start with what it would start, and refuses one that can't start before asking", async () => {
+    const { approvals, calls } = fakeApprovals();
+    const start = { title: 'Start 2 agents?', details: 'Up to $3.00 and 30 minutes.', card: { kind: 'start', start: { helpers: [] }, forced: null } };
+    const refusal = { isError: true, content: [{ type: 'text' as const, text: 'helpers must list 1 to 8 helpers.' }] };
+    const local = gate(approvals, {
+      rules: {},
+      callRules: async (tool, input) => (tool !== 'start_helpers' ? null : Array.isArray(input.helpers) && input.helpers.length ? { card: start } : { refusal }),
+    });
+    expect(await local.check('start_helpers', false, { helpers: [] }, ctx())).toEqual(refusal);
+    expect(calls).toEqual([]);
+    const waiting = await local.check('start_helpers', false, { helpers: [{ title: 'Copy', instructions: 'Write it.' }] }, ctx());
+    expect(JSON.parse((waiting as { content: Array<{ text: string }> }).content[0]!.text)).toMatchObject({ status: 'waiting' });
+    expect(calls).toEqual(['card start_helpers: Start 2 agents?', 'hold a-1']);
   });
 });

@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config";
 const src = fileURLToPath(new URL("./src", import.meta.url));
 const uiSrc = fileURLToPath(new URL("../../packages/ui/src", import.meta.url));
 const designSrc = fileURLToPath(new URL("../../packages/design/src/index.ts", import.meta.url));
+const stepNames = fileURLToPath(new URL("../../packages/agent-registry/step-names.js", import.meta.url));
 const require = createRequire(import.meta.url);
 // Hugeicons' ESM entry re-exports each of its ~6,000 icons from a file of its own, so every test
 // file that touches an icon loaded thousands of modules (over half a second each, more under
@@ -20,13 +21,15 @@ export default defineConfig({
       { find: /^@otterflo\/ui\/(components|lib|hooks)\//, replacement: `${uiSrc}/$1/` },
       // @otterflo/design from its source, as in vite.config.ts.
       { find: /^@otterflo\/design$/, replacement: designSrc },
+      { find: /^@otterflo\/agent-registry\/step-names$/, replacement: stepNames },
       { find: /^@hugeicons\/core-free-icons$/, replacement: hugeicons },
     ],
   },
   test: {
     // The data layer is plain TypeScript; tests inject fakes for fetch, timers and WebSocket.
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    // packages/ui and packages/agent-registry have no test runner of their own: their tests run here, with the app's.
+    include: ["src/**/*.test.ts", "../../packages/ui/src/**/__tests__/*.test.ts", "../../packages/agent-registry/__tests__/*.test.ts"],
     setupFiles: ["./vitest.setup.ts"],
   },
 });

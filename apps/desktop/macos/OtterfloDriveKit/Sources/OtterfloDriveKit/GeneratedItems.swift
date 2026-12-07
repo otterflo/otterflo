@@ -11,9 +11,10 @@ import Foundation
 // the item as it is and its content fetched again, a delete is rejected (the system puts the item
 // back). They never reach the sync engine or Otterflo.
 //
-// The repo folders the app shares beside them (`repos.json`) go to the engine, which makes them
-// read only; when they change, the working set's anchor expires, so the system lists the drive
-// again with the new capabilities.
+// The repo folders the app shares beside them (`repos.json`) go to the engine, which leaves them
+// out of the drive so the app's link to each repo's clone can take its path (contracts/desktop.md,
+// "Repo folders on a drive"); when they change, the working set's anchor expires, so the system
+// lists the drive again: new repo folders go, and ones no longer repos come back.
 
 /// Generated items' ids: `generated:<path>` (`generated:.codex/config.toml`), never a node id.
 public enum GeneratedIds {
@@ -130,29 +131,34 @@ public struct GeneratedFiles: Sendable {
 }
 
 /// The working set's anchor with what the generated files and the repo folders were when it was
-/// handed out: `g1.<generated>.<repos>.<engine cursor>`. An anchor without them (from before)
-/// counts as having seen no generated file and no repo folder.
+/// handed out: `g2.<generated>.<repos>.<engine cursor>`. An anchor without them (from before)
+/// counts as having seen no generated file and no repo folder. `g2` says its items came with their
+/// marks and locks (contracts/desktop.md, "Marks and locks on the drive"); an anchor from before
+/// them (`g1`, or none) expires once, so the system lists the drive again and every item takes them.
 public struct GeneratedAnchor: Equatable, Sendable {
     public var generated: String?
     public var repos: String
     public var inner: String
+    /// Handed out with marks and locks.
+    public var marked: Bool
 
-    public init(generated: String?, repos: String, inner: String) {
+    public init(generated: String?, repos: String, inner: String, marked: Bool = true) {
         self.generated = generated
         self.repos = repos
         self.inner = inner
+        self.marked = marked
     }
 
     public init(decoding text: String) {
         let parts = text.split(separator: ".", maxSplits: 3, omittingEmptySubsequences: false)
-        if parts.count == 4, parts[0] == "g1", parts[1].allSatisfy(\.isHexDigit), parts[2].allSatisfy(\.isHexDigit) {
-            self.init(generated: String(parts[1]), repos: String(parts[2]), inner: String(parts[3]))
+        if parts.count == 4, parts[0] == "g2" || parts[0] == "g1", parts[1].allSatisfy(\.isHexDigit), parts[2].allSatisfy(\.isHexDigit) {
+            self.init(generated: String(parts[1]), repos: String(parts[2]), inner: String(parts[3]), marked: parts[0] == "g2")
         } else {
-            self.init(generated: nil, repos: "", inner: text)
+            self.init(generated: nil, repos: "", inner: text, marked: false)
         }
     }
 
-    public var encoded: String { "g1.\(generated ?? "").\(repos).\(inner)" }
+    public var encoded: String { "\(marked ? "g2" : "g1").\(generated ?? "").\(repos).\(inner)" }
 }
 
 /// The sync engine with the generated items added at the drive's root, and the repo folders the
@@ -180,6 +186,18 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
         return snapshot
     }
 
+    /// What the drive does with repo folders, in their fingerprint: when it changes, an anchor from
+    /// before counts as having seen other repo folders, so the system lists the drive again. `linked`
+    /// (0.7.0): left out of the drive for a link to a clone ("Repo folders on a drive"); before it,
+    /// read-only folders, whose anchors held the paths alone. Without it, a drive whose repos
+    /// didn't change kept the old empty folders after the upgrade, and the links never came.
+    static let repoFoldersMode = "linked"
+
+    /// The fingerprint of `repos` (sorted, lowercased) in this mode; empty for none.
+    static func repoFingerprint(_ repos: [String]) -> String {
+        repos.isEmpty ? "" : GeneratedFiles.digest(([repoFoldersMode] + repos).joined(separator: "\n"))
+    }
+
     /// Hands the app's repo folders to the engine when they changed; their fingerprint, empty for none.
     @discardableResult
     func applyRepoFolders() -> String {
@@ -190,7 +208,7 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
             return appliedRepos != repos
         }
         if changed { _ = inner.setRepoFolders(repos) }
-        return repos.isEmpty ? "" : GeneratedFiles.digest(repos.joined(separator: "\n"))
+        return Self.repoFingerprint(repos)
     }
 
     // MARK: Items
@@ -233,8 +251,9 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
     public func changes(since cursor: String) async throws -> EngineChanges {
         let anchor = GeneratedAnchor(decoding: cursor)
         let repos = applyRepoFolders()
-        // New repo folders change what many items may do: the system lists the drive again.
-        guard anchor.repos == repos else { throw EngineError.cursorExpired }
+        // New repo folders change what the drive holds, and items listed before marks and locks
+        // lack them: the system lists the drive again.
+        guard anchor.repos == repos, anchor.marked else { throw EngineError.cursorExpired }
         var changes = try await inner.changes(since: anchor.inner)
         let snapshot = snapshot()
         if anchor.generated != snapshot.fingerprint {
@@ -293,7 +312,9 @@ public final class GeneratedEngine: SyncEngine, @unchecked Sendable {
     }
 
     public func isNeverSynced(parentId: String, name: String) async -> Bool {
-        await inner.isNeverSynced(parentId: parentId, name: name)
+        // The app may have just listed a repo folder, and makes its link next.
+        applyRepoFolders()
+        return await inner.isNeverSynced(parentId: parentId, name: name)
     }
 
     public func startFeed(listener: EngineFeedListener) { inner.startFeed(listener: listener) }

@@ -101,6 +101,7 @@ describe('the Inbox reviews (e2e)', () => {
       kind: 'chat',
       taskId: null,
       chatId,
+      path: null,
       agent: { id: 'otterflo', name: 'Otterflo' },
       status: 'finished',
       finishedAt: expect.any(String),
@@ -111,6 +112,7 @@ describe('the Inbox reviews (e2e)', () => {
       doneAt: null,
       reviewedAt: null,
       handledAt: null,
+      routine: null,
     });
     const report = await nodeAt('/General/report.md');
     const notes = await nodeAt('/General/notes.md');

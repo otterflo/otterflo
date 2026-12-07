@@ -214,11 +214,11 @@ MKT_TEAM=$(get '[t["id"] for t in d if t["name"] == "Marketing"][0]')
 
 api POST "/v1/workspaces/$WS/projects" "{\"teamId\":\"$MKT_TEAM\",\"name\":\"Spring launch\"}"
 [ "$STATUS" = 201 ] || fail "create project"; PROJECT=$(get 'd["id"]')
-st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/project.md')"
+st GET "/v1/resolve?path=$(urlpath '/Marketing/projects/Spring launch/project.md')"
 [ "$STATUS" = 200 ] || fail "project.md was written"
-st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/tasks')"
+st GET "/v1/resolve?path=$(urlpath '/Marketing/projects/Spring launch/tasks')"
 [ "$STATUS" = 200 ] && [ "$(get 'd["kind"]')" = folder ] || fail "tasks/ folder was created"
-ok "create project: /Marketing/Spring launch/ with project.md and tasks/"
+ok "create project: /Marketing/projects/Spring launch/ with project.md and tasks/"
 
 api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"projectId\":\"$PROJECT\",\"title\":\"Draft launch emails\"}"
 [ "$STATUS" = 201 ] || fail "create task"; TASK=$(get 'd["id"]'); TASK_PATH=$(get 'd["path"]')
@@ -370,7 +370,7 @@ if [ "${SMOKE_OPENCODE:-0}" != 1 ]; then
 elif [ "${SMOKE_SANDBOX:-docker}" = docker ] && ! docker image inspect "$OPENCODE_IMAGE" >/dev/null 2>&1; then
   echo "  skip  OpenCode in a sandbox: build its image first (make sandbox-image)"
 else
-  NOTES="/Marketing/Spring launch/notes-from-opencode.md"
+  NOTES="/Marketing/projects/Spring launch/notes-from-opencode.md"
   stop_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
   trap 'stop_model; rm -rf "$work"' EXIT
   stop_model
@@ -420,11 +420,11 @@ else
   [ "$(get 'd["status"]')" = finished ] || fail "OpenCode finishes the task (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
   [ "$asked" = " shell write_file" ] || fail "the approval cards were: $asked"
   ok "approve the cards:$asked (each expires if nobody answers); the sandbox had a network of its own"
-  [ "$(get '"/Marketing/Spring launch/hello.txt" in d["changedFiles"]')" = True ] || fail "the run changed hello.txt"
+  [ "$(get '"/Marketing/projects/Spring launch/hello.txt" in d["changedFiles"]')" = True ] || fail "the run changed hello.txt"
   [ "$(get 'd["usage"]["inputTokens"] > 0')" = True ] || fail "the model proxy counted tokens"
   ok "OpenCode finished: $(get 'd["summary"]') ($(get 'd["usage"]["inputTokens"]') tokens in, counted by the model proxy)"
 
-  st GET "/v1/resolve?path=$(urlpath '/Marketing/Spring launch/hello.txt')"
+  st GET "/v1/resolve?path=$(urlpath '/Marketing/projects/Spring launch/hello.txt')"
   [ "$STATUS" = 200 ] || fail "hello.txt was saved back"; st GET "/v1/nodes/$(get 'd["id"]')/content"
   grep -q 'hello from the sandbox' "$work/body" || fail "hello.txt holds what the agent wrote"
   st GET "/v1/resolve?path=$(urlpath "$NOTES")"
@@ -462,7 +462,7 @@ elif [ "$($compose exec -T runner printenv MODEL_PROXY_ANTHROPIC_URL 2>/dev/null
   echo "  skip  Claude Code in a sandbox: start the stack with MODEL_PROXY_ANTHROPIC_URL=$SCRIPTED_ANTHROPIC make up"
 else
   # A project of its own, so its hello.txt is new even after the OpenCode run.
-  CC_FOLDER="/Marketing/Claude Code check"
+  CC_FOLDER="/Marketing/projects/Claude Code check"
   CC_NOTES="$CC_FOLDER/notes-from-claude-code.md"
   stop_anthropic() { $compose exec -T app pkill -f scripted-anthropic.mjs >/dev/null 2>&1 || true; }
   trap 'stop_anthropic; rm -rf "$work"' EXIT
@@ -511,14 +511,14 @@ else
 fi
 
 # --- The built-in agent in a sandbox, over ACP, against the scripted model ----------------------
-# Opt in with SMOKE_BUILTIN=1. It needs the built-in agent's image (make sandbox-image-otterflo-agent)
-# (make sandbox-image-otterflo-agent). Two chat messages: the agent asks to save a note each
+# Opt in with SMOKE_BUILTIN=1. It needs the built-in agent's image (make sandbox-image-agent)
+# (make sandbox-image-agent). Two chat messages: the agent asks to save a note each
 # time, through the workspace's MCP tools; the first card is allowed, the second denied.
-BUILTIN_IMAGE=otterflo-sandbox:otterflo-agent-$(version_of OTTERFLO_AGENT_VERSION)
+BUILTIN_IMAGE=otterflo-sandbox:agent-$(version_of OTTERFLO_AGENT_VERSION)
 if [ "${SMOKE_BUILTIN:-0}" != 1 ]; then
   echo "  skip  the built-in agent in a sandbox (opt in with SMOKE_BUILTIN=1)"
 elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
-  echo "  skip  the built-in agent in a sandbox: build its image first (make sandbox-image-otterflo-agent)"
+  echo "  skip  the built-in agent in a sandbox: build its image first (make sandbox-image-agent)"
 else
   BUILTIN_NOTES="/Marketing/notes-from-otterflo.md"
   stop_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
@@ -581,6 +581,69 @@ else
   stop_model
 fi
 
+# --- Agents a run starts: a lead on a task starts an agent, waits holding nothing, and wakes ------
+# Opt in with SMOKE_SWARM=1. It needs the built-in agent's image (make sandbox-image-agent). The
+# scripted model plays both sides (SCRIPTED_SWARM): the lead, offered start_helpers, starts one
+# agent in the folder below and calls wait_for_helpers, and its turn ends; the runner parks it; the
+# agent, in a sandbox of its own, saves a note there; its end wakes the lead, which answers and
+# finishes. Its cards (start_helpers, and the note's write_file) are allowed as they come. No paid
+# calls (contracts/agent-swarms.md, "Waiting and waking").
+if [ "${SMOKE_SWARM:-0}" != 1 ]; then
+  echo "  skip  agents a run starts (opt in with SMOKE_SWARM=1)"
+elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
+  echo "  skip  agents a run starts: build the built-in agent's image first (make sandbox-image-agent)"
+else
+  SWARM_FOLDER="/Marketing/agents-smoke"
+  stop_swarm_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
+  trap 'stop_swarm_model; rm -rf "$work"' EXIT
+  stop_swarm_model
+  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_SWARM=$SWARM_FOLDER" app node /repo/sandbox/fixtures/scripted-model.mjs
+  api POST "/v1/workspaces/$WS/model-providers" "{\"provider\":\"openai-compatible\",\"label\":\"Scripted\",\"baseUrl\":\"$MODEL_URL\",\"models\":[\"scripted-model\"]}"
+  [ "$STATUS" = 201 ] || fail "add the scripted model for the agents"; SWARM_PROVIDER=$(get 'd["id"]')
+  api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"title\":\"Notes from an agent\"}"
+  [ "$STATUS" = 201 ] || fail "create the lead's task"; SWARM_TASK=$(get 'd["id"]')
+  api POST "/v1/tasks/$SWARM_TASK/runs?workspaceId=$WS" '{"agent":"otterflo","model":{"provider":"openai-compatible","id":"scripted-model"}}'
+  [ "$STATUS" = 201 ] || fail "start the lead on $SWARM_TASK"; SWARM_LEAD=$(get 'd["id"]')
+
+  # Allows the lead's cards and its agent's (grouped under the lead), and waits for the lead to end.
+  asked=""
+  for _ in $(seq 1 300); do
+    api GET "/v1/workspaces/$WS/approvals?status=pending"
+    for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$SWARM_LEAD"'" or (a.get("lead") or {}).get("runId") == "'"$SWARM_LEAD"'")'); do
+      asked="$asked $(get '[a["tool"] for a in d if a["id"] == "'"$id"'"][0]')"
+      api POST "/v1/approvals/$id" '{"decision":"allow_once"}'
+      [ "$STATUS" = 200 ] || fail "allow a card of the lead's or its agent's"
+    done
+    api GET "/v1/runs/$SWARM_LEAD"
+    case "$(get 'd["status"]')" in finished|failed|stopped) break ;; esac
+    sleep 1
+  done
+  [ "$(get 'd["status"]')" = finished ] || fail "the lead finishes (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
+  [ "$asked" = " start_helpers write_file" ] || fail "the cards were:$asked"
+  [ "$(get 'd["swarm"]["counts"]["finished"]')" = 1 ] || fail "the lead's one agent finished"
+  ok "the lead started an agent after its card, and finished: $(get 'd["summary"]')"
+
+  api GET "/v1/runs/$SWARM_LEAD/helpers"
+  [ "$STATUS" = 200 ] && [ "$(get 'len(d["helpers"])')" = 1 ] || fail "the lead's agents"
+  SWARM_HELPER=$(get 'd["helpers"][0]["helper"]'); SWARM_HELPER_RUN=$(get 'd["helpers"][0]["run"]["id"]')
+  [ "$(get 'd["helpers"][0]["state"]')" = finished ] || fail "$SWARM_HELPER finished"
+  api GET "/v1/tasks/$SWARM_HELPER?workspaceId=$WS"
+  [ "$(get 'd["parent"]["id"]')" = "$SWARM_TASK" ] || fail "$SWARM_HELPER's parent is $SWARM_TASK"
+  st GET "/v1/resolve?path=$(urlpath "$SWARM_FOLDER/notes.md")"
+  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = Otterflo ] || fail "the agent saved its note as Otterflo"
+  runner_logged "Run $SWARM_HELPER_RUN: starting otterflo" || fail "the runner ran $SWARM_HELPER_RUN in a sandbox"
+  ok "its agent $SWARM_HELPER (parent $SWARM_TASK) ran in its own sandbox and saved $SWARM_FOLDER/notes.md"
+
+  # The lead's own events: it parked while its agent worked, holding nothing, and was woken.
+  curl -sS -o "$work/events" -b "$jar" -H "Origin: $WEB" --max-time 20 "$API/v1/runs/$SWARM_LEAD/events?since=0" || true
+  grep -q '^event: run.parked$' "$work/events" && grep -q '^event: run.waiting_helpers$' "$work/events" && grep -q '^event: run.woken$' "$work/events" \
+    || fail "the lead parked and was woken (run.parked, run.waiting_helpers and run.woken in its events)"
+  ok "the lead parked while its agent worked, and the agent's end woke it"
+
+  api DELETE "/v1/workspaces/$WS/model-providers/$SWARM_PROVIDER"
+  stop_swarm_model
+fi
+
 # --- Otterflo Cloud's models: the built-in agent through a fake model gateway ---------------------
 # Opt in with SMOKE_CLOUD_MODELS=1. It needs the built-in agent's image, the server linked to the
 # fake cloud with `models` on (a server admin pastes a fake key, such as ofck_test_dev_0001, in
@@ -592,7 +655,7 @@ fi
 if [ "${SMOKE_CLOUD_MODELS:-0}" != 1 ]; then
   echo "  skip  a run on Otterflo Cloud's models (opt in with SMOKE_CLOUD_MODELS=1)"
 elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
-  echo "  skip  a run on Otterflo Cloud's models: build the built-in agent's image first (make sandbox-image-otterflo-agent)"
+  echo "  skip  a run on Otterflo Cloud's models: build the built-in agent's image first (make sandbox-image-agent)"
 elif api GET /v1/server/cloud && [ "$(get 'd["status"] == "linked" and d["services"]["models"]["state"] == "ok"')" != True ]; then
   echo "  skip  a run on Otterflo Cloud's models: link the server with models on first (a server admin pastes ofck_test_dev_0001 in Settings › Otterflo Cloud)"
 elif api GET "/v1/workspaces/$WS/model-providers" && [ "$(get '[p["id"] for p in d] == ["cloud"]')" != True ]; then

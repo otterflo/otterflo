@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiConflictResponse,
@@ -16,7 +16,8 @@ import { CurrentActor } from '../../auth/decorators/current-actor.decorator.js';
 import type { Actor } from '../../auth/lib/actor.js';
 import { ErrorResponse } from '../../common/dto/common.dto.js';
 import { TaskWorkspaceQueryDto } from '../../tasks/dto/tasks.dto.js';
-import { CreateRepoMountDto, RepoMountDto, TaskBranchDto, UpdateRepoMountDto } from '../dto/github.dto.js';
+import { CreateRepoMountDto, RepoMountDto, SetWatchDto, TaskBranchDto, UpdateRepoMountDto, WatchDto } from '../dto/github.dto.js';
+import { GithubBranchesService } from '../services/github-branches.service.js';
 import { RepoMountsService } from '../services/repo-mounts.service.js';
 import { RepoReadsService } from '../services/repo-reads.service.js';
 
@@ -101,12 +102,33 @@ export class ReposController {
 @ApiBearerAuth()
 @Controller('v1/tasks')
 export class TaskPullRequestsController {
-  constructor(private readonly reads: RepoReadsService) {}
+  constructor(
+    private readonly reads: RepoReadsService,
+    private readonly branches: GithubBranchesService,
+  ) {}
 
   @Get(':taskId/pull-requests')
-  @ApiOperation({ summary: "A task's branches and pull requests", description: 'For whoever can see the task, by repo, with commits ahead of the base and the checks on the head.' })
+  @ApiOperation({
+    summary: "A task's branches and pull requests",
+    description: 'For whoever can see the task, by repo, with commits ahead of the base, the checks on the head and the watch.',
+  })
   @ApiOkResponse({ type: TaskBranchDto, isArray: true })
   list(@CurrentActor() actor: Actor, @Param('taskId') taskId: string, @Query() query: TaskWorkspaceQueryDto): Promise<TaskBranchDto[]> {
     return this.reads.taskBranches(actor, taskId, query.workspaceId);
+  }
+
+  @Put(':taskId/branches/:mountId/watch')
+  @ApiOperation({ summary: "Watch a task's pull request, or stop", description: "The task's person (who started its branch, or its latest run), owners and admins." })
+  @ApiOkResponse({ type: WatchDto })
+  @ApiForbiddenResponse({ type: ErrorResponse })
+  @ApiNotFoundResponse({ type: ErrorResponse })
+  watch(
+    @CurrentActor() actor: Actor,
+    @Param('taskId') taskId: string,
+    @Param('mountId') mountId: string,
+    @Query() query: TaskWorkspaceQueryDto,
+    @Body() body: SetWatchDto,
+  ): Promise<WatchDto> {
+    return this.branches.watchTask(actor, taskId, mountId, body.on, query.workspaceId);
   }
 }

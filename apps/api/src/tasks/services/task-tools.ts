@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import type { Actor } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { AppError } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { ToolError } from '../../mcp/lib/paths.js';
@@ -37,7 +38,7 @@ export interface CreateTaskInput {
   reviewer?: string | null;
   labels?: string[];
   due?: string | null;
-  /** A .design folder's path. */
+  /** A design folder's path. */
   design?: string | null;
 }
 
@@ -65,6 +66,7 @@ const RUN_STATUS_TEXT: Record<string, string> = {
   queued: 'waiting to start',
   running: 'working',
   waiting_approval: 'waiting for an approval',
+  waiting_helpers: 'waiting for the agents it started',
   finished: 'finished',
   failed: 'failed',
   stopped: 'stopped',
@@ -106,6 +108,8 @@ export class TaskTools {
     private readonly actor: Actor,
     readonly agent: ActingAgent,
     readonly workspaceId: string,
+    /** Each task's link in the app (`url`), so an agent can link the tasks it mentions. */
+    private readonly links?: WorkspaceLinksSource,
   ) {}
 
   private get acting() {
@@ -253,12 +257,15 @@ export class TaskTools {
   }
 
   private async names() {
-    const teams = new Map((await this.allTeams()).map((team) => [team.id, team.name]));
-    const projects = new Map((await this.projects.list(this.actor, this.workspaceId)).map((project) => [project.id, project.name]));
-    return { teams, projects };
+    const [teams, projects, links] = await Promise.all([
+      this.allTeams().then((all) => new Map(all.map((team) => [team.id, team.name]))),
+      this.projects.list(this.actor, this.workspaceId).then((all) => new Map(all.map((project) => [project.id, project.name]))),
+      linksFrom(this.links),
+    ]);
+    return { teams, projects, links };
   }
 
-  private summary(task: TaskSummaryDto, names: { teams: Map<string, string>; projects: Map<string, string> }) {
+  private summary(task: TaskSummaryDto, names: { teams: Map<string, string>; projects: Map<string, string>; links: WorkspaceLinks | null }) {
     return {
       id: task.id,
       title: task.title,
@@ -269,11 +276,15 @@ export class TaskTools {
       labels: task.labels,
       due: task.due,
       ...(task.design ? { design: task.design } : {}),
+      // The task whose run started this one's agent (contracts/agent-swarms.md, "Task").
+      ...(task.parent ? { parent: task.parent.id } : {}),
       team: task.teamId ? (names.teams.get(task.teamId) ?? null) : null,
       project: task.projectId ? (names.projects.get(task.projectId) ?? null) : null,
       path: task.path,
       ...(task.error ? { error: task.error } : {}),
       ...(task.running ? { running: `${task.running.agentName} for ${task.running.startedFor}` } : {}),
+      // A file without an ID has no task page.
+      ...(names.links && task.id ? { url: names.links.task({ id: task.id, title: task.title }) } : {}),
     };
   }
 
@@ -321,8 +332,8 @@ export class TaskToolsFactory {
     private readonly access: TaskAccessService,
   ) {}
 
-  for(actor: Actor, agent: ActingAgent, workspaceId: string): TaskTools {
+  for(actor: Actor, agent: ActingAgent, workspaceId: string, links?: WorkspaceLinksSource): TaskTools {
     if (!isUuid(workspaceId)) throw new ToolError('This session has no workspace.');
-    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId);
+    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId, links);
   }
 }

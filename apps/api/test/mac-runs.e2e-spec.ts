@@ -162,18 +162,30 @@ describe("a person's Mac (e2e)", () => {
     expect(context.mcp.url).toMatch(/\/v1\/runner\/mcp$/);
     expect(context.mcp.token).toMatch(/^ofr_/);
 
-    // Its usage is the person's plan: tokens as reported, never money.
+    // Its usage is the person's plan: tokens as reported, never money. Its agent's thinking, plan
+    // and the paths its steps work on come too.
     const events = [
       { seq: 1, type: 'run.started', data: {} },
       { seq: 2, type: 'message.delta', data: { text: 'Done.' } },
+      { seq: 3, type: 'thought.delta', data: { text: 'The search page first.' } },
+      { seq: 4, type: 'plan.updated', data: { entries: [{ content: 'Fix search.md', status: 'completed' }] } },
+      { seq: 5, type: 'step.started', data: { stepId: 't1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit search.md', paths: ['/Engineering/search.md'] } },
+      { seq: 6, type: 'step.finished', data: { stepId: 't1', status: 'ok', summary: 'Done', paths: ['/Engineering/search.md'] } },
       {
-        seq: 3,
+        seq: 7,
         type: 'run.finished',
         data: { status: 'finished', summary: 'Done.', usage: { inputTokens: 1200, outputTokens: 300, costCents: 412 }, changedFiles: ['/Engineering/search.md'], conflicts: [] },
       },
     ];
     expect((await call(lease, 'POST', `/v1/runner/runs/${started.id}/events`, { events })).status).toBe(202);
     expect(await ended(started.id)).toMatchObject({ status: 'finished', usage: { inputTokens: 1200, outputTokens: 300, costCents: 0 }, changedFiles: ['/Engineering/search.md'] });
+    const stored = (await t.db.query(`SELECT type, data FROM run_events WHERE run_id = $1 AND seq BETWEEN 3 AND 6 ORDER BY seq`, [started.id])).rows;
+    expect(stored).toEqual([
+      { type: 'thought.delta', data: { text: 'The search page first.' } },
+      { type: 'plan.updated', data: { entries: [{ content: 'Fix search.md', status: 'completed' }] } },
+      { type: 'step.started', data: { stepId: 't1', tool: { name: 'edit', server: 'sandbox' }, title: 'Edit search.md', paths: ['/Engineering/search.md'] } },
+      { type: 'step.finished', data: { stepId: 't1', status: 'ok', summary: 'Done', paths: ['/Engineering/search.md'] } },
+    ]);
 
     // A chat message's run goes there too, and the chat keeps the agent, not where.
     const chat = (await casey.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Flaky tests' }).expect(201)).body.id as string;

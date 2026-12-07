@@ -3,7 +3,7 @@ import type { RunKind, RunStatus } from "@/features/chats/run-types";
 
 /*
  * The Inbox's own endpoints (contracts/product-api.md, "Inbox"): the person's reviews, one per run
- * of theirs that changed files or put a task in review, and Mark all done with its undo. Their
+ * of theirs that changed files (a fix run's included) or put a task in review, and Mark all done with its undo. Their
  * approvals come from the approvals list (features/chats/api.ts).
  */
 
@@ -22,6 +22,8 @@ export interface InboxReview {
   kind: RunKind;
   taskId: string | null;
   chatId: string | null;
+  /** A fix run's file (contracts/agent-runs.md, "Fix with agent"): it opens in the run sheet. Null for other runs. */
+  path: string | null;
   agent: { id: string; name: string };
   status: RunStatus;
   finishedAt: string | null;
@@ -37,6 +39,38 @@ export interface InboxReview {
   reviewedAt: string | null;
   /** The earlier of the two; null while the review is open. */
   handledAt: string | null;
+  /**
+   * For a routine's result the person holds (contracts/routines.md, "Keeper"): the routine, its lane,
+   * the deadline and the backup who gets it then. Null for every other review.
+   */
+  routine: InboxReviewRoutine | null;
+}
+
+export interface InboxReviewRoutine {
+  id: string;
+  name: string;
+  lane: string | null;
+  dueAt: string | null;
+  late: boolean;
+  backup: { userId: string; name: string } | null;
+}
+
+function parseReviewRoutine(value: unknown): InboxReviewRoutine | null {
+  if (!value || typeof value !== "object") return null;
+  const data = value as Data;
+  const id = str(data.id);
+  const name = str(data.name);
+  if (!id || !name) return null;
+  const backup = data.backup && typeof data.backup === "object" ? (data.backup as Data) : null;
+  const backupId = str(backup?.userId);
+  return {
+    id,
+    name,
+    lane: str(data.lane),
+    dueAt: str(data.dueAt),
+    late: data.late === true,
+    backup: backupId ? { userId: backupId, name: str(backup?.name) ?? "" } : null,
+  };
 }
 
 type Data = Record<string, unknown>;
@@ -55,9 +89,10 @@ export function parseInboxReview(value: unknown): InboxReview | null {
   const removed = count(lines?.removed);
   return {
     runId,
-    kind: data.kind === "task" ? "task" : "chat",
+    kind: data.kind === "task" ? "task" : data.kind === "fix" ? "fix" : "chat",
     taskId: str(data.taskId),
     chatId: str(data.chatId),
+    path: str(data.path),
     agent: { id: str(agent.id) ?? "", name: str(agent.name) ?? "" },
     status: (str(data.status) ?? "finished") as RunStatus,
     finishedAt: str(data.finishedAt),
@@ -68,6 +103,7 @@ export function parseInboxReview(value: unknown): InboxReview | null {
     doneAt: str(data.doneAt),
     reviewedAt: str(data.reviewedAt),
     handledAt: str(data.handledAt),
+    routine: parseReviewRoutine(data.routine),
   };
 }
 

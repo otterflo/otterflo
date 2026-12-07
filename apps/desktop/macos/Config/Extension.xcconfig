@@ -7,4 +7,15 @@ PRODUCT_BUNDLE_IDENTIFIER = $(OTTERFLO_BUNDLE_PREFIX).drive
 INFOPLIST_FILE = Config/Extension-Info.plist
 CODE_SIGN_ENTITLEMENTS = Config/OtterfloDrive.entitlements
 SKIP_INSTALL = YES
+
+// The drive's icon in Finder's sidebar (CFBundleIcons › CFBundlePrimaryIcon › CFBundleSymbolName in
+// Config/Extension-Info.plist; contracts/desktop.md, "Marks and locks on the drive"): the otter, a
+// custom symbol in Extension/Assets.xcassets. Finder asks for it at the small and large scales, and
+// a scale the symbol can't make stops Finder (0.13.0 shipped the otter with one drawing, Regular-M,
+// and Finder crashed every time a window opened). So the otter carries the three small sources
+// (Ultralight-S, Regular-S, Black-S) macOS draws every weight and scale from, and
+// OtterfloDriveKit's ActionsTests load it at all of them. The stand-in is the SF Symbol
+// `water.waves`: uncomment the second line (the later setting wins).
+OTTERFLO_DRIVE_SYMBOL = otterflo.otter
+// OTTERFLO_DRIVE_SYMBOL = water.waves
 LD_RUNPATH_SEARCH_PATHS = $(inherited) @executable_path/../Frameworks @executable_path/../../../../Frameworks

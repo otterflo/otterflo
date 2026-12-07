@@ -1,6 +1,7 @@
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
+import { KeyTooltip } from "@otterflo/ui/components/tooltip";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -15,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { Kbd, ShortcutScope } from "@otterflo/ui/components/kbd";
-import { Spinner } from "@otterflo/ui/components/spinner";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { isEditableTarget } from "@otterflo/ui/lib/shortcuts";
 import {
   Add01Icon,
@@ -38,9 +39,10 @@ import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { at, idFromSlug, namedParam } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { firstName } from "@/features/chats/format";
-import { Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams, type TaskTeam } from "@/features/tasks/task-bits";
+import { Breadcrumb, EmptyState, PageHeader, TaskTeamSquare, useNow, useTaskTeams, type TaskTeam } from "@/features/tasks/task-bits";
 import type { Run } from "@/features/tasks/types";
 import { errorText } from "./api";
+import { CombineOffers } from "./combine-dialog";
 import { ActionLabel, OwnerMark, Outcome, RunsToday, StateMark, TriggerSummary, TRIGGER_ICONS } from "./bits";
 import {
   canTakeOver,
@@ -67,16 +69,15 @@ import { useActiveRoutineRuns, useLastRuns, useRoutines } from "./use-routines";
 
 type Scope = { kind: "yours" } | { kind: "paused" } | { kind: "team"; team: TaskTeam | undefined; teamId: string };
 
-/** "New routine" with its C chip. The C key itself is bound once, by the Routines layout (./activity.tsx). */
+/** "New routine", its C in a tooltip. The C key itself is bound once, by the Routines layout (./activity.tsx). */
 export function NewRoutineButton({ teamId, label = "New routine", variant = "default" }: { teamId?: string; label?: string; variant?: "default" | "outline" }) {
   return (
-    <Link {...at.newRoutine()} search={teamId ? { team: teamId } : {}} aria-keyshortcuts="C" className={cn(buttonVariants({ variant }))}>
-      <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
-      {label}
-      <Kbd aria-hidden variant={variant === "default" ? "inverse" : "quiet"} size="sm">
-        C
-      </Kbd>
-    </Link>
+    <KeyTooltip keys="c">
+      <Link {...at.newRoutine()} search={teamId ? { team: teamId } : {}} aria-keyshortcuts="C" className={cn(buttonVariants({ variant }))}>
+        <HugeiconsIcon icon={Add01Icon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
+        {label}
+      </Link>
+    </KeyTooltip>
   );
 }
 
@@ -154,7 +155,11 @@ function RoutinesList({ scope }: { scope: Scope }) {
       ) : shown.length === 0 ? (
         <EmptyState title="No routines match this filter" action={<Button variant="outline" onClick={() => setFilter(NO_FILTER)}>Clear filters</Button>} />
       ) : (
-        <RoutineTable routines={shown} crossTeam={scope.kind !== "team"} />
+        <>
+          {/* Copies that differ only by their folder can become one routine with lanes (contracts/routines.md, "Combining copies"). */}
+          <CombineOffers routineIds={new Set(inScope.map((routine) => routine.id))} />
+          <RoutineTable routines={shown} crossTeam={scope.kind !== "team"} />
+        </>
       )}
     </ShortcutScope>
   );
@@ -259,13 +264,25 @@ function RoutineRow({ routine, run, crossTeam, now }: { routine: Routine; run: R
         <Link {...at.routine(routine)} onClick={(event) => event.stopPropagation()} className="shrink-0 truncate text-sm font-medium text-foreground outline-none hover:underline focus-visible:underline">
           {routine.name}
         </Link>
+        {routine.lanes.length ? <LanesChip routine={routine} byId={byId} /> : null}
         {running && run ? (
-          <span className="flex h-4.5 min-w-0 shrink items-center gap-1.25 rounded-sm bg-agent-tint pr-1.5 pl-1">
-            <Spinner className="size-2.5" aria-hidden />
-            <span className="truncate text-2xs font-medium text-agent-foreground">
+          <span
+            className={cn(
+              "flex h-4.5 min-w-0 shrink items-center gap-1.25 rounded-sm pr-1.5 pl-1",
+              // A run waiting for the person keeps its sea; its words turn amber.
+              run.status === "waiting_approval" ? "bg-warning/10 text-warning" : "bg-tint text-tint-foreground",
+            )}
+          >
+            <HalftoneSea state="working" size="glyph" />
+            <span className="truncate text-2xs font-medium">
               {run.agent.name} for {firstName(routine.owner.name)}
               {run.taskId ? ` · ${run.taskId}` : ""}
             </span>
+          </span>
+        ) : paused && routine.pausedReason === "combined" ? (
+          <span className="flex h-4.5 min-w-0 shrink items-center gap-1.25 rounded-sm bg-muted pr-1.5 pl-1.25 text-muted-foreground">
+            <HugeiconsIcon icon={PauseCircleIcon} strokeWidth={2.25} aria-hidden className="size-[11px] shrink-0" />
+            <span className="truncate text-2xs font-medium">{routine.combinedInto?.name ? `Combined into ${routine.combinedInto.name}` : "Combined"}</span>
           </span>
         ) : paused && routine.pausedReason === "failures" ? (
           <Chip tone="destructive" icon={Cancel01Icon}>
@@ -304,6 +321,25 @@ function RoutineRow({ routine, run, crossTeam, now }: { routine: Routine; run: R
         <OwnerMark owner={routine.owner} left={ownerLeft} />
       </span>
     </div>
+  );
+}
+
+/** W141's "3 clients": the lanes' folders as stacked squares, and how many. */
+function LanesChip({ routine, byId }: { routine: Routine; byId: ReadonlyMap<string, TaskTeam> }) {
+  const shown = routine.lanes.slice(0, 3);
+  return (
+    <span className="flex shrink-0 items-center gap-1.5" title={routine.lanes.map((lane) => lane.name).join(", ")}>
+      <span className="flex items-center">
+        {shown.map((lane, index) => (
+          <span key={lane.id} className={cn("rounded-[5px] ring-2 ring-background", index > 0 && "-ml-1.5")}>
+            <TaskTeamSquare team={lane.folder ? byId.get(lane.folder.teamId) : undefined} size={16} />
+          </span>
+        ))}
+      </span>
+      <span className="text-xs text-muted-foreground">
+        {routine.lanes.length} {routine.lanes.length === 1 ? "lane" : "lanes"}
+      </span>
+    </span>
   );
 }
 

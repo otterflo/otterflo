@@ -3,6 +3,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { CallToolResult } from '@modelcontextprotocol/server';
 import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
+import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { AppError, conflict, invalid } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { PluginDecisions, type PluginDecision } from '../../approvals/services/plugin-decisions.service.js';
@@ -17,7 +18,7 @@ import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
-import { type AbilityId, abilitiesOf, abilityOf, OTHER_CHANGES, type PluginRule, stricter } from '../lib/abilities.js';
+import { type AbilityId, abilityLabel as labelOf, abilityOf, type PluginRule, stricter } from '../lib/abilities.js';
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
@@ -54,6 +55,8 @@ export interface PluginCaller {
   /** Progress while a local session's call is held (a client that sent a `progressToken`). */
   progress?: (elapsedSeconds: number) => Promise<void>;
   signal: AbortSignal;
+  /** Each account's and database's page in the app (`url` in list_plugins), so an agent can link them. */
+  links?: WorkspaceLinksSource;
 }
 
 /** The tools' operations (src/plugins/lib/plugin-tools.ts registers them). */
@@ -216,7 +219,7 @@ export class PluginCallsService implements OnModuleInit {
     if (!candidates.length) {
       throw new ToolError(
         provider
-          ? `This run has no ${providerName(provider)} account to use. Ask the person you work for to connect one in Settings › Plugins.`
+          ? `This run has no ${providerName(provider)} account to use. Ask the person you work for to connect one in Plugins.`
           : 'Name the account with plugin. Use list_plugins to see them.',
       );
     }
@@ -236,7 +239,7 @@ export class PluginCallsService implements OnModuleInit {
   }
 
   private async list(caller: PluginCaller, input: { kind?: string; provider?: string }): Promise<unknown> {
-    const { list, reach } = await this.usable(caller);
+    const [{ list, reach }, links] = await Promise.all([this.usable(caller), linksFrom(caller.links)]);
     const plugins: Json[] = [];
     if (!input.kind || input.kind === 'account') {
       for (const { account } of list) {
@@ -252,6 +255,7 @@ export class PluginCallsService implements OnModuleInit {
           status: account.status,
           abilities: abilities.map((ability) => ({ id: ability.id, label: ability.label, rule: ability.rule })),
           use: 'run_plugin_api',
+          ...(links ? { url: links.pluginAccount(account) } : {}),
         });
       }
     }
@@ -263,7 +267,19 @@ export class PluginCallsService implements OnModuleInit {
       for (const row of rows) {
         if (input.provider && row.kind !== input.provider) continue;
         const reaches = reach.kind === 'task' ? reach.folder?.rootId === row.root_id : reach.role !== 'member' || reach.teamIds.has(row.team_id);
-        if (reaches) plugins.push({ id: row.id, kind: 'database', provider: row.kind, providerName: 'Postgres', name: row.name, owner: 'workspace', status: row.status, use: 'query_source' });
+        if (reaches) {
+          plugins.push({
+            id: row.id,
+            kind: 'database',
+            provider: row.kind,
+            providerName: 'Postgres',
+            name: row.name,
+            owner: 'workspace',
+            status: row.status,
+            use: 'query_source',
+            ...(links ? { url: links.database(row) } : {}),
+          });
+        }
       }
     }
     if ((!input.kind || input.kind === 'github') && reach.kind === 'task' && reach.folder) {
@@ -322,6 +338,8 @@ export class PluginCallsService implements OnModuleInit {
       for (const [provider, count] of counts) {
         // A task run's person may have one its set leaves out: say so, not "connect one".
         const left = set.outside.find((item) => item.account.provider === provider);
+        // A run that needed a provider it has no account of asked for it (contracts/plugins.md, "Agents asked for").
+        if (!left) await this.noteAsk(set.ctx, provider);
         notConnected.push({
           provider,
           providerName: providerName(provider),
@@ -416,6 +434,8 @@ export class PluginCallsService implements OnModuleInit {
     const { ctx } = set;
     const providerOfApi = (await this.apiNamed(caller.workspaceId, input.api, [...set.list, ...set.outside]))?.provider ?? null;
     if (!providerOfApi) throw new ToolError(`No API ${input.api}. Use find_plugin_apis to find one.`);
+    // No account of its provider at all, in or out of a task run's set: the run asked for one ("Agents asked for").
+    if (![...set.list, ...set.outside].some((item) => item.account.provider === providerOfApi)) await this.noteAsk(ctx, providerOfApi);
     const { account } = this.pick(set, providerOfApi, input.plugin);
     const api = (await this.catalogOf(account)).find((candidate) => candidate.api === input.api);
     if (!api) throw new ToolError(`${account.handle} has no API ${input.api}. Use find_plugin_apis with plugin to see its APIs.`);
@@ -429,11 +449,15 @@ export class PluginCallsService implements OnModuleInit {
     }
     const writes = api.writes !== 'never' && writesNow !== false;
     const ability = abilityOf(api, writesNow);
-    const abilityLabel = abilitiesOf(account.provider, account.handle).abilities.find((candidate) => candidate.id === ability)?.label ?? OTHER_CHANGES.label;
+    const abilityLabel = labelOf(account.provider, ability);
     const accountRule = this.accounts.ruleOf(account, ability);
     const toolRule = await caller.toolRule();
     const rule = stricter(accountRule, toolRule);
     if (rule === 'off') {
+      // Kept as an action, so Lately can say "Off · didn't run" (contracts/plugins.md, "Actions"). Nothing reached the account.
+      await this.record(ctx, account, api, ability, writes, inputs, 'refused', { approvalId: null, ran: false, errorCode: accountRule === 'off' ? 'off' : 'tool_off' }).catch((error: unknown) =>
+        this.logger.warn(`Account ${account.id}: could not record a refused call: ${error instanceof Error ? error.message : String(error)}`),
+      );
       throw new ToolError(`${abilityLabel} is turned off for ${account.handle}${accountRule === 'off' ? '' : ' in this run'}. Carry on without it.`);
     }
     if (inputs.length > 1 && !writes) {
@@ -681,7 +705,7 @@ export class PluginCallsService implements OnModuleInit {
 
   private reconnectText(account: AccountRow): string {
     const who = account.owner_kind === 'person' ? `${account.owner_name || 'Its person'} can` : 'An owner or admin can';
-    return `${account.handle} needs to be connected again. ${who} reconnect it in Settings › Plugins.`;
+    return `${account.handle} needs to be connected again. ${who} reconnect it in Plugins.`;
   }
 
   /** Checks calls' input before a card shows them: the connect service's check (free), or the mail client's schema. */
@@ -723,13 +747,13 @@ export class PluginCallsService implements OnModuleInit {
     ability: AbilityId,
     writes: boolean,
     inputs: readonly Json[],
-    outcome: 'waiting' | 'running',
-    extra: { approvalId: string | null; ran: boolean },
+    outcome: 'waiting' | 'running' | 'refused',
+    extra: { approvalId: string | null; ran: boolean; errorCode?: string },
   ): Promise<string> {
     const summary = actionSummary({ provider: account.provider, providerName: providerName(account.provider), ability, apiTitle: api.title, sku: api.api, inputs: [...inputs], ran: extra.ran, items: 0 });
     const rows: Array<{ id: string }> = await this.db.query(
-      `INSERT INTO "plugin_calls" ("workspace_id", "account_id", "account_handle", "provider", "run_id", "routine_id", "task_id", "chat_id", "user_id", "agent", "api", "ability", "writes", "items", "summary", "outcome", "approval_id")
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING "id"`,
+      `INSERT INTO "plugin_calls" ("workspace_id", "account_id", "account_handle", "provider", "run_id", "routine_id", "task_id", "chat_id", "user_id", "agent", "api", "ability", "writes", "items", "summary", "outcome", "approval_id", "error_code", "finished_at")
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CASE WHEN $16 = 'refused' THEN now() END) RETURNING "id"`,
       [
         ctx.workspaceId,
         account.id,
@@ -748,9 +772,28 @@ export class PluginCallsService implements OnModuleInit {
         summary,
         outcome,
         extra.approvalId,
+        extra.errorCode ?? null,
       ],
     );
     return rows[0]!.id;
+  }
+
+  /**
+   * A run that needed a provider it had no account for: an ask (contracts/plugins.md, "Agents asked
+   * for"), one per run and provider. Agents without a run aren't counted. Never fails the call.
+   */
+  private async noteAsk(ctx: CallContext, provider: string): Promise<void> {
+    const run = ctx.run;
+    if (!run) return;
+    try {
+      await this.db.query(
+        `INSERT INTO "plugin_asks" ("run_id", "provider", "workspace_id") VALUES ($1, $2, $3)
+         ON CONFLICT ("run_id", "provider") DO UPDATE SET "times" = "plugin_asks"."times" + 1, "last_at" = now()`,
+        [run.id, provider, run.workspaceId],
+      );
+    } catch (error) {
+      this.logger.warn(`Run ${run.id}: could not record its ask for ${provider}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   /** Runs one or more calls of one API on one account. Through the cloud they count no money ("Spend"). */

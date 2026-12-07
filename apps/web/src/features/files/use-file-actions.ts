@@ -1,9 +1,12 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
+import { api } from "@/lib/api";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { mediaTypeFromName } from "@/lib/files/media-types";
 import { isApiError } from "@/lib/http/errors";
+import { at } from "@/lib/links";
 import { ConflictError } from "@/lib/storage/client";
 import type { CommitResult, StorageNode } from "@/lib/storage/types";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
@@ -11,11 +14,12 @@ import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
 import { fileTextQuery } from "./content";
 import { filesStore } from "./files-store";
+import { designOf } from "./open-node";
 import { checkCreate, checkMove, checkRename, nodeDelta, removedDelta, uploadNames } from "./tree-ops";
 
 /** Readable messages for the storage service's errors. */
 function storageMessage(error: unknown): string {
-  if (isApiError(error, "cross_root_move")) return "Moving between team folders isn't available yet.";
+  if (isApiError(error, "cross_root_move")) return "That can't move into another team folder.";
   if (isApiError(error, "name_taken")) return "Something with that name is already there.";
   if (isApiError(error, "forbidden")) return "You can read this folder, not change it.";
   if (isApiError(error, "too_large")) return "That file is too large.";
@@ -38,6 +42,7 @@ export function useFileActions() {
   const { workspace } = useActiveWorkspace();
   const { syncActivity } = useWorkspaceRuntime();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
 
   return useMemo(() => {
     const store = filesStore(workspace.id);
@@ -55,9 +60,20 @@ export function useFileActions() {
       return state ? ancestorsOf(state, nodeId).map((ancestor) => ancestor.id) : [];
     }
 
-    /** Opens a file in the editor and shows it in the tree. */
-    function open(nodeId: string, options: { background?: boolean } = {}) {
+    /** Shows a node in Files as itself: a tab in the editor (a design's shows its preview), and its row in the tree. */
+    function preview(nodeId: string, options: { background?: boolean } = {}) {
       store.openFile(nodeId, { ...options, reveal: reveal(nodeId) });
+    }
+
+    /**
+     * Opens a node where it opens (./open-node.ts): a design, or a file inside one, full width in
+     * Design; anything else in the editor, shown in the tree.
+     */
+    function open(nodeId: string, options: { background?: boolean } = {}) {
+      const state = tree();
+      const design = state ? designOf(state, nodeId) : null;
+      if (design) void navigate(at.design(design));
+      else preview(nodeId, options);
     }
 
     async function create(parentId: string, name: string, kind: "file" | "folder"): Promise<StorageNode | null> {
@@ -122,11 +138,16 @@ export function useFileActions() {
         toast.error(problem);
         return false;
       }
-      const name = getNode(state, nodeId)?.name ?? "file";
+      const moving = getNode(state, nodeId);
+      const name = moving?.name ?? "file";
+      // Into another team folder (or between My files and a team's): the API checks the person can
+      // change both, then storage takes the move with its ticket (contracts/access-token.md, "Move tickets").
+      const across = moving !== undefined && getNode(state, targetId)?.rootId !== moving.rootId;
       try {
-        const node = await syncActivity.track({ kind: "move", label: name, nodeId }, () =>
-          session.storage.updateNode(nodeId, { parentId: targetId }),
-        );
+        const node = await syncActivity.track({ kind: "move", label: name, nodeId }, async () => {
+          const moveTicket = across ? (await api.createMoveTicket(workspace.id, { nodeId, parentId: targetId })).ticket : undefined;
+          return session.storage.updateNode(nodeId, { parentId: targetId, ...(moveTicket ? { moveTicket } : {}) });
+        });
         applyNode(node);
         store.expand([targetId]);
         return true;
@@ -266,8 +287,8 @@ export function useFileActions() {
       }
     }
 
-    return { open, create, rename, move, remove, upload, save, restore, download };
-  }, [session, workspace.id, syncActivity, queryClient]);
+    return { open, preview, create, rename, move, remove, upload, save, restore, download };
+  }, [session, workspace.id, syncActivity, queryClient, navigate]);
 }
 
 export type FileActions = ReturnType<typeof useFileActions>;

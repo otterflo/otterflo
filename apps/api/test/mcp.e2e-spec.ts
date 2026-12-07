@@ -72,6 +72,11 @@ describe('MCP server (e2e)', () => {
       'list_routines',
       'create_routine',
       'update_routine',
+      // contracts/product-api.md, "Pin, archive and delete", for keys and sign-ins: test/chat-pin-archive-delete.e2e-spec.ts covers these.
+      'list_chats',
+      'read_chat',
+      'update_chat',
+      'delete_chat',
       // contracts/design.md, "Comments": test/comments.e2e-spec.ts covers these.
       'list_comments',
       'add_comment',
@@ -105,6 +110,8 @@ describe('MCP server (e2e)', () => {
       'get_checks',
       'open_pull_request',
       'comment_on_pull_request',
+      // contracts/github.md, "Watching a pull request": test/github-repo-work.e2e-spec.ts covers it.
+      'watch_pull_request',
       // contracts/plugins.md, "Agent tools": run_plugin_api comes last, outside the rules gate's wrapping.
       'list_plugins',
       'find_plugin_apis',
@@ -114,6 +121,14 @@ describe('MCP server (e2e)', () => {
       // contracts/agents-anywhere.md, "Instructions": test/instructions.e2e-spec.ts covers these.
       'get_instructions',
       'update_instructions',
+      // contracts/agent-swarms.md, "The MCP tools", for a key while helpers are on: test/swarm-tools.e2e-spec.ts covers these.
+      'start_helpers',
+      'list_helpers',
+      'get_helper',
+      'get_helper_result',
+      'wait_for_helpers',
+      'message_helper',
+      'stop_helper',
       // contracts/agents-anywhere.md, "Waiting": a key's or a connection's, test/mcp-local-sessions.e2e-spec.ts covers it.
       'check_approval',
     ]);
@@ -121,7 +136,13 @@ describe('MCP server (e2e)', () => {
 
   it('writes, reads, lists, searches, versions and restores files as "Claude Code for Alex Morgan"', async () => {
     const created = json(await call('write_file', { path: '/General/notes/plan.md', content: '# Plan\n' }));
-    expect(created).toEqual({ path: '/General/notes/plan.md', version: 1, size: 7, created: true });
+    expect(created).toEqual({
+      path: '/General/notes/plan.md',
+      version: 1,
+      size: 7,
+      created: true,
+      url: expect.stringMatching(/\/w\/[^/]+\/files\/plan-[0-9a-f]{32}$/),
+    });
 
     // The storage service saw the agent in the token, and recorded it.
     const access = t.storage.seenAccess.at(-1)!;

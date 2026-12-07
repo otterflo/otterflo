@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useMemo, useRef } from "react";
-import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { HugeiconsIcon, Image01Icon } from "@otterflo/ui/lib/icons";
@@ -35,6 +35,13 @@ export interface MarkdownProps {
    * to flip `[ ]` and `[x]` there. Without it, checklists are read-only.
    */
   onToggleTask?: (line: number) => void;
+  /**
+   * Draws some elements another way (chat answers' item cards, features/chats/item-cards): given
+   * the app's parts, returns the parts to use. Keep it stable: a new one redraws every element.
+   */
+  components?: (parts: Components) => Components;
+  /** Rehype plugins that run before the parts draw, such as marking item links. Keep the list stable. */
+  rehypePlugins?: Options["rehypePlugins"];
 }
 
 type HastElement = NonNullable<ExtraProps["node"]>;
@@ -190,15 +197,23 @@ export function markdownComponents({ policy, base, onToggleTask }: ComponentOpti
 const plugins = [remarkGfm];
 
 /** The Markdown tree with the app's rules. Exported for the tests. */
-export function markdownElement(text: string, parts: Components) {
+export function markdownElement(text: string, parts: Components, rehypePlugins?: Options["rehypePlugins"]) {
   return (
-    <ReactMarkdown remarkPlugins={plugins} components={parts} urlTransform={markdownUrlTransform} skipHtml>
+    <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehypePlugins} components={parts} urlTransform={markdownUrlTransform} skipHtml>
       {text}
     </ReactMarkdown>
   );
 }
 
-const MarkdownRenderer = memo(function MarkdownRenderer({ text, className, imageOrigins: origins, base, onToggleTask }: MarkdownProps) {
+const MarkdownRenderer = memo(function MarkdownRenderer({
+  text,
+  className,
+  imageOrigins: origins,
+  base,
+  onToggleTask,
+  components,
+  rehypePlugins,
+}: MarkdownProps) {
   const page = base ?? pageOrigin();
   // The newest handler, read when a box is ticked. The parts depend only on whether ticking is
   // on: new parts would remount every element and drop the focus on the box just ticked.
@@ -207,18 +222,17 @@ const MarkdownRenderer = memo(function MarkdownRenderer({ text, className, image
     toggleTask.current = onToggleTask;
   });
   const tickable = Boolean(onToggleTask);
-  const parts = useMemo(
-    () =>
-      markdownComponents({
-        policy: { origins: origins ?? imageOrigins([pageOrigin(), env.storageUrl]) },
-        base: page,
-        onToggleTask: tickable ? (line) => toggleTask.current?.(line) : undefined,
-      }),
-    [origins, page, tickable],
-  );
+  const parts = useMemo(() => {
+    const own = markdownComponents({
+      policy: { origins: origins ?? imageOrigins([pageOrigin(), env.storageUrl]) },
+      base: page,
+      onToggleTask: tickable ? (line) => toggleTask.current?.(line) : undefined,
+    });
+    return components ? components(own) : own;
+  }, [origins, page, tickable, components]);
   return (
     <div className={cn("flex min-w-0 flex-col gap-2.5 text-sm leading-5 break-words text-foreground", className)}>
-      {markdownElement(text, parts)}
+      {markdownElement(text, parts, rehypePlugins)}
     </div>
   );
 });

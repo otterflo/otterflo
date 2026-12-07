@@ -172,7 +172,7 @@ export class SearchBackfillService implements OnApplicationBootstrap, BeforeAppl
       const rereadDocuments = (state?.index_version ?? 0) < DOCUMENTS_FROM;
       const files = await this.files.backfill(workspaceId, { force, startedAt, rereadDocuments });
 
-      const chats: Array<{ id: string }> = await this.dataSource.query(`SELECT id FROM chats WHERE workspace_id = $1 ORDER BY id`, [workspaceId]);
+      const chats: Array<{ id: string }> = await this.dataSource.query(`SELECT id FROM chats WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY id`, [workspaceId]);
       for (const chat of chats) await this.index.indexChat(chat.id);
       let messages = 0;
       for (let after: string | null = null; this.running; ) {

@@ -57,7 +57,8 @@ describe("a hidden card the person it waits for can't see", () => {
     expect(html).toContain("Otterflo is waiting for you");
     expect(html).toContain("You can&#x27;t see what it&#x27;s asking, so you can&#x27;t allow it.");
     expect(html).toContain("You can&#x27;t open Customer data");
-    expect(html).toMatch(/<button[^>]*aria-keyshortcuts="Meta\+Backspace"[^>]*>Deny<kbd[^>]*>⌘⌫<\/kbd><\/button>/);
+    // Deny keeps ⌘⌫; its key shows in a tooltip, not a chip (the founder, 2026-12-03).
+    expect(html).toMatch(/<button[^>]*aria-keyshortcuts="Meta\+Backspace"[^>]*>Deny<\/button>/);
     // Allow once shows, locked and off: it never answers ⌘↵.
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="Allow once: you can&#x27;t see what it asks"/);
     expect(html).not.toMatch(/aria-keyshortcuts="Meta\+Enter"/);

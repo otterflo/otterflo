@@ -8,13 +8,16 @@ import {
   GitPullRequestIcon,
   HugeiconsIcon,
   Loading03Icon,
+  ViewIcon,
+  ViewOffSlashIcon,
 } from "@otterflo/ui/lib/icons";
+import { Switch } from "@otterflo/ui/components/switch";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { AgentLogo } from "@/lib/agents/agent-logo";
-import { TeamFolderSquare } from "@/features/files/file-icon";
-import { madeByText, pathParts, summarizeChecks } from "./format";
-import type { Check, MadeBy } from "./types";
+import { FOLDER_MARK_COLOR, TeamFolderSquare } from "@/features/files/file-icon";
+import { madeByText, pathParts, summarizeChecks, watchFinished, watchStopText, type CheckSummary } from "./format";
+import type { Check, MadeBy, PullRequest, Watch } from "./types";
 
 /** GitHub's mark on its black tile (W113a–c): 36 on cards, 32 in dialogs, 20 in rows. */
 export function GithubTile({ size = 36, className, children }: { size?: 20 | 28 | 32 | 36; className?: string; children?: ReactNode }) {
@@ -32,9 +35,9 @@ export function GithubTile({ size = 36, className, children }: { size?: 20 | 28 
   );
 }
 
-/** A repo folder's mark: the folder with code in it, as the tree and the map draw it. */
+/** A repo folder's mark: the folder with code in it, as the tree and the map draw it, in the folder blue. */
 export function RepoFolderIcon({ className }: { className?: string }) {
-  return <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className={className} />;
+  return <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className={cn(className, FOLDER_MARK_COLOR)} />;
 }
 
 /** `● acme/web` in a pill (W113d, W114a). */
@@ -107,9 +110,41 @@ export function MadeByLabel({ by, className }: { by: MadeBy | null | undefined; 
   );
 }
 
+const PULL_STATE: Record<PullRequest["state"], { label: string; tone: string }> = {
+  open: { label: "Open", tone: "text-success" },
+  closed: { label: "Closed", tone: "text-destructive" },
+  merged: { label: "Merged", tone: "text-[#8250df]" },
+};
+
+/** `#482 Add CSV export · Open ↗`: a task's or a chat's pull request, to GitHub (W115a). */
+export function PullChip({ pull }: { pull: Pick<PullRequest, "number" | "url" | "title" | "state" | "draft"> }) {
+  const state = pull.draft && pull.state === "open" ? { label: "Draft", tone: "text-muted-foreground" } : PULL_STATE[pull.state];
+  return (
+    <a
+      href={pull.url}
+      target="_blank"
+      rel="noreferrer"
+      className="flex h-6 min-w-0 items-center gap-1.5 rounded-md border border-border px-2 text-xs outline-none hover:bg-accent focus-visible:bg-accent"
+    >
+      <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={1.5} aria-hidden className={cn("size-3.5 shrink-0", state.tone)} />
+      <span className="min-w-0 truncate font-medium text-foreground">
+        #{pull.number} {pull.title}
+      </span>
+      <span className={cn("shrink-0", state.tone)}>{state.label}</span>
+      <span className="text-muted-foreground">
+        <ExternalMark />
+      </span>
+    </a>
+  );
+}
+
 /** A pull request's checks as one line: red when one failed, green when all passed (W114a). */
 export function ChecksState({ checks, className }: { checks: readonly Check[] | null | undefined; className?: string }) {
-  const summary = summarizeChecks(checks);
+  return <ChecksBadge summary={summarizeChecks(checks)} className={className} />;
+}
+
+/** The same line from a summary: a chat's strip has its checks as one word ("passing"). */
+export function ChecksBadge({ summary, className }: { summary: Pick<CheckSummary, "state" | "short">; className?: string }) {
   if (summary.state === "none") return null;
   const tone = summary.state === "failed" ? "text-destructive" : summary.state === "passed" ? "text-success" : "text-muted-foreground";
   const icon = summary.state === "failed" ? CancelCircleIcon : summary.state === "passed" ? CheckmarkCircle02Icon : Loading03Icon;
@@ -117,6 +152,44 @@ export function ChecksState({ checks, className }: { checks: readonly Check[] | 
     <span className={cn("inline-flex shrink-0 items-center gap-1.5 text-xs", tone, className)}>
       <HugeiconsIcon icon={icon} strokeWidth={1.75} aria-hidden className={cn("size-3.5", summary.state === "running" && "animate-spin")} />
       {summary.short}
+    </span>
+  );
+}
+
+/**
+ * "Watching" / "Not watching" a pull request ("Watching a pull request"), with why it stopped. The
+ * conversation's person (and owners and admins) get the switch; everyone else reads the eye.
+ */
+export function WatchToggle({
+  watch,
+  canChange,
+  pending = false,
+  onChange,
+  className,
+}: {
+  watch: Watch;
+  canChange: boolean;
+  pending?: boolean;
+  onChange?: (on: boolean) => void;
+  className?: string;
+}) {
+  const stopped = watchStopText(watch);
+  const label = watch.on ? "Watching" : "Not watching";
+  const hint = "Failed checks and review comments come back here";
+  return (
+    <span className={cn("flex min-w-0 items-center gap-2 text-xs", className)} title={hint}>
+      {canChange ? (
+        <label className="flex shrink-0 cursor-pointer items-center gap-2 has-disabled:cursor-default">
+          <Switch checked={watch.on} disabled={pending || watchFinished(watch)} onCheckedChange={(on) => onChange?.(on)} />
+          <span className={watch.on ? "text-foreground" : "text-muted-foreground"}>{label}</span>
+        </label>
+      ) : (
+        <span className={cn("flex shrink-0 items-center gap-1.5", watch.on ? "text-foreground" : "text-muted-foreground")}>
+          <HugeiconsIcon icon={watch.on ? ViewIcon : ViewOffSlashIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+          {label}
+        </span>
+      )}
+      {stopped ? <span className="-ml-1 min-w-0 truncate text-muted-foreground">· {stopped}</span> : null}
     </span>
   );
 }

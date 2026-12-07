@@ -8,7 +8,9 @@ import Foundation
 /// `drives.json` says `"engine": "dev"`. Its folder (`<engine dir>/server`) holds `files/` (the
 /// workspace: top-level folders are team folders), `index.json` (ids, versions and the change
 /// sequence) and `trash/`. Editing a file under `files/` from outside acts as a change in
-/// Otterflo: the next scan gives it a new version and the feed fires.
+/// Otterflo: the next scan gives it a new version and the feed fires. Like the real engine, it
+/// leaves repo folders out (contracts/desktop.md, "Repo folders on a drive"), and marks folders
+/// and puts Otterflo's own back ("Marks and locks on the drive").
 public final class DevEngine: SyncEngine, @unchecked Sendable {
     public let rootId = "root"
     public let serverDirectory: URL
@@ -101,6 +103,7 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
                         path: path, kind: isFolder ? "folder" : "file", version: 1, changedSeq: index.seq,
                         deleted: false, size: isFolder ? 0 : size, modified: modified
                     )
+                    if !isFolder { touchMarkedFolder(of: path, in: &index) }
                 }
             }
         }
@@ -108,7 +111,30 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
             index.seq += 1
             index.nodes[id]?.deleted = true
             index.nodes[id]?.changedSeq = index.seq
+            touchMarkedFolder(of: path, in: &index)
         }
+    }
+
+    /// A `design.json` or `project.md` came or went: its folder (and a design's `index.html`
+    /// beside it) is reported again, with its new mark and locks.
+    private func touchMarkedFolder(of path: String, in index: inout Index) {
+        guard Marks.marksItsFolder((path as NSString).lastPathComponent) else { return }
+        let folder = (path as NSString).deletingLastPathComponent
+        for (id, node) in index.nodes where !node.deleted {
+            let parent = (node.path as NSString).deletingLastPathComponent
+            let name = (node.path as NSString).lastPathComponent
+            if node.path == folder || (parent == folder && Marks.isDesignFileName(name)) {
+                index.seq += 1
+                index.nodes[id]?.changedSeq = index.seq
+            }
+        }
+    }
+
+    /// What directly in the folder at `path` marks it.
+    private func holds(_ path: String, in index: Index) -> Marks.Holds {
+        Marks.Holds(fileNames: index.nodes.values.filter {
+            !$0.deleted && $0.kind == EngineItem.Kind.file.rawValue && ($0.path as NSString).deletingLastPathComponent == path
+        }.map { ($0.path as NSString).lastPathComponent })
     }
 
     private func relativePath(_ url: URL) -> String {
@@ -136,32 +162,55 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         let parentPath = (node.path as NSString).deletingLastPathComponent
         let parentId = parentPath.isEmpty ? rootId : index.nodes.first { !$0.value.deleted && $0.value.path == parentPath }?.key
         let kind = EngineItem.Kind(rawValue: node.kind) ?? .file
+        let name = (node.path as NSString).lastPathComponent
         let repos = reposLock.withLock { repoFolders }
+        let mark = kind == .folder ? Marks.folderMark(path: node.path, holds: holds(node.path, in: index)) : nil
+        let parentIsDesign = kind == .file && Marks.isDesignFileName(name)
+            && Marks.folderMark(path: parentPath, holds: holds(parentPath, in: index)) == .design
+        let lock = Marks.lock(path: node.path, kind: kind, parentIsDesign: parentIsDesign)
+        let repoCapabilities = RepoPlace.of(node.path, repos: repos).capabilities(kind: kind)
         return EngineItem(
-            id: id, parentId: parentId, name: (node.path as NSString).lastPathComponent, kind: kind,
+            id: id, parentId: parentId, name: name, kind: kind,
             size: kind == .file ? node.size : nil, version: String(node.version),
+            metadataVersion: String(node.version) + Marks.versionTag(mark: mark, lock: lock),
             modified: node.modified > 0 ? Date(timeIntervalSince1970: node.modified) : nil,
             childCount: kind == .folder ? children(of: node.path, in: index).count : nil,
             syncState: node.conflict == true ? .conflict : .upToDate,
-            capabilities: parentId == rootId ? nil : RepoPlace.of(node.path, repos: repos).capabilities(kind: kind),
-            lastEditor: "Dev server"
+            capabilities: parentId == rootId ? nil : repoCapabilities ?? lock.map(Marks.capabilities),
+            lastEditor: "Dev server", mark: mark, lock: lock
         )
     }
 
     private func children(of path: String, in index: Index) -> [String] {
-        index.nodes.filter { !$0.value.deleted && ($0.value.path as NSString).deletingLastPathComponent == path }
-            .sorted { $0.value.path < $1.value.path }.map(\.key)
+        let repos = reposLock.withLock { repoFolders }
+        return index.nodes.filter {
+            !$0.value.deleted && ($0.value.path as NSString).deletingLastPathComponent == path
+                && RepoPlace.of($0.value.path, repos: repos) != .inside
+        }
+        .sorted { $0.value.path < $1.value.path }.map(\.key)
+    }
+
+    /// Whether the drive leaves the item at `path` out: a repo folder, or in one.
+    private func leftOut(_ path: String) -> Bool {
+        let repos = reposLock.withLock { repoFolders }
+        return RepoPlace.of(path, repos: repos) == .inside
     }
 
     // MARK: SyncEngine
 
     public func item(id: String) async throws -> EngineItem {
-        try withIndex { try item(id: id, in: $0) }
+        try withIndex { index in
+            // A repo folder is not found, so the system drops it and the app's link takes its path.
+            if id != rootId, let node = index.nodes[id], leftOut(node.path) { throw EngineError.notFound }
+            return try item(id: id, in: index)
+        }
     }
 
     public func children(of parentId: String, page: String?) async throws -> EnginePage {
         try withIndex { index in
-            let ids = children(of: try path(of: parentId, in: index), in: index)
+            let parentPath = try path(of: parentId, in: index)
+            if leftOut(parentPath) { throw EngineError.notFound }
+            let ids = children(of: parentPath, in: index)
             let start = Int(page ?? "0") ?? 0
             let end = min(start + 200, ids.count)
             let items = try ids[min(start, ids.count)..<end].map { try item(id: $0, in: index) }
@@ -171,7 +220,8 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
 
     public func workingSet(page: String?) async throws -> EnginePage {
         try withIndex { index in
-            let ids = index.nodes.filter { !$0.value.deleted }.sorted { $0.value.path < $1.value.path }.map(\.key)
+            let ids = index.nodes.filter { !$0.value.deleted && !leftOut($0.value.path) }
+                .sorted { $0.value.path < $1.value.path }.map(\.key)
             let start = Int(page ?? "0") ?? 0
             let end = min(start + 500, ids.count)
             let items = try ids[min(start, ids.count)..<end].map { try item(id: $0, in: index) }
@@ -189,7 +239,12 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
             var updated: [EngineItem] = []
             var deleted: [String] = []
             for (id, node) in index.nodes where node.changedSeq > since {
-                if node.deleted { deleted.append(id) } else if let item = try? item(id: id, in: index) { updated.append(item) }
+                // A repo folder, or anything in one, is reported gone.
+                if node.deleted || leftOut(node.path) {
+                    deleted.append(id)
+                } else if let item = try? item(id: id, in: index) {
+                    updated.append(item)
+                }
             }
             // Parents before children.
             updated.sort { (index.nodes[$0.id]?.path.count ?? 0) < (index.nodes[$1.id]?.path.count ?? 0) }
@@ -232,6 +287,15 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         try withIndex { index in
             var path = try path(of: id, in: index)
             guard var node = index.nodes[id] else { throw EngineError.notFound }
+            // Otterflo's own: the change is put back, as the real engine does.
+            let current = try item(id: id, in: index)
+            if let lock = current.lock {
+                let moves = (change.newName.map { $0 != current.name } ?? false)
+                    || (change.newParentId.map { $0 != current.parentId } ?? false)
+                if moves || (lock == .otterflosFile && change.contents != nil) {
+                    return EngineWriteResult(item: current, refetchContent: change.contents != nil && current.kind == .file)
+                }
+            }
             if let contents = change.contents {
                 if String(node.version) != baseVersion.content {
                     // Changed here and in Otterflo: keep Otterflo's, save this Mac's beside it.
@@ -280,6 +344,8 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
     public func delete(id: String, baseVersion: EngineVersion) async throws {
         try withIndex { index in
             let path = try path(of: id, in: index)
+            // Otterflo's own stays: the system puts it back. A design goes as a whole.
+            if try item(id: id, in: index).lock != nil { throw EngineError.deletionRejected }
             let target = trash.appendingPathComponent("\(UUID().uuidString)-\((path as NSString).lastPathComponent)")
             try FileManager.default.moveItem(at: url(of: path), to: target)
             for (otherId, other) in index.nodes where other.path == path || other.path.hasPrefix(path + "/") {
@@ -290,9 +356,11 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         }
     }
 
+    /// On the list, or at a repo folder's path or in one (contracts/desktop.md, "Repo folders on a drive").
     public func isNeverSynced(parentId: String, name: String) async -> Bool {
-        let parentName = (try? withIndex { index in (try path(of: parentId, in: index) as NSString).lastPathComponent }) ?? ""
-        return Self.neverSynced(parentName: parentName, name: name)
+        let parentPath = try? withIndex { index in try path(of: parentId, in: index) }
+        if let parentPath, leftOut(parentPath.isEmpty ? name : "\(parentPath)/\(name)") { return true }
+        return Self.neverSynced(parentName: ((parentPath ?? "") as NSString).lastPathComponent, name: name)
     }
 
     /// The contract's list (contracts/desktop.md, "Never synced"). The real engine keeps its own.

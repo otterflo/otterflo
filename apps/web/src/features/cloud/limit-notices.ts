@@ -113,7 +113,7 @@ export function cloudLimitEffects(notice: Pick<CloudLimitNotice, "service" | "re
   const until = `until ${resetDay(notice.resetsAt)}`;
   switch (notice.service) {
     case "plugins":
-      return { stops: `Agents can’t use Gmail, Slack and the other app accounts ${until}`, works: "IMAP mailboxes, GitHub and databases keep working" };
+      return { stops: `Agents can’t use Notion and the other app accounts ${until}`, works: "IMAP mailboxes, GitHub and databases keep working" };
     case "models":
       return { stops: `Runs on Otterflo Cloud’s models don’t start ${until}`, works: "Workspaces with a model provider of their own keep running" };
     case "github":

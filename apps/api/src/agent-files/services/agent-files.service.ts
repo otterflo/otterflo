@@ -20,6 +20,7 @@ import { renderYourAccess } from '../lib/your-access.js';
 import { AccessFactsService, type FactsPerson } from './access-facts.service.js';
 import { AgentFilesNotifier } from './agent-files-notifier.service.js';
 import { InstructionLayers } from './instruction-layers.service.js';
+import { runShape } from '../../runs/lib/run-types.js';
 
 export type AgentFilesTarget = 'folder' | 'drive';
 
@@ -130,7 +131,7 @@ export class AgentFilesService implements OnModuleInit {
           workspaceName: row.workspace,
           userId: run.startedBy,
           personName: person.personName,
-          kind: run.kind,
+          kind: runShape(run.kind),
           chatId: run.chatId ?? null,
           folder: taskFolder,
           coding: run.agent.harness !== 'otterflo',
@@ -138,7 +139,7 @@ export class AgentFilesService implements OnModuleInit {
       ]);
       const files = compileAgentFiles({
         workspaceName: row.workspace,
-        for: { kind: 'run', personName: person.personName, agentName: run.agent.name, run: run.kind, folder: taskFolder?.path ?? null },
+        for: { kind: 'run', personName: person.personName, agentName: run.agent.name, run: runShape(run.kind), folder: taskFolder?.path ?? null },
         access: renderYourAccess(gathered.facts),
         instructions,
         map,

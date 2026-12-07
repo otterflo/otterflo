@@ -9,7 +9,7 @@ export const CLAUDE_CODE_VERSION = '0.109.1';
 /** Codex through @agentclientprotocol/codex-acp: `make sandbox-image-codex`. */
 export const CODEX_VERSION = '2.9.0';
 /**
- * Otterflo's built-in agent (apps/otterflo-agent), as its own ACP image (contracts/builtin-agent.md):
- * `make sandbox-image-otterflo-agent`. Raise it when the agent changes.
+ * Otterflo's built-in agent (apps/agent), as its own ACP image (contracts/builtin-agent.md):
+ * `make sandbox-image-agent`. Raise it when the agent changes.
  */
-export const OTTERFLO_AGENT_VERSION = '0.3.0';
+export const OTTERFLO_AGENT_VERSION = '0.5.0';

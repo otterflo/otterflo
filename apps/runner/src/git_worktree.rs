@@ -1,7 +1,12 @@
 //! A task run's repo checkouts in its sandbox (contracts/github.md, "Checkouts"): made after the
-//! folder is copied in, at each repo's path inside the workdir, on the task's branch, fetching
-//! through the runner's git proxy. When the agent finished, what it left uncommitted is
-//! committed and the branch is pushed, through the same proxy and its approval.
+//! folder is copied in, at each repo's path inside the workdir, fetching through the runner's git
+//! proxy. A repo whose conversation's branch is made (`branchMade`) is checked out on it; any
+//! other starts detached at its base branch's tip, with no branch, so a run that only reads makes
+//! none. The branch is made (`git switch -c`, keeping the changes) once the run works on the code:
+//! after the agent's first edit or `git commit` there (`BranchWatch`), or at the run's end when
+//! the checkout has changes or new commits; and the API hears of it once (`BranchReport`). When
+//! the agent finished, what it left uncommitted is committed and the branch is pushed, through the
+//! same proxy and its approval.
 //!
 //! The checkouts of a run are registered here by `Coding::run` (`register`), so the harness's
 //! sandbox code finds them by run id without carrying them in its structs.
@@ -11,11 +16,13 @@
 //! the run's id beside its token, and through the runner's registry proxy when the sandbox has no
 //! internet. The server holds no mirror and nothing that could push.
 
+use crate::api::Api;
 use crate::protocol::RunContext;
 use crate::sandbox::{ExecOptions, Sandbox, SandboxFile, command};
 use crate::workspace::Snapshot;
 use std::collections::HashMap;
-use std::sync::{LazyLock, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 /// Where the checkouts' settings files go: the run's settings folder, read-only to the agent.
@@ -32,7 +39,14 @@ pub struct Checkout {
     pub relative: String,
     pub repo: String,
     pub base_branch: String,
+    /// The conversation's branch: the name the run's work goes on, made or not.
     pub branch: String,
+    /// The branch was made before the run (the context's `branchMade`): the checkout is on it.
+    /// False: it starts detached at the base branch's tip, and the run makes the branch.
+    pub branch_made: bool,
+    /// Tells the API the run made the branch, once; shared with the repo's access on the git
+    /// proxy.
+    pub report: BranchReport,
     /// The repo on the git proxy, as the sandbox reaches it.
     pub url: String,
     /// The run's token for the repo on the git proxy.
@@ -62,9 +76,54 @@ impl std::fmt::Debug for Checkout {
             .field("relative", &self.relative)
             .field("repo", &self.repo)
             .field("branch", &self.branch)
+            .field("branch_made", &self.branch_made)
             .field("token", &"[hidden]")
             .field("sparse", &self.sparse)
             .finish()
+    }
+}
+
+/// Tells the API, once per repo per run, that the run made the conversation's branch
+/// (`POST /internal/runs/:runId/github/branches`, contracts/github.md, "Checkouts"): whichever
+/// comes first of a push of it through this runner's git proxy, the agent's first edit or commit
+/// (`BranchWatch`), and the run's end. A checkout and its access on the git proxy share one.
+/// Without an API (a server's run's access on the deployment's proxy) it tells nobody: that
+/// server's runner tells the API itself.
+#[derive(Clone, Default)]
+pub struct BranchReport {
+    api: Option<Arc<dyn Api>>,
+    sent: Arc<AtomicBool>,
+}
+
+impl BranchReport {
+    pub fn new(api: Arc<dyn Api>) -> BranchReport {
+        BranchReport {
+            api: Some(api),
+            sent: Arc::default(),
+        }
+    }
+
+    /// The API was told already (or is being told).
+    pub fn sent(&self) -> bool {
+        self.sent.load(Ordering::SeqCst)
+    }
+
+    /// Tells the API, the first time only; true when this call told it. A failure is logged and
+    /// the run goes on: the API also records the branch from the push report.
+    pub async fn send(&self, run_id: &str, mount_id: &str, branch: &str) -> bool {
+        let Some(api) = &self.api else {
+            return false;
+        };
+        if self.sent.swap(true, Ordering::SeqCst) {
+            return false;
+        }
+        if let Err(error) = api.git_branch_made(run_id, mount_id, branch).await {
+            tracing::warn!(
+                "Run {run_id}: the API didn't hear that the branch {branch} was made: {}",
+                error.message
+            );
+        }
+        true
     }
 }
 
@@ -98,6 +157,176 @@ pub fn of_run(run_id: &str) -> Vec<Checkout> {
 
 pub fn forget(run_id: &str) {
     CHECKOUTS.lock().unwrap().remove(run_id);
+    MOVED.lock().unwrap().remove(run_id);
+}
+
+// --- a move's stop ------------------------------------------------------------------------------
+
+/// Runs stopped by a move, with the place they move from (contracts/github.md, "Moving keeps the
+/// code"). Set when the stop arrives, read when the agent has stopped.
+static MOVED: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(Default::default);
+/// What each moved run pushed and couldn't push, kept for its `run.finished`.
+static MOVED_REPORTS: LazyLock<Mutex<HashMap<String, MovedReport>>> =
+    LazyLock::new(Default::default);
+
+/// A branch the move's stop pushed.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedPush {
+    pub mount_id: String,
+    pub branch: String,
+    pub sha: String,
+}
+
+/// A branch the move's stop couldn't push: its changes stay in this sandbox.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MovedUnpushed {
+    pub mount_id: String,
+    pub branch: String,
+    pub reason: String,
+}
+
+/// What a move's stop did with the run's branches: `pushed` and `unpushed` on its `run.finished`.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct MovedReport {
+    pub pushed: Vec<MovedPush>,
+    pub unpushed: Vec<MovedUnpushed>,
+}
+
+/// The run's stop came from a move away from `from`.
+pub fn mark_moved(run_id: &str, from: &str) {
+    MOVED
+        .lock()
+        .unwrap()
+        .insert(run_id.to_string(), from.to_string());
+}
+
+/// The place the run moves from, when its stop was a move's.
+pub fn moved_from(run_id: &str) -> Option<String> {
+    MOVED.lock().unwrap().get(run_id).cloned()
+}
+
+/// Keeps a moved run's report until its `run.finished` is written.
+pub fn keep_moved_report(run_id: &str, report: MovedReport) {
+    MOVED_REPORTS
+        .lock()
+        .unwrap()
+        .insert(run_id.to_string(), report);
+}
+
+/// The moved run's report, once: for its `run.finished`.
+pub fn take_moved_report(run_id: &str) -> Option<MovedReport> {
+    MOVED_REPORTS.lock().unwrap().remove(run_id)
+}
+
+/// Forgets what a move left of a run that ended without its report being written.
+pub fn forget_moved(run_id: &str) {
+    MOVED.lock().unwrap().remove(run_id);
+    MOVED_REPORTS.lock().unwrap().remove(run_id);
+}
+
+/// The commit a move's stop makes of uncommitted work: "WIP: moved from alex-server".
+pub fn moved_message(from: &str) -> String {
+    format!("WIP: moved from {from}")
+}
+
+/// What one checkout's save said: `FINISH`'s lines, then the commit it is at.
+pub fn moved_outcome(
+    checkout: &Checkout,
+    out: &str,
+    head: Option<&str>,
+) -> (Option<MovedPush>, Option<MovedUnpushed>) {
+    let unpushed = |reason: String| MovedUnpushed {
+        mount_id: checkout.mount_id.clone(),
+        branch: checkout.branch.clone(),
+        reason,
+    };
+    for line in out.lines() {
+        if line.starts_with("pushed ") {
+            return match head.filter(|sha| sha.len() == 40) {
+                Some(sha) => (
+                    Some(MovedPush {
+                        mount_id: checkout.mount_id.clone(),
+                        branch: checkout.branch.clone(),
+                        sha: sha.to_string(),
+                    }),
+                    None,
+                ),
+                None => (None, None),
+            };
+        }
+        if let Some(reason) = line.strip_prefix("push failed") {
+            let reason = reason
+                .trim()
+                .trim_start_matches('(')
+                .trim_end_matches(')')
+                .trim();
+            return (
+                None,
+                Some(unpushed(if reason.is_empty() {
+                    "The push was refused.".to_string()
+                } else {
+                    reason.to_string()
+                })),
+            );
+        }
+    }
+    // Nothing to push: GitHub has the branch as it is here.
+    (None, None)
+}
+
+/// A move's stop (contracts/github.md, "Moving keeps the code"): in each checkout with uncommitted
+/// changes, commits them on the conversation's branch as "WIP: moved from <from>" (as the agent for
+/// the person; a checkout without the branch gets it first), then pushes every branch ahead of
+/// GitHub through the git proxy, under `git_push` as any push. Says what it pushed and what it
+/// couldn't. A checkout with no branch and nothing new is left as it is.
+pub async fn save_moved(
+    sandbox: &dyn Sandbox,
+    run_id: &str,
+    workdir: &str,
+    from: &str,
+    snapshot: Option<&Snapshot>,
+) -> MovedReport {
+    let checkouts = of_run(run_id);
+    let generated: Vec<String> = snapshot
+        .map(|snapshot| snapshot.generated.keys().cloned().collect())
+        .unwrap_or_default();
+    let message = moved_message(from);
+    let mut report = MovedReport::default();
+    for checkout in &checkouts {
+        let dir = dir_of(workdir, checkout);
+        let args = finish_args(checkout, dir.clone(), &message, &generated);
+        let options = || ExecOptions {
+            cwd: Some("/".into()),
+            timeout: Some(PUSH_TIMEOUT),
+            ..Default::default()
+        };
+        let out = match sandbox.exec(&args, options()).await {
+            Ok(out) => out.stdout_text(),
+            Err(error) => {
+                report.unpushed.push(MovedUnpushed {
+                    mount_id: checkout.mount_id.clone(),
+                    branch: checkout.branch.clone(),
+                    reason: error.message,
+                });
+                continue;
+            }
+        };
+        let head = sandbox
+            .exec(
+                &command(&["git", "-C", &dir, "rev-parse", "HEAD"]),
+                options(),
+            )
+            .await
+            .ok()
+            .map(|out| out.stdout_text().trim().to_string());
+        tell_made(run_id, checkout, &out).await;
+        let (pushed, unpushed) = moved_outcome(checkout, &out, head.as_deref());
+        report.pushed.extend(pushed);
+        report.unpushed.extend(unpushed);
+    }
+    report
 }
 
 /// A value inside a git config file's double quotes.
@@ -160,6 +389,9 @@ pub fn server_checkouts(ctx: &RunContext) -> Result<Vec<Checkout>, String> {
             repo: repo.repo.clone(),
             base_branch: repo.base_branch.clone(),
             branch: repo.branch.clone(),
+            branch_made: repo.branch_made,
+            // The run's own API: `Coding` sets it, for this server's runner tells it itself.
+            report: BranchReport::default(),
             url: repo.git_proxy_url.clone(),
             token: repo.git_token.clone(),
             author_name: repo.author.name.clone(),
@@ -213,10 +445,12 @@ fn dir_of(workdir: &str, checkout: &Checkout) -> String {
 }
 
 /// Makes the checkout, or brings one a session kept up to date without touching its work: the
-/// run's settings file, the remote at the proxy, a blobless fetch of the base branch and the task's
-/// branch, and, the first time, the task's branch checked out (sparse when the repo is huge).
+/// run's settings file, the remote at the proxy, a blobless fetch of the base branch and the
+/// conversation's branch, and, the first time, the checkout (sparse when the repo is huge). With
+/// the branch made (`$8`, 1 when missing) or already on GitHub, it is on that branch; otherwise it
+/// is detached at the base branch's tip, with no branch of its own.
 pub const CHECK_OUT: &str = r#"set -eu
-dir="$1"; url="$2"; base="$3"; branch="$4"; conf="$5"; sparse="$6"; ignore="$7"
+dir="$1"; url="$2"; base="$3"; branch="$4"; conf="$5"; sparse="$6"; ignore="$7"; made="${8:-1}"
 mkdir -p "$dir"
 cd "$dir"
 fresh=""
@@ -241,20 +475,29 @@ if [ -n "$fresh" ]; then
   for name in $ignore; do printf '/%s\n' "$name" >> .git/info/exclude; done
   if [ "$sparse" = 1 ]; then git sparse-checkout set --cone; fi
   if [ -n "$have" ]; then start="origin/$branch"; else start="origin/$base"; fi
-  git checkout -q -f -B "$branch" "$start"
-  git config "branch.$branch.remote" origin
-  git config "branch.$branch.merge" "refs/heads/$branch"
-  echo "checked-out $start"
+  if [ "$made" = 1 ] || [ -n "$have" ]; then
+    git checkout -q -f -B "$branch" "$start"
+    git config "branch.$branch.remote" origin
+    git config "branch.$branch.merge" "refs/heads/$branch"
+    echo "checked-out $start"
+  else
+    git checkout -q -f --detach "$start"
+    echo "detached at $start"
+  fi
 else
   echo "kept $(git symbolic-ref -q --short HEAD || git rev-parse --short HEAD)"
 fi
 "#;
 
-/// At the end of a run that finished: commits what was left uncommitted, as the author in the
-/// settings file, then pushes the branch through the proxy when it is ahead of what GitHub has.
-/// Files the runner wrote (`$5`) never go into the commit.
+/// At the end of a run that finished: a checkout without the conversation's branch gets it
+/// (`git switch -c`, keeping the changes) when it has changes or commits off the base, and is
+/// left alone when it has neither. Then it commits what was left uncommitted, as the author in the
+/// settings file, and pushes the branch through the proxy when it is ahead of what GitHub has.
+/// Files the runner wrote (`$5`) never go into the commit. With the branch not made before the
+/// run (`$6` 0), it ends saying "branch has work" when the branch is there with commits off the
+/// base: the run made it.
 pub const FINISH: &str = r#"set -u
-dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"
+dir="$1"; branch="$2"; base="$3"; message="$4"; generated="$5"; made="${6:-1}"
 cd "$dir" 2>/dev/null || exit 0
 [ -e .git ] || exit 0
 for name in $generated; do
@@ -264,6 +507,18 @@ for name in $generated; do
     grep -qxF "/$name" .git/info/exclude 2>/dev/null || printf '/%s\n' "$name" >> .git/info/exclude
   fi
 done
+if ! git show-ref -q --verify "refs/heads/$branch"; then
+  moved=$(git rev-list --count "refs/remotes/origin/$base..HEAD" 2>/dev/null || echo 0)
+  if [ -z "$(git status --porcelain 2>/dev/null)" ] && [ "$moved" -eq 0 ]; then
+    echo "nothing to push"
+    exit 0
+  fi
+  if git switch -q -c "$branch"; then
+    git config "branch.$branch.remote" origin
+    git config "branch.$branch.merge" "refs/heads/$branch"
+    echo "branched"
+  fi
+fi
 if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
   git add -A && git commit -q -m "$message" && echo "committed"
 fi
@@ -272,13 +527,211 @@ if git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null; then
 else
   ahead=$(git rev-list --count "refs/remotes/origin/$base..HEAD" 2>/dev/null || echo 0)
 fi
-[ "$ahead" -gt 0 ] || { echo "nothing to push"; exit 0; }
-if out=$(git push -q origin "HEAD:refs/heads/$branch" 2>&1); then
-  echo "pushed $ahead"
+if [ "$ahead" -gt 0 ]; then
+  if out=$(git push -q origin "HEAD:refs/heads/$branch" 2>&1); then
+    echo "pushed $ahead"
+  else
+    printf 'push failed %s\n' "$(printf '%s' "$out" | grep -o '(.*)' | tail -n 1)"
+  fi
 else
-  printf 'push failed %s\n' "$(printf '%s' "$out" | grep -o '(.*)' | tail -n 1)"
+  echo "nothing to push"
+fi
+if [ "$made" = 0 ]; then
+  work=$(git rev-list --count "refs/remotes/origin/$base..refs/heads/$branch" 2>/dev/null || echo 0)
+  if [ "$work" -gt 0 ]; then echo "branch has work"; fi
 fi
 "#;
+
+/// Mid-run, after the agent's edit or `git commit` (`BranchWatch`): a checkout without the
+/// conversation's branch gets it (`git switch -c`, keeping the changes) once it has changes or
+/// commits off the base. Says "branch has work" when the branch is there with either, whoever
+/// made it. It takes no optional locks, so the agent's own git commands don't trip on it.
+pub const BRANCH: &str = r#"set -u
+dir="$1"; branch="$2"; base="$3"
+cd "$dir" 2>/dev/null || exit 0
+[ -e .git ] || exit 0
+export GIT_OPTIONAL_LOCKS=0
+changed=$(git status --porcelain 2>/dev/null)
+if ! git show-ref -q --verify "refs/heads/$branch"; then
+  moved=$(git rev-list --count "refs/remotes/origin/$base..HEAD" 2>/dev/null || echo 0)
+  if [ -z "$changed" ] && [ "$moved" -eq 0 ]; then exit 0; fi
+  git switch -q -c "$branch" || exit 0
+  git config "branch.$branch.remote" origin
+  git config "branch.$branch.merge" "refs/heads/$branch"
+  echo "branched"
+fi
+work=$(git rev-list --count "refs/remotes/origin/$base..refs/heads/$branch" 2>/dev/null || echo 0)
+if [ -n "$changed" ] || [ "$work" -gt 0 ]; then echo "branch has work"; fi
+"#;
+
+/// The line `FINISH` and `BRANCH` end with when the run made the branch.
+const HAS_WORK: &str = "branch has work";
+
+/// `FINISH`'s arguments for a checkout.
+fn finish_args(
+    checkout: &Checkout,
+    dir: String,
+    message: &str,
+    generated: &[String],
+) -> Vec<String> {
+    let mut args = command(&["sh", "-c", FINISH, "finish"]);
+    args.extend([
+        dir,
+        checkout.branch.clone(),
+        checkout.base_branch.clone(),
+        message.to_string(),
+        if checkout.relative.is_empty() {
+            generated.join(" ")
+        } else {
+            String::new()
+        },
+        if checkout.branch_made { "1" } else { "0" }.to_string(),
+    ]);
+    args
+}
+
+/// The API hears that the run made the conversation's branch, once, when the script said so.
+async fn tell_made(run_id: &str, checkout: &Checkout, out: &str) {
+    if !checkout.branch_made && out.lines().any(|line| line.trim() == HAS_WORK) {
+        checkout
+            .report
+            .send(run_id, &checkout.mount_id, &checkout.branch)
+            .await;
+    }
+}
+
+/// Makes the conversation's branch mid-run (contracts/github.md, "Checkouts"): after the agent's
+/// edit or `git commit`, each checkout without its branch gets it once it has changes or new
+/// commits (`BRANCH`), and the API hears of it. One check at a time, in the background; pokes
+/// while one runs make one more.
+pub struct BranchWatch {
+    sandbox: Arc<dyn Sandbox>,
+    run_id: String,
+    workdir: String,
+    busy: tokio::sync::Mutex<()>,
+    queued: AtomicBool,
+}
+
+impl BranchWatch {
+    /// None when every checkout of the run has its branch already.
+    pub fn of_run(sandbox: Arc<dyn Sandbox>, run_id: &str, workdir: &str) -> Option<Arc<Self>> {
+        (!waiting(run_id).is_empty()).then(|| {
+            Arc::new(BranchWatch {
+                sandbox,
+                run_id: run_id.to_string(),
+                workdir: workdir.to_string(),
+                busy: tokio::sync::Mutex::new(()),
+                queued: AtomicBool::new(false),
+            })
+        })
+    }
+
+    /// The agent edited files or committed: checks the checkouts again, in the background.
+    pub fn poke(self: &Arc<Self>) {
+        if waiting(&self.run_id).is_empty() || self.queued.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let watch = self.clone();
+        tokio::spawn(async move {
+            let _one = watch.busy.lock().await;
+            watch.queued.store(false, Ordering::SeqCst);
+            branch_where_changed(watch.sandbox.as_ref(), &watch.run_id, &watch.workdir).await;
+        });
+    }
+}
+
+/// The run's checkouts still without a branch the API heard of.
+fn waiting(run_id: &str) -> Vec<Checkout> {
+    of_run(run_id)
+        .into_iter()
+        .filter(|checkout| !checkout.branch_made && !checkout.report.sent())
+        .collect()
+}
+
+/// `BranchWatch`'s check: in each checkout still without its branch, makes it when it has work,
+/// and tells the API. Returns the repos it told the API about.
+pub async fn branch_where_changed(
+    sandbox: &dyn Sandbox,
+    run_id: &str,
+    workdir: &str,
+) -> Vec<String> {
+    let mut told = Vec::new();
+    for checkout in waiting(run_id) {
+        let mut args = command(&["sh", "-c", BRANCH, "branch"]);
+        args.extend([
+            dir_of(workdir, &checkout),
+            checkout.branch.clone(),
+            checkout.base_branch.clone(),
+        ]);
+        let options = ExecOptions {
+            cwd: Some("/".into()),
+            timeout: Some(Duration::from_secs(60)),
+            ..Default::default()
+        };
+        let Ok(done) = sandbox.exec(&args, options).await else {
+            continue;
+        };
+        let out = done.stdout_text();
+        if out.lines().any(|line| line.trim() == "branched") {
+            tracing::info!(
+                "Run {run_id}: made the branch {} in {}",
+                checkout.branch,
+                checkout.repo
+            );
+        }
+        if out.lines().any(|line| line.trim() == HAS_WORK)
+            && checkout
+                .report
+                .send(run_id, &checkout.mount_id, &checkout.branch)
+                .await
+        {
+            told.push(checkout.repo.clone());
+        }
+    }
+    told
+}
+
+/// Whether a tool call the agent finished may have changed a repo: an edit, or a shell command
+/// that runs `git commit`. `rule_key` is the call's tool's rule key (`edit` for edits, writes and
+/// patches; `shell` for commands).
+pub fn may_branch(rule_key: &str, call: &serde_json::Value) -> bool {
+    match rule_key {
+        "edit" => true,
+        "shell" => {
+            let command = match call.pointer("/rawInput/command") {
+                Some(serde_json::Value::String(text)) => text.clone(),
+                Some(serde_json::Value::Array(parts)) => parts
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" "),
+                _ => call
+                    .get("title")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default()
+                    .to_string(),
+            };
+            runs_git_commit(&command)
+        }
+        _ => false,
+    }
+}
+
+/// A command line with `git … commit` in one of its commands, such as `git -C app commit -m x`.
+fn runs_git_commit(command: &str) -> bool {
+    command
+        .split([';', '&', '|', '\n', '(', ')', '`'])
+        .any(|part| {
+            let words: Vec<&str> = part
+                .split(|c: char| c.is_whitespace() || matches!(c, '\'' | '"'))
+                .filter(|word| !word.is_empty())
+                .collect();
+            words
+                .iter()
+                .position(|word| *word == "git" || word.ends_with("/git"))
+                .is_some_and(|at| words[at + 1..].contains(&"commit"))
+        })
+}
 
 /// Makes the run's checkouts after the folder was copied in, and tells save-back to leave them
 /// alone. An error fails the run: the agent would work on nothing.
@@ -334,6 +787,11 @@ pub async fn check_out(
                 "0".into()
             },
             ignore,
+            if checkout.branch_made {
+                "1".into()
+            } else {
+                "0".into()
+            },
         ]);
         let done = sandbox
             .exec(
@@ -375,7 +833,9 @@ pub async fn check_out(
 }
 
 /// The run's end: when the agent finished, its leftover work is committed and its branch pushed
-/// (which asks the person, as every push does). Returns notes for the run's summary.
+/// (which asks the person, as every push does), the branch made first where the checkout had
+/// none; a checkout with no branch and nothing new is left alone. The API hears of each branch the
+/// run made, once. Returns notes for the run's summary.
 pub async fn finish(
     sandbox: &dyn Sandbox,
     run_id: &str,
@@ -392,18 +852,12 @@ pub async fn finish(
         .unwrap_or_default();
     let mut notes = Vec::new();
     for checkout in &checkouts {
-        let mut args = command(&["sh", "-c", FINISH, "finish"]);
-        args.extend([
+        let args = finish_args(
+            checkout,
             dir_of(workdir, checkout),
-            checkout.branch.clone(),
-            checkout.base_branch.clone(),
-            checkout.commit_message.clone(),
-            if checkout.relative.is_empty() {
-                generated.join(" ")
-            } else {
-                String::new()
-            },
-        ]);
+            &checkout.commit_message,
+            &generated,
+        );
         let done = sandbox
             .exec(
                 &args,
@@ -424,6 +878,7 @@ pub async fn finish(
                 continue;
             }
         };
+        tell_made(run_id, checkout, &out).await;
         for line in out.lines() {
             if let Some(reason) = line.strip_prefix("push failed") {
                 let reason = reason.trim().trim_start_matches('(').trim_end_matches(')');
@@ -444,23 +899,69 @@ pub async fn finish(
     notes
 }
 
+/// What the run is, for what its agent is told about its repos.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RepoRun<'a> {
+    /// The person the run works for.
+    pub person: &'a str,
+    /// A chat's run: nothing opens a pull request when it ends (contracts/github.md, "Chats").
+    pub chat: bool,
+    /// The run's rule for `git_push`.
+    pub push: crate::rules::Rule,
+}
+
+impl<'a> RepoRun<'a> {
+    /// The run's own facts from its context.
+    pub fn of(ctx: &'a RunContext) -> Self {
+        Self {
+            person: &ctx.person.name,
+            chat: ctx.run.kind == "chat",
+            push: crate::rules::rule_for(
+                &crate::rules::ToolRef::sandbox(
+                    crate::git_proxy::GIT_PUSH,
+                    crate::git_proxy::GIT_PUSH,
+                ),
+                &ctx.rules,
+            ),
+        }
+    }
+}
+
 /// What the agent is told about its checkouts, after its instruction.
-pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], person: &str) -> String {
+pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], run: RepoRun) -> String {
+    use crate::rules::Rule;
     if checkouts.is_empty() {
         return instruction.to_string();
     }
-    let mut lines = vec![String::new(), "GitHub repos in this folder:".to_string()];
+    let person = run.person;
+    let heading = if run.chat {
+        "GitHub repos for this chat:"
+    } else {
+        "GitHub repos in this folder:"
+    };
+    let mut lines = vec![String::new(), heading.to_string()];
     for checkout in checkouts {
         let at = if checkout.relative.is_empty() {
             "the folder itself".to_string()
         } else {
             checkout.relative.clone()
         };
+        // A branch not made yet: the repo starts on its base, and Otterflo makes the branch once
+        // the run works on the code (contracts/github.md, "Checkouts").
+        let on = if checkout.branch_made {
+            format!(
+                "on its own branch {} (from {})",
+                checkout.branch, checkout.base_branch
+            )
+        } else {
+            format!(
+                "on {}. Your work there goes on the conversation's branch {}: Otterflo makes it when you first edit or commit there, or at the end, or you can run git switch -c {} before your first commit",
+                checkout.base_branch, checkout.branch, checkout.branch
+            )
+        };
         lines.push(format!(
-            "- {} is checked out at {at}, on its own branch {} (from {}). Git owns the files there: Otterflo doesn't save them as versions, so commit your changes on that branch.{}",
+            "- {} is checked out at {at}, {on}. Git owns the files there: Otterflo doesn't save them as versions, so commit your changes on that branch.{}",
             checkout.repo,
-            checkout.branch,
-            checkout.base_branch,
             if checkout.sparse {
                 " It is a large repo, so only its top-level files are checked out: add the folders you need with git sparse-checkout add <folder>."
             } else {
@@ -468,15 +969,557 @@ pub fn instruction_notes(instruction: &str, checkouts: &[Checkout], person: &str
             }
         ));
     }
-    lines.push(format!(
-        "When you finish, Otterflo commits what you left uncommitted, pushes the branch (asking {person} first) and opens a pull request. You may push sooner with git push: pushes go to that branch only, and each one asks {person} first, so it may wait a few minutes."
-    ));
+    let pushes = match run.push {
+        Rule::Ask => format!(" (asking {person} first)"),
+        _ => String::new(),
+    };
+    let end = if run.chat {
+        format!(
+            "When you finish, Otterflo commits what you left uncommitted and pushes the branch{pushes}. Nothing opens a pull request on its own: when the work is ready, or when asked, open one with open_pull_request."
+        )
+    } else {
+        format!(
+            "When you finish, Otterflo commits what you left uncommitted, pushes the branch{pushes} and opens a pull request."
+        )
+    };
+    lines.push(match run.push {
+        Rule::Allowed => format!(
+            "{end} You may push sooner with git push: pushes go to that branch only, and {person} reviews them at the pull request."
+        ),
+        Rule::Ask => format!(
+            "{end} You may push sooner with git push: pushes go to that branch only, and each one asks {person} first, so it may wait a few minutes."
+        ),
+        Rule::Off => format!(
+            "Pushes are turned off for you: commit your work on the branch, and {person} pushes it."
+        ),
+    });
     format!("{}\n{}", instruction.trim_end(), lines.join("\n"))
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    /// A sandbox whose commands run on this machine, in the folder they name: for the scripts'
+    /// real git against scratch repos.
+    fn host_sandbox(workdir: &str) -> std::sync::Arc<crate::sandbox::testing::FakeSandbox> {
+        let sandbox = crate::sandbox::testing::FakeSandbox::new(workdir);
+        *sandbox.on_exec.lock().unwrap() = Some(Box::new(|command, options| {
+            let out = std::process::Command::new(&command[0])
+                .args(&command[1..])
+                .current_dir(options.cwd.as_deref().unwrap_or("/"))
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .output()
+                .unwrap();
+            Some(crate::sandbox::ExecResult {
+                exit_code: out.status.code().unwrap_or(-1) as i64,
+                stdout: out.stdout,
+                stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+                truncated: false,
+            })
+        }));
+        sandbox
+    }
+
+    /// contracts/github.md, "Moving keeps the code": a move's stop commits what is uncommitted as
+    /// "WIP: moved from <place>", as the agent for the person, pushes each branch ahead of GitHub,
+    /// and says what it pushed and what it couldn't; a checkout with nothing new reports nothing.
+    #[tokio::test]
+    async fn a_moves_stop_commits_wip_pushes_the_branch_and_says_what_it_could_not_push() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new("moved");
+        let root = dir.0.clone();
+        let branch = "otterflo/DEV-12-fix-login";
+        // Two repos on "GitHub"; the second refuses every push once seeded.
+        sh(
+            &root,
+            "git init -q --bare -b main app.git && git init -q --bare -b main lib.git",
+        )
+        .await;
+        for (name, repo) in [("app", "app.git"), ("lib", "lib.git"), ("docs", "app.git")] {
+            sh(
+                &root,
+                &format!(
+                    "git init -q -b main seed-{name} && cd seed-{name} && printf 'one\\n' > a.txt && git add -A && git -c user.name=Sam -c user.email=sam@acme.example commit -q -m First && git push -q -f ../{repo} main:main"
+                ),
+            )
+            .await;
+        }
+        // The run's checkouts in its workdir, on the task's branch, authored as the agent for the person.
+        let workdir = root.join("workspace");
+        std::fs::create_dir_all(&workdir).unwrap();
+        for (name, repo) in [("app", "app.git"), ("lib", "lib.git"), ("docs", "app.git")] {
+            sh(
+                &workdir,
+                &format!(
+                    "git clone -q {} {name} && cd {name} && git checkout -q -b {branch} && git config user.name 'Claude Code for Alex Morgan' && git config user.email agents@otterflo.invalid",
+                    root.join(repo).display()
+                ),
+            )
+            .await;
+        }
+        sh(&root, "printf '#!/bin/sh\\necho protected >&2\\nexit 1\\n' > lib.git/hooks/pre-receive && chmod +x lib.git/hooks/pre-receive").await;
+        std::fs::write(workdir.join("app/a.txt"), "one, changed\n").unwrap();
+        std::fs::write(workdir.join("lib/a.txt"), "one, changed\n").unwrap();
+        let mounts = [
+            ("app", "4c1f8f4e-1111-4000-8000-000000000001"),
+            ("lib", "4c1f8f4e-1111-4000-8000-000000000002"),
+            ("docs", "4c1f8f4e-1111-4000-8000-000000000003"),
+        ];
+        let run = "run-moved";
+        register(
+            run,
+            mounts
+                .iter()
+                .map(|(name, mount)| Checkout {
+                    mount_id: (*mount).into(),
+                    relative: (*name).into(),
+                    ..checkout(name)
+                })
+                .collect(),
+        );
+        mark_moved(run, "alex-server");
+        assert_eq!(moved_from(run).as_deref(), Some("alex-server"));
+
+        let sandbox = host_sandbox(workdir.to_str().unwrap());
+        let report = save_moved(
+            sandbox.as_ref(),
+            run,
+            workdir.to_str().unwrap(),
+            "alex-server",
+            None,
+        )
+        .await;
+
+        // acme/app: committed as the agent for the person, and on GitHub now.
+        let tip = sh(
+            &root.join("app.git"),
+            &format!("git rev-parse refs/heads/{branch}"),
+        )
+        .await;
+        assert_eq!(
+            report.pushed,
+            vec![MovedPush {
+                mount_id: mounts[0].1.into(),
+                branch: branch.into(),
+                sha: tip.clone(),
+            }]
+        );
+        assert_eq!(
+            sh(
+                &root.join("app.git"),
+                &format!("git log -1 --format='%an <%ae>|%s' {tip}")
+            )
+            .await,
+            "Claude Code for Alex Morgan <agents@otterflo.invalid>|WIP: moved from alex-server"
+        );
+        // acme/lib: committed, but GitHub refused it, so it stays here.
+        assert_eq!(report.unpushed.len(), 1);
+        assert_eq!(report.unpushed[0].mount_id, mounts[1].1);
+        assert_eq!(report.unpushed[0].branch, branch);
+        assert!(
+            report.unpushed[0]
+                .reason
+                .contains("pre-receive hook declined"),
+            "{:?}",
+            report.unpushed
+        );
+        assert_eq!(
+            sh(&workdir.join("lib"), "git log -1 --format=%s").await,
+            "WIP: moved from alex-server"
+        );
+        // The docs checkout had nothing new: nothing to push, nothing to say.
+        assert!(
+            report
+                .pushed
+                .iter()
+                .map(|push| &push.mount_id)
+                .chain(report.unpushed.iter().map(|entry| &entry.mount_id))
+                .all(|mount| mount != mounts[2].1)
+        );
+
+        // The report waits for run.finished, once; forgetting the run forgets the move.
+        keep_moved_report(run, report.clone());
+        assert_eq!(take_moved_report(run), Some(report));
+        assert_eq!(take_moved_report(run), None);
+        forget(run);
+        assert_eq!(moved_from(run), None);
+    }
+
+    /// The API as far as made branches go: what it heard, by (run, mount, branch).
+    #[derive(Default)]
+    pub(crate) struct HeardBranches(Mutex<Vec<(String, String, String)>>);
+
+    #[async_trait::async_trait]
+    impl Api for HeardBranches {
+        async fn context(&self, _run_id: &str) -> Result<RunContext, crate::api::ApiError> {
+            unreachable!()
+        }
+        async fn storage_token(
+            &self,
+            _run_id: &str,
+        ) -> Result<crate::api::StorageToken, crate::api::ApiError> {
+            unreachable!()
+        }
+        async fn expire_approval(
+            &self,
+            _run_id: &str,
+            _approval_id: &str,
+        ) -> Result<crate::api::ExpiredApproval, crate::api::ApiError> {
+            unreachable!()
+        }
+        async fn git_branch_made(
+            &self,
+            run_id: &str,
+            mount_id: &str,
+            branch: &str,
+        ) -> Result<(), crate::api::ApiError> {
+            self.0
+                .lock()
+                .unwrap()
+                .push((run_id.into(), mount_id.into(), branch.into()));
+            Ok(())
+        }
+    }
+
+    impl HeardBranches {
+        pub(crate) fn heard(&self) -> Vec<(String, String, String)> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    /// "GitHub" (a bare repo with `main`), and a run's checkout of it at `app`, as `check_out`
+    /// makes it, through the scripts' real git. It reaches the bare repo directly: the git proxy's
+    /// part is in `tests/git_proxy.rs`.
+    struct Scratch {
+        _dir: crate::git_mirror::tests::TempDir,
+        upstream: std::path::PathBuf,
+        workdir: String,
+        repo: std::path::PathBuf,
+        sandbox: Arc<crate::sandbox::testing::FakeSandbox>,
+        api: Arc<HeardBranches>,
+        run: String,
+    }
+
+    const MOUNT: &str = "4c1f8f4e-1111-4000-8000-000000000001";
+    const BRANCH: &str = "otterflo/DEV-12-fix-login";
+
+    async fn checked_out(label: &str, made: bool) -> (Scratch, String) {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new(label);
+        let root = dir.0.clone();
+        sh(&root, "git init -q --bare -b main app.git && git init -q -b main seed && cd seed && printf 'one\\n' > a.txt && git add -A && git commit -q -m First && git push -q ../app.git main").await;
+        let workdir = root.join("workspace");
+        std::fs::create_dir_all(&workdir).unwrap();
+        let api = Arc::new(HeardBranches::default());
+        let run = format!("run-{label}-{}", uuid::Uuid::new_v4());
+        register(
+            &run,
+            vec![Checkout {
+                relative: "app".into(),
+                url: root.join("app.git").display().to_string(),
+                branch_made: made,
+                report: BranchReport::new(api.clone()),
+                ..checkout("app")
+            }],
+        );
+        let sandbox = host_sandbox(workdir.to_str().unwrap());
+        check_out(sandbox.as_ref(), &run, workdir.to_str().unwrap(), None)
+            .await
+            .unwrap();
+        let repo = workdir.join("app");
+        // As the run's settings file says it: the agent for the person commits.
+        sh(&repo, "git config user.name 'Claude Code for Alex Morgan' && git config user.email agents@otterflo.invalid").await;
+        let head = sh(&repo, "git rev-parse --abbrev-ref HEAD").await;
+        (
+            Scratch {
+                _dir: dir,
+                upstream: root.join("app.git"),
+                workdir: workdir.display().to_string(),
+                repo,
+                sandbox,
+                api,
+                run,
+            },
+            head,
+        )
+    }
+
+    impl Scratch {
+        /// The local branches in the checkout.
+        async fn branches(&self) -> String {
+            crate::git_mirror::tests::sh(
+                &self.repo,
+                "git for-each-ref --format='%(refname)' refs/heads",
+            )
+            .await
+        }
+
+        async fn upstream_has(&self, branch: &str) -> bool {
+            crate::git_mirror::tests::sh(
+                &self.upstream,
+                &format!("git for-each-ref --format='%(refname)' refs/heads/{branch}"),
+            )
+            .await
+                == format!("refs/heads/{branch}")
+        }
+
+        async fn finish(&self) -> Vec<String> {
+            finish(self.sandbox.as_ref(), &self.run, &self.workdir, true, None).await
+        }
+
+        fn heard(&self) -> Vec<(String, String, String)> {
+            self.api.heard()
+        }
+    }
+
+    /// contracts/github.md, "Checkouts": without its branch made, a repo starts detached at its
+    /// base's tip with no branch at all, and a run that only reads leaves it so: nothing to
+    /// commit, push or tell.
+    #[tokio::test]
+    async fn without_its_branch_made_a_checkout_starts_detached_and_a_run_that_only_reads_makes_none()
+     {
+        use crate::git_mirror::tests::sh;
+        let (s, head) = checked_out("detached", false).await;
+        assert_eq!(head, "HEAD", "detached");
+        assert_eq!(s.branches().await, "", "no branch of its own");
+        assert_eq!(
+            sh(&s.repo, "git rev-parse HEAD").await,
+            sh(&s.upstream, "git rev-parse main").await,
+            "at the base's tip"
+        );
+        assert_eq!(
+            std::fs::read_to_string(s.repo.join("a.txt")).unwrap(),
+            "one\n"
+        );
+
+        // Mid-run, nothing changed: no branch.
+        assert!(
+            branch_where_changed(s.sandbox.as_ref(), &s.run, &s.workdir)
+                .await
+                .is_empty()
+        );
+        // The run's end, nothing changed: no branch, no commit, no push, nothing told.
+        assert!(s.finish().await.is_empty());
+        assert_eq!(s.branches().await, "");
+        assert!(!s.upstream_has(BRANCH).await);
+        assert!(s.heard().is_empty());
+        assert_eq!(sh(&s.repo, "git rev-parse --abbrev-ref HEAD").await, "HEAD");
+        forget(&s.run);
+    }
+
+    /// contracts/github.md, "Checkouts": at the run's end, a checkout with changes gets the
+    /// conversation's branch, keeping them; they are committed and pushed as always, and the API
+    /// hears of the branch once.
+    #[tokio::test]
+    async fn the_runs_end_makes_the_branch_where_there_is_work_and_tells_the_api_once() {
+        use crate::git_mirror::tests::sh;
+        let (s, _) = checked_out("end", false).await;
+        std::fs::write(s.repo.join("a.txt"), "one, fixed\n").unwrap();
+        assert!(s.finish().await.is_empty());
+        assert_eq!(sh(&s.repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
+        assert_eq!(
+            sh(
+                &s.upstream,
+                &format!("git log -1 --format='%an|%s' refs/heads/{BRANCH}")
+            )
+            .await,
+            "Claude Code for Alex Morgan|DEV-12 Fix login"
+        );
+        assert_eq!(
+            sh(&s.repo, &format!("git config branch.{BRANCH}.merge")).await,
+            format!("refs/heads/{BRANCH}")
+        );
+        assert_eq!(
+            s.heard(),
+            [(s.run.clone(), MOUNT.to_string(), BRANCH.to_string())]
+        );
+        // More work, a later end in the same run: pushed, and the API isn't told again.
+        std::fs::write(s.repo.join("b.txt"), "two\n").unwrap();
+        assert!(s.finish().await.is_empty());
+        assert_eq!(
+            sh(
+                &s.upstream,
+                &format!("git rev-list --count refs/heads/{BRANCH}")
+            )
+            .await,
+            "3"
+        );
+        assert_eq!(s.heard().len(), 1);
+        forget(&s.run);
+    }
+
+    /// A run that committed on the detached HEAD: its end makes the branch at those commits.
+    #[tokio::test]
+    async fn the_runs_end_makes_the_branch_at_commits_made_on_the_detached_head() {
+        use crate::git_mirror::tests::sh;
+        let (s, _) = checked_out("commits", false).await;
+        sh(
+            &s.repo,
+            "printf 'x\\n' > x.txt && git add -A && git commit -q -m 'Add x'",
+        )
+        .await;
+        let tip = sh(&s.repo, "git rev-parse HEAD").await;
+        assert!(s.finish().await.is_empty());
+        assert_eq!(
+            sh(&s.upstream, &format!("git rev-parse refs/heads/{BRANCH}")).await,
+            tip
+        );
+        assert_eq!(s.heard().len(), 1);
+        forget(&s.run);
+    }
+
+    /// contracts/github.md, "Checkouts": the agent's first edit or `git commit` makes the branch
+    /// mid-run, keeping the changes, and the API hears of it then, once; the run's end tells it no
+    /// more.
+    #[tokio::test]
+    async fn an_edit_mid_run_makes_the_branch_and_tells_the_api_once() {
+        use crate::git_mirror::tests::sh;
+        let (s, _) = checked_out("mid-run", false).await;
+        let watch = BranchWatch::of_run(s.sandbox.clone(), &s.run, &s.workdir);
+        assert!(watch.is_some(), "a checkout waits for its branch");
+        std::fs::write(s.repo.join("a.txt"), "one, edited\n").unwrap();
+        assert_eq!(
+            branch_where_changed(s.sandbox.as_ref(), &s.run, &s.workdir).await,
+            ["acme/app"]
+        );
+        assert_eq!(sh(&s.repo, "git rev-parse --abbrev-ref HEAD").await, BRANCH);
+        assert_eq!(
+            sh(&s.repo, "git status --porcelain").await,
+            "M a.txt",
+            "the change is kept, uncommitted"
+        );
+        assert_eq!(s.heard().len(), 1);
+        // Nothing waits any more: no check runs, and none is needed.
+        assert!(BranchWatch::of_run(s.sandbox.clone(), &s.run, &s.workdir).is_none());
+        assert!(
+            branch_where_changed(s.sandbox.as_ref(), &s.run, &s.workdir)
+                .await
+                .is_empty()
+        );
+        // The run's end commits and pushes it, as any branch's, and tells the API nothing new.
+        assert!(s.finish().await.is_empty());
+        assert!(s.upstream_has(BRANCH).await);
+        assert_eq!(s.heard().len(), 1);
+        forget(&s.run);
+    }
+
+    /// A branch the agent made itself (`git switch -c`), as it is told it may: its first edit
+    /// there tells the API, and the branch stays as the agent made it.
+    #[tokio::test]
+    async fn a_branch_the_agent_made_itself_is_told_once_it_has_work() {
+        use crate::git_mirror::tests::sh;
+        let (s, _) = checked_out("agent-made", false).await;
+        sh(&s.repo, &format!("git switch -q -c {BRANCH}")).await;
+        assert!(
+            branch_where_changed(s.sandbox.as_ref(), &s.run, &s.workdir)
+                .await
+                .is_empty()
+        );
+        sh(
+            &s.repo,
+            "printf 'y\\n' > y.txt && git add -A && git commit -q -m 'Add y'",
+        )
+        .await;
+        assert_eq!(
+            branch_where_changed(s.sandbox.as_ref(), &s.run, &s.workdir).await,
+            ["acme/app"]
+        );
+        assert_eq!(s.heard().len(), 1);
+        forget(&s.run);
+    }
+
+    /// A branch made before the run (`branchMade` true, or missing): checked out on it, as before,
+    /// and nothing tells the API it was made.
+    #[tokio::test]
+    async fn with_its_branch_made_a_checkout_is_on_it_as_before_and_tells_nothing() {
+        let (s, head) = checked_out("made", true).await;
+        assert_eq!(head, BRANCH);
+        assert_eq!(s.branches().await, format!("refs/heads/{BRANCH}"));
+        assert!(BranchWatch::of_run(s.sandbox.clone(), &s.run, &s.workdir).is_none());
+        std::fs::write(s.repo.join("a.txt"), "one, fixed\n").unwrap();
+        assert!(
+            branch_where_changed(s.sandbox.as_ref(), &s.run, &s.workdir)
+                .await
+                .is_empty()
+        );
+        assert!(s.finish().await.is_empty());
+        assert!(s.upstream_has(BRANCH).await);
+        assert!(s.heard().is_empty());
+        forget(&s.run);
+    }
+
+    #[test]
+    fn an_edit_or_a_git_commit_may_make_the_branch_and_nothing_else_does() {
+        use serde_json::json;
+        assert!(may_branch(
+            "edit",
+            &json!({ "rawInput": { "file_path": "/workspace/app/a.ts" } })
+        ));
+        for command in [
+            "git commit -m 'Fix the login'",
+            "cd app && git add -A && git commit -qm x",
+            "git -C app commit --amend --no-edit",
+            "/usr/bin/git -c user.name=x commit -m y",
+        ] {
+            assert!(
+                may_branch("shell", &json!({ "rawInput": { "command": command } })),
+                "{command}"
+            );
+        }
+        assert!(may_branch(
+            "shell",
+            &json!({ "rawInput": { "command": ["bash", "-lc", "git commit -m x"] } })
+        ));
+        assert!(may_branch("shell", &json!({ "title": "git commit -m x" })));
+        for command in [
+            "git status",
+            "git log -1 && echo commit",
+            "npm test",
+            "git commit-tree x",
+        ] {
+            assert!(
+                !may_branch("shell", &json!({ "rawInput": { "command": command } })),
+                "{command}"
+            );
+        }
+        assert!(!may_branch(
+            "read",
+            &json!({ "rawInput": { "file_path": "/workspace/app/a.ts" } })
+        ));
+    }
+
+    #[test]
+    fn reads_what_each_checkouts_save_said() {
+        let app = checkout("app");
+        let sha = "a".repeat(40);
+        assert_eq!(
+            moved_outcome(&app, "committed\npushed 2\n", Some(&sha))
+                .0
+                .unwrap()
+                .sha,
+            sha
+        );
+        assert_eq!(
+            moved_outcome(&app, "nothing to push\n", Some(&sha)),
+            (None, None)
+        );
+        let (_, refused) = moved_outcome(
+            &app,
+            "committed\npush failed (pushes to GitHub are turned off)\n",
+            Some(&sha),
+        );
+        assert_eq!(refused.unwrap().reason, "pushes to GitHub are turned off");
+        assert_eq!(
+            moved_outcome(&app, "push failed\n", None).1.unwrap().reason,
+            "The push was refused."
+        );
+        assert_eq!(
+            moved_message("Alex's MacBook Pro"),
+            "WIP: moved from Alex's MacBook Pro"
+        );
+    }
 
     fn checkout(relative: &str) -> Checkout {
         Checkout {
@@ -485,6 +1528,8 @@ mod tests {
             repo: "acme/app".into(),
             base_branch: "main".into(),
             branch: "otterflo/DEV-12-fix-login".into(),
+            branch_made: true,
+            report: BranchReport::default(),
             url: "http://models.otterflo.internal:4311/acme/app.git".into(),
             token: "ofg_secret".into(),
             author_name: "Claude Code for Alex \"AM\" Morgan".into(),
@@ -559,6 +1604,17 @@ mod tests {
             "Work by Claude Code for Alex Morgan"
         );
         assert!(!checkouts[0].sparse);
+        // No `branchMade`: made, as from an API that made a branch for every repo.
+        assert!(checkouts[0].branch_made);
+        let mut unmade = ctx.clone();
+        unmade.repos[0] = serde_json::from_value(serde_json::json!({
+            "mountId": "4c1f8f4e-1111-4000-8000-000000000001", "path": "/Engineering/projects/app", "repo": "acme/app",
+            "baseBranch": "main", "branch": "otterflo/DEV-12-fix-login", "branchMade": false,
+            "gitProxyUrl": "https://git.otterflo.example/acme/app.git", "gitToken": "ofg_secret",
+            "author": { "name": "Claude Code for Alex Morgan", "email": "agents@otterflo.invalid" },
+        }))
+        .unwrap();
+        assert!(!server_checkouts(&unmade).unwrap()[0].branch_made);
         assert_eq!(server_hosts(&checkouts), ["git.otterflo.example"]);
         // With the internet: the run's id beside the token, and no proxy.
         let text = String::from_utf8(settings_file(&checkouts[0]).content).unwrap();
@@ -596,14 +1652,23 @@ mod tests {
         );
     }
 
+    fn task_run(push: crate::rules::Rule) -> RepoRun<'static> {
+        RepoRun {
+            person: "Alex Morgan",
+            chat: false,
+            push,
+        }
+    }
+
     #[test]
     fn tells_the_agent_where_each_repo_is_and_that_pushes_ask() {
+        use crate::rules::Rule;
         let mut sparse = checkout("");
         sparse.sparse = true;
         let text = instruction_notes(
             "Work on DEV-12.",
             &[checkout("projects/app"), sparse],
-            "Alex Morgan",
+            task_run(Rule::Ask),
         );
         assert!(
             text.starts_with("Work on DEV-12.\n\nGitHub repos in this folder:"),
@@ -613,7 +1678,96 @@ mod tests {
         assert!(text.contains("checked out at the folder itself"));
         assert!(text.contains("git sparse-checkout add"));
         assert!(text.contains("asking Alex Morgan first"));
-        assert_eq!(instruction_notes("Same.", &[], "Alex Morgan"), "Same.");
+        assert!(text.contains("and opens a pull request."));
+        assert_eq!(
+            instruction_notes("Same.", &[], task_run(Rule::Ask)),
+            "Same."
+        );
+    }
+
+    /// contracts/github.md, "Checkouts": a repo whose branch isn't made yet starts on its base;
+    /// the agent's work goes on the conversation's branch, which Otterflo makes, or the agent.
+    #[test]
+    fn tells_the_agent_a_repo_starts_on_its_base_until_its_branch_is_made() {
+        use crate::rules::Rule;
+        let mut unmade = checkout("projects/app");
+        unmade.branch_made = false;
+        let text = instruction_notes(
+            "Where is the task for social media?",
+            &[unmade, checkout("lib")],
+            RepoRun {
+                person: "Alex Morgan",
+                chat: true,
+                push: Rule::Allowed,
+            },
+        );
+        assert!(
+            text.contains("- acme/app is checked out at projects/app, on main. Your work there goes on the conversation's branch otterflo/DEV-12-fix-login: Otterflo makes it when you first edit or commit there, or at the end, or you can run git switch -c otterflo/DEV-12-fix-login before your first commit. Git owns the files there: Otterflo doesn't save them as versions, so commit your changes on that branch."),
+            "{text}"
+        );
+        // A repo whose branch is made reads as before.
+        assert!(
+            text.contains("- acme/app is checked out at lib, on its own branch otterflo/DEV-12-fix-login (from main). Git owns the files there"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn says_pushes_go_without_asking_by_default_and_a_chat_opens_its_own_pull_request() {
+        use crate::rules::Rule;
+        let task = instruction_notes(
+            "Work on DEV-12.",
+            &[checkout("projects/app")],
+            task_run(Rule::Allowed),
+        );
+        assert!(!task.contains("asking"), "{task}");
+        assert!(task.contains("pushes the branch and opens a pull request."));
+        assert!(task.contains("Alex Morgan reviews them at the pull request."));
+
+        let chat = instruction_notes(
+            "Tidy the styles.",
+            &[checkout("Engineering/app")],
+            RepoRun {
+                person: "Alex Morgan",
+                chat: true,
+                push: Rule::Allowed,
+            },
+        );
+        assert!(
+            chat.starts_with("Tidy the styles.\n\nGitHub repos for this chat:"),
+            "{chat}"
+        );
+        assert!(chat.contains("pushes the branch. Nothing opens a pull request on its own"));
+        assert!(chat.contains("open_pull_request"));
+        assert!(!chat.contains("and opens a pull request"), "{chat}");
+
+        let off = instruction_notes("Go.", &[checkout("x")], task_run(Rule::Off));
+        assert!(off.contains("Pushes are turned off for you"), "{off}");
+    }
+
+    #[test]
+    fn reads_the_run_kind_and_push_rule_from_the_context() {
+        use crate::rules::Rule;
+        let mut ctx: RunContext = RunContext::parse(
+            serde_json::json!({
+                "run": { "id": "r", "workspaceId": "w", "kind": "chat", "agent": { "id": "opencode", "name": "OpenCode", "harness": "opencode" }, "status": "queued" },
+                "instruction": "Go.",
+                "model": { "provider": "anthropic", "id": "m", "apiKey": "k" },
+                "mcp": { "url": "http://mcp", "token": "ofr_x" },
+                "rules": {},
+                "budget": { "maxCostCents": 100, "maxMinutes": 30 },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "workspace": { "id": "w", "name": "Acme" },
+            })
+            .to_string()
+            .as_bytes(),
+        )
+        .unwrap();
+        let run = RepoRun::of(&ctx);
+        assert!(run.chat);
+        assert_eq!(run.push, Rule::Allowed);
+        ctx.rules = crate::rules::rules(&[("git_push", Rule::Ask)]);
+        assert_eq!(RepoRun::of(&ctx).push, Rule::Ask);
     }
 
     #[test]

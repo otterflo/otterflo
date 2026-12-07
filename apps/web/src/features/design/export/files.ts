@@ -1,5 +1,5 @@
+import { designDisplayName } from "@otterflo/design";
 import { nextFreeName } from "@/lib/tree/names";
-import { designStem } from "../new-design/names";
 
 /*
  * Export (W110, contracts/design.md "Screenshots and export"): the formats, what each makes,
@@ -88,7 +88,7 @@ export function exportFileNames(
   isTaken: (name: string) => boolean = () => false,
 ): string[] {
   const extension = formatExtensions[input.format];
-  const stems = filePerArtboard(input.format) ? input.artboardNames.map(safeStem) : [safeStem(designStem(input.designName))];
+  const stems = filePerArtboard(input.format) ? input.artboardNames.map(safeStem) : [safeStem(designDisplayName(input.designName))];
   const used = new Set<string>();
   return stems.map((stem) => {
     const name = nextFreeName(`${stem}${scaleSuffix(input.format, input.scale)}.${extension}`, (candidate) => isTaken(candidate) || used.has(candidate.toLowerCase()));
@@ -99,8 +99,8 @@ export function exportFileNames(
 
 /** The file Download saves: one image, or a zip of them, or the PDF or deck. */
 export function downloadName(input: { designName: string; artboardNames: readonly string[]; format: ExportFormat; scale: ExportScale }): string {
-  if (filePerArtboard(input.format) && input.artboardNames.length > 1) return `${safeStem(designStem(input.designName))}.zip`;
-  return exportFileNames(input)[0] ?? `${safeStem(designStem(input.designName))}.${formatExtensions[input.format]}`;
+  if (filePerArtboard(input.format) && input.artboardNames.length > 1) return `${safeStem(designDisplayName(input.designName))}.zip`;
+  return exportFileNames(input)[0] ?? `${safeStem(designDisplayName(input.designName))}.${formatExtensions[input.format]}`;
 }
 
 /** An artboard's size; `height` is null when it hugs its content. */

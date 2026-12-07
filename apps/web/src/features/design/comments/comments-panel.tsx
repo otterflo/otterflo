@@ -51,6 +51,7 @@ import {
   type ThreadFilter,
 } from "./threads";
 import { updateCommentsUi, useCommentsUi } from "./ui-state";
+import { readLead } from "@/features/swarms/activity";
 
 const FILTER_LABELS: Record<ThreadFilter, string> = { all: "Open and resolved", open: "Open", resolved: "Resolved" };
 
@@ -277,7 +278,7 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-xs font-semibold text-foreground">{comment.agent?.name ?? comment.author.name}</span>
-          {comment.agent ? <span className="truncate text-2xs text-muted-foreground">for {comment.author.name.split(/\s+/)[0]}</span> : null}
+          {comment.agent ? <span className="truncate text-2xs text-muted-foreground">{agentFor(comment)}</span> : null}
           {comment.editedAt ? <span className="text-2xs text-muted-foreground">edited</span> : null}
           {comment.parentId ? (
             <span className="ml-auto hidden group-hover/message:flex group-focus-within/message:flex">
@@ -295,6 +296,13 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
       </div>
     </div>
   );
+}
+
+/** "for Alex", or "started by Claude Code for Alex" for an agent another agent started (features/swarms). */
+function agentFor(comment: DesignComment): string {
+  const lead = readLead(comment.lead);
+  const first = comment.author.name.split(/\s+/)[0];
+  return lead ? `started by ${lead.name} for ${first}` : `for ${first}`;
 }
 
 /** Delete, for the comment's author. */

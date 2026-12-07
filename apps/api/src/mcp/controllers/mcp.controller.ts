@@ -17,12 +17,14 @@ import { mcpResource, workspaceResource } from '../../agent-connections/lib/mcp-
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { mcpCredentialFromHeaders } from '../../auth/lib/api-key-header.js';
+import { workspaceLinks, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import { Keyring } from '../../encryption/lib/keyring.js';
 import { rotatingRequestStateCodec } from '../lib/rotating-state-codec.js';
 import { ApiKeyAuthService } from '../../auth/services/api-key-auth.service.js';
 import { ApiKeyUsageService } from '../../auth/services/api-key-usage.service.js';
 import { RoutineToolsService } from '../../routines/services/routine-tools.service.js';
 import { ChatPostsService } from '../../chats/services/chat-posts.service.js';
+import { ChatToolsService } from '../../chats/services/chat-tools.service.js';
 import { CommentToolsService } from '../../comments/services/comment-tools.service.js';
 import { DesignToolsService } from '../../design/services/design-tools.service.js';
 import { DesignDataToolsService } from '../../design-data/services/design-data-tools.service.js';
@@ -45,6 +47,7 @@ import { agentFromClientInfo, type McpClientInfo } from '../lib/agent.js';
 import { looksLikeJwt } from '../lib/jwt.js';
 import { type CardState, LocalToolGate, localOffMessage, progressFor } from '../lib/local-gate.js';
 import {
+  agentLabel,
   bearerChallenge,
   callDigest,
   clientMetaOf,
@@ -62,8 +65,8 @@ import type { PostToolset } from '../../chats/lib/post-tools.js';
 import { createMcpServer } from '../lib/mcp-server.js';
 import { normalizePath, ToolError } from '../lib/paths.js';
 import { once, type RunTeam, type TaskToolset, teamScopedTasks } from '../lib/run-scope.js';
-import { offResult, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
-import { ScopedWorkspaceFiles, WorkspaceFiles } from '../lib/workspace-files.js';
+import { type CallRule, type CallRules, offResult, offUnder, RunToolGate, type ToolGate } from '../lib/tool-gate.js';
+import { ScopedWorkspaceFiles, WorkspaceFiles, type WriteGuard } from '../lib/workspace-files.js';
 import { sendWebResponse, toWebRequest } from '../lib/web-http.js';
 import { streamsProgress } from '../lib/protocol.js';
 import { type LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
@@ -84,6 +87,12 @@ import { SuspensionGate } from '../../workspaces/services/suspension-gate.servic
 import { suspendedChangeMessage } from '../../workspaces/lib/suspensions.js';
 import { seesImages } from '../../model-providers/lib/model-catalog.js';
 import { RepoFileToolsService, type RepoToolContext, withRepoGrep, withRepoReads } from '../../github/services/repo-file-tools.service.js';
+import { HelperToolsService, WAIT_HOLD_SECONDS } from '../../swarms/services/helper-tools.service.js';
+import { StandingLeadsService } from '../../swarms/services/standing-leads.service.js';
+import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
+import { isPlanPath } from '../../swarms/lib/plan-file.js';
+import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
+import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
 
 const SESSION_HEADER = 'mcp-session-id';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -103,6 +112,21 @@ function toolCalls(body: unknown): Array<{ id: unknown }> {
     .filter((message) => message.method === 'tools/call')
     .map((message) => ({ id: message.id ?? null }));
 }
+
+/** Whether a request lists tools, calls one of `names`, or is a batch (which might do either). */
+function listsOrCalls(body: unknown, names: readonly string[]): boolean {
+  if (Array.isArray(body)) return true;
+  const message = body && typeof body === 'object' ? (body as { method?: unknown; params?: { name?: unknown } }) : null;
+  if (message?.method === 'tools/list') return true;
+  return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
+}
+
+/** Whether a path may be a standing lead's plan file (`/My files/plans/…`), before its chat's title is read. */
+const mayBePlan = (path: unknown) =>
+  typeof path === 'string' &&
+  `/${path.split('/').filter(Boolean).join('/')}`
+    .toLowerCase()
+    .startsWith('/my files/plans/');
 
 /** The tool a single `tools/call` request names. */
 function calledTool(body: unknown): { id: unknown; name: string } | null {
@@ -227,8 +251,13 @@ export class McpController {
     private readonly instructionTools: InstructionToolsService,
     private readonly connections: McpConnectionsService,
     private readonly githubTools: GithubToolsService,
+    private readonly chatTools: ChatToolsService,
     private readonly suspensions: SuspensionGate,
     private readonly repoFiles: RepoFileToolsService,
+    // The helper tools and their gate, a standing lead's plan file, and decision cards (contracts/agent-swarms.md).
+    private readonly helperTools: HelperToolsService,
+    private readonly standingLeads: StandingLeadsService,
+    private readonly decisionCards: DecisionCardsService,
     @InjectEnv() private readonly env: Env,
     keyring: Keyring,
   ) {
@@ -303,10 +332,29 @@ export class McpController {
     const run = runContext ? once(async () => runContext.record ?? (await this.scopes.activeRun(runContext.id))) : null;
     const team = once(async () => (run ? this.runCache.teamOf(await run()) : null));
     const hangUp = new AbortController();
+    // The helper tools (contracts/agent-swarms.md, "The MCP tools"): for a run that may lead, and for a local session, while helpers are on.
+    // Read only for a request that lists tools or calls one of them, so other calls cost nothing more.
+    const helperCaller = usesTools(body) && listsOrCalls(body, HELPER_TOOL_NAMES) ? (run ? runCaller(actor, await run()) : localCaller(actor, { id: agent.id, name: agent.name })) : null;
+    // A chat run's standing-lead plan file (contracts/agent-swarms.md, "A lead that stays"): read once per request.
+    const plan = once(async () => (run ? this.standingLeads.planOf(await run()) : null));
     // A local session (a connection or a key, outside any run) follows its person's rules too.
     const era = clientEra(req, body);
-    const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal) : null;
-    const gate = run && usesTools(body) ? await this.gateFor(await run(), hangUp.signal) : (local?.gate ?? undefined);
+    const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal, helperCaller ? this.helperTools.callRules(helperCaller) : undefined) : null;
+    // A local session's wait_for_helpers holds as check_approval does: the shorter of 540 seconds and its client's tool timeout less 10.
+    const waitSeconds = localHoldSeconds(actor.connection ? actor.connection.agent.id : null, !actor.connection, WAIT_HOLD_SECONDS);
+    // Calls of this request its person allowed on their cards, by their arguments: a plan helper's start needs its person's own yes.
+    const answered = new WeakMap<object, { by: string; approvalId: string }>();
+    const helpers: HelperToolset | undefined = helperCaller
+      ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal, answeredFor: (args) => answered.get(args) ?? null })) ?? undefined)
+      : undefined;
+    const gate =
+      run && usesTools(body)
+        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan), (_tool, args, by) =>
+            answered.set(args, by),
+          )
+        : (local?.gate ?? undefined);
+    // Decision cards, for runs that work for their person in a conversation: never a fix run, nor one kept to one folder.
+    const asks = run && usesTools(body) ? ((record: Run) => record.kind !== 'fix' && !record.writeScope)(await run()) : false;
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
     const call = gate ? calledTool(body) : null;
     if (gate && call && gate.isOff(call.name)) {
@@ -323,21 +371,38 @@ export class McpController {
     }
     // post_message: listed only for a run token whose run has posts (contracts/agent-runs.md).
     const posts = run && usesTools(body) && (await run()).posts ? () => this.postsFor(actor, agent, team, run) : undefined;
+    // Items' pages in the app, as `url` in the tools' answers, so agents link what they mention:
+    // the workspace's address is read once, when a tool first needs it.
+    const links: WorkspaceLinksSource = once(async () => {
+      const membership = await this.access.membership(actor, actor.apiKey!.workspaceId);
+      return workspaceLinks(this.env.WEB_URL, membership.workspace.slug);
+    });
     const build: BuildServer = () => createMcpServer(
-      () => this.files(actor, agent, team, run),
-      () => this.tasks(actor, agent, team),
+      () => this.files(actor, agent, team, run, links, plan),
+      () => this.tasks(actor, agent, team, links),
       gate,
-      () => this.search(actor, agent, team, run),
+      () => this.search(actor, agent, team, run, links),
       // A task run reaches the sources in its task's team folder only (contracts/data-sources.md).
-      () => this.sourceTools.for(actor, async () => {
-        const scope = await team();
-        return scope ? { rootId: scope.rootId, name: scope.name } : null;
-      }),
+      () =>
+        this.sourceTools.for(
+          actor,
+          async () => {
+            const scope = await team();
+            return scope ? { rootId: scope.rootId, name: scope.name } : null;
+          },
+          links,
+        ),
       // A run a routine started can't create or change routines; a task run keeps to its team.
-      () => this.routineTools.for(actor, run, async () => {
-        const scope = await team();
-        return scope ? { id: scope.id, name: scope.name } : null;
-      }),
+      () =>
+        this.routineTools.for(
+          actor,
+          run,
+          async () => {
+            const scope = await team();
+            return scope ? { id: scope.id, name: scope.name } : null;
+          },
+          links,
+        ),
       posts,
       // The comment tools resolve paths and comments as the files tools do: a task run reaches its team only.
       () =>
@@ -347,6 +412,7 @@ export class McpController {
           workspaceId: actor.apiKey!.workspaceId,
           storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
           writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+          writeGuard: async () => this.helperWrites(run),
         }),
       // The design tools (contracts/design.md): the same storage token as the file tools, so a task run reaches its team only.
       this.designTools.for({
@@ -355,6 +421,8 @@ export class McpController {
         workspaceId: actor.apiKey!.workspaceId,
         storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
         writeScope: async () => (run ? ((await run()).writeScope?.path ?? null) : null),
+        writeGuard: async () => this.helperWrites(run),
+        links,
       }),
       // design_bind_data and design_unbind: the design tools' access, and a task run's sources are its team folder's only.
       () =>
@@ -378,7 +446,7 @@ export class McpController {
           storage: once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run))),
         }),
       // workspace_map and describe_folder: a task run reaches its task's team folder only (contracts/workspace-map.md).
-      () => this.workspaceMap(actor, team, run),
+      () => this.workspaceMap(actor, team, run, links),
       // read_document and convert_document: the file tools' files, so a task run reaches its team only, and
       // convert_document saves as write_file does (write scope, repo folders) (contracts/documents.md).
       () => this.documentTools.for({ files: () => this.files(actor, agent, team, run) }),
@@ -402,6 +470,7 @@ export class McpController {
           // A connection's or a key's write that asks gets a card too (contracts/agents-anywhere.md, "Rules").
           local: local?.session ?? null,
           signal: hangUp.signal,
+          links,
         }),
       // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
       () => this.instructionTools.for({ actor, agent, run, team, signal: hangUp.signal }),
@@ -417,6 +486,18 @@ export class McpController {
         }),
       // check_approval and the 2026-07-28 retries' requestState, for local sessions.
       local ? { checkApproval: local.checkApproval, requestState: { verify: this.cardStates.verify } } : undefined,
+      // The chat tools: never for a run token, which works in one chat or task (contracts/product-api.md, "Pin, archive and delete").
+      run ? undefined : () => this.chatTools.for(actor, links),
+      helpers,
+      // Decision cards, for runs only (contracts/agent-swarms.md, "Asking the person: decision cards").
+      run && asks
+        ? () =>
+            this.decisionCards.for({
+              actor,
+              run,
+              github: { actor, workspaceId: actor.apiKey!.workspaceId, agent: { id: agent.id, name: agent.name }, device: null, run, team },
+            })
+        : undefined,
     );
     res.on('close', () => {
       // The agent hung up before the answer: a call held for an approval stops waiting.
@@ -442,6 +523,8 @@ export class McpController {
     era: 'legacy' | 'modern',
     meta: ReturnType<typeof clientMetaOf>,
     signal: AbortSignal,
+    /** The helper tools' per-call rules, when the session gets them. */
+    callRules?: CallRules,
   ): Promise<{ gate: LocalToolGate; checkApproval: CheckApproval; session: LocalSession; rules: Record<string, ToolRuleValue> }> {
     const workspaceId = actor.apiKey!.workspaceId;
     const connection = actor.connection ?? null;
@@ -470,6 +553,9 @@ export class McpController {
       client: era === 'modern' ? meta : { form: false, url: false },
       codec: this.cardStates,
       cardUrl: (approvalId) => `${web}/w/${slug}/approvals/${approvalId}`,
+      // delete_chat's card names its chat and who else loses it (contracts/product-api.md, "Pin, archive and delete").
+      describe: async (tool, args) => (tool === 'delete_chat' ? this.chatTools.deleteCard(actor, agentLabel(session.agent), args.chatId) : null),
+      ...(callRules ? { callRules } : {}),
     });
     const checkApproval: CheckApproval = async (approvalId, runCall, ctx) => {
       const card = await this.approvals.localCard(session, approvalId);
@@ -538,13 +624,50 @@ export class McpController {
   }
 
   /** The rules of a run token's run, as they are now, for every tool call in this request. */
-  private async gateFor(run: Run, signal: AbortSignal): Promise<ToolGate> {
+  private async gateFor(
+    run: Run,
+    signal: AbortSignal,
+    callRules?: CallRules,
+    onAnswered?: (tool: string, args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void,
+  ): Promise<ToolGate> {
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
       rules: await this.runCache.rulesFor(run),
       approvals: this.approvals,
       signal,
+      // open_pull_request runs from the run's own task's or chat's branch (contracts/github.md, "The push rule").
+      ownBranch: (_tool, args) => this.githubTools.isOwnBranch(run, args),
+      ...(callRules ? { callRules } : {}),
+      ...(onAnswered ? { onAnswered } : {}),
     });
+  }
+
+  /**
+   * A run's per-call rules (CallRule): the helper tools' (a start checked and carded, some always
+   * asking; a follow-up following start_helpers'), `ask_to_merge` following `merge_pull_request` (Off
+   * refuses it; otherwise its card is the ask), and a standing lead's plan file, which write_file keeps
+   * without asking unless it is Off (contracts/agent-swarms.md, "Approvals", "Asking the person", "A
+   * lead that stays").
+   */
+  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>): CallRules {
+    return async (tool, args, rules): Promise<CallRule | null> => {
+      if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+      if (tool === 'write_file' && mayBePlan(args.path)) {
+        const path = await plan();
+        if (path && isPlanPath(args.path as string, path)) return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+      }
+      return helperRules ? helperRules(tool, args, rules) : null;
+    };
+  }
+
+  /** Where a run's writes may go beyond its folder (a helper's scope, a lead's working helpers'): for the design and comment tools. */
+  private async helperWrites(run: (() => Promise<Run>) | null): Promise<WriteGuard | null> {
+    if (!run) return null;
+    const guard = await this.scopes.writesOf(await run());
+    // The folder a run is kept to is the tools' own writeScope already.
+    if (!guard) return null;
+    const { folder: _folder, ...rest } = guard;
+    return Object.keys(rest).length ? rest : null;
   }
 
   /** No server-to-client stream: everything is request and response. */
@@ -654,17 +777,66 @@ export class McpController {
     agent: ActingAgent,
     team: () => Promise<RunTeam | null>,
     run: (() => Promise<Run>) | null,
+    links?: WorkspaceLinksSource,
+    plan?: () => Promise<string | null>,
   ): Promise<WorkspaceFiles> {
     const session = this.storage.withToken(await this.storageToken(actor, agent, team, run));
-    // A run kept to one folder (onboarding's company knowledge run) changes files there only.
-    const scope = run ? (await run()).writeScope : null;
-    const files = scope ? new ScopedWorkspaceFiles(session, scope.path) : new WorkspaceFiles(session);
+    // A run kept to one folder (onboarding's company knowledge run) changes files there only; a fix run, its one file; a
+    // helper, its scope; a lead, nothing a working helper holds (contracts/agent-swarms.md, "Scope"). The scopes are read
+    // at the first write, so reads cost nothing more.
+    const record = run ? await run() : null;
+    const folder = record?.writeScope ?? null;
+    const files = record
+      ? new ScopedWorkspaceFiles(session, {
+          ...(folder ? { folder: { path: folder.path, ...(folder.file ? { file: true } : {}) } } : {}),
+          extra: once(async () => {
+            const { folder: _folder, ...rest } = (await this.scopes.writesOf(record)) ?? {};
+            return Object.keys(rest).length ? rest : null;
+          }),
+        })
+      : new WorkspaceFiles(session);
+    // Files' and folders' pages in the app, as `url` in listings, reads and writes.
+    if (links) files.links = links;
     // A run whose model can't see images gets an image's details only (contracts/agent-runs.md, "Images in a run").
-    if (run) files.seesImages = seesImages((await run()).model);
+    if (record) files.seesImages = seesImages(record.model);
+    // A chat run reads and writes its standing-lead plan file in its person's My files, that one file only (contracts/agent-swarms.md, "A lead that stays").
+    if (run && plan && record?.kind === 'chat') this.withPlanFile(files, plan, actor, run);
     // Inside a repo folder git owns the files (contracts/github.md, "Repo mounts"): writes are refused there, and
     // reads go to the repo, read only ("Agents' file tools in a repo folder").
     const guarded = guardRepoFolders(files, async (path) => this.repoMounts.refusalFor(actor.apiKey!.workspaceId, normalizePath(path), run ? await run() : null));
     return withRepoReads(guarded, this.repoFiles, this.repoContext(actor, team, run));
+  }
+
+  /**
+   * The plan file through the person's My files (StandingLeadsService.planFiles), for reads, writes
+   * and versions of that one path; every other path as it was. A write records the plan for the chat list.
+   */
+  private withPlanFile(files: WorkspaceFiles, plan: () => Promise<string | null>, actor: Actor, run: () => Promise<Run>): void {
+    const mine = once(async () => {
+      const record = await run();
+      const own = new WorkspaceFiles(await this.standingLeads.planFiles(actor, record.workspaceId));
+      own.seesImages = files.seesImages;
+      own.links = files.links;
+      return own;
+    });
+    // The plan's path, when this path is it; the chat's title is read only for a path under /My files/plans/.
+    const planAt = async (path: string) => {
+      if (!mayBePlan(path)) return null;
+      const planned = await plan();
+      return planned && isPlanPath(path, planned) ? planned : null;
+    };
+    const read = files.readFile.bind(files);
+    const write = files.writeFile.bind(files);
+    const versions = files.listVersions.bind(files);
+    files.readFile = async (input) => ((await planAt(input.path)) ? (await mine()).readFile(input) : read(input));
+    files.listVersions = async (input) => ((await planAt(input.path)) ? (await mine()).listVersions(input) : versions(input));
+    files.writeFile = async (input) => {
+      const path = await planAt(input.path);
+      if (!path) return write(input);
+      const saved = await (await mine()).writeFile({ ...input, path });
+      await this.standingLeads.planWritten(await run(), path).catch((error: unknown) => logger.warn(`Run's plan file not recorded: ${String(error)}`));
+      return saved;
+    };
   }
 
   /** Who reads a repo folder for this request: the person, a task run's branch and team folder. */
@@ -700,15 +872,28 @@ export class McpController {
   }
 
   /** search and grep_files as the key's owner, or the run's person with what the run reaches (contracts/search.md). */
-  private search(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
+  private search(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    run: (() => Promise<Run>) | null,
+    links?: WorkspaceLinksSource,
+  ): SearchToolset {
     // grep_files in a repo folder scans the repo (contracts/github.md, "Agents' file tools in a repo folder").
-    return withRepoGrep(this.searchToolset(actor, agent, team, run), this.repoFiles, this.repoContext(actor, team, run));
+    return withRepoGrep(this.searchToolset(actor, agent, team, run, links), this.repoFiles, this.repoContext(actor, team, run));
   }
 
-  private searchToolset(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): SearchToolset {
+  private searchToolset(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    run: (() => Promise<Run>) | null,
+    links?: WorkspaceLinksSource,
+  ): SearchToolset {
     return this.searchTools.for({
       actor,
       workspaceId: actor.apiKey!.workspaceId,
+      links,
       reach: async () => {
         if (!run) return null;
         const record = await run();
@@ -724,10 +909,11 @@ export class McpController {
   }
 
   /** workspace_map and describe_folder as the key's owner, or the run's person with what the run reaches. */
-  private workspaceMap(actor: Actor, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null): WorkspaceMapToolset {
+  private workspaceMap(actor: Actor, team: () => Promise<RunTeam | null>, run: (() => Promise<Run>) | null, links?: WorkspaceLinksSource): WorkspaceMapToolset {
     return this.mapTools.for({
       actor,
       workspaceId: actor.apiKey!.workspaceId,
+      links,
       reach: async () => {
         if (!run) return null;
         const record = await run();
@@ -740,9 +926,9 @@ export class McpController {
   }
 
   /** The task tools as the key's owner and this agent; a task run's, kept to its team. */
-  private tasks(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>): TaskToolset {
+  private tasks(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, links?: WorkspaceLinksSource): TaskToolset {
     const workspaceId = actor.apiKey!.workspaceId;
-    const tools = this.taskTools.for(actor, agent, workspaceId);
+    const tools = this.taskTools.for(actor, agent, workspaceId, links);
     return actor.run ? teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId)) : tools;
   }
 }

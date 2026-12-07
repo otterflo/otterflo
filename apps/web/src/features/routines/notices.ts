@@ -36,6 +36,8 @@ export function noticeTitle(notice: Pick<RoutineNotice, "reason" | "routine">): 
       return `${name} was taken over`;
     case "plugin_disconnected":
       return `${name} paused: a plugin it uses was disconnected`;
+    case "combined":
+      return `${name} was combined into a routine with lanes`;
     case "manual":
       return `${name} was paused`;
   }

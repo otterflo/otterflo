@@ -1,4 +1,5 @@
 // design.json (contracts/design.md, "design.json"): read forgivingly, merged on write.
+import { isArtboardFileName } from "./files.js";
 import { isArtboardId, isBindingId } from "./ids.js";
 import type { Binding, DesignManifest } from "./types.js";
 
@@ -15,9 +16,19 @@ function readBinding(value: unknown): Binding | null {
   return { ...value, refresh: REFRESH.has(value.refresh as string) ? value.refresh : "manual" } as unknown as Binding;
 }
 
-/** An empty manifest: what a `.design` folder without `design.json` opens as. */
+/** An empty manifest: what a legacy `.design` folder without `design.json` opens as. */
 export function emptyManifest(): DesignManifest {
   return { format: 1, order: [], bindings: {} };
+}
+
+/** `files` as stored: artboard ids to file names in `artboards/` (no `/`, ending in `.html`). */
+function readFiles(value: unknown): Record<string, string> | null {
+  if (!isObject(value)) return null;
+  const files: Record<string, string> = {};
+  for (const [id, name] of Object.entries(value)) {
+    if (isArtboardId(id) && typeof name === "string" && name.length <= 255 && isArtboardFileName(name)) files[id] = name;
+  }
+  return files;
 }
 
 /**
@@ -33,9 +44,11 @@ export function parseManifest(text: string | null | undefined): DesignManifest {
     raw = null;
   }
   if (!isObject(raw)) return emptyManifest();
-  const { format: _format, order, brandKit, template, bindings, ...rest } = raw;
+  const { format: _format, order, files, brandKit, template, bindings, ...rest } = raw;
   const manifest: DesignManifest = { ...rest, format: 1, order: [], bindings: {} };
   if (Array.isArray(order)) manifest.order = [...new Set(order.filter(isArtboardId))];
+  const named = readFiles(files);
+  if (named) manifest.files = named;
   if (typeof brandKit === "string" && brandKit.startsWith("/")) manifest.brandKit = brandKit;
   else if (brandKit === null) manifest.brandKit = null;
   if (typeof template === "string") manifest.template = template;
@@ -51,8 +64,9 @@ export function parseManifest(text: string | null | undefined): DesignManifest {
 
 /** The manifest as `design.json` holds it: two-space JSON, known keys first. */
 export function serializeManifest(manifest: DesignManifest): string {
-  const { format: _format, order, brandKit, template, bindings, ...rest } = manifest;
+  const { format: _format, order, files, brandKit, template, bindings, ...rest } = manifest;
   const out: Record<string, unknown> = { format: 1, order };
+  if (files && Object.keys(files).length) out.files = files;
   if (brandKit !== undefined) out.brandKit = brandKit;
   if (template !== undefined) out.template = template;
   out.bindings = bindings ?? {};
@@ -60,10 +74,25 @@ export function serializeManifest(manifest: DesignManifest): string {
 }
 
 /**
+ * `files` merged by id: an entry the writer changed (or, without `ancestor`, any it has) takes the
+ * writer's name; one it removed stays removed; the rest keep `base`'s, so a rename recorded since
+ * the writer read the manifest isn't undone.
+ */
+function mergeFiles(base: DesignManifest, mine: DesignManifest, ancestor?: DesignManifest): Record<string, string> | undefined {
+  if (!base.files && !mine.files) return undefined;
+  const files: Record<string, string> = { ...base.files };
+  for (const id of Object.keys(ancestor?.files ?? {})) if (!(id in (mine.files ?? {}))) delete files[id];
+  for (const [id, name] of Object.entries(mine.files ?? {})) {
+    if (!ancestor || ancestor.files?.[id] !== name) files[id] = name;
+  }
+  return files;
+}
+
+/**
  * Merges a write (`mine`) onto the manifest as it is now (`base`): `order` takes the writer's
- * order, adding ids it didn't know; `bindings` merge by id; other keys take the writer's value
- * and keep the ones only `base` has. With `ancestor`, the manifest `mine` was made from, what the
- * writer removed (an artboard from `order`, a binding, a key) stays removed.
+ * order, adding ids it didn't know; `bindings` and `files` merge by id; other keys take the
+ * writer's value and keep the ones only `base` has. With `ancestor`, the manifest `mine` was made
+ * from, what the writer removed (an artboard from `order`, a binding, a key) stays removed.
  */
 export function mergeManifest(base: DesignManifest, mine: DesignManifest, ancestor?: DesignManifest): DesignManifest {
   const removedIds = new Set(ancestor ? ancestor.order.filter((id) => !mine.order.includes(id)) : []);
@@ -74,9 +103,12 @@ export function mergeManifest(base: DesignManifest, mine: DesignManifest, ancest
   Object.assign(bindings, mine.bindings);
 
   const merged: DesignManifest = { ...base, ...mine, format: 1, order: [...new Set(order)], bindings };
+  const files = mergeFiles(base, mine, ancestor);
+  if (files) merged.files = files;
+  else delete merged.files;
   if (ancestor) {
     for (const key of Object.keys(ancestor)) {
-      if (key !== "format" && key !== "order" && key !== "bindings" && !(key in mine)) delete merged[key];
+      if (key !== "format" && key !== "order" && key !== "bindings" && key !== "files" && !(key in mine)) delete merged[key];
     }
   }
   return merged;

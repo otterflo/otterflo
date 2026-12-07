@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
+import { useApiImage } from "@/features/desktop/api-image";
 
 /*
  * The company's brand during onboarding. The brand color changes the workspace avatar and
@@ -46,10 +47,13 @@ export function BrandAvatar({
   className?: string;
 }) {
   const style = { width: size, height: size };
-  // A logo that doesn't load (deleted, or not allowed) falls back to the initial.
+  // A logo that doesn't load (deleted, or not allowed) falls back to the initial. In the desktop
+  // app an API logo is fetched with the account's token first (features/desktop/api-image.ts).
   const [failed, setFailed] = useState<string | null>(null);
-  if (logoUrl && failed !== logoUrl) {
-    return <img src={logoUrl} alt="" aria-hidden style={style} onError={() => setFailed(logoUrl)} className={cn("shrink-0 object-cover", RADIUS[size], className)} />;
+  const src = useApiImage(logoUrl);
+  if (logoUrl && failed !== logoUrl && src !== null) {
+    if (src === undefined) return <span aria-hidden style={style} className={cn("shrink-0 bg-muted", RADIUS[size], className)} />;
+    return <img src={src} alt="" aria-hidden style={style} onError={() => setFailed(logoUrl)} className={cn("shrink-0 object-cover", RADIUS[size], className)} />;
   }
   const color = (accent && normalizeHex(accent)) || "#4A12E0";
   return (

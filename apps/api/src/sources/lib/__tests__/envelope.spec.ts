@@ -13,8 +13,11 @@ describe('sealed source requests and replies', () => {
     expect(open(key, requestAad('r2'), sealed)).toBeNull();
     expect(open(key, replyAad('r1'), sealed)).toBeNull();
     expect(open(deriveSourceKey('another-service-token-entirely'), requestAad('r1'), sealed)).toBeNull();
-    const altered = sealed.slice(0, -2) + (sealed.endsWith('AA') ? 'BB' : 'AA');
-    expect(open(key, requestAad('r1'), altered)).toBeNull();
+    // A bit of the ciphertext itself: the text's last character also carries bits nothing reads.
+    const [version, nonce, body] = sealed.split('.');
+    const bytes = Buffer.from(body!, 'base64url');
+    bytes[0] = bytes[0]! ^ 1;
+    expect(open(key, requestAad('r1'), [version, nonce, bytes.toString('base64url')].join('.'))).toBeNull();
     expect(open(key, requestAad('r1'), 'v2.a.b')).toBeNull();
     expect(open(key, requestAad('r1'), 'not an envelope')).toBeNull();
   });

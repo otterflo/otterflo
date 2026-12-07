@@ -29,9 +29,9 @@ export interface ConnectProvider {
   /** W120's group, when the service gives one. */
   group: string | null;
   available: boolean;
-  /** Why not: `in_review`, `plan_limit`, `not_priced`, … */
+  /** Why not: `in_review`, `plan_limit`, `not_configured`, … */
   reason: string | null;
-  /** `oauth2`, `api_key`, `credentials`, `client_credentials`; empty: it can't be connected here. */
+  /** `oauth2`, `api_key`, `credentials`; empty: it can't be connected here. */
   authMethods: string[];
 }
 
@@ -39,7 +39,7 @@ export type ConnectWrites = 'never' | 'always' | 'sometimes';
 
 /** An API's contract (`GET /v1/apis`, `GET /v1/apis/:api`): only what Otterflo uses. */
 export interface ConnectApi {
-  /** Its id, such as `gmail.send`. */
+  /** Its id, such as `notion.search`. */
   api: string;
   title: string;
   summary: string;
@@ -65,7 +65,7 @@ export interface ConnectApi {
 export interface ConnectAccount {
   accountId: string;
   provider: string;
-  /** The account at the provider: `hello@acme.example`, `@acme`, `Acme`. */
+  /** The account at the provider: `hello@acme.example`, `Acme`. */
   handle: string;
   /** The provider's display name for it, when it has one. */
   name: string | null;
@@ -78,7 +78,7 @@ export interface ConnectAccount {
   reason: string | null;
   /** The owner tag it was connected with (`workspace` or `person:<opaque>`). */
   owner: string | null;
-  /** `oauth2`, `api_key`, `credentials` or `client_credentials`. */
+  /** `oauth2`, `api_key` or `credentials` (the wire also names `client_credentials`, which this server no longer connects). */
   authMethod: string | null;
   /** The provider's capabilities this account's grant covers. */
   capabilities: string[];
@@ -154,7 +154,7 @@ export interface CredentialCheck {
   problem: string | null;
 }
 
-/** `useProvider`: with `use_oauth`, the provider to connect instead (`gmail`, `microsoft`). */
+/** `useProvider`: with `use_oauth`, the provider to connect instead, by its sign-in. */
 export type ConnectMailboxResult =
   | { dryRun: true; ok: boolean; reason: string | null; checks: CredentialCheck[]; useProvider: string | null }
   | { dryRun: false; ok: true; account: ConnectAccount; refreshed: boolean; checks: CredentialCheck[] };
@@ -188,7 +188,6 @@ export interface ConnectClient {
   disconnect(ws: string, accountId: string): Promise<void>;
   connectWithKey(ws: string, input: { accountId: string; provider: string; owner: string; apiKey: string }): Promise<ConnectAccount>;
   connectMailbox(ws: string, input: { accountId: string; owner: string; login: MailLogin; dryRun: boolean }): Promise<ConnectMailboxResult>;
-  connectWithClientCredentials(ws: string, input: { accountId: string; provider: string; owner: string; clientId: string; clientSecret: string; shop?: string }): Promise<ConnectAccount>;
   /** Media for a call's input: `{ uploadId }`, kept 24 hours, at most 95 MiB. */
   upload(ws: string, file: { name: string; size: number; contentType: string }, bytes: Uint8Array): Promise<{ uploadId: string }>;
   /** Where a mailbox's servers are: Thunderbird's ISPDB, bundled, then SRV records (the connect service's). */

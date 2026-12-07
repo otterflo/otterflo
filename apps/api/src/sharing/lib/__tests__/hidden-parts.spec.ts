@@ -146,6 +146,54 @@ describe('a chat run’s events as a reader sees them', () => {
     expect(view.usedRoots()).toEqual([GENERAL, FINANCE, DESIGN]);
   });
 
+  it("hides the agent's thinking and plan where its words would be, and a shown step's paths the reader can't open", () => {
+    const view = new RunEventsView(member, [GENERAL, FINANCE, DESIGN]);
+    const shown = (e: StoredRunEvent) => view.view(e).data;
+    const plan = { entries: [{ content: 'Read the plan', status: 'in_progress' }] };
+
+    // Before the run used anything hidden, both show as they are.
+    expect(shown(event('thought.delta', { text: 'The plan first.' }))).toEqual({ text: 'The plan first.' });
+    expect(shown(event('plan.updated', plan))).toEqual(plan);
+    // A step the reader sees keeps the paths in folders they open, before and after it ends.
+    const paths = ['/General/plan.md', '/Finance/q4.md', '/Design/brief.md'];
+    expect(shown(event('step.started', { stepId: 's1', tool: { name: 'grep', server: 'sandbox' }, title: 'Search files', roots: [GENERAL, DESIGN], paths }))).toEqual({
+      stepId: 's1',
+      tool: { name: 'grep', server: 'sandbox' },
+      title: 'Search files',
+      paths: ['/General/plan.md', '/Design/brief.md'],
+    });
+    expect(shown(event('step.finished', { stepId: 's1', status: 'ok', summary: 'Done', paths }))).toEqual({
+      stepId: 's1',
+      status: 'ok',
+      summary: 'Done',
+      paths: ['/General/plan.md', '/Design/brief.md'],
+    });
+    // A hidden step names no paths at all.
+    expect(shown(event('step.started', { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE], paths: ['/Finance/q4.md'] }))).toEqual({
+      stepId: 's2',
+      hidden: true,
+      source: 'Finance',
+    });
+    expect(shown(event('step.finished', { stepId: 's2', status: 'ok', summary: 'Version 7', paths: ['/Finance/q4.md'] }))).toEqual({
+      stepId: 's2',
+      status: 'ok',
+      hidden: true,
+      source: 'Finance',
+    });
+    // After it, the thinking and the plan may carry what the agent read: hidden, with the folder's name.
+    expect(shown(event('thought.delta', { text: 'Revenue was up 12%.' }))).toEqual({ hidden: true, sources: ['Finance'], dataSources: [] });
+    expect(shown(event('plan.updated', { entries: [{ content: 'Explain the 12% rise', status: 'pending' }] }))).toEqual({
+      hidden: true,
+      sources: ['Finance'],
+      dataSources: [],
+    });
+    // A reader who opens every folder sees them all.
+    const all = new RunEventsView(owner, []);
+    all.view(event('step.started', { stepId: 's2', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE], paths: ['/Finance/q4.md'] }));
+    expect(all.view(event('thought.delta', { text: 'Revenue was up 12%.' })).data).toEqual({ text: 'Revenue was up 12%.' });
+    expect(all.view(event('step.finished', { stepId: 's2', status: 'ok', summary: 'Version 7', paths: ['/Finance/q4.md'] })).data).toMatchObject({ paths: ['/Finance/q4.md'] });
+  });
+
   it('shows everything to a reader who can open every folder the run used, without `roots`', () => {
     const view = new RunEventsView(owner, []);
     const step = event('step.started', { stepId: 's1', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', roots: [FINANCE] });
@@ -230,5 +278,73 @@ describe('My files in a shared chat (contracts/chat-sharing.md, "My files")', ()
     expect(attachmentFor(attachment, sam, false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
     // An owner of the workspace too.
     expect(attachmentFor(attachment, withMyFiles(owner, { own: null, names }), false)).toEqual({ hidden: true, name: "Alex Morgan's files" });
+  });
+});
+
+describe("a lead's helpers in its events", () => {
+  const helper = (path: string, team: string) => ({ helper: 'FIN-3', task: { id: 'FIN-3', title: 'Q4 numbers', path, team }, state: 'finished' });
+
+  it("show to readers who can open the helper's task, and as `{ hidden: true, team }` with nothing it brought back to the others", () => {
+    const view = new RunEventsView(member, [GENERAL]);
+    const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');
+    const design = helper('/Design/tasks/DES-4 Logo.md', 'Design');
+    expect(view.view(event('helper.started', { helper: design })).data).toEqual({ helper: design });
+    expect(view.view(event('helper.ended', { helper: finance, result: { status: 'finished', summary: 'Q4 is up 12%.' } })).data).toEqual({
+      helper: { hidden: true, team: 'Finance' },
+    });
+    expect(view.view(event('run.woken', { reason: 'helpers', helpers: [design, finance], turn: 2 })).data).toEqual({
+      reason: 'helpers',
+      helpers: [design, { hidden: true, team: 'Finance' }],
+      turn: 2,
+    });
+    expect(new RunEventsView(owner, [GENERAL]).view(event('helper.ended', { helper: finance, result: { status: 'finished' } })).data).toMatchObject({ result: { status: 'finished' } });
+  });
+
+  it('count what the helpers used once the lead is woken with their results, and never send it on', () => {
+    // contracts/chat-sharing.md, "Results of the agents a run started": the API records their uses on `run.woken`.
+    const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');
+    const before = event('message.completed', { messageId: 'm1', text: 'Waiting for the numbers.' });
+    const woken = event('run.woken', {
+      reason: 'helpers',
+      helpers: [finance],
+      turn: 2,
+      roots: [FINANCE],
+      sourceUses: [{ sourceId: 's-ledger', audienceId: null, levelsId: 'l-1' }],
+      pluginUses: ['acc-stripe'],
+    });
+    const after = event('message.completed', { messageId: 'm2', text: 'Q4 is up 12%.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(before).data).toEqual(before.data);
+    expect(forMember.view(woken).data).toEqual({ reason: 'helpers', helpers: [{ hidden: true, team: 'Finance' }], turn: 2 });
+    expect(forMember.view(after).data).toMatchObject({ messageId: 'm2', hidden: true, sources: ['Finance'] });
+    expect(forMember.usedRoots()).toEqual([FINANCE]);
+    // A reader who opens Finance, sees the source and can use the account sees it all, without what the API recorded.
+    const ledgerSeen = { reader: { canSee: () => true, nameOf: () => 'Ledger' }, personUses: [], calls: [] };
+    const forOwner = new RunEventsView(owner, [], ledgerSeen, { canUse: () => true, nameOf: () => 'Acme' });
+    expect(forOwner.view(woken).data).toEqual({ reason: 'helpers', helpers: [finance], turn: 2 });
+    expect(forOwner.view(after).data).toEqual(after.data);
+    // An account the reader couldn't use hides what follows too, named.
+    const noAccount = new RunEventsView(owner, [], ledgerSeen, { canUse: () => false, nameOf: () => 'stripe@acme.example' });
+    noAccount.view(woken);
+    expect(noAccount.view(after).data).toMatchObject({ messageId: 'm2', hidden: true, plugins: ['stripe@acme.example'] });
+    // A wake stored before uses were recorded counts nothing.
+    const plain = new RunEventsView(member, [GENERAL, FINANCE]);
+    plain.view(event('run.woken', { reason: 'message', helpers: [], turn: 3 }));
+    expect(plain.view(after).data).toEqual(after.data);
+  });
+
+  it("hide a step that read a helper's result, and what follows, from a reader who couldn't open what the helper used", () => {
+    const tool = { name: 'get_helper_result', server: 'otterflo' };
+    const read = event('step.started', { stepId: 's1', tool, title: 'Read FIN-3', roots: [FINANCE], pluginUses: ['acc-stripe'] });
+    const after = event('message.completed', { messageId: 'm3', text: 'FIN-3 says Q4 is up 12%.' });
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(read).data).toEqual({ stepId: 's1', hidden: true, source: 'Finance' });
+    expect(forMember.view(after).data).toMatchObject({ messageId: 'm3', hidden: true, sources: ['Finance'] });
+    const forOwner = new RunEventsView(owner, [], undefined, { canUse: () => false, nameOf: () => 'stripe@acme.example' });
+    expect(forOwner.view(read).data).toEqual({ stepId: 's1', hidden: true, plugin: 'stripe@acme.example' });
+    expect(forOwner.view(after).data).toMatchObject({ hidden: true, plugins: ['stripe@acme.example'] });
+    const everyone = new RunEventsView(owner, [], undefined, { canUse: () => true, nameOf: () => 'stripe@acme.example' });
+    expect(everyone.view(read).data).toEqual({ stepId: 's1', tool, title: 'Read FIN-3' });
+    expect(everyone.view(after).data).toEqual(after.data);
   });
 });

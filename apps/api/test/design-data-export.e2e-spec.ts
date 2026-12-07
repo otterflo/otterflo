@@ -94,7 +94,7 @@ async function fakeRenderer(): Promise<{ server: Server; url: string; calls: Jso
 const worker = await startWorker();
 if ('skip' in worker) console.warn(`Skipping the design data and export e2e: ${worker.skip}`);
 const renderer = 'skip' in worker ? null : await fakeRenderer();
-if (renderer) process.env.DESIGN_RENDERER_URL = renderer.url;
+if (renderer) process.env.RENDERER_URL = renderer.url;
 
 describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   let t: TestApp;
@@ -159,6 +159,8 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
     }
     return null;
   };
+  /** An artboard's file in the design, by its id: design.json's `files` names it (contracts/design.md, "Marked by design.json"). */
+  const artboardFile = (id: string) => `${designPath}/artboards/${(JSON.parse(stored(`${designPath}/design.json`)!) as Json).files[id]}`;
 
   beforeAll(async () => {
     t = await startTestApp();
@@ -256,7 +258,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
         refresh: 'hourly',
         title: 'Invoices by status',
       });
-      expect(stored(`${designPath}/artboards/${board}.html`)).toContain(`data-oid="${chartOid}" data-name="Revenue chart" data-bind="${revenue}"`);
+      expect(stored(artboardFile(board))).toContain(`data-oid="${chartOid}" data-name="Revenue chart" data-bind="${revenue}"`);
 
       const masked = json(
         await call(alex, 'design_bind_data', {
@@ -294,7 +296,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
       const noSource = await call(max, 'design_bind_data', { path: designPath, artboard: board, oid: chartOid, source: demo.name, sql: 'select 1 as n', shape: 'value', fields: { value: 'n' } });
       expect(noSource.isError).toBe(true);
       // The element's binding stayed as it was.
-      expect(stored(`${designPath}/artboards/${board}.html`)).toContain(`data-bind="${revenue}"`);
+      expect(stored(artboardFile(board))).toContain(`data-bind="${revenue}"`);
       // A binding the designer can fix: added by hand, as a sync client could.
       const manifest = JSON.parse(stored(`${designPath}/design.json`)!) as Json;
       manifest.bindings[broken] = { source: sourceId, sql: 'select nothing from invoices', shape: 'value', fields: { value: 'nothing' }, refresh: 'manual' };
@@ -486,7 +488,7 @@ describe.skipIf('skip' in worker)('design live data and export (e2e)', () => {
   describe('design_unbind', () => {
     it('takes the binding off the element, and out of the design once nothing uses it', async () => {
       expect(json(await call(rowan, 'design_unbind', { path: designPath, artboard: board, oid: chartOid }))).toEqual({ unbound: true, binding: revenue });
-      expect(stored(`${designPath}/artboards/${board}.html`)).not.toContain(`data-bind="${revenue}"`);
+      expect(stored(artboardFile(board))).not.toContain(`data-bind="${revenue}"`);
       const manifest = JSON.parse(stored(`${designPath}/design.json`)!) as Json;
       expect(manifest.bindings[revenue]).toBeUndefined();
       expect(manifest.bindings[emails]).toBeDefined();

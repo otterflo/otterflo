@@ -281,3 +281,27 @@ describe("sample data sanity", () => {
     expect(new Set(ids).size).toBe(ids.length);
   });
 });
+
+describe("Work's folders in a folder's contents", () => {
+  it("lists Tasks, then a team's Projects, then other folders, then files; a projects folder deeper down is ordinary", () => {
+    const state = loadTree(
+      emptyTree,
+      fullTree([
+        node({ id: "g", name: "General", kind: "folder" }),
+        node({ id: "a", name: "Archive", kind: "folder", parentId: "g", rootId: "g" }),
+        node({ id: "p", name: "projects", kind: "folder", parentId: "g", rootId: "g" }),
+        node({ id: "t", name: "tasks", kind: "folder", parentId: "g", rootId: "g" }),
+        node({ id: "f", name: "Untitled.md", parentId: "g", rootId: "g" }),
+        node({ id: "x", name: "Test", kind: "folder", parentId: "p", rootId: "g" }),
+        node({ id: "xm", name: "project.md", parentId: "x", rootId: "g" }),
+        node({ id: "xt", name: "tasks", kind: "folder", parentId: "x", rootId: "g" }),
+        node({ id: "xa", name: "Assets", kind: "folder", parentId: "x", rootId: "g" }),
+        node({ id: "dp", name: "projects", kind: "folder", parentId: "a", rootId: "g" }),
+        node({ id: "da", name: "Alpha", kind: "folder", parentId: "a", rootId: "g" }),
+      ]),
+    );
+    expect(childrenOf(state, "g").map((n) => n.name)).toEqual(["tasks", "projects", "Archive", "Untitled.md"]);
+    expect(childrenOf(state, "x").map((n) => n.name)).toEqual(["tasks", "Assets", "project.md"]);
+    expect(childrenOf(state, "a").map((n) => n.name)).toEqual(["Alpha", "projects"]);
+  });
+});

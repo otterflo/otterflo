@@ -10,7 +10,7 @@
 | `runner` | The runner: `otterflo-runner`, `otterflo-fuse` beside it, and git (its git proxy runs `git http-backend` and `receive-pack`) | Debian 13 slim with curl | 10001 | 4310 to 4313 | `curl` the model proxy | `/var/lib/otterflo-runner` (a volume: mirrors, caches, records) |
 | `web` | The web app's static build, behind nginx | nginx (Alpine) | 101 | 8080 | `wget` `/healthz` | `/tmp` (pid and temp files) |
 
-The design renderer has its own Dockerfile (`apps/design-renderer/Dockerfile`).
+The renderer has its own Dockerfile (`apps/renderer/Dockerfile`).
 
 ## Building
 

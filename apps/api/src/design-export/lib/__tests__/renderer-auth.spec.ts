@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { deriveRendererKey, mintRenderToken } from '../renderer-auth.js';
 
 describe('the renderer key', () => {
-  it('is the one the renderer derives (apps/design-renderer/src/auth.ts) and the dev stack sets', () => {
+  it('is the one the renderer derives (apps/renderer/src/auth.ts) and the dev stack sets', () => {
     // .docker/docker-compose.dev.yml gives the renderer this key, derived from local-only-service-token.
     expect(deriveRendererKey('local-only-service-token').toString('hex')).toBe('6c11c576d1b76e7a9fdef192829a3438d694f65f8ca58d20d48b85f3f6d46446');
   });

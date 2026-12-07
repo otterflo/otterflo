@@ -25,7 +25,7 @@ async function guard(call: () => Promise<CallToolResult>): Promise<CallToolResul
   }
 }
 
-const sku = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}\.[a-z0-9_]{1,60}$/, 'An API looks like gmail.search').describe('The API, such as gmail.search');
+const sku = z.string().regex(/^[a-z0-9][a-z0-9-]{0,39}(?:\.[a-z0-9_]{1,60}){1,3}$/, 'An API looks like notion.search or notion.pages.create').describe('The API, such as notion.search or notion.pages.create');
 const plugin = z.string().min(1).max(320).describe("The account's id or handle (hello@acme.example, @acme), when the run can use more than one of its provider");
 const fields = z.array(z.string().min(1).max(100)).max(50).describe('Only these output fields, to keep the answer short');
 const maxItems = z.number().int().min(1).max(1000).describe('At most this many items in the answer');
@@ -40,7 +40,7 @@ export function registerPluginTools(server: McpServer, toolset: () => PluginTool
         'query_source for databases, a git checkout for repos. Each account says what agents may do with it: reads run, changes ask a person first.',
       inputSchema: {
         kind: z.enum(['account', 'database', 'github']).optional(),
-        provider: z.string().min(1).max(40).optional().describe('Such as gmail, linkedin, postgres'),
+        provider: z.string().min(1).max(40).optional().describe('Such as notion, imap, postgres'),
       },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -53,7 +53,7 @@ export function registerPluginTools(server: McpServer, toolset: () => PluginTool
       title: 'Find plugin APIs',
       description:
         "The APIs this run's app accounts offer, best match first, with whether each writes and what it costs in credits. " +
-        "notConnected names providers whose APIs match but that this run has no account for: ask your person to connect one in Settings › Plugins.",
+        "notConnected names providers whose APIs match but that this run has no account for: ask your person to connect one in Plugins.",
       inputSchema: {
         query: z.string().min(1).max(200).optional().describe('What you want to do, such as "send an email" or "campaign spend"'),
         plugin: plugin.optional(),

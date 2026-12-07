@@ -94,6 +94,18 @@ export interface DriveSyncStatus {
   spaceUsed: number | null;
   /** Today's edits by Claude Code on this Mac (D14). */
   claudeCodeEdits: ClaudeCodeFileEdits[];
+  /**
+   * A drive's repos, as D18b's repo rows: each cloned outside the drive and linked in at its path
+   * (contracts/desktop.md, "Repo folders on a drive"). Left out for a workspace folder, and by
+   * apps from before drives had repos.
+   */
+  repos?: FolderRow[];
+}
+
+/** `syncStatus()`'s options. Apps from before drives had repos ignore them. */
+export interface SyncStatusOptions {
+  /** A drive's id: read its repos and check each one and its link now (the drive's page opened). */
+  refreshRepos?: string;
 }
 
 /** Which account's workspace, when two signed-in accounts share one. */
@@ -173,6 +185,10 @@ export interface FolderRow {
   bytes?: number | null;
   /** A team folder holds a repo folder or a git checkout: its files never go to the Trash. */
   repoInside?: boolean;
+  /** A drive's repo: where Show in Finder goes, the clone (or what is in the way of its link, when that is blocked). */
+  localPath?: string | null;
+  /** A drive's repo: its link is in the drive (false while the path there isn't free yet). */
+  linked?: boolean;
 }
 
 /** D18b: a workspace folder on this Mac. */
@@ -210,6 +226,12 @@ export interface DesktopFolders {
 }
 
 export interface OtterfloDesktop {
+  /**
+   * Shows a macOS notification from the app (contracts/desktop.md, "The bridge"); the same `id`
+   * replaces the one showing. Clicking it sends `notification` with its `id`. Apps from before
+   * 2026-12-06 have none.
+   */
+  notify?(notice: DesktopNotice): Promise<void>;
   accounts(): Promise<DesktopAccount[]>;
   activeAccount(): Promise<DesktopAccount | null>;
   switchAccount(userId: string): Promise<void>;
@@ -228,7 +250,7 @@ export interface OtterfloDesktop {
   disconnect(workspaceId: string, options?: AccountOption): Promise<void>;
   /** `app` left out: the one used last. */
   openIn(workspaceId: string, app?: OpenApp | null, options?: AccountOption): Promise<void>;
-  syncStatus(): Promise<DriveSyncStatus[]>;
+  syncStatus(options?: SyncStatusOptions): Promise<DriveSyncStatus[]>;
   pauseSync(on: boolean): Promise<void>;
 }
 
@@ -395,7 +417,28 @@ export interface OtterfloDesktopShell {
   /** Fits the menu bar extra's window to its panel. */
   resize(height: number): Promise<void>;
   quit(): Promise<void>;
+  /** Where updates are, as the menu's item says it; null in a build that doesn't look. Missing in apps before 0.6. */
+  updates?(): Promise<DesktopUpdates | null>;
+  /** As the menu's item: installs a downloaded release and restarts, or looks now. Missing in apps before 0.6. */
+  checkForUpdates?(): Promise<void>;
 }
+
+/** The app's updates, for the menu bar panel: the native menu item's words, whether it can be chosen, this app's version. */
+export interface DesktopUpdates {
+  label: string;
+  enabled: boolean;
+  current: string;
+}
+
+/** A notification for the app to show: `id` 1–200 of `[A-Za-z0-9_:.-]`, `title` 1–200 characters, `body` cut at 1,000. */
+export interface DesktopNotice {
+  id: string;
+  title: string;
+  body?: string;
+}
+
+/** The ids `notify` takes, and that a clicked notification comes back with. */
+export const NOTICE_ID = /^[A-Za-z0-9_:.-]{1,200}$/;
 
 /** Pages the app can ask the workbench window to show. */
 export type DesktopPage = "this-mac" | "drives" | "claude-code" | "changes" | "conflict";
@@ -408,7 +451,11 @@ export type DesktopChange =
   | { what: "sync" }
   /** D19's card changed: on, off, online, a run started or ended. */
   | { what: "mac-runs" }
-  | { what: "navigate"; page: DesktopPage };
+  /** Where updates are moved on: checking, a download, ready to install. */
+  | { what: "updates" }
+  | { what: "navigate"; page: DesktopPage }
+  /** The person clicked a notification `notify` showed: the page that asked opens what it is about. */
+  | { what: "notification"; id: string };
 
 export const DESKTOP_EVENT = "otterflo-desktop";
 
@@ -500,10 +547,15 @@ export function readChange(detail: unknown): DesktopChange | null {
     case "claude-code":
     case "sync":
     case "mac-runs":
+    case "updates":
       return { what };
     case "navigate": {
       const page = (detail as { page?: unknown }).page;
       return typeof page === "string" && DESKTOP_PAGES.has(page as DesktopPage) ? { what, page: page as DesktopPage } : null;
+    }
+    case "notification": {
+      const id = (detail as { id?: unknown }).id;
+      return typeof id === "string" && NOTICE_ID.test(id) ? { what, id } : null;
     }
     default:
       return null;
@@ -520,6 +572,11 @@ export function onDesktopChange(listener: (change: DesktopChange) => void, targe
   };
   target.addEventListener(DESKTOP_EVENT, handler);
   return () => target.removeEventListener(DESKTOP_EVENT, handler);
+}
+
+/** The app's `notify`, or null in a browser and in apps from before it. */
+export function desktopNotify(bridge: OtterfloDesktop | null = desktopBridge()): ((notice: DesktopNotice) => Promise<void>) | null {
+  return bridge && typeof bridge.notify === "function" ? (notice) => bridge.notify!(notice) : null;
 }
 
 /** The bridge's refusal reason (`signed_out`, `not_a_drive`, `claude_not_found`, …). */

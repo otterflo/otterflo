@@ -182,7 +182,7 @@ describe('GitHub reads: branches, pull requests, folders and files of a mounted 
   it('answers 503 while the link is suspended, and reads again once it is back', async () => {
     await webhook('installation', { action: 'suspend' }).expect(200);
     const off = await read(casey, '/tree').expect(503);
-    expect(off.body.error.message).toBe("GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Settings › Plugins.");
+    expect(off.body.error.message).toBe("GitHub isn't connected for acme/web right now. An owner or admin installs the App again in Plugins.");
     expect((await casey.agent.get(`/v1/workspaces/${ws}/plugins/repos`).expect(200)).body[0].openPullRequests).toBeNull();
     await webhook('installation', { action: 'unsuspend' }).expect(200);
     await read(casey, '/tree').expect(200);

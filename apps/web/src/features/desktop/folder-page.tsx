@@ -34,11 +34,11 @@ import { teamsQuery } from "@/lib/api/queries";
 import { at } from "@/lib/links";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { bridgeErrorMessage, desktopFolders, type DesktopDrive, type FolderClash, type FolderRow } from "./bridge";
-import { folderName, folderSummary, keptBy, rowState, treeLines } from "./folder";
+import { DRIVE_CLONES, folderName, folderSummary, keptBy, rowState, treeLines } from "./folder";
 import { DashedRing, Done, FinderFolder } from "./folder-glyphs";
 import { formatBytes } from "./format";
 import { LeaveOutDialog, type TeamLook } from "./leave-out-dialog";
-import { useClaudeCode, useDesktopDrives, useFolderBridge, useFolderPlan, useFolderStatus } from "./queries";
+import { useClaudeCode, useDesktopDrives, useDriveRepos, useFolderBridge, useFolderPlan, useFolderStatus } from "./queries";
 import { AgentFilesProblem, CantSyncRows, ReadOnlyTag, useKeptAsideToasts } from "./agents-folder";
 
 /**
@@ -142,7 +142,7 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
           icon={FolderCloudIcon}
           title="A drive in Finder"
           text="Files download when you open them. Best for most people."
-          chips={["Uses little space", "Repos open in the browser"]}
+          chips={["Uses little space", "Repos cloned by git"]}
         />
         <ModeCard
           selected={mode === "folder"}
@@ -269,7 +269,135 @@ function ChooseFolder({ drive }: { drive: DesktopDrive }) {
           </div>
         </div>
       )}
+      {driveOn ? <DriveReposCard drive={drive} /> : null}
     </Column>
+  );
+}
+
+/**
+ * The drive's repos (contracts/desktop.md, "Repo folders on a drive"): each cloned by git outside
+ * the drive and linked in at its path, as D18b's repo rows. Apps from before it show nothing.
+ */
+function DriveReposCard({ drive }: { drive: DesktopDrive }) {
+  const bridge = useFolderBridge();
+  const { repos } = useDriveRepos(drive);
+  const [working, setWorking] = useState<string | null>(null);
+  if (!repos || repos.length === 0) return null;
+  const options = { userId: drive.userId };
+  const act = async (key: string, action: () => Promise<void>) => {
+    setWorking(key);
+    try {
+      await action();
+    } catch (error) {
+      toast.error(bridgeErrorMessage(error));
+    } finally {
+      setWorking(null);
+    }
+  };
+  return (
+    <DriveRepoRows
+      rows={repos}
+      displayPath={drive.displayPath ?? drive.name}
+      working={working}
+      onPull={(row) => void act(row.path, () => bridge.pullRepo(drive.workspace.id, row.path, options))}
+      onRetry={(row) => void act(row.path, () => bridge.cloneRepo(drive.workspace.id, row.path, options))}
+      onReveal={(row) => row.localPath && void act(row.path, () => bridge.revealInFinder(row.localPath!))}
+    />
+  );
+}
+
+/** The drive's repo rows: name and path in the drive, "git · <branch>", the state, and Show in Finder (the clone). */
+export function DriveRepoRows({
+  rows,
+  displayPath,
+  working,
+  onPull,
+  onRetry,
+  onReveal,
+}: {
+  rows: readonly FolderRow[];
+  displayPath: string;
+  working: string | null;
+  onPull: (row: FolderRow) => void;
+  onRetry: (row: FolderRow) => void;
+  onReveal: (row: FolderRow) => void;
+}) {
+  return (
+    <section className="flex flex-col gap-2.5">
+      <div role="table" aria-label={`Repos in ${displayPath}`} className="flex flex-col rounded-xl border border-border bg-background">
+        <div role="row" className="flex h-8 shrink-0 items-center gap-3 rounded-t-xl border-b border-border bg-sidebar px-4 text-xs font-medium text-muted-foreground">
+          <span role="columnheader" className="grow truncate">
+            Repos in {displayPath}
+          </span>
+          <span role="columnheader" className="w-[170px] shrink-0">
+            Kept by
+          </span>
+          <span role="columnheader" className="w-[236px] shrink-0">
+            On this Mac
+          </span>
+        </div>
+        {rows.map((row) => {
+          const state = rowState(row);
+          const busy = working === row.path;
+          // A clone not linked into the drive yet: its folder there hasn't gone yet.
+          const unlinked = row.linked === false && ["ok", "pull", "push", "changes"].includes(state.kind);
+          const reveal = row.localPath ? () => onReveal(row) : null;
+          return (
+            <div
+              key={row.path}
+              role="row"
+              className="group/row flex h-[38px] shrink-0 items-center gap-3 border-b border-border bg-[#FBFAFF] px-4 last:rounded-b-xl last:border-b-0 dark:bg-tint/40"
+            >
+              <span role="cell" className="flex min-w-0 grow items-center gap-2">
+                <HugeiconsIcon icon={FolderGitIcon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
+                <span className="truncate text-[13px] leading-[18px] font-medium">{row.name}</span>
+                <span className="truncate text-xs text-muted-foreground">{unlinked ? "Not in the drive yet" : row.path}</span>
+              </span>
+              <span role="cell" className="flex w-[170px] shrink-0 items-center gap-1.5">
+                <HugeiconsIcon icon={GitBranchIcon} strokeWidth={2} aria-hidden className="size-[13px] shrink-0 text-primary" />
+                <span className="truncate text-xs font-medium text-primary">{keptBy(row)}</span>
+              </span>
+              <span role="cell" className={cn("flex w-[236px] shrink-0 items-center", state.kind === "cloning" ? "gap-2" : "gap-1.5")}>
+                <RowStatus
+                  row={row}
+                  busy={busy}
+                  onPull={() => onPull(row)}
+                  onRetry={() => onRetry(row)}
+                  onReveal={reveal}
+                  onAdd={() => undefined}
+                  onCancelLeaving={() => undefined}
+                />
+                {reveal && !(state.kind === "problem" && state.reveal) ? (
+                  <>
+                    <span className="grow" />
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`Show ${row.name} in Finder`}
+                            className="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100"
+                            onClick={reveal}
+                          />
+                        }
+                      >
+                        <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.75} className="size-[15px]" />
+                      </TooltipTrigger>
+                      <TooltipContent>Show in Finder</TooltipContent>
+                    </Tooltip>
+                  </>
+                ) : null}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <HugeiconsIcon icon={GitBranchIcon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+        Each repo is a git clone in {DRIVE_CLONES}, linked into the drive. Only git and you change its files.
+      </span>
+    </section>
   );
 }
 

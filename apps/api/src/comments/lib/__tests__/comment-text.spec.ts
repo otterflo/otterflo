@@ -41,11 +41,22 @@ describe('pins', () => {
 });
 
 describe('designs', () => {
-  it('are folders whose name ends in .design, in any case', () => {
-    expect(isDesignNode({ kind: 'folder', name: 'social-posts.design' })).toBe(true);
-    expect(isDesignNode({ kind: 'folder', name: 'Deck.DESIGN' })).toBe(true);
-    expect(isDesignNode({ kind: 'folder', name: '.design' })).toBe(false);
-    expect(isDesignNode({ kind: 'file', name: 'notes.design' })).toBe(false);
-    expect(isDesignNode({ kind: 'folder', name: 'design' })).toBe(false);
+  // Paths that hold a design.json file, as the caller sees them.
+  const marked = new Set(['/Marketing/Social posts/design.json']);
+  const resolve = async (path: string) => (marked.has(path) ? { kind: 'file' } : null);
+  const folder = (name: string, parent = '/Marketing') => ({ kind: 'folder', name, path: `${parent}/${name}` });
+
+  it('are folders holding design.json', async () => {
+    expect(await isDesignNode(folder('Social posts'), resolve)).toBe(true);
+    expect(await isDesignNode(folder('Plans'), resolve)).toBe(false);
+    expect(await isDesignNode({ kind: 'file', name: 'Social posts', path: '/Marketing/Social posts' }, resolve)).toBe(false);
+  });
+
+  it('or legacy folders whose name ends in .design, in any case', async () => {
+    expect(await isDesignNode(folder('social-posts.design'), resolve)).toBe(true);
+    expect(await isDesignNode(folder('Deck.DESIGN'), resolve)).toBe(true);
+    expect(await isDesignNode(folder('.design'), resolve)).toBe(false);
+    expect(await isDesignNode({ kind: 'file', name: 'notes.design', path: '/Marketing/notes.design' }, resolve)).toBe(false);
+    expect(await isDesignNode(folder('design'), resolve)).toBe(false);
   });
 });

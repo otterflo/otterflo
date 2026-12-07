@@ -52,8 +52,32 @@ export class RunStreamsService {
     );
   }
 
-  async stop(runId: string): Promise<void> {
-    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'stop');
+  /**
+   * Stops a run. `moved`: a move's stop to a place that can still answer: it commits and pushes its
+   * conversation's branches first, as "WIP: moved from <from>", and reports them on `run.finished`
+   * (contracts/github.md, "Moving keeps the code").
+   */
+  async stop(runId: string, moved?: { from: string }): Promise<void> {
+    const extra = moved ? ['reason', 'moved', 'from', moved.from] : [];
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'stop', ...extra);
+  }
+
+  /**
+   * Tells the runner a lead was told to end its turn (`yield`, a run's `wait_for_helpers`): it ends
+   * the agent's turn after HELPERS_YIELD_SECONDS of working time if it hasn't ended
+   * (contracts/agent-swarms.md, "Runner protocol").
+   */
+  async yieldTurn(runId: string): Promise<void> {
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'yield');
+  }
+
+  /**
+   * Tells the runner a helper has a message that interrupts its turn (`steer`, a lead's
+   * `message_helper` with `interrupt`): it cancels the turn, then calls `turn-ended`, which answers
+   * the message as the next prompt.
+   */
+  async steer(runId: string): Promise<void> {
+    await this.redis.client.xadd(RUN_CONTROL_STREAM, 'MAXLEN', '~', MAX_STREAM_LENGTH, '*', 'runId', runId, 'type', 'steer');
   }
 
   /**

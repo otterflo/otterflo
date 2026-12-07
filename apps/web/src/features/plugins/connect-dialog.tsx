@@ -4,7 +4,6 @@ import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
 import { FieldError } from "@otterflo/ui/components/field";
-import { Input } from "@otterflo/ui/components/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
@@ -15,7 +14,6 @@ import {
   Link01Icon,
   LockIcon,
   Shield01Icon,
-  Store01Icon,
   Tick02Icon,
   UserIcon,
   ViewIcon,
@@ -30,7 +28,6 @@ import { isKeyProvider, keyCopy, keyError, keyProblem } from "./api-key";
 import { adminLinkLabel, connectEnding, type EndingBadge } from "./endings";
 import { providerLine, usedByLine } from "./format";
 import { onReturn, openBlankTab, sendTabTo, STALE_AFTER_MS } from "./hand-off";
-import { emptyMerchantApp, isMerchantApp, merchantAppBody, merchantAppError, merchantAppProblems, storeName, type MerchantAppDraft, type MerchantAppField } from "./merchant-app";
 import { ConnectedTile, OutMark } from "./plugin-bits";
 import { ProviderTile } from "./provider-tile";
 import { AbilitiesHeading, AbilityRows } from "./rules";
@@ -40,9 +37,8 @@ import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } fro
 /*
  * Connecting an account (W121a to W121c): whose account it is and who can use it, the hand-off
  * to the provider in a new tab and the wait for it, then the account connected with its rules.
- * A Reconnect (W122) starts at the wait. A merchant's own app (Shopify) takes the store and its
- * app's client ID and secret in place of the hand-off, and a key provider (Stripe) a pasted
- * restricted key; both connect at once.
+ * A Reconnect (W122) starts at the wait. A provider that connects with a key takes a pasted key
+ * in place of the hand-off, and connects at once.
  */
 
 /** A Reconnect brings the tab its click opened (`openBlankTab`): one opened later would be blocked. */
@@ -185,30 +181,6 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
       </DialogContent>
     );
   }
-  /** A merchant's own app: connects at once, or says which field to fix. */
-  async function connectApp(entry: CatalogEntry, owner: OwnerChoice, usedBy: UsedByEntry[], app: MerchantAppDraft): Promise<{ field: MerchantAppField | null; message: string } | null> {
-    setBusy(true);
-    setProblem(null);
-    try {
-      const account = await pluginsApi.clientCredentials(workspace.id, {
-        provider: entry.provider,
-        owner,
-        ...(owner === "workspace" ? { usedBy: usedBy.map(({ teamId, folder }) => ({ teamId, folder })) } : {}),
-        ...merchantAppBody(app),
-      });
-      refresh(account.id);
-      onConnected?.(account.id, false);
-      setPhase({ step: "connected", accountId: account.id, refreshed: false });
-      return null;
-    } catch (error) {
-      const refused = merchantAppError(error);
-      if (!refused.field) setProblem(refused.message);
-      return refused;
-    } finally {
-      setBusy(false);
-    }
-  }
-
   /** A pasted key: connects at once, or says what's wrong with the key. */
   async function connectKey(entry: CatalogEntry, owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string): Promise<{ field: "apiKey" | null; message: string } | null> {
     setBusy(true);
@@ -240,7 +212,6 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
       me={me.user}
       busy={busy}
       problem={problem}
-      onConnectApp={(owner, usedBy, app) => connectApp(start.entry, owner, usedBy, app)}
       onConnectKey={(owner, usedBy, apiKey) => connectKey(start.entry, owner, usedBy, apiKey)}
       onContinue={(owner, usedBy) => {
         // Open the tab on the click: browsers block one opened after the request returns.
@@ -280,7 +251,6 @@ function Choose({
   busy,
   problem,
   onContinue,
-  onConnectApp,
   onConnectKey,
 }: {
   entry: CatalogEntry;
@@ -289,8 +259,6 @@ function Choose({
   busy: boolean;
   problem: string | null;
   onContinue: (owner: OwnerChoice, usedBy: UsedByEntry[]) => void;
-  /** A merchant's own app: the refusal's field and words, or null once connected. */
-  onConnectApp: (owner: OwnerChoice, usedBy: UsedByEntry[], app: MerchantAppDraft) => Promise<{ field: MerchantAppField | null; message: string } | null>;
   /** A pasted key: the refusal's words (under the key when it's about the key), or null once connected. */
   onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string) => Promise<{ field: "apiKey" | null; message: string } | null>;
 }) {
@@ -298,10 +266,7 @@ function Choose({
   const [owner, setOwner] = useState<OwnerChoice>(admin ? "workspace" : "me");
   const [usedBy, setUsedBy] = useState<UsedByEntry[]>([]);
   const [missing, setMissing] = useState(false);
-  const merchant = isMerchantApp(entry);
-  const [app, setApp] = useState<MerchantAppDraft>(emptyMerchantApp);
-  const [appErrors, setAppErrors] = useState<Partial<Record<MerchantAppField, string>>>({});
-  const keyed = !merchant && isKeyProvider(entry);
+  const keyed = isKeyProvider(entry);
   const [apiKey, setApiKey] = useState("");
   const [keyMessage, setKeyMessage] = useState<string | null>(null);
   const copy = ownerCopy(entry);
@@ -311,15 +276,8 @@ function Choose({
       setMissing(true);
       return;
     }
-    if (merchant) {
-      const problems = merchantAppProblems(app);
-      setAppErrors(problems);
-      if (Object.keys(problems).length > 0) return;
-      void onConnectApp(owner, usedBy, app).then((refused) => refused?.field && setAppErrors({ [refused.field]: refused.message }));
-      return;
-    }
     if (keyed) {
-      const wrong = keyProblem(entry.provider, apiKey);
+      const wrong = keyProblem(apiKey);
       setKeyMessage(wrong);
       if (wrong) return;
       void onConnectKey(owner, usedBy, apiKey).then((refused) => refused?.field && setKeyMessage(refused.message));
@@ -334,11 +292,7 @@ function Choose({
         <div className="flex min-w-0 flex-col gap-1">
           <DialogTitle className="font-sans text-base leading-[22px] tracking-normal">Connect {entry.name}</DialogTitle>
           <DialogDescription className="text-sm text-muted-foreground">
-            {merchant
-              ? `Whose store is it? ${entry.name} connects with an app you make for the store.`
-              : keyed
-                ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.provider, entry.name).kind}.`
-                : "Whose account is it? You can change who may use it later."}
+            {keyed ? `Whose account is it? ${entry.name} connects with ${keyCopy(entry.name).kind}.` : "Whose account is it? You can change who may use it later."}
           </DialogDescription>
         </div>
       </div>
@@ -405,18 +359,7 @@ function Choose({
           {missing && usedBy.length === 0 ? <FieldError>Pick at least one team or folder.</FieldError> : null}
         </div>
       ) : null}
-      {merchant ? (
-        <MerchantAppFields
-          entry={entry}
-          value={app}
-          errors={appErrors}
-          onChange={(next) => {
-            setApp(next);
-            setAppErrors({});
-          }}
-          onSubmit={submit}
-        />
-      ) : keyed ? (
+      {keyed ? (
         <KeyFields
           entry={entry}
           value={apiKey}
@@ -454,10 +397,10 @@ function Choose({
       <div className="mt-5 flex items-center gap-2 rounded-b-xl border-t border-border bg-sidebar px-5 py-3">
         <HugeiconsIcon icon={LockIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1 text-xs text-muted-foreground">
-          {merchant ? "The secret goes to Otterflo Cloud only, never kept here." : keyed ? "The key goes to Otterflo Cloud only, never kept here." : `Otterflo never sees your ${entry.name} password.`}
+          {keyed ? "The key goes to Otterflo Cloud only, never kept here." : `Otterflo never sees your ${entry.name} password.`}
         </span>
         <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-        {merchant || keyed ? (
+        {keyed ? (
           <Button loading={busy} shortcut="mod+enter" onClick={submit}>
             Connect
           </Button>
@@ -473,134 +416,8 @@ function Choose({
 }
 
 /**
- * A merchant's own app: the three steps in Shopify, then the store, the client ID and the secret.
- * Enter connects; a refusal shows under the field it names.
- */
-function MerchantAppFields({
-  entry,
-  value,
-  errors,
-  onChange,
-  onSubmit,
-}: {
-  entry: CatalogEntry;
-  value: MerchantAppDraft;
-  errors: Partial<Record<MerchantAppField, string>>;
-  onChange: (next: MerchantAppDraft) => void;
-  onSubmit: () => void;
-}) {
-  const ids = { store: useId(), clientId: useId(), clientSecret: useId() };
-  const [revealed, setRevealed] = useState(false);
-  return (
-    <form
-      noValidate
-      onSubmit={(event) => {
-        event.preventDefault();
-        onSubmit();
-      }}
-      className="flex min-w-0 flex-col"
-    >
-      <div className="mx-5 mt-5 flex items-center gap-2.5 rounded-lg border border-border bg-sidebar px-4 py-3.5">
-        <Step
-          mark={
-            <span className="flex size-7 items-center justify-center rounded-[7px] border border-border bg-background">
-              <HugeiconsIcon icon={Store01Icon} strokeWidth={1.8} aria-hidden className="size-4 text-foreground" />
-            </span>
-          }
-          text="Make an app"
-        />
-        <StepArrow />
-        <Step mark={<ProviderTile provider={entry.provider} name={entry.name} size={28} />} text="Install it" />
-        <StepArrow />
-        <Step
-          mark={
-            <span className="flex size-7 items-center justify-center rounded-[7px] bg-tint">
-              <HugeiconsIcon icon={Key01Icon} strokeWidth={1.8} aria-hidden className="size-4 text-tint-foreground" />
-            </span>
-          }
-          text="Copy its keys"
-        />
-      </div>
-      <div className="flex flex-col gap-3.5 px-5 pt-4.5">
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={ids.store} className="text-sm font-medium text-foreground">
-            Store
-          </label>
-          <InputGroup size="lg" className="h-8.5">
-            <InputGroupInput
-              id={ids.store}
-              autoFocus
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="acme"
-              value={value.store}
-              aria-invalid={errors.store ? true : undefined}
-              onChange={(event) => onChange({ ...value, store: event.target.value })}
-              onBlur={() => storeName(value.store) !== value.store && onChange({ ...value, store: storeName(value.store) })}
-            />
-            <InputGroupAddon align="end" className="text-muted-foreground">
-              .myshopify.com
-            </InputGroupAddon>
-          </InputGroup>
-          {errors.store ? <FieldError>{errors.store}</FieldError> : <span className="text-xs text-muted-foreground">Its myshopify.com address, or paste its admin address.</span>}
-        </div>
-        <div className="flex gap-3">
-          <div className="flex min-w-0 flex-1 basis-0 flex-col gap-1.5">
-            <label htmlFor={ids.clientId} className="text-sm font-medium text-foreground">
-              Client ID
-            </label>
-            <Input
-              id={ids.clientId}
-              size="lg"
-              autoComplete="off"
-              spellCheck={false}
-              className="font-mono"
-              value={value.clientId}
-              aria-invalid={errors.clientId ? true : undefined}
-              onChange={(event) => onChange({ ...value, clientId: event.target.value })}
-            />
-            {errors.clientId ? <FieldError>{errors.clientId}</FieldError> : null}
-          </div>
-          <div className="flex min-w-0 flex-1 basis-0 flex-col gap-1.5">
-            <label htmlFor={ids.clientSecret} className="text-sm font-medium text-foreground">
-              Client secret
-            </label>
-            <InputGroup size="lg" className="h-8.5">
-              <InputGroupInput
-                id={ids.clientSecret}
-                type={revealed ? "text" : "password"}
-                autoComplete="new-password"
-                spellCheck={false}
-                className="font-mono"
-                value={value.clientSecret}
-                aria-invalid={errors.clientSecret ? true : undefined}
-                onChange={(event) => onChange({ ...value, clientSecret: event.target.value })}
-              />
-              <InputGroupAddon align="end">
-                <button
-                  type="button"
-                  aria-label={revealed ? "Hide the secret" : "Show the secret"}
-                  aria-pressed={revealed}
-                  onClick={() => setRevealed((shown) => !shown)}
-                  className="flex size-5 items-center justify-center rounded-sm outline-none hover:text-foreground focus-visible:text-foreground"
-                >
-                  <HugeiconsIcon icon={revealed ? ViewIcon : ViewOffSlashIcon} strokeWidth={1.75} className="size-4" />
-                </button>
-              </InputGroupAddon>
-            </InputGroup>
-            {errors.clientSecret ? <FieldError>{errors.clientSecret}</FieldError> : null}
-          </div>
-        </div>
-      </div>
-      {/* Enter in any field connects. */}
-      <button type="submit" hidden aria-hidden tabIndex={-1} />
-    </form>
-  );
-}
-
-/**
- * A pasted key (Stripe): the three steps in the provider, then the key, hidden with Show. Enter
- * connects; a refusal about the key shows under it.
+ * A pasted key: the three steps in the provider, then the key, hidden with Show. Enter connects; a
+ * refusal about the key shows under it.
  */
 function KeyFields({
   entry,
@@ -617,7 +434,7 @@ function KeyFields({
 }) {
   const id = useId();
   const [revealed, setRevealed] = useState(false);
-  const copy = keyCopy(entry.provider, entry.name);
+  const copy = keyCopy(entry.name);
   return (
     <form
       noValidate

@@ -10,6 +10,7 @@ import type { Env } from '../../config/lib/env.js';
 import { nextRunOf } from '../lib/triggers.js';
 import { RoutineFiringService } from './routine-firing.service.js';
 import { RoutinePluginEventsService } from './routine-plugin-events.service.js';
+import { RoutineLaneRunsService } from './routine-lane-runs.service.js';
 import { lockRoutine } from './routines.service.js';
 
 /** How often each API instance's scheduler looks for work. */
@@ -36,7 +37,9 @@ export interface TickResult {
  *   recorded as missed;
  * - closes debounce windows that are due, in one firing each, and plugin events' windows
  *   (RoutinePluginEventsService), in one firing of the events that match;
- * - finishes firings an instance left `starting`, and pauses routines whose owner left.
+ * - finishes firings an instance left `starting`, and pauses routines whose owner left;
+ * - starts lanes waiting for a free slot, finishes lane starts an instance left, and passes the
+ *   keepers' deadlines that came (RoutineLaneRunsService, contracts/routines.md, "Lanes" and "Keeper").
  * `tick(now)` is public, so tests drive the clock.
  */
 @Injectable()
@@ -53,6 +56,7 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     private readonly firing: RoutineFiringService,
     @InjectEnv() env: Env,
     private readonly pluginEvents: RoutinePluginEventsService,
+    private readonly laneRuns: RoutineLaneRunsService,
   ) {
     this.jitterWindow = env.ROUTINE_JITTER_SECONDS;
   }
@@ -88,7 +92,17 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     for (const id of firings) {
       await this.firing.start(id).catch((error: unknown) => this.logger.warn(`Firing ${id} could not start: ${error instanceof Error ? error.message : String(error)}`));
     }
+    await this.lanes(now);
     return { firings };
+  }
+
+  /** Lanes waiting for a free slot start, lane starts an instance left finish, and the keepers' deadlines that came pass. */
+  private async lanes(now: Date): Promise<void> {
+    await this.laneRuns.staleStarting();
+    for (const routineId of await this.laneRuns.routinesWithQueued()) {
+      await this.firing.startLanes(routineId).catch((error: unknown) => this.logger.warn(`Lanes of ${routineId} could not start: ${error instanceof Error ? error.message : String(error)}`));
+    }
+    await this.laneRuns.passDeadlines(now);
   }
 
   /** Records the slots that are due, in one transaction per batch of claimed routines. */
@@ -187,7 +201,7 @@ export class RoutineSchedulerService implements OnApplicationBootstrap, BeforeAp
     for (const firing of stale) {
       await this.dataSource.transaction(async (tx) => {
         await lockRoutine(tx, firing.routine_id);
-        const runs: Array<{ id: string }> = await tx.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 LIMIT 1`, [firing.id]);
+        const runs: Array<{ id: string }> = await tx.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 AND "parent_run_id" IS NULL LIMIT 1`, [firing.id]);
         const run = runs[0];
         await tx.query(
           `UPDATE "routine_firings" SET "status" = $2, "run_id" = $3, "error" = $4 WHERE "id" = $1 AND "status" = 'starting'`,

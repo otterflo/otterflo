@@ -37,6 +37,16 @@ import { RepoInfoService } from './services/repo-info.service.js';
 import { RepoFileToolsService } from './services/repo-file-tools.service.js';
 import { RepoMapHooksService } from './services/repo-map-hooks.service.js';
 import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
+import { Chat } from '../chats/entities/chat.entity.js';
+import { ChatMessage } from '../chats/entities/chat-message.entity.js';
+import { ChatsModule } from '../chats/chats.module.js';
+import { RunnersModule } from '../runners/runners.module.js';
+import { SwarmsModule } from '../swarms/swarms.module.js';
+import { ChatBranchesController } from './controllers/chat-branches.controller.js';
+import { GithubRemoteController } from './controllers/github-remote.controller.js';
+import { GithubBranchesService } from './services/github-branches.service.js';
+import { GithubWatchService } from './services/github-watch.service.js';
+import { GithubWatchSweepService } from './services/github-watch-sweep.service.js';
 
 /**
  * GitHub (contracts/github.md): a workspace's link to GitHub, repos mounted at paths in team
@@ -48,7 +58,22 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
  * tools refuse writes in repo folders with RepoMountsService.
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run]), WorkspacesModule, TokensModule, TasksModule, RunsModule, RoutinesModule, CloudModule, WorkspaceMapModule, forwardRef(() => McpModule)],
+  imports: [
+    TypeOrmModule.forFeature([GithubInstallation, RepoMount, GithubTaskBranch, Run, Chat, ChatMessage]),
+    WorkspacesModule,
+    TokensModule,
+    TasksModule,
+    RunsModule,
+    RoutinesModule,
+    CloudModule,
+    WorkspaceMapModule,
+    // A chat's branches and pull requests (contracts/github.md, "Chats"), and a Mac's pushes with its run's lease.
+    ChatsModule,
+    RunnersModule,
+    // The agents a run starts: their branches, pull requests and results (contracts/github.md, "Agents a run starts").
+    SwarmsModule,
+    forwardRef(() => McpModule),
+  ],
   controllers: [
     GithubController,
     GithubSetupController,
@@ -57,7 +82,9 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
     ReposController,
     RepoReadsController,
     TaskPullRequestsController,
+    ChatBranchesController,
     GithubInternalController,
+    GithubRemoteController,
     // The fake cloud's install page (OTTERFLO_CLOUD=fake only).
     GithubFakeCloudController,
   ],
@@ -92,7 +119,12 @@ import { WorkspaceMapModule } from '../workspace-map/workspace-map.module.js';
     RepoMapHooksService,
     // The GitHub tools on the MCP server (contracts/agents-anywhere.md, "GitHub tools").
     GithubToolsService,
+    // Repo work in every conversation: chats' branches, pull requests Otterflo opened and their
+    // watches, and `github.branch.updated` (contracts/github.md, "Repo work in every conversation").
+    GithubBranchesService,
+    GithubWatchService,
+    GithubWatchSweepService,
   ],
-  exports: [RepoMountsService, GithubToolsService, RepoFileToolsService],
+  exports: [RepoMountsService, GithubToolsService, RepoFileToolsService, GithubWatchService],
 })
 export class GithubModule {}

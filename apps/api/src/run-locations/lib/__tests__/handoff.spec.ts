@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HANDOFF_MESSAGE_CHARS, handoffNote, summarize } from '../handoff.js';
+import { codeLines, HANDOFF_MESSAGE_CHARS, handoffNote, summarize } from '../handoff.js';
 
 describe('the handoff note', () => {
   it('keeps the last message and the last 20 steps', () => {
@@ -30,5 +30,21 @@ describe('the handoff note', () => {
     expect(handoffNote({ agentName: 'Codex', fromName: 'alex-server', reason: 'offline', summary: { lastMessage: null, steps: [] } })).toBe(
       "Codex started this on alex-server, which went offline before it finished. Carry on from what is in the folder now: changes it made there after it stopped aren't here yet.",
     );
+  });
+
+  it('says what the move pushed, and what stayed behind (contracts/github.md, "Moving keeps the code")', () => {
+    const note = handoffNote({
+      agentName: 'Claude Code',
+      fromName: "Alex's MacBook Pro",
+      reason: 'moved',
+      summary: { lastMessage: null, steps: [] },
+      code: { answered: true, pushed: [{ repo: 'acme/lib', branch: 'otterflo/ENG-1-fix' }], notPushed: [{ repo: 'acme/app' }] },
+    });
+    expect(note).toContain('Its work in acme/lib was pushed to otterflo/ENG-1-fix before the move: the checkout here starts from it.');
+    expect(note).toContain("Changes in acme/app on Alex's MacBook Pro weren't pushed: they are still there.");
+    expect(codeLines('alex-server', { answered: false, pushed: [], notPushed: [] })).toEqual([
+      "alex-server didn't say in time whether it pushed its work, so changes there may not be here yet.",
+    ]);
+    expect(codeLines('alex-server', { answered: true, pushed: [], notPushed: [] })).toEqual([]);
   });
 });

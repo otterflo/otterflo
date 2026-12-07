@@ -26,7 +26,6 @@ import {
   UserCircleIcon,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, type ShortcutPlatform } from "@otterflo/ui/lib/shortcuts";
-import { cn } from "@otterflo/ui/lib/utils";
 import { useSignOut } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { initials, roleLabel, useActiveWorkspace } from "@/lib/api/use-workspace";
@@ -39,7 +38,7 @@ import { WorkspaceAvatar } from "./workspace-avatar";
  * own settings, and the person's account, settings, theme and sign out.
  */
 
-const THEMES = [
+const MODES = [
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "system", label: "System" },
@@ -114,7 +113,7 @@ export function AccountMenu() {
               <Tooltip key={item.id}>
                 <TooltipTrigger render={<DropdownMenuItem onClick={() => switchTo(item)} />}>
                   <WorkspaceAvatar name={item.name} logo={item.logo} color={item.color} size={16} />
-                  <span className={cn("min-w-0 truncate", current && "font-medium")}>{item.name}</span>
+                  <span className="min-w-0 truncate">{item.name}</span>
                   <span className="shrink-0 text-xs text-muted-foreground">{roleLabel(item.role)}</span>
                   {current ? (
                     <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Current workspace" className="ml-auto text-foreground" />
@@ -163,9 +162,9 @@ export function AccountMenu() {
         </DropdownMenuItem>
         <div className="flex h-[26px] items-center gap-2 pr-2 pl-1.5 text-sm">
           <HugeiconsIcon icon={Sun03Icon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
-          <span className="flex-1">Theme</span>
-          <div role="radiogroup" aria-label="Theme" className="flex h-5 items-center rounded-[5px] bg-muted p-0.5">
-            {THEMES.map((item) => (
+          <span className="flex-1">Mode</span>
+          <div role="radiogroup" aria-label="Mode" className="flex h-5 items-center rounded-[5px] bg-muted p-0.5">
+            {MODES.map((item) => (
               <button
                 key={item.value}
                 type="button"
