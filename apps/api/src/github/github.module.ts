@@ -41,6 +41,7 @@ import { Chat } from '../chats/entities/chat.entity.js';
 import { ChatMessage } from '../chats/entities/chat-message.entity.js';
 import { ChatsModule } from '../chats/chats.module.js';
 import { RunnersModule } from '../runners/runners.module.js';
+import { SwarmsModule } from '../swarms/swarms.module.js';
 import { ChatBranchesController } from './controllers/chat-branches.controller.js';
 import { GithubRemoteController } from './controllers/github-remote.controller.js';
 import { GithubBranchesService } from './services/github-branches.service.js';
@@ -69,6 +70,8 @@ import { GithubWatchSweepService } from './services/github-watch-sweep.service.j
     // A chat's branches and pull requests (contracts/github.md, "Chats"), and a Mac's pushes with its run's lease.
     ChatsModule,
     RunnersModule,
+    // The agents a run starts: their branches, pull requests and results (contracts/github.md, "Agents a run starts").
+    SwarmsModule,
     forwardRef(() => McpModule),
   ],
   controllers: [

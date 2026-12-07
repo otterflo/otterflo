@@ -54,28 +54,31 @@ export interface SliceProblem {
  * The slices for the helpers of one call, in order, or why they don't fit. A helper's `budget` is
  * used as asked when it fits (the pool less what this call reserves before it); the rest share what
  * is left after the lead's reserve equally, rounded down. `money: false` (helpers on a person's own
- * plan) reserves minutes and no money. `who` words the message for a run's pool or a local agent's.
+ * plan) reserves minutes and no money; a list says it for each helper, so a call can mix them: only
+ * those with money share the money. `who` words the message for a run's pool or a local agent's.
  */
 export function planSlices(
   pool: PoolState,
   asked: ReadonlyArray<Partial<RunBudget> | undefined>,
-  options: { money: boolean; who?: 'run' | 'pool' } = { money: true },
+  options: { money: boolean | readonly boolean[]; who?: 'run' | 'pool' } = { money: true },
 ): { slices: HelperSlice[] } | { problem: SliceProblem } {
   const left = poolLeft(pool);
   const reserve = leadReserve(pool.budget, left);
+  const pays = (index: number) => (typeof options.money === 'boolean' ? options.money : options.money[index] !== false);
+  const money = asked.some((_, index) => pays(index));
   const dims = [
-    { key: 'maxCostCents' as const, spent: 'costCents' as const, min: options.money ? MIN_SLICE.costCents : 0, on: options.money },
-    { key: 'maxMinutes' as const, spent: 'minutes' as const, min: MIN_SLICE.minutes, on: true },
+    { key: 'maxCostCents' as const, spent: 'costCents' as const, min: money ? MIN_SLICE.costCents : 0, on: money, applies: pays },
+    { key: 'maxMinutes' as const, spent: 'minutes' as const, min: MIN_SLICE.minutes, on: true, applies: () => true },
   ];
   const slices: HelperSlice[] = asked.map(() => ({ maxCostCents: 0, maxMinutes: 0 }));
   // What the message says is left for helpers: past the lead's reserve in each dimension default shares come into.
-  const defaulted = (key: 'maxCostCents' | 'maxMinutes') => asked.some((budget) => budget?.[key] === undefined);
+  const defaulted = (key: 'maxCostCents' | 'maxMinutes') => asked.some((budget, index) => (key === 'maxMinutes' || pays(index)) && budget?.[key] === undefined);
   const forHelpers: HelperSpent = {
     costCents: Math.max(0, left.costCents - (defaulted('maxCostCents') ? reserve.costCents : 0)),
     minutes: Math.max(0, left.minutes - (defaulted('maxMinutes') ? reserve.minutes : 0)),
   };
   const problem = (message?: string): { problem: SliceProblem } => ({
-    problem: { code: 'helper_budget', left: forHelpers, message: message ?? refusal(forHelpers, options) },
+    problem: { code: 'helper_budget', left: forHelpers, message: message ?? refusal(forHelpers, { ...options, money }) },
   });
 
   for (const dim of dims) {
@@ -83,12 +86,14 @@ export function planSlices(
     let explicit = 0;
     const open: number[] = [];
     for (const [index, budget] of asked.entries()) {
+      // A helper on a person's plan reserves no money: its slice's money stays 0.
+      if (!dim.applies(index)) continue;
       const value = budget?.[dim.key];
       if (value === undefined) {
         open.push(index);
         continue;
       }
-      if (!Number.isFinite(value) || value < dim.min) return problem(tooSmall(options));
+      if (!Number.isFinite(value) || value < dim.min) return problem(tooSmall({ money }));
       slices[index]![dim.key] = Math.floor(value);
       explicit += Math.floor(value);
     }

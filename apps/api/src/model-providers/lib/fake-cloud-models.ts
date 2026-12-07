@@ -41,6 +41,18 @@ export interface FakeModelToken {
   revoked: boolean;
 }
 
+/**
+ * A refusal the fake's mint answers, as the cloud's limits would (contracts/plans-and-billing.md, "The alpha's spend
+ * guard"): whose limit (`scope`) and the deployment's plan (`mode`, `alpha` unless said), for every mint or only one
+ * workspace's or one person's.
+ */
+export interface FakeModelsRefusal {
+  scope: 'payer' | 'person' | 'share' | 'deployment';
+  workspaceId?: string;
+  userId?: string;
+  mode?: 'alpha' | 'billing' | 'development';
+}
+
 const MODEL_TOKEN_ID = /^mtk_[0-9a-hjkmnp-tv-z]{26}$/;
 const ulid = (): string => [...randomBytes(26)].map((byte) => '0123456789abcdefghjkmnpqrstvwxyz'[byte % 32]).join('');
 const base62 = (n: number): string => [...randomBytes(n)].map((byte) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'[byte % 62]).join('');
@@ -49,6 +61,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export class FakeCloudModels {
   /** Every token minted, by id: tests read them (never shown anywhere else). */
   readonly tokens = new Map<string, FakeModelToken>();
+  /** The refusals mints answer now, first match wins (`refuse`). */
+  readonly refusals: FakeModelsRefusal[] = [];
   models: CloudModel[];
   readonly gatewayUrl: string;
 
@@ -68,9 +82,15 @@ export class FakeCloudModels {
     });
   }
 
-  /** Forgets every token: between test files. */
+  /** Forgets every token and refusal: between test files. */
   reset(): void {
     this.tokens.clear();
+    this.refusals.length = 0;
+  }
+
+  /** Mints matching it answer `plan_limit` with its scope and plan, until `reset`. */
+  refuse(refusal: FakeModelsRefusal): void {
+    this.refusals.push(refusal);
   }
 
   /** The account's allowance for the month is used up (or not): `plan_limit` on new tokens. */
@@ -115,6 +135,23 @@ export class FakeCloudModels {
     if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) throw new FakeError(400, 'invalid', 'expiresAt must be in the future.');
     if (expiresAt - Date.now() > 8 * 86_400_000) throw new FakeError(400, 'invalid', 'expiresAt must be at most 8 days away.');
     const usage = instance.usage;
+    const userId = typeof body.userId === 'string' ? body.userId : null;
+    const refusal = this.refusals.find((rule) => (!rule.workspaceId || rule.workspaceId === workspaceId) && (!rule.userId || rule.userId === userId));
+    if (refusal) {
+      const now = new Date();
+      const day = refusal.scope === 'share' || refusal.scope === 'deployment';
+      const resetsAt = day ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1)) : new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+      throw new FakeError(403, 'plan_limit', 'The fake cloud refused this run its models.', {
+        service: 'models',
+        meter: 'cost_micros',
+        limit: 10_000_000,
+        used: 10_000_000,
+        resetsAt: resetsAt.toISOString(),
+        manageUrl: 'https://app.otterflo.com/billing',
+        scope: refusal.scope,
+        mode: refusal.mode ?? 'alpha',
+      });
+    }
     if (instance.services.models.state === 'plan_limit' || (usage.allowanceLimit !== null && usage.allowanceUsed >= usage.allowanceLimit)) {
       const now = new Date();
       throw new FakeError(

@@ -1,3 +1,4 @@
+import type { WriteGuard } from '../../mcp/lib/workspace-files.js';
 import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
@@ -19,6 +20,8 @@ export interface DesignToolsOptions {
   storage: () => Promise<StorageSession>;
   /** The folder a run is kept to (onboarding's company knowledge run), or null. */
   writeScope?: () => Promise<string | null>;
+  /** A helper's scope and a lead's held paths (contracts/agent-swarms.md, "Scope"). */
+  writeGuard?: () => Promise<WriteGuard | null>;
   /** Designs' pages in the app, for `url` in the tools' answers. */
   links?: WorkspaceLinksSource;
 }
@@ -42,6 +45,7 @@ export class DesignToolsService {
         person: { id: options.actor.userId, name: displayName(options.actor) },
         runId: options.actor.run?.id ?? null,
         writeScope: (await options.writeScope?.()) ?? null,
+        writeGuard: (await options.writeGuard?.()) ?? null,
         ...(options.links ? { links: options.links } : {}),
         publish: (designNodeId, event) => {
           // A change the design tools made: index.html and the artboard files' names follow (contracts/design.md, "Marked by design.json").

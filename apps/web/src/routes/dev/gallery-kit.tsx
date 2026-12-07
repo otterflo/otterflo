@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { PortalContainerProvider } from "@otterflo/ui/lib/portal-container";
+import { themeAttribute, useColorTheme } from "@/lib/theme/color-theme";
 
 export type GalleryTheme = "light" | "dark";
 
@@ -13,15 +14,18 @@ export function useGalleryTheme(): GalleryTheme {
 
 /**
  * One theme's copy of a board. Overlays (menus, selects, tooltips) render inside it, so they
- * keep its theme.
+ * keep its theme. It shows the color theme this device picked (Settings, or "Use the … theme"),
+ * light or dark: a `light` or `dark` element shows a theme only with its own `data-theme`.
  */
 export function ThemePanel({ theme, children }: { theme: GalleryTheme; children: React.ReactNode }) {
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
+  const [colorTheme] = useColorTheme();
   return (
     <GalleryThemeContext.Provider value={theme}>
       <div
         className={cn(theme, "relative min-w-0 rounded-xl border border-border bg-background text-sm text-foreground")}
         data-gallery-theme={theme}
+        data-theme={themeAttribute(colorTheme)}
       >
         <div className="overflow-x-auto px-6 pt-5 pb-8">
           {container ? <PortalContainerProvider container={container}>{children}</PortalContainerProvider> : null}
@@ -32,17 +36,19 @@ export function ThemePanel({ theme, children }: { theme: GalleryTheme; children:
   );
 }
 
-/** A board, shown twice: light on the left, dark on the right. */
+/** A board, shown twice: light on the left, dark on the right, or light above dark when `stacked` (a whole page). */
 export function BoardPair({
   id,
   number,
   title,
   board: Board,
+  stacked = false,
 }: {
   id: string;
   number: string;
   title: string;
   board: React.ComponentType;
+  stacked?: boolean;
 }) {
   return (
     <section id={id} className="flex scroll-mt-16 flex-col gap-3">
@@ -50,7 +56,7 @@ export function BoardPair({
         <span className="text-xs font-normal text-muted-foreground">{number}</span>
         {title}
       </h2>
-      <div className="grid grid-cols-2 gap-4">
+      <div className={cn("grid gap-4", stacked ? "grid-cols-1" : "grid-cols-2")}>
         <ThemePanel theme="light">
           <Board />
         </ThemePanel>

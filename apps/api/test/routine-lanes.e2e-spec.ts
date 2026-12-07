@@ -116,7 +116,7 @@ describe('routines with lanes (e2e)', () => {
     alex = await t.signUp('Alex Morgan');
     ws = (await t.createWorkspace(alex.agent, 'Acme Studio')).id;
     sam = await join(await t.signUp('Sam Taylor'));
-    jordan = await join(await t.signUp('Jordan Lee'));
+    jordan = await join(await t.signUp('Jordan Carter'));
     dana = await join(await t.signUp('Dana Brooks'));
     studio = await team('Studio', 'indigo');
     fernway = await team('Fernway', 'violet');
@@ -163,7 +163,7 @@ describe('routines with lanes (e2e)', () => {
       400,
       "Dana Brooks can't open /Hearth, so they can't keep the Hearth lane. Give that lane a keeper of its own, or pick someone who opens every lane's folder.",
     );
-    await refused(alex, reportBody({ lanes: [{ name: 'Hearth', folder: { teamId: hearth.id }, keeperId: jordan.userId }] }), 400, "Jordan Lee can't open /Hearth, so they can't keep the Hearth lane.");
+    await refused(alex, reportBody({ lanes: [{ name: 'Hearth', folder: { teamId: hearth.id }, keeperId: jordan.userId }] }), 400, "Jordan Carter can't open /Hearth, so they can't keep the Hearth lane.");
     await refused(alex, reportBody({ keeper: { userId: sam.userId, backupUserId: dana.userId } }), 400, "Dana Brooks can't open /Fernway, so they can't be the backup.");
     // A lane is a folder its owner opens.
     await refused(sam, reportBody({ lanes: [{ name: 'Coppervale', folder: { teamId: coppervale.id } }], keeper: null }), 403, "You can't open /Coppervale, so it can't be a lane of a routine of yours.");
@@ -181,7 +181,7 @@ describe('routines with lanes (e2e)', () => {
           id: expect.stringMatching(/^ln_[A-Za-z0-9]{10}$/),
           name: 'Fernway',
           folder: { teamId: fernway.id, projectId: null, name: 'Fernway', path: '/Fernway' },
-          keeper: { userId: jordan.userId, name: 'Jordan Lee' },
+          keeper: { userId: jordan.userId, name: 'Jordan Carter' },
           inputs: [{ name: 'Project', value: 'Spring launch' }],
         },
         { name: 'Hearth', folder: { teamId: hearth.id, path: '/Hearth' }, keeper: null, inputs: [] },
@@ -215,8 +215,8 @@ describe('routines with lanes (e2e)', () => {
         folder: { teamId: fernway.id, path: '/Fernway' },
         state: 'running',
         late: false,
-        keeper: { userId: jordan.userId, name: 'Jordan Lee' },
-        holder: { userId: jordan.userId, name: 'Jordan Lee' },
+        keeper: { userId: jordan.userId, name: 'Jordan Carter' },
+        holder: { userId: jordan.userId, name: 'Jordan Carter' },
         handedOver: null,
         dueAt: due,
         run: { id: expect.any(String) },
@@ -273,7 +273,7 @@ describe('routines with lanes (e2e)', () => {
         lane: 'Fernway',
         dueAt: fernwayResult!.dueAt,
         late: false,
-        holder: { userId: jordan.userId, name: 'Jordan Lee' },
+        holder: { userId: jordan.userId, name: 'Jordan Carter' },
         backup: { userId: alex.userId, name: 'Alex Morgan' },
       },
     });
@@ -314,7 +314,7 @@ describe('routines with lanes (e2e)', () => {
   });
 
   it('runs at most maxLanesAtOnce lanes at once: the next starts when one ends', async () => {
-    expect((await alex.agent.patch(`/v1/routines/${report.id}`).send({ limits: { maxLanesAtOnce: 1 } }).expect(200)).body.limits).toEqual({ maxLanesAtOnce: 1, maxRunsPerDay: 24 });
+    expect((await alex.agent.patch(`/v1/routines/${report.id}`).send({ limits: { maxLanesAtOnce: 1 } }).expect(200)).body.limits).toEqual({ maxLanesAtOnce: 1, maxRunsPerDay: 24, maxHelpers: 0 });
     const now = (await runNow(report.id).expect(202)).body as Json;
     expect(lanesOf(now)).toEqual([
       ['Fernway', 'running'],

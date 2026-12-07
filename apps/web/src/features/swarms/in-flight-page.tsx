@@ -1,6 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
-import type { ReactNode } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import {
@@ -15,16 +14,19 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
 import { approvalLabel } from "@/features/chats/approval-text";
 import { timeAgo } from "@/features/chats/format";
 import type { Approval } from "@/features/chats/run-types";
 import { inboxApprovalsQuery } from "@/features/inbox/use-inbox";
+import { useRunsStore } from "@/features/chats/use-runs";
 import { runningQuery, type ActiveRunEntry } from "@/features/runs/api";
+import { useRunStates } from "@/features/runs/use-running";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { AgentRow } from "./agents-card";
-import { inFlightQuery } from "./api";
-import { inFlightSections, type InFlightSections, type PlaceGroup } from "./group";
+import { inFlightQuery, swarmKeys } from "./api";
+import { inFlightSections, runsByPlace, type InFlightSections, type PlaceGroup } from "./group";
+import { leadsProgress, liveLeads, liveRuns } from "./in-flight-live";
 import { isHiddenHelper, type Helper, type InFlightLead, type InFlightPullRequest } from "./types";
 import { goingCount, needsYouCount, needsYouText, placesLine, poolLine, waitingLine } from "./words";
 
@@ -240,10 +242,49 @@ export function InFlightView({ sections, logoFor, viewerName, loading, onOpenCar
   );
 }
 
+/**
+ * The page, live (./in-flight-live.ts): each lead's and each run's own events, read while the page
+ * is open, change their rows at once; an agent's change, a card asked or answered, or a run's end
+ * reads the route again shortly after, for what events don't carry.
+ */
+function useLiveInFlight(read: InFlightSections, listedAt: number, viewerId: string, workspaceId: string): InFlightSections {
+  const store = useRunsStore();
+  const queryClient = useQueryClient();
+  const leadIds = read.leads.flatMap((lead) => (lead.run.id ? [lead.run.id] : []));
+  const runIds = read.places.flatMap((group) => group.runs.map((run) => run.id));
+  const key = [...new Set([...leadIds, ...runIds])].sort().join(",");
+  const ids = useMemo(() => (key ? key.split(",") : []), [key]);
+  useEffect(() => {
+    const releases = ids.map((id) => store.watch(id));
+    return () => {
+      for (const release of releases) release();
+    };
+  }, [store, ids]);
+  const states = useRunStates(store, ids);
+  const liveOf = (id: string) => states.get(id);
+
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const readAgain = useRef(() => {});
+  readAgain.current = () => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => void queryClient.invalidateQueries({ queryKey: swarmKeys.inFlight(workspaceId) }), 500);
+  };
+  useEffect(() => () => (timer.current ? clearTimeout(timer.current) : undefined), []);
+  useEffect(() => store.subscribeChanges((change) => (change.type === "approvals" || change.type === "ended" ? readAgain.current() : undefined)), [store]);
+  const progress = leadsProgress(read.leads, liveOf);
+  const seen = useRef(progress);
+  useEffect(() => {
+    if (progress > seen.current) readAgain.current();
+    seen.current = progress;
+  }, [progress]);
+
+  return { ...read, leads: liveLeads(read.leads, listedAt, liveOf), places: runsByPlace(liveRuns(read.places.flatMap((group) => group.runs), liveOf, viewerId)) };
+}
+
 /** `/in-flight`, in the Inbox's activity. */
 export function InFlightPage() {
   const { me, workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const inFlight = useQuery(inFlightQuery(workspace.id));
   // On a server without In flight, the cards and the runs still come from the Inbox and the Running list.
   const fallback = inFlight.isSuccess && inFlight.data === null;
@@ -251,10 +292,12 @@ export function InFlightPage() {
   const runs = useQuery({ ...runningQuery(workspace.id), enabled: fallback });
   const agents = useQuery({ ...workspaceAgentsQuery(workspace.id), staleTime: 60_000, retry: false });
   const logoFor: LogoFor = (agentId) => agents.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
-  const sections = inFlightSections(inFlight.data ?? null, { cards: cards.data ?? [], runs: runs.data ?? [] });
+  const read = inFlightSections(inFlight.data ?? null, { cards: cards.data ?? [], runs: runs.data ?? [] });
+  const sections = useLiveInFlight(read, inFlight.dataUpdatedAt, me.user.id, workspace.id);
+  // Each opens where it opens from the Inbox (shell/open-item.ts): its own activity.
   const openWhere = (taskId: string | null | undefined, chatId: string | null | undefined, title?: string | null) => {
-    if (taskId) void navigate(at.task({ id: taskId, title: title ?? null }));
-    else if (chatId) void navigate(at.chat({ id: chatId }));
+    if (taskId) opener.open({ kind: "task", id: taskId, title: title ?? null });
+    else if (chatId) opener.open({ kind: "chat", chat: { id: chatId } });
   };
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -273,7 +316,7 @@ export function InFlightPage() {
           loading={inFlight.isPending}
           onOpenCard={(card) => openWhere(card.run?.taskId, card.run?.chatId)}
           onOpenLead={(lead) => openWhere(lead.run.taskId, lead.run.chatId, lead.run.title)}
-          onOpenTask={(row) => void navigate(at.task({ id: row.task.id, title: row.task.title }))}
+          onOpenTask={(row) => opener.open({ kind: "task", id: row.task.id, title: row.task.title })}
           onOpenFrom={(from) => openWhere(from.kind === "task" ? from.id : null, from.kind === "chat" ? from.id : null, from.title)}
           onOpenRun={(run) => openWhere(run.target.taskId, run.target.chatId, run.title)}
         />

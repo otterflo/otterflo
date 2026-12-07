@@ -16,8 +16,10 @@
 //!   didn't open comes with its run's id (`Otterflo-Run`), and the proxy asks the API whether a
 //!   server's runner holds that run (`GET /internal/runs/:runId/github/remote`), keeping the
 //!   answer a minute. Every rule stays here: their pushes ask through the API's card
-//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner. Their
-//!   branches made are told by their own runner, which sees them made.
+//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner, and a
+//!   helper's keep to its scope (the answer's `helperScope`), as this runner's own helpers' do. It
+//!   asks with `scopes=1`, so the API lists a helper's repos only to a proxy that holds them.
+//!   Their branches made are told by their own runner, which sees them made.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
@@ -654,7 +656,9 @@ async fn check_remote(
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
                 report: BranchReport::default(),
-                scope: None,
+                // A server's helper keeps to its scope as this runner's own do
+                // (contracts/github.md, "Agents a run starts").
+                scope: repo_scope(run.helper_scope.as_ref(), &repo.path),
             });
             inner
                 .tokens
@@ -739,41 +743,27 @@ async fn sweep_remote(inner: &Inner, api: &dyn Api) {
 
 /// A helper's scope in one of its repos (contracts/agent-swarms.md, "Repos"): its `write` paths
 /// inside the repo's folder, as paths in the repo. None: the whole repo, for a run that isn't a
-/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo.
+/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo. The
+/// same for this runner's own runs (the context's `swarm`) and a server's (the API's
+/// `helperScope`), by the rule the API keeps too (`repo_scope.rs`).
 pub fn repo_scope(
     scope: Option<&crate::protocol::HelperScope>,
     repo_path: &str,
 ) -> Option<Vec<String>> {
-    let scope = scope?;
-    let mut inside = Vec::new();
-    for write in &scope.write {
-        if relative_path(repo_path, write).is_some() {
-            return None;
-        }
-        if let Some(path) = relative_path(write, repo_path) {
-            inside.push(path);
-        }
-    }
-    Some(inside)
+    crate::repo_scope::in_repo(&scope?.write, repo_path)
 }
 
 /// Why a helper's push is refused (contracts/agent-swarms.md, "Repos"): its commits change files
-/// outside its scope in the repo, named. Paths compare as the workspace compares names.
+/// outside its scope in the repo, named. Paths compare as the workspace compares names, by the
+/// rule the API keeps too (`repo_scope.rs`).
 pub fn outside_scope(files: &[String], scope: &[String]) -> Option<String> {
-    let inside = |file: &str| {
-        let file = file.to_lowercase();
-        scope.iter().any(|root| {
-            let root = root.trim_matches('/').to_lowercase();
-            root.is_empty() || file == root || file.starts_with(&format!("{root}/"))
-        })
-    };
-    let mut outside: Vec<&String> = files.iter().filter(|file| !inside(file)).collect();
+    let mut outside = crate::repo_scope::outside(files, scope);
     if outside.is_empty() {
         return None;
     }
     outside.sort();
     outside.dedup();
-    let shown: Vec<&str> = outside.iter().take(5).map(|file| file.as_str()).collect();
+    let shown: Vec<&str> = outside.iter().take(5).copied().collect();
     let more = match outside.len() - shown.len() {
         0 => String::new(),
         n => format!(" and {n} more"),
@@ -789,23 +779,74 @@ pub fn outside_scope(files: &[String], scope: &[String]) -> Option<String> {
     ))
 }
 
+/// Why a helper's push whose files git can't list is refused.
+const PUSHED_FILES_UNREADABLE: &str =
+    "the files it changes can't be read, so it can't be checked against this helper's scope";
+
 /// The files the push's own commits change: those reachable from `new` and from neither the
-/// branch's old tip nor its base branch's (merges of either bring in none). None when git can't
-/// say, which refuses the push.
-async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<String>> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(repo)
-        .args([
+/// branch's old tip nor its base branch's (merges of either bring in none). A merge commit among
+/// them counts with what it changes itself: the files where it differs from git's own merge of its
+/// two parents (a remerge diff), so a file rewritten inside a merge, or kept as it was where one
+/// side changed it, is checked like any commit's. Err says why it can't be checked, which refuses
+/// the push: git can't say, or a merge of more than two branches, which git can't merge again.
+async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Result<Vec<String>, String> {
+    let exclude: Vec<String> = not.iter().map(|sha| format!("^{sha}")).collect();
+    // Its merge commits, each with its parents. Without any, plain logs list every file, on any git.
+    let merges = git_stdout(repo, &["rev-list", "--merges", "--parents", new], &exclude)
+        .await
+        .ok_or(PUSHED_FILES_UNREADABLE)?;
+    let merges = String::from_utf8_lossy(&merges);
+    let merges: Vec<&str> = merges.lines().filter(|line| !line.is_empty()).collect();
+    if merges
+        .iter()
+        .any(|line| line.split_whitespace().count() > 3)
+    {
+        return Err("it holds a merge of more than two branches, which can't be checked against this helper's scope. Merge one branch at a time".into());
+    }
+    let diffs = if merges.is_empty() {
+        "--no-merges"
+    } else {
+        "--diff-merges=remerge"
+    };
+    let out = git_stdout(
+        repo,
+        &[
             "log",
-            "--no-merges",
+            diffs,
             "--no-renames",
             "--name-only",
             "--format=",
             "-z",
             new,
-        ])
-        .args(not.iter().map(|sha| format!("^{sha}")))
+        ],
+        &exclude,
+    )
+    .await
+    .ok_or(if merges.is_empty() {
+        PUSHED_FILES_UNREADABLE
+    } else {
+        // Remerge diffs need git 2.36 or later.
+        "its merge commits can't be read, so they can't be checked against this helper's scope. Rebase it onto its base instead of merging"
+    })?;
+    // Names exactly as git keeps them (`-z` quotes nothing and adds no separator): never trimmed,
+    // since a folder named " src" is not `src`.
+    let mut files: Vec<String> = String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// What `git -C <repo> <args> <more>` prints, or None when it fails or takes over two minutes.
+async fn git_stdout(repo: &Path, args: &[&str], more: &[String]) -> Option<Vec<u8>> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(repo)
+        .args(args)
+        .args(more)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -813,32 +854,23 @@ async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<Stri
         .await
         .ok()?
         .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .map(|name| name.trim_matches('\n').trim())
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect();
-    files.sort();
-    files.dedup();
-    Some(files)
+    out.status.success().then_some(out.stdout)
 }
 
-/// `path` relative to `folder`, comparing names without case; "" when they are the same; None
-/// when `path` isn't inside it.
+/// `path` relative to `folder`, comparing names as the workspace compares them
+/// (`repo_scope::name_key`); "" when they are the same; None when `path` isn't inside it. Cut at
+/// whole names, never at the folder's length in bytes: case can change a name's length (the Kelvin
+/// sign is three bytes, k one).
 pub fn relative_path(path: &str, folder: &str) -> Option<String> {
-    let path = path.trim_end_matches('/');
-    let folder = folder.trim_end_matches('/');
-    if path.eq_ignore_ascii_case(folder) || path.to_lowercase() == folder.to_lowercase() {
-        return Some(String::new());
+    let mut names = path.trim_end_matches('/').split('/');
+    for name in folder.trim_end_matches('/').split('/') {
+        let other = names.next()?;
+        if other != name && crate::repo_scope::name_key(other) != crate::repo_scope::name_key(name)
+        {
+            return None;
+        }
     }
-    let prefix = format!("{}/", folder.to_lowercase());
-    path.to_lowercase()
-        .starts_with(&prefix)
-        .then(|| path[folder.len() + 1..].to_string())
+    Some(names.collect::<Vec<_>>().join("/"))
 }
 
 // --- HTTP --------------------------------------------------------------------------------------
@@ -1589,12 +1621,15 @@ async fn receive_and_push(
         return Pushed::Refused(refused);
     }
     // A helper's push changes only its scope's paths in the repo, before anything leaves
-    // (contracts/agent-swarms.md, "Repos").
+    // (contracts/agent-swarms.md, "Repos"). The files it checked go with a server's card, for the
+    // API's own check of the same scope (contracts/github.md, "Agents a run starts").
+    let mut checked: Option<Vec<String>> = None;
     if let Some(scope) = &access.scope {
         let not: Vec<String> = old.iter().chain(base.iter()).cloned().collect();
-        let refused = match pushed_files(&push_repo, &update.new, &not).await {
-            Some(files) => outside_scope(&files, scope),
-            None => Some("the files it changes can't be read, so it can't be checked against this helper's scope".into()),
+        let files = pushed_files(&push_repo, &update.new, &not).await;
+        let refused = match &files {
+            Ok(files) => outside_scope(files, scope),
+            Err(reason) => Some(reason.clone()),
         };
         if let Some(reason) = refused {
             let _ = mirrors
@@ -1602,11 +1637,22 @@ async fn receive_and_push(
                 .await;
             return Pushed::Refused(reason);
         }
+        checked = files.ok();
     }
 
     // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
     // push repo's branch where it was, for the next try.
-    let refused = match gate(access, answer, count, &commits, &stats, forced).await {
+    let refused = match gate(
+        access,
+        answer,
+        count,
+        &commits,
+        &stats,
+        forced,
+        checked.as_deref(),
+    )
+    .await
+    {
         Some(refused) => Some(refused),
         None => {
             // 4. Upstream, with a lease on what the branch was there.
@@ -1677,7 +1723,8 @@ fn report_ok(report: &[u8], name: &str) -> bool {
         && !text.contains(&format!("ng {name}"))
 }
 
-/// The rule `git_push`, with the person's answer when it asks. Some(reason): refused.
+/// The rule `git_push`, with the person's answer when it asks. Some(reason): refused. `checked`:
+/// a helper's push's own files, as the scope check read them, which a server's card carries.
 async fn gate(
     access: &RepoAccess,
     answer: &Answer,
@@ -1685,6 +1732,7 @@ async fn gate(
     commits: &[(String, String)],
     stats: &crate::git_mirror::DiffStats,
     forced: bool,
+    checked: Option<&[String]>,
 ) -> Option<String> {
     match rule_for(&ToolRef::sandbox(GIT_PUSH, GIT_PUSH), &access.rules) {
         Rule::Off => return Some("pushing to GitHub is turned off for this run".into()),
@@ -1751,8 +1799,27 @@ async fn gate(
     let decision = match &access.asks {
         Asks::Run(callbacks) => callbacks.request_approval(request).await,
         // A server's run: the API's card, held until its person answers.
-        Asks::Api => match access.api.git_push_approval(&access.run_id, &request).await {
-            Ok(decision) => Some(decision),
+        Asks::Api => match access
+            .api
+            .git_push_approval(&access.run_id, &request, checked)
+            .await
+        {
+            // Otterflo refused it itself, asking nobody (a helper's push outside its scope): its
+            // own words, never a person's no (contracts/github.md, "Agents a run starts").
+            Ok(answer) if answer.refused.is_some() => {
+                waiting.abort();
+                return Some(
+                    answer
+                        .decision
+                        .message
+                        .filter(|message| !message.trim().is_empty())
+                        .map(|message| message.trim().to_string())
+                        .unwrap_or_else(|| {
+                            "Otterflo refused it: it is outside this helper's scope".into()
+                        }),
+                );
+            }
+            Ok(answer) => Some(answer.decision),
             Err(error) => {
                 waiting.abort();
                 return Some(format!(
@@ -2097,5 +2164,156 @@ mod tests {
             Some("")
         );
         assert_eq!(relative_path("/Design/app", "/Engineering"), None);
+    }
+
+    /// contracts/agent-swarms.md, "Repos": a helper's push is checked by the names git keeps, as
+    /// they are. A folder named " src" (or "\tsrc") is not `src`, so it never comes into the scope.
+    /// A push of several commits lists each commit's names whole: nothing comes between them.
+    #[tokio::test]
+    async fn a_pushs_files_are_checked_by_their_names_as_git_keeps_them() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new("pushed-names");
+        let base = sh(
+            &dir.0,
+            "git init -q -b main . && mkdir -p src/pricing && echo a > src/pricing/a.ts && git add -A && git commit -q -m one && git rev-parse HEAD",
+        )
+        .await;
+        let new = sh(
+            &dir.0,
+            "echo d > src/pricing/b.ts && git add -A && git commit -q -m two && mkdir -p ' src/pricing' \"$(printf '\\tsrc')/pricing\" && echo b > ' src/pricing/x.ts' && echo c > \"$(printf '\\tsrc')/pricing/y.ts\" && git add -A && git commit -q -m three && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &new, &[base]).await.unwrap();
+        assert_eq!(
+            files,
+            vec![
+                "\tsrc/pricing/y.ts".to_string(),
+                " src/pricing/x.ts".to_string(),
+                "src/pricing/b.ts".to_string(),
+            ]
+        );
+        let refused = outside_scope(&files, &["src/pricing".to_string()]).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: \tsrc/pricing/y.ts,  src/pricing/x.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+    }
+
+    /// contracts/github.md, "Agents a run starts": a merge commit counts with what it changes
+    /// itself. A helper scoped to src/pricing that merges its base and rewrites src/auth/session.ts
+    /// inside the merge is refused, naming it, and so is a merge that keeps a file as it was where
+    /// its base changed it. A clean merge of its base lists only the helper's own file.
+    #[tokio::test]
+    async fn a_merges_own_changes_count_against_a_helpers_scope() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new("pushed-merges");
+        let scope = ["src/pricing".to_string()];
+        // The helper's commit in its scope, and its base moving on: a fix to session.ts.
+        let base = sh(
+            &dir.0,
+            "git init -q -b main . && mkdir -p src/pricing src/auth && echo p0 > src/pricing/a.ts && echo s0 > src/auth/session.ts && git add -A && git commit -q -m one \
+             && git checkout -q -b helper && echo p1 > src/pricing/a.ts && git commit -q -am pricing \
+             && git checkout -q main && echo s1 > src/auth/session.ts && echo r1 > README.md && git add -A && git commit -q -m fix && git rev-parse HEAD",
+        )
+        .await;
+        let clean = sh(
+            &dir.0,
+            "git checkout -q helper && git merge -q --no-edit main && git rev-parse HEAD",
+        )
+        .await;
+        assert_eq!(
+            pushed_files(&dir.0, &clean, std::slice::from_ref(&base))
+                .await
+                .unwrap(),
+            vec!["src/pricing/a.ts".to_string()]
+        );
+
+        // The same merge, with session.ts rewritten inside it.
+        let rewritten = sh(
+            &dir.0,
+            "git reset -q --hard HEAD~1 && git merge -q --no-commit main && echo stolen > src/auth/session.ts && git add -A && git commit -q --no-edit && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &rewritten, std::slice::from_ref(&base))
+            .await
+            .unwrap();
+        assert_eq!(
+            files,
+            vec![
+                "src/auth/session.ts".to_string(),
+                "src/pricing/a.ts".to_string()
+            ]
+        );
+        let refused = outside_scope(&files, &scope).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: src/auth/session.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+
+        // A merge that keeps its own side whole, dropping the base's fix and its new file.
+        let kept = sh(
+            &dir.0,
+            "git reset -q --hard HEAD~1 && git merge -q -s ours --no-edit main && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &kept, std::slice::from_ref(&base))
+            .await
+            .unwrap();
+        let refused = outside_scope(&files, &scope).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: README.md, src/auth/session.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+
+        // A merge of three branches: git can't merge it again to compare, so it is refused, even
+        // with a tree that changes nothing outside the scope.
+        let octopus = sh(
+            &dir.0,
+            "git reset -q --hard HEAD~1 && git branch -q other main~1 && git commit-tree 'HEAD^{tree}' -p HEAD -p main -p other -m octopus",
+        )
+        .await;
+        let refused = pushed_files(&dir.0, &octopus, std::slice::from_ref(&base))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("a merge of more than two branches"),
+            "{refused}"
+        );
+    }
+
+    /// A repo's checkout in a run's folder (`open`): its path below the folder, cut at whole names,
+    /// which compare as the workspace compares them. Case can change a name's length in bytes (the
+    /// Kelvin sign is three bytes, its lowercase k one), so the path is never cut at the folder's
+    /// length, which would put the checkout elsewhere or split a character and panic.
+    #[test]
+    fn a_checkouts_path_in_the_runs_folder_is_cut_at_whole_names() {
+        assert_eq!(
+            relative_path("/Engineering/\u{212a}it/src", "/Engineering/kit").as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            relative_path("/Engineering/kit/src", "/Engineering/\u{212a}it").as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            relative_path("/Engineering/\u{2126}mega/app", "/Engineering/\u{3c9}mega").as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            relative_path("/Docs/cafe\u{301}/app", "/Docs/caf\u{e9}").as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            relative_path("/Engineering/\u{212a}", "/engineering/K").as_deref(),
+            Some("")
+        );
+        assert_eq!(relative_path("/Engineering/kite", "/Engineering/kit"), None);
+        assert_eq!(relative_path("/Engineering", "/Engineering/kit"), None);
     }
 }

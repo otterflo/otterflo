@@ -3,13 +3,12 @@ import { type ReactNode, useSyncExternalStore } from "react";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { GridTableIcon, HugeiconsIcon, MessageCircleIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
-import { at, pathIn } from "@/lib/links";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { emptyTree, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { openingHref, openingOf, taskFileOf, useCurrentActivity, type OpenItem } from "@/shell/open-item";
 import { currentPath, fileRole } from "@/features/files/display-name";
 import { FileIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
-import { designOf, nodeTarget } from "@/features/files/open-node";
 import { accountQuery } from "@/features/plugins/api";
 import { ProviderTile } from "@/features/plugins/provider-tile";
 import { routineQuery } from "@/features/routines/api";
@@ -22,13 +21,16 @@ import { chatQuery } from "../api";
 import { type ChatItems, useChatItems } from "./item-context";
 import { ItemLoading, ItemShaped, type ItemShape } from "./item-card";
 import type { ItemRef } from "./item-links";
-import { chatFacts, nodeFacts, nodeKind, pluginFacts, projectFacts, routineFacts, tableFacts, taskFacts } from "./item-views";
+import { chatFacts, nodeFacts, pluginFacts, projectFacts, routineFacts, tableFacts, taskFacts } from "./item-views";
 
 /*
  * Each kind of item, read the way its own screen reads it (the same queries, so a task already on
  * screen doesn't load again), drawn as a card or a chip. While it loads: the shape's skeleton. An
  * item that isn't there, or that the person can't see: `fallback`, what the answer said, never an
  * error. Everything here acts as the person: the API and the tree show them only what they may see.
+ *
+ * Each opens where shell/open-item.ts says, from the activity the tab shows: a task named in a
+ * chat in Files opens its task page in Files, the same chip in Chats opens Tasks.
  */
 
 /**
@@ -46,30 +48,25 @@ interface ShapeProps {
   label?: ReactNode;
 }
 
-/** `?chat=` on a Files address, so the file opens beside the chat it was named in. */
-function besideChat(path: string, chatId: string | null): string {
-  return chatId ? `${path}?chat=${encodeURIComponent(chatId)}` : path;
-}
-
-/** An item a link points at. */
-export function LinkedItem({ item, shape, fallback }: ShapeProps & { item: ItemRef }) {
+/** An item a link points at. `label`: the words that link, for the `text` shape (a run's summary). */
+export function LinkedItem({ item, shape, fallback, label }: ShapeProps & { item: ItemRef }) {
   switch (item.kind) {
     case "task":
-      return <TaskItem taskId={item.taskId} shape={shape} fallback={fallback} />;
+      return <TaskItem taskId={item.taskId} shape={shape} fallback={fallback} label={label} />;
     case "project":
-      return <ProjectItem projectId={item.projectId} shape={shape} fallback={fallback} />;
+      return <ProjectItem projectId={item.projectId} shape={shape} fallback={fallback} label={label} />;
     case "node":
-      return <NodeItem nodeId={item.nodeId} shape={shape} fallback={fallback} />;
+      return <NodeItem nodeId={item.nodeId} shape={shape} fallback={fallback} label={label} />;
     case "chat":
-      return <ChatItem chatId={item.chatId} shape={shape} fallback={fallback} />;
+      return <ChatItem chatId={item.chatId} shape={shape} fallback={fallback} label={label} />;
     case "routine":
-      return <RoutineItem routineId={item.routineId} shape={shape} fallback={fallback} />;
+      return <RoutineItem routineId={item.routineId} shape={shape} fallback={fallback} label={label} />;
     case "database":
-      return <DatabaseItem sourceId={item.sourceId} shape={shape} fallback={fallback} />;
+      return <DatabaseItem sourceId={item.sourceId} shape={shape} fallback={fallback} label={label} />;
     case "account":
-      return <AccountItem accountId={item.accountId} shape={shape} fallback={fallback} />;
+      return <AccountItem accountId={item.accountId} shape={shape} fallback={fallback} label={label} />;
     case "table":
-      return <TableItem sourceId={item.sourceId} tableId={item.tableId} shape={shape} fallback={fallback} />;
+      return <TableItem sourceId={item.sourceId} tableId={item.tableId} shape={shape} fallback={fallback} label={label} />;
   }
 }
 
@@ -78,6 +75,17 @@ function useItems(): ChatItems {
   const items = useChatItems();
   if (!items) throw new Error("Item cards draw inside a chat answer (features/chats/chat-markdown.tsx).");
   return items;
+}
+
+/** Where an item opens from here (shell/open-item.ts): its link, and the click that opens it. */
+function useOpening(): (item: OpenItem) => { href: string; onOpen: () => void } {
+  const items = useItems();
+  const tree = useTree();
+  const from = useCurrentActivity();
+  return (item) => {
+    const opening = openingOf(from, item, { tree, chat: items.chatId });
+    return { href: openingHref(items.place.slug, opening), onOpen: () => items.open(opening) };
+  };
 }
 
 const noSubscribe = () => () => undefined;
@@ -98,62 +106,57 @@ function useTree(): TreeState {
 /** A task by its key (`MKT-1`): status icon, key and title; status · assignee · due · priority. */
 export function TaskItem({ taskId, shape, fallback, label }: ShapeProps & { taskId: string }) {
   const items = useItems();
+  const tree = useTree();
+  const opening = useOpening();
   const task = useQuery({ ...taskQuery(items.workspaceId, taskId), ...ONCE });
   if (task.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!task.data?.id) return fallback;
-  const href = pathIn(items.place.slug, at.task({ id: task.data.id, title: task.data.title }));
+  // In Files, its task file: the task page there.
+  const { href, onOpen } = opening({ kind: "task", id: task.data.id, title: task.data.title, file: taskFileOf(task.data, tree) });
   const icon = task.data.status ? <TaskStatusIcon status={task.data.status} /> : <FileIcon name="task.md" />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={taskFacts(task.data, items.now)} onOpen={() => items.go(href)} label={label} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={taskFacts(task.data, items.now)} onOpen={onOpen} label={label} />;
 }
 
 // Projects ------------------------------------------------------------------------------------
 
 function ProjectShape({ project, shape, label }: { project: Project; shape: ItemShape; label?: ReactNode }) {
   const items = useItems();
+  const opening = useOpening();
   const teams = useQuery(teamsQuery(items.workspaceId));
   const team = project.teamId ? teams.data?.find((candidate) => candidate.id === project.teamId) : undefined;
-  const href = pathIn(items.place.slug, at.project(project));
-  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon />} facts={projectFacts(project, team?.name)} onOpen={() => items.go(href)} label={label} />;
+  // In Files, its folder in the tree.
+  const { href, onOpen } = opening({ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null });
+  return <ItemShaped shape={shape} href={href} icon={<ProjectIcon />} facts={projectFacts(project, team?.name)} onOpen={onOpen} label={label} />;
 }
 
 /** A project: its icon and name; its team · done/total tasks. */
-export function ProjectItem({ projectId, shape, fallback }: ShapeProps & { projectId: string }) {
+export function ProjectItem({ projectId, shape, fallback, label }: ShapeProps & { projectId: string }) {
   const items = useItems();
   const projects = useQuery(projectsQuery(items.workspaceId));
   if (projects.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const project = projects.data?.find((candidate) => candidate.id === projectId);
-  return project ? <ProjectShape project={project} shape={shape} /> : fallback;
+  return project ? <ProjectShape project={project} shape={shape} label={label} /> : fallback;
 }
 
 // Files, folders and designs ------------------------------------------------------------------
 
 /**
  * A file, a folder or a design as itself: NodeIcon and name; its path (a design: its artboards).
- * A design, or a file inside one, opens full width in Design, without the chat beside it
- * (features/files/open-node.ts).
+ * In Files a design opens in its editor and a folder in the tree; elsewhere a design opens full
+ * width in Design, and a file or a folder in Files beside the chat (shell/open-item.ts).
  */
 function NodeShape({ node, shape, label }: { node: TreeNode; shape: ItemShape; label?: ReactNode }) {
-  const items = useItems();
   const tree = useTree();
+  const opening = useOpening();
   const role = fileRole(node, tree);
-  const inDesign = designOf(tree, node.id) !== null;
-  const href = pathIn(items.place.slug, nodeTarget(tree, node));
-  const open = () => {
-    if (nodeKind(role) === "folder" && !inDesign) {
-      // A folder opens nowhere: Files shows it in the explorer, the chat still beside the file.
-      items.revealFolder(node.id);
-      items.go(besideChat(pathIn(items.place.slug, at.home()), items.chatId));
-      return;
-    }
-    items.go(inDesign ? href : besideChat(href, items.chatId));
-  };
+  const { href, onOpen } = opening({ kind: "node", node });
   return (
     <ItemShaped
       shape={shape}
       href={href}
       icon={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} />}
       facts={nodeFacts(node, tree)}
-      onOpen={open}
+      onOpen={onOpen}
       label={label}
     />
   );
@@ -203,48 +206,52 @@ export function PathItem({ path, shape, fallback, label }: ShapeProps & { path: 
 // Chats and routines --------------------------------------------------------------------------
 
 /** A chat: its title; when it last moved. */
-export function ChatItem({ chatId, shape, fallback }: ShapeProps & { chatId: string }) {
+export function ChatItem({ chatId, shape, fallback, label }: ShapeProps & { chatId: string }) {
   const items = useItems();
+  const opening = useOpening();
   const chat = useQuery({ ...chatQuery(chatId), ...ONCE });
   if (chat.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!chat.data || chat.data.workspaceId !== items.workspaceId) return fallback;
-  const href = pathIn(items.place.slug, at.chat(chat.data));
+  // In Files, beside the file in its chat column.
+  const { href, onOpen } = opening({ kind: "chat", chat: chat.data });
   const icon = <HugeiconsIcon icon={MessageCircleIcon} strokeWidth={1.5} aria-hidden />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={chatFacts(chat.data, items.now)} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={chatFacts(chat.data, items.now)} onOpen={onOpen} label={label} />;
 }
 
 /** A routine: its name; its schedule. */
-export function RoutineItem({ routineId, shape, fallback }: ShapeProps & { routineId: string }) {
+export function RoutineItem({ routineId, shape, fallback, label }: ShapeProps & { routineId: string }) {
   const items = useItems();
+  const opening = useOpening();
   const routine = useQuery({ ...routineQuery(items.workspaceId, routineId), ...ONCE });
   if (routine.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!routine.data) return fallback;
-  const href = pathIn(items.place.slug, at.routine(routine.data));
+  const { href, onOpen } = opening({ kind: "routine", routine: routine.data });
   const icon = <HugeiconsIcon icon={RoutineIcon} strokeWidth={1.5} aria-hidden />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={routineFacts(routine.data)} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={routineFacts(routine.data)} onOpen={onOpen} label={label} />;
 }
 
 // Plugins and tables --------------------------------------------------------------------------
 
 /** A database in Plugins: its name; what it is. */
-export function DatabaseItem({ sourceId, shape, fallback }: ShapeProps & { sourceId: string }) {
+export function DatabaseItem({ sourceId, shape, fallback, label }: ShapeProps & { sourceId: string }) {
   const items = useItems();
+  const opening = useOpening();
   const sources = useQuery(sourcesQuery(items.workspaceId));
   if (sources.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
-  const href = pathIn(items.place.slug, at.database(source));
+  const { href, onOpen } = opening({ kind: "database", source });
   const icon = <ProviderTile provider={source.kind} size={shape === "card" ? 28 : 14} />;
-  return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={onOpen} label={label} />;
 }
 
 /** An app account in Plugins: its handle; its provider. */
-export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accountId: string }) {
-  const items = useItems();
+export function AccountItem({ accountId, shape, fallback, label }: ShapeProps & { accountId: string }) {
+  const opening = useOpening();
   const account = useQuery({ ...accountQuery(accountId), ...ONCE });
   if (account.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!account.data) return fallback;
-  const href = pathIn(items.place.slug, at.pluginAccount({ id: account.data.id, handle: account.data.handle }));
+  const { href, onOpen } = opening({ kind: "account", account: { id: account.data.id, handle: account.data.handle } });
   const icon = <ProviderTile provider={account.data.provider} name={account.data.providerName} size={shape === "card" ? 28 : 14} />;
   return (
     <ItemShaped
@@ -253,19 +260,21 @@ export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accou
       icon={icon}
       ownTile
       facts={pluginFacts(account.data.handle || account.data.name, account.data.providerName)}
-      onOpen={() => items.go(href)}
+      onOpen={onOpen}
+      label={label}
     />
   );
 }
 
 /** A database's table, open in Files: its name; its database. */
-export function TableItem({ sourceId, tableId, shape, fallback }: ShapeProps & { sourceId: string; tableId: string }) {
+export function TableItem({ sourceId, tableId, shape, fallback, label }: ShapeProps & { sourceId: string; tableId: string }) {
   const items = useItems();
+  const opening = useOpening();
   const sources = useQuery(sourcesQuery(items.workspaceId));
   if (sources.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const source = sources.data?.find((candidate) => candidate.id === sourceId);
   if (!source) return fallback;
-  const href = pathIn(items.place.slug, at.table(source, tableId));
+  const { href, onOpen } = opening({ kind: "table", source, tableId });
   const icon = <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={tableFacts(tableId, source.name)} onOpen={() => items.go(besideChat(href, items.chatId))} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={tableFacts(tableId, source.name)} onOpen={onOpen} label={label} />;
 }

@@ -19,7 +19,8 @@ import {
 } from '../lib/hidden-parts.js';
 import { isPluginCallTool } from '../lib/plugin-uses.js';
 import { isSourceTool, type SourceUse } from '../lib/source-uses.js';
-import { stepPlaces, teamFolderOf } from '../lib/step-places.js';
+import { isHelperResultTool, stepPlaces, teamFolderOf } from '../lib/step-places.js';
+import { HelperUsesService } from './helper-uses.service.js';
 import { PluginUsesService, type StepAccounts } from './plugin-uses.service.js';
 import { SourceUsesService } from './source-uses.service.js';
 
@@ -27,6 +28,8 @@ const NONE: RootAccess = { all: false, roots: new Set() };
 
 /** A run as the share roots need it: whose it is, and whether its person let it reach their My files. */
 export interface RunRef {
+  /** The run's id: a lead's helpers are found by it. */
+  id?: string;
   workspaceId: string;
   startedBy: string;
   chatId?: string | null;
@@ -67,6 +70,7 @@ export class ShareRootsService {
     private readonly tasks: TasksService,
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
+    private readonly helperUses: HelperUsesService,
   ) {}
 
   /** The workspace's teams and their folders. */
@@ -167,6 +171,7 @@ export class ShareRootsService {
    * tools: `rootsForStep`.
    */
   async useOfStep(run: RunRef, tool: { name: string; server: string }, input: unknown): Promise<StepUse> {
+    if (isHelperResultTool(tool)) return this.helperResultUse(run, input);
     if (isPluginCallTool(tool)) {
       // A plugin call works in no folder; its account hides it (contracts/chat-sharing.md, "Plugins").
       const plugins = await this.pluginUses.forStep(run, tool, input);
@@ -181,6 +186,26 @@ export class ShareRootsService {
     if (found.rootId) return { roots: [found.rootId], sources: { uses: found.uses, all: found.all } };
     // The source couldn't be told: every folder and every source, and no folder named for it.
     return { roots: await this.runRootsOf(run, teams), sources: { uses: found.uses, all: found.all }, unplaced: true };
+  }
+
+  /**
+   * A `get_helper_result` step (contracts/chat-sharing.md, "Hidden parts", "Results of the agents a
+   * run started"): reading a helper's result counts as using what it used. The helper its input
+   * names, by its task's ID; every helper of the run when it names none of them (fail closed,
+   * `unplaced`). Nothing for a run that started none: the call found no result to read.
+   */
+  async helperResultUse(run: RunRef, input: unknown): Promise<StepUse> {
+    const named = helperNamed(input);
+    const one = run.id && named ? await this.helperUses.ofLead(run.id, named) : null;
+    const uses = one?.found ? one : run.id ? await this.helperUses.ofLead(run.id, null) : null;
+    if (!uses) return { roots: [], sources: null };
+    const unplaced = !one?.found;
+    return {
+      roots: uses.roots,
+      sources: { uses: uses.sources, all: false },
+      plugins: { accounts: uses.accounts, unplaced },
+      ...(unplaced ? { unplaced: true as const } : {}),
+    };
   }
 
   /**
@@ -234,4 +259,12 @@ export class ShareRootsService {
     }
     return { roots: [...roots], unplaced: false };
   }
+}
+
+/** The helper a `get_helper_result` step names (its task's ID), or null when its input doesn't say. */
+function helperNamed(input: unknown): string | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
+  const args = input as Record<string, unknown>;
+  if (args.inputTruncated === true) return null;
+  return typeof args.helper === 'string' && args.helper.trim() ? args.helper.trim() : null;
 }

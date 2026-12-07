@@ -8,6 +8,7 @@ import { Chat } from '../chats/entities/chat.entity.js';
 import { RunLocationsModule } from '../run-locations/run-locations.module.js';
 import { RunsModule } from '../runs/runs.module.js';
 import { SearchIndexModule } from '../search/search-index.module.js';
+import { SwarmsModule } from '../swarms/swarms.module.js';
 import { TasksModule } from '../tasks/tasks.module.js';
 import { User } from '../users/entities/user.entity.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
@@ -63,6 +64,8 @@ import { RoutinesService } from './services/routines.service.js';
     // from PluginsModule through the module ref (RoutinePluginsService): importing it here would
     // close a loop of modules through the MCP server and GitHub.
     CloudModule,
+    // The agents a routine's runs start: its `limits.maxHelpers` for the supervisor (RoutineHelperLimits).
+    SwarmsModule,
   ],
   controllers: [WorkspaceRoutinesController, RoutinesController, HooksController, RoutineInboxController, FakePluginEventsController],
   providers: [

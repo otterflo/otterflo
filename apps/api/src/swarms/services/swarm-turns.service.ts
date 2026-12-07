@@ -10,6 +10,7 @@ import { isActiveStatus, type RunBudget, type RunTurnEnded, type TurnAnswer } fr
 import { type HistoryEntry, RunContextParts } from '../../runs/services/run-context-parts.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { LedgerService } from '../../spend/services/ledger.service.js';
 import { WaitingRuns, type WakingMessage } from '../../runs/services/waiting-runs.js';
 import { SwarmHelper } from '../entities/swarm-helper.entity.js';
 import { SwarmMessage } from '../entities/swarm-message.entity.js';
@@ -21,6 +22,7 @@ import { RUN_FOLLOW_UP, RUN_WAITING_HELPERS, RUN_WOKEN } from '../lib/swarm-even
 import { type HelperState, isEndedHelper, isGoingHelper, type SwarmContext, type TurnEndedInput, type WakeReason } from '../lib/swarm-types.js';
 import { RoutineHelperLimits } from './swarm-seams.js';
 import { SwarmViewsService } from './swarm-views.service.js';
+import { TurnCards } from './turn-cards.js';
 
 /** Prompts a lead got from the API, kept for its history: at most this many, each cut to this. */
 const KEPT_PROMPTS = 20;
@@ -54,6 +56,9 @@ export class SwarmTurnsService implements OnModuleInit {
     private readonly waitingRuns: WaitingRuns,
     private readonly settings: AgentSettingsService,
     private readonly routineLimits: RoutineHelperLimits,
+    private readonly ledger: LedgerService,
+    // A run that asked its person with a card waits for the answer as a lead does (contracts/agent-swarms.md, "Asking the person").
+    private readonly turnCards: TurnCards,
   ) {}
 
   onModuleInit(): void {
@@ -92,9 +97,13 @@ export class SwarmTurnsService implements OnModuleInit {
         run.id,
         JSON.stringify(turnEnded),
       ]);
+      // A waiting lead holds nothing: its turn's spend is charged and what it borrowed and didn't spend goes back (contracts/spend.md, "A parked lead holds nothing").
+      if (park) await this.ledger.park(run.id, input.spentCents, tx);
       return decided;
     });
     if (effects) await this.write(effects);
+    // An answer to its card that came while it worked reaches it now, and wakes it.
+    if (answer.next === 'park') await this.turnCards.parked(runId).catch((error: unknown) => this.logger.warn(`Run ${runId}: answers to its cards not delivered yet: ${String(error)}`));
     return answer;
   }
 
@@ -107,7 +116,8 @@ export class SwarmTurnsService implements OnModuleInit {
     const helpers = swarm ? await tx.find(SwarmHelper, { where: { swarmId: swarm.id }, order: { position: 'ASC' } }) : [];
     const waits = helpers.length ? await this.views.waitStates(helpers) : null;
     const wait = swarm?.wakeUntil ? { until: swarm.wakeUntil, helpers: swarm.wakeHelpers } : null;
-    const decision = decideTurn({ messages: messages.length, helpers: waits, wait });
+    const cards = swarm ? await this.turnCards.waiting(run.id) : 0;
+    const decision = decideTurn({ messages: messages.length, helpers: waits, wait, cards });
 
     if (decision.next === 'messages') {
       await tx.query(`UPDATE "swarm_messages" SET "delivered_at" = now() WHERE "id" = ANY($1::uuid[])`, [messages.map((message) => message.id)]);
@@ -127,7 +137,7 @@ export class SwarmTurnsService implements OnModuleInit {
     if (decision.next === 'results') {
       // Its news now, as the next prompt: what a wake would give it, without a park.
       const turn = input.turn + 1;
-      const text = await this.wakeTextFor(helpers, 'helpers');
+      const text = await this.wakeTextFor(helpers, 'helpers', null, undefined, isChatLead(run));
       await this.delivered(tx, swarm, helpers, { reason: 'helpers', text, turn }, at);
       return {
         answer: { next: 'prompt', text },
@@ -154,7 +164,8 @@ export class SwarmTurnsService implements OnModuleInit {
   private async delivered(tx: EntityManager, swarm: Swarm, helpers: readonly SwarmHelper[], wake: { reason: WakeReason; text: string; turn: number }, at: Date): Promise<void> {
     const unread = helpers.filter((helper) => isEndedHelper(helper.state) && !helper.resultReadAt).map((helper) => helper.id);
     if (unread.length) await tx.query(`UPDATE "swarm_helpers" SET "result_read_at" = $2 WHERE "id" = ANY($1::uuid[])`, [unread, at]);
-    const prompts = [...(swarm.prompts ?? []), { turn: wake.turn, text: cut(wake.text, PROMPT_CHARS).text }].slice(-KEPT_PROMPTS);
+    // `quoted`: its helpers' words are quoted in it (helper-instruction.ts), so its history may replay it.
+    const prompts = [...(swarm.prompts ?? []), { turn: wake.turn, text: cut(wake.text, PROMPT_CHARS).text, quoted: true }].slice(-KEPT_PROMPTS);
     await tx.update(Swarm, { id: swarm.id }, { wake, turn: wake.turn, prompts, waitingSince: null, wakeUntil: null, wakeHelpers: null, wakeRequestedAt: at });
   }
 
@@ -181,7 +192,7 @@ export class SwarmTurnsService implements OnModuleInit {
       if (!swarm) return { run, effects: null };
       const helpers = await tx.find(SwarmHelper, { where: { swarmId: swarm.id }, order: { position: 'ASC' } });
       const turn = swarm.turn + 1;
-      const text = await this.wakeTextFor(helpers, reason, message, reason === 'timeout' ? HELPERS_WAIT_HOURS : undefined);
+      const text = await this.wakeTextFor(helpers, reason, message, reason === 'timeout' ? HELPERS_WAIT_HOURS : undefined, isChatLead(run));
       await this.delivered(tx, swarm, helpers, { reason, text, turn }, at);
       return { run, effects: { events: [], woken: { leadRunId, swarmId: swarm.id, reason, turn } } satisfies TurnEffects };
     });
@@ -210,8 +221,11 @@ export class SwarmTurnsService implements OnModuleInit {
     return this.wake(leadRunId, 'helpers');
   }
 
-  /** The wake text from a swarm's helpers: the news of those that ended unread, and the states of those still going. */
-  private async wakeTextFor(helpers: readonly SwarmHelper[], reason: WakeReason, message?: WakingMessage | null, waitedHours?: number): Promise<string> {
+  /**
+   * The wake text from a swarm's helpers: the news of those that ended unread, and the states of those
+   * still going. A chat lead's ends asking it to post what it decided (its helpers' reports are in its chat).
+   */
+  private async wakeTextFor(helpers: readonly SwarmHelper[], reason: WakeReason, message?: WakingMessage | null, waitedHours?: number, chat = false): Promise<string> {
     const states = await this.views.states(helpers);
     const listed: WakeHelper[] = helpers
       .filter((helper) => !isEndedHelper(helper.state) || !helper.resultReadAt)
@@ -221,7 +235,7 @@ export class SwarmTurnsService implements OnModuleInit {
         state: (states.get(helper.id) ?? helper.state) as HelperState,
         result: isEndedHelper(helper.state) && helper.result ? helper.result : null,
       }));
-    return wakeText({ reason, helpers: listed, message: message ? { from: message.from, text: message.text } : null, waitedHours });
+    return wakeText({ reason, helpers: listed, message: message ? { from: message.from, text: message.text } : null, waitedHours, chat });
   }
 
   /** Writes what a decision changed, once committed: the runs' events, and a wake's `run.woken` with its helpers as they are. */
@@ -286,6 +300,12 @@ export class SwarmTurnsService implements OnModuleInit {
 }
 
 /**
+ * A prompt kept before helpers' reports were quoted, as its history replays it: their words were
+ * pasted in as they were, and could pose as the person, so they aren't repeated.
+ */
+export const OLD_PROMPT = 'Otterflo woke you with news from your helpers. Read what they brought back with get_helper_result.';
+
+/**
  * A run's own turns as history entries: the first prompt (its instruction), then for each turn its
  * texts and step titles, then the prompt the API gave for the next turn. The turn being started now
  * (`current`) is left out: its prompt is the wake's text.
@@ -295,7 +315,7 @@ export function turnsHistory(input: {
   agent: string;
   person: string;
   events: ReadonlyArray<{ type: string; data: Record<string, unknown> }>;
-  prompts: ReadonlyArray<{ turn: number; text: string }>;
+  prompts: ReadonlyArray<{ turn: number; text: string; quoted?: boolean }>;
   current: number | null;
 }): HistoryEntry[] {
   const entries: HistoryEntry[] = [{ role: 'user', content: cut(input.instruction, TURN_CHARS).text, name: input.person }];
@@ -320,9 +340,15 @@ export function turnsHistory(input: {
       turn = typeof event.data.turn === 'number' ? event.data.turn : turn + 1;
       if (turn === input.current) break;
       const prompt = input.prompts.find((entry) => entry.turn === turn);
-      entries.push({ role: 'user', content: prompt?.text ?? 'Otterflo woke you with news from your helpers.', name: 'Otterflo' });
+      const content = !prompt ? 'Otterflo woke you with news from your helpers.' : prompt.quoted ? prompt.text : OLD_PROMPT;
+      entries.push({ role: 'user', content, name: 'Otterflo' });
     }
   }
   if (turn !== input.current) closeTurn();
   return entries;
+}
+
+/** A lead whose helpers report in its chat: a chat run (contracts/agent-swarms.md, "A lead that stays"). */
+function isChatLead(run: Pick<Run, 'kind' | 'chatId'>): boolean {
+  return run.kind === 'chat' && !!run.chatId;
 }

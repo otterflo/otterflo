@@ -19,27 +19,32 @@ import {
   HelpCircleIcon,
   HugeiconsIcon,
   KeyboardIcon,
+  LaptopIcon,
   LinkSquare02Icon,
   SparklesIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { guideUrl } from "@/lib/guide";
+import { MAC_APP_NEEDS_SHORT } from "@/features/desktop/mac-app";
+import { useMacAppOffer } from "@/features/desktop/get-mac-app";
 
 /*
  * The ? at the bottom of the activity bar (Paper "Web app · Account and help", W76): keyboard
- * shortcuts, links out, and the app's version.
+ * shortcuts, links out (the user guide, and the Mac app in a browser), and the app's version.
  */
 
 const REPOSITORY = "https://github.com/otterflo/otterflo";
 
 /**
  * Where the help links go. Each can be set at build time (`VITE_HELP_*`); the defaults point at
- * the open-source repository. Contact support shows only when `VITE_HELP_SUPPORT_URL` is set.
+ * the open-source repository, Docs at its user guide (`docs/guide`, lib/guide.ts). Contact support
+ * shows only when `VITE_HELP_SUPPORT_URL` is set.
  */
 export function helpLinks(env: Record<string, string | undefined>) {
   const url = (value: string | undefined, fallback: string | null) => value?.trim() || fallback;
   return {
-    docs: url(env.VITE_HELP_DOCS_URL, `${REPOSITORY}/tree/main/docs`),
+    docs: url(env.VITE_HELP_DOCS_URL, guideUrl()),
     changelog: url(env.VITE_HELP_CHANGELOG_URL, `${REPOSITORY}/releases`),
     feedback: url(env.VITE_HELP_FEEDBACK_URL, `${REPOSITORY}/discussions`),
     bug: url(env.VITE_HELP_BUG_URL, `${REPOSITORY}/issues/new`),
@@ -60,6 +65,8 @@ export function HelpMenu() {
   const platform = useKbdPlatform();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const links = helpLinks(import.meta.env as Record<string, string | undefined>);
+  // In a browser: the Mac app (features/desktop/mac-app.ts). The app itself has it already.
+  const macApp = useMacAppOffer();
   const version = versionLabel(typeof __OTTERFLO_VERSION__ === "string" ? __OTTERFLO_VERSION__ : undefined, import.meta.env.DEV);
 
   // ⌘/ opens the shortcuts from anywhere.
@@ -89,7 +96,7 @@ export function HelpMenu() {
           </TooltipTrigger>
           <TooltipContent side="right">Help</TooltipContent>
         </Tooltip>
-        <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-60">
+        <DropdownMenuContent side="right" align="end" sideOffset={8} className="w-64">
           <DropdownMenuItem onClick={() => setShortcutsOpen(true)}>
             <HugeiconsIcon icon={KeyboardIcon} strokeWidth={1.5} />
             Keyboard shortcuts
@@ -97,6 +104,7 @@ export function HelpMenu() {
           </DropdownMenuItem>
           <LinkItem icon={Book02Icon} href={links.docs} label="Docs" />
           <LinkItem icon={SparklesIcon} href={links.changelog} label="What's new" />
+          <LinkItem icon={LaptopIcon} href={macApp?.url ?? null} label="Get the Mac app" hint={MAC_APP_NEEDS_SHORT} />
           <DropdownMenuSeparator />
           <LinkItem icon={BubbleChatIcon} href={links.feedback} label="Send feedback" />
           <LinkItem icon={Bug02Icon} href={links.bug} label="Report a bug" />

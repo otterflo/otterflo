@@ -54,6 +54,10 @@ The shell gives each activity a pathless layout route tagged with its id, and ma
 
 Build every link with `lib/links.ts`, never as a fixed path: `navigate(at.chat(chat))`, `<Link {...at.settings("members")} />`, `urlIn(workspace.slug, at.file(node))` for a link people copy. A target is a route template (`/w/$workspace/chats/$chat`) and its params; the workspace comes from the current address. Items with a name (files, chats, tasks, projects, teams, data sources) have a readable part and their id (`launch-plan-4f0e…`): read the id with `idFromSlug`, never the name, and put an old name right with `useCanonicalAddress` (`lib/use-canonical-address.ts`). `src/__tests__/workspace-links.test.ts` fails on a fixed path. Activities start as placeholders in `src/features/placeholders/activities.tsx` until their screens are built (Routines replaced Monitors); replace an entry in the registry with your own activity, and delete its placeholder when nothing uses it.
 
+### Opening things
+
+An item opens in the activity the person is in when that activity can show it, otherwise in its own (contracts/web-addresses.md, "Where things open"): a task opened from a chat in Files opens its task page in Files, the same chip in Chats opens Tasks. Never open a task, file, design, folder, chat, routine or plugin with a fixed `at.task(...)` or `at.design(...)`: ask `useOpenItem()` (`shell/use-open-item.ts`), which reads the activity the tab shows from `CurrentActivityContext` and gives `open(item)`, `openNode(nodeId)`, `openRef(ref)` and `href(item)` for the link. Plain code takes `openingOf(from, item, { tree, chat })` and `openingHref` from `shell/open-item.ts`. A screen's own address (its canonical address, Copy link of what it shows) and explicit ways such as Open in Design stay direct.
+
 ### Side panels
 
 The side panel is a 260px column on the sidebar gray. Use the kit's sidebar parts so it matches the explorer (W04) and the tasks panel (W13):
@@ -91,7 +95,7 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 
 ## Status bar
 
-`statusItems` in the registry lists the items, `start` (left) and `end` (right). Each is a component that renders a kit `StatusItem`, or nothing when it has nothing to say. The runner and presence items render nothing until the API serves them.
+`statusItems` in the registry lists the items, `start` (left) and `end` (right). Each is a component that renders a kit `StatusItem`, or nothing when it has nothing to say. The runner item renders nothing until the API serves runners. The presence item ("3 here") shows everyone else in the workspace from the live view (`features/live`, `contracts/live.md`) and opens who's here; it renders nothing while you're alone or live is off.
 
 ## What the shell provides
 
@@ -99,10 +103,11 @@ The chat column sits at the left of the files workbench (W04). `activeFile` is t
 |---|---|
 | The person and workspace | `useActiveWorkspace()` (`lib/api/use-workspace.ts`): the workspace in the URL, as the frame chose it, which always matches the storage session, even mid-switch. Don't take the workspace from the `me` query, or the session's active workspace, in a screen. |
 | The file tree, live | `useTreeState()`, `useTreeSyncStatus()`, `useWorkspaceStorage()` (`lib/storage/workspace-storage.tsx`) |
-| Opening a file | `navigate(at.file(node))` (`lib/links.ts`): `/w/{ws}/files/{name}-{id}`, or `useFileActions().open(nodeId)` in the files feature |
+| Opening anything | `useOpenItem()` (`shell/use-open-item.ts`): where it opens from the activity the tab shows ("Opening things" above); `useFileActions().open(nodeId)` in the files feature does the same for nodes |
 | Agents at work, writes in flight | `useAgentActivity()`, `useSyncActivity()` (`shell/runtime/workspace-runtime.tsx`); report run activity with `useWorkspaceRuntime().agentActivity.report(...)` |
+| Who's here, and following | `usePresence()`, `useNodePresence(nodeId)`, `useFollow()` (`features/live/hooks.ts`); `<DocPresence nodeId />` puts the faces and the follow chip in a file's header. Empty while live is off |
 | Opening the palette | `useCommandPalette().open(query)` |
 
 ## Checks
 
-`src/shell/__tests__/registry.test.ts` checks the registry (unique ids and paths, Settings at the bottom) and that each activity's routes report the right open activity. Run `pnpm --filter @otterflo/web test` after editing the registry.
+`src/shell/__tests__/registry.test.ts` checks the registry (unique ids and paths, Settings at the bottom) and that each activity's routes report the right open activity; `open-item.test.ts` and `open-routing.test.ts` check where each kind of item opens from each activity. Run `pnpm --filter @otterflo/web test` after editing the registry.

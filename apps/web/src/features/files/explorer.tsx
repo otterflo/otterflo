@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertDialog,
@@ -52,7 +53,7 @@ import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { childrenOf, findChild, getNode, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { childrenOf, findChild, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
@@ -69,6 +70,7 @@ import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
 import { askRepoDrop, dropLabel, RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
+import { NodeFaces } from "@/features/live/node-faces";
 import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
 import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
@@ -76,7 +78,6 @@ import { FilesChatsSection } from "./chats-section";
 import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
-import { nodeTarget } from "./open-node";
 import { showsAgentEdit } from "./review";
 import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
 import { checkMove, freeName, targetFolderId } from "./tree-ops";
@@ -89,19 +90,19 @@ import { copyToFiles } from "@/features/chats/chat-files";
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
 /**
- * A link that opens a node where it opens (contracts/web-addresses.md): a file in the workbench,
- * `/w/{ws}/files/{name}-{id}`; with the tree, a design full width in Design, `/w/{ws}/design/{name}-{id}`.
+ * A link that opens a node in Files, where it was copied (contracts/web-addresses.md): a file, or
+ * a design in its editor, `/w/{ws}/files/{name}-{id}`.
  */
-export function fileLink(workspaceSlug: string, node: FileRef, state?: TreeState): string {
-  return urlIn(workspaceSlug, state ? nodeTarget(state, node) : at.file(node));
+export function fileLink(workspaceSlug: string, node: FileRef): string {
+  return urlIn(workspaceSlug, at.file(node));
 }
 
 /**
- * The Files side panel (W04): team folders and their files. Click a file to open it, a folder
- * to open or close it, a design to see its preview (a double click or ⌘↵ opens it in Design).
- * Drag to move within a team folder, drop files from the computer to upload, drag a file out of
- * the browser to save a copy on the computer (Chromium, ./drag-out), right-click for more. Keys:
- * arrows move, Enter opens, F2 renames, ⌫ deletes.
+ * The Files side panel (W04): team folders and their files. Click a file or a design to open it
+ * here (⌘↵ on a design opens it full width in Design), a folder to open or close it. Drag to move
+ * within a team folder, drop files from the computer to upload, drag a file out of the browser to
+ * save a copy on the computer (Chromium, ./drag-out), right-click for more. Keys: arrows move,
+ * Enter opens, F2 renames, ⌫ deletes.
  */
 export function FilesSidePanel() {
   const { workspace } = useActiveWorkspace();
@@ -112,6 +113,7 @@ export function FilesSidePanel() {
   const files = useFilesState(workspace.id);
   const store = filesStore(workspace.id);
   const actions = useFileActions();
+  const navigate = useNavigate();
   const { byRoot, order } = useTeamsByRoot();
   const canWrite = useCanWrite();
   const agents = useAgentActivity();
@@ -218,17 +220,17 @@ export function FilesSidePanel() {
     store.startEdit({ mode: "rename", nodeId: node.id });
   }
 
-  /** A design opens full width in Design; Files keeps it selected, its preview in a tab. */
+  /** Open in Design: the design full width in Design. Files keeps it open in its tab, selected. */
   function openInDesign(node: TreeNode) {
-    actions.preview(node.id);
-    actions.open(node.id);
+    actions.show(node.id);
+    void navigate(at.design(node));
   }
 
   function activate(node: TreeNode) {
     setFocusId(node.id);
-    // A design is a folder that shows as one file: its preview (contracts/design.md, "Where a design opens").
+    // A design is a folder that opens as one file: its editor, here (contracts/design.md, "Where a design opens").
     if (isDesignNode(node, state)) {
-      actions.preview(node.id);
+      actions.open(node.id);
       return;
     }
     if (node.kind === "folder") {
@@ -236,7 +238,7 @@ export function FilesSidePanel() {
       // A brand kit opens its Kit view too (W107), and stays open in the tree.
       // A repo folder opens its repo's tab too (W114a).
       if ((isKitFolder(node) || repos.mountOf(node)) && files.tabs.active !== node.id) {
-        actions.open(node.id);
+        actions.show(node.id);
         store.setExpanded(node.id, true);
       } else {
         store.setExpanded(node.id, !files.expanded.has(node.id));
@@ -298,7 +300,7 @@ export function FilesSidePanel() {
       case "Enter":
       case " ":
         event.preventDefault();
-        // ⌘↵ on a design opens it in Design; ↵ and Space show its preview, as a click does.
+        // ⌘↵ on a design opens it full width in Design; ↵ and Space open it here, as a click does.
         if (isDesignNode(node, state) && matchesShortcut(event.nativeEvent, "mod+enter")) openInDesign(node);
         else activate(node);
         return;
@@ -584,6 +586,12 @@ export function FilesSidePanel() {
                       dropTarget={dropTargetId === row.node.id}
                       repo={repos.mountOf(row.node)}
                       repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
+                      presence={
+                        // Who else has the file open (the live view, features/live).
+                        row.node.kind === "file" || isDesignNode(row.node, state) ? (
+                          <NodeFaces nodeId={row.node.id} edgeClassName={files.selectedId === row.node.id ? "border-tint" : "border-sidebar"} />
+                        ) : null
+                      }
                       trailing={
                         agents.nodes.has(row.node.id) ? (
                           <TreeAgentWorking />
@@ -600,7 +608,6 @@ export function FilesSidePanel() {
                         ) : null
                       }
                       onActivate={() => activate(row.node)}
-                      onOpen={isDesignNode(row.node, state) ? () => openInDesign(row.node) : undefined}
                       onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
                       onRename={async (name) => {
                         store.startEdit(null);
@@ -630,7 +637,8 @@ export function FilesSidePanel() {
               <ExplorerMenu
                 node={menuNode}
                 writable={writable(menuNode?.id ?? general?.id ?? null)}
-                onOpen={(node) => (isDesignNode(node, state) ? openInDesign(node) : actions.open(node.id))}
+                onOpen={(node) => actions.open(node.id)}
+                onOpenInDesign={openInDesign}
                 onNewPage={(node) => void newPage(node?.id ?? null)}
                 onNewFile={(node) => startCreate("file", node?.id ?? null)}
                 onNewFolder={(node) => startCreate("folder", node?.id ?? null)}
@@ -643,7 +651,7 @@ export function FilesSidePanel() {
                 onDownload={(node) => void actions.download(node.id)}
                 onCopyLink={(node) => {
                   void navigator.clipboard
-                    .writeText(fileLink(workspace.slug, node, state))
+                    .writeText(fileLink(workspace.slug, node))
                     .then(() => toast.success("Link copied"))
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}
@@ -704,8 +712,8 @@ function ExplorerNodeRow({
   repo,
   repoBranch,
   trailing,
+  presence,
   onActivate,
-  onOpen,
   onToggle,
   onRename,
   onCancelRename,
@@ -731,9 +739,9 @@ function ExplorerNodeRow({
   /** The branch its open code tab shows, else its default. */
   repoBranch?: string | null;
   trailing: ReactNode;
+  /** Who else has the file open (the live view). */
+  presence?: ReactNode;
   onActivate: () => void;
-  /** A double click: a design opens in Design (a click shows its preview). */
-  onOpen?: () => void;
   onToggle: () => void;
   onRename: (name: string) => Promise<void>;
   onCancelRename: () => void;
@@ -780,11 +788,11 @@ function ExplorerNodeRow({
       dropTarget={dropTarget}
       icon={icon}
       trailing={trailing}
+      presence={presence}
       title={isRoot && isMyFilesRoot(node) ? `${label} · only you` : label}
       draggable={!isRoot && !renaming}
       onToggle={onToggle}
       onClick={onActivate}
-      onDoubleClick={onOpen}
       onPointerEnter={
         draggableOut
           ? () => {
@@ -905,6 +913,7 @@ function ExplorerMenu({
   node,
   writable,
   onOpen,
+  onOpenInDesign,
   onNewPage,
   onNewFile,
   onNewFolder,
@@ -918,6 +927,7 @@ function ExplorerMenu({
   node: TreeNode | null;
   writable: boolean;
   onOpen: (node: TreeNode) => void;
+  onOpenInDesign: (node: TreeNode) => void;
   onNewPage: (node: TreeNode | null) => void;
   onNewFile: (node: TreeNode | null) => void;
   onNewFolder: (node: TreeNode | null) => void;
@@ -928,16 +938,22 @@ function ExplorerMenu({
   onCopyLink: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
 }) {
-  // A design opens like a file (in Design); its files are downloaded and dated one by one, inside it.
+  // A design opens like a file, here, or full width in Design; its files are downloaded and dated one by one, inside it.
   const state = useTreeState();
   const design = isDesignNode(node, state);
   if (node && (node.kind === "file" || design)) {
     return (
       <>
         <DropdownMenuItem inset onClick={() => onOpen(node)}>
-          {design ? "Open in Design" : "Open"}
-          <DropdownMenuShortcut>{design ? "⌘↵" : "↵"}</DropdownMenuShortcut>
+          Open
+          <DropdownMenuShortcut>↵</DropdownMenuShortcut>
         </DropdownMenuItem>
+        {design ? (
+          <DropdownMenuItem inset onClick={() => onOpenInDesign(node)}>
+            Open in Design
+            <DropdownMenuShortcut>⌘↵</DropdownMenuShortcut>
+          </DropdownMenuItem>
+        ) : null}
         {design ? null : (
           <DropdownMenuItem onClick={() => onDownload(node)}>
             <HugeiconsIcon icon={Download04Icon} strokeWidth={1.5} />

@@ -10,6 +10,8 @@ export type InboxFilter = "all" | "approvals" | "review" | "done";
 export interface InboxSearch {
   show?: Exclude<InboxFilter, "all">;
   from?: string;
+  /** A lead's group to open (a notification about the agents it started, features/swarms/notify.ts): its run, or `connection:<id>`. */
+  lead?: string;
 }
 
 export function validateInboxSearch(search: Record<string, unknown>): InboxSearch {
@@ -17,6 +19,7 @@ export function validateInboxSearch(search: Record<string, unknown>): InboxSearc
   return {
     show: show === "approvals" || show === "review" || show === "done" ? show : undefined,
     from: typeof search.from === "string" && search.from ? search.from : undefined,
+    lead: typeof search.lead === "string" && /^[A-Za-z0-9_:.-]{1,120}$/.test(search.lead) ? search.lead : undefined,
   };
 }
 

@@ -18,7 +18,7 @@ import {
   stepUses,
   usesOfKeys,
 } from './source-uses.js';
-import { OTTERFLO_SERVER, teamFolderOf } from './step-places.js';
+import { isHelperResultTool, OTTERFLO_SERVER, teamFolderOf } from './step-places.js';
 import { accountNames, hiddenAccounts, isPluginCallTool, type PluginReader, recordedAccounts, USES_NO_PLUGINS } from './plugin-uses.js';
 
 /** A team and its folder (share root). */
@@ -293,6 +293,8 @@ const toolOf = (value: unknown): { name: string; server: string } | null => {
  * - a plugin call's step on an app account the reader couldn't use arrives as
  *   `{ stepId, hidden, plugin }`, and once a call picked such an account (`plugin.used`, or a
  *   write card's own), what follows arrives hidden with its handle in `plugins`;
+ * - reading what the agents the run started brought back (`run.woken`, a `get_helper_result` step)
+ *   counts as using what they used: what follows is hidden as after a step that used it;
  * - changed files the reader can't open are left out.
  * `roots`, `sourceUses` and `pluginUses` (recorded by the API) never reach a client, nor does `plugin.used`.
  */
@@ -436,9 +438,11 @@ export class RunEventsView {
         this.noteSources(`s:${stepId}`, toolOf(data.tool), data);
         // A plugin call's step: the accounts its input named (every one its person could use, when it named none).
         const tool = toolOf(data.tool);
-        if (tool && isPluginCallTool(tool)) {
+        if (tool && (isPluginCallTool(tool) || isHelperResultTool(tool))) {
           this.stepAccounts.set(stepId, [...new Set([...(this.stepAccounts.get(stepId) ?? []), ...(recordedAccounts(data.pluginUses) ?? [])])]);
         }
+        // A helper's result carries what its runs used, accounts included: what follows is hidden as after the call that picked one.
+        if (tool && isHelperResultTool(tool)) this.useAccounts(recordedAccounts(data.pluginUses) ?? []);
         const hidden = this.hiddenStep(stepId);
         return { ...event, data: hidden ?? this.withOpenPaths(withoutRoots(data)) };
       }
@@ -521,15 +525,42 @@ export class RunEventsView {
       // A lead's helpers (contracts/agent-swarms.md, "Who sees a helper"): a reader who can't open a
       // helper's task gets its row as `{ hidden: true, team }`, and nothing of what it brought back.
       case 'helper.started':
-      case 'helper.updated':
-      case 'helper.ended': {
+      case 'helper.updated': {
         const helper = this.helperFor(data.helper);
         if (!helper.hidden) return event;
         return { ...event, data: { helper } };
       }
+      case 'helper.ended': {
+        const helper = this.helperFor(data.helper);
+        if (helper.hidden) return { ...event, data: { helper } };
+        // What it brought back (its summary, its files) shows as its report does: only to a reader who
+        // could open what its runs used, recorded on the event (contracts/chat-sharing.md, "Hidden parts").
+        // It isn't the lead reading the result, so it counts nothing for what the lead does next.
+        const shown = withoutRoots(data);
+        if (!shown.result || typeof shown.result !== 'object') return { ...event, data: shown };
+        const result = shown.result as Record<string, unknown>;
+        const uses = recordedUses(data.sourceUses) ?? [...this.sourceContext.personUses];
+        const hidden = hiddenBy(recordedRoots(data, this.personRoots), uses, this.reader, this.sourceContext.reader, {
+          accounts: recordedAccounts(data.pluginUses) ?? [],
+          reader: this.plugins,
+        });
+        if (hidden) return { ...event, data: { ...shown, result: { status: result.status, summary: null, changedFiles: [], conflicts: [], hidden: true, ...hidden } } };
+        const open = (value: unknown) => strings(value).filter((path) => canOpenPath(path, this.reader));
+        return {
+          ...event,
+          data: {
+            ...shown,
+            result: { ...result, ...('changedFiles' in result ? { changedFiles: open(result.changedFiles) } : {}), ...('conflicts' in result ? { conflicts: open(result.conflicts) } : {}) },
+          },
+        };
+      }
       case 'run.woken': {
+        // Woken with its helpers' results: what they used counts as used from here on (contracts/chat-sharing.md, "Hidden parts"). Never sent.
+        this.use(recordedRoots(data, []));
+        this.useAccounts(recordedAccounts(data.pluginUses) ?? []);
+        this.noteSources(`w:${event.seq}`, null, data);
         const helpers = Array.isArray(data.helpers) ? data.helpers.map((helper) => this.helperFor(helper)) : [];
-        return { ...event, data: { ...data, helpers } };
+        return { ...event, data: { ...withoutRoots(data), helpers } };
       }
       case 'run.finished':
       case 'run.failed': {

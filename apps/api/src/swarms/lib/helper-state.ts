@@ -42,6 +42,17 @@ export interface HelperWaitState {
 }
 
 /**
+ * A helper as waiting reads it, from its row and its state now (`liveState`). One whose run ended
+ * before the run-ended hook kept its result still goes, for waiting: its result is on its way, so a
+ * turn of its lead that ends then parks for it, and no wake goes out without it; the hook's own wake
+ * brings it (the sweep's, should the hook be lost).
+ */
+export function waitState(row: { taskId: string; state: HelperState; resultReadAt: Date | null }, live: HelperState): HelperWaitState {
+  const kept = isEndedHelper(row.state);
+  return { helper: row.taskId, state: !kept && isEndedHelper(live) ? 'working' : live, unread: kept && !row.resultReadAt };
+}
+
+/**
  * Whether a lead should hear from its helpers now: something it hasn't read, and either nothing is
  * going any more, or its condition holds for the helpers it waits for: `any`, one ended; `all`, every
  * one ended, or one failed or was stopped (so it can retry it).
@@ -72,14 +83,16 @@ export type TurnDecision =
 
 /**
  * The three answers of `turn-ended`: messages for a helper come first; a lead never finishes while
- * its helpers work, so it gets its news now, or parks; anything else finishes.
+ * its helpers work, so it gets its news now, or parks; a run whose decision card waits for its
+ * person (or whose answer is on its way: `cards`) parks too; anything else finishes.
  */
-export function decideTurn(input: { messages: number; helpers: readonly HelperWaitState[] | null; wait: WaitCondition | null }): TurnDecision {
+export function decideTurn(input: { messages: number; helpers: readonly HelperWaitState[] | null; wait: WaitCondition | null; cards?: number }): TurnDecision {
   if (input.messages > 0) return { next: 'messages' };
   const helpers = input.helpers ?? [];
-  if (!helpers.length) return { next: 'finish' };
-  if (wakeDue(input.wait, helpers)) return { next: 'results' };
+  if (helpers.length && wakeDue(input.wait, helpers)) return { next: 'results' };
   if (helpers.some((helper) => isGoingHelper(helper.state))) return { next: 'park' };
+  // Asked its person with a card (contracts/agent-swarms.md, "Asking the person"): their answer wakes it.
+  if ((input.cards ?? 0) > 0) return { next: 'park' };
   return { next: 'finish' };
 }
 

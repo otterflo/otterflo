@@ -320,7 +320,7 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/design-build",
         component: lazyRouteComponent(() => import("@/features/design/dev-gallery"), "DesignBuildGallery"),
       }),
-      // A design selected in Files: its preview, quiet, with an agent at work, and empty (features/design/preview/dev-gallery.tsx).
+      // A design's preview (Search's preview pane): quiet, with an agent at work, and empty (features/design/preview/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/design-preview",
@@ -332,7 +332,7 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-view",
         component: lazyRouteComponent(() => import("@/features/chats/run-view-gallery"), "RunViewGallery"),
       }),
-      // Agents that start agents in every state: the agents card, cards, the tree, In flight (features/swarms/dev-gallery.tsx).
+      // Agents that start agents in every state: the agents card, cards, the tree, In flight, an agent's task page (features/swarms/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
         path: "/dev/agents",
@@ -349,6 +349,12 @@ const devRoutes = import.meta.env.DEV
         getParentRoute: () => rootRoute,
         path: "/dev/halftone",
         component: lazyRouteComponent(() => import("./routes/dev/halftone-gallery"), "HalftoneGallery"),
+      }),
+      // Connect Postgres on hosted and self-hosted, one state a load (features/sources/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/connect-postgres",
+        component: lazyRouteComponent(() => import("@/features/sources/dev-gallery"), "ConnectPostgresGallery"),
       }),
       // Files Home (W139) with made-up files and changes, every state (features/files/home/dev-gallery.tsx).
       createRoute({

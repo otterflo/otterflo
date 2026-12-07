@@ -10,7 +10,7 @@ import { isActiveStatus, type RunBudget, type RunFileChanges } from '../../runs/
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { SwarmHelper } from '../entities/swarm-helper.entity.js';
 import type { Swarm } from '../entities/swarm.entity.js';
-import { type HelperWaitState, liveState } from '../lib/helper-state.js';
+import { type HelperWaitState, liveState, waitState } from '../lib/helper-state.js';
 import { poolLeft, type PoolState, sliceAsSpent, sumSpent } from '../lib/slices.js';
 import {
   type HelperPlace,
@@ -85,14 +85,10 @@ export class SwarmViewsService {
     return new Map(helpers.map((helper) => [helper.id, liveState(helper.state, helper.runId ? (runs.get(helper.runId) ?? null) : null)]));
   }
 
-  /** What waiting reads of each helper: its state now, and whether its lead has its result. */
+  /** What waiting reads of each helper: its state now (still going while its result is on its way), and whether its lead has its result. */
   async waitStates(helpers: readonly SwarmHelper[]): Promise<HelperWaitState[]> {
     const states = await this.states(helpers);
-    return helpers.map((helper) => ({
-      helper: helper.taskId,
-      state: states.get(helper.id) ?? helper.state,
-      unread: isEndedHelper(helper.state) && !helper.resultReadAt,
-    }));
+    return helpers.map((helper) => waitState(helper, states.get(helper.id) ?? helper.state));
   }
 
   /** The contract's Helper for each row, in order. `recent`: also its last 10 steps' titles. */
@@ -134,7 +130,7 @@ export class SwarmViewsService {
         agent: { id: helper.agent.id, name: helper.agent.name },
         model: helper.model ? { provider: helper.model.provider, id: helper.model.id } : null,
         mode: helper.mode,
-        where: location ? { where: location.where, name: location.name, billing: { ...location.billing } } : this.askedPlace(helper.where),
+        where: location ? { where: location.where, name: location.name, billing: { ...location.billing } } : this.askedPlace(helper),
         scope: { write: [...helper.scope.write], shared: [...helper.scope.shared] },
         combine: helper.combine,
         slice: { maxCostCents: helper.slice.maxCostCents, maxMinutes: helper.slice.maxMinutes },
@@ -156,8 +152,10 @@ export class SwarmViewsService {
     return rows.reverse().map((row) => ({ title: row.title ?? '', at: new Date(row.created_at).toISOString() }));
   }
 
-  /** Where a helper waiting for a place will go, from what the call asked. */
-  private askedPlace(where: string): HelperPlace {
+  /** Where a helper waiting for a place will go: its lead's own Mac or cloud machine for a plan helper, else what the call asked. */
+  private askedPlace(helper: Pick<SwarmHelper, 'where' | 'plan'>): HelperPlace {
+    if (helper.plan) return { where: helper.plan.where, name: helper.plan.name, billing: billingOf(helper.plan.where === 'machine' ? 'machine' : 'mac') };
+    const where = helper.where;
     if (where.startsWith('runner:')) return { where, name: 'A runner', billing: billingOf('runner') };
     return { where: 'cloud', name: CLOUD_NAME, billing: billingOf('cloud', { sandboxTime: this.sandboxTime.on }) };
   }

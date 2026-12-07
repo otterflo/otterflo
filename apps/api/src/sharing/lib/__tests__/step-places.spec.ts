@@ -5,7 +5,7 @@ import { createMcpServer } from '../../../mcp/lib/mcp-server.js';
 import type { TaskTools } from '../../../tasks/services/task-tools.js';
 import { McpServer } from '@modelcontextprotocol/server';
 import { registerPluginTools } from '../../../plugins/lib/plugin-tools.js';
-import { EVERYWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
+import { EVERYWHERE, HELPER_TOOL_ARGS, isHelperResultTool, NOWHERE, OTTERFLO_TOOL_LOCATIONS, PATH_TOOL_LOCATIONS, PLUGIN_TOOL_ARGS, stepPlaces, teamFolderOf, UNPLACED } from '../step-places.js';
 
 /** The built-in agent's tools, as the API's MCP server lists them, with their input schemas. */
 async function serverTools() {
@@ -232,5 +232,22 @@ describe('where the plugin tools work', () => {
       // A new argument fails here until it is known: a plugin tool works in no folder, whatever it names.
       expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), tool.name).toEqual([...PLUGIN_TOOL_ARGS[tool.name]!].sort());
     }
+  });
+});
+
+describe('where the helper tools work', () => {
+  it('in no folder, whatever they name: they start, read, message and stop the run\'s own helpers', () => {
+    expect(Object.keys(HELPER_TOOL_ARGS).sort()).toEqual(['get_helper', 'get_helper_result', 'list_helpers', 'message_helper', 'start_helpers', 'stop_helper', 'wait_for_helpers']);
+    for (const name of Object.keys(HELPER_TOOL_ARGS)) {
+      expect(stepPlaces({ name, server: 'otterflo' }, { helper: 'FIN-3', team: 'Finance' }), name).toEqual(NOWHERE);
+    }
+    // A coding agent's own tool of the same name is the sandbox's, never these.
+    expect(stepPlaces({ name: 'get_helper_result', server: 'sandbox' }, { helper: 'FIN-3' })).toEqual(UNPLACED);
+  });
+
+  it("tells a step that reads a helper's result, which counts as using what the helper used", () => {
+    expect(isHelperResultTool({ name: 'get_helper_result', server: 'otterflo' })).toBe(true);
+    expect(isHelperResultTool({ name: 'get_helper', server: 'otterflo' })).toBe(false);
+    expect(isHelperResultTool({ name: 'get_helper_result', server: 'sandbox' })).toBe(false);
   });
 });

@@ -108,9 +108,15 @@ export class SwarmSweepService implements OnModuleInit {
     return rows.length;
   }
 
-  /** Leads that waited past HELPERS_WAIT_HOURS: their helpers still going stop, then they wake (`timeout`). */
+  /**
+   * Leads that waited past HELPERS_WAIT_HOURS: their helpers still going stop, then they wake (`timeout`).
+   * A run waiting only for its person's answer to a card has nothing to stop, and waits on, holding nothing.
+   */
   private async timeouts(now: Date): Promise<number> {
-    const swarms = await this.waitingLeads(`s."waiting_since" < $1`, [new Date(now.getTime() - HELPERS_WAIT_HOURS * 3_600_000)]);
+    const swarms = await this.waitingLeads(
+      `s."waiting_since" < $1 AND EXISTS (SELECT 1 FROM "swarm_helpers" h WHERE h."swarm_id" = s."id" AND h."state" IN ('pending', 'queued'))`,
+      [new Date(now.getTime() - HELPERS_WAIT_HOURS * 3_600_000)],
+    );
     let count = 0;
     for (const swarm of swarms) {
       if (!waitedTooLong(swarm.waitingSince, now)) continue;

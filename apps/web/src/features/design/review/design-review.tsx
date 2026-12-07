@@ -1,5 +1,4 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
@@ -9,9 +8,9 @@ import { Textarea } from "@otterflo/ui/components/textarea";
 import { HugeiconsIcon, ShapesIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
+import { OpenLink } from "@/shell/open-link";
 import { fileTextQuery } from "@/features/files/content";
 import { useAddComment, useUpdateTask } from "@/features/tasks/queries";
 import type { Task } from "@/features/tasks/types";
@@ -51,12 +50,13 @@ export function DesignReview({ task }: { task: Task }) {
               <span className="shrink-0 text-xs text-muted-foreground">
                 {files?.artboards.length ?? 0} {files?.artboards.length === 1 ? "artboard" : "artboards"}
               </span>
-              <Link
-                {...at.design(node)}
+              {/* Where it opens from here (shell/open-item.ts): full width in Design from the task page, its editor in Files. */}
+              <OpenLink
+                item={{ kind: "node", node }}
                 className="flex h-5 shrink-0 items-center rounded-[4px] bg-tint px-1.5 text-2xs font-medium text-tint-foreground outline-none hover:bg-tint-hover focus-visible:bg-tint-hover"
               >
                 Open
-              </Link>
+              </OpenLink>
             </>
           ) : (
             <span className="shrink-0 text-xs text-muted-foreground">{tree.loaded ? "Not found" : "Loading…"}</span>
@@ -135,9 +135,10 @@ function Thumbnails({ artboards }: { artboards: { id: string; version?: number |
 /**
  * Request changes ⇧⌘↵ and Approve ⌘↵ (W109). Only the reviewer sees them; with no reviewer,
  * anyone who can edit the task does. Approve moves the task to Done; Request changes moves it
- * back to In progress with a comment saying what to change.
+ * back to In progress with a comment saying what to change. The bar spans the page;
+ * `className` places its buttons, in line with the page's column.
  */
-export function DesignReviewFooter({ task, shortcuts = true }: { task: Task; shortcuts?: boolean }) {
+export function DesignReviewFooter({ task, shortcuts = true, className }: { task: Task; shortcuts?: boolean; className?: string }) {
   const { me, workspace } = useActiveWorkspace();
   const update = useUpdateTask(workspace.id);
   const comment = useAddComment(workspace.id, task.id ?? "");
@@ -170,41 +171,43 @@ export function DesignReviewFooter({ task, shortcuts = true }: { task: Task; sho
 
   const busy = update.isPending || comment.isPending;
   return (
-    <div className="sticky bottom-0 z-10 mt-auto flex shrink-0 items-center gap-2 border-t border-border bg-background px-10 py-3">
-      <Popover open={asking} onOpenChange={setAsking}>
-        <PopoverTrigger
-          render={
-            <Button variant="outline" shortcut={shortcuts ? "shift+mod+enter" : undefined} disabled={busy} className="max-w-[296px] flex-1">
-              Request changes
-            </Button>
-          }
-        />
-        <PopoverContent side="top" align="start" className="w-80 gap-2 p-3" data-shortcut-scope="">
-          <span className="text-xs font-medium text-foreground">What should change?</span>
-          <Textarea
-            autoFocus
-            value={note}
-            onChange={(event) => setNote(event.target.value)}
-            placeholder="Make the date bigger on the Story."
-            aria-label="What should change"
-            rows={3}
-            maxLength={2000}
-            className="text-sm"
+    <div className="sticky bottom-0 z-10 mt-auto shrink-0 border-t border-border bg-background py-3">
+      <div className={cn("flex items-center gap-2 px-10", className)}>
+        <Popover open={asking} onOpenChange={setAsking}>
+          <PopoverTrigger
+            render={
+              <Button variant="outline" shortcut={shortcuts ? "shift+mod+enter" : undefined} disabled={busy} className="max-w-[296px] flex-1">
+                Request changes
+              </Button>
+            }
           />
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>
-              Cancel
-            </Button>
-            <Button size="sm" shortcut="mod+enter" loading={busy} onClick={() => void requestChanges()}>
-              Request changes
-            </Button>
-          </div>
-        </PopoverContent>
-      </Popover>
-      <Button shortcut={shortcuts ? "mod+enter" : undefined} loading={update.isPending && !asking} disabled={busy} onClick={() => void approve()} className="max-w-[296px] flex-1">
-        <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} data-icon="inline-start" />
-        Approve
-      </Button>
+          <PopoverContent side="top" align="start" className="w-80 gap-2 p-3" data-shortcut-scope="">
+            <span className="text-xs font-medium text-foreground">What should change?</span>
+            <Textarea
+              autoFocus
+              value={note}
+              onChange={(event) => setNote(event.target.value)}
+              placeholder="Make the date bigger on the Story."
+              aria-label="What should change"
+              rows={3}
+              maxLength={2000}
+              className="text-sm"
+            />
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setAsking(false)}>
+                Cancel
+              </Button>
+              <Button size="sm" shortcut="mod+enter" loading={busy} onClick={() => void requestChanges()}>
+                Request changes
+              </Button>
+            </div>
+          </PopoverContent>
+        </Popover>
+        <Button shortcut={shortcuts ? "mod+enter" : undefined} loading={update.isPending && !asking} disabled={busy} onClick={() => void approve()} className="max-w-[296px] flex-1">
+          <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} data-icon="inline-start" />
+          Approve
+        </Button>
+      </div>
     </div>
   );
 }

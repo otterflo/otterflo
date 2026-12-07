@@ -2,11 +2,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, isValidElement, type MouseEvent, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { compactId } from "@/lib/links";
 import { markdownComponents, markdownElement } from "@/lib/markdown/renderer";
+import { CurrentActivityContext } from "@/shell/open-item";
 import { chatItemParts, itemPlugins } from "../chat-items";
 import { type ChatItems, ChatItemsContext } from "../item-context";
 import { ItemCard, ItemChip } from "../item-card";
-import { IDS, itemsTree, itemUrls, NOW, PROJECT, seedItems, seedMissingTask, SLUG, TASK, TEAMS, WORKSPACE_ID } from "../fixtures";
+import { CHAT, IDS, itemsTree, itemUrls, NOW, PROJECT, seedItems, seedMissingTask, SLUG, TASK, TEAMS, WORKSPACE_ID } from "../fixtures";
 import { chatFacts, nodeFacts, projectFacts, routineFacts, taskFacts } from "../item-views";
 
 /*
@@ -19,7 +21,7 @@ const URLS = itemUrls(ORIGIN);
 const parts = chatItemParts(markdownComponents({ policy: { origins: [ORIGIN] }, base: ORIGIN }));
 const plugins = itemPlugins({ origin: ORIGIN, slug: SLUG }, new Set(TEAMS.map((team) => team.key)));
 
-function render(text: string, options: { seed?: boolean; tree?: boolean } = {}): string {
+function render(text: string, options: { seed?: boolean; tree?: boolean; from?: string } = {}): string {
   const client = new QueryClient();
   if (options.seed !== false) seedItems(client);
   seedMissingTask(client, "MKT-404");
@@ -27,14 +29,13 @@ function render(text: string, options: { seed?: boolean; tree?: boolean } = {}):
     workspaceId: WORKSPACE_ID,
     place: { origin: ORIGIN, slug: SLUG },
     chatId: "chat-here",
-    go: () => undefined,
-    revealFolder: () => undefined,
+    open: () => undefined,
     now: NOW,
     ...(options.tree === false ? {} : { tree: itemsTree() }),
   };
-  return renderToStaticMarkup(
-    createElement(QueryClientProvider, { client }, createElement(ChatItemsContext.Provider, { value: items }, markdownElement(text, parts, plugins))),
-  );
+  const answer = createElement(ChatItemsContext.Provider, { value: items }, markdownElement(text, parts, plugins));
+  // The activity the tab shows: the chat in the Files tab, or on its own in Chats.
+  return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(CurrentActivityContext.Provider, { value: options.from ?? null }, answer)));
 }
 
 const cards = (html: string) => [...html.matchAll(/data-item-card="([^"]+)"/g)].map((match) => match[1]);
@@ -90,6 +91,47 @@ describe("cards and chips in a chat answer", () => {
     expect(html).toContain(`href="${URLS.missing}" target="_blank" rel="noreferrer noopener">MKT-404 Gone</a>`);
     expect(html).toContain(`>Old notes.md</a>`);
     expect(html).not.toMatch(/error|not found/i);
+  });
+});
+
+describe("where an item opens from the chat (shell/open-item.ts)", () => {
+  const hrefs = (html: string) => [...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*data-item-(?:card|chip)=/g)].map((match) => match[1]!.replace(/&amp;/g, "&"));
+  const text = [URLS.task, URLS.design, URLS.file, URLS.folder, URLS.chat, URLS.project, URLS.routine].map((url, index) => `- [item ${index}](${url})`).join("\n");
+  const hex = (id: string) => compactId(id);
+
+  it("stays in Files for a chat in the Files tab: a task's page, a design's editor, files beside the chat, a chat beside the file", () => {
+    expect(hrefs(render(text, { from: "files" }))).toEqual([
+      `/w/acme/files/mkt-1-find-10-social-media-videos-for-marketing-inspiration-${hex(IDS.taskFile)}?chat=chat-here`,
+      `/w/acme/files/social-posts-${hex(IDS.socialPosts)}?chat=chat-here`,
+      `/w/acme/files/launch-plan-${hex(IDS.launchPlan)}?chat=chat-here`,
+      // A folder shows in Files' tree; its link is its own address.
+      `/w/acme/files/campaigns-${hex(IDS.campaigns)}`,
+      `/w/acme?chat=${CHAT.id}`,
+      `/w/acme/files/spring-launch-${hex(IDS.springLaunch)}`,
+      // Files can't show a routine: Routines.
+      `/w/acme/routines/weekly-digest-${hex(IDS.routine)}`,
+    ]);
+  });
+
+  it("opens each in its own activity from Chats: a task in Tasks, a design in Design, files in Files beside the chat", () => {
+    expect(hrefs(render(text, { from: "chats" }))).toEqual([
+      "/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration",
+      `/w/acme/design/social-posts-${hex(IDS.socialPosts)}`,
+      `/w/acme/files/launch-plan-${hex(IDS.launchPlan)}?chat=chat-here`,
+      `/w/acme/files/campaigns-${hex(IDS.campaigns)}?chat=chat-here`,
+      `/w/acme/chats/q4-renewals-${hex(IDS.chat)}`,
+      `/w/acme/projects/spring-launch-${hex(IDS.project)}`,
+      `/w/acme/routines/weekly-digest-${hex(IDS.routine)}`,
+    ]);
+  });
+
+  it("from the Tasks tab (a run card on a task page): a task in Tasks, a file in Files, a design in Design", () => {
+    const html = render(`[MKT-1](${URLS.task}) and [Launch plan.md](${URLS.file}) and [Social posts](${URLS.design})`, { from: "tasks" });
+    expect(hrefs(html)).toEqual([
+      "/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration",
+      `/w/acme/files/launch-plan-${hex(IDS.launchPlan)}?chat=chat-here`,
+      `/w/acme/design/social-posts-${hex(IDS.socialPosts)}`,
+    ]);
   });
 });
 

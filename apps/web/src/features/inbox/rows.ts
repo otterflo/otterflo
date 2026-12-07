@@ -1,6 +1,7 @@
 import type { useNavigate } from "@tanstack/react-router";
 import type { ComponentType } from "react";
 import type { IconSvgElement } from "@otterflo/ui/lib/icons";
+import type { OpenItem } from "@/shell/open-item";
 
 /*
  * Rows other features put in the Inbox (W24): budgets, requests to go over them, and whatever
@@ -18,6 +19,9 @@ export interface InboxRow {
 }
 
 export type InboxNavigate = ReturnType<typeof useNavigate>;
+
+/** Opens a task, a chat or a routine where it opens from the Inbox (shell/open-item.ts): its own activity. */
+export type InboxOpenItem = (item: OpenItem) => void;
 
 /** What a row kind lists: what needs the person, and what they handled. */
 export interface InboxRows<T extends InboxRow> {
@@ -64,8 +68,8 @@ export interface InboxRowKind<T extends InboxRow = InboxRow> {
   useRows: (options: InboxRowsOptions) => InboxRows<T>;
   /** One row. It renders `role="listitem"` with `data-inbox-key` set to the row's key. */
   Row: ComponentType<InboxRowProps<T>>;
-  /** Where ↵ leads from a row, if anywhere. */
-  open?: (item: T, navigate: InboxNavigate) => void;
+  /** Where ↵ leads from a row, if anywhere: a task, chat or routine through `openItem`, any other page with `navigate`. */
+  open?: (item: T, navigate: InboxNavigate, openItem: InboxOpenItem) => void;
 }
 
 /** Keeps a kind's own row type inside it; the registry holds kinds of every row type. */

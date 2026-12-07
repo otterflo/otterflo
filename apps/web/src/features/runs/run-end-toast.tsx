@@ -3,6 +3,7 @@ import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import type { RunEndNotice } from "./run-end";
 import { KeepAllButtons } from "./run-bits";
+import { SummaryText } from "./summary-text";
 import type { ReviewFile } from "./to-review";
 
 /*
@@ -17,6 +18,8 @@ export interface RunEndToastActions {
   open: (notice: RunEndNotice) => void;
   keepAll: (files: readonly ReviewFile[]) => void;
   rewindAll: (files: readonly ReviewFile[]) => void;
+  /** Opens a page of the app named in the run's words, with the router (toasts draw outside it). */
+  go: (path: string) => void;
 }
 
 let actions: RunEndToastActions | null = null;
@@ -58,12 +61,15 @@ export function RunEndToastView({
   onOpen,
   onKeepAll,
   onRewindAll,
+  onGo,
 }: {
   notice: RunEndNotice;
   waiting: readonly Pick<ReviewFile, "name">[];
   onOpen: () => void;
   onKeepAll: () => void;
   onRewindAll: () => void;
+  /** A link in the run's words to a page of the app. */
+  onGo?: (path: string) => void;
 }) {
   const good = notice.outcome === "fixed" || notice.outcome === "finished";
   return (
@@ -71,7 +77,11 @@ export function RunEndToastView({
       <AgentTile size="sm" variant={good ? "default" : "muted"} className="mt-px" />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="text-sm font-medium text-foreground">{notice.title}</p>
-        {notice.reason ? <p className="line-clamp-2 text-xs text-muted-foreground">{notice.reason}</p> : null}
+        {notice.reason ? (
+          <p className="line-clamp-2 text-xs break-words text-muted-foreground">
+            <SummaryText text={notice.reason} go={onGo} />
+          </p>
+        ) : null}
         {waiting.length > 0 ? (
           <p className="truncate text-xs text-muted-foreground">
             {waiting.length === 1 ? `${waiting[0]!.name} waits for your Keep` : `${waiting.length} files wait for your Keep`}
@@ -106,6 +116,10 @@ export function RunEndToast({ notice, dismiss }: { notice: RunEndNotice; dismiss
       onRewindAll={() => {
         dismiss();
         actions?.rewindAll(waiting);
+      }}
+      onGo={(path) => {
+        dismiss();
+        actions?.go(path);
       }}
     />
   );

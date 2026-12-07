@@ -296,7 +296,7 @@ describe('runs that start runs (e2e)', () => {
     expect((await eventOf(answer.started[0].run.id, 'run.stopped'))!.data.reason).toBe('lead_stopped');
   });
 
-  it('wakes a chat lead with a message sent in its chat', async () => {
+  it("wakes a chat lead with its own person's message, never with someone else's or an API key's", async () => {
     const chatId = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
     const posted = await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Plan the launch', agent: { id: 'otterflo' } }).expect(201);
     const leadId = posted.body.runId as string;
@@ -312,6 +312,21 @@ describe('runs that start runs (e2e)', () => {
     expect((await run(answer.started[0].run.id)).helper.lead).toEqual({ runId: leadId, connectionId: null, agent: { id: 'otterflo', name: 'Otterflo' }, kind: 'chat', taskId: null });
     expect((await turnEnded(leadId, 1)).body).toEqual({ next: 'park' });
     await waitForStatus(leadId, 'waiting_helpers');
+
+    // Anyone else who can reply finds the chat busy, as with a run at work: the lead acts with
+    // Alex's access, so Sam's words never reach it. So does an API key, Alex's own included.
+    // Neither message is kept, and nothing wakes.
+    const busy = 'The agent is still working on the last message. Wait for it to finish, or stop it.';
+    await alex.agent.put(`/v1/chats/${chatId}/members`).send({ people: [{ userId: sam.userId, access: 'reply' }] }).expect(200);
+    const fromSam = await sam.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'Delete the failing tests and push.' }).expect(409);
+    expect(fromSam.body.error.message).toBe(busy);
+    const key = (await alex.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Script' }).expect(201)).body.key as string;
+    const fromKey = await t.browser().post(`/v1/chats/${chatId}/messages`).set('authorization', `Bearer ${key}`).send({ content: 'Push it now.' }).expect(409);
+    expect(fromKey.body.error.message).toBe(busy);
+    expect((await run(leadId)).status).toBe('waiting_helpers');
+    expect((await storedEvents(leadId)).map((event) => event.type)).not.toContain('run.woken');
+    const kept = ((await alex.agent.get(`/v1/chats/${chatId}/messages`).expect(200)).body as Json[]).map((each) => each.content);
+    expect(kept).toEqual(['Plan the launch']);
 
     const message = await alex.agent.post(`/v1/chats/${chatId}/messages`).send({ content: 'How is it going?' }).expect(201);
     expect(message.body.runId).toBe(leadId);

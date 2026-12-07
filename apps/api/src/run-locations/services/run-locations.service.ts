@@ -109,8 +109,9 @@ export class RunLocationsService {
       if (!kindAllowed(settings.allow, parsed.kind)) throw forbidden(kindOffMessage((await this.access.membership(start.startedBy, start.workspaceId)).workspace.name, parsed.kind));
     }
     if (parsed?.kind === 'cloud' || !start.where || CLOUD_KINDS.has(start.where)) {
-      // Otterflo's sandbox time, checked at the door (403 sandbox_time_spent once it is used up with extra time off).
-      if (this.sandboxTime.on) await this.sandboxTime.check(start.workspaceId);
+      // Otterflo's sandbox time, checked at the door (403 sandbox_time_spent once it is used up with extra time off): the
+      // workspace's, and its person's own across their workspaces (contracts/plans-and-billing.md, "The alpha's spend guard").
+      if (this.sandboxTime.on) await this.sandboxTime.check(start.workspaceId, start.startedBy.userId);
       const location = { where: 'cloud', kind: 'cloud' as const, name: CLOUD_NAME, billing: billingOf('cloud', { sandboxTime: this.sandboxTime.on }) };
       return { where: parsed?.kind === 'cloud' ? null : (start.where ?? null), placement: { auto: false, personal: RunLocationsService.personal(start), location, fallback: null, waiting: null, ask: false } };
     }

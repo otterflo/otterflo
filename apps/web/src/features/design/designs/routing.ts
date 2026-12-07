@@ -100,10 +100,10 @@ export function placeOf(rest: string): Omit<DesignOrigin, "href"> {
 }
 
 /**
- * Where a design's back button goes: the newest page in the tab's trail that isn't this design
- * itself (its address under any name, or a Files address that redirected here, `isThisDesign`).
- * Null when that page is outside the workspace or there is none: the design came from a link
- * from outside, and the button goes to every design instead.
+ * Where a design's back button goes: the newest page in the tab's trail that isn't this design in
+ * Design (its address under any name, `isThisDesign`). Files showing it counts: Open in Design
+ * goes back to the design in Files. Null when that page is outside the workspace or there is
+ * none: the design came from a link from outside, and the button goes to every design instead.
  */
 export function designOrigin(
   trail: readonly TrailEntry[],
@@ -114,7 +114,7 @@ export function designOrigin(
     if (workspaceSlugOf(entry.pathname) !== here.workspaceSlug) return null;
     const rest = workspaceRelativePath(entry.pathname);
     const parts = rest.split("/").filter(Boolean);
-    if (parts.length === 2 && (parts[0] === "design" || parts[0] === "files")) {
+    if (parts.length === 2 && parts[0] === "design") {
       const id = idFromSlug(safeDecode(parts[1]!));
       if (id && here.isThisDesign(id)) continue;
     }

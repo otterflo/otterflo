@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { workingWord } from "@/features/chats/working-words";
 import type { HomeRun } from "../api";
 import type { HomeActor, HomeFile, HomeRow } from "../group";
 import { actorName, agoText, forWhom, othersText, reasonText, rowAction, runStateView, sinceText, whenText, whereText } from "../reasons";
@@ -15,7 +16,7 @@ describe("reasonText", () => {
   it("says why each card is in Jump back in", () => {
     expect(reasonText({ reason: "edited", at: ago(120), by: null }, context)).toBe("You edited 2h ago");
     expect(reasonText({ reason: "commented", at: ago(30), by: SAM }, context)).toBe("Sam Taylor commented");
-    expect(reasonText({ reason: "shared", at: ago(300), by: { name: "Casey Park" } }, context)).toBe("Shared with you");
+    expect(reasonText({ reason: "shared", at: ago(300), by: { name: "Casey Foster" } }, context)).toBe("Shared with you");
     expect(reasonText({ reason: "recent", at: ago(180), by: SAM }, context)).toBe("Sam Taylor edited 3h ago");
     expect(reasonText({ reason: "recent", at: ago(5), by: { ...SAM, agent: CLAUDE } }, context)).toBe("Claude Code edited 5 min ago");
   });
@@ -65,7 +66,7 @@ describe("rows in words", () => {
     const agent: HomeActor = { kind: "agent", agent: CLAUDE, userId: "u-me", name: "Alex Morgan" };
     expect(actorName(agent, "u-me")).toBe("Claude Code");
     expect(forWhom(agent, "u-me")).toBe("for you");
-    expect(forWhom({ ...agent, userId: "u-jordan", name: "Jordan Lee" }, "u-me")).toBe("for Jordan");
+    expect(forWhom({ ...agent, userId: "u-jordan", name: "Jordan Carter" }, "u-me")).toBe("for Jordan");
     expect(actorName({ kind: "person", ...SAM }, "u-me")).toBe("Sam Taylor");
     expect(forWhom({ kind: "person", ...SAM }, "u-me")).toBeNull();
     expect(othersText([{ kind: "person", ...SAM }])).toBe("and Sam Taylor");
@@ -83,10 +84,18 @@ describe("rows in words", () => {
     expect(rowAction(row({ verb: "commented", comment: { body: "Yes", count: 3 } }))).toBe("left 3 comments on");
   });
 
+  it("says a run at work in its otter word, which screen readers hear as Working", () => {
+    const word = workingWord("run-1");
+    expect(word).not.toBe("Working");
+    expect(runStateView(run("working"), "u-me")).toEqual({ kind: "working", text: word, spoken: "Working" });
+    // The run's own word, the same for everyone reading.
+    expect(runStateView({ ...run("working"), id: "run-2" }, "u-me")).toEqual({ kind: "working", text: workingWord("run-2"), spoken: "Working" });
+    expect(runStateView(run("working", { userId: "u-me", name: "Alex Morgan" }), "u-me")).toEqual({ kind: "working", text: word, spoken: "Working" });
+  });
+
   it("says where a run stands for the person reading", () => {
     expect(runStateView(null, "u-me")).toBeNull();
     expect(runStateView(run(null), "u-me")).toBeNull();
-    expect(runStateView(run("working"), "u-me")).toEqual({ kind: "working" });
     expect(runStateView(run("waiting"), "u-me")).toEqual({ kind: "waiting", text: "Waiting for Sam", working: true });
     expect(runStateView(run("waiting", { userId: "u-me", name: "Alex Morgan" }), "u-me")).toEqual({ kind: "waiting", text: "Waiting for you", working: true });
     // Review is the reader's own to do; someone else's waits for them.

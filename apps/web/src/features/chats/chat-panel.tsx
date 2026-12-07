@@ -444,6 +444,7 @@ export function ChatPanel({
                     key={item.key}
                     runId={item.runId}
                     replies={item.replies}
+                    reports={item.reports}
                     fallbackAgent={agent ? { id: agent.id, name: agentName } : null}
                     workspaceId={workspaceId}
                     viewerId={me.user.id}

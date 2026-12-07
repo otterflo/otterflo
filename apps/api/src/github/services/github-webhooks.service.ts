@@ -11,6 +11,7 @@ import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { chatPrefixFromBranch, taskIdFromBranch } from '../lib/branch-names.js';
 import { cutBody } from '../lib/watch.js';
 import { GithubBranchesService } from './github-branches.service.js';
+import { GithubRunsService } from './github-runs.service.js';
 import { GithubWatchService } from './github-watch.service.js';
 import { GITHUB_PROVIDER, type GithubProvider, type WebhookDelivery } from '../lib/github-provider.js';
 import { FAILED_CONCLUSIONS, GITHUB_AGENT, GITHUB_LIMITS, type GithubFiring } from '../lib/github-types.js';
@@ -54,6 +55,7 @@ export class GithubWebhooksService {
     private readonly info: RepoInfoService,
     private readonly watch: GithubWatchService,
     private readonly conversationBranches: GithubBranchesService,
+    private readonly githubRuns: GithubRunsService,
   ) {}
 
   async receive(headers: IncomingHttpHeaders, body: Buffer): Promise<WebhookResultDto> {
@@ -200,7 +202,11 @@ export class GithubWebhooksService {
     return this.branches.findOneBy({ mountId: mount.id, branch });
   }
 
-  /** A merged pull request moves its task to Done, as GitHub for the person whose run started the branch. */
+  /**
+   * A merged pull request moves its task to Done, as GitHub for the person whose run started the
+   * branch, and with it the tasks in In review of the agents its runs combined on that branch
+   * (contracts/github.md, "Agents a run starts").
+   */
   private async moveToDone(mount: MountEntry, row: GithubTaskBranch): Promise<void> {
     if (!row.taskId) return;
     if (!row.startedBy) {
@@ -224,6 +230,7 @@ export class GithubWebhooksService {
       }
       throw error;
     }
+    await this.githubRuns.combinedMerged(mount, row);
   }
 
   // --- comments and checks ---------------------------------------------------------------------

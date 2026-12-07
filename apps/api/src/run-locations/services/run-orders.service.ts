@@ -36,6 +36,7 @@ interface OrderRow {
   when_away: string;
   move_after_seconds: number;
   known: string[] | null;
+  helpers_on_my_plan: boolean | null;
 }
 
 /**
@@ -65,7 +66,7 @@ export class RunOrdersService {
    */
   async valueFor(workspaceId: string, userId: string, settings?: RunLocationSettings): Promise<RunOrderValue> {
     const [rows, own] = await Promise.all([
-      this.dataSource.query(`SELECT "places", "when_it_costs", "when_away", "move_after_seconds", "known" FROM "run_orders" WHERE "workspace_id" = $1 AND "user_id" = $2`, [
+      this.dataSource.query(`SELECT "places", "when_it_costs", "when_away", "move_after_seconds", "known", "helpers_on_my_plan" FROM "run_orders" WHERE "workspace_id" = $1 AND "user_id" = $2`, [
         workspaceId,
         userId,
       ]) as Promise<OrderRow[]>,
@@ -81,6 +82,7 @@ export class RunOrdersService {
       whenItCosts: (WHEN_IT_COSTS as readonly string[]).includes(row.when_it_costs) ? (row.when_it_costs as WhenItCosts) : 'wait',
       whenAway: (WHEN_AWAY as readonly string[]).includes(row.when_away) ? (row.when_away as WhenAway) : 'move',
       moveAfterSeconds: row.move_after_seconds,
+      helpersOnMyPlan: row.helpers_on_my_plan === true,
     };
     const known = new Set(row.known ?? []);
     const fresh = own.filter((where) => !known.has(where));
@@ -136,6 +138,7 @@ export class RunOrdersService {
       whenItCosts: body.whenItCosts ?? current.whenItCosts,
       whenAway: body.whenAway ?? current.whenAway,
       moveAfterSeconds: body.moveAfterSeconds ?? current.moveAfterSeconds ?? MOVE_AFTER_SECONDS.default,
+      helpersOnMyPlan: body.helpersOnMyPlan ?? current.helpersOnMyPlan,
     };
     // Every own place there is now counts as seen: one the person left out stays out.
     await this.save(asker.workspaceId, asker.userId, next, await this.ownPlaces(asker.workspaceId, asker.userId));
@@ -144,11 +147,11 @@ export class RunOrdersService {
 
   private async save(workspaceId: string, userId: string, value: RunOrderValue, known: string[]): Promise<void> {
     await this.dataSource.query(
-      `INSERT INTO "run_orders" ("workspace_id", "user_id", "places", "when_it_costs", "when_away", "move_after_seconds", "known", "updated_at") VALUES ($1, $2, $3, $4, $5, $6, $7, now())
+      `INSERT INTO "run_orders" ("workspace_id", "user_id", "places", "when_it_costs", "when_away", "move_after_seconds", "known", "helpers_on_my_plan", "updated_at") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, now())
        ON CONFLICT ("workspace_id", "user_id") DO UPDATE SET "places" = EXCLUDED."places", "when_it_costs" = EXCLUDED."when_it_costs",
-         "when_away" = EXCLUDED."when_away", "move_after_seconds" = EXCLUDED."move_after_seconds",
+         "when_away" = EXCLUDED."when_away", "move_after_seconds" = EXCLUDED."move_after_seconds", "helpers_on_my_plan" = EXCLUDED."helpers_on_my_plan",
          "known" = (SELECT COALESCE(jsonb_agg(DISTINCT value), '[]'::jsonb) FROM jsonb_array_elements_text("run_orders"."known" || EXCLUDED."known")), "updated_at" = now()`,
-      [workspaceId, userId, JSON.stringify(value.order), value.whenItCosts, value.whenAway, value.moveAfterSeconds, JSON.stringify(known)],
+      [workspaceId, userId, JSON.stringify(value.order), value.whenItCosts, value.whenAway, value.moveAfterSeconds, JSON.stringify(known), value.helpersOnMyPlan],
     );
   }
 }

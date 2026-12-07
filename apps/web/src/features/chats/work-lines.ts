@@ -100,6 +100,8 @@ export function runPieces(state: RunState): RunPiece[] {
       pieces.push({ kind: "text", key: block.key, block });
       continue;
     }
+    // A lead's message to an agent it started shows in that agent's session, not in a chat's lines.
+    if (block.kind === "follow_up") continue;
     key ??= `work-${block.key}`;
     if (block.kind === "thought") {
       entries.push({ kind: "thought", thought: block });

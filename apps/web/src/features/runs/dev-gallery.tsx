@@ -53,6 +53,7 @@ const entry = (overrides: Partial<ActiveRunEntry> & Pick<ActiveRunEntry, "id" | 
   agent: OTTERFLO,
   startedBy: ALEX,
   canStop: true,
+  helpers: null,
   ...overrides,
 });
 
@@ -182,6 +183,9 @@ const FIXED = stateOf(fixRun("finished", { finishedAt: ago(5), changedFiles: [AD
   ["run.finished", { status: "finished", summary: "Recolored 110 layers to the brand palette.", usage: { inputTokens: 18_400, outputTokens: 2_100, costCents: 3.1 }, changedFiles: [AD_PATH], conflicts: [] }],
 ]);
 const UNFIXED_SENTENCE = "Two layers use a photo's own colors, and I can't tell which brand color you meant for them, so I left the file as it is.";
+/** A run's words with the Markdown agents use: a workspace file's link, an outside page and code. */
+const LINKED_SENTENCE =
+  "I can't tell which **brand color** [Brand colors.md](/w/acme/files/brand-colors-0b1c4f6e7a2d4c8e9f0a1b2c3d4e5f60) means for `#D63695`, so I left it. See [the guide](https://acme.example/brand).";
 const UNFIXED = stateOf(fixRun("finished", { finishedAt: ago(5) }), [
   ...WORKING_EVENTS.slice(0, 6),
   ["message.completed", { text: UNFIXED_SENTENCE }],
@@ -331,6 +335,11 @@ function EndBoard() {
       <Specimen label="Couldn't fix it">
         <Toast>
           <RunEndToastView notice={notice("unfixed", UNFIXED_SENTENCE)} waiting={[]} onOpen={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} />
+        </Toast>
+      </Specimen>
+      <Specimen label="Its words link a file and a page: links, not markup">
+        <Toast>
+          <RunEndToastView notice={notice("unfixed", LINKED_SENTENCE)} waiting={[]} onOpen={() => {}} onKeepAll={() => {}} onRewindAll={() => {}} onGo={() => {}} />
         </Toast>
       </Specimen>
       <Specimen label="A task run that changed three files">

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { limitWrites, narrowGrants } from '../../../tokens/services/storage-access.service.js';
 import { type RootGrants, rootGrants } from '../../../tokens/lib/access-token.js';
 import { chatMapScope } from '../../../workspace-map/lib/chat-scope.js';
-import { allows, mountsView, narrowingOf, runTokenOptions, teamNarrowing } from '../run-storage.js';
+import { allows, helperAccounts, helperNarrowing, leadReads, mountsView, narrowingOf, runTokenOptions, teamNarrowing } from '../run-storage.js';
 
 const GENERAL = '00000000-0000-4000-8000-0000000000a1';
 const MARKETING = '00000000-0000-4000-8000-0000000000a2';
@@ -123,6 +123,49 @@ describe("a run's storage token", () => {
     expect(allows({ '*': ['list', 'read'] }, FINANCE, 'read')).toBe(true);
     expect(allows({ [GENERAL]: ['list'] }, GENERAL, 'read')).toBe(false);
     expect(allows({ [GENERAL]: ['list', 'read'] }, FINANCE, 'read')).toBe(false);
+  });
+});
+
+const SALES = '00000000-0000-4000-8000-0000000000a4';
+
+describe("a helper's storage token (a task run its lead started)", () => {
+  // Sales: Alex (the run's person, an owner), Sam (General and Sales) and Dana (General, Sales and Finance).
+  const salesTeam = teamNarrowing('u-alex', [
+    { userId: 'u-alex', access: { all: true, roots: new Set() } },
+    { userId: 'u-sam', access: { all: false, roots: new Set([GENERAL, SALES]) } },
+    { userId: 'u-dana', access: { all: false, roots: new Set([GENERAL, SALES, FINANCE]) } },
+  ]);
+
+  it("reads only the roots in both narrowings: its team's and what its lead may read", () => {
+    expect(salesTeam).toEqual({ shared: true, roots: [GENERAL, SALES].sort() });
+    // A chat lead shared with readers who open General and Marketing only.
+    const lead = leadReads({ shared: true, roots: [GENERAL, MARKETING] }, null);
+    const narrowing = helperNarrowing(salesTeam, lead);
+    expect(narrowing).toEqual({ shared: true, roots: [GENERAL] });
+    // Its own task's folder stays readable and writable: it works there.
+    const options = runTokenOptions({ kind: 'task' }, { taskRoot: SALES, narrowing });
+    expect(minted(owner, options)).toEqual({ [GENERAL]: ['list', 'read'], [SALES]: ['list', 'read', 'write'] });
+    expect(minted(rootGrants('member', [GENERAL, SALES, FINANCE, MARKETING]), options)).toEqual({ [GENERAL]: ['list', 'read'], [SALES]: ['list', 'read', 'write'] });
+  });
+
+  it("keeps to its team's narrowing under a lead narrowed to nothing, and to its lead's under a team narrowed to nothing", () => {
+    // A private chat's lead reads every root its person can open.
+    expect(leadReads({ shared: false, roots: null }, null)).toBeNull();
+    expect(helperNarrowing(salesTeam, null)).toEqual(salesTeam);
+    // A team of owners and admins narrows nothing; a task lead's own folder is one it reads.
+    const lead = leadReads({ shared: true, roots: [GENERAL] }, MARKETING);
+    expect(lead).toEqual([GENERAL, MARKETING].sort());
+    expect(helperNarrowing({ shared: true, roots: null }, lead)).toEqual({ shared: true, roots: [GENERAL, MARKETING].sort() });
+    // A lead that reads nothing known (its task's file gone, or the lead gone) leaves the helper its own folder alone.
+    const none = helperNarrowing(salesTeam, []);
+    expect(none).toEqual({ shared: true, roots: [] });
+    expect(minted(owner, runTokenOptions({ kind: 'task' }, { taskRoot: SALES, narrowing: none }))).toEqual({ [SALES]: ['list', 'read', 'write'] });
+  });
+
+  it("uses only the app accounts in both sets: its team's and its lead's usable ones", () => {
+    expect(helperAccounts(['acc-slack', 'acc-sales-mail', 'acc-stripe'], ['acc-stripe', 'acc-slack', 'acc-sam-gmail'])).toEqual(['acc-slack', 'acc-stripe']);
+    expect(helperAccounts(['acc-slack'], [])).toEqual([]);
+    expect(helperAccounts([], ['acc-slack'])).toEqual([]);
   });
 });
 

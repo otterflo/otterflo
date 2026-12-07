@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
+  approvePage,
   defaultSourceSettings,
   exportParts,
+  INSTALLED_RUNNER,
+  installCommand,
   passwordEnvFor,
   setupLines,
   setupScript,
@@ -108,5 +111,23 @@ describe("the sources file", () => {
   it("is in the runner's data folder", () => {
     expect(sourcesFilePath("macos")).toBe("~/.otterflo-runner/sources.json");
     expect(sourcesFilePath("docker")).toBe("/var/lib/otterflo-runner/sources.json");
+  });
+});
+
+describe("the one command that installs a runner on a server", () => {
+  it("fetches the install script from the server that serves the web app", () => {
+    expect(installCommand("https://app.otterflo.com")).toBe("curl -fsSL https://app.otterflo.com/install/runner | sh");
+    expect(installCommand("https://otterflo.acme.example/")).toBe("curl -fsSL https://otterflo.acme.example/install/runner | sh");
+  });
+
+  it("names the page that approves the runner's code, as a person types it", () => {
+    expect(approvePage("https://app.otterflo.com")).toBe("app.otterflo.com/runner");
+    expect(approvePage("http://app.otterflo.localhost:4300/")).toBe("app.otterflo.localhost:4300/runner");
+  });
+
+  it("keeps the installed runner's sources file and settings where the script puts them", () => {
+    expect(INSTALLED_RUNNER.sourcesFile).toBe(sourcesFilePath("docker"));
+    expect(INSTALLED_RUNNER.envFile).toBe("/etc/otterflo-runner/env");
+    expect(INSTALLED_RUNNER.restart).toBe("sudo systemctl restart otterflo-runner");
   });
 });

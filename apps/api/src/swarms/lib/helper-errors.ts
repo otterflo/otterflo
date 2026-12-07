@@ -21,6 +21,7 @@ export const HELPER_ERROR_CODES = [
   'not_found',
   'ended',
   'stopped_by_person',
+  'busy',
 ] as const satisfies readonly ErrorCode[];
 export type HelperErrorCode = (typeof HELPER_ERROR_CODES)[number];
 
@@ -46,6 +47,7 @@ const STATUS: Record<HelperErrorCode, number> = {
   not_found: 404,
   ended: 409,
   stopped_by_person: 409,
+  busy: 429,
 };
 
 /** An error of a helper tool, with its contract code. */

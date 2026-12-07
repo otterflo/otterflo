@@ -76,6 +76,13 @@ export class FileComment {
   @Column({ type: 'jsonb', nullable: true })
   authorAgent: { id: string; name: string } | null;
 
+  /**
+   * The run whose token wrote it (contracts/design.md, "Comments"), so screens can say which run
+   * started its agent. Null for people's, API keys', connected agents' and older comments.
+   */
+  @Column({ type: 'uuid', nullable: true })
+  runId: string | null;
+
   /** Root comments: when the thread was resolved, and by whom. */
   @Column({ type: 'timestamptz', nullable: true })
   resolvedAt: Date | null;

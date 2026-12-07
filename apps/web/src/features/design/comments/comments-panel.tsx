@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
@@ -26,7 +25,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { OpenLink } from "@/shell/open-link";
 import { PersonMark, useNow } from "@/features/tasks/task-bits";
 import type { DesignApi } from "../extensions";
 import { findNode } from "../live-data/live-bits";
@@ -51,6 +50,7 @@ import {
   type ThreadFilter,
 } from "./threads";
 import { updateCommentsUi, useCommentsUi } from "./ui-state";
+import { readLead } from "@/features/swarms/activity";
 
 const FILTER_LABELS: Record<ThreadFilter, string> = { all: "Open and resolved", open: "Open", resolved: "Resolved" };
 
@@ -277,7 +277,7 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <div className="flex items-center gap-1.5">
           <span className="truncate text-xs font-semibold text-foreground">{comment.agent?.name ?? comment.author.name}</span>
-          {comment.agent ? <span className="truncate text-2xs text-muted-foreground">for {comment.author.name.split(/\s+/)[0]}</span> : null}
+          {comment.agent ? <span className="truncate text-2xs text-muted-foreground">{agentFor(comment)}</span> : null}
           {comment.editedAt ? <span className="text-2xs text-muted-foreground">edited</span> : null}
           {comment.parentId ? (
             <span className="ml-auto hidden group-hover/message:flex group-focus-within/message:flex">
@@ -287,14 +287,25 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
         </div>
         <CommentBody comment={comment} nameOf={nameOf} />
         {chatId ? (
-          <Link {...at.chat({ id: chatId })} className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline">
+          // The agent's chat, where it opens (shell/open-item.ts): beside the design in Files, else in Chats.
+          <OpenLink
+            item={{ kind: "chat", chat: { id: chatId } }}
+            className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline"
+          >
             Open the chat
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} className="size-3" />
-          </Link>
+          </OpenLink>
         ) : null}
       </div>
     </div>
   );
+}
+
+/** "for Alex", or "started by Claude Code for Alex" for an agent another agent started (features/swarms). */
+function agentFor(comment: DesignComment): string {
+  const lead = readLead(comment.lead);
+  const first = comment.author.name.split(/\s+/)[0];
+  return lead ? `started by ${lead.name} for ${first}` : `for ${first}`;
 }
 
 /** Delete, for the comment's author. */

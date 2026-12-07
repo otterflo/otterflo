@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'node:crypto';
-import { Body, Controller, Get, Header, HttpCode, Param, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { Public } from '../../auth/decorators/public.decorator.js';
@@ -57,12 +57,14 @@ export class GithubInternalController {
   /**
    * A server's run, for the deployment's git proxy to take its tokens (contracts/run-locations.md,
    * "Repos on a server"): while it goes and its runner's lease holds it. The proxy keeps it a minute.
+   * `?scopes=1`: the proxy holds a helper's pushes to its scope, so a helper's repos are listed
+   * (contracts/github.md, "Agents a run starts").
    */
   @Get('remote')
   @Header('Cache-Control', 'no-store')
-  remote(@Req() req: Request, @Param('runId') runId: string): Promise<RemoteGitRunDto> {
+  remote(@Req() req: Request, @Param('runId') runId: string, @Query('scopes') scopes?: string): Promise<RemoteGitRunDto> {
     this.checkServiceToken(req);
-    return this.runs.remoteRun(runId);
+    return this.runs.remoteRun(runId, { scopes: scopes === '1' });
   }
 
   /**

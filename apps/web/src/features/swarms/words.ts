@@ -274,10 +274,15 @@ export function hiddenRowText(team: string): string {
   return team ? `A run in ${team}` : "A run you can't see";
 }
 
+/** Where a helper task was started from: "DEV-12", or "a chat for Alex Morgan". */
+export function startedFromPlace(from: { leadTaskId: string | null; startedFor: string | null }): string {
+  if (from.leadTaskId) return from.leadTaskId;
+  return from.startedFor ? `a chat for ${from.startedFor}` : "a chat";
+}
+
 /** A helper task's line: "Started from DEV-12", or "Started from a chat for Alex Morgan". */
 export function startedFromText(from: { leadTaskId: string | null; startedFor: string | null }): string {
-  if (from.leadTaskId) return `Started from ${from.leadTaskId}`;
-  return from.startedFor ? `Started from a chat for ${from.startedFor}` : "Started from a chat";
+  return `Started from ${startedFromPlace(from)}`;
 }
 
 /** An activity's author: "OpenCode, started by Claude Code for Alex Morgan". */
@@ -323,4 +328,14 @@ export function reviewAllNote(decision: "keep" | "rewind"): string {
 /** "3 on Alex's MacBook Pro, 5 in Otterflo cloud": runs going now, by place. */
 export function placesLine(groups: ReadonlyArray<{ name: string; kind: string; count: number }>): string {
   return groups.map((group) => `${group.count} ${group.kind === "cloud" ? "in" : "on"} ${group.name}`).join(", ");
+}
+
+/**
+ * A lead's row in Usage's top runs: "Started 3 agents · $4.12 in all", what its whole tree cost
+ * beside its own. Null for a run that started none.
+ */
+export function treeCostLine(run: { helpers: number; treeCostCents: number; costCents: number }): string | null {
+  if (!(run.helpers > 0)) return null;
+  const started = `Started ${agentsText(run.helpers)}`;
+  return run.treeCostCents > run.costCents ? `${started} · ${money(run.treeCostCents)} in all` : started;
 }

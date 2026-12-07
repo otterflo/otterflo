@@ -26,6 +26,7 @@ import {
   type FiringPlugin,
   type FiringStatus,
   type GithubFiring,
+  GOING_RUN_SQL,
   LIMITS,
   type NoticeReason,
   type SkipReason,
@@ -241,7 +242,7 @@ export class RoutineFiringService implements OnModuleInit {
     // A suspended workspace's firings are skipped, never failures: the routine isn't turned off for them.
     if (error instanceof AppError && error.code === 'workspace_suspended') return { status: 'skipped', reason: 'suspended', error: error.message };
     // A run that was made but couldn't be queued failed already; the firing names it.
-    const rows: Array<{ id: string }> = await this.dataSource.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 LIMIT 1`, [firingId]);
+    const rows: Array<{ id: string }> = await this.dataSource.query(`SELECT "id" FROM "runs" WHERE "firing_id" = $1 AND "parent_run_id" IS NULL LIMIT 1`, [firingId]);
     if (error instanceof AppError) return { status: 'failed_to_start', error: error.message, runId: rows[0]?.id ?? null };
     this.logger.error(`Firing ${firingId} could not start: ${error instanceof Error ? (error.stack ?? error.message) : String(error)}`);
     return { status: 'failed_to_start', error: 'Something went wrong while starting the run.', runId: rows[0]?.id ?? null };
@@ -270,15 +271,16 @@ export class RoutineFiringService implements OnModuleInit {
     const busy: unknown[] = routine.lanes.length
       ? []
       : await tx.query(
-          `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ('queued', 'running', 'waiting_approval')
-           UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ('queued', 'running', 'waiting_approval')
+          `SELECT 1 FROM "runs" WHERE "routine_id" = $1 AND "status" IN ${GOING_RUN_SQL}
+           UNION ALL SELECT 1 FROM "runs" WHERE $2::uuid IS NOT NULL AND "chat_id" = $2 AND "status" IN ${GOING_RUN_SQL}
            LIMIT 1`,
           [routine.id, routine.action.kind === 'chat' ? routine.chatId : null],
         );
     if (busy.length) throw new Skip('still_running');
+    // The runs its firings started: the agents they started count toward `maxHelpers` instead.
     const today: Array<{ count: number }> = await tx.query(
       `SELECT count(*)::int AS "count" FROM "runs"
-       WHERE "routine_id" = $1 AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
+       WHERE "routine_id" = $1 AND "parent_run_id" IS NULL AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
       [routine.id],
     );
     // Every lane's run counts, and the lanes still waiting to start: all of a firing's lanes fit, or none start.
@@ -540,15 +542,16 @@ export class RoutineFiringService implements OnModuleInit {
   /**
    * How a routine's run ended, counted once per run (the listener can be called again): a
    * finished run starts the count of failures over, a failed one adds to it, a stopped one
-   * changes nothing.
+   * changes nothing. An agent a run started (it carries the run's routine and firing) is its
+   * lead's to judge: only the lead's end counts (contracts/routines.md, "Agents its runs start").
    */
   private async runEnded(event: RunEndedEvent): Promise<void> {
-    const runs: Array<{ routine_id: string | null; firing_id: string | null; error: string | null }> = await this.dataSource.query(
-      `SELECT "routine_id", "firing_id", "error" FROM "runs" WHERE "id" = $1`,
+    const runs: Array<{ routine_id: string | null; firing_id: string | null; error: string | null; parent_run_id: string | null }> = await this.dataSource.query(
+      `SELECT "routine_id", "firing_id", "error", "parent_run_id" FROM "runs" WHERE "id" = $1`,
       [event.runId],
     );
     const run = runs[0];
-    if (!run?.routine_id || !run.firing_id) return;
+    if (!run?.routine_id || !run.firing_id || run.parent_run_id) return;
     let lane = false;
     await this.dataSource.transaction(async (tx) => {
       await lockRoutine(tx, run.routine_id!);

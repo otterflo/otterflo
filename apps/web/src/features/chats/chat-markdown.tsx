@@ -1,13 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useContext, useMemo, type ReactNode } from "react";
 import { teamsQuery } from "@/lib/api/queries";
 import type { WorkspaceSummary } from "@/lib/api/types";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
 import { Markdown } from "@/lib/markdown";
-import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { ancestorsOf } from "@/lib/tree/tree-state";
-import { filesStore } from "@/features/files/files-store";
+import { useOpenItem } from "@/shell/use-open-item";
 import { chatItemParts, itemPlugins } from "./item-cards/chat-items";
 import { type ChatItems, ChatItemsChatContext, ChatItemsContext, useChatItems } from "./item-cards/item-context";
 
@@ -23,27 +20,15 @@ export function ChatMarkdown({ text, className }: { text: string; className?: st
   return <ItemsMarkdown text={text} className={className} workspace={active.workspace} />;
 }
 
-/** How items open from a chat in this workspace: the router, the chat beside files, folders shown in Files. */
+/**
+ * How items open from a chat in this workspace: where shell/open-item.ts says from the activity
+ * the tab shows (the router, the chat beside files, folders shown in Files' tree).
+ */
 function useOwnChatItems(workspace: Pick<WorkspaceSummary, "id" | "slug">): ChatItems {
-  const navigate = useNavigate();
-  const session = useWorkspaceStorage();
+  const opener = useOpenItem();
   const chatId = useContext(ChatItemsChatContext);
   const place = useMemo(() => ({ origin: globalThis.location?.origin ?? "", slug: workspace.slug }), [workspace.slug]);
-  return useMemo<ChatItems>(
-    () => ({
-      workspaceId: workspace.id,
-      place,
-      chatId,
-      go: (path) => void navigate({ href: path }),
-      revealFolder: (nodeId) => {
-        const tree = session?.tree.getState();
-        const store = filesStore(workspace.id);
-        store.expand([...(tree ? ancestorsOf(tree, nodeId).map((ancestor) => ancestor.id) : []), nodeId]);
-        store.select(nodeId);
-      },
-    }),
-    [workspace.id, place, chatId, navigate, session],
-  );
+  return useMemo<ChatItems>(() => ({ workspaceId: workspace.id, place, chatId, open: opener.perform }), [workspace.id, place, chatId, opener]);
 }
 
 /**

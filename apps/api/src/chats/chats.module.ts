@@ -15,6 +15,8 @@ import { ChatPostsService } from './services/chat-posts.service.js';
 import { ChatSweepService } from './services/chat-sweep.service.js';
 import { ChatToolsService } from './services/chat-tools.service.js';
 import { ChatsService } from './services/chats.service.js';
+import { ChatLeads } from './services/chat-leads.js';
+import { ChatAnswers } from './services/chat-answers.js';
 import { ChatMark } from './entities/chat-mark.entity.js';
 import { ChatMember } from './entities/chat-member.entity.js';
 import { ChatMessage } from './entities/chat-message.entity.js';
@@ -42,8 +44,9 @@ import { Chat } from './entities/chat.entity.js';
   // ChatFilesService: a chat's own files (contracts/product-api.md, "Pasting and dropping files into a message").
   // ChatToolsService: list_chats, read_chat, update_chat and delete_chat on the MCP server (contracts/product-api.md, "Pin, archive and delete").
   // ChatSweepService: finishes deletions (contracts/product-api.md, "Pin, archive and delete").
-  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService, ChatSweepService],
+  // ChatLeads and ChatAnswers: the swarms and decision cards modules set them (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
+  providers: [ChatsService, ChatPostsService, ChatFilesService, ChatToolsService, ChatSweepService, ChatLeads, ChatAnswers],
   // ChatsService: Allow this run sends the refused message (spend/spend-requests.module.ts).
-  exports: [ChatPostsService, ChatsService, ChatFilesService, ChatToolsService],
+  exports: [ChatPostsService, ChatsService, ChatFilesService, ChatToolsService, ChatLeads, ChatAnswers],
 })
 export class ChatsModule {}

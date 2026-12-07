@@ -17,6 +17,7 @@ import type { StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, type TreeState } from "@/lib/tree/tree-state";
 import { useNow } from "@/features/chats/use-now";
+import { SpokenAs } from "@/features/chats/working-word";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { DesignIcon, FileIcon, TeamFolderSquare } from "../file-icon";
 import { FirstRun } from "../first-run";
@@ -27,7 +28,9 @@ import { filesHomeQuery, markHomeSeen, type FilesHome as FilesHomeData, type Hom
 import { CardPreview, type PreviewSource } from "./home-previews";
 import { filterRows, homeCards, homeRows, type HomeActor, type HomeCard, type HomeFile, type HomeRow, type HomeWho } from "./group";
 import { actorName, forWhom, othersText, reasonText, rowAction, runStateView, sinceText, whenText, whereText } from "./reasons";
+import { CommentChip, RowChips } from "./row-chips";
 import { startSeenTimer } from "./seen";
+import { useRunLeads } from "@/features/swarms/run-leads";
 
 /*
  * Files Home (W139; contracts/product-api.md, "Files Home"): what Files shows while no file is
@@ -97,8 +100,11 @@ export function FilesHome() {
   const seen = useHomeSeen(workspace.id);
   const now = useNow(60_000);
   const [who, setWho] = useStoredState<HomeWho>("otterflo.files.home.who", "everyone", isWho);
+  // An agent another agent started says so (features/swarms): its run's lead.
+  const leadOf = useRunLeads(useMemo(() => (home.data?.changes ?? []).map((change) => (change.by.agent ? change.by.runId : null)), [home.data]));
   return (
     <FilesHomeView
+      leadOf={leadOf}
       workspaceName={workspace.name}
       me={me.user.id}
       state={state}
@@ -150,6 +156,8 @@ export interface FilesHomeViewProps {
   onOpen: (file: HomeFile) => void;
   /** Opens a run's review (the run sheet). */
   onReview: (runId: string) => void;
+  /** A run's lead's agent, when another agent started its agent ("OpenCode, started by Claude Code for you"). */
+  leadOf?: (runId: string | null | undefined) => { name: string } | null;
 }
 
 /** Home as it shows: data in, nothing fetched here, so every state can be drawn on its own (`/dev/files-home`). */
@@ -176,7 +184,7 @@ export function FilesHomeView(props: FilesHomeViewProps) {
     return (
       <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {header}
-        <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} />
+        <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} macApp />
       </section>
     );
   }
@@ -192,7 +200,7 @@ export function FilesHomeView(props: FilesHomeViewProps) {
             <JumpBackIn suggestions={home?.suggestions ?? []} me={props.me} since={home?.since ?? null} now={now} source={source} onOpen={props.onSeen} />
             <section aria-labelledby="files-home-since" className="flex flex-col gap-2">
               <div className="flex h-6 shrink-0 items-center gap-2">
-                <h2 id="files-home-since" className="text-sm font-semibold">
+                <h2 id="files-home-since" className="text-sm font-semibold whitespace-nowrap">
                   Since you were here
                 </h2>
                 <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">{home ? sinceText(home.since, now) : null}</span>
@@ -217,7 +225,17 @@ export function FilesHomeView(props: FilesHomeViewProps) {
                 <>
                   <ul aria-label="Changes" className="flex flex-col">
                     {(showAll ? shown : shown.slice(0, FIRST_ROWS)).map((row) => (
-                      <ChangeRow key={row.key} row={row} me={props.me} now={now} byRoot={props.byRoot} onOpen={props.onOpen} onSeen={props.onSeen} onReview={props.onReview} />
+                      <ChangeRow
+                        key={row.key}
+                        row={row}
+                        me={props.me}
+                        now={now}
+                        byRoot={props.byRoot}
+                        onOpen={props.onOpen}
+                        onSeen={props.onSeen}
+                        onReview={props.onReview}
+                        lead={row.actor.kind === "agent" ? (props.leadOf?.(row.run?.id) ?? null) : null}
+                      />
                     ))}
                   </ul>
                   {!showAll && shown.length > FIRST_ROWS ? (
@@ -331,30 +349,6 @@ function ActorMark({ actor }: { actor: HomeActor }) {
   );
 }
 
-function FileChip({ file, onSeen }: { file: HomeFile; onSeen: () => void }) {
-  const icon = file.kind === "design" ? <DesignIcon /> : <FileIcon name={file.name} mediaType={file.mediaType} />;
-  const body = (
-    <>
-      <span className="flex size-3 shrink-0 items-center justify-center [&>svg]:size-3">{icon}</span>
-      <span className={cn("max-w-40 truncate", file.gone && "text-muted-foreground line-through")}>{file.name}</span>
-    </>
-  );
-  const chip = "flex h-5 shrink-0 items-center gap-1 rounded-md border border-border bg-muted px-1.5 text-xs text-foreground";
-  if (file.gone) return <span className={chip}>{body}</span>;
-  return (
-    <Link
-      {...at.file({ id: file.nodeId, name: file.name })}
-      className={cn(chip, "outline-none hover:border-border-focus/60 focus-visible:border-border-focus")}
-      onClick={(event) => {
-        event.stopPropagation();
-        onSeen();
-      }}
-    >
-      {body}
-    </Link>
-  );
-}
-
 function WhereMark({ rootId, byRoot }: { rootId: string; byRoot: ReadonlyMap<string, Team> }) {
   const team = byRoot.get(rootId);
   if (team) return <TeamFolderSquare team={team} size={14} />;
@@ -370,6 +364,7 @@ function ChangeRow({
   onOpen,
   onSeen,
   onReview,
+  lead,
 }: {
   row: HomeRow;
   me: string;
@@ -380,6 +375,8 @@ function ChangeRow({
   /** A link on the row was followed: Home was seen. */
   onSeen: () => void;
   onReview: (runId: string) => void;
+  /** Its run's lead's agent, when another agent started this one. */
+  lead?: { name: string } | null;
 }) {
   const first = row.files[0]!;
   const single = row.files.length === 1;
@@ -395,11 +392,12 @@ function ChangeRow({
     onOpen(first);
   };
 
-  // "Claude Code for you changed plan.md", "Jordan Lee and Sam Taylor edited brief", "Sam Taylor added 6 photos".
+  // "Claude Code for you changed plan.md", "Jordan Carter and Sam Taylor edited brief", "Sam Taylor added 6 photos".
   const summary: ReactNode = (
     <>
       <span className={cn("font-semibold", agent ? "text-agent-foreground" : "text-foreground")}>{actorName(row.actor, me)}</span>
-      {forPerson ? <span className="text-muted-foreground">{` ${forPerson}`}</span> : null}
+      {lead ? <span className="text-muted-foreground">{`, started by ${lead.name}`}</span> : null}
+      {forPerson ? <span className="text-muted-foreground">{` ${forPerson}${lead ? "," : ""}`}</span> : null}
       {others ? ` ${others}` : null}
       {` ${rowAction(row)}`}
       {single ? <span className={cn("font-medium", first.gone && "line-through")}>{` ${first.name}`}</span> : null}
@@ -426,17 +424,8 @@ function ChangeRow({
             {summary}
           </Link>
         )}
-        {!single ? (
-          <span className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-            {row.files.slice(0, 2).map((file) => (
-              <FileChip key={file.nodeId} file={file} onSeen={onSeen} />
-            ))}
-            {row.files.length > 2 ? <span className="shrink-0 text-xs font-medium text-muted-foreground">+{row.files.length - 2}</span> : null}
-          </span>
-        ) : null}
-        {row.comment ? (
-          <span className="flex h-5 min-w-0 items-center truncate rounded-md border border-border bg-muted px-1.5 text-xs text-muted-foreground">“{row.comment.body}”</span>
-        ) : null}
+        {!single ? <RowChips files={row.files} onSeen={onSeen} /> : null}
+        {row.comment ? <CommentChip body={row.comment.body} /> : null}
       </span>
       <span className="hidden w-[196px] shrink-0 items-center gap-1.5 @3xl:flex">
         <WhereMark rootId={first.rootId} byRoot={byRoot} />
@@ -447,7 +436,9 @@ function ChangeRow({
         {state?.kind === "working" ? (
           <>
             <HalftoneSea state="working" size="row" label="An agent is working" />
-            <span className="text-xs font-medium text-tint-foreground">Working</span>
+            <span className="min-w-0 truncate text-xs font-medium text-tint-foreground">
+              <SpokenAs spoken={state.spoken}>{state.text}</SpokenAs>
+            </span>
           </>
         ) : state?.kind === "waiting" ? (
           <>

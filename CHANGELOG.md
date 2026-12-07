@@ -1,5 +1,47 @@
 # Changelog
 
+## [0.20.0](https://github.com/otterflo/otterflo/compare/v0.19.0...v0.20.0) (2026-12-07)
+
+
+### Features
+
+* **agents:** reports, follow-ups, activity lines, notifications and waiting leads ([#86](https://github.com/otterflo/otterflo/issues/86)) ([38b9584](https://github.com/otterflo/otterflo/commit/38b9584b2075bc835f30f7b358501b2efe39ccc6))
+* **swarms:** agents a run starts on a server get their repos, held to their scope ([#84](https://github.com/otterflo/otterflo/issues/84)) ([734feb8](https://github.com/otterflo/otterflo/commit/734feb83452ae62f83a7c2d6cdfd04e56df54e16))
+
+
+### Bug Fixes
+
+* **files:** Home's rows cut cleanly and say the run's otter word; sample people keep plain surnames ([#89](https://github.com/otterflo/otterflo/issues/89)) ([a3ca62e](https://github.com/otterflo/otterflo/commit/a3ca62eddf38dfb0dc5201aa784e315c2370f2c5))
+* **runner:** a helper's push reaches the shared scope rule as git keeps its names ([#85](https://github.com/otterflo/otterflo/issues/85)) ([e76391a](https://github.com/otterflo/otterflo/commit/e76391ac9c2835b54d8b630fac35b639bb073c76))
+* **swarms:** a deleted task stops its agents, checkout paths cut at names, the fake's real heads ([#90](https://github.com/otterflo/otterflo/issues/90)) ([c264067](https://github.com/otterflo/otterflo/commit/c2640679a2e6068b5f8fc24360a20c65e45326b4))
+
+## [0.19.0](https://github.com/otterflo/otterflo/compare/v0.18.0...v0.19.0) (2026-12-07)
+
+
+### Features
+
+* **swarms:** agents a run starts in repos, in routines and on a person's own plan ([#79](https://github.com/otterflo/otterflo/issues/79)) ([fcf629a](https://github.com/otterflo/otterflo/commit/fcf629ac50765af15cccaa0d0525e8016e792159))
+* **swarms:** the agents' tools, decision cards and In flight ([#81](https://github.com/otterflo/otterflo/issues/81)) ([12b07af](https://github.com/otterflo/otterflo/commit/12b07af069605efbe83cde4d752b2e848be818ed))
+
+## [0.18.0](https://github.com/otterflo/otterflo/compare/v0.17.0...v0.18.0) (2026-12-07)
+
+
+### Features
+
+* **agents:** the agents a run starts, in chats, tasks, the Inbox and In flight ([#70](https://github.com/otterflo/otterflo/issues/70)) ([50c13b7](https://github.com/otterflo/otterflo/commit/50c13b73fa51d5822751af62454487a59e4a84e5))
+* **design:** designs open full width in Design, and Files shows a preview ([#74](https://github.com/otterflo/otterflo/issues/74)) ([862b2ff](https://github.com/otterflo/otterflo/commit/862b2ff588a97d1d7be91665cc3fb8fa3019b8df))
+* **files:** Files opens to Home, with Jump back in and Since you were here ([#66](https://github.com/otterflo/otterflo/issues/66)) ([a38a58b](https://github.com/otterflo/otterflo/commit/a38a58b59bb08ab2f50fdafcbea801c653e018da))
+* **files:** the live view: who's here, following, and pages edited together ([#71](https://github.com/otterflo/otterflo/issues/71)) ([3439bfb](https://github.com/otterflo/otterflo/commit/3439bfb3b2f257e8e0f30e64ea0817ac0e27d3af))
+* **plugins:** the Plugins activity's home, plugin pages and the catalog ([#65](https://github.com/otterflo/otterflo/issues/65)) ([a3d1970](https://github.com/otterflo/otterflo/commit/a3d19700e8373480eb4fcc3b152faa3f28937e5d))
+* **runner:** a lead parks while its agents work, and a helper keeps to its scope ([#80](https://github.com/otterflo/otterflo/issues/80)) ([ba67889](https://github.com/otterflo/otterflo/commit/ba6788918d1a5f42fb96373521795e4975c44350))
+* **storage:** presence and pages edited together over GET /v1/live ([#72](https://github.com/otterflo/otterflo/issues/72)) ([f23e0cd](https://github.com/otterflo/otterflo/commit/f23e0cd6dc9588dd2141adb02febd3717ed3b4b2))
+* **swarms:** the supervisor for agents a run starts ([#73](https://github.com/otterflo/otterflo/issues/73)) ([86ef0ee](https://github.com/otterflo/otterflo/commit/86ef0ee9ba40234cf3829878ba5e5e8f7cdaeefa))
+
+
+### Bug Fixes
+
+* **routines:** routine_notices keeps its six reasons, so the schema matches ([#77](https://github.com/otterflo/otterflo/issues/77)) ([874e7a5](https://github.com/otterflo/otterflo/commit/874e7a516c3447158c461677f8ff2fe97455212f))
+
 ## [0.17.0](https://github.com/otterflo/otterflo/compare/v0.16.0...v0.17.0) (2026-12-06)
 
 

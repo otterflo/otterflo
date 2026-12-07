@@ -31,6 +31,8 @@ describe('chats and messages (e2e)', () => {
       pinned: false,
       archived: false,
       canDelete: true,
+      // Not a lead that stays (contracts/agent-swarms.md, "A lead that stays").
+      lead: null,
     });
     const titled = await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({ title: 'Launch plan' }).expect(201);
     expect(titled.body.title).toBe('Launch plan');
@@ -56,9 +58,10 @@ describe('chats and messages (e2e)', () => {
       attachments: [{ nodeId }],
       author: { userId: owner.userId, agent: null, name: 'Alex Morgan' },
       runId: null,
-      // A person's message: no source or model (contracts/product-api.md, "Chats").
+      // A person's message: no source, model or report (contracts/product-api.md, "Chats").
       source: null,
       model: null,
+      report: null,
       createdAt: expect.any(String),
     });
     await owner.agent.post(`/v1/chats/${untitled.body.id}/messages`).send({ content: 'And the budget.' }).expect(201);

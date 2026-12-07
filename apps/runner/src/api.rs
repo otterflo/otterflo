@@ -217,8 +217,10 @@ pub trait Api: Send + Sync {
         Ok(())
     }
     /// A server's run, for the deployment's git proxy to take its tokens
-    /// (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md, "Repos on a
-    /// server"): `404` for any run that isn't a server's, `409` once it ended. Never log it.
+    /// (`GET /internal/runs/:runId/github/remote?scopes=1`, contracts/run-locations.md, "Repos
+    /// on a server"): `404` for any run that isn't a server's, `409` once it ended. `scopes=1`
+    /// says the proxy holds a helper's pushes to its scope, so the API lists a helper's repos
+    /// (contracts/github.md, "Agents a run starts"). Never log it.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let _ = run_id;
         Err(ApiError {
@@ -227,13 +229,16 @@ pub trait Api: Send + Sync {
         })
     }
     /// A push of a server's run that asks (`POST /internal/runs/:runId/github/push-approval`): the
-    /// same `git_push` card in its person's Inbox, held until they answer or it expires.
+    /// same `git_push` card in its person's Inbox, held until they answer or it expires. `pushed`: a
+    /// helper's push's own files, as the proxy checked them against its scope, which the API checks
+    /// again (contracts/github.md, "Agents a run starts").
     async fn git_push_approval(
         &self,
         run_id: &str,
         request: &crate::harness::ApprovalRequest,
-    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
-        let _ = (run_id, request);
+        pushed: Option<&[String]>,
+    ) -> Result<PushAnswer, ApiError> {
+        let _ = (run_id, request, pushed);
         Err(ApiError {
             status: 501,
             message: "This runner's API doesn't hold servers' pushes.".into(),
@@ -300,6 +305,10 @@ pub struct RemoteGitRun {
     /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None: no rule, so Allowed.
     #[serde(default)]
     pub git_push: Option<String>,
+    /// A helper's scope, as its context's `swarm.helper.scope` has it (contracts/github.md,
+    /// "Agents a run starts"): the proxy holds its pushes to it. None for any other run.
+    #[serde(default)]
+    pub helper_scope: Option<crate::protocol::HelperScope>,
     #[serde(default)]
     pub repos: Vec<crate::git_proxy::RepoContext>,
 }
@@ -320,6 +329,7 @@ impl std::fmt::Debug for RemoteGitRun {
             .field("run_id", &self.run_id)
             .field("runner_id", &self.runner_id)
             .field("git_push", &self.git_push)
+            .field("helper_scope", &self.helper_scope)
             .field("repos", &self.repos)
             .finish()
     }
@@ -328,6 +338,38 @@ impl std::fmt::Debug for RemoteGitRun {
 /// How long the git proxy waits for a push's card: the API holds it up to
 /// MCP_APPROVAL_TIMEOUT_SECONDS (at most 540).
 pub const PUSH_APPROVAL_WAIT: Duration = Duration::from_secs(11 * 60);
+
+/// The API's answer about a server's push that asks (`POST …/github/push-approval`).
+#[derive(Clone, Debug)]
+pub struct PushAnswer {
+    pub decision: crate::harness::ApprovalDecision,
+    /// Otterflo refused the push itself, asking nobody (contracts/github.md, "Agents a run
+    /// starts"): `scope`, a helper's push outside its scope. Its `message` is the refusal, never a
+    /// person's answer. None: a person answered, or nobody did in time.
+    pub refused: Option<String>,
+}
+
+/// The most of a helper's push's own files sent with its card: names past either limit are
+/// counted, not listed, and the API refuses a push it can't check whole (`PUSHED_FILES` in the
+/// API's `github-types.ts`).
+pub const PUSHED_FILES_MAX: usize = 20_000;
+/// Their names, in bytes in all: well under the API's body limit.
+pub const PUSHED_FILES_BYTES: usize = 4 * 1024 * 1024;
+
+/// The first of a helper's push's own files that fit in `PUSHED_FILES_MAX` names and
+/// `PUSHED_FILES_BYTES` of them: the rest are counted, not listed.
+fn listed_files(files: &[String]) -> &[String] {
+    let mut bytes = 0;
+    let fit = files
+        .iter()
+        .take(PUSHED_FILES_MAX)
+        .take_while(|file| {
+            bytes += file.len();
+            bytes <= PUSHED_FILES_BYTES
+        })
+        .count();
+    &files[..fit]
+}
 
 pub struct ApiClient {
     base_url: String,
@@ -692,10 +734,14 @@ impl Api for ApiClient {
             .map_err(|(error, _)| error)
     }
 
-    /// A server's run for the git proxy, tried again while the API is down.
+    /// A server's run for the git proxy, tried again while the API is down. `scopes=1`: this
+    /// proxy holds a helper's pushes to its scope.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let bytes = self
-            .retrying(reqwest::Method::GET, &self.path(run_id, "/github/remote"))
+            .retrying(
+                reqwest::Method::GET,
+                &self.path(run_id, "/github/remote?scopes=1"),
+            )
             .await?;
         serde_json::from_slice(&bytes).map_err(|_| ApiError {
             status: 502,
@@ -709,7 +755,8 @@ impl Api for ApiClient {
         &self,
         run_id: &str,
         request: &crate::harness::ApprovalRequest,
-    ) -> Result<crate::harness::ApprovalDecision, ApiError> {
+        pushed: Option<&[String]>,
+    ) -> Result<PushAnswer, ApiError> {
         #[derive(Deserialize)]
         struct Held {
             decision: Decision,
@@ -717,17 +764,25 @@ impl Api for ApiClient {
             message: Option<String>,
             #[serde(default)]
             expired: bool,
+            #[serde(default)]
+            refused: Option<String>,
         }
         let url = format!(
             "{}{}",
             self.base_url,
             self.path(run_id, "/github/push-approval")
         );
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "title": request.title,
             "details": request.details,
             "input": request.input,
         });
+        // A helper's push: its own files as the proxy checked them, for the API's own check
+        // (contracts/github.md, "Agents a run starts"). As many as fit, and how many in all.
+        if let Some(files) = pushed {
+            body["pushedFiles"] = serde_json::json!(listed_files(files));
+            body["pushedFileCount"] = serde_json::json!(files.len());
+        }
         let sent = self
             .http
             .post(&url)
@@ -759,10 +814,13 @@ impl Api for ApiClient {
             status: 502,
             message: "The API's answer about a push can't be read.".into(),
         })?;
-        Ok(crate::harness::ApprovalDecision {
-            decision: held.decision,
-            message: held.message,
-            expired: held.expired,
+        Ok(PushAnswer {
+            decision: crate::harness::ApprovalDecision {
+                decision: held.decision,
+                message: held.message,
+                expired: held.expired,
+            },
+            refused: held.refused.filter(|_| held.decision == Decision::Deny),
         })
     }
 
@@ -1012,6 +1070,123 @@ mod tests {
                 ("/v1/runner/runs/r-2/github/branches".to_string(), body),
             ]
         );
+    }
+
+    /// contracts/github.md, "Agents a run starts": the deployment's git proxy asks about a
+    /// server's run saying it holds a helper's pushes to its scope (`scopes=1`), and reads the
+    /// helper's scope beside its repos.
+    #[tokio::test]
+    async fn asks_about_a_servers_run_as_a_proxy_that_holds_helpers_to_their_scope() {
+        let heard: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(uri.to_string());
+                (
+                    axum::http::StatusCode::OK,
+                    serde_json::json!({
+                        "runId": "r-1", "runnerId": "n-1", "workspaceId": "ws-1",
+                        "agent": { "id": "opencode", "name": "OpenCode" },
+                        "person": { "userId": "u-1", "name": "Alex Morgan" },
+                        "gitPush": null,
+                        "helperScope": { "write": ["/Engineering/app/src/pricing"], "shared": [] },
+                        "repos": [],
+                    })
+                    .to_string(),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let run = ApiClient::new(&url, "t")
+            .unwrap()
+            .git_remote_run("r-1")
+            .await
+            .unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["/internal/runs/r-1/github/remote?scopes=1"]
+        );
+        assert_eq!(
+            run.helper_scope.unwrap().write,
+            ["/Engineering/app/src/pricing"]
+        );
+    }
+
+    /// contracts/github.md, "Agents a run starts": a helper's push's card goes with the files the
+    /// proxy checked (`pushedFiles`, as many as fit, and `pushedFileCount`, all of them); any other
+    /// push's without. The answer says when Otterflo refused it itself (`refused`).
+    #[tokio::test]
+    async fn holds_a_push_with_a_helpers_own_files_and_reads_who_refused_it() {
+        let heard: Arc<std::sync::Mutex<Vec<serde_json::Value>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |body: String| {
+            let seen = seen.clone();
+            async move {
+                let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+                let refused = body.get("pushedFiles").is_some();
+                seen.lock().unwrap().push(body);
+                let answer = if refused {
+                    serde_json::json!({ "decision": "deny", "message": "it changes files outside this helper's scope: README.md (it may change only src). Say what else needs changing in your summary", "expired": false, "refused": "scope" })
+                } else {
+                    serde_json::json!({ "decision": "deny", "message": "Not yet.", "expired": false })
+                };
+                (axum::http::StatusCode::OK, answer.to_string())
+            }
+        });
+        // The API takes bodies up to 10 MB; axum's own default is 2 MB.
+        let app = app.layer(axum::extract::DefaultBodyLimit::max(10 * 1024 * 1024));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let api = ApiClient::new(&url, "t").unwrap();
+        let request = crate::harness::ApprovalRequest {
+            tool: "git_push".into(),
+            title: "Push 1 commit to otterflo/DEV-13-pricing".into(),
+            details: "OpenCode wants to push 1 commit to acme/app on GitHub.".into(),
+            input: serde_json::json!({ "repo": "acme/app", "files": ["README.md", "src/a.ts"] }),
+        };
+
+        let files = vec!["src/a.ts".to_string(), "README.md".to_string()];
+        let answer = api
+            .git_push_approval("r-1", &request, Some(&files))
+            .await
+            .unwrap();
+        assert_eq!(answer.refused.as_deref(), Some("scope"));
+        assert_eq!(answer.decision.decision, Decision::Deny);
+        let answer = api.git_push_approval("r-1", &request, None).await.unwrap();
+        assert_eq!(answer.refused, None);
+        assert_eq!(answer.decision.message.as_deref(), Some("Not yet."));
+
+        // More than fit: the first ones listed, all of them counted.
+        let many: Vec<String> = (0..PUSHED_FILES_MAX + 5)
+            .map(|n| format!("src/{n}.ts"))
+            .collect();
+        api.git_push_approval("r-1", &request, Some(&many))
+            .await
+            .unwrap();
+        let long: Vec<String> = (0..20)
+            .map(|n| format!("src/{n}-{}", "x".repeat(PUSHED_FILES_BYTES / 10)))
+            .collect();
+        api.git_push_approval("r-1", &request, Some(&long))
+            .await
+            .unwrap();
+
+        let heard = heard.lock().unwrap().clone();
+        assert_eq!(heard[0]["pushedFiles"], serde_json::json!(files));
+        assert_eq!(heard[0]["pushedFileCount"], 2);
+        assert_eq!(heard[0]["input"], request.input);
+        assert!(heard[1].get("pushedFiles").is_none());
+        assert!(heard[1].get("pushedFileCount").is_none());
+        assert_eq!(
+            heard[2]["pushedFiles"].as_array().unwrap().len(),
+            PUSHED_FILES_MAX
+        );
+        assert_eq!(heard[2]["pushedFileCount"], PUSHED_FILES_MAX + 5);
+        assert_eq!(heard[3]["pushedFiles"].as_array().unwrap().len(), 9);
+        assert_eq!(heard[3]["pushedFileCount"], 20);
     }
 
     #[test]

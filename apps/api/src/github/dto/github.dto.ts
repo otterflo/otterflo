@@ -1,8 +1,8 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsObject, IsOptional, IsString, IsUUID, Length, Matches, MaxLength, Min, ValidateIf } from 'class-validator';
 import { Trim } from '../../common/dto/common.dto.js';
 import { type ActsAs, GITHUB_PROVIDERS, type GithubProviderId } from '../lib/github-provider.js';
-import { MOUNT_STATUSES, type MountStatus, PR_STATES, type PullRequestState, WATCH_STOPS, type WatchStop } from '../lib/github-types.js';
+import { MOUNT_STATUSES, type MountStatus, PR_STATES, PUSHED_FILES, type PullRequestState, WATCH_STOPS, type WatchStop } from '../lib/github-types.js';
 import { CheckDto } from './repo-reads.dto.js';
 
 // --- requests -----------------------------------------------------------------------------------
@@ -458,7 +458,19 @@ export class RemoteGitRunDto {
   @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it asks." })
   gitPush: string | null;
 
-  @ApiProperty({ type: Object, isArray: true, description: "The context's `repos`." })
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    example: { write: ['/Engineering/app/src/pricing'], shared: [] },
+    description: "A helper's scope, as its context's `swarm.helper.scope` has it: the proxy holds its pushes to it. Null for any other run.",
+  })
+  helperScope: { write: string[]; shared: string[] } | null;
+
+  @ApiProperty({
+    type: Object,
+    isArray: true,
+    description: "The context's `repos`. A helper's run lists them only when the proxy asks with `?scopes=1`, saying it holds a helper's pushes to its scope.",
+  })
   repos: unknown[];
 }
 
@@ -477,6 +489,24 @@ export class PushApprovalRequestDto {
   @ApiProperty({ type: Object, description: 'As the proxy sends it for its own runs: repo, branch, baseBranch, commits, files, forced…' })
   @IsObject()
   input: Record<string, unknown>;
+
+  @ApiProperty({
+    required: false,
+    type: [String],
+    description: `A helper's push only: every file the push's own commits change, a merge commit's with what it changes itself, as the proxy checked them against its scope (never the branch's diff), at most ${PUSHED_FILES.max} of them. Missing for a helper's push: refused.`,
+  })
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(PUSHED_FILES.max)
+  @IsString({ each: true })
+  @MaxLength(PUSHED_FILES.nameLength, { each: true })
+  pushedFiles?: string[];
+
+  @ApiProperty({ required: false, description: 'How many files the push changes in all: more than `pushedFiles` lists, it is refused.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  pushedFileCount?: number;
 }
 
 export class PushApprovalDto {
@@ -488,4 +518,11 @@ export class PushApprovalDto {
 
   @ApiProperty({ description: 'Nobody answered in time (`decision` is deny).' })
   expired: boolean;
+
+  @ApiProperty({
+    required: false,
+    enum: ['scope'],
+    description: "Otterflo refused the push itself, asking nobody: `scope`, a helper's push outside its scope (or one whose files can't be checked). `message` is the refusal in the proxy's words. Left out when a person answered or nobody did in time.",
+  })
+  refused?: 'scope';
 }

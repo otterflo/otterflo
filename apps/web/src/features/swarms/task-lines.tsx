@@ -1,23 +1,23 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { HierarchySquare01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { OpenLink } from "@/shell/open-link";
 import { activityQuery } from "@/features/tasks/queries";
 import type { Task, TaskSummary } from "@/features/tasks/types";
 import { leadRunQuery, tasksOfQuery } from "./api";
 import { runSwarmFields } from "./parse";
-import { startedFromText } from "./words";
+import { startedFromPlace } from "./words";
 
 /*
  * A task's place in a tree of agents ("What people see", a helper's task page): an agent's task
  * says "Started from DEV-12" (or "Started from a chat for Alex Morgan") with its lead's agent and
- * state; a task lead's page lists "Agents it started", their tasks with their states. The tasks
- * themselves are ordinary tasks, on the board like any.
+ * state, in its Properties panel; a task lead's page lists "Agents it started", their tasks with
+ * their states, under its description. The tasks themselves are ordinary tasks, on the board
+ * like any.
  */
 
 type Data = Record<string, unknown>;
@@ -72,42 +72,60 @@ export function leadStateWord(status: string | null | undefined): string | null 
   }
 }
 
-export function StartedFromView({ of, leadState }: { of: HelperOf; leadState: string | null }) {
-  const text = startedFromText({ leadTaskId: of.leadTaskId, startedFor: of.startedFor });
+/**
+ * "Started from" in an agent's task's Properties panel: the lead's task ("DEV-12", with its
+ * title) or "a chat for Alex Morgan", then the lead's agent and its state. Plain text, like
+ * "Created by": nobody changes it.
+ */
+export function StartedFromView({ of, leadState, className }: { of: HelperOf; leadState: string | null; className?: string }) {
   const working = leadState === "Working" || leadState === "Waiting for its agents";
   return (
-    <span className="flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground">
-      <HugeiconsIcon icon={HierarchySquare01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
-      {of.leadTaskId ? (
-        <Link {...at.task({ id: of.leadTaskId, title: of.parent?.title ?? null })} className="shrink-0 text-foreground outline-none hover:underline focus-visible:underline">
-          {text}
-        </Link>
-      ) : (
-        <span className="shrink-0 text-foreground">{text}</span>
-      )}
-      {of.parent?.title ? <span className="truncate">{of.parent.title}</span> : null}
-      {of.leadAgent ? <span className="shrink-0">· {of.leadAgent}</span> : null}
-      {leadState ? (
-        <span className={cn("flex shrink-0 items-center gap-1", working ? "text-tint-foreground" : "")}>
-          · {working ? <HalftoneSea state="working" size="glyph" /> : null}
-          {leadState}
+    <div className={cn("flex min-w-0 flex-col gap-1 text-xs text-muted-foreground", className)}>
+      <span>Started from</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <HugeiconsIcon icon={HierarchySquare01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
+        {of.leadTaskId ? (
+          // Where it opens from the panel's place (shell/open-item.ts): its task page in Files, else Tasks.
+          <OpenLink item={{ kind: "task", id: of.leadTaskId, title: of.parent?.title ?? null }} className="shrink-0 text-foreground outline-none hover:underline focus-visible:underline">
+            {of.leadTaskId}
+          </OpenLink>
+        ) : (
+          <span className="truncate text-foreground">{startedFromPlace(of)}</span>
+        )}
+        {of.parent?.title ? <span className="truncate">{of.parent.title}</span> : null}
+      </span>
+      {/*
+        The lead's agent and its state, under the task (past the 14px icon and its gap). A long
+        state wraps whole; a working lead's sea stands between the two, so no dot is left hanging.
+      */}
+      {of.leadAgent || leadState ? (
+        <span className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 pl-5">
+          {of.leadAgent ? <span className="min-w-0 truncate">{of.leadAgent}</span> : null}
+          {of.leadAgent && leadState && !working ? <span className="shrink-0">·</span> : null}
+          {leadState ? (
+            <span className={cn("flex shrink-0 items-center gap-1 whitespace-nowrap", working ? "text-tint-foreground" : "")}>
+              {working ? <HalftoneSea state="working" size="glyph" /> : null}
+              {leadState}
+            </span>
+          ) : null}
         </span>
       ) : null}
-    </span>
+    </div>
   );
 }
 
 /**
  * "Started from DEV-12" on an agent's task, with its lead's agent and state. `helperOf.runId` is
  * the agent's own run; its `helper.lead` names the lead's run, whose status is the lead's state.
+ * Nothing for a task no lead started.
  */
-export function StartedFromLine({ task }: { task: Task }) {
+export function StartedFromLine({ task, className }: { task: object; className?: string }) {
   const of = helperOfTask(task);
   const own = useQuery({ ...leadRunQuery(of?.runId ?? ""), enabled: Boolean(of?.runId) });
   const leadRunId = own.data ? runSwarmFields(own.data).helper?.lead.runId : null;
   const lead = useQuery({ ...leadRunQuery(leadRunId ?? ""), enabled: Boolean(leadRunId) });
   if (!of) return null;
-  return <StartedFromView of={of} leadState={leadStateWord(lead.data?.status)} />;
+  return <StartedFromView of={of} leadState={leadStateWord(lead.data?.status)} className={className} />;
 }
 
 /** How an agent's task is doing: working while its run goes, else its status. */
@@ -143,9 +161,12 @@ export function AgentsItStartedView({ tasks }: { tasks: readonly TaskSummary[] }
               <TaskStatusIcon status={task.status ?? "todo"} className="size-3.5 shrink-0" />
               <span className="w-16 shrink-0 truncate text-xs text-muted-foreground tabular-nums">{task.id}</span>
               {task.id ? (
-                <Link {...at.task({ id: task.id, title: task.title })} className="min-w-0 flex-1 truncate text-sm text-foreground outline-none hover:underline focus-visible:underline">
+                <OpenLink
+                  item={{ kind: "task", id: task.id, title: task.title, file: task.nodeId ? { id: task.nodeId, name: task.path.split("/").pop() ?? null } : undefined }}
+                  className="min-w-0 flex-1 truncate text-sm text-foreground outline-none hover:underline focus-visible:underline"
+                >
                   {task.title}
-                </Link>
+                </OpenLink>
               ) : (
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{task.title}</span>
               )}

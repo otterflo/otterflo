@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
@@ -6,24 +5,23 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { TaskDone01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, pathIn } from "@/lib/links";
-import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ChatItemsProvider } from "@/features/chats/chat-markdown";
-import { nodeTarget } from "@/features/files/open-node";
 import { openHere } from "@/features/chats/item-cards/item-card";
 import { useNow } from "@/features/chats/use-now";
 import { useRunsStore } from "@/features/chats/use-runs";
 import { NameText } from "@/features/chats/work-line";
 import { WorkingWord } from "@/features/chats/working-word";
 import { activityItemClass } from "@/shell/activity-bar";
+import type { OpenItem } from "@/shell/open-item";
+import { useOpenItem } from "@/shell/use-open-item";
 import { KeepAllButtons, ReviewFileRow, RunKindIcon, SectionHeading, WaitingLine } from "./run-bits";
 import { reviewGroupLabel } from "./run-names";
 import { openRunSheet } from "./run-sheet-store";
-import { costLabel, elapsedLabel, openOf, placeLabel, reviewBadge, runningBadge, runningItemKind, runningSummary, summaryLine, type RunningBadge, type RunningRow, type RunningSummary } from "./running";
+import { costLabel, elapsedLabel, leadWaitLine, openOf, placeLabel, reviewBadge, runningBadge, runningItemKind, runningSummary, summaryLine, type RunningBadge, type RunningRow, type RunningSummary } from "./running";
 import type { ReviewFile, ReviewGroup } from "./to-review";
 import { useReviewActions, useToReview } from "./use-review";
 import { useRunning } from "./use-running";
+import { LeadStopDialog } from "@/features/swarms/stop-confirm";
 
 /*
  * Every working agent, from anywhere (the activity bar's "Running", above help and the workspace
@@ -128,7 +126,9 @@ export function RunningPopoverView({ rows, groups, now, onOpen, hrefOf, fileHref
  * on their own.
  */
 export function RunningRowView({ row, now, onOpen, onStop, href }: { row: RunningRow; now: number; onOpen: () => void; onStop: () => void; href?: string }) {
-  const meta = [row.agentName, placeLabel(row.place), elapsedLabel(row.startedAt, now), costLabel(row.costUsd)].filter(Boolean).join(" · ");
+  // A lead waiting for the agents it started: its clock is stopped, and its line says how many go.
+  const leadWait = leadWaitLine(row);
+  const meta = [row.agentName, placeLabel(row.place), leadWait ? null : elapsedLabel(row.startedAt, now), costLabel(row.costUsd)].filter(Boolean).join(" · ");
   // The row's link covers it (`after:`); the step's own links sit above that.
   const opener = "min-w-0 truncate text-left text-sm font-medium text-foreground no-underline outline-none after:absolute after:inset-0 after:rounded-lg";
   return (
@@ -158,6 +158,12 @@ export function RunningRowView({ row, now, onOpen, onStop, href }: { row: Runnin
             <span className="flex min-w-0 items-center gap-1.5">
               <HalftoneSea state="working" size="row" />
               <WaitingLine label={row.waiting.label} dot={false} />
+            </span>
+          ) : leadWait ? (
+            // Its agents work while it waits: the sea, and how many of them go.
+            <span className="flex min-w-0 items-center gap-1.5 text-xs text-tint-foreground" data-lead-waiting="">
+              <HalftoneSea state={row.agents && row.agents.going > 0 ? "working" : "done"} size="row" />
+              <span className="min-w-0 truncate">{leadWait}</span>
             </span>
           ) : (
             <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
@@ -231,6 +237,7 @@ export function runningLabel(summary: RunningSummary): string {
   if (runningItemKind(summary) === "review") return `Review: ${summary.toReview === 1 ? "1 change" : `${summary.toReview} changes`} to review`;
   const parts = [summary.running ? `${summary.running} running` : "Nothing running"];
   if (summary.waiting) parts.push(summary.waiting === 1 ? "1 waits for you" : `${summary.waiting} wait for you`);
+  if (summary.leads) parts.push(summary.leads === 1 ? "1 waits for the agents it started" : `${summary.leads} wait for the agents they started`);
   return `Running: ${parts.join(", ")}`;
 }
 
@@ -249,45 +256,92 @@ export function RunningItemView({ summary, open = false }: { summary: RunningSum
 
 export function RunningActivityItem() {
   const [open, setOpen] = useState(false);
+  // A lead with agents going asks first (features/swarms), in a confirm outside the popover.
+  const [stopLead, setStopLead] = useState<RunningRow | null>(null);
+  const store = useRunsStore();
   const running = useRunning({ watch: open });
   const review = useToReview();
   const summary = runningSummary(running.rows, review.files.length);
+  const leadStop = (
+    <LeadStopDialog
+      runId={stopLead?.id ?? null}
+      leadAgent={stopLead?.agentName ?? ""}
+      going={stopLead?.agents?.going ?? 0}
+      onClose={() => setStopLead(null)}
+      onConfirm={() => (stopLead ? stopRow(store, stopLead) : undefined)}
+    />
+  );
   // Nothing at work and nothing to review: no item. An open popover stays until it closes (Keep
   // all can empty it while it is open).
-  if (runningItemKind(summary) === "hidden" && !open) return null;
+  if (runningItemKind(summary) === "hidden" && !open) return stopLead ? leadStop : null;
   return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger aria-label={runningLabel(summary)} data-active={open ? "" : undefined} className={activityItemClass}>
-        {runningItemKind(summary) === "hidden" ? (
-          // Emptied while open (Keep all): the review mark without a count until it closes.
-          <span className="relative flex h-6 w-6 items-center justify-center">
-            <HugeiconsIcon icon={TaskDone01Icon} strokeWidth={1.5} aria-hidden className="size-6" />
-          </span>
-        ) : (
-          <RunningMark summary={summary} onTint={open} />
-        )}
-        <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">{runningItemKind(summary) === "hidden" ? "Review" : runningItemName(summary)}</span>
-      </PopoverTrigger>
-      <PopoverContent side="right" align="end" sideOffset={8} aria-label="Running" className="w-[400px] p-0">
-        {open ? <RunningPopover rows={running.rows} loading={!running.loaded} onClose={() => setOpen(false)} /> : null}
-      </PopoverContent>
-    </Popover>
+    <>
+      {leadStop}
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger aria-label={runningLabel(summary)} data-active={open ? "" : undefined} className={activityItemClass}>
+          {runningItemKind(summary) === "hidden" ? (
+            // Emptied while open (Keep all): the review mark without a count until it closes.
+            <span className="relative flex h-6 w-6 items-center justify-center">
+              <HugeiconsIcon icon={TaskDone01Icon} strokeWidth={1.5} aria-hidden className="size-6" />
+            </span>
+          ) : (
+            <RunningMark summary={summary} onTint={open} />
+          )}
+          <span className="max-w-full truncate text-[10px] leading-[13px] font-medium">{runningItemKind(summary) === "hidden" ? "Review" : runningItemName(summary)}</span>
+        </PopoverTrigger>
+        <PopoverContent side="right" align="end" sideOffset={8} aria-label="Running" className="w-[400px] p-0">
+          {open ? (
+            <RunningPopover
+              rows={running.rows}
+              loading={!running.loaded}
+              onClose={() => setOpen(false)}
+              onStopLead={(row) => {
+                setOpen(false);
+                setStopLead(row);
+              }}
+            />
+          ) : null}
+        </PopoverContent>
+      </Popover>
+    </>
   );
 }
 
-function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[]; loading: boolean; onClose: () => void }) {
-  const navigate = useNavigate();
+/** Stops a row's run, saying so. */
+function stopRow(store: ReturnType<typeof useRunsStore>, row: RunningRow) {
+  void store
+    .stop(row.id)
+    .then(() => toast(`Stopping ${row.title}`))
+    .catch((error: unknown) => toast.error("Couldn't stop the agent", { description: error instanceof Error ? error.message : undefined }));
+}
+
+function RunningPopover({
+  rows,
+  loading,
+  onClose,
+  onStopLead,
+}: {
+  rows: readonly RunningRow[];
+  loading: boolean;
+  onClose: () => void;
+  /** A lead with agents going: its confirm opens. */
+  onStopLead: (row: RunningRow) => void;
+}) {
   const store = useRunsStore();
   const review = useToReview();
   const actions = useReviewActions();
-  const { workspace } = useActiveWorkspace();
-  const tree = useTreeState();
+  const opener = useOpenItem();
   const now = useNow(1_000, rows.length > 0);
-  const hrefOf = (row: RunningRow) => {
+  // A row's chat or task, opening where it opens from the activity the tab shows (shell/open-item.ts).
+  const itemOf = (row: RunningRow): OpenItem | null => {
     const target = openOf(row);
-    if (target.to === "chat") return pathIn(workspace.slug, at.chat({ id: target.chatId, title: target.title }));
-    if (target.to === "task") return pathIn(workspace.slug, at.task({ id: target.taskId, title: target.title }));
-    return undefined;
+    if (target.to === "chat") return { kind: "chat", chat: { id: target.chatId, title: target.title } };
+    if (target.to === "task") return { kind: "task", id: target.taskId, title: target.title };
+    return null;
+  };
+  const hrefOf = (row: RunningRow) => {
+    const item = itemOf(row);
+    return item ? opener.href(item) : undefined;
   };
   return (
     // A file or task named in a step opens in the app: the popover closes behind it.
@@ -299,26 +353,23 @@ function RunningPopover({ rows, loading, onClose }: { rows: readonly RunningRow[
       now={now}
       loading={loading}
       hrefOf={hrefOf}
-      fileHref={(file) => pathIn(workspace.slug, nodeTarget(tree, file.node))}
+      fileHref={(file) => opener.href({ kind: "node", node: file.node })}
       onOpen={(row) => {
         onClose();
+        const item = itemOf(row);
+        if (item) {
+          opener.open(item);
+          return;
+        }
         const target = openOf(row);
-        if (target.to === "chat") void navigate(at.chat({ id: target.chatId, title: target.title }));
-        else if (target.to === "task") void navigate(at.task({ id: target.taskId, title: target.title }));
-        else openRunSheet({ runId: target.runId, title: target.title, ...(target.path ? { path: target.path } : {}) });
+        if (target.to === "sheet") openRunSheet({ runId: target.runId, title: target.title, ...(target.path ? { path: target.path } : {}) });
       }}
-      onStop={(row) =>
-        void store
-          .stop(row.id)
-          .then(() => toast(`Stopping ${row.title}`))
-          .catch((error: unknown) => toast.error("Couldn't stop the agent", { description: error instanceof Error ? error.message : undefined }))
-      }
+      onStop={(row) => ((row.agents?.going ?? 0) > 0 ? onStopLead(row) : stopRow(store, row))}
       onKeepAll={(files) => actions.keepAll(files)}
       onRewindAll={(files) => void actions.rewindAll(files)}
       onOpenFile={(file) => {
         onClose();
-        // A design's file opens its design in Design (features/files/open-node.ts).
-        void navigate(nodeTarget(tree, file.node));
+        opener.open({ kind: "node", node: file.node });
       }}
     />
     </ChatItemsProvider>

@@ -9,21 +9,25 @@ import {
   CloudIcon,
   Copy01Icon,
   File01Icon,
+  GlobeIcon,
   HugeiconsIcon,
   LockKeyIcon,
+  RefreshIcon,
   ServerStack01Icon,
   Shield01Icon,
   UserIcon,
+  type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useRunners } from "@/features/runners/api";
 import { RunnerMark } from "@/features/runners/runner-mark";
-import { sourcesFilePath, sourcesSnippet, type SourceSettings } from "@/features/runners/setup-commands";
+import { INSTALLED_RUNNER, sourcesFilePath, sourcesSnippet, type SourceSettings } from "@/features/runners/setup-commands";
 import { presenceOf } from "@/features/runners/status";
 import type { Runner } from "@/features/runners/types";
 import { setupScriptQuery, useUpdateSource, type Source } from "./api";
 import { connectionInput, parseConnectionString } from "./connect";
+import type { ConnectFrom, ConnectFromChoice } from "./connect-from";
 import { ConnectionField } from "./connection-form";
 import { queryErrorText } from "./errors";
 import { RUNNER_LOGIN, runnerProblem, sourceRunnerState, type SourceRunnerState } from "./runner-source";
@@ -35,14 +39,17 @@ import { DatabaseTile } from "./source-bits";
  * whose runner was removed or is offline.
  */
 
-export type ConnectFrom = "otterflo" | "runner";
+export type { ConnectFrom } from "./connect-from";
 
-/** W104's two cards: Otterflo keeps the connection, or a runner does and the password stays there. */
-export function ConnectFromCards({ value, onChange }: { value: ConnectFrom; onChange: (next: ConnectFrom) => void }) {
-  const cards: ReadonlyArray<{ id: ConnectFrom; title: string; body: string; icon: typeof CloudIcon; note: typeof LockKeyIcon | null }> = [
-    { id: "otterflo", title: "Otterflo", body: "Otterflo keeps the connection, encrypted", icon: CloudIcon, note: null },
-    { id: "runner", title: "A runner", body: "The password stays on that machine", icon: ServerStack01Icon, note: LockKeyIcon },
-  ];
+const CHOICE_ICONS: Record<ConnectFromChoice["icon"], IconSvgElement> = { cloud: CloudIcon, globe: GlobeIcon, server: ServerStack01Icon };
+
+/**
+ * W104's two cards, in the order `connectFromOffer` gives (./connect-from.ts): Otterflo keeps the
+ * connection, or a runner does and the password stays there. Hosted Otterflo names them for
+ * where the database is, the runner first.
+ */
+export function ConnectFromCards({ choices, value, onChange }: { choices: readonly ConnectFromChoice[]; value: ConnectFrom; onChange: (next: ConnectFrom) => void }) {
+  const cards = choices.map((choice) => ({ ...choice, icon: CHOICE_ICONS[choice.icon], note: choice.lock ? LockKeyIcon : null }));
   return (
     <div role="radiogroup" aria-label="Connect from" className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
       {cards.map((card) => {
@@ -153,27 +160,32 @@ function copy(text: string, what: string) {
 /**
  * The runner's sources file with this database in it (W104): the file's path and Copy, the entry
  * keyed by the source's id, then where the password is and which login it uses. Before the source
- * is saved it has no id: `onSave` saves it, and the id fills in.
+ * is saved it has no id: `onSave` saves it, and the id fills in. `installed`: a runner the one
+ * command installed (hosted Otterflo's way in), with its files where the script puts them and its
+ * password in its settings file, read when it starts.
  */
 export function SourcesSnippet({
   sourceId,
   settings,
   onSave,
   saving = false,
+  installed = false,
 }: {
   sourceId: string | null;
   settings: SourceSettings;
   onSave?: () => void;
   saving?: boolean;
+  installed?: boolean;
 }) {
   const text = sourceId ? sourcesSnippet(sourceId, settings) : "";
   const id = sourceId ?? "…";
+  const path = installed ? INSTALLED_RUNNER.sourcesFile : sourcesFilePath("macos");
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-col overflow-hidden rounded-xl border border-border">
         <div className="flex h-10 items-center gap-2 border-b border-border bg-background pr-1.5 pl-3">
           <HugeiconsIcon icon={File01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{sourcesFilePath("macos")}</code>
+          <code className="min-w-0 flex-1 truncate font-mono text-xs text-foreground">{path}</code>
           {sourceId ? (
             <Button variant="outline" size="sm" shortcut="shift+mod+c" onClick={() => copy(text, "Settings")}>
               <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.75} data-icon="inline-start" className="size-3" />
@@ -207,8 +219,21 @@ export function SourcesSnippet({
       <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <HugeiconsIcon icon={LockKeyIcon} strokeWidth={1.75} aria-hidden className="size-3" />
-          Password in <code className="font-mono text-2xs text-foreground">{settings.passwordEnv}</code> on that machine
+          Password in <code className="font-mono text-2xs text-foreground">{settings.passwordEnv}</code>
+          {installed ? (
+            <>
+              in <code className="font-mono text-2xs text-foreground">{INSTALLED_RUNNER.envFile}</code>
+            </>
+          ) : (
+            "on that machine"
+          )}
         </span>
+        {installed ? (
+          <span className="flex items-center gap-1.5">
+            <HugeiconsIcon icon={RefreshIcon} strokeWidth={1.75} aria-hidden className="size-3" />
+            Then <code className="font-mono text-2xs text-foreground">{INSTALLED_RUNNER.restart}</code>
+          </span>
+        ) : null}
         <span className="flex items-center gap-1.5">
           <HugeiconsIcon icon={UserIcon} strokeWidth={1.75} aria-hidden className="size-3" />
           Login <code className="font-mono text-2xs text-foreground">{settings.user || RUNNER_LOGIN}</code>

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
@@ -7,8 +6,8 @@ import { TreeRow } from "@otterflo/ui/components/tree";
 import { ArrowUpRight01Icon, BubbleChatIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import type { FromChatsToken } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { createStorageClient, type StorageClient } from "@/lib/storage/client";
+import { useOpenItem } from "@/shell/use-open-item";
 import type { StorageNode } from "@/lib/storage/types";
 import { chatsApi } from "@/features/chats/api";
 import { ChatFileCard, useObjectUrl } from "@/features/chats/chat-file-chip";
@@ -125,7 +124,7 @@ export function FromChatsRows({ workspaceId, depth }: { workspaceId: string; dep
 }
 
 function ChatFolderRows({ folder, storage, depth, open, onToggle }: { folder: FromChatsFolder; storage: StorageClient | null; depth: number; open: boolean; onToggle: () => void }) {
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const { chat } = folder;
   const visit = (node: StorageNode, level: number): React.ReactNode => (
     <ChatFileRow key={node.id} node={node} chatId={chat.chatId} chatName={chat.folderName} storage={storage} depth={level}>
@@ -150,7 +149,8 @@ function ChatFolderRows({ folder, storage, depth, open, onToggle }: { folder: Fr
             className="hidden size-4 items-center justify-center rounded-[4px] text-muted-foreground outline-none group-hover/tree-row:flex hover:text-foreground focus-visible:flex"
             onClick={(event) => {
               event.stopPropagation();
-              void navigate(at.chat({ id: chat.chatId, title: chat.title }));
+              // Beside the files, here in Files (shell/open-item.ts).
+              opener.open({ kind: "chat", chat: { id: chat.chatId, title: chat.title } });
             }}
           >
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} className="size-3" />

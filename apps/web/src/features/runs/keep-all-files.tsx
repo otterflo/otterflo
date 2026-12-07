@@ -3,12 +3,11 @@ import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@otterflo/ui/components/popover";
 import { ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
-import { pathIn } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
+import { openingHref, openingOf, useCurrentActivity } from "@/shell/open-item";
 import { openHere } from "@/features/chats/item-cards/item-card";
 import { displayNameAt, fileRoleAt } from "@/features/files/display-name";
 import { NodeIcon } from "@/features/files/node-icon";
-import { nodeTarget } from "@/features/files/open-node";
 import { reviewGroupLabel } from "./run-names";
 import type { ReviewFile, ReviewGroup } from "./to-review";
 
@@ -32,8 +31,9 @@ export function KeepAllFiles({
 }) {
   const count = group.files.length;
   const slug = useContext(ActiveWorkspaceContext)?.workspace.slug;
-  // A design's file links to its design in Design (features/files/open-node.ts).
+  // Each links where it opens from the activity the tab shows (shell/open-item.ts): a design's file to its design.
   const tree = useTreeState();
+  const from = useCurrentActivity();
   const row = "flex h-7 items-center gap-2 rounded-md px-1.5 text-left text-sm text-foreground no-underline outline-none hover:bg-accent focus-visible:bg-accent";
   return (
     <span className="flex items-center gap-0.5">
@@ -67,7 +67,13 @@ export function KeepAllFiles({
                 );
               }
               return slug ? (
-                <a key={file.nodeId} role="listitem" href={pathIn(slug, nodeTarget(tree, file.node))} onClick={(event) => openHere(event, () => onOpenFile(file))} className={row}>
+                <a
+                  key={file.nodeId}
+                  role="listitem"
+                  href={openingHref(slug, openingOf(from, { kind: "node", node: file.node }, { tree }))}
+                  onClick={(event) => openHere(event, () => onOpenFile(file))}
+                  className={row}
+                >
                   {content}
                 </a>
               ) : (

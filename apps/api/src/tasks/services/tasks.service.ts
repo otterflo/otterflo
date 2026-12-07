@@ -40,6 +40,7 @@ import { commentTimeAfter } from '../lib/comment-time.js';
 import { namedTaskWorkspace, onlyWorkspace } from '../lib/task-workspace.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { RunLocationsService } from '../../run-locations/services/run-locations.service.js';
+import { type RunLead, runLeads, withLead } from '../../runs/lib/run-leads.js';
 import { fileRefOf, type ProjectRow, TaskIndexService, type TaskRow } from './task-index.service.js';
 import { basename, dirname, isTaskPath, MAX_TASK_FILE_BYTES, segmentsOf, TASKS_FOLDER, tooLargeMessage } from '../lib/task-paths.js';
 import { storageProblem, type TaskStorage, TaskStorageService } from './task-storage.js';
@@ -110,11 +111,12 @@ const REF_FIELDS: ReadonlySet<string> = new Set(['assignee', 'reviewer']);
 const toAuthorDto = (author: Author | null | undefined): AuthorDto | null =>
   author ? { userId: author.userId, name: author.name, agent: author.agent ?? null } : null;
 
-const toCommentDto = (comment: TaskComment): CommentDto => ({
+/** A comment, its author with its run and that run's lead (`leads`: the leads of the runs in hand). */
+const toCommentDto = (comment: TaskComment, leads: ReadonlyMap<string, RunLead> = new Map()): CommentDto => ({
   id: comment.id,
   taskId: comment.taskId,
   content: comment.content,
-  author: { userId: comment.authorUserId ?? '', name: comment.authorName, agent: comment.authorAgent },
+  author: withLead({ userId: comment.authorUserId ?? '', name: comment.authorName, agent: comment.authorAgent }, comment.runId, leads),
   createdAt: comment.createdAt,
 });
 
@@ -338,17 +340,25 @@ export class TasksService {
       const placed = await this.runLocations.fieldsFor(ran);
       // Versions a fix run saved say so (contracts/agent-runs.md, "Fix with agent").
       const fixes = await this.fixRunsAmong(versions.map((v) => v.createdBy.runId));
+      // Which runs another run started, for "OpenCode, started by Claude Code for Alex Morgan" (contracts/tasks-api.md, "Shapes").
+      const leads = await runLeads(
+        (sql, params) => this.comments.manager.query(sql, params),
+        [...versions.map((v) => v.createdBy.runId), ...comments.map((c) => c.runId), ...ran.map((run) => run.id)],
+      );
       const items: ActivityItemDto[] = [
         ...versions.map((v) => ({
           type: 'version' as const,
           at: new Date(v.createdAt),
-          by: toAuthorDto(v.createdBy)!,
+          by: withLead(toAuthorDto(v.createdBy)!, v.createdBy.runId, leads),
           version: v.version,
           restoredFrom: v.restoredFrom ?? null,
           ...(v.createdBy.runId && fixes.has(v.createdBy.runId) ? { fixed: true } : {}),
           changes: null as ChangeDto[] | null,
         })),
-        ...comments.map((c) => ({ type: 'comment' as const, at: c.createdAt, by: toCommentDto(c).author, comment: toCommentDto(c) })),
+        ...comments.map((c) => {
+          const comment = toCommentDto(c, leads);
+          return { type: 'comment' as const, at: c.createdAt, by: comment.author, comment };
+        }),
         ...runs.map((found, index) => {
           const run = ran[index]!;
           const name = personName(found.person_name, found.person_email);
@@ -356,7 +366,7 @@ export class TasksService {
           return {
             type: 'run' as const,
             at: new Date(run.createdAt),
-            by: { userId: run.startedBy, name, agent: { id: run.agent.id, name: run.agent.name } },
+            by: withLead({ userId: run.startedBy, name, agent: { id: run.agent.id, name: run.agent.name } }, run.id, leads),
             run: hidden.has(run.id) ? { ...dto, summary: null, error: null } : dto,
           };
         }),
@@ -494,11 +504,13 @@ export class TasksService {
         authorUserId: acting.actor.userId,
         authorName: displayName(acting.actor),
         authorAgent: acting.agent ?? actorAgent(acting.actor),
+        // The run whose token wrote it, if any (contracts/tasks-api.md, "Shapes").
+        runId: acting.actor.run?.id ?? null,
         ...(createdAt ? { createdAt } : {}),
       }),
     );
     this.searchIndex.commentAdded(comment.id);
-    return toCommentDto(comment);
+    return toCommentDto(comment, await runLeads((sql, params) => this.comments.manager.query(sql, params), [comment.runId]));
   }
 
   /** Rebuilds the workspace's index from the files, in the background (owners and admins). */

@@ -119,6 +119,11 @@ export class CommentAnchorViewDto {
   y: number;
 }
 
+class CommentLeadDto {
+  @ApiProperty({ type: CommentAgentDto, description: "The lead's agent: the run (or local agent) that started the one that wrote the comment." })
+  agent: CommentAgentDto;
+}
+
 export class CommentDto {
   @ApiProperty({ format: 'uuid' })
   id: string;
@@ -140,6 +145,22 @@ export class CommentDto {
 
   @ApiProperty({ type: CommentAgentDto, nullable: true, description: 'The agent that wrote it for the person, if any.' })
   agent: CommentAgentDto | null;
+
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: "The run whose token wrote it, else null: a person's, an API key's, a connected agent's, and comments from before runs were recorded on them.",
+  })
+  runId: string | null;
+
+  @ApiProperty({
+    type: CommentLeadDto,
+    nullable: true,
+    description:
+      "Set when that run is an agent another run started (contracts/agent-swarms.md): its lead's agent, so screens say \"OpenCode, started by Claude Code for Alex Morgan\". Worked out when read.",
+  })
+  lead: CommentLeadDto | null;
 
   @ApiProperty({ type: CommentMentionDto, isArray: true })
   mentions: CommentMentionDto[];

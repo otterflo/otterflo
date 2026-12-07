@@ -18,12 +18,11 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { pathIn } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
+import { openingHref, openingOf, useCurrentActivity } from "@/shell/open-item";
 import { runningQuery } from "@/features/runs/api";
 import { useFilesState } from "@/features/files/files-store";
-import { nodeTarget } from "@/features/files/open-node";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
@@ -53,7 +52,9 @@ import { PlanLine, WorkLineView } from "./work-line";
 import { planText, runPieces, runStatusLine } from "./work-lines";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
+import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
+import { startPieceIndex } from "@/features/swarms/reports";
 
 /*
  * One agent run in a chat (W04 to W06, and the approved chat flow): the agent, whose access it
@@ -88,6 +89,8 @@ export interface RunViewProps {
   onStartElsewhere?: (runId: string) => void;
   /** The run as given, instead of reading it (the dev galleries draw made-up runs). */
   state?: RunState;
+  /** Reports of the agents it started, posted in the chat (features/swarms/reports.ts): its agents card folds them. */
+  reports?: readonly Message[];
 }
 
 export function RunView({
@@ -103,6 +106,7 @@ export function RunView({
   onStartAgain,
   onStartElsewhere,
   state,
+  reports,
 }: RunViewProps) {
   const read = useRun(runId, { follow: live, enabled: !state });
   const run = state ?? read;
@@ -194,6 +198,9 @@ export function RunView({
   const planAt = pieces.findLastIndex((piece) => piece.kind === "work");
   const firstWork = pieces.find((piece) => piece.kind === "work")?.key;
   const plan = run.plan?.length ? <PlanLine key="plan" entries={run.plan} /> : null;
+  // The agents it started (features/swarms), live: after the line that started them, else last.
+  const agentsAt = startPieceIndex(pieces);
+  const agents = <ChatAgentsCard key="agents" run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} reports={reports} />;
   const body = (
     <>
       {run.run && !run.run.waiting ? placeNote(run.run) : null}
@@ -205,7 +212,8 @@ export function RunView({
               const line = (
                 <WorkLineView key={piece.key} line={piece.line} run={run} viewerId={viewerId} accessNote={piece.key === firstWork ? accessNote : null} />
               );
-              return index === planAt && plan ? [plan, line] : line;
+              const shown = index === planAt && plan ? [plan, line] : [line];
+              return index === agentsAt ? [...shown, agents] : shown.length === 1 ? line : shown;
             }
             if (piece.kind === "text") {
               const block = piece.block;
@@ -240,8 +248,7 @@ export function RunView({
           )
       )}
 
-      {/* The agents it started, live (features/swarms): under its line, or its post. */}
-      <ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} />
+      {agentsAt === -1 ? agents : null}
 
       {onMac.wait ? (
         <MacWaitCard
@@ -461,12 +468,18 @@ function RunEnd({
       {end.stopped ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <RunStatusIcon status="stopped" />
-          <span>{stoppedLine(run, viewerId)}</span>
+          <span>
+            <SummaryText text={stoppedLine(run, viewerId)} />
+          </span>
         </p>
       ) : null}
       {/* A budget stopped it: its person can ask to carry on (features/spend, W44). */}
       {end.stopped ? <BudgetStopNotice runId={run.runId} summary={run.summary} startedBy={run.run?.startedBy.userId} viewerId={viewerId} /> : null}
-      {end.summary ? <p className="text-sm leading-5 text-foreground">{end.summary}</p> : null}
+      {end.summary ? (
+        <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
+          <SummaryText text={end.summary} />
+        </p>
+      ) : null}
       {end.conflicts.length > 0 ? (
         <p className="flex items-start gap-2 text-xs text-warning">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />
@@ -549,9 +562,12 @@ function stoppedLine(run: RunState, viewerId: string): string {
 function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string[]; workspaceId: string; openPath: (path: string) => void }) {
   // The tree a gallery gives (./item-cards), else the live one.
   const live = useTreeState();
-  const tree = useChatItems()?.tree ?? live;
+  const items = useChatItems();
+  const tree = items?.tree ?? live;
   const files = useFilesState(workspaceId);
   const { workspace } = useActiveWorkspace();
+  // Where each opens from the activity the tab shows (shell/open-item.ts): a design in Files stays in Files.
+  const from = useCurrentActivity();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>
@@ -566,7 +582,12 @@ function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string
             <TooltipTrigger
               render={
                 node ? (
-                  <a href={pathIn(workspace.slug, nodeTarget(tree, node))} data-changed-file={path} onClick={(event) => openHere(event, () => openPath(path))} className={chip} />
+                  <a
+                    href={openingHref(workspace.slug, openingOf(from, { kind: "node", node }, { tree, chat: items?.chatId }))}
+                    data-changed-file={path}
+                    onClick={(event) => openHere(event, () => openPath(path))}
+                    className={chip}
+                  />
                 ) : (
                   <span data-changed-file={path} aria-disabled={gone || undefined} className={cn(chip, "text-muted-foreground hover:bg-muted")} />
                 )

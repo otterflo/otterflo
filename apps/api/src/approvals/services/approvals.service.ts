@@ -14,6 +14,8 @@ import { toApprovalDto } from '../lib/approval-mapper.js';
 import type { ApprovalDto, DecideApprovalDto } from '../dto/approvals.dto.js';
 import { Approval, APPROVAL_STATUSES, type ApprovalStatus } from '../entities/approval.entity.js';
 import { PluginDecisions } from './plugin-decisions.service.js';
+import { DecisionHooks } from './decision-hooks.service.js';
+import { isDecisionCard, isForcedStartCard } from '../lib/decision-cards.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 
 /** `?status=` for approval lists: `pending` (the default), `all`, or statuses separated by commas. Null: every status. */
@@ -45,6 +47,7 @@ export class ApprovalsService {
     private readonly streams: RunStreamsService,
     private readonly redis: RedisService,
     private readonly pluginDecisions: PluginDecisions,
+    private readonly decisionHooks: DecisionHooks,
   ) {}
 
   /**
@@ -73,6 +76,10 @@ export class ApprovalsService {
     if (query.since) rows.andWhere(`${at} >= :since`, { since: new Date(query.since) });
     const name = displayName(actor);
     const shown = (await rows.getMany()).filter((row) => row.run || !row.runId);
+    // Merge cards show their pull request as it is now (contracts/agent-swarms.md, "Asking the person").
+    if (this.decisionHooks.refresh && shown.some((row) => row.status === 'pending' && isDecisionCard(row))) {
+      await this.decisionHooks.refresh(shown.filter((row) => row.status === 'pending' && isDecisionCard(row)));
+    }
     const leads = await this.leadsOf(shown.flatMap((row) => (row.run?.swarmId ? [row.run.id] : [])));
     return shown.map((row) => ({ ...toApprovalDto(row, row.run ?? null, name), lead: (row.runId && leads.get(row.runId)) || null }));
   }
@@ -130,6 +137,7 @@ export class ApprovalsService {
     });
     // A deleted chat's runs are no one's to open (contracts/product-api.md, "Pin, archive and delete").
     if (approval.run?.chatId && (await this.inDeletedChat(approval.run.chatId))) throw notFound('Approval not found.');
+    if (this.decisionHooks.refresh && approval.status === 'pending' && isDecisionCard(approval)) await this.decisionHooks.refresh([approval]);
     const leads = approval.run?.swarmId ? await this.leadsOf([approval.run.id]) : new Map<string, ApprovalDto['lead']>();
     return { ...toApprovalDto(approval, approval.run ?? null, displayName(actor)), lead: (approval.runId && leads.get(approval.runId)) || null };
   }
@@ -156,6 +164,13 @@ export class ApprovalsService {
     if (actor.apiKey) throw forbidden('Approvals are answered by a signed-in person, not an API key.');
     if (approval.status !== 'pending') throw this.answered(approval.status);
     if (approval.expiresAt && approval.expiresAt.getTime() <= Date.now()) throw this.answered('expired');
+    // A decision card's answer goes back to its run as the person's message (contracts/agent-swarms.md, "Asking the person").
+    if (isDecisionCard(approval)) {
+      if (!this.decisionHooks.decide) throw unavailable("Decision cards can't be answered on this server.");
+      return this.decisionHooks.decide(actor, approval, input);
+    }
+    // A start that asks whatever its rule says (a private chat's, a plan helper's) is allowed once at a time (contracts/agent-swarms.md, "Approvals").
+    if (input.decision === 'always_allow' && isForcedStartCard(approval)) input = { ...input, decision: 'allow_once' };
 
     const message = input.message?.trim() || null;
     const status: ApprovalStatus = input.decision === 'deny' ? 'denied' : 'allowed';

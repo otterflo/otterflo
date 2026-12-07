@@ -41,6 +41,7 @@ import { RemoteRunEventsService } from './services/remote-run-events.service.js'
 import { RunSpendService } from './services/run-spend.service.js';
 import { RunCloudModelsService } from './services/run-cloud-models.service.js';
 import { RunStorageService } from './services/run-storage.service.js';
+import { DeletedTaskRuns } from './services/deleted-task-runs.js';
 import { RunsService } from './services/runs.service.js';
 import { TaskRunsController, WorkspaceTaskRunsController } from './controllers/task-runs.controller.js';
 import { TaskRunsService } from './services/task-runs.service.js';
@@ -113,6 +114,8 @@ import { SeatsModule } from '../seats/seats.module.js';
     RunFields,
     RunEventListeners,
     WaitingRuns,
+    // A task's file deleted stops the runs going on it, a lead's agents with it (contracts/agent-swarms.md, "Stopping").
+    DeletedTaskRuns,
   ],
   // TaskRunsService: routines start task runs (contracts/routines.md). RunContextParts: the GitHub module adds `repos` to contexts.
   // CheckFixes: the GitHub module checks "Fix the failing check" claims (contracts/github.md).
@@ -122,6 +125,8 @@ import { SeatsModule } from '../seats/seats.module.js';
   exports: [
     RemoteEventMasks,
     RunsService,
+    // In flight lists the runs at work as the Running list does (contracts/agent-swarms.md, "In flight").
+    ActiveRunsService,
     RunStreamsService,
     TaskRunsService,
     RunContextParts,

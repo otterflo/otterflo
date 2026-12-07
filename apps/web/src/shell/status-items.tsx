@@ -13,6 +13,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authorLabel, firstName } from "@/lib/storage/authors";
 import { useTreeSyncStatus } from "@/lib/storage/workspace-storage";
 import { at } from "@/lib/links";
+import { LivePresenceStatus } from "@/features/live/presence-status";
 import type { AgentActivityEntry } from "./runtime/agent-activity";
 import { useAgentActivity, useSyncActivity } from "./runtime/workspace-runtime";
 
@@ -150,8 +151,9 @@ export function AgentStatusView({
 }
 
 /**
- * Who else is here ("3 here"). The API has no presence yet, so this shows nothing.
+ * Who else is here ("3 here", W143): everyone else in the workspace now, people and agents, as
+ * tiny faces that open who's here (features/live). Nothing while you're alone or live is off.
  */
 export function PresenceStatus() {
-  return null;
+  return <LivePresenceStatus />;
 }

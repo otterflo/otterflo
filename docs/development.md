@@ -244,6 +244,7 @@ They are opt-in and never call a model provider: scripted models (`sandbox/fixtu
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` | Real sandboxes through the Docker socket: networks, disk limits, files in and out, installs through the registry proxy, and OpenCode, Claude Code and the built-in agent starting in their images (`apps/runner/README.md`, "Tests") |
 | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` | Dependency caches (`contracts/agent-runs.md`, "Dependency caches"): a Node and a Rust repo whose second run starts from the cache. It reaches npm's registry. With `OTTERFLO_RUNNER_E2B=1` too, a cache template on E2B (it costs a little E2B time) |
 | `SMOKE_OPENCODE=1 SMOKE_BUILTIN=1 make smoke` | OpenCode on a task and the built-in agent in a chat, against the running stack: the runner, the internal network and the MCP gateway. The scripted model runs in the `app` container |
+| `SMOKE_SWARM=1 make smoke` | Agents a run starts (`contracts/agent-swarms.md`): the built-in agent leads a task, starts one agent through `start_helpers` after its card, parks while that agent works in a sandbox of its own and saves a note, and is woken by its end. The scripted model plays both (`SCRIPTED_SWARM`). Needs the built-in agent's image |
 | `scripts/compose.sh -f .docker/docker-compose.cloud-models.yml up -d --wait app`, then `SMOKE_BUILTIN=1 SMOKE_CLOUD_MODELS=1 make smoke` | A run on Otterflo Cloud's models (`contracts/cloud-services.md`, "Models"): the API on the fake cloud, linked by a fake key, with no included models; the built-in agent's calls go through the runner's model proxy to a fake model gateway in the `app` container (`sandbox/fixtures/fake-model-gateway.mjs`), which takes only the run's `ofcm_` token and passes them to the scripted model; then the gateway refuses a used-up allowance and the run stops. `make up` afterwards puts the API back |
 | `MODEL_PROXY_ANTHROPIC_URL=http://app:9997 make up`, then `SMOKE_CLAUDE_CODE=1 make smoke` | Claude Code on a task, with the runner's model proxy sending Anthropic calls to a scripted model in the `app` container. `make up` afterwards puts the real address back |
 | `apps/runner/scripts/e2b-spike.sh` | Opt-in, costs a little E2B time (`E2B_API_KEY` in the root `.env`): the E2B templates and sandboxes, then OpenCode on a task in an E2B sandbox (`SMOKE_SANDBOX=e2b make smoke`) through temporary tunnels it closes again (`apps/runner/README.md`, "Tests") |
@@ -308,6 +309,11 @@ The suite plays the browser: app.otterflo.com's link and approval pages through 
 | `VITE_STORAGE_URL` | `http://storage.otterflo.localhost:4300` | `http://localhost:4303` |
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 | `VITE_DOWNLOADS_URL` | unset | unset |
+| `VITE_LIVE` | `on` | unset (`on`) |
+| `VITE_MAC_APP_URL` | unset | unset. Where "Get the Mac app" goes (the Help menu, Settings › Account, Files Home's welcome). Unset: the latest release's DMG, `https://releases.otterflo.com/desktop/Otterflo.dmg` |
+| `VITE_HELP_DOCS_URL` | unset | unset. Where Help › Docs goes. Unset: the user guide, `docs/guide`, on GitHub |
+
+`VITE_LIVE` turns the live view on (the default: presence and editing together through storage's `/v1/live`, `contracts/live.md`, whenever it answers), `off`, or `fake`: a live server inside the tab that speaks the same messages, saves versions through storage and hears outside writes from the change feed, for trying live editing without the storage service's own. Pages keep working on versions whenever live is off or unreachable.
 
 `VITE_DOWNLOADS_URL` is where the front end's host serves storage's `/v1/downloads/`, for files dragged out of the browser. Unset, it is `/_downloads` on the page's origin, which nginx routes. On the host values (Vite at `localhost:4301`, no nginx) dragging a file out doesn't work.
 

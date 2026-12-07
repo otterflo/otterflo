@@ -12,6 +12,8 @@ import { Markdown } from "@/lib/markdown";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { fileTextQuery } from "@/features/files/content";
 import { fileKind } from "@/features/files/file-kinds";
+import { designOf } from "@/features/files/open-node";
+import { DesignPreview } from "@/features/design/preview/design-preview";
 import { splitFrontMatter } from "@/features/tasks/project-files";
 import { taskQuery } from "@/features/tasks/queries";
 import { SourceIcon } from "./answer-panel";
@@ -23,9 +25,9 @@ import type { SearchResult } from "./api";
 
 /*
  * The preview pane (W140, right; idea 4): the selected result, or the source of a clicked chip,
- * as the thing reads — a Markdown file or a task's description rendered, other text as text,
- * anything else by its passage — with the cited passage (or the result's snippet) highlighted
- * and scrolled to. Open (↵) opens it where it lives.
+ * as the thing reads — a Markdown file or a task's description rendered, other text as text, a
+ * design by its preview (its artboards and facts), anything else by its passage — with the cited
+ * passage (or the result's snippet) highlighted and scrolled to. Open (↵) opens it where it lives.
  */
 
 /** What the pane shows: a result the keys selected, or a source an answer cites. */
@@ -89,8 +91,15 @@ function Loading() {
   );
 }
 
-/** A file: Markdown rendered, text as text, anything else by its passage. */
+/** A file: Markdown rendered, text as text, a design (or a file inside one) by its preview, anything else by its passage. */
 function FileBody({ item }: { item: PreviewItem }) {
+  const tree = useTreeState();
+  const design = item.nodeId ? designOf(tree, item.nodeId) : null;
+  if (design) return <DesignPreview node={design} embedded />;
+  return <TextBody item={item} />;
+}
+
+function TextBody({ item }: { item: PreviewItem }) {
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
   const tree = useTreeState();

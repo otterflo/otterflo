@@ -6,9 +6,8 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { ArrowRight01Icon, CheckmarkCircle02Icon, Clock01Icon, HugeiconsIcon, InformationCircleIcon, RepeatIcon, Wallet01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { clockTime, isToday, timeAgo } from "@/features/chats/format";
-import { defineInboxRows, type InboxNavigate, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
+import { defineInboxRows, type InboxNavigate, type InboxOpenItem, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
 import { runLocationKeys, runPlacesInboxQuery, useKeepWaiting, useMoveRun } from "./api";
 import { PlaceMark } from "./place-picker";
 import type { InboxRunPlace, PlaceKind, PlaceOffer, RunLocationFields } from "./types";
@@ -43,9 +42,9 @@ function useRunPlaceRows(options: InboxRowsOptions) {
 }
 
 /** The run's task or chat. */
-const openRun = (row: RunPlaceRow, navigate: InboxNavigate) => {
-  if (row.card.taskId) void navigate(at.task({ id: row.card.taskId }));
-  else if (row.card.chatId) void navigate(at.chat({ id: row.card.chatId }));
+const openRun = (row: RunPlaceRow, _navigate: InboxNavigate, openItem: InboxOpenItem) => {
+  if (row.card.taskId) openItem({ kind: "task", id: row.card.taskId });
+  else if (row.card.chatId) openItem({ kind: "chat", chat: { id: row.card.chatId } });
 };
 
 function Mark({ card, dim }: { card: InboxRunPlace; dim?: boolean }) {

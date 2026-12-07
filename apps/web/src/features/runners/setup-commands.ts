@@ -78,6 +78,28 @@ export function setupLines(platform: SetupPlatform, apiUrl: string, token: strin
   ];
 }
 
+// The one command ---------------------------------------------------------------------------------
+
+/**
+ * The one command that installs a runner on a Linux server (contracts/run-locations.md, "Install"):
+ * the server that serves the web app serves the script, for its own version.
+ */
+export function installCommand(origin: string): string {
+  return `curl -fsSL ${origin.replace(/\/+$/, "")}/install/runner | sh`;
+}
+
+/** Where the code the installed runner shows is approved (`<web>/runner`), as a person reads it: no `https://`. */
+export function approvePage(origin: string): string {
+  return `${origin.replace(/\/+$/, "").replace(/^https?:\/\//, "")}/runner`;
+}
+
+/** Where a runner the one command installed keeps its sources file and its settings (apps/runner/scripts/install-runner.sh). */
+export const INSTALLED_RUNNER = {
+  sourcesFile: "/var/lib/otterflo-runner/sources.json",
+  envFile: "/etc/otterflo-runner/env",
+  restart: "sudo systemctl restart otterflo-runner",
+} as const;
+
 /** The script as text, for Copy all. */
 export function setupScript(platform: SetupPlatform, apiUrl: string, token: string | null | undefined): string {
   return setupLines(platform, apiUrl, token)

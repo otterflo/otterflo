@@ -4,8 +4,8 @@
  * indigo look applies. An element with `data-theme` and its own `light` or `dark` class shows that
  * theme by itself (the theme picker's previews); a `light` or `dark` element without one shows
  * Otterflo's. Surfaces, text, the accent, selection and the file icons' colors change (each
- * file kind keeps a color of its own); agent orange, success, warning, destructive and team
- * colors stay the same in every theme.
+ * file kind keeps a color of its own); agent orange, the halftone sea's indigo (`--sea`, set only in
+ * globals.css), success, warning, destructive and team colors stay the same in every theme.
  */
 
 /* Kelp: Sea green, like a kelp forest. */

@@ -9,12 +9,15 @@ import type { Run } from '../../runs/entities/run.entity.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { WaitingRuns } from '../../runs/services/waiting-runs.js';
+import { ChatLeads } from './chat-leads.js';
+import { ChatAnswers } from './chat-answers.js';
 import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
-import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
+import type { PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
-import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
+import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse } from '../../sharing/lib/source-uses.js';
 import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { ChatUsesService } from '../../sharing/services/chat-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -38,6 +41,7 @@ import {
 } from '../dto/chats.dto.js';
 import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
+import { reportFor } from '../lib/message-reports.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment } from '../entities/chat-message.entity.js';
@@ -53,7 +57,7 @@ export interface MessagesPage {
 /** How a chat looks to one caller: their access, its members, and their own marks on it. */
 type ChatView = Pick<ChatDto, 'access' | 'memberCount' | 'pinned' | 'archived' | 'canDelete'>;
 
-const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] = null): ChatDto => ({
+const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] = null, lead: ChatDto['lead'] = null): ChatDto => ({
   id: chat.id,
   workspaceId: chat.workspaceId,
   title: chat.title,
@@ -67,6 +71,7 @@ const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] =
   pinned: view.pinned,
   archived: view.archived,
   canDelete: view.canDelete,
+  lead,
 });
 
 /** The most chats a list holds besides the pinned ones. */
@@ -86,6 +91,8 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   // Posts and the session (contracts/agent-runs.md): an agent's message saved the old way is `legacy`.
   source: message.role === 'assistant' ? (message.source ?? 'legacy') : null,
   model: message.model ? { provider: message.model.provider, id: message.model.id } : null,
+  // A report of an agent a chat run started (contracts/agent-swarms.md, "A lead that stays"); null on every other message.
+  report: reportFor(message.report, false),
   createdAt: message.createdAt,
 });
 
@@ -122,11 +129,15 @@ export class ChatsService {
     private readonly searchIndex: SearchIndexService,
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
+    private readonly chatUses: ChatUsesService,
     private readonly myFiles: MyFilesService,
     private readonly sessions: SessionsService,
     private readonly chatFiles: ChatFilesService,
     // A message to a lead waiting for the agents it started wakes it (contracts/agent-swarms.md, "Waiting and waking").
     private readonly waitingRuns: WaitingRuns,
+    // Standing leads in the list, and typed answers to decision cards (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
+    private readonly chatLeads: ChatLeads,
+    private readonly chatAnswers: ChatAnswers,
   ) {}
 
   /**
@@ -168,7 +179,7 @@ export class ChatsService {
     const used = options.file ? await this.chatsUsingFile(chats.map((chat) => chat.id), options.file) : null;
     const listed = used ? chats.filter((chat) => used.has(chat.id)) : chats;
     const ids = listed.map((chat) => chat.id);
-    const [active, counts] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids)]);
+    const [active, counts, leads] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids), this.chatLeads.of(actor, workspaceId, ids)]);
     return listed.map((chat) => {
       const access: ChatAccess = chat.createdBy === actor.userId ? 'owner' : (sharedAccess.get(chat.id) ?? 'view');
       const mark = marks.get(chat.id);
@@ -176,6 +187,7 @@ export class ChatsService {
         chat,
         { access, memberCount: counts.get(chat.id) ?? 0, pinned: mark?.pinned ?? false, archived: mark?.archived ?? false, canDelete: canDeleteChat(access, role) },
         active.get(chat.id) ?? null,
+        leads.get(chat.id) ?? null,
       );
     });
   }
@@ -412,9 +424,10 @@ export class ChatsService {
    * Adds a message from the caller and moves the chat's `updatedAt` forward: its creator, or a
    * member with reply access. When an agent answers in this chat (named in the message, the
    * chat's agent, or the workspace's default), it also starts a run that acts for the caller;
-   * the message's `runId` names it. One run at a time per chat.
+   * the message's `runId` names it. One run at a time per chat: a lead waiting for the agents it
+   * started wakes with its own person's message, sent signed in; anyone else's answers `409`.
    */
-  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto): Promise<MessageDto> {
+  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto, options: { cardAnswer?: boolean } = {}): Promise<MessageDto> {
     const { chat, access } = await this.find(actor, chatId);
     // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
@@ -429,9 +442,12 @@ export class ChatsService {
       // Two messages sent at once take turns here, so only one starts a run; so does a deletion.
       const locked = await tx.findOne(Chat, { where: { id: chat.id }, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.deletedAt) throw notFound('Chat not found.');
-      // A lead waiting for the agents it started takes the message, and wakes with it.
+      // A lead waiting for the agents it started takes the message, and wakes with it: its own
+      // person's, sent signed in, only. It acts with their access, accounts and budget, so anyone
+      // else, and any API key or agent, finds the chat busy, as with a run at work
+      // (contracts/agent-swarms.md, "Waiting and waking").
       const going = await this.runs.goingInChat(chat.id, tx);
-      const waiting = going?.status === 'waiting_helpers' ? going : null;
+      const waiting = going?.status === 'waiting_helpers' && going.startedBy === actor.userId && isSignedIn(actor) ? going : null;
       if (agentId && going && !waiting) {
         throw conflict('The agent is still working on the last message. Wait for it to finish, or stop it.');
       }
@@ -479,6 +495,10 @@ export class ChatsService {
     this.searchIndex.messagePosted(message.id);
     if (run) await this.runs.enqueue(run);
     if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: input.content });
+    // A message naming an open decision card answers it (contracts/agent-swarms.md, "Asking the person"); a card's own answer is one already.
+    if (!options.cardAnswer) await this.chatAnswers
+      .typed(actor, { chatId: chat.id, messageId: message.id, content: input.content, runId: (run as Run | null)?.id ?? waiting?.id ?? null })
+      .catch((error: unknown) => this.logger.warn(`Chat ${chat.id}: a typed answer to a card was not recorded: ${String(error)}`));
     return toMessageDto(message);
   }
 
@@ -540,11 +560,11 @@ export class ChatsService {
     const people = [...new Set(userIds)];
     await this.requireMembers(chat.workspaceId, people);
     const teams = await this.shareRoots.teams(chat.workspaceId);
-    const used = await this.usedRoots(chat, teams);
+    const used = await this.chatUses.roots(chat, teams);
     const sources = await this.sourceUses.sources(chat.workspaceId);
-    const looks = sources.length ? await this.usedSources(chat, sources) : [];
+    const looks = sources.length ? await this.chatUses.sources(chat, sources) : [];
     const accounts = await this.pluginUses.accounts(chat.workspaceId);
-    const calls = await this.usedAccounts(chat);
+    const calls = await this.chatUses.accounts(chat);
     return {
       people: await Promise.all(
         people.map(async (userId) => {
@@ -616,8 +636,14 @@ export class ChatsService {
   }
 
   private async view(chat: Chat, access: ChatAccess, userId: string, role: WorkspaceRole): Promise<ChatDto> {
-    const [active, counts, marks] = await Promise.all([this.runs.activeInChats([chat.id]), this.memberCounts([chat.id]), this.marksOf(chat.id, userId)]);
-    return toChatDto(chat, { access, memberCount: counts.get(chat.id) ?? 0, ...marks, canDelete: canDeleteChat(access, role) }, active.get(chat.id) ?? null);
+    const reader = { userId, name: '', email: '', image: null, apiKey: null, activeWorkspaceId: chat.workspaceId };
+    const [active, counts, marks, leads] = await Promise.all([
+      this.runs.activeInChats([chat.id]),
+      this.memberCounts([chat.id]),
+      this.marksOf(chat.id, userId),
+      this.chatLeads.of(reader, chat.workspaceId, [chat.id]),
+    ]);
+    return toChatDto(chat, { access, memberCount: counts.get(chat.id) ?? 0, ...marks, canDelete: canDeleteChat(access, role) }, active.get(chat.id) ?? null, leads.get(chat.id) ?? null);
   }
 
   /** How many people each chat is shared with. */
@@ -736,26 +762,6 @@ export class ChatsService {
   }
 
   /**
-   * The app accounts the chat's parts used, with how many used each: plugin calls' steps, approval
-   * cards and agents' messages (contracts/chat-sharing.md, "Plugins"). The calls' own records
-   * (`plugin.used`) aren't parts anyone sees, so they aren't counted.
-   */
-  private async usedAccounts(chat: Chat): Promise<Map<string, number>> {
-    const rows: Array<{ account: string; items: number }> = await this.dataSource.query(
-      `SELECT x."account", sum(x."items")::int AS "items" FROM (
-         SELECT p."account"::text AS "account", count(*) AS "items"
-         FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."plugins") AS p("account")
-         WHERE r."chat_id" = $1 AND rr."ref" <> $2 GROUP BY 1
-         UNION ALL
-         SELECT p."account"::text, count(*) FROM "chat_messages" m, unnest(m."plugin_uses") AS p("account")
-         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1
-       ) x GROUP BY 1`,
-      [chat.id, PLUGIN_USE_REF],
-    );
-    return new Map(rows.filter((row) => isUuid(row.account)).map((row) => [row.account, row.items]));
-  }
-
-  /**
    * Agents' messages saved before data sources were recorded on them have none on record: they
    * count as looking at every source the person they were written for can query now, as their
    * audience now.
@@ -769,43 +775,6 @@ export class ChatsService {
   }
 
   /**
-   * The data source uses of the chat's steps and agents' messages, one list per part: a step's
-   * own with what its run's calls ran as on the same sources, a message's as recorded (or, from
-   * before they were, every source its person can query now).
-   */
-  private async usedSources(chat: Chat, sources: readonly SourceFacts[]): Promise<SourceUse[][]> {
-    const [steps, messages] = (await Promise.all([
-      this.dataSource.query(
-        `SELECT rr."run_id", rr."sources" FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id"
-         WHERE r."chat_id" = $1 AND rr."kind" = 'step' AND cardinality(rr."sources") > 0`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT "source_uses", "author_user_id" FROM "chat_messages"
-         WHERE "chat_id" = $1 AND "role" = 'assistant' AND ("source_uses" IS NULL OR cardinality("source_uses") > 0)`,
-        [chat.id],
-      ),
-    ])) as [Array<{ run_id: string; sources: string[] }>, Array<{ source_uses: string[] | null; author_user_id: string | null }>];
-    const calls = await this.sourceUses.callsOfRuns([...new Set(steps.map((row) => row.run_id))]);
-    const parts: SourceUse[][] = steps.map((row) => {
-      const own = usesOfKeys(row.sources);
-      const looked = new Set(own.map((use) => use.sourceId));
-      return [...own, ...(calls.get(row.run_id) ?? []).filter((use) => looked.has(use.sourceId))];
-    });
-    const legacy = new Map<string, Promise<SourceUse[]>>();
-    for (const row of messages) {
-      if (row.source_uses) {
-        parts.push(usesOfKeys(row.source_uses));
-      } else if (row.author_user_id) {
-        const person = row.author_user_id;
-        if (!legacy.has(person)) legacy.set(person, this.sourceUses.personUses(chat.workspaceId, person, sources));
-        parts.push(await legacy.get(person)!);
-      }
-    }
-    return parts;
-  }
-
-  /**
    * Agents' messages saved before chats could be shared have no roots on record: they count as
    * using every folder the person they were written for can open now.
    */
@@ -815,40 +784,6 @@ export class ChatsService {
     ];
     const roots = await Promise.all(people.map((person) => this.shareRoots.rootsOf(workspaceId, person, teams)));
     return new Map(people.map((person, index) => [person, roots[index]!]));
-  }
-
-  /** The share roots the chat used, with how many of its parts used each: attachments, steps and agents' messages. */
-  private async usedRoots(chat: Chat, teams: readonly TeamRoot[]): Promise<Map<string, number>> {
-    const [attachments, steps, messages, legacy] = (await Promise.all([
-      this.dataSource.query(
-        `SELECT a."value"->>'rootId' AS "root", count(*)::int AS "items"
-         FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
-         WHERE m."chat_id" = $1 AND a."value" ? 'rootId' GROUP BY 1`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT u."root"::text AS "root", count(*)::int AS "items"
-         FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."roots") AS u("root")
-         WHERE r."chat_id" = $1 AND rr."kind" = 'step' GROUP BY 1`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT u."root"::text AS "root", count(*)::int AS "items"
-         FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
-         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT "author_user_id" AS "person", count(*)::int AS "items" FROM "chat_messages"
-         WHERE "chat_id" = $1 AND "role" = 'assistant' AND "source_roots" IS NULL AND "author_user_id" IS NOT NULL GROUP BY 1`,
-        [chat.id],
-      ),
-    ])) as [Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ person: string; items: number }>];
-    const used = new Map<string, number>();
-    const add = (root: string, items: number) => used.set(root, (used.get(root) ?? 0) + items);
-    for (const row of [...attachments, ...steps, ...messages]) if (isUuid(row.root)) add(row.root, row.items);
-    for (const row of legacy) for (const root of await this.shareRoots.rootsOf(chat.workspaceId, row.person, teams)) add(root, row.items);
-    return used;
   }
 }
 
@@ -893,7 +828,7 @@ function shownMessage(
     const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
     const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
     const hidden = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
-    if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden };
+    if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden, report: reportFor(message.report, true) };
     // A post's attachments follow the attachment rule too (their folders are among its roots already).
     return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };
   }

@@ -9,6 +9,7 @@ import type { StorageClient } from "@/lib/storage/client";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { versionsQuery } from "../content";
 import { groupVersions, versionTime } from "../history";
+import { useRunLeads } from "@/features/swarms/run-leads";
 
 /**
  * The history drawer (W05): 280 wide at the editor's right. Every version, grouped by day and by
@@ -38,7 +39,9 @@ export function HistoryDrawer({
 }) {
   const latest = node.version ?? null;
   const versions = useQuery(versionsQuery(storage, workspaceId, node.id, latest));
-  const sections = useMemo(() => groupVersions(versions.data ?? []), [versions.data]);
+  // An agent another agent started says so: "OpenCode, started by Claude Code for Alex" (features/swarms).
+  const leadOf = useRunLeads(useMemo(() => (versions.data ?? []).map((version) => (version.createdBy.agent ? version.createdBy.runId : null)), [versions.data]));
+  const sections = useMemo(() => groupVersions(versions.data ?? [], new Date(), leadOf), [versions.data, leadOf]);
   const current = viewing ?? latest;
   // Tab reaches the row in view, or the newest when the one in view sits inside a group.
   const rows = sections.flatMap((section) => section.groups);

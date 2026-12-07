@@ -155,6 +155,25 @@ export class ApprovalDto {
     description: "On a helper's card (contracts/agent-swarms.md, \"Approvals\"): the run, or local agent, that started it, so the Inbox groups its cards. Null on every other card.",
   })
   lead: ApprovalLeadDto | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'A `start_helpers` card (contracts/agent-swarms.md, "Approvals"): what it would start as the API checked it, `{ helpers, estimate, words, pool, privateContext, notes }`. Null on every other card.',
+  })
+  start: Record<string, unknown> | null;
+
+  @ApiProperty({
+    type: 'object',
+    additionalProperties: true,
+    nullable: true,
+    description:
+      'An `ask_to_merge` card (contracts/agent-swarms.md, "Asking the person: decision cards"): its pull request as the API last read it, ' +
+      '`{ repo, number, title, url, state, checks, files, lines, blocked }`. Null on every other card.',
+  })
+  pullRequest: Record<string, unknown> | null;
 }
 
 export class ListApprovalsQuery {

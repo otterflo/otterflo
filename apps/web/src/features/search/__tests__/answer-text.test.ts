@@ -2,13 +2,13 @@ import { describe, expect, it } from "vitest";
 import { answerPieces, citedSources, readSummary } from "../answer-text";
 
 describe("an answer's text", () => {
-  const answer = "Launch day is **Dec 25** [1]. Jordan Lee approves it by Dec 14 [2][3], and emails go out [3, 4].";
+  const answer = "Launch day is **Dec 25** [1]. Jordan Carter approves it by Dec 14 [2][3], and emails go out [3, 4].";
 
   it("maps citation markers to sources, one chip per place", () => {
     expect(answerPieces(answer, 4)).toEqual([
       { text: "Launch day is Dec 25 " },
       { cites: [1] },
-      { text: ". Jordan Lee approves it by Dec 14 " },
+      { text: ". Jordan Carter approves it by Dec 14 " },
       { cites: [2, 3] },
       { text: ", and emails go out " },
       { cites: [3, 4] },

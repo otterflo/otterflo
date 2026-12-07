@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
@@ -12,12 +13,16 @@ import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { Alert02Icon, ArrowDown01Icon, ArrowUp02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { TASK_STATUSES, taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
-import { useUpdateTask } from "@/features/tasks/queries";
+import { projectsQuery, useUpdateTask } from "@/features/tasks/queries";
+import { TaskActivity, useActivityFeed } from "@/features/tasks/task-activity";
+import { useNow } from "@/features/tasks/task-bits";
 import { useSyncTaskNode, useTaskFiles } from "@/features/tasks/task-files";
 import { TaskProblemBanner } from "@/features/tasks/task-problem";
 import { TaskProperties, TaskPropertyRows } from "@/features/tasks/task-properties";
+import { TaskPropertiesPanel } from "@/features/tasks/task-properties-panel";
 import type { TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { descriptionOf, setFieldLine, splitTaskText, withDescription, type TaskTextParts } from "@/features/tasks/task-text";
 import type { TaskSummary, UpdateTaskInput } from "@/features/tasks/types";
@@ -30,9 +35,11 @@ import { MarkdownBody } from "./markdown-body";
 /*
  * A task file opened from Files is the task (Paper "Web app · Editing in place", W71a–c):
  *
- * - The page (W71a): an editable title, the properties as rows with the task page's pills, then
- *   the description in the page editor. No YAML anywhere. Properties change through the tasks
- *   API; the description is the file's text after its front matter, saved by the panel.
+ * - The page (W71a): an editable title and the description in the page editor, then the task's
+ *   activity under it with the comment box at its end, as on the task page. The properties are a
+ *   panel at the right (rows under the title in a narrow pane). No YAML anywhere. Properties
+ *   change through the tasks API; the description is the file's text after its front matter,
+ *   saved by the panel.
  * - The Markdown switch (W71b): the properties stay above in one line, and the front matter in
  *   the raw text is grayed under "Properties are edited above".
  * - A raw-text edit that would break the task (W71c) is held by the panel's save guard; the
@@ -53,6 +60,10 @@ export interface TaskFileBodyProps extends FileBodyProps {
   saveState: SaveState;
   /** A raw-text save the guard held back, or null. */
   hold: TaskSaveHold | null;
+  /** The raw text is read only: someone else is editing the live description (contracts/live.md, "Raw source"). */
+  sourceLocked?: boolean;
+  /** What says so, above the raw text. */
+  sourceNotice?: ReactNode;
 }
 
 /** "MKT-12 Draft launch emails.md" → "Draft launch emails", for a file the API hasn't read yet. */
@@ -123,13 +134,15 @@ function usePropertyChanges(node: FileBodyProps["node"], workspaceId: string, ta
 }
 
 export function TaskFileBody(props: TaskFileBodyProps) {
-  const { node, value, onChange, onSaveNow, editable, review, reviewing, mode, workspaceId, saveState, hold } = props;
+  const { node, value, onChange, onSaveNow, editable, review, reviewing, mode, workspaceId, saveState, hold, sourceLocked = false, sourceNotice } = props;
   const { taskOf, loading, failed, sharesId } = useTaskFiles();
   const task = taskOf(node);
   const { busy, flush, change } = usePropertyChanges(node, workspaceId, task, saveState, onSaveNow);
   // A change to a file that needs fixing rewrites it cleanly. But `PATCH /v1/tasks/:id` changes
-  // the file that owns the ID, so a file that shares its ID with another can't be changed here.
-  const canChange = editable && Boolean(task?.id) && !(task && sharesId(task));
+  // the file that owns the ID, so a file that shares its ID with another can't be changed here,
+  // and the ID's activity isn't this file's.
+  const ownsId = Boolean(task?.id) && !(task && sharesId(task));
+  const canChange = editable && ownsId;
 
   // Fix it and Rewind replace the file: a held draft is dropped, any other one is saved first.
   const beforeFix = useCallback(async () => {
@@ -157,7 +170,7 @@ export function TaskFileBody(props: TaskFileBodyProps) {
         ) : (
           <PropertiesPlaceholder loading={loading} failed={failed} className="px-10 pt-3.5 pb-3" />
         )}
-        <TaskSource value={value} onChange={onChange} onSaveNow={onSaveNow} editable={editable} hold={hold} />
+        <TaskSource value={value} onChange={onChange} onSaveNow={onSaveNow} editable={editable && !sourceLocked} hold={hold} notice={sourceNotice} />
       </div>
     );
   }
@@ -170,6 +183,7 @@ export function TaskFileBody(props: TaskFileBodyProps) {
       failed={failed}
       busy={busy}
       canChange={canChange}
+      ownsId={ownsId}
       banner={banner}
       onPropertyChange={(input) => void change(input)}
       review={review}
@@ -197,19 +211,27 @@ function PropertiesPlaceholder({ loading, failed, className }: { loading: boolea
 
 // The page (W71a) ---------------------------------------------------------------------------
 
+/**
+ * A task file as a page, as on the task page: the title, the description and the activity under
+ * it, and the properties in their own column on the right. A pane narrower than 48rem (a split
+ * view) keeps the properties as rows under the title instead.
+ */
 function TaskPage({
   node,
+  workspaceId,
   value,
   onChange,
   onSaveNow,
   editable,
   review,
   reviewing,
+  live,
   task,
   loading,
   failed,
   busy,
   canChange,
+  ownsId,
   banner,
   onPropertyChange,
 }: TaskFileBodyProps & {
@@ -218,6 +240,8 @@ function TaskPage({
   failed: boolean;
   busy: boolean;
   canChange: boolean;
+  /** The file owns its task's ID: the task's activity is this file's. */
+  ownsId: boolean;
   banner: ReactNode;
   onPropertyChange: (input: UpdateTaskInput) => void;
 }) {
@@ -235,36 +259,93 @@ function TaskPage({
   }, []);
 
   const shownReview = useMemo(() => descriptionReview(review, parts), [review, parts]);
+  const projects = useQuery(projectsQuery(workspaceId));
+  const project = task?.projectId ? projects.data?.find((item) => item.id === task.projectId) : undefined;
+  const scroller = useRef<HTMLDivElement>(null);
+  const activityOf = ownsId && task?.id ? { id: task.id, runningId: task.running?.runId ?? null } : null;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-      <div className="flex shrink-0 flex-col pt-8 pr-16 pl-18">
-        {banner ? <div className="pb-4">{banner}</div> : null}
-        <TaskTitle
-          title={task?.title ?? titleFromName(node.name)}
-          disabled={!canChange || busy}
-          onSave={(title) => onPropertyChange({ title })}
-        />
-        <div className="border-b border-border pb-3.5">
-          {task ? (
-            <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
-          ) : (
-            <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
-          )}
+    <div className="@container flex min-h-0 flex-1">
+      <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+        {/* The description's own column (page-editor.tsx), so the title lines up with it. */}
+        <div className="mx-auto flex w-full max-w-[880px] shrink-0 flex-col pt-8 pr-16 pl-18">
+          {banner ? <div className="pb-4">{banner}</div> : null}
+          <TaskTitle
+            title={task?.title ?? titleFromName(node.name)}
+            disabled={!canChange || busy}
+            onSave={(title) => onPropertyChange({ title })}
+          />
+          <div className="border-b border-border pb-3.5 @3xl:hidden">
+            {task ? (
+              <TaskPropertyRows task={task} disabled={!canChange || busy} onChange={onPropertyChange} />
+            ) : (
+              <PropertiesPlaceholder loading={loading} failed={failed} className="py-2" />
+            )}
+          </div>
         </div>
+        {/* With the activity under it, the description is as tall as its text. */}
+        <div className={cn("flex shrink-0 flex-col", !activityOf && "grow")}>
+          <MarkdownBody
+            node={node}
+            value={description}
+            onChange={onDescription}
+            onSaveNow={onSaveNow}
+            editable={editable && !busy}
+            review={shownReview}
+            reviewing={reviewing}
+            live={live}
+            followed={Boolean(activityOf)}
+          />
+        </div>
+        {activityOf ? (
+          <div className="mx-auto w-full max-w-[880px] shrink-0 pr-16 pb-16 pl-18">
+            <TaskFileActivity workspaceId={workspaceId} taskId={activityOf.id} runningId={activityOf.runningId} scroller={scroller} />
+          </div>
+        ) : null}
       </div>
-      <div className="flex shrink-0 grow flex-col">
-        <MarkdownBody
-          node={node}
-          value={description}
-          onChange={onDescription}
-          onSaveNow={onSaveNow}
-          editable={editable && !busy}
-          review={shownReview}
-          reviewing={reviewing}
-        />
+      <div className="hidden w-[240px] shrink-0 overflow-y-auto border-l border-border pt-6 @3xl:block">
+        {task ? (
+          <TaskPropertiesPanel task={task} project={project} disabled={!canChange || busy} onChange={onPropertyChange} />
+        ) : (
+          <PropertiesPlaceholder loading={loading} failed={failed} className="px-4 py-2" />
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The task's activity under the description, as on the task page: comments, changes and runs,
+ * with approvals and the comment box. Starting a run again or moving the task back stays on the
+ * task page, which has the agent picker.
+ */
+function TaskFileActivity({
+  workspaceId,
+  taskId,
+  runningId,
+  scroller,
+}: {
+  workspaceId: string;
+  taskId: string;
+  runningId: string | null;
+  scroller: RefObject<HTMLElement | null>;
+}) {
+  const { me } = useActiveWorkspace();
+  const now = useNow(15_000);
+  const { activity, followId, live } = useActivityFeed(workspaceId, taskId, runningId);
+  return (
+    <TaskActivity
+      items={activity.data}
+      loading={activity.isPending}
+      taskId={taskId}
+      workspaceId={workspaceId}
+      me={me.user.id}
+      live={followId ? live : null}
+      liveRunId={followId}
+      now={now}
+      scroller={scroller}
+      className="border-t border-border pt-6"
+    />
   );
 }
 
@@ -387,12 +468,14 @@ function TaskSource({
   onSaveNow,
   editable,
   hold,
+  notice,
 }: {
   value: string;
   onChange: (text: string) => void;
   onSaveNow: () => void;
   editable: boolean;
   hold: TaskSaveHold | null;
+  notice?: ReactNode;
 }) {
   // The split follows the person's typing; text from outside (a save elsewhere, Undo) splits again.
   const split = useRef<{ text: string; parts: TaskTextParts }>({ text: value, parts: splitTaskText(value) });
@@ -414,6 +497,7 @@ function TaskSource({
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto border-t border-border px-10 pt-3.5 pb-24">
+      {notice}
       {head ? (
         <div className="mb-3.5 overflow-hidden rounded-md border border-border bg-sidebar">
           <div className="flex h-7 items-center gap-1.5 border-b border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground">

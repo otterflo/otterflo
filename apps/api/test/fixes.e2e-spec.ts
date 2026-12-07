@@ -71,7 +71,7 @@ describe('Fix with agent (e2e)', () => {
     // Sam is a member outside Marketing: he can't see its files.
     sam = await t.signUp('Sam Taylor');
     await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, sam.userId]);
-    robin = await t.signUp('Robin Lee');
+    robin = await t.signUp('Robin Carter');
     await alex.agent
       .post(`/v1/workspaces/${ws}/model-providers`)
       .send({ provider: 'openai-compatible', label: 'Scripted', baseUrl: 'http://127.0.0.1:9999/v1', models: ['scripted-model'] })

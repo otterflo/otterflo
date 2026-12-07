@@ -131,7 +131,8 @@ export class RepoMountsService {
     return this.refusal(workspaceId, path, (mountPath) => {
       if (!folder || !isAtOrInside(mountPath, folder.path)) return null;
       if (view) return `/workspace${mountPath}`;
-      return ['/workspace', relativeTo(mountPath, folder.path)].filter(Boolean).join('/');
+      const inside = relativeTo(mountPath, folder.path);
+      return inside === null ? null : ['/workspace', inside].filter(Boolean).join('/');
     });
   }
 

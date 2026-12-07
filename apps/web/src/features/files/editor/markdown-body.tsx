@@ -20,7 +20,7 @@ import type { BodyTrailingProps, FileBodyProps } from "./file-body";
 // Loaded on first use: Tiptap stays out of the app's first bundle.
 const PageEditor = lazy(() => import("./page/page-editor"));
 
-export function MarkdownBody(props: FileBodyProps) {
+export function MarkdownBody(props: FileBodyProps & { followed?: boolean }) {
   const { workspace } = useActiveWorkspace();
   const nodeId = props.node.id;
   // The panel's "edit" mode is the raw Markdown (see editor-panel.tsx, setBodyMode).

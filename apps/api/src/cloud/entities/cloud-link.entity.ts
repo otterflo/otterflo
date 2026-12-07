@@ -17,6 +17,8 @@ export interface LinkLimit {
   meter: string;
   state: 'warning' | 'reached';
   resetsAt: string;
+  /** The plan the cloud said it is on (`billing`, `alpha`, `development`), which picks the words; kept here only. */
+  mode?: string;
 }
 
 /**

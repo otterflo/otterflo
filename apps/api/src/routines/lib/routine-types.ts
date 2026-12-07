@@ -1,7 +1,8 @@
 // Shapes from contracts/routines.md, shared by the entities, DTOs and services.
 // Framework-free with relative imports only, so entity files can use it.
 import type { GithubFiring, GithubTrigger } from '../../github/lib/github-types.js';
-import type { RunModel } from '../../runs/lib/run-types.js';
+import { GOING_RUN_STATUSES, type RunModel } from '../../runs/lib/run-types.js';
+import { HELPERS_SETTINGS_RANGE } from '../../swarms/lib/limits.js';
 
 export const ROUTINE_STATES = ['active', 'paused'] as const;
 export type RoutineState = (typeof ROUTINE_STATES)[number];
@@ -68,7 +69,19 @@ export const LIMITS = {
   /** Lane runs of one routine going at once: at most, and by default. */
   maxLanesAtOnce: 10,
   defaultLanesAtOnce: 3,
+  /**
+   * Agents each of its runs may start (contracts/routines.md, "Agents its runs start"): 0, the
+   * default, turns them off. The workspace's `helpers.routines.maxPerLead` caps it below this.
+   */
+  maxHelpers: HELPERS_SETTINGS_RANGE.routines.maxPerLead.max,
 } as const;
+
+/**
+ * A run still going, as SQL: queued, running, waiting for an approval, or waiting for the agents it
+ * started (contracts/routines.md, "Limits and firings"). A routine's helpers carry its `routineId`,
+ * so a tree counts as going until its last run ended.
+ */
+export const GOING_RUN_SQL = `(${GOING_RUN_STATUSES.map((status) => `'${status}'`).join(', ')})`;
 
 /**
  * Where a result's start stands (`routine_results.status`, contracts/routines.md, "Results"):

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decideTurn, type HelperWaitState, liveState, pastSlice, waitedTooLong, wakeDue, wakeLost } from '../helper-state.js';
+import { decideTurn, type HelperWaitState, liveState, pastSlice, waitedTooLong, waitState, wakeDue, wakeLost } from '../helper-state.js';
 
 const helper = (id: string, state: HelperWaitState['state'], unread = state === 'finished' || state === 'failed' || state === 'stopped'): HelperWaitState => ({
   helper: id,
@@ -18,6 +18,27 @@ describe("a helper's state", () => {
     // Its run ended before its row heard.
     expect(liveState('queued', { status: 'failed' })).toBe('failed');
     expect(liveState('finished', { status: 'running' })).toBe('finished');
+  });
+});
+
+describe('a helper as waiting reads it', () => {
+  const row = (state: HelperWaitState['state'], resultReadAt: Date | null = null) => ({ taskId: 'DEV-13', state, resultReadAt });
+
+  it('is unread once it ended and its lead had no result, and read after', () => {
+    expect(waitState(row('finished'), 'finished')).toEqual({ helper: 'DEV-13', state: 'finished', unread: true });
+    expect(waitState(row('failed', new Date()), 'failed')).toEqual({ helper: 'DEV-13', state: 'failed', unread: false });
+    expect(waitState(row('queued'), 'needs_person')).toEqual({ helper: 'DEV-13', state: 'needs_person', unread: false });
+  });
+
+  it("still goes while its run ended and its hook hasn't kept its result: its lead waits for it", () => {
+    const onItsWay = waitState(row('queued'), 'finished');
+    expect(onItsWay).toEqual({ helper: 'DEV-13', state: 'working', unread: false });
+    // A turn that ends then parks for it, rather than finishing without its result.
+    expect(decideTurn({ messages: 0, helpers: [onItsWay], wait: null })).toEqual({ next: 'park' });
+    // And no wake goes out without it: another's news waits, unless it failed.
+    const other = { helper: 'DEV-14', state: 'finished' as const, unread: true };
+    expect(wakeDue({ until: 'all', helpers: null }, [other, onItsWay])).toBe(false);
+    expect(wakeDue({ until: 'all', helpers: null }, [{ ...other, state: 'failed' }, onItsWay])).toBe(true);
   });
 });
 
@@ -90,5 +111,17 @@ describe("the sweep's clock", () => {
     expect(pastSlice({ startedAt, heldMs: 0, maxMinutes: 15 }, now)).toBe(true);
     expect(pastSlice({ startedAt, heldMs: 10 * 60_000, maxMinutes: 15 }, now)).toBe(false);
     expect(pastSlice({ startedAt: null, heldMs: 0, maxMinutes: 15 }, now)).toBe(false);
+  });
+
+  // contracts/agent-swarms.md, "Asking the person: decision cards": a run that asked its person waits as a lead does.
+  it('parks a run whose decision card waits for its person, after its messages and its news', () => {
+    expect(decideTurn({ messages: 0, helpers: null, wait: null, cards: 1 })).toEqual({ next: 'park' });
+    expect(decideTurn({ messages: 0, helpers: [], wait: null, cards: 0 })).toEqual({ next: 'finish' });
+    expect(decideTurn({ messages: 2, helpers: null, wait: null, cards: 1 })).toEqual({ next: 'messages' });
+    const news = [{ helper: 'DEV-13', state: 'finished' as const, unread: true }];
+    expect(decideTurn({ messages: 0, helpers: news, wait: null, cards: 1 })).toEqual({ next: 'results' });
+    const read = [{ helper: 'DEV-13', state: 'finished' as const, unread: false }];
+    expect(decideTurn({ messages: 0, helpers: read, wait: null, cards: 1 })).toEqual({ next: 'park' });
+    expect(decideTurn({ messages: 0, helpers: read, wait: null })).toEqual({ next: 'finish' });
   });
 });

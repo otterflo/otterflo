@@ -45,7 +45,18 @@ export function useReviewerName(task: object): string | null {
  * The Reviewer property (W109): who approves a design request. A pill like the assignee's; its
  * menu picks a person (`reviewer: user:<id>`) or no one. Hidden on tasks that are neither.
  */
-export function ReviewerMenu({ task, disabled, onPick }: { task: object; disabled?: boolean; onPick: (reviewer: string | null) => void }) {
+export function ReviewerMenu({
+  task,
+  disabled,
+  onPick,
+  pillClassName,
+}: {
+  task: object;
+  disabled?: boolean;
+  onPick: (reviewer: string | null) => void;
+  /** The trigger's look in the task's Properties panel. */
+  pillClassName?: string;
+}) {
   const { me, workspace } = useActiveWorkspace();
   const members = useQuery(membersQuery(workspace.id));
   const reviewer = reviewerOf(task);
@@ -64,6 +75,7 @@ export function ReviewerMenu({ task, disabled, onPick }: { task: object; disable
         render={
           <PropertyPill
             tone={reviewer ? "default" : "empty"}
+            className={pillClassName}
             aria-label={name ? `Reviewer: ${name}` : "Reviewer"}
             icon={
               reviewer && name ? (

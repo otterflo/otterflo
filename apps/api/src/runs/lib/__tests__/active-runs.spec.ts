@@ -6,6 +6,7 @@ import {
   baseName,
   costUsdOf,
   firstLine,
+  helperCounts,
   opensRun,
   placeOf,
   stepTitle,
@@ -182,6 +183,7 @@ describe('how an active run reads', () => {
       agent: { id: 'otterflo', name: 'Otterflo' },
       startedBy: { userId: ALEX, name: 'Alex Morgan' },
       canStop: true,
+      helpers: null,
     });
     expect(toActiveRun(run, { ...lookups, step: { title: 'Read brief.md' }, showsSteps: false }, CLOUD).currentStep).toBeNull();
     // Queued: it hasn't started, so its time runs from when it was made.
@@ -191,5 +193,38 @@ describe('how an active run reads', () => {
     expect(routine).toMatchObject({ kind: 'routine', title: 'Weekly digest', target: { taskId: 'MKT-1', routineId: 'o1' } });
     const fix = toActiveRun({ ...run, kind: 'fix', chatId: null, writeScope: { path: '/Marketing/plan.md', file: true } }, lookups, CLOUD);
     expect(fix).toMatchObject({ kind: 'fix', title: 'Fixing plan.md', target: { path: '/Marketing/plan.md' } });
+  });
+
+  it('lists a lead waiting for its agents as such, with how many are going, no step and nothing for the viewer to do', () => {
+    const waiting = toActiveRun(
+      { ...run, status: 'waiting_helpers' },
+      { ...lookups, step: { title: 'Read brief.md' }, location: { kind: 'mac', name: "Alex's MacBook Pro" }, helpers: { going: 2, total: 3 } },
+      CLOUD,
+    );
+    expect(waiting).toMatchObject({
+      status: 'waiting_helpers',
+      waiting: null,
+      // Its last step ended its turn: it isn't what it does now.
+      currentStep: null,
+      // Where it ran, and wakes.
+      place: { kind: 'mac', name: "Alex's MacBook Pro" },
+      helpers: { going: 2, total: 3 },
+      canStop: true,
+    });
+    // A lead still at work keeps its step, with its agents beside it.
+    const working = toActiveRun(run, { ...lookups, step: { title: 'Read brief.md' }, helpers: { going: 1, total: 1 } }, CLOUD);
+    expect(working).toMatchObject({ status: 'running', currentStep: 'Read brief.md', helpers: { going: 1, total: 1 } });
+    // A run that parked to ask its person with a card still says the card waits for them.
+    expect(toActiveRun({ ...run, status: 'waiting_helpers' }, { ...lookups, approvalForViewer: 'Publish it?' }, CLOUD).waiting).toEqual({ kind: 'approval', label: 'Publish it?' });
+  });
+
+  it("counts each lead's agents from the database's rows", () => {
+    const counts = helperCounts([
+      { run_id: 'lead-1', total: 3, going: 2 },
+      { run_id: 'lead-2', total: '4', going: '0' },
+    ]);
+    expect(counts.get('lead-1')).toEqual({ going: 2, total: 3 });
+    expect(counts.get('lead-2')).toEqual({ going: 0, total: 4 });
+    expect(counts.has('lead-3')).toBe(false);
   });
 });

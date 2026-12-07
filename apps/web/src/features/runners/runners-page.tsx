@@ -17,6 +17,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { guideUrl } from "@/lib/guide";
 import { at } from "@/lib/links";
 import { useNow } from "@/features/chats/use-now";
 import { canManageWorkspace } from "@/features/settings/permissions";
@@ -36,8 +37,8 @@ function RunnerHealthText({ runner }: { runner: Runner }) {
   return health ? <span className={cn("truncate text-xs", health.ok ? "text-muted-foreground" : "text-warning")}>{health.text}</span> : null;
 }
 
-/** How runners work, for the empty state's second button. */
-export const RUNNERS_DOCS_URL = "https://github.com/otterflo/otterflo/blob/main/contracts/remote-runners.md";
+/** How runners work, for the empty state's second button: the user guide's page (docs/guide/runner.md). */
+export const RUNNERS_DOCS_URL = guideUrl("runner");
 
 const FACTS: ReadonlyArray<{ icon: IconSvgElement; text: string }> = [
   { icon: ArrowUpRight01Icon, text: "Connects out, nothing comes in" },

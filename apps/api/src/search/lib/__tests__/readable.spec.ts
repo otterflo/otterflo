@@ -22,7 +22,7 @@ describe('readable text', () => {
       '---',
       '# Fernway launch plan',
       '',
-      'Owner: **Alex Morgan** · Approver: _Jordan Lee_ (see [the brief](https://acme.example/brief "Brief") and ![logo](logo.png)).',
+      'Owner: **Alex Morgan** · Approver: _Jordan Carter_ (see [the brief](https://acme.example/brief "Brief") and ![logo](logo.png)).',
       '',
       '> Launch day, when we tell the world, is `Dec 25`.',
       '',
@@ -45,7 +45,7 @@ describe('readable text', () => {
       [
         'Fernway launch plan',
         '',
-        'Owner: Alex Morgan · Approver: Jordan Lee (see the brief and logo).',
+        'Owner: Alex Morgan · Approver: Jordan Carter (see the brief and logo).',
         '',
         'Launch day, when we tell the world, is Dec 25.',
         '',

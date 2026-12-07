@@ -58,6 +58,11 @@ export function useLayoutState(): LayoutState {
   return useSyncExternalStore(subscribe, () => state, () => EMPTY);
 }
 
+/** What the title bar shows now, for an action that needs it once (shell/use-open-item.ts shows a hidden panel). */
+export function currentLayout(): LayoutState {
+  return state;
+}
+
 /** The shell's side panel button, while the shell with a side panel is on screen. */
 export function useRegisterSidePanel(control: PanelControl | null) {
   useEffect(() => {

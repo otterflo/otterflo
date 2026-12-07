@@ -32,12 +32,12 @@ import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, chatParam, idFromSlug } from "@/lib/links";
 import { useStoredState } from "@/lib/local-storage";
 import { defineActivity } from "@/shell/activity";
+import { useOpenItem } from "@/shell/use-open-item";
 import { standingText, withStandingLeads } from "@/features/swarms/standing-lead";
 import { archivedChatsQuery, chatQuery, chatsListQuery, membersQuery } from "./api";
 import { chatGroups, type ChatAction } from "./chat-actions";
 import { ChatMenuItems, ChatRowMenu, useChatActions } from "./chat-menu";
 import { ChatPanel } from "./chat-panel";
-import { useOpenNode } from "@/features/files/open-node";
 import { shortTimeAgo } from "./format";
 
 /*
@@ -222,7 +222,7 @@ export function ChatRow({
 function ChatsMain() {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
-  const openNode = useOpenNode();
+  const opener = useOpenItem();
   const params = useParams({ strict: false }) as { chat?: string };
   const chatId = idFromSlug(params.chat);
   const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId) });
@@ -237,8 +237,8 @@ function ChatsMain() {
       activeFile={null}
       chatId={chatId}
       setChatId={(id) => void (id ? navigate(at.chat({ id })) : navigate(at.chats()))}
-      // A file opens in Files beside this chat; a design full width in Design (features/files/open-node.ts).
-      openFile={(nodeId) => openNode(nodeId, { chat: chatId })}
+      // A file opens in Files beside this chat; a design full width in Design (shell/open-item.ts).
+      openFile={(nodeId) => opener.openNode(nodeId, { chat: chatId })}
     />
   );
 }

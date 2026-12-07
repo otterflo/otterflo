@@ -49,7 +49,17 @@ export class FakeCloudSandboxes {
   limit(
     instanceId: string,
     workspaceId: string | null,
-    data: { state: 'warning' | 'reached'; resetsAt: string; overage?: boolean; capReached?: boolean; includedSeconds?: number | null },
+    data: {
+      state: 'warning' | 'reached';
+      resetsAt: string;
+      overage?: boolean;
+      capReached?: boolean;
+      includedSeconds?: number | null;
+      /** A person's own time (the alpha's spend guard), and the deployment's plan, as the cloud sends them. */
+      scope?: 'payer' | 'person';
+      userId?: string;
+      mode?: 'billing' | 'alpha' | 'development';
+    },
   ): void {
     this.cloud.emit(instanceId, 'usage.limit', workspaceId, {
       service: 'sandboxes',

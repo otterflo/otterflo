@@ -3,6 +3,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { Markdown } from "@/lib/markdown";
 import { Group, Specimen, ThemePanel, type GalleryTheme } from "@/routes/dev/gallery-kit";
+import { openingHref } from "@/shell/open-item";
 import { chatItemParts, itemPlugins } from "./chat-items";
 import { type ChatItems, ChatItemsContext } from "./item-context";
 import { ItemCardSkeleton, ItemChipSkeleton } from "./item-card";
@@ -87,8 +88,7 @@ function Provide({ children, onGo }: { children: ReactNode; onGo: (path: string)
       workspaceId: WORKSPACE_ID,
       place: { origin: ORIGIN, slug: SLUG },
       chatId: null,
-      go: onGo,
-      revealFolder: () => undefined,
+      open: (opening) => onGo(openingHref(SLUG, opening)),
       now: NOW,
       tree: itemsTree(),
     }),
