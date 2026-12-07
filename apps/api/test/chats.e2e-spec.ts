@@ -31,6 +31,8 @@ describe('chats and messages (e2e)', () => {
       pinned: false,
       archived: false,
       canDelete: true,
+      // Not a lead that stays (contracts/agent-swarms.md, "A lead that stays").
+      lead: null,
     });
     const titled = await owner.agent.post(`/v1/workspaces/${workspaceId}/chats`).send({ title: 'Launch plan' }).expect(201);
     expect(titled.body.title).toBe('Launch plan');

@@ -22,6 +22,7 @@ import { RUN_FOLLOW_UP, RUN_WAITING_HELPERS, RUN_WOKEN } from '../lib/swarm-even
 import { type HelperState, isEndedHelper, isGoingHelper, type SwarmContext, type TurnEndedInput, type WakeReason } from '../lib/swarm-types.js';
 import { RoutineHelperLimits } from './swarm-seams.js';
 import { SwarmViewsService } from './swarm-views.service.js';
+import { TurnCards } from './turn-cards.js';
 
 /** Prompts a lead got from the API, kept for its history: at most this many, each cut to this. */
 const KEPT_PROMPTS = 20;
@@ -56,6 +57,8 @@ export class SwarmTurnsService implements OnModuleInit {
     private readonly settings: AgentSettingsService,
     private readonly routineLimits: RoutineHelperLimits,
     private readonly ledger: LedgerService,
+    // A run that asked its person with a card waits for the answer as a lead does (contracts/agent-swarms.md, "Asking the person").
+    private readonly turnCards: TurnCards,
   ) {}
 
   onModuleInit(): void {
@@ -99,6 +102,8 @@ export class SwarmTurnsService implements OnModuleInit {
       return decided;
     });
     if (effects) await this.write(effects);
+    // An answer to its card that came while it worked reaches it now, and wakes it.
+    if (answer.next === 'park') await this.turnCards.parked(runId).catch((error: unknown) => this.logger.warn(`Run ${runId}: answers to its cards not delivered yet: ${String(error)}`));
     return answer;
   }
 
@@ -111,7 +116,8 @@ export class SwarmTurnsService implements OnModuleInit {
     const helpers = swarm ? await tx.find(SwarmHelper, { where: { swarmId: swarm.id }, order: { position: 'ASC' } }) : [];
     const waits = helpers.length ? await this.views.waitStates(helpers) : null;
     const wait = swarm?.wakeUntil ? { until: swarm.wakeUntil, helpers: swarm.wakeHelpers } : null;
-    const decision = decideTurn({ messages: messages.length, helpers: waits, wait });
+    const cards = swarm ? await this.turnCards.waiting(run.id) : 0;
+    const decision = decideTurn({ messages: messages.length, helpers: waits, wait, cards });
 
     if (decision.next === 'messages') {
       await tx.query(`UPDATE "swarm_messages" SET "delivered_at" = now() WHERE "id" = ANY($1::uuid[])`, [messages.map((message) => message.id)]);

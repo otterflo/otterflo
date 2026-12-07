@@ -378,34 +378,89 @@ export class WorkspaceFiles {
 }
 
 /**
- * The files of a run kept to one folder (`writeScope`, contracts/onboarding.md): it reads as any
- * run of its person does, and writes and restores inside the folder only. A fix run's scope is one
- * file (`file: true`, contracts/agent-runs.md, "Fix with agent"): it writes and restores that file only.
+ * Where a run's writes through the MCP tools may go. Each part refuses on its own:
+ * - `folder`: a run kept to one folder (`writeScope`, contracts/onboarding.md) writes inside it only;
+ *   a fix run's is one file (`file: true`, contracts/agent-runs.md, "Fix with agent").
+ * - `helper`: a helper's scope (contracts/agent-swarms.md, "Scope"): inside its `write` paths, and its
+ *   `shared` files only through write_file with baseVersion.
+ * - `held`: a lead's own writes stay out of a working helper's `write` paths (`scope_held`).
+ */
+export interface WriteGuard {
+  folder?: { path: string; file?: boolean };
+  helper?: { write: string[]; shared: string[] };
+  /** The working helper whose scope holds a path, or null: read at each write, since helpers end meanwhile. */
+  held?: (path: string) => Promise<{ helper: string; path: string } | null>;
+}
+
+/** How a write changes a file: a whole new version (write_file and convert_document), or a rewind (restore_version). */
+export type WriteKind = { kind: 'write'; baseVersion?: number } | { kind: 'restore' } | { kind: 'other' };
+
+/** "/A", "/A and /B", "/A, /B and /C". */
+function pathsWords(paths: readonly string[]): string {
+  if (paths.length <= 1) return paths[0] ?? 'nothing';
+  return `${paths.slice(0, -1).join(', ')} and ${paths.at(-1)}`;
+}
+
+/** Whether `path` is `folder` or inside it, regardless of case, at whole names. */
+function within(path: string, folder: string): boolean {
+  const p = path.toLowerCase();
+  const f = folder.toLowerCase().replace(/\/+$/, '');
+  return p === f || p.startsWith(`${f}/`);
+}
+
+/**
+ * Why a guard refuses a change to `input` (normalized), or null when it may go: the first part that
+ * refuses. Tool errors carry the contract's code (`scope_outside`, `scope_held`) for a helper and a lead.
+ */
+export async function guardRefusal(guard: WriteGuard, input: string, how: WriteKind = { kind: 'write' }): Promise<ToolError | null> {
+  const path = normalizePath(input);
+  const folder = guard.folder;
+  if (folder?.file && path !== folder.path) return new ToolError(`This run can only change ${folder.path}.`);
+  if (folder && !folder.file && !path.startsWith(`${folder.path}/`)) return new ToolError(`This run can only change files in ${folder.path}.`);
+  const scope = guard.helper;
+  if (scope) {
+    const written = scope.write.some((write) => within(path, write));
+    const shared = !written && scope.shared.some((file) => within(path, file));
+    if (!written && !shared) {
+      return new ToolError(`This helper may change only ${pathsWords(scope.write)}. Say what else needs changing in your summary.`, 'scope_outside');
+    }
+    // Shared files change only through write_file with baseVersion, a new version each time, never overwritten unseen.
+    if (shared && !(how.kind === 'write' && how.baseVersion !== undefined)) {
+      return new ToolError(
+        `${path} is shared with other helpers: change it only with write_file and the baseVersion you read, so nobody's change is overwritten.`,
+        'scope_outside',
+      );
+    }
+  }
+  const held = guard.held ? await guard.held(path) : null;
+  if (held) return new ToolError(`${held.path} is ${held.helper}'s until it ends. Change it once ${held.helper} ended, or ask it with message_helper.`, 'scope_held');
+  return null;
+}
+
+/**
+ * The files of a run whose writes are kept somewhere (WriteGuard): it reads as any run of its person
+ * does, and writes and restores only where its guard lets it.
  */
 export class ScopedWorkspaceFiles extends WorkspaceFiles {
-  constructor(
-    storage: StorageSession,
-    private readonly scope: { path: string; file?: boolean },
-  ) {
+  private readonly guard: WriteGuard;
+
+  constructor(storage: StorageSession, scope: { path: string; file?: boolean } | WriteGuard) {
     super(storage);
+    this.guard = 'path' in scope ? { folder: scope as { path: string; file?: boolean } } : scope;
   }
 
-  private inside(input: string): void {
-    const path = normalizePath(input);
-    if (this.scope.file) {
-      if (path !== this.scope.path) throw new ToolError(`This run can only change ${this.scope.path}.`);
-      return;
-    }
-    if (!path.startsWith(`${this.scope.path}/`)) throw new ToolError(`This run can only change files in ${this.scope.path}.`);
+  private async inside(input: string, how: WriteKind): Promise<void> {
+    const refusal = await guardRefusal(this.guard, input, how);
+    if (refusal) throw refusal;
   }
 
   override async writeFile(input: WriteFileInput) {
-    this.inside(input.path);
+    await this.inside(input.path, { kind: 'write', ...(input.baseVersion !== undefined ? { baseVersion: input.baseVersion } : {}) });
     return super.writeFile(input);
   }
 
   override async restoreVersion(input: { path: string; version: number }) {
-    this.inside(input.path);
+    await this.inside(input.path, { kind: 'restore' });
     return super.restoreVersion(input);
   }
 }

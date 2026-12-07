@@ -6,6 +6,7 @@ import type { Redis } from 'ioredis';
 import pg from 'pg';
 import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
+import { DECISION_CARD_SQL, isDecisionCard } from '../../approvals/lib/decision-cards.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isHelperResultTool, OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
@@ -584,11 +585,14 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'approval.requested': {
         const approval = cleanApproval(data.approval);
         if (!approval) return null;
+        // A decision card (contracts/agent-swarms.md, "Asking the person: decision cards") holds nothing:
+        // the run goes on, or parks at its turn's end, and the card waits for the person past its run.
+        const decision = isDecisionCard(approval);
         // A run someone already stopped gets the approval, but nobody is asked.
-        const status = isActiveStatus(run.status) ? 'pending' : 'canceled';
+        const status = isActiveStatus(run.status) || (decision && !run.finishedAt) ? 'pending' : 'canceled';
         const inserted = await client.query(
-          `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin")
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT ("id") DO NOTHING RETURNING *`,
+          `INSERT INTO "approvals" ("id", "run_id", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "plugin", "card")
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT ("id") DO NOTHING RETURNING *`,
           [
             approval.id,
             run.id,
@@ -602,11 +606,12 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
             approval.source,
             approval.expiresAt,
             approval.plugin === null ? null : JSON.stringify(approval.plugin),
+            approval.card === null ? null : JSON.stringify(approval.card),
           ],
         );
         const row = inserted.rows[0] as Record<string, unknown> | undefined;
         if (!row) return null;
-        const changes: Record<string, ColumnValue> = status === 'pending' ? { status: 'waiting_approval' } : {};
+        const changes: Record<string, ColumnValue> = status === 'pending' && !decision && isActiveStatus(run.status) ? { status: 'waiting_approval' } : {};
         const dto = toApprovalDto(rowToApproval(row), run, person.name);
         if (!isChatRun(run)) {
           // A task run's write card for someone's own account shows only to that person (contracts/plugins.md, "Task runs").
@@ -631,22 +636,27 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const expired = data.status === 'expired';
         // A write to an app account nobody answered in time: its card stays, waiting, and the run goes on (contracts/plugins.md, "Waiting actions").
         const waiting = data.status === 'waiting';
-        if (expired && approvalId) {
+        // A decision card closed by its run, or replaced by a newer one (contracts/agent-swarms.md, "Asking the person").
+        const canceled = data.status === 'canceled';
+        if ((expired || canceled) && approvalId) {
           await client.query(
-            `UPDATE "approvals" SET "status" = 'expired', "decided_at" = now() WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending'`,
-            [approvalId, run.id],
+            `UPDATE "approvals" SET "status" = $3, "decided_at" = now() WHERE "id" = $1 AND "run_id" = $2 AND "status" = 'pending'`,
+            [approvalId, run.id, canceled ? 'canceled' : 'expired'],
           );
         }
+        // Decision cards hold nothing: they never keep a run waiting.
         const open = await client.query(
-          `SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND NOT COALESCE(("plugin"->>'waiting')::boolean, false) LIMIT 1`,
+          `SELECT 1 FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND NOT COALESCE(("plugin"->>'waiting')::boolean, false)
+             AND NOT ${DECISION_CARD_SQL} LIMIT 1`,
           [run.id],
         );
         const changes: Record<string, ColumnValue> = run.status === 'waiting_approval' && !open.rowCount ? { status: 'running' } : {};
         const decision = data.decision === 'allow_once' || data.decision === 'always_allow' || data.decision === 'deny' ? data.decision : null;
-        const status = expired ? 'expired' : waiting ? 'waiting' : decision === 'deny' ? 'denied' : 'allowed';
+        const status = expired ? 'expired' : canceled ? 'canceled' : waiting ? 'waiting' : decision === 'deny' ? 'denied' : 'allowed';
+        const ended = expired || canceled || waiting;
         // What the person said with the decision (a denial's reason), as the card has it.
         let message: string | null = null;
-        if (!expired && !waiting && approvalId) {
+        if (!ended && approvalId) {
           const said = await client.query<{ message: string | null }>(`SELECT "message" FROM "approvals" WHERE "id" = $1 AND "run_id" = $2`, [
             approvalId,
             run.id,
@@ -655,7 +665,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         }
         return {
           changes,
-          data: { approvalId, status, decision: expired || waiting ? null : decision, by: expired || waiting ? null : cleanPerson(data.by), message },
+          data: { approvalId, status, decision: ended ? null : decision, by: ended ? null : cleanPerson(data.by), message },
         };
       }
       // Placing's own events (contracts/run-locations.md, "Fields and events"): the API writes them as they are kept.
@@ -679,7 +689,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         return { data: { ...data, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', HELPER_USE_REF, used) };
       }
       case 'run.stopped': {
-        await this.cancelApprovals(client, run.id);
+        // A person's stop takes the run's questions with it: its decision cards go too.
+        await this.cancelApprovals(client, run.id, { decisions: true });
         const by = cleanPerson(data.by);
         // A lead waiting for its helpers is still going: it stops too.
         const changes: Record<string, ColumnValue> = isGoingStatus(run.status) ? { status: 'stopped', stopped_by: by } : {};
@@ -904,9 +915,15 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     if (isChatRun(run)) await client.query(`DELETE FROM "run_source_answers" WHERE "run_id" = $1`, [run.id]);
   }
 
-  private async cancelApprovals(client: pg.Client, runId: string): Promise<void> {
-    // A write to an app account waits past its run's end (contracts/plugins.md, "Waiting actions").
-    await client.query(`UPDATE "approvals" SET "status" = 'canceled' WHERE "run_id" = $1 AND "status" = 'pending' AND "plugin" IS NULL`, [runId]);
+  private async cancelApprovals(client: pg.Client, runId: string, options: { decisions?: boolean } = {}): Promise<void> {
+    // A write to an app account waits past its run's end (contracts/plugins.md, "Waiting actions"), and
+    // so does a decision card, whose answer goes on as the person's message (contracts/agent-swarms.md,
+    // "Asking the person"), unless the run was stopped.
+    await client.query(
+      `UPDATE "approvals" SET "status" = 'canceled' WHERE "run_id" = $1 AND "status" = 'pending' AND "plugin" IS NULL
+         ${options.decisions ? '' : `AND NOT ${DECISION_CARD_SQL}`}`,
+      [runId],
+    );
   }
 
   /** Numbers the event (`last_seq`) and applies `changes`; returns the run as updated. */

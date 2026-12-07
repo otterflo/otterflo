@@ -6,14 +6,16 @@ import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { ApprovalsController } from './controllers/approvals.controller.js';
 import { ApprovalsService } from './services/approvals.service.js';
 import { PluginDecisions } from './services/plugin-decisions.service.js';
+import { DecisionHooks } from './services/decision-hooks.service.js';
 import { Approval } from './entities/approval.entity.js';
 
 /** Approval cards for tool calls under Ask. The run-events consumer creates them; people answer them here. */
 @Module({
   imports: [TypeOrmModule.forFeature([Approval]), WorkspacesModule, ToolRulesModule, RunsModule],
   controllers: [ApprovalsController],
-  providers: [ApprovalsService, PluginDecisions],
-  // The plugins module sets PluginDecisions' hooks (contracts/plugins.md, "Approval cards for writes").
-  exports: [PluginDecisions],
+  providers: [ApprovalsService, PluginDecisions, DecisionHooks],
+  // The plugins module sets PluginDecisions' hooks (contracts/plugins.md, "Approval cards for writes"), the decision
+  // cards module DecisionHooks' (contracts/agent-swarms.md, "Asking the person"). In flight lists cards with ApprovalsService.
+  exports: [PluginDecisions, DecisionHooks, ApprovalsService],
 })
 export class ApprovalsModule {}

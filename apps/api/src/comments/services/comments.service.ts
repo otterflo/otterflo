@@ -1,3 +1,4 @@
+import { guardRefusal, type WriteGuard } from '../../mcp/lib/workspace-files.js';
 import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, IsNull, Not, type Repository } from 'typeorm';
@@ -38,6 +39,8 @@ export interface CommentAccess {
   viaMcp?: boolean;
   /** A run kept to one folder (onboarding's company knowledge run) comments on files in it only. */
   writeScope?: () => Promise<string | null>;
+  /** A helper comments in its scope only; a lead outside its working helpers' (contracts/agent-swarms.md, "Scope"). */
+  writeGuard?: () => Promise<WriteGuard | null>;
 }
 
 export interface NewComment {
@@ -322,6 +325,9 @@ export class CommentsService {
   private async writable(access: CommentAccess, node: StorageNode): Promise<void> {
     const scope = access.writeScope ? await access.writeScope() : null;
     if (scope && !node.path.startsWith(`${scope}/`)) throw forbidden(`This run can only comment on files in ${scope}.`);
+    const guard = access.writeGuard ? await access.writeGuard() : null;
+    const refusal = guard ? await guardRefusal(guard, node.path, { kind: 'other' }) : null;
+    if (refusal) throw forbidden(refusal.message);
   }
 
   /**

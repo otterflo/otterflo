@@ -406,6 +406,21 @@ export class SwarmsService implements OnModuleInit {
     return { stopped: true, helper: row.taskId };
   }
 
+  /**
+   * A run that asks its person with a decision card waits for the answer as a lead waits for its
+   * agents (contracts/agent-swarms.md, "Asking the person"): parked at its turn's end, woken with the
+   * answer. Its swarm (none of its own yet: no helpers) carries that wait. Returns the swarm's id.
+   */
+  async ensureSwarm(caller: HelperCaller): Promise<string> {
+    const lead = await this.leadOf(caller);
+    if (!lead.run) throw invalid('Only a run waits for its person.');
+    const found = await this.swarms.findOneBy({ leadRunId: lead.run.id });
+    if (found) return found.id;
+    const settings = await this.settings.helpers(lead.workspaceId);
+    const limits = limitsFor(settings, { routine: !!lead.routine, routineMaxHelpers: lead.routine ? await this.routineLimits.maxHelpers(lead.routine.routineId) : null });
+    return (await this.newSwarm(lead, limits, lead.run.budget)).id;
+  }
+
   // --- scopes --------------------------------------------------------------------------------------
 
   /** A helper run's scope, for its writes through the MCP tools; null for a run that isn't a helper going. */

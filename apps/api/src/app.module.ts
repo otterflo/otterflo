@@ -45,6 +45,8 @@ import { BillingModule } from './billing/billing.module.js';
 import { RunnersModule } from './runners/runners.module.js';
 import { RunsModule } from './runs/runs.module.js';
 import { SwarmsModule } from './swarms/swarms.module.js';
+import { DecisionCardsModule } from './decision-cards/decision-cards.module.js';
+import { InFlightModule } from './in-flight/in-flight.module.js';
 import { SearchModule } from './search/search.module.js';
 import { SearchAnswersModule } from './search-answers/search-answers.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
@@ -121,6 +123,9 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     RunsModule,
     // Runs that start runs: a lead's helpers, supervised from the database (contracts/agent-swarms.md).
     SwarmsModule,
+    // Decision cards and In flight (contracts/agent-swarms.md, "Asking the person", "In flight").
+    DecisionCardsModule,
+    InFlightModule,
     ApprovalsModule,
     // The Inbox's reviews and each person's "done" state.
     InboxModule,

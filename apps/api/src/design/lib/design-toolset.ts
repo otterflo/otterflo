@@ -2,6 +2,7 @@
 // agent: reads and writes go through DesignFiles with their storage token (a task run's reaches its
 // team's folder only), writes through applyOps, and each call tells the design's activity stream.
 // Framework-free.
+import { guardRefusal, type WriteGuard } from '../../mcp/lib/workspace-files.js';
 import {
   applyOps,
   ARTBOARD_GAP,
@@ -36,6 +37,8 @@ export interface DesignToolContext {
   runId: string | null;
   /** A run kept to one folder (onboarding's) changes designs there only. */
   writeScope: string | null;
+  /** A helper's scope, and a lead's helpers' held paths (contracts/agent-swarms.md, "Scope"): null for other callers. */
+  writeGuard?: WriteGuard | null;
   publish(designNodeId: string, event: DesignEvent): Promise<void>;
   /** A data source's name, for bindings (never its values). */
   sourceName?(sourceId: string): Promise<string | null>;
@@ -173,12 +176,15 @@ export class DesignToolset {
     return read;
   }
 
-  /** A run kept to one folder writes inside it only. */
-  canWrite(path: string): void {
+  /** A run kept to one folder writes inside it only; a helper inside its scope; a lead outside its working helpers'. */
+  async canWrite(path: string): Promise<void> {
     const scope = this.context.writeScope;
     if (scope && !cleanPath(path).toLowerCase().startsWith(`${scope.toLowerCase()}/`)) {
       throw new DesignError(403, `This run can only change files in ${scope}.`);
     }
+    // A design's files change in place, never with a baseVersion: a helper's shared files are never designs.
+    const refusal = this.context.writeGuard ? await guardRefusal(this.context.writeGuard, cleanPath(path), { kind: 'other' }) : null;
+    if (refusal) throw new DesignError(403, refusal.message);
   }
 
   async open(path: string): Promise<{ design: DesignRef; listing: DesignListing; manifest: DesignManifest; manifestNode: StorageNode | null }> {
@@ -192,7 +198,7 @@ export class DesignToolset {
 
   async create(input: { path: string; template?: string }) {
     const path = cleanPath(input.path);
-    this.canWrite(path);
+    await this.canWrite(path);
     const segments = path.split('/').filter(Boolean);
     if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/projects/Spring launch/Social posts.');
     const name = segments.pop()!;
@@ -299,7 +305,7 @@ export class DesignToolset {
     ops: DesignOp[] | ((artboard: LoadedArtboard) => DesignOp[]),
     touched: (result: { created: string[] }) => string[],
   ) {
-    this.canWrite(input.path);
+    await this.canWrite(input.path);
     const { design, listing, manifest } = await this.open(input.path);
     const artboard = await this.files.findArtboard(listing, input.artboard);
     const write = await this.files.writeArtboard(artboard.id, artboard.node, ops);
@@ -337,7 +343,7 @@ export class DesignToolset {
   }
 
   async createArtboard(input: { path: string; name: string; width?: number; height?: number | 'auto'; x?: number; y?: number; preset?: string; html?: string }) {
-    this.canWrite(input.path);
+    await this.canWrite(input.path);
     const preset = input.preset ? PRESETS[input.preset] : undefined;
     if (input.preset && !preset && !/^[a-z0-9-]{1,40}$/.test(input.preset)) throw new DesignError(400, 'A preset is an id such as instagram-post.');
     const width = input.width ?? preset?.width;
@@ -374,7 +380,7 @@ export class DesignToolset {
 
   /** Copies whole artboards (design_duplicate_nodes on a root). */
   async copyArtboard(input: { path: string; artboard: string }) {
-    this.canWrite(input.path);
+    await this.canWrite(input.path);
     const { design, listing, manifest } = await this.open(input.path);
     const source = await this.files.findArtboard(listing, input.artboard);
     const place = await this.nextPlace(listing, manifest);
@@ -394,7 +400,7 @@ export class DesignToolset {
 
   /** Deletes whole artboards (design_delete_nodes on a root). */
   async deleteArtboard(input: { path: string; artboard: string }) {
-    this.canWrite(input.path);
+    await this.canWrite(input.path);
     const { design, listing } = await this.open(input.path);
     const artboard = await this.files.findArtboard(listing, input.artboard);
     const node = await this.files.deleteArtboard(listing, artboard.id);
@@ -406,7 +412,7 @@ export class DesignToolset {
   }
 
   async addAsset(input: { path: string; name: string; from?: string; svg?: string; base64?: string }) {
-    this.canWrite(input.path);
+    await this.canWrite(input.path);
     const sources = [input.from, input.svg, input.base64].filter((value) => value !== undefined);
     if (sources.length !== 1) throw new DesignError(400, 'Give exactly one of from (a workspace file), svg (SVG markup) or base64 (the bytes).');
     let bytes: Buffer;

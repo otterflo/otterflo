@@ -9,6 +9,8 @@ import type { Run } from '../../runs/entities/run.entity.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { WaitingRuns } from '../../runs/services/waiting-runs.js';
+import { ChatLeads } from './chat-leads.js';
+import { ChatAnswers } from './chat-answers.js';
 import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
 import type { PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
@@ -54,7 +56,7 @@ export interface MessagesPage {
 /** How a chat looks to one caller: their access, its members, and their own marks on it. */
 type ChatView = Pick<ChatDto, 'access' | 'memberCount' | 'pinned' | 'archived' | 'canDelete'>;
 
-const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] = null): ChatDto => ({
+const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] = null, lead: ChatDto['lead'] = null): ChatDto => ({
   id: chat.id,
   workspaceId: chat.workspaceId,
   title: chat.title,
@@ -68,6 +70,7 @@ const toChatDto = (chat: Chat, view: ChatView, activeRun: ChatDto['activeRun'] =
   pinned: view.pinned,
   archived: view.archived,
   canDelete: view.canDelete,
+  lead,
 });
 
 /** The most chats a list holds besides the pinned ones. */
@@ -129,6 +132,9 @@ export class ChatsService {
     private readonly chatFiles: ChatFilesService,
     // A message to a lead waiting for the agents it started wakes it (contracts/agent-swarms.md, "Waiting and waking").
     private readonly waitingRuns: WaitingRuns,
+    // Standing leads in the list, and typed answers to decision cards (contracts/agent-swarms.md, "A lead that stays", "Asking the person").
+    private readonly chatLeads: ChatLeads,
+    private readonly chatAnswers: ChatAnswers,
   ) {}
 
   /**
@@ -170,7 +176,7 @@ export class ChatsService {
     const used = options.file ? await this.chatsUsingFile(chats.map((chat) => chat.id), options.file) : null;
     const listed = used ? chats.filter((chat) => used.has(chat.id)) : chats;
     const ids = listed.map((chat) => chat.id);
-    const [active, counts] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids)]);
+    const [active, counts, leads] = await Promise.all([this.runs.activeInChats(ids), this.memberCounts(ids), this.chatLeads.of(actor, workspaceId, ids)]);
     return listed.map((chat) => {
       const access: ChatAccess = chat.createdBy === actor.userId ? 'owner' : (sharedAccess.get(chat.id) ?? 'view');
       const mark = marks.get(chat.id);
@@ -178,6 +184,7 @@ export class ChatsService {
         chat,
         { access, memberCount: counts.get(chat.id) ?? 0, pinned: mark?.pinned ?? false, archived: mark?.archived ?? false, canDelete: canDeleteChat(access, role) },
         active.get(chat.id) ?? null,
+        leads.get(chat.id) ?? null,
       );
     });
   }
@@ -416,7 +423,7 @@ export class ChatsService {
    * chat's agent, or the workspace's default), it also starts a run that acts for the caller;
    * the message's `runId` names it. One run at a time per chat.
    */
-  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto): Promise<MessageDto> {
+  async postMessage(actor: Actor, chatId: string, input: CreateMessageDto, options: { cardAnswer?: boolean } = {}): Promise<MessageDto> {
     const { chat, access } = await this.find(actor, chatId);
     // 403 with whom to ask for reply access, and their request (contracts/chat-sharing.md, "Requesting access").
     if (access === 'view') throw await this.accessRequests.cannotReply(chat, actor);
@@ -481,6 +488,10 @@ export class ChatsService {
     this.searchIndex.messagePosted(message.id);
     if (run) await this.runs.enqueue(run);
     if (waiting) await this.waitingRuns.wake(waiting.id, { messageId: message.id, from: displayName(actor), text: input.content });
+    // A message naming an open decision card answers it (contracts/agent-swarms.md, "Asking the person"); a card's own answer is one already.
+    if (!options.cardAnswer) await this.chatAnswers
+      .typed(actor, { chatId: chat.id, messageId: message.id, content: input.content, runId: (run as Run | null)?.id ?? waiting?.id ?? null })
+      .catch((error: unknown) => this.logger.warn(`Chat ${chat.id}: a typed answer to a card was not recorded: ${String(error)}`));
     return toMessageDto(message);
   }
 
@@ -618,8 +629,14 @@ export class ChatsService {
   }
 
   private async view(chat: Chat, access: ChatAccess, userId: string, role: WorkspaceRole): Promise<ChatDto> {
-    const [active, counts, marks] = await Promise.all([this.runs.activeInChats([chat.id]), this.memberCounts([chat.id]), this.marksOf(chat.id, userId)]);
-    return toChatDto(chat, { access, memberCount: counts.get(chat.id) ?? 0, ...marks, canDelete: canDeleteChat(access, role) }, active.get(chat.id) ?? null);
+    const reader = { userId, name: '', email: '', image: null, apiKey: null, activeWorkspaceId: chat.workspaceId };
+    const [active, counts, marks, leads] = await Promise.all([
+      this.runs.activeInChats([chat.id]),
+      this.memberCounts([chat.id]),
+      this.marksOf(chat.id, userId),
+      this.chatLeads.of(reader, chat.workspaceId, [chat.id]),
+    ]);
+    return toChatDto(chat, { access, memberCount: counts.get(chat.id) ?? 0, ...marks, canDelete: canDeleteChat(access, role) }, active.get(chat.id) ?? null, leads.get(chat.id) ?? null);
   }
 
   /** How many people each chat is shared with. */

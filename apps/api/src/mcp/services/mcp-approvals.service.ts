@@ -178,8 +178,11 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     signal: AbortSignal;
     /** Called every 15 seconds while the call waits (a client that sent a `progressToken`). */
     progress?: (elapsedSeconds: number) => Promise<void>;
-    /** The card's words when the caller has its own (a server run's push: the git proxy's). */
-    card?: { title: string; details: string };
+    /**
+     * The card's words when the caller has its own (a server run's push: the git proxy's), and what it
+     * carries beside its input (a start_helpers card's `start`: contracts/agent-swarms.md, "Approvals").
+     */
+    card?: { title: string; details: string; card?: Record<string, unknown> };
   }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
@@ -217,6 +220,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
           status: 'pending',
           source: 'mcp',
           expiresAt: expiresAt.toISOString(),
+          ...(input.card?.card ? { card: input.card.card } : {}),
         },
       });
       // The runner stops the run's clock while the call waits.
@@ -427,14 +431,17 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     tool: string,
     args: Record<string, unknown>,
     callDigest: string,
-    /** The card's words, when the tool says more than its input does (delete_chat's chat). */
-    card?: CardText | null,
+    /**
+     * The card's words, when the tool says more than its input does (delete_chat's chat), and what it
+     * carries beside its input (a start_helpers card's `start`).
+     */
+    card?: (CardText & { card?: Record<string, unknown> }) | null,
   ): Promise<{ approvalId: string; expiresAt: Date }> {
     const approvalId = randomUUID();
     const expiresAt = new Date(Date.now() + LOCAL_CARD_SECONDS * 1000);
     await this.dataSource.query(
-      `INSERT INTO "approvals" ("id", "run_id", "connection_id", "api_key_id", "agent", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at")
-       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', 'mcp', $11)`,
+      `INSERT INTO "approvals" ("id", "run_id", "connection_id", "api_key_id", "agent", "workspace_id", "requested_for", "tool", "title", "details", "input", "status", "source", "expires_at", "card")
+       VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'pending', 'mcp', $11, $12)`,
       [
         approvalId,
         session.connectionId,
@@ -447,6 +454,7 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
         card?.details ?? approvalDetails(agentLabel(session.agent), tool, args),
         JSON.stringify(redactInput(args)),
         expiresAt,
+        card?.card ? JSON.stringify(card.card) : null,
       ],
     );
     await this.redis.client.set(`${LOCAL_CALL_PREFIX}${approvalId}`, JSON.stringify({ digest: callDigest, args }), 'EX', LOCAL_CARD_SECONDS + 3600);

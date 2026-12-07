@@ -1,0 +1,165 @@
+import type { ServerContext } from '@modelcontextprotocol/server';
+import { describe, expect, it } from 'vitest';
+import type { DataSource } from 'typeorm';
+import type { ChatsService } from '../../../chats/services/chats.service.js';
+import { forbidden } from '../../../common/lib/errors.js';
+import type { Run } from '../../../runs/entities/run.entity.js';
+import type { HelperCaller } from '../../lib/helper-caller.js';
+import { helperError } from '../../lib/helper-errors.js';
+import type { HelpersPlan, HelperView, WaitForHelpersAnswer } from '../../lib/swarm-types.js';
+import { HelperToolsService, progressWords } from '../helper-tools.service.js';
+import type { SwarmsService } from '../swarms.service.js';
+
+const actor = { userId: 'u-alex', name: 'Alex Morgan', email: 'alex@acme.example', image: null, apiKey: { id: 'run:r-1', name: 'Claude Code', workspaceId: 'w-1' }, activeWorkspaceId: 'w-1' };
+const chatRun = { id: 'r-1', kind: 'chat', chatId: 'c-1', taskId: null, workspaceId: 'w-1', startedBy: 'u-alex', budget: { maxCostCents: 500, maxMinutes: 60 } } as unknown as Run;
+const taskRun = { ...chatRun, kind: 'task', chatId: null, taskId: 'DEV-12' } as unknown as Run;
+const caller = (run: Run): HelperCaller => ({ kind: 'run', actor, run });
+const local: HelperCaller = { kind: 'local', actor: { ...actor, apiKey: { id: 'k-1', name: 'Key', workspaceId: 'w-1' } }, connectionId: 'conn-1', keyId: null, agent: { id: 'claude-code', name: 'Claude Code' } };
+
+const planOf = (overrides: Partial<HelpersPlan['estimate']> = {}, team = 'Sales'): HelpersPlan => ({
+  helpers: [
+    {
+      title: 'Launch emails',
+      retry: null,
+      agent: { id: 'opencode', name: 'OpenCode' },
+      model: null,
+      mode: 'accept_edits',
+      team,
+      scope: { write: ['/Sales/launch'], shared: [] },
+      slice: { maxCostCents: 150, maxMinutes: 15 },
+      where: { where: 'cloud', name: 'Otterflo cloud', billing: { model: 'keys', compute: 'otterflo' } as never },
+      combine: 'pull_requests',
+    },
+  ],
+  estimate: { helpers: 1, maxCostCents: 150, maxMinutes: 15, sandboxMinutes: 15, places: [], plan: null, includedMinutesLeft: null, ...overrides },
+  words: 'Start 1 agent? Up to $1.50 and 15 minutes of Otterflo cloud time, from this run\'s $5.00 and 60 minutes.',
+});
+
+function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]; shareCheck?: () => Promise<unknown>; helper?: Partial<HelperView>; waits?: WaitForHelpersAnswer[] } = {}) {
+  const asked: string[] = [];
+  const waits = [...(options.waits ?? [])];
+  const swarms = {
+    toolsOn: async () => true,
+    plan: options.plan ?? (async () => planOf()),
+    get: async (_caller: HelperCaller, helper: string) => {
+      if (helper === 'DEV-99') throw helperError('not_found', "DEV-99 isn't one of your helpers.");
+      return { helper, state: 'working', agent: { id: 'opencode', name: 'OpenCode' }, task: { id: helper, title: 'Pricing table', path: '', team: 'Engineering' }, ...options.helper };
+    },
+    wait: async () => waits.shift() ?? { status: 'done', ended: [], going: [] },
+  } as unknown as SwarmsService;
+  const chats = {
+    shareCheck:
+      options.shareCheck ??
+      (async (_actor: unknown, _chatId: string, userIds: string[]) => {
+        asked.push(...userIds);
+        return { people: userIds.map((userId) => ({ userId, hidden: (options.hidden ?? []).map((name) => ({ rootId: name, name, items: 1 })), dataSources: [], plugins: [] })) };
+      }),
+  } as unknown as ChatsService;
+  const dataSource = { query: async () => [{ user_id: 'u-alex' }, { user_id: 'u-sam' }] } as unknown as DataSource;
+  return { tools: new HelperToolsService(swarms, chats, dataSource), asked };
+}
+
+describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () => {
+  it("refuses a start that can't start before anyone is asked, with its code", async () => {
+    const { tools } = service({
+      plan: async () => {
+        throw helperError('scope_overlap', "/Sales/launch is DEV-14's until it ends. Give this helper another scope.");
+      },
+    });
+    const rule = await tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, {});
+    expect(rule).toMatchObject({ refusal: { isError: true, _meta: { otterflo: { error: 'scope_overlap' } } } });
+  });
+
+  it('cards a start with what it would start, and follows its rule when nothing is private', async () => {
+    const { tools, asked } = service();
+    const rule = await tools.callRules(caller(chatRun))('start_helpers', { helpers: [{ title: 'Launch emails', instructions: 'Write them.', team: 'Sales' }] }, {});
+    expect(rule?.alwaysAsk).toBeUndefined();
+    expect(rule?.card).toMatchObject({
+      title: 'Start 1 agent?',
+      card: {
+        kind: 'start',
+        forced: null,
+        start: { helpers: [{ title: 'Launch emails', team: 'Sales' }], pool: { maxCostCents: 500, maxMinutes: 60 }, privateContext: null, notes: [], words: expect.stringContaining('Start 1 agent?') },
+      },
+    });
+    // The share-check asks about everyone on the team but the person.
+    expect(asked).toEqual(['u-sam']);
+  });
+
+  it("always asks a chat's start when its team can't open what the chat used, and says what", async () => {
+    const { tools } = service({ hidden: ['Finance'] });
+    const rule = await tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, { '*': 'allowed' });
+    expect(rule?.alwaysAsk).toBe(true);
+    expect(rule?.card?.details).toBe("This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the agents do on it.");
+    expect(rule?.card?.card).toMatchObject({ forced: 'private_context', start: { privateContext: { used: ['/Finance'], team: 'Sales' } } });
+  });
+
+  it("always asks when the chat isn't the person's own to check, and never checks a task run's start", async () => {
+    const shared = service({ shareCheck: async () => Promise.reject(forbidden("Only the chat's creator can share it.")) });
+    expect((await shared.tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, {}))?.alwaysAsk).toBe(true);
+    const task = service({ hidden: ['Finance'] });
+    expect((await task.tools.callRules(caller(taskRun))('start_helpers', { helpers: [] }, {}))?.alwaysAsk).toBeUndefined();
+    expect(task.asked).toEqual([]);
+  });
+
+  it("always asks a helper on the person's own plan", async () => {
+    const { tools } = service({ plan: async () => planOf({ plan: { name: 'Claude plan', sessionsAtOnce: 2 } }) });
+    const rule = await tools.callRules(caller(taskRun))('start_helpers', { helpers: [] }, {});
+    expect(rule).toMatchObject({ alwaysAsk: true, card: { card: { forced: 'plan' } } });
+  });
+
+  it("leaves Off to the gate, carding nothing; a local session's start is carded with its own pool", async () => {
+    const { tools } = service({ hidden: ['Finance'] });
+    expect(await tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, { start_helpers: 'off' })).toEqual({});
+    const rule = await tools.callRules(local)('start_helpers', { helpers: [], pool: { maxCostCents: 300, maxMinutes: 90 } }, {});
+    expect(rule).toMatchObject({ card: { card: { forced: null, start: { pool: { maxCostCents: 300, maxMinutes: 90 }, privateContext: null } } } });
+  });
+
+  it("follows start_helpers' rule for a message to a helper that ended, and a helper's own for one at work", async () => {
+    const ended = service({ helper: { state: 'finished' } });
+    expect(await ended.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-13', text: 'Again.' }, { '*': 'allowed', start_helpers: 'ask' })).toMatchObject({
+      rule: 'ask',
+      card: { title: 'Start a follow-up run on DEV-13?' },
+    });
+    const working = service();
+    expect(await working.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-13', text: 'Hi.' }, {})).toBeNull();
+    expect(await working.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-99', text: 'Hi.' }, {})).toMatchObject({ refusal: { _meta: { otterflo: { error: 'not_found' } } } });
+    expect(await working.tools.callRules(caller(taskRun))('list_helpers', {}, {})).toBeNull();
+  });
+});
+
+describe("a local session's wait (contracts/agent-swarms.md, \"wait_for_helpers\")", () => {
+  const going = (helper: string, state: HelperView['state'] = 'working') => ({ helper, state }) as HelperView;
+
+  it('holds until its helpers are done, and answers done', async () => {
+    const { tools } = service({
+      waits: [
+        { status: 'waiting', going: [going('DEV-15')], ended: [], message: '0 of 1 helpers finished.' },
+        { status: 'done', ended: [going('DEV-15', 'finished')], going: [] },
+      ],
+    });
+    const set = await tools.for(local, { holdSeconds: 10, signal: new AbortController().signal });
+    const answer = (await set!.wait({ swarm: 's-1' })) as WaitForHelpersAnswer;
+    expect(answer.status).toBe('done');
+  });
+
+  it('answers waiting when its hold ends, and stops when the agent hangs up', async () => {
+    const waiting: WaitForHelpersAnswer = { status: 'waiting', going: [going('DEV-15')], ended: [going('DEV-13', 'finished')], message: 'Call wait_for_helpers again to keep waiting.' };
+    const { tools } = service({ waits: Array.from({ length: 50 }, () => waiting) });
+    const quick = await tools.for(local, { holdSeconds: 1, signal: new AbortController().signal });
+    const started = Date.now();
+    expect(((await quick!.wait({ swarm: 's-1' })) as WaitForHelpersAnswer).status).toBe('waiting');
+    expect(Date.now() - started).toBeLessThan(5_000);
+    const hangUp = new AbortController();
+    const held = await tools.for(local, { holdSeconds: 300, signal: hangUp.signal });
+    const pending = held!.wait({ swarm: 's-1' }, { mcpReq: { _meta: {}, notify: async () => undefined } } as unknown as ServerContext);
+    hangUp.abort();
+    expect(((await pending) as WaitForHelpersAnswer).status).toBe('waiting');
+  });
+
+  it("words its progress: helpers ended of those waited for, and what the first going one does", () => {
+    expect(progressWords(2, 3, [going('DEV-15')])).toBe('2 of 3 helpers finished · DEV-15 is working');
+    expect(progressWords(0, 1, [going('DEV-16', 'needs_person')])).toBe('0 of 1 helper finished · DEV-16 is waiting for its person');
+    expect(progressWords(1, 1, [])).toBe('1 of 1 helper finished');
+  });
+});

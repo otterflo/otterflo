@@ -18,9 +18,11 @@ import {
   type GithubReads,
   type GitUpstream,
   type LinkInfo,
+  type MergeResult,
   ProviderError,
   type PullDetails,
   type PullInfo,
+  type PullState,
   type RepoInfo,
   type UpstreamRun,
   type WebhookDelivery,
@@ -97,6 +99,12 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   readonly upstreams: Array<{ repo: string; access: 'read' | 'write'; actingFor: string; run?: UpstreamRun }> = [];
   /** Every read call, `<method> <repo>`, for tests that count them. */
   readonly reads: string[] = [];
+  /** Pull requests merged as the App, for tests that read them. */
+  readonly merges: Array<{ repo: string; number: number; sha: string; message: string; actingFor: string }> = [];
+  /** A pull request's `mergeable_state` (`<repo>#<number>`), as tests set it; else `clean`. */
+  readonly mergeableStates = new Map<string, string>();
+  /** A pull request's size (`<repo>#<number>`), as tests set it. */
+  readonly sizes = new Map<string, { additions: number; deletions: number; changedFiles: number }>();
   /** The next call fails with this, once. */
   failNext: ProviderError | null = null;
   private tokens = 0;
@@ -350,6 +358,43 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
 
   readWebhook(headers: IncomingHttpHeaders, body: Buffer): WebhookDelivery | null {
     return readGithubWebhook(this.webhookSecret, headers, body);
+  }
+
+  // --- merging (contracts/agent-swarms.md, "Asking the person": ask_to_merge) --------------------
+
+  /** One pull request, its head as its branch is now (GitHub's follows the branch's pushes). */
+  async pull(link: GithubLink, repo: string, number: number): Promise<PullState> {
+    const found = this.read('pull', link, repo);
+    const pull = this.pulls.find((one) => one.repo === found.repo && one.number === number);
+    if (!pull) throw notFound();
+    const key = `${found.repo}#${number}`;
+    const size = this.sizes.get(key);
+    const { repo: _repo, body: _body, actingFor: _actingFor, author: _author, createdAt: _createdAt, updatedAt: _updatedAt, ...info } = pull;
+    return {
+      ...info,
+      headSha: pull.state === 'open' ? (found.branches.get(pull.headRef)?.sha ?? pull.headSha) : pull.headSha,
+      mergeableState: pull.merged ? null : (this.mergeableStates.get(key) ?? 'clean'),
+      additions: size?.additions ?? null,
+      deletions: size?.deletions ?? null,
+      changedFiles: size?.changedFiles ?? null,
+    };
+  }
+
+  /** Merges as GitHub would: only an open pull request whose head is still `sha`, and only when it can be merged now. */
+  async merge(link: GithubLink, repo: string, number: number, input: { sha: string; message: string }, actingFor: ActingFor): Promise<MergeResult> {
+    this.failing();
+    const now = await this.pull(link, repo, number);
+    if (now.merged || now.state !== 'open') return { merged: false, sha: null, message: 'GitHub answered 405: Pull Request is not mergeable' };
+    if (now.headSha !== input.sha) return { merged: false, sha: null, message: 'GitHub answered 409: Head branch was modified. Review and try the merge again.' };
+    if (now.mergeableState === 'blocked' || now.mergeableState === 'dirty' || now.mergeableState === 'draft') {
+      return { merged: false, sha: null, message: 'GitHub answered 405: Pull Request is not mergeable' };
+    }
+    const pull = this.pulls.find((one) => one.repo.toLowerCase() === repo.toLowerCase() && one.number === number)!;
+    pull.state = 'closed';
+    pull.merged = true;
+    pull.mergedAt = new Date().toISOString();
+    this.merges.push({ repo: pull.repo, number, sha: input.sha, message: input.message, actingFor: actingFor.userId });
+    return { merged: true, sha: sha(pull.repo, 'merge', String(number)), message: 'Pull Request successfully merged' };
   }
 
   // --- reads (contracts/github.md, "Reads") ------------------------------------------------------

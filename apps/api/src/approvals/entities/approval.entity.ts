@@ -32,6 +32,27 @@ export type ApprovalSource = (typeof APPROVAL_SOURCES)[number];
 const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
 
 /**
+ * What a card carries beside its input: `kind` says which. `start` (a start_helpers card): the plan
+ * the API checked, as contracts/agent-swarms.md, "Approvals" shows it, and `forced` when it asks
+ * whatever its rule says (no Always allow). `ask_person` and `ask_to_merge` (decision cards): their
+ * key in the conversation, a merge card's pull request, and when the answer reached the run.
+ */
+export type ApprovalCard =
+  | { kind: 'start'; start: Record<string, unknown>; forced?: 'private_context' | 'plan' | null }
+  | {
+      kind: 'ask_person' | 'ask_to_merge';
+      /** The agent's id for the card (`ask_to_merge`: `owner/name#number`): asking again with it replaces the card. */
+      key: string;
+      /** A merge card's pull request as the API last read it; `checkedAt` when. */
+      pullRequest?: Record<string, unknown> | null;
+      checkedAt?: string | null;
+      /** The repo mount a merge card's pull request is in. */
+      mountId?: string | null;
+      /** When the answer reached the run (a wake, a prompt, a message or a new run); null until then. */
+      deliveredAt?: string | null;
+    };
+
+/**
  * A tool call waiting for the person a run acts for (contracts/agent-runs.md, "Approvals").
  * The runner, or the MCP server for a call it holds, picks the id and sends it in
  * `approval.requested`; the API stores it. `canceled` means the run ended before anyone
@@ -42,6 +63,8 @@ const list = (values: readonly string[]) => values.map((value) => `'${value}'`).
 // Partial indexes for the run-events leader's approval sweeps, created by a migration:
 @Index('idx_approvals_mcp_pending_expires_at', { synchronize: false })
 @Index('idx_approvals_worker_decided_at', { synchronize: false })
+// Decision cards by run: open ones, and answers not yet delivered (migration 1796500500000-DecisionCardsAndPlans).
+@Index('idx_approvals_decision_cards', { synchronize: false })
 @Check(`"status" IN (${list(APPROVAL_STATUSES)})`)
 @Check(`"decision" IS NULL OR "decision" IN (${list(APPROVAL_DECISIONS)})`)
 @Check(`"source" IN (${list(APPROVAL_SOURCES)})`)
@@ -101,6 +124,14 @@ export class Approval {
    */
   @Column({ type: 'jsonb', nullable: true })
   plugin: Record<string, unknown> | null;
+
+  /**
+   * What the card carries beside its input (contracts/agent-swarms.md, "Approvals", "Asking the
+   * person: decision cards"): a start_helpers card's `start`, or a decision card's key, its pull
+   * request and whether its answer reached the run (DecisionCardData). Null on every other card.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  card: ApprovalCard | null;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

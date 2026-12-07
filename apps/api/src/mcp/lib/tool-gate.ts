@@ -4,8 +4,32 @@
 // sessions (OAuth connections and API keys) follow their person's rules the same way: LocalToolGate.
 import type { CallToolResult, InputRequiredResult, RegisteredTool, ServerContext } from '@modelcontextprotocol/server';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { OWN_BRANCH_TOOLS, ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
+import { OWN_BRANCH_TOOLS, ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
 import type { HeldRun, McpApprovalsService } from '../services/mcp-approvals.service.js';
+import type { CardText } from './approval-text.js';
+
+/**
+ * How one call is ruled when its tool's own rule isn't the whole story (contracts/agent-swarms.md,
+ * "Approvals", "A lead that stays"). Null keeps the tool's rule as it is.
+ */
+export interface CallRule {
+  /** The rule this call follows instead: a follow-up run follows `start_helpers`', a lead's plan file is Allowed. */
+  rule?: ToolRuleValue;
+  /** It asks even where its rule allows it, Off still holding: a private chat's start, a helper on the person's plan. */
+  alwaysAsk?: boolean;
+  /** Its card's own words, and what the card carries beside its input (a start card's `start`). */
+  card?: CardText & { card?: Record<string, unknown> };
+  /** The call can't go ahead: its own tool error, before anyone is asked. */
+  refusal?: CallToolResult;
+}
+
+/** A gate's per-call rules: the helper tools', the decision cards' and the plan file's. */
+export type CallRules = (tool: string, args: Record<string, unknown>, rules: Record<string, ToolRuleValue>) => Promise<CallRule | null>;
+
+/** Whether a tool is Off under these rules, by its rule key (`ask_to_merge` is `merge_pull_request`'s). */
+export function offUnder(rules: Record<string, ToolRuleValue>, tool: string): boolean {
+  return (rules[ruleKeyOf(tool)] ?? rules['*']) === 'off';
+}
 
 /** Decides, call by call, whether a tool runs. */
 export interface ToolGate {
@@ -40,18 +64,23 @@ export class RunToolGate implements ToolGate {
        * it runs with no rule set (contracts/github.md, "The push rule"). Without it, it asks.
        */
       ownBranch?: (tool: string, args: Record<string, unknown>) => Promise<boolean>;
+      /** Calls whose rule isn't their tool's plain rule (CallRule). */
+      callRules?: CallRules;
     },
   ) {}
 
   isOff(tool: string): boolean {
-    return (this.options.rules[tool] ?? this.options.rules['*']) === 'off';
+    return offUnder(this.options.rules, tool);
   }
 
   async check(tool: string, readOnly: boolean, args: Record<string, unknown>, call?: ServerContext): Promise<CallToolResult | null> {
-    let rule = ruleForTool(tool, this.options.rules, readOnly);
+    const special = (await this.options.callRules?.(tool, args, this.options.rules)) ?? null;
+    if (special?.refusal) return special.refusal;
+    let rule = special?.rule ?? ruleForTool(ruleKeyOf(tool), this.options.rules, readOnly);
     const unset = this.options.rules[tool] === undefined && this.options.rules['*'] === undefined;
     if (rule === 'ask' && unset && OWN_BRANCH_TOOLS.has(tool) && (await this.options.ownBranch?.(tool, args).catch(() => false))) rule = 'allowed';
     if (rule === 'off') return offResult(tool);
+    if (rule === 'allowed' && special?.alwaysAsk) rule = 'ask';
     if (rule === 'allowed') return null;
     // Progress every 15 seconds while it waits, when the client asked for it (contracts/agents-anywhere.md, "Waiting").
     const token = call?.mcpReq._meta?.progressToken;
@@ -59,7 +88,7 @@ export class RunToolGate implements ToolGate {
       call && token !== undefined
         ? (elapsed: number) => call.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: elapsed, message: 'Waiting for an approval' } })
         : undefined;
-    return this.options.approvals.hold({ run: this.options.run, tool, args, signal: this.options.signal, progress });
+    return this.options.approvals.hold({ run: this.options.run, tool, args, signal: this.options.signal, progress, ...(special?.card ? { card: special.card } : {}) });
   }
 }
 

@@ -1,6 +1,7 @@
 // Checks and trims what the runner sends in events, before the API stores or acts on it. Text is
 // cut by characters, never in the middle of one, and loses NUL: Postgres refuses NUL and half
 // an emoji, and one such event used to stop event storage for every run.
+import type { ApprovalCard } from '../../approvals/entities/approval.entity.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { PersonRef, RunUsage } from './run-types.js';
@@ -216,6 +217,11 @@ export interface RequestedApproval {
   expiresAt: Date | null;
   /** A write to an app account: its account, API and preview (contracts/plugins.md, "Approval cards for writes"). */
   plugin: Record<string, unknown> | null;
+  /**
+   * What the card carries beside its input: a start card's `start`, a decision card's key
+   * (contracts/agent-swarms.md, "Approvals", "Asking the person"). The MCP server's cards only.
+   */
+  card: ApprovalCard | null;
 }
 
 const MAX_INPUT_BYTES = 64 * 1024;
@@ -239,7 +245,19 @@ export function cleanApproval(value: unknown): RequestedApproval | null {
     source,
     expiresAt: expires && !Number.isNaN(expires.getTime()) ? expires : null,
     plugin: cleanPlugin(approval.plugin),
+    // The API writes it; a runner's card (`worker`) never carries one.
+    card: source === 'mcp' ? cleanCard(approval.card) : null,
   };
+}
+
+const CARD_KINDS = ['start', 'ask_person', 'ask_to_merge'];
+
+/** A card's data: an object with a known `kind`, as JSON, at most 128 KiB. */
+function cleanCard(value: unknown): ApprovalCard | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const card = safeJson(value as Record<string, unknown>);
+  if (!CARD_KINDS.includes(String(card.kind))) return null;
+  return JSON.stringify(card).length > 2 * MAX_INPUT_BYTES ? null : (card as unknown as ApprovalCard);
 }
 
 /** A plugin card's data: an object, as JSON, at most 128 KiB (its preview holds the text that goes out). */

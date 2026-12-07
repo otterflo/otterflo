@@ -278,6 +278,9 @@ describe('agent runs (e2e)', () => {
         agent: null,
         // Not a card of an agent another run started (contracts/agent-swarms.md, "Approvals").
         lead: null,
+        // Neither a start card nor a merge card (contracts/agent-swarms.md, "Approvals", "Asking the person").
+        start: null,
+        pullRequest: null,
       },
     ]);
     expect((await member.agent.get(`/v1/workspaces/${workspaceId}/approvals`).expect(200)).body).toEqual([]);
