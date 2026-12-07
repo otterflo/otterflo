@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.21.0](https://github.com/otterflo/otterflo/compare/v0.20.0...v0.21.0) (2026-12-07)
+
+
+### Features
+
+* **guide:** find the Mac app and the runner, and a user guide behind Help › Docs ([#95](https://github.com/otterflo/otterflo/issues/95)) ([01be7a0](https://github.com/otterflo/otterflo/commit/01be7a0dec709825ce6e65ecba24a2a4b70114dc))
+* **spend:** the alpha's caps say when they reset, and a person's own cloud time counts at the door ([#94](https://github.com/otterflo/otterflo/issues/94)) ([7a8fa27](https://github.com/otterflo/otterflo/commit/7a8fa274dc42fb52aed18955bf6cbbf28abda550))
+* **support:** private feedback, Reply-To, the server admins' scoreboard and error log lines ([#96](https://github.com/otterflo/otterflo/issues/96)) ([c0c28d0](https://github.com/otterflo/otterflo/commit/c0c28d0ca6e0f73e01531da0ecf86ca77c6971a4))
+* **tasks:** properties in a panel on the right, activity under the description ([#59](https://github.com/otterflo/otterflo/issues/59)) ([4ab784f](https://github.com/otterflo/otterflo/commit/4ab784f70b0e0a13c5e339def1231256401ef4d9))
+
+
+### Bug Fixes
+
+* real links in run summaries, an indigo sea in every theme, EnterWorktree off on the workspace's keys, plainer start card words ([#91](https://github.com/otterflo/otterflo/issues/91)) ([f65989d](https://github.com/otterflo/otterflo/commit/f65989de86ecacb5203f9a073f27d76a1a54482e))
+* **security:** merge cards hold to the tree's own pull requests, moves carry what holds a run, quoted chats stay private ([#99](https://github.com/otterflo/otterflo/issues/99)) ([6b33801](https://github.com/otterflo/otterflo/commit/6b33801e3c217c9cd7ea05f3fd3da14208b4973d))
+* **security:** waiting leads wake for their own person, merges count against a helper's scope, tree locks can't drain the pool ([#97](https://github.com/otterflo/otterflo/issues/97)) ([33d1e65](https://github.com/otterflo/otterflo/commit/33d1e65cfc08284bc24dc09b8abdf5b9a6896d74))
+* **swarms:** messages to agents share-checked, their ends hidden as reports, their words quoted, plan files by chat ([#98](https://github.com/otterflo/otterflo/issues/98)) ([2385768](https://github.com/otterflo/otterflo/commit/238576835138e0d9b5dfbb841a4aa13a89dc247e))
+* **web:** things open in the tab you're in; a design opens in Files from Files ([#93](https://github.com/otterflo/otterflo/issues/93)) ([a22a8f7](https://github.com/otterflo/otterflo/commit/a22a8f74a3765963e4df859f0cb4ccd7e6c437ed))
+
 ## [0.20.0](https://github.com/otterflo/otterflo/compare/v0.19.0...v0.20.0) (2026-12-07)
 
 
