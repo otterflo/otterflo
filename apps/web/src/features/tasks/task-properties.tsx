@@ -139,15 +139,40 @@ export function createdByName(by: NonNullable<TaskSummary["createdBy"]>): string
  * Who made the task and when ("Created by Alex Morgan · 2 hours ago"), from its file's first
  * version. Read-only, so plain text, never a pill; the exact time is in its tooltip.
  */
-export function CreatedBy({ task, label = true, className }: { task: TaskSummary; label?: boolean; className?: string }) {
+export function CreatedBy({
+  task,
+  label = true,
+  stacked = false,
+  className,
+}: {
+  task: TaskSummary;
+  label?: boolean;
+  /**
+   * For narrow columns (the Properties panel): "Created by", who, and when, a line each, so a
+   * long name ("Claude Code for Alex Morgan") isn't cut short for the time.
+   */
+  stacked?: boolean;
+  className?: string;
+}) {
   const by = task.createdBy;
   if (!by) return null;
   const name = createdByName(by);
   const when = task.createdAt ? timeAgo(task.createdAt) : "";
-  const text = (
+  const mark = by.agent ? <AgentTile size="xs" /> : <PersonMark name={by.name} />;
+  const text = stacked ? (
+    <span className={cn("flex min-w-0 flex-col gap-1 text-xs text-muted-foreground", className)}>
+      {label ? <span>Created by</span> : null}
+      <span className="flex min-w-0 items-center gap-1.5">
+        {mark}
+        <span className="truncate text-foreground">{name}</span>
+      </span>
+      {/* Under the name: past the 16px mark and its gap. */}
+      {when ? <span className="pl-[22px]">{when}</span> : null}
+    </span>
+  ) : (
     <span className={cn("flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground", className)}>
       {label ? <span className="shrink-0">Created by</span> : null}
-      {by.agent ? <AgentTile size="xs" /> : <PersonMark name={by.name} />}
+      {mark}
       <span className="truncate text-foreground">{name}</span>
       {when ? <span className="shrink-0">· {when}</span> : null}
     </span>
@@ -174,10 +199,20 @@ function PropertyRow({ icon, label, children }: { icon: IconSvgElement; label: s
   );
 }
 
-export function StatusMenu({ status, disabled, onPick }: { status: TaskStatus; disabled?: boolean; onPick: (status: TaskStatus) => void }) {
+export function StatusMenu({
+  status,
+  disabled,
+  onPick,
+  pillClassName,
+}: {
+  status: TaskStatus;
+  disabled?: boolean;
+  onPick: (status: TaskStatus) => void;
+  pillClassName?: string;
+}) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger disabled={disabled} render={<TaskStatusPill status={status} aria-label={`Status: ${taskStatusLabels[status]}`} />} />
+      <DropdownMenuTrigger disabled={disabled} render={<TaskStatusPill status={status} className={pillClassName} aria-label={`Status: ${taskStatusLabels[status]}`} />} />
       <DropdownMenuContent className="w-48">
         <DropdownMenuRadioGroup value={status} onValueChange={(value) => value !== status && onPick(value as TaskStatus)}>
           {TASK_STATUSES.map((option) => (
@@ -192,12 +227,22 @@ export function StatusMenu({ status, disabled, onPick }: { status: TaskStatus; d
   );
 }
 
-function PriorityMenu({ priority, disabled, onPick }: { priority: TaskPriority; disabled?: boolean; onPick: (priority: TaskPriority) => void }) {
+export function PriorityMenu({
+  priority,
+  disabled,
+  onPick,
+  pillClassName,
+}: {
+  priority: TaskPriority;
+  disabled?: boolean;
+  onPick: (priority: TaskPriority) => void;
+  pillClassName?: string;
+}) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
-        render={<TaskPriorityPill priority={priority} aria-label={`Priority: ${taskPriorityLabels[priority]}`} />}
+        render={<TaskPriorityPill priority={priority} className={pillClassName} aria-label={`Priority: ${taskPriorityLabels[priority]}`} />}
       />
       <DropdownMenuContent className="w-44">
         <DropdownMenuRadioGroup value={priority} onValueChange={(value) => value !== priority && onPick(value as TaskPriority)}>
@@ -215,7 +260,17 @@ function PriorityMenu({ priority, disabled, onPick }: { priority: TaskPriority; 
 
 const NOBODY = "none";
 
-function AssigneeMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boolean; onPick: (assignee: string | null) => void }) {
+export function AssigneeMenu({
+  task,
+  disabled,
+  onPick,
+  pillClassName,
+}: {
+  task: TaskSummary;
+  disabled?: boolean;
+  onPick: (assignee: string | null) => void;
+  pillClassName?: string;
+}) {
   const { me, workspace } = useActiveWorkspace();
   const members = useQuery(membersQuery(workspace.id));
   const assignee = assigneeOf(task);
@@ -228,7 +283,7 @@ function AssigneeMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?
     <DropdownMenu>
       <DropdownMenuTrigger
         disabled={disabled}
-        render={<TaskAssigneePill assignee={assignee} aria-label={assignee ? `Assignee: ${assignee.name}` : "Assignee"} />}
+        render={<TaskAssigneePill assignee={assignee} className={pillClassName} aria-label={assignee ? `Assignee: ${assignee.name}` : "Assignee"} />}
       />
       <DropdownMenuContent className="max-h-72 w-56">
         <DropdownMenuGroup>
@@ -261,7 +316,17 @@ function AssigneeMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?
   );
 }
 
-function LabelsMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boolean; onPick: (labels: string[]) => void }) {
+export function LabelsMenu({
+  task,
+  disabled,
+  onPick,
+  pillClassName,
+}: {
+  task: TaskSummary;
+  disabled?: boolean;
+  onPick: (labels: string[]) => void;
+  pillClassName?: string;
+}) {
   const { workspace } = useActiveWorkspace();
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -288,7 +353,7 @@ function LabelsMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: 
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger disabled={disabled} render={<TaskLabelsPill labels={task.labels} aria-label="Labels" />} />
+      <PopoverTrigger disabled={disabled} render={<TaskLabelsPill labels={task.labels} className={pillClassName} aria-label="Labels" />} />
       <PopoverContent align="start" className="w-56 gap-1 p-1">
         <Input
           autoFocus
@@ -329,7 +394,17 @@ function nextMonday(): string {
   return todayIso(date);
 }
 
-function DueMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boolean; onPick: (due: string | null) => void }) {
+export function DueMenu({
+  task,
+  disabled,
+  onPick,
+  pillClassName,
+}: {
+  task: TaskSummary;
+  disabled?: boolean;
+  onPick: (due: string | null) => void;
+  pillClassName?: string;
+}) {
   const [open, setOpen] = useState(false);
   const overdue = isOverdue(task, todayIso());
   const pick = (due: string | null) => {
@@ -345,6 +420,7 @@ function DueMenu({ task, disabled, onPick }: { task: TaskSummary; disabled?: boo
             due={formatDay(task.due)}
             overdue={overdue}
             late={overdue && task.due ? lateBy(task.due) : undefined}
+            className={pillClassName}
             aria-label={task.due ? `Due ${formatDay(task.due)}` : "Due date"}
           />
         }

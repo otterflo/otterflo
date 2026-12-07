@@ -94,11 +94,13 @@ describe("an agent's task", () => {
     expect(helperOfTask(task("DEV-1"))).toBeNull();
   });
 
-  it("says Started from the lead's task, or from a chat, with its agent and state", () => {
+  it("says Started from the lead's task, or from a chat, then its agent and state, in the task's Properties panel", () => {
     const fromTask = textOf(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: "Alex Morgan", parent: { id: "DEV-12", title: "Rebuild the pricing page" } }, leadState: leadStateWord("waiting_helpers") })));
-    expect(fromTask).toBe("Started from DEV-12 Rebuild the pricing page · Claude Code · Waiting for its agents");
+    expect(fromTask).toBe("Started from DEV-12 Rebuild the pricing page Claude Code Waiting for its agents");
+    // A lead at work shows its sea between its name and its state.
+    expect(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: "Alex Morgan", parent: null }, leadState: "Working" }))).toContain('data-state="working"');
     const fromChat = textOf(renderToStaticMarkup(createElement(StartedFromView, { of: { runId: "r", leadAgent: "Claude Code", leadTaskId: null, startedFor: "Alex Morgan", parent: null }, leadState: leadStateWord("finished") })));
-    expect(fromChat).toBe("Started from a chat for Alex Morgan · Claude Code · Done");
+    expect(fromChat).toBe("Started from a chat for Alex Morgan Claude Code · Done");
     expect(leadStateWord("running")).toBe("Working");
     expect(leadStateWord("something")).toBeNull();
   });

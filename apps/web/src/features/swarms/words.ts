@@ -274,10 +274,15 @@ export function hiddenRowText(team: string): string {
   return team ? `A run in ${team}` : "A run you can't see";
 }
 
+/** Where a helper task was started from: "DEV-12", or "a chat for Alex Morgan". */
+export function startedFromPlace(from: { leadTaskId: string | null; startedFor: string | null }): string {
+  if (from.leadTaskId) return from.leadTaskId;
+  return from.startedFor ? `a chat for ${from.startedFor}` : "a chat";
+}
+
 /** A helper task's line: "Started from DEV-12", or "Started from a chat for Alex Morgan". */
 export function startedFromText(from: { leadTaskId: string | null; startedFor: string | null }): string {
-  if (from.leadTaskId) return `Started from ${from.leadTaskId}`;
-  return from.startedFor ? `Started from a chat for ${from.startedFor}` : "Started from a chat";
+  return `Started from ${startedFromPlace(from)}`;
 }
 
 /** An activity's author: "OpenCode, started by Claude Code for Alex Morgan". */
