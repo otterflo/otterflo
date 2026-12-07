@@ -93,6 +93,9 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `STORAGE_SERVICE_TOKEN` | `local-only-service-token` | `local-only-service-token` |
 | `SMTP_URL` | `smtp://mailpit:1025` | `smtp://localhost:4325` |
 | `MAIL_FROM` | `Otterflo <hello@otterflo.localhost>` | same |
+| `MAIL_REPLY_TO` | unset | unset. The `Reply-To` of every email (`contracts/product-api.md`, "Reply-To"); unset, `SUPPORT_EMAIL`, then `ALERTS_EMAIL`, else none |
+| `SUPPORT_EMAIL` | unset | unset. The deployment's support inbox: people's feedback from the Help menu on hosted Otterflo (`contracts/product-api.md`, "Feedback (hosted)") and the default `Reply-To`; unset, `ALERTS_EMAIL` |
+| `ALERTS_EMAIL` | unset | unset. The operator's alerts address: feedback and `Reply-To` fall back to it |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | optional | optional |
 | `GITHUB_PROVIDER` | unset (`auto`) | unset (`auto`). What talks to GitHub (`contracts/github.md`, "Providers"): `auto` (`direct` when `GITHUB_APP_ID` is set, else `cloud`), `direct` (the server's own GitHub App), `cloud` (Otterflo's App through Otterflo Cloud: on while the server is linked with `github` on; in development, the fake cloud's) or `fake` (in memory; the e2e suite uses it; never in production) |
 | `GITHUB_FAKE_SEED` | unset | unset. With `GITHUB_PROVIDER=fake`, a JSON file of installations, repos, branches, pull requests and checks the fake starts with (`contracts/github.md`, "Providers"). A repo's `gitUrl` can be a local bare repo the runner can read (`file:///…`), so mirrors and reads work against it in development |

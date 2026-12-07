@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { workspaceShortcutIndex } from "../account-menu";
-import { helpLinks, versionLabel } from "../help-menu";
+import { helpActions, helpLinks, versionLabel } from "../help-menu";
 
 const key = (code: string, mods: Partial<Record<"ctrlKey" | "metaKey" | "altKey" | "shiftKey", boolean>> = {}) => ({
   code,
@@ -44,5 +44,15 @@ describe("the help menu", () => {
     expect(versionLabel("0.14.2", true)).toBe("Development build");
     expect(versionLabel("0.0.0", false)).toBe("Development build");
     expect(versionLabel(undefined, false)).toBe("Development build");
+  });
+
+  it("opens the private form for feedback, bugs and support on hosted Otterflo, and keeps the links elsewhere", () => {
+    expect(helpActions(helpLinks({}), true)).toEqual({ feedback: { kind: "form" }, bug: { kind: "form" }, support: { kind: "form" } });
+    expect(helpActions(helpLinks({}), false)).toEqual({
+      feedback: { kind: "link", href: "https://github.com/otterflo/otterflo/discussions" },
+      bug: { kind: "link", href: "https://github.com/otterflo/otterflo/issues/new" },
+      support: null,
+    });
+    expect(helpActions(helpLinks({ VITE_HELP_SUPPORT_URL: "mailto:help@acme.example" }), false).support).toEqual({ kind: "link", href: "mailto:help@acme.example" });
   });
 });

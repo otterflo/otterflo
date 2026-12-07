@@ -55,6 +55,7 @@ describe('workspaces and teams (e2e)', () => {
       user: { id: userId, name: 'Alex Morgan', email: expect.any(String), image: null },
       workspaces: [],
       activeWorkspaceId: null,
+      serverAdmin: false,
     });
 
     const created = await agent.post('/v1/workspaces').send({ name: 'Acme Trading' }).expect(201);

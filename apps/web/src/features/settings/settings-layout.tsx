@@ -2,6 +2,7 @@ import { Link, Outlet } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import {
+  Analytics01Icon,
   ArrowLeft01Icon,
   ChartColumnIcon,
   CloudIcon,
@@ -22,6 +23,7 @@ import {
   Wallet01Icon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
+import { meQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, type SettingsPage } from "@/lib/links";
 import { useRunners } from "@/features/runners/api";
@@ -44,6 +46,10 @@ export interface NavItem {
   machines?: boolean;
   /** Shown on hosted Otterflo only (Billing: contracts/plans-and-billing.md). */
   hosted?: boolean;
+  /** Shown on a self-hosted server only (its Otterflo Cloud link). */
+  selfHosted?: boolean;
+  /** Shown to the server's admins only (`serverAdmin` in GET /v1/me): the scoreboard. */
+  serverAdmins?: boolean;
 }
 
 export interface NavGroup {
@@ -96,10 +102,16 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
 ];
 
 /**
- * Server (W126 to W135b, under Spend): the server's own settings. Shown on a self-hosted server;
- * members see Otterflo Cloud read only (W130). Hosted Otterflo and `OTTERFLO_CLOUD=off` have none.
+ * Server (W126 to W135b, under Spend): the server's own settings. Otterflo Cloud on a self-hosted server (members see
+ * it read only, W130); the scoreboard for the server's admins, hosted Otterflo included. Shown when it has an item.
  */
-export const SERVER_NAV: NavGroup = { label: "Server", items: [{ page: "otterflo-cloud", label: "Otterflo Cloud", icon: CloudIcon }] };
+export const SERVER_NAV: NavGroup = {
+  label: "Server",
+  items: [
+    { page: "otterflo-cloud", label: "Otterflo Cloud", icon: CloudIcon, selfHosted: true },
+    { page: "scoreboard", label: "Scoreboard", icon: Analytics01Icon, serverAdmins: true },
+  ],
+};
 
 /**
  * Settings (W09–W12): a 240 navigation column on the sidebar gray, and the open page, which
@@ -115,8 +127,12 @@ export function SettingsLayout() {
   const cloud = useQuery(cloudLinkQuery());
   const machines = useMachinesOffered(workspace.id);
   const hosted = cloud.data?.mode === "hosted";
-  const base = cloud.data?.mode === "self_hosted" ? [...SETTINGS_NAV, SERVER_NAV] : SETTINGS_NAV;
+  const selfHosted = cloud.data?.mode === "self_hosted";
+  const serverAdmin = useQuery(meQuery()).data?.serverAdmin === true;
+  const base = [...SETTINGS_NAV, SERVER_NAV];
   const nav = desktop ? [base[0]!, desktop.group, ...base.slice(1)] : base;
+  const visible = (item: NavItem) =>
+    (!item.admins || admin) && (!item.machines || machines) && (!item.hosted || hosted) && (!item.selfHosted || selfHosted) && (!item.serverAdmins || serverAdmin);
   const counts: Partial<Record<SettingsPage, number>> = { runners: runners.query.data?.length, ...desktop?.counts };
   return (
     <div className="flex min-h-0 flex-1">
@@ -132,7 +148,7 @@ export function SettingsLayout() {
           <span className="truncate">Back to {workspace.name}</span>
         </Link>
         <div aria-hidden className="h-2.5 shrink-0" />
-        {nav.map((group) => (
+        {nav.filter((group) => group.items.some(visible)).map((group) => (
           <div
             key={group.label ?? "top"}
             role={group.label ? "group" : undefined}
@@ -145,7 +161,7 @@ export function SettingsLayout() {
               </div>
             ) : null}
             {group.items
-              .filter((item) => (!item.admins || admin) && (!item.machines || machines) && (!item.hosted || hosted))
+              .filter((item) => visible(item))
               .map((item) => (
                 <NavLink key={item.page} item={item} count={counts[item.page]} />
               ))}

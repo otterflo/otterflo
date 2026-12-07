@@ -29,4 +29,10 @@ export class MeDto {
     description: "The session's active workspace. Informational: requests never act in it; each names its workspace.",
   })
   activeWorkspaceId: string | null;
+
+  @ApiProperty({
+    description:
+      "Whether the caller is one of the server's admins (SERVER_ADMIN_EMAILS, else the oldest workspace's owners; hosted: only the listed ones), who see Settings › Server › Scoreboard. False with an API key.",
+  })
+  serverAdmin: boolean;
 }

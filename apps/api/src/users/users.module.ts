@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { CloudModule } from '../cloud/cloud.module.js';
 import { WorkspacesModule } from '../workspaces/workspaces.module.js';
 import { MeController } from './controllers/me.controller.js';
 import { UserSettings } from './entities/user-settings.entity.js';
@@ -13,7 +14,8 @@ import { UsersService } from './services/users.service.js';
  * with TypeORM.
  */
 @Module({
-  imports: [WorkspacesModule, TypeOrmModule.forFeature([UserSettings])],
+  // CloudModule: whether the person is one of the server's admins (`serverAdmin`).
+  imports: [WorkspacesModule, CloudModule, TypeOrmModule.forFeature([UserSettings])],
   controllers: [MeController],
   // AccountSettingsService: GET and PATCH /v1/me/settings (contracts/product-api.md, "Settings · Account").
   providers: [UsersService, DevicesService, AccountSettingsService],

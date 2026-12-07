@@ -11,7 +11,11 @@ import { App } from "./app";
 import { env } from "./env";
 import { installDesktopAuth } from "./features/desktop/auth-fetch";
 import { desktopBridge } from "./features/desktop/bridge";
+import { captureErrors } from "./features/feedback/console-note";
 import { startColorTheme } from "./lib/theme/color-theme";
+
+// The tab's recent errors, kept here for a bug report the person may choose to attach them to (features/feedback).
+captureErrors(window, console);
 
 // The color theme saved on this device, before the first paint (docs/design.md, "Themes").
 startColorTheme();

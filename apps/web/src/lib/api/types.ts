@@ -31,6 +31,8 @@ export interface Me {
   user: User;
   workspaces: WorkspaceSummary[];
   activeWorkspaceId: string | null;
+  /** One of the server's admins, who see Settings › Server › Scoreboard. Older servers leave it out. */
+  serverAdmin?: boolean;
 }
 
 export interface Workspace extends WorkspaceSummary {
