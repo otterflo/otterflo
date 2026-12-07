@@ -10,6 +10,7 @@ export default defineConfig({
     root: './',
     include: ['test/contract/**/*.contract-spec.ts'],
     globalSetup: ['./test/setup/global-setup.ts'],
+    setupFiles: ['./test/setup/file-state.ts'],
     fileParallelism: false,
     testTimeout: 60_000,
     hookTimeout: 120_000,

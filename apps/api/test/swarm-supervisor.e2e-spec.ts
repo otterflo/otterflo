@@ -284,6 +284,39 @@ describe('runs that start runs (e2e)', () => {
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: null }).expect(200);
   });
 
+  it("starts no waiting agent once its lead's run ended, before the lead's own hook ends its swarm", async () => {
+    await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: { maxAtOnce: 1 } }).expect(200);
+    try {
+      const task = await newTask('Changelog cleanup');
+      const leadId = await startLead(task);
+      const answer = await swarms.start(await callerOf(leadId), {
+        helpers: [
+          { title: 'Old entries', instructions: 'Tidy them.', scope: { write: ['/Engineering/changelog-old'] } },
+          { title: 'New entries', instructions: 'Write them.', scope: { write: ['/Engineering/changelog-new'] } },
+        ],
+      });
+      expect(answer.started.map((helper: Json) => helper.state)).toEqual(['queued', 'pending']);
+      // Their runner went: the lead's run ended, and its run-ended hook hasn't ended its swarm yet
+      // (the hooks of a lead and its agent ending together run side by side).
+      await t.db.query(`UPDATE "runs" SET "status" = 'failed', "error" = 'Its runner stopped.', "finished_at" = now() WHERE "id" = $1`, [leadId]);
+      // Its working agent ends too, freeing a place: the next one must not take it.
+      await fail(answer.started[0].run.id);
+      // Its run-ended hook kept its result (and tried to start the next one).
+      const kept = async () => (await t.db.query(`SELECT "state" FROM "swarm_helpers" WHERE "run_id" = $1`, [answer.started[0].run.id])).rows[0]?.state;
+      await eventually(async () => ((await kept()) === 'failed' ? true : undefined), 15_000);
+      expect(await swarms.startPending(answer.swarm.id)).toBe(0);
+      expect((await alex.agent.get(`/v1/runs/${leadId}/helpers`).expect(200)).body.helpers.map((helper: Json) => [helper.state, helper.run?.id ?? null])).toEqual([
+        ['failed', answer.started[0].run.id],
+        ['pending', null],
+      ]);
+      // The sweep stops it, as the lead's hook would have: it never starts.
+      await sweeper.sweep();
+      expect((await alex.agent.get(`/v1/runs/${leadId}/helpers`).expect(200)).body.helpers[1]).toMatchObject({ state: 'stopped', run: null });
+    } finally {
+      await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: null }).expect(200);
+    }
+  });
+
   it('ends a waiting lead at once when it is stopped, and stops its helpers', async () => {
     const task = await newTask('Pricing FAQ');
     const leadId = await startLead(task);

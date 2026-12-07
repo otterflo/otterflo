@@ -137,6 +137,8 @@ import { SeatsModule } from '../seats/seats.module.js';
     RunFields,
     RunEventListeners,
     WaitingRuns,
+    // Review all counts a run's changes its run-ended hook hasn't counted yet (contracts/agent-swarms.md).
+    RunChangesService,
   ],
 })
 export class RunsModule {}

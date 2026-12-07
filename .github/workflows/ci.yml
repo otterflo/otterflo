@@ -220,8 +220,40 @@ jobs:
       - name: Build what the API imports
         run: pnpm turbo run build --filter=@otterflo/design
 
+      # A test worker that crashes (SIGSEGV, seen a few times on Node 26 with no stack) leaves a core dump here: the
+      # steps after a failure print the kernel's line for it and its native stacks, and keep the cores.
+      - name: Keep core dumps
+        run: |
+          mkdir -p /tmp/cores && chmod 1777 /tmp/cores
+          sudo sysctl -w kernel.core_pattern=/tmp/cores/core.%e.%p
+
       - name: End-to-end tests
-        run: pnpm --filter @otterflo/api test:e2e
+        run: |
+          ulimit -c unlimited
+          pnpm --filter @otterflo/api test:e2e
+
+      - name: A crashed worker's stacks
+        if: failure()
+        run: |
+          sudo dmesg | grep -iE 'segfault|general protection|traps:' || true
+          shopt -s nullglob
+          cores=(/tmp/cores/core.*)
+          if [[ ${#cores[@]} -eq 0 ]]; then echo "No worker crashed."; exit 0; fi
+          command -v gdb >/dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq gdb; }
+          for core in "${cores[@]}"; do
+            echo "::group::$core"
+            gdb -batch -ex 'info sharedlibrary' -ex 'thread apply all bt 40' "$(command -v node)" "$core" 2>&1 | head -n 600
+            echo "::endgroup::"
+          done
+
+      - name: Keep the cores
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-cores
+          path: /tmp/cores
+          if-no-files-found: ignore
+          retention-days: 7
 
   images:
     name: Image ${{ matrix.image }}

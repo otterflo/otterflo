@@ -1,7 +1,7 @@
 import { setTimeout as sleep } from 'node:timers/promises';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
-import { type DataSource, In, type Repository } from 'typeorm';
+import { type DataSource, type EntityManager, In, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { AgentSettingsService } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
@@ -12,6 +12,7 @@ import { Run } from '../../runs/entities/run.entity.js';
 import { DEFAULT_RUN_MODE, type PersonRef, type RunBudget, type RunMode, type RunModel, type RunTree, isGoingStatus, RUN_MODES, whereOf } from '../../runs/lib/run-types.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import { RunCascades, type StopKind } from '../../runs/services/run-cascades.js';
+import { RunChangesService } from '../../runs/services/run-changes.service.js';
 import { RunEventListeners } from '../../runs/services/run-event-listeners.js';
 import { RunFields } from '../../runs/services/run-fields.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
@@ -213,6 +214,8 @@ export class SwarmsService implements OnModuleInit {
     private readonly ledger: LedgerService,
     // A chat lead's agents report in its chat, one post per run (contracts/agent-swarms.md, "A lead that stays").
     private readonly reports: ReportPostsService,
+    // Review all reads what each run changed, counted once it ended.
+    private readonly changes: RunChangesService,
   ) {}
 
   onModuleInit(): void {
@@ -678,6 +681,11 @@ export class SwarmsService implements OnModuleInit {
     const runs = runIds.length ? await this.runRows.findBy({ id: In(runIds) }) : [];
     if (runs.some((run) => isGoingStatus(run.status)) || rows.some((row) => !isEndedHelper(row.state))) {
       throw conflict('Some of these agents are still going. Review all once they ended.');
+    }
+    // A run that just ended may not be counted yet: its run-ended hook counts it a moment later.
+    // Counting is done once per run, so counting it here first leaves none of its files out.
+    for (const run of runs) {
+      if (!run.fileChanges && run.changedFiles.length) run.fileChanges = await this.changes.count(run.id);
     }
     const { token } = await this.storageAccess.issue(actor, swarm.workspaceId);
     const session = this.storage.withToken(token);
@@ -1145,6 +1153,8 @@ export class SwarmsService implements OnModuleInit {
    * tree, or a local agent's connection or key over all its swarms): each is claimed under the
    * places' lock, then started as `POST /v1/tasks/:taskId/runs` does. One that can't start fails, as
    * any run that can't be queued does, and its task stays for the lead to retry. Safe to repeat.
+   * Nothing starts once the lead's run ended, even before its run-ended hook ends the swarm: a lead
+   * and its agent ending together (their runner went) run their hooks side by side.
    */
   async startPending(swarmId: string): Promise<number> {
     const swarm = await this.swarms.findOneBy({ id: swarmId });
@@ -1152,6 +1162,7 @@ export class SwarmsService implements OnModuleInit {
     const places = placesOf(swarm);
     const claimed = await this.dataSource.transaction(async (tx) => {
       await tx.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [SWARM_LOCK, `places:${places.key}`]);
+      if (await this.leadRunEnded(swarm, tx)) return [] as SwarmHelper[];
       const going: Array<{ count: number }> = await tx.query(
         `SELECT count(*)::int AS "count" FROM "swarm_helpers" h JOIN "swarms" s ON s."id" = h."swarm_id"
          WHERE h."state" = 'queued' AND ${places.where}`,
@@ -1199,6 +1210,10 @@ export class SwarmsService implements OnModuleInit {
       );
       const fresh = await this.helpers.findOneByOrFail({ id: row.id });
       await this.leadEvent(swarm, HELPER_UPDATED, { helper: (await this.views.views([fresh]))[0] });
+      // Its lead ended while this one started: its run-ended hook may have passed it by (it had no run yet), so it stops here.
+      if (await this.leadRunEnded(swarm)) {
+        await this.stopHelperRun(fresh, { kind: 'lead_ended', name: swarm.leadAgent.name }, { userId: swarm.personId, name: swarm.leadAgent.name }, 'lead_ended');
+      }
     } catch (error) {
       const message = error instanceof AppError ? error.message : 'The run could not be started.';
       if (!(error instanceof AppError)) this.logger.error(`Helper ${row.taskId} of swarm ${swarm.id} could not start: ${String(error)}`);
@@ -1210,6 +1225,13 @@ export class SwarmsService implements OnModuleInit {
       await this.leadEvent(swarm, HELPER_ENDED, { helper: (await this.views.views([fresh]))[0], result: shortResult(result) });
       if (swarm.leadRunId) await this.turns.wakeIfDue(swarm.leadRunId);
     }
+  }
+
+  /** Whether the swarm's lead run ended (a local agent's swarm has none: it ends with the swarm). */
+  private async leadRunEnded(swarm: Swarm, manager: EntityManager = this.dataSource.manager): Promise<boolean> {
+    if (!swarm.leadRunId) return false;
+    const rows: Array<{ finished_at: Date | null }> = await manager.query(`SELECT "finished_at" FROM "runs" WHERE "id" = $1`, [swarm.leadRunId]);
+    return Boolean(rows[0]?.finished_at);
   }
 
   /** A plan helper's start, checked again: its lead still lends its person's plan at the same place, with its agent signed in there. */
