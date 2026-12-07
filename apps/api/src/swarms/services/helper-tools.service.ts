@@ -25,6 +25,8 @@ import { SwarmsService } from './swarms.service.js';
 
 /** A waiting local call reads its helpers this often. */
 const WAIT_POLL_MS = 2_000;
+/** The longest a local session's wait_for_helpers holds, before its client's own timeout (contracts/agent-swarms.md, "wait_for_helpers"). */
+export const WAIT_HOLD_SECONDS = 540;
 
 /** What a start card says about a private chat's context (contracts/agent-swarms.md, "A private chat starting team tasks"). */
 export interface PrivateContext {

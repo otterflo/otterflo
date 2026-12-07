@@ -87,7 +87,7 @@ import { SuspensionGate } from '../../workspaces/services/suspension-gate.servic
 import { suspendedChangeMessage } from '../../workspaces/lib/suspensions.js';
 import { seesImages } from '../../model-providers/lib/model-catalog.js';
 import { RepoFileToolsService, type RepoToolContext, withRepoGrep, withRepoReads } from '../../github/services/repo-file-tools.service.js';
-import { HelperToolsService } from '../../swarms/services/helper-tools.service.js';
+import { HelperToolsService, WAIT_HOLD_SECONDS } from '../../swarms/services/helper-tools.service.js';
 import { StandingLeadsService } from '../../swarms/services/standing-leads.service.js';
 import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
 import { isPlanPath } from '../../swarms/lib/plan-file.js';
@@ -324,8 +324,10 @@ export class McpController {
     // A local session (a connection or a key, outside any run) follows its person's rules too.
     const era = clientEra(req, body);
     const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal, helperCaller ? this.helperTools.callRules(helperCaller) : undefined) : null;
+    // A local session's wait_for_helpers holds as check_approval does: the shorter of 540 seconds and its client's tool timeout less 10.
+    const waitSeconds = localHoldSeconds(actor.connection ? actor.connection.agent.id : null, !actor.connection, WAIT_HOLD_SECONDS);
     const helpers: HelperToolset | undefined = helperCaller
-      ? ((await this.helperTools.for(helperCaller, { holdSeconds: local?.session.holdSeconds ?? this.approvals.timeoutSeconds, signal: hangUp.signal })) ?? undefined)
+      ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal })) ?? undefined)
       : undefined;
     const gate =
       run && usesTools(body)
