@@ -82,8 +82,9 @@ function draw(part: InlinePart, go?: (path: string) => void): ReactNode {
 }
 
 /**
- * One link of a summary, by where it leads. `go` opens an app page here; without one, the chat's
- * items' own (in a chat), else the router's. Outside both (a toast, which draws outside the
+ * One link of a summary, by where it leads. An item of the workspace opens where it opens from
+ * the activity the tab shows (shell/open-item.ts, through the chat's items). Any other app page
+ * opens here with `go`, else the router's. Outside both (a toast, which draws outside the
  * router), a plain click follows the link.
  */
 export function SummaryLink({ href, go, children }: { href: string | undefined; go?: (path: string) => void; children: ReactNode }) {
@@ -103,7 +104,7 @@ export function SummaryLink({ href, go, children }: { href: string | undefined; 
     // A workspace path is a place only once the tree says what is there.
     return items ? <PathItem path={target.path} shape="text" label={children} fallback={<>{children}</>} /> : <>{children}</>;
   }
-  const open = go ?? items?.go ?? (router ? (path: string) => void router.navigate({ href: path }) : undefined);
+  const open = go ?? (router ? (path: string) => void router.navigate({ href: path }) : undefined);
   const page = (
     <a href={target.path} onClick={(event: MouseEvent<HTMLAnchorElement>) => openPageHere(event, target.path, open)} className={SUMMARY_LINK_CLASS}>
       {children}

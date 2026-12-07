@@ -33,8 +33,7 @@ function render(text: string, options: { chat?: boolean } = {}): string {
     workspaceId: WORKSPACE_ID,
     place: { origin: ORIGIN, slug: SLUG },
     chatId: "chat-here",
-    go: () => undefined,
-    revealFolder: () => undefined,
+    open: () => undefined,
     now: NOW,
     tree: itemsTree(),
   };
@@ -54,7 +53,8 @@ describe("a run's summary", () => {
 
   it("in a chat, shows a workspace item as the words it wrote, with the item's name and facts on hover", () => {
     const html = render(`Wrote [the plan](${URLS.file}) for [the task](${URLS.task}).`, { chat: true });
-    expect(html).toContain(`Wrote <a href="${FILE_PATH}" data-item-text="file" title="Launch plan.md · /Marketing/campaigns/Launch plan.md"`);
+    // The link is where it opens (shell/open-item.ts): the file beside the chat it was named in.
+    expect(html).toContain(`Wrote <a href="${FILE_PATH}?chat=chat-here" data-item-text="file" title="Launch plan.md · /Marketing/campaigns/Launch plan.md"`);
     expect(html).toContain('<a href="/w/acme/tasks/MKT-1/find-10-social-media-videos-for-marketing-inspiration" data-item-text="task"');
     expect(html).toMatch(/>the plan<\/a> for <a [^>]+>the task<\/a>\.$/);
     // A workspace path it named opens its file once the tree has it; outside a chat it stays words.
