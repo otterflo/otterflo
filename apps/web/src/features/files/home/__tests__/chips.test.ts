@@ -26,11 +26,21 @@ describe("a row's file chips", () => {
     expect(fitChips(space(149))).toEqual({ shown: 1, more: 1, cap: 127 });
   });
 
-  it("are only +N when no chip fits, and nothing when +N doesn't either", () => {
-    expect(fitChips(space(60))).toEqual({ shown: 0, more: 2, cap: null });
-    expect(fitChips(space(16))).toEqual({ shown: 0, more: 2, cap: null });
-    expect(fitChips(space(15))).toEqual({ shown: 0, more: 0, cap: null });
+  it("go when not even one fits: nothing follows the sentence, which already counts the files", () => {
+    // One chip at the minimum, then "+1": 72 + 6 + 16.
+    expect(fitChips(space(94))).toEqual({ shown: 1, more: 1, cap: 72 });
+    expect(fitChips(space(93))).toEqual({ shown: 0, more: 0, cap: null });
+    // Room for "+2" alone shows nothing: "+N" only follows a chip.
+    expect(fitChips(space(60))).toEqual({ shown: 0, more: 0, cap: null });
+    expect(fitChips(space(16))).toEqual({ shown: 0, more: 0, cap: null });
     expect(fitChips(space(0))).toEqual({ shown: 0, more: 0, cap: null });
+  });
+
+  it("put +N only after a chip, for the files after it", () => {
+    const photos = { widths: [84, 84], total: 6 };
+    expect(fitChips(space(106, photos))).toEqual({ shown: 1, more: 5, cap: null });
+    expect(fitChips(space(94, photos))).toEqual({ shown: 1, more: 5, cap: 72 });
+    expect(fitChips(space(93, photos))).toEqual({ shown: 0, more: 0, cap: null });
   });
 
   it("are at most two, with +N for the rest and room kept for it", () => {
@@ -42,10 +52,13 @@ describe("a row's file chips", () => {
     expect(fitChips(space(195, photos))).toEqual({ shown: 2, more: 4, cap: 83 });
   });
 
-  it("never cut a chip that is already narrower than the minimum: it shows whole or folds", () => {
+  it("never cut a chip that is already narrower than the minimum: it shows whole, folds or goes", () => {
     const short = { widths: [56, 56] };
     expect(fitChips(space(118, short))).toEqual({ shown: 2, more: 0, cap: null });
     expect(fitChips(space(117, short))).toEqual({ shown: 1, more: 1, cap: null });
+    // 56 + 6 + 16.
+    expect(fitChips(space(78, short))).toEqual({ shown: 1, more: 1, cap: null });
+    expect(fitChips(space(77, short))).toEqual({ shown: 0, more: 0, cap: null });
   });
 
   it("start as the first two whole chips and +N before anything is measured", () => {
