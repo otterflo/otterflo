@@ -1241,7 +1241,16 @@ export class SwarmsService implements OnModuleInit {
   /** An event on the lead's run (a local agent's swarm has none). */
   private async leadEvent(swarm: Swarm, type: typeof HELPER_STARTED | typeof HELPER_UPDATED | typeof HELPER_ENDED, data: Record<string, unknown>): Promise<void> {
     if (!swarm.leadRunId) return;
+    // `helper.ended` carries what the helper's runs used, as its report does, so a reader sees its summary and files only
+    // when they could open all of it (contracts/chat-sharing.md, "Hidden parts"). Never sent on.
+    if (type === HELPER_ENDED) data = { ...data, ...(await this.reports.endedUses(swarm, await this.endedRow(swarm, data))) };
     await this.streams.appendEvent(swarm.leadRunId, type, data).catch((error: unknown) => this.logger.warn(`Lead ${swarm.leadRunId}: ${type} not written: ${String(error)}`));
+  }
+
+  /** The row of the helper a `helper.ended` names. */
+  private async endedRow(swarm: Swarm, data: Record<string, unknown>): Promise<Pick<SwarmHelper, 'teamId' | 'taskId'>> {
+    const taskId = String((data.helper as { helper?: unknown } | undefined)?.helper ?? '');
+    return (await this.helpers.findOneBy({ swarmId: swarm.id, taskId })) ?? { teamId: null, taskId };
   }
 
   // --- Run fields ----------------------------------------------------------------------------------

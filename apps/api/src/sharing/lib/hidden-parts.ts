@@ -525,11 +525,34 @@ export class RunEventsView {
       // A lead's helpers (contracts/agent-swarms.md, "Who sees a helper"): a reader who can't open a
       // helper's task gets its row as `{ hidden: true, team }`, and nothing of what it brought back.
       case 'helper.started':
-      case 'helper.updated':
-      case 'helper.ended': {
+      case 'helper.updated': {
         const helper = this.helperFor(data.helper);
         if (!helper.hidden) return event;
         return { ...event, data: { helper } };
+      }
+      case 'helper.ended': {
+        const helper = this.helperFor(data.helper);
+        if (helper.hidden) return { ...event, data: { helper } };
+        // What it brought back (its summary, its files) shows as its report does: only to a reader who
+        // could open what its runs used, recorded on the event (contracts/chat-sharing.md, "Hidden parts").
+        // It isn't the lead reading the result, so it counts nothing for what the lead does next.
+        const shown = withoutRoots(data);
+        if (!shown.result || typeof shown.result !== 'object') return { ...event, data: shown };
+        const result = shown.result as Record<string, unknown>;
+        const uses = recordedUses(data.sourceUses) ?? [...this.sourceContext.personUses];
+        const hidden = hiddenBy(recordedRoots(data, this.personRoots), uses, this.reader, this.sourceContext.reader, {
+          accounts: recordedAccounts(data.pluginUses) ?? [],
+          reader: this.plugins,
+        });
+        if (hidden) return { ...event, data: { ...shown, result: { status: result.status, summary: null, changedFiles: [], conflicts: [], hidden: true, ...hidden } } };
+        const open = (value: unknown) => strings(value).filter((path) => canOpenPath(path, this.reader));
+        return {
+          ...event,
+          data: {
+            ...shown,
+            result: { ...result, ...('changedFiles' in result ? { changedFiles: open(result.changedFiles) } : {}), ...('conflicts' in result ? { conflicts: open(result.conflicts) } : {}) },
+          },
+        };
       }
       case 'run.woken': {
         // Woken with its helpers' results: what they used counts as used from here on (contracts/chat-sharing.md, "Hidden parts"). Never sent.

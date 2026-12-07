@@ -7,6 +7,7 @@ import type { CallRule, CallRules } from '../../mcp/lib/tool-gate.js';
 import { PROGRESS_EVERY_MS } from '../../mcp/lib/local-session.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { macIdOf } from '../../runs/lib/run-types.js';
+import { messageShareWords } from '../../sharing/lib/helper-share.js';
 import { HelperShareCheckService } from '../../sharing/services/helper-share-check.service.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
@@ -120,7 +121,7 @@ export class HelperToolsService {
     }
     // Off holds whatever the start would be; nothing more to work out.
     if (ruleForTool('start_helpers', rules, false) === 'off') return {};
-    const privateContext = caller.kind === 'run' ? await this.privateContext(caller.run, plan) : null;
+    const privateContext = caller.kind === 'run' ? await this.privateContext(caller.run, plan.helpers.map((helper) => helper.team)) : null;
     const forced = plan.estimate.plan ? 'plan' : privateContext ? 'private_context' : null;
     const start: StartCardData = {
       helpers: plan.helpers,
@@ -141,6 +142,13 @@ export class HelperToolsService {
     };
   }
 
+  /**
+   * `message_helper`: a message is the chat's context shared with the agent's team, as its task is
+   * (contracts/agent-swarms.md, "message_helper"), so a chat lead's every message gets the share-check
+   * its start got, and always asks when someone in that team couldn't open what the chat used. One to
+   * an agent at work follows its own rule otherwise; one to an agent that ended starts a follow-up
+   * run, which follows `start_helpers`' rule, and always asks on the person's own plan.
+   */
   private async followUpRule(caller: HelperCaller, args: Record<string, unknown>, rules: Record<string, ToolRuleValue>): Promise<CallRule | null> {
     const helper = typeof args.helper === 'string' ? args.helper : '';
     let view: HelperView;
@@ -151,39 +159,51 @@ export class HelperToolsService {
       if (refusal) return { refusal };
       throw error;
     }
-    if (!isEndedHelper(view.state)) return null;
+    const ended = isEndedHelper(view.state);
+    const rule = ended ? ruleForTool('start_helpers', rules, false) : ruleForTool('message_helper', rules, false);
+    // Off holds whatever the message would share; nothing more to work out.
+    if (rule === 'off') return ended ? { rule } : {};
+    const privateContext = caller.kind === 'run' ? await this.privateContext(caller.run, [view.task.team], 'message') : null;
     // A follow-up on the person's own plan always asks, as its start did (contracts/agent-swarms.md, "Plans", 6).
-    const onPlan = view.where?.billing?.model === 'plan';
+    const onPlan = ended && view.where?.billing?.model === 'plan';
+    const forced = onPlan ? 'plan' : privateContext ? 'private_context' : null;
+    if (!ended && !forced) return null;
+    const title = ended ? `Start a follow-up run on ${view.helper}?` : `Send ${view.helper} a message?`;
+    const details = privateContext?.text ?? `${view.agent.name} runs again on ${view.helper} "${view.task.title}" with the message.`;
     return {
-      rule: ruleForTool('start_helpers', rules, false),
-      ...(onPlan ? { alwaysAsk: true } : {}),
+      ...(ended ? { rule } : {}),
+      ...(forced ? { alwaysAsk: true } : {}),
       card: {
-        title: `Start a follow-up run on ${view.helper}?`,
-        details: `${view.agent.name} runs again on ${view.helper} "${view.task.title}" with the message.`,
-        ...(onPlan ? { card: { kind: 'start', start: {}, forced: 'plan' } } : {}),
+        title,
+        details,
+        // `start` marks a card that asks every time (Always allow counts as Allow once), with the private-context line when there is one.
+        ...(forced ? { card: { kind: 'start', start: privateContext ? { privateContext } : {}, forced } } : {}),
       },
     };
   }
 
   /**
-   * Whether a chat lead's start shares more than the helpers' teams could open (contracts/agent-swarms.md,
-   * "A private chat starting team tasks"): the privacy stream's share-check, with the team of each
-   * helper of the call. A task lead's helpers are in its own team, which read everything it read: no check.
+   * Whether a chat lead's start, or its message to an agent, shares more than the agents' teams could
+   * open (contracts/agent-swarms.md, "A private chat starting team tasks"): the privacy stream's
+   * share-check, with the team of each helper of the call (`teams`, once per helper). A task lead's
+   * helpers are in its own team, which read everything it read: no check.
    */
-  async privateContext(run: Run, plan: HelpersPlan): Promise<PrivateContext | null> {
+  async privateContext(run: Run, teams: readonly string[], what: 'start' | 'message' = 'start'): Promise<PrivateContext | null> {
     if (run.kind !== 'chat' || !run.chatId) return null;
-    const check = await this.shareChecks.check(run.id, plan.helpers.map((helper) => helper.team));
+    const check = await this.shareChecks.check(run.id, teams);
     if (!check.ask) return null;
     const used = [...new Set(check.teams.flatMap((team) => [...team.folders, ...team.dataSources, ...team.plugins]))];
     const team = check.teams[0]?.name ?? null;
-    return { used, team, text: check.words ?? `Everyone on ${team ?? 'the team'} will see these tasks and what the agents do on them.` };
+    const words = what === 'message' ? messageShareWords(check.teams) : check.words;
+    const fallback = what === 'message' ? 'this message and what the agent does with it' : 'these tasks and what the agents do on them';
+    return { used, team, text: words ?? `Everyone on ${team ?? 'the team'} will see ${fallback}.` };
   }
 
   /** A chat lead's answer names its plan file (contracts/agent-swarms.md, "A lead that stays"). */
   private async withPlan<T extends { note: string }>(caller: HelperCaller, answer: T): Promise<T & { plan?: string }> {
     if (caller.kind !== 'run' || caller.run.kind !== 'chat' || !caller.run.chatId) return answer;
     const rows: Array<{ title: string | null }> = await this.dataSource.query(`SELECT "title" FROM "chats" WHERE "id" = $1`, [caller.run.chatId]);
-    const plan = planPathOf(rows[0]?.title ?? null);
+    const plan = planPathOf(rows[0]?.title ?? null, caller.run.chatId);
     return { ...answer, plan, note: `${answer.note} Keep your plan in ${plan} with write_file, and read it first each time you wake.` };
   }
 

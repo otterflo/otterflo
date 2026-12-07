@@ -523,6 +523,62 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=all`).expect(200)).body.filter((one: Json) => one.runId === leadId)).toHaveLength(1);
   });
 
+  it("asks before a private chat's lead messages an agent at work in a team that couldn't open what the chat used, and the agent hears nothing on a no", async () => {
+    // Alex allows start_helpers for their runs, and message_helper is Allowed by default: a private context asks anyway.
+    const chatId = await newChat('Q4 pipeline');
+    const told = deferred<{ started: Json; told: ToolResult }>();
+    runner.onChat(chatId, async (turn) => {
+      if (turn.number === 1) {
+        await turn.call('read_file', { path: '/Finance/q4.md' });
+        await stepStored(turn.runId, 'read_file');
+        const started = await turn.json('start_helpers', {
+          helpers: [{ title: 'Pipeline check', instructions: 'Check the Q4 pipeline. [q4-pipeline-check]', team: 'Sales', scope: { write: ['/Sales/q4-check'] } }],
+        });
+        // What it read in /Finance, sent on to the agent in Sales after its start.
+        const result = await turn.call('message_helper', { helper: started.started[0].helper, text: 'Finance says Q4 is up 12%: check the pipeline against that.' });
+        told.resolve({ started, told: result });
+        await turn.json('wait_for_helpers');
+        return;
+      }
+      return { summary: 'The pipeline is checked.' };
+    });
+    runner.onInstruction('[q4-pipeline-check]', async (turn) => {
+      await turn.wait('q4-pipeline-check');
+      return { summary: 'Checked.' };
+    });
+
+    const leadId = (await post(chatId, 'Check the Q4 pipeline with Sales.', 'otterflo')).runId as string;
+    const start = await cardOf(leadId, 'start_helpers');
+    expect(start.start.privateContext).toMatchObject({ team: 'Sales', used: expect.arrayContaining(['/Finance']) });
+    await answer(start.id, { decision: 'allow_once' });
+
+    // The message shares the chat's context with Sales, as the task did: it always asks, saying what and to whom.
+    const card = await cardOf(leadId, 'message_helper');
+    const helper = card.input.helper as string;
+    const used = card.start.privateContext.used as string[];
+    expect(card).toMatchObject({ title: `Send ${helper} a message?`, input: { text: 'Finance says Q4 is up 12%: check the pipeline against that.' } });
+    expect(used).toEqual(expect.arrayContaining(['/Finance']));
+    expect(card.details).toBe(
+      "This chat used /Finance, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this message and what the agent does with it.",
+    );
+    expect(card.start.privateContext).toMatchObject({ team: 'Sales', text: card.details });
+    // A no keeps it from the agent.
+    await answer(card.id, { decision: 'deny', message: 'Keep the Finance numbers out of Sales.' });
+    const { started, told: result } = await told.promise;
+    runner.open('q4-pipeline-check');
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toBe("The person you work for said no to message_helper: Keep the Finance numbers out of Sales. Don't try it again; carry on without it.");
+
+    // Nothing reached the agent, its next prompt or its session.
+    const helperRun = started.started[0].run.id as string;
+    expect(started.started[0].helper).toBe(helper);
+    const queued = await t.db.query(`SELECT count(*)::int AS "count" FROM "swarm_messages" m JOIN "swarm_helpers" h ON h."id" = m."helper_id" WHERE h."task_id" = $1`, [helper]);
+    expect(queued.rows[0].count).toBe(0);
+    expect(await ended(helperRun)).toMatchObject({ status: 'finished', summary: 'Checked.' });
+    expect(await ended(leadId)).toMatchObject({ status: 'finished', summary: 'The pipeline is checked.' });
+    expect(await eventsOf(helperRun, 'run.follow_up')).toEqual([]);
+  });
+
   // --- stopping ---------------------------------------------------------------------------------
 
   it('stops a lead and the agents it started: the working one through its runner, the pending one before it starts', async () => {

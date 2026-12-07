@@ -300,6 +300,37 @@ describe("a lead's helpers in its events", () => {
     expect(new RunEventsView(owner, [GENERAL]).view(event('helper.ended', { helper: finance, result: { status: 'finished' } })).data).toMatchObject({ result: { status: 'finished' } });
   });
 
+  it("hide an ended helper's summary and files from a reader who sees its task but couldn't open what it used, as its report is", () => {
+    // contracts/chat-sharing.md, "Hidden parts": `helper.ended` carries what the helper's runs used, as its report does, never sent on.
+    const design = helper('/Design/tasks/DES-4 Logo.md', 'Design');
+    const result = { status: 'finished', summary: 'Q4 is up 12%: the logo goes gold.', changedFiles: ['/Design/logo.svg', '/Finance/q4.md'], conflicts: ['/Design/old.svg'] };
+    const ended = event('helper.ended', { helper: design, result, roots: [DESIGN, FINANCE], sourceUses: [], pluginUses: [] });
+    const after = event('message.completed', { messageId: 'm4', text: 'The logo is done.' });
+    // The member opens Design, so the row shows; not Finance, which its run read: nothing it brought back does.
+    const forMember = new RunEventsView(member, []);
+    expect(forMember.view(ended).data).toEqual({
+      helper: design,
+      result: { status: 'finished', summary: null, changedFiles: [], conflicts: [], hidden: true, sources: ['Finance'], dataSources: [] },
+    });
+    // It isn't the lead reading the result: what the lead says next hides by its own uses only.
+    expect(forMember.view(after).data).toEqual(after.data);
+    expect(forMember.usedRoots()).toEqual([]);
+    // A reader who opens all of it sees it whole, without what the API recorded.
+    expect(new RunEventsView(owner, []).view(ended).data).toEqual({ helper: design, result });
+    // A data source it looked at more openly than the reader may see, or an account they couldn't use, hides it too, named.
+    const looked = event('helper.ended', { helper: design, result, roots: [DESIGN], sourceUses: [{ sourceId: 's-ledger', audienceId: null, levelsId: 'l-1' }], pluginUses: ['acc-stripe'] });
+    const ledgerHidden = { reader: { canSee: () => false, nameOf: () => 'Ledger' }, personUses: [], calls: [] };
+    expect(new RunEventsView(owner, [], ledgerHidden).view(looked).data.result).toMatchObject({ summary: null, changedFiles: [], hidden: true, dataSources: ['Ledger'] });
+    const noAccount = new RunEventsView(owner, [], { reader: { canSee: () => true, nameOf: () => 'Ledger' }, personUses: [], calls: [] }, { canUse: () => false, nameOf: () => 'stripe@acme.example' });
+    expect(noAccount.view(looked).data.result).toMatchObject({ summary: null, hidden: true, plugins: ['stripe@acme.example'] });
+    // One stored before its uses were recorded counts every folder its lead's person can open (fail closed).
+    const before = event('helper.ended', { helper: design, result });
+    expect(new RunEventsView(member, [GENERAL, FINANCE]).view(before).data.result).toMatchObject({ summary: null, changedFiles: [], hidden: true, sources: ['Finance'] });
+    // Files in a folder the reader can't open are left out of what shows, as a run's are.
+    const shown = event('helper.ended', { helper: design, result: { ...result, summary: 'Done.' }, roots: [DESIGN], sourceUses: [], pluginUses: [] });
+    expect(new RunEventsView(member, []).view(shown).data).toEqual({ helper: design, result: { ...result, summary: 'Done.', changedFiles: ['/Design/logo.svg'] } });
+  });
+
   it('count what the helpers used once the lead is woken with their results, and never send it on', () => {
     // contracts/chat-sharing.md, "Results of the agents a run started": the API records their uses on `run.woken`.
     const finance = helper('/Finance/tasks/FIN-3 Q4 numbers.md', 'Finance');

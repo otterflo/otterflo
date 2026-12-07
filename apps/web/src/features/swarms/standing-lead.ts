@@ -10,7 +10,7 @@ import { standingWord, type StandingState } from "./words";
  */
 
 export interface StandingLead {
-  /** Its plan file: `/<the chat's folder or My files>/plans/<chat title>.md`. */
+  /** Its plan file: `/My files/plans/<chat title> (<chat id>).md`, the chat's own. */
   plan: string | null;
   /** Its agents going now, of all it started. */
   going: number;

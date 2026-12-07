@@ -37,6 +37,12 @@ const REFRESH_MS = 30_000;
 const STORED_WAIT_MS = 5_000;
 /** An answer the sweep delivers when its run waits, or ended, and nobody delivered it for this long. */
 const LOST_DELIVERY_MS = 60_000;
+/** The most cards one run keeps open at once: a run can't fill its person's Inbox. */
+export const MAX_OPEN_CARDS = 5;
+/** At most this many merge cards are read again per list of cards, the longest unread first; the rest keep what they said. */
+const REFRESH_PER_READ = 10;
+/** Merge cards read again at once. */
+const REFRESH_AT_ONCE = 4;
 
 type DecisionCard = Extract<ApprovalCard, { kind: 'ask_person' | 'ask_to_merge' }>;
 
@@ -72,6 +78,8 @@ export interface DecisionCaller {
 @Injectable()
 export class DecisionCardsService implements OnModuleInit {
   private readonly logger = new Logger(DecisionCardsService.name);
+  /** A run's new cards, one at a time (several calls at once, a batch among them), so its count of open cards holds. */
+  private readonly asking = new Map<string, Promise<unknown>>();
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -175,8 +183,9 @@ export class DecisionCardsService implements OnModuleInit {
 
   /**
    * A new card on the run's events (the run-events consumer stores it), after the run's swarm (which
-   * carries its wait) and after an older card with the same key in the conversation is closed. Waits
-   * a moment for it to be stored, so a close or an answer right after finds it.
+   * carries its wait) and after its person's older card with the same key in the conversation is
+   * closed. A run keeps at most MAX_OPEN_CARDS open. Waits a moment for it to be stored, so a close,
+   * an answer or the run's next card right after finds it.
    */
   private async newCard(
     caller: DecisionCaller,
@@ -185,8 +194,36 @@ export class DecisionCardsService implements OnModuleInit {
     key: string,
     card: { title: string; details: string; input: Record<string, unknown>; card: DecisionCard },
   ): Promise<string> {
+    const before = this.asking.get(run.id) ?? Promise.resolve();
+    const mine = before.then(
+      () => this.askOne(caller, run, tool, key, card),
+      () => this.askOne(caller, run, tool, key, card),
+    );
+    const settled = mine.catch(() => undefined);
+    this.asking.set(run.id, settled);
+    try {
+      return await mine;
+    } finally {
+      if (this.asking.get(run.id) === settled) this.asking.delete(run.id);
+    }
+  }
+
+  private async askOne(
+    caller: DecisionCaller,
+    run: Run,
+    tool: 'ask_person' | 'ask_to_merge',
+    key: string,
+    card: { title: string; details: string; input: Record<string, unknown>; card: DecisionCard },
+  ): Promise<string> {
     await this.swarms.ensureSwarm(runCaller(caller.actor, run));
     await this.cancelOpen(run, key, false);
+    const open: Array<{ count: number }> = await this.dataSource.query(
+      `SELECT count(*)::int AS "count" FROM "approvals" WHERE "run_id" = $1 AND "status" = 'pending' AND ${DECISION_CARD_SQL}`,
+      [run.id],
+    );
+    if ((open[0]?.count ?? 0) >= MAX_OPEN_CARDS) {
+      throw new ToolError(`This run has ${MAX_OPEN_CARDS} cards waiting for answers. Close one with close_card, or wait for an answer, before you ask again.`);
+    }
     const approvalId = randomUUID();
     await this.streams.appendEvent(run.id, 'approval.requested', {
       approval: {
@@ -213,20 +250,24 @@ export class DecisionCardsService implements OnModuleInit {
     return approvalId;
   }
 
-  /** Closes the open cards with this key in the run's conversation (its chat, or its task): `canceled`. How many. */
+  /**
+   * Closes the open cards with this key in the run's conversation (its chat, or its task) that ask
+   * the run's own person, never someone else's in a shared chat: `canceled`. How many.
+   */
   private async cancelOpen(run: Run, key: string, ownOnly: boolean): Promise<number> {
     // The run's own cards, or its conversation's: its chat's, or its task's runs'.
     const where = ownOnly
-      ? { sql: `a."run_id" = $3`, params: [run.id] }
+      ? { sql: `a."run_id" = $4`, params: [run.id] }
       : run.kind === 'chat' && run.chatId
-        ? { sql: `r."kind" = 'chat' AND r."chat_id" = $3`, params: [run.chatId] }
+        ? { sql: `r."kind" = 'chat' AND r."chat_id" = $4`, params: [run.chatId] }
         : run.kind === 'task' && run.taskId
-          ? { sql: `r."kind" = 'task' AND upper(r."task_id") = upper($3)`, params: [run.taskId] }
-          : { sql: `a."run_id" = $3`, params: [run.id] };
+          ? { sql: `r."kind" = 'task' AND upper(r."task_id") = upper($4)`, params: [run.taskId] }
+          : { sql: `a."run_id" = $4`, params: [run.id] };
     const rows: Array<{ id: string; run_id: string }> = await this.dataSource.query(
       `SELECT a."id", a."run_id" FROM "approvals" a JOIN "runs" r ON r."id" = a."run_id"
-       WHERE a."status" = 'pending' AND ${aliased(DECISION_CARD_SQL)} AND lower(a."card"->>'key') = lower($1) AND a."workspace_id" = $2 AND ${where.sql}`,
-      [key, run.workspaceId, ...where.params],
+       WHERE a."status" = 'pending' AND ${aliased(DECISION_CARD_SQL)} AND lower(a."card"->>'key') = lower($1) AND a."workspace_id" = $2
+         AND a."requested_for" = $3 AND ${where.sql}`,
+      [key, run.workspaceId, run.startedBy, ...where.params],
     );
     for (const row of rows) await this.cancel(row.id, row.run_id);
     return rows.length;
@@ -464,29 +505,65 @@ export class DecisionCardsService implements OnModuleInit {
   // --- merge cards kept current ---------------------------------------------------------------------
 
   /**
-   * Merge cards' pull requests as they are now (contracts/agent-swarms.md, "Asking the person"): each
-   * read again when it was read over 30 seconds ago. One that merged or closed elsewhere folds: its
-   * card ends, `canceled`. Never throws: a card GitHub doesn't answer for keeps what it said.
+   * Merge cards' pull requests as they are now (contracts/agent-swarms.md, "Asking the person"): read
+   * again when they were read over 30 seconds ago, at most 10 per list, the longest unread first, 4
+   * at a time; the others keep what they said until a later list. Each is claimed first (its
+   * `checkedAt` moved on), so lists at once, or on other API instances, never read one twice. One
+   * that merged or closed elsewhere folds: its card ends, `canceled`. Never throws: a card GitHub
+   * doesn't answer for keeps what it said.
    */
   async refresh(approvals: readonly Approval[]): Promise<void> {
-    for (const approval of approvals) {
-      const card = approval.card;
-      if (approval.tool !== 'ask_to_merge' || card?.kind !== 'ask_to_merge' || !card.mountId || approval.status !== 'pending') continue;
-      if (card.checkedAt && Date.now() - Date.parse(card.checkedAt) < REFRESH_MS) continue;
-      try {
-        const person = await this.person(approval.requestedFor, approval.workspaceId);
-        if (!person) continue;
-        const input = approval.input as { number?: unknown; headSha?: unknown };
-        const pull = await this.github.mergeView(person, card.mountId, Number(input.number), String(input.headSha ?? ''));
-        await this.setPull(approval.id, pull);
-        approval.card = { ...card, pullRequest: cardPull(pull), checkedAt: new Date().toISOString() };
-        if (pull.state !== 'open' && approval.runId) {
-          await this.cancel(approval.id, approval.runId);
-          approval.status = 'canceled';
-        }
-      } catch (error) {
-        this.logger.warn(`Merge card ${approval.id}: its pull request wasn't read again: ${error instanceof Error ? error.message : String(error)}`);
+    const now = Date.now();
+    const lastRead = (approval: Approval) => {
+      const at = approval.card?.kind === 'ask_to_merge' && approval.card.checkedAt ? Date.parse(approval.card.checkedAt) : Number.NaN;
+      return Number.isFinite(at) ? at : 0;
+    };
+    const due = approvals
+      .filter((approval) => approval.tool === 'ask_to_merge' && approval.card?.kind === 'ask_to_merge' && !!approval.card.mountId && approval.status === 'pending')
+      .filter((approval) => now - lastRead(approval) >= REFRESH_MS)
+      .sort((a, b) => lastRead(a) - lastRead(b))
+      .slice(0, REFRESH_PER_READ);
+    const people = new Map<string, Promise<Actor | null>>();
+    const personOf = (approval: Approval) => {
+      const key = `${approval.workspaceId}:${approval.requestedFor}`;
+      if (!people.has(key)) people.set(key, this.person(approval.requestedFor, approval.workspaceId));
+      return people.get(key)!;
+    };
+    const queue = [...due];
+    const worker = async () => {
+      for (let approval = queue.shift(); approval; approval = queue.shift()) await this.refreshOne(approval, personOf, now);
+    };
+    await Promise.all(Array.from({ length: Math.min(REFRESH_AT_ONCE, queue.length) }, worker));
+  }
+
+  private async refreshOne(approval: Approval, personOf: (approval: Approval) => Promise<Actor | null>, now: number): Promise<void> {
+    const card = approval.card;
+    if (card?.kind !== 'ask_to_merge' || !card.mountId) return;
+    try {
+      const checkedAt = new Date(now).toISOString();
+      // Claimed: only a card still pending and still unread for 30 seconds (ISO times compare as text).
+      const claimed = returned(
+        (await this.dataSource.query(
+          `UPDATE "approvals" SET "card" = "card" || jsonb_build_object('checkedAt', $2::text)
+           WHERE "id" = $1 AND "status" = 'pending' AND "tool" = 'ask_to_merge'
+             AND ("card"->>'checkedAt' IS NULL OR "card"->>'checkedAt' <= $3)
+           RETURNING "id"`,
+          [approval.id, checkedAt, new Date(now - REFRESH_MS).toISOString()],
+        )) as unknown[],
+      );
+      if (!claimed.length) return;
+      const person = await personOf(approval);
+      if (!person) return;
+      const input = approval.input as { number?: unknown; headSha?: unknown };
+      const pull = await this.github.mergeView(person, card.mountId, Number(input.number), String(input.headSha ?? ''));
+      await this.setPull(approval.id, pull);
+      approval.card = { ...card, pullRequest: cardPull(pull), checkedAt: new Date().toISOString() };
+      if (pull.state !== 'open' && approval.runId) {
+        await this.cancel(approval.id, approval.runId);
+        approval.status = 'canceled';
       }
+    } catch (error) {
+      this.logger.warn(`Merge card ${approval.id}: its pull request wasn't read again: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
