@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.21.2](https://github.com/otterflo/otterflo/compare/v0.21.1...v0.21.2) (2026-12-07)
+
+
+### Bug Fixes
+
+* Keep and Rewind only for the agent's person, and one first-answer count on the scoreboard ([#105](https://github.com/otterflo/otterflo/issues/105)) ([e899af8](https://github.com/otterflo/otterflo/commit/e899af8d00af52278d4c1b7be48a913d9d954dc9))
+* **spend:** a stop charges what was used, never a hold; start cards fit the money caps ([#106](https://github.com/otterflo/otterflo/issues/106)) ([f4b660f](https://github.com/otterflo/otterflo/commit/f4b660faa9e39d6fbfef68dbe978eb0edbfb8482))
+* **spend:** follow-up runs on ended agents fit what the allowance has left; readings say when their client cut them ([#108](https://github.com/otterflo/otterflo/issues/108)) ([2793239](https://github.com/otterflo/otterflo/commit/2793239d8587d0397a11d9130163ba2d5bb24a5c))
+
 ## [0.21.1](https://github.com/otterflo/otterflo/compare/v0.21.0...v0.21.1) (2026-12-07)
 
 
