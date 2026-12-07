@@ -24,6 +24,7 @@ import { authProvidersQuery, queryKeys } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { authClient } from "@/lib/auth/auth-client";
 import { GoogleMark } from "@/features/auth/auth-layout";
+import { GetMacAppButton, useMacAppOffer } from "@/features/desktop/get-mac-app";
 import { ColorThemeRow } from "./color-theme-picker";
 import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, type Devices } from "./account";
 import { InlineTextField, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "./settings-page";
@@ -41,8 +42,8 @@ const MODES = [
 
 /**
  * W27, Account: the person's name and email, how they sign in (password, Google), the theme and
- * mode, and the devices they're signed in on. All through the Better Auth client; the theme and mode
- * are this device's.
+ * mode, and the devices they're signed in on, with the Mac app in a browser. All through the
+ * Better Auth client; the theme and mode are this device's.
  */
 export function AccountPage() {
   const { me } = useActiveWorkspace();
@@ -119,6 +120,7 @@ export function AccountPage() {
       <SettingsSection title="Devices">
         <SettingsCard>
           <DevicesRow />
+          <MacAppRow />
         </SettingsCard>
       </SettingsSection>
 
@@ -266,6 +268,17 @@ function DevicesRow() {
       >
         Sign out other devices
       </Button>
+    </SettingsRow>
+  );
+}
+
+/** In a browser, the Mac app: every workspace as a drive in Finder (features/desktop/mac-app.ts). Not in the app itself. */
+function MacAppRow() {
+  const offer = useMacAppOffer();
+  if (!offer) return null;
+  return (
+    <SettingsRow label="The Mac app" description={`Your workspaces as drives in Finder. ${offer.needs}`} height={52} controlWidth="auto">
+      <GetMacAppButton offer={offer} />
     </SettingsRow>
   );
 }

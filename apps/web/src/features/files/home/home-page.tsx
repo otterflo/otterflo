@@ -184,7 +184,7 @@ export function FilesHomeView(props: FilesHomeViewProps) {
     return (
       <section aria-label="Home" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         {header}
-        <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} />
+        <FirstRun folder={general} team={props.byRoot.get(general.id)} title={`Welcome to ${props.workspaceName}`} macApp />
       </section>
     );
   }

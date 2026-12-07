@@ -27,8 +27,9 @@ describe("switching workspaces from the keyboard", () => {
 });
 
 describe("the help menu", () => {
-  it("links to the open-source repository unless a build sets its own pages; support only when set", () => {
+  it("links to the open-source repository and its user guide unless a build sets its own pages; support only when set", () => {
     const links = helpLinks({});
+    expect(links.docs).toBe("https://github.com/otterflo/otterflo/blob/main/docs/guide/README.md");
     expect(links.repository).toBe("https://github.com/otterflo/otterflo");
     expect(links.bug).toBe("https://github.com/otterflo/otterflo/issues/new");
     expect(links.support).toBeNull();

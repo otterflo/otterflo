@@ -11,6 +11,15 @@ One shared workspace for a team and its AI agents. Team folders, synced tools an
 
 **Status:** pre-alpha. Expect breaking changes.
 
+## Using it
+
+Otterflo runs at https://app.otterflo.com. The [guide](docs/guide/README.md) covers the first steps for people who use it:
+
+- [Getting started](docs/guide/getting-started.md): an account, your first workspace and Files Home.
+- [Connect Claude Code](docs/guide/connect-claude-code.md) and other agents to your workspace.
+- [The Mac app and drive](docs/guide/mac-app.md): every workspace as a drive in Finder. [Get the Mac app](https://releases.otterflo.com/desktop/Otterflo.dmg) (each release's DMG is also on its [GitHub release](https://github.com/otterflo/otterflo/releases/latest)), for Macs with Apple silicon on macOS 13 or later; no Intel, Windows or Linux build yet.
+- [The runner](docs/guide/runner.md): a database on your own network, read through a runner next to it.
+
 ## Repository layout
 
 Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust) and `packages/` (TypeScript). The sandbox images agents run in live in `sandbox/`.
@@ -22,7 +31,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `apps/storage` | Storage service: file tree, uploads, versions, Rewind and the live change feed, on a local folder, S3, R2 or B2 | Rust, axum | In progress |
 | `apps/agent` | The built-in agent as its own sandbox image, speaking ACP to the runner | TypeScript, Mastra | In progress |
 | `apps/runner` | Carries out every agent run: a sandbox per conversation (a chat or a task, plus its person), paused between runs, the model, git, storage and package registry proxies, events and approvals. Later it also runs inside a company's own network, next to its database and tools, and gives agents read-only, masked access | Rust | In progress |
-| `apps/desktop` | Desktop app for macOS, Windows and Linux: the workbench, with the workspace mounted as a folder | Tauri, Rust | Planned |
+| `apps/desktop` | Desktop app for macOS, Windows and Linux: the workbench, with the workspace mounted as a folder | Tauri, Rust | In progress: macOS (Apple silicon) ships with each release |
 | `apps/ios` | iPhone and iPad app | SwiftUI | Planned |
 | `apps/android` | Android app | Kotlin, Jetpack Compose | Planned |
 | `apps/cli` | Command line: sign in, mount, sync and run agents | Rust | Planned |
@@ -34,7 +43,7 @@ Things you run or ship live in `apps/`. Shared libraries live in `crates/` (Rust
 | `packages/ui` | shadcn/ui components with the Otterflo theme | React, Tailwind | In progress |
 | `packages/typescript-config` | Shared TypeScript settings | | |
 | `ee/` | Enterprise features under a commercial license | | Planned |
-| `docs/` | Architecture, design and development notes | | |
+| `docs/` | The user guide (`docs/guide`), and architecture, design and development notes | | |
 
 ## Running it locally
 

@@ -18,15 +18,17 @@ import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { at } from "@/lib/links";
+import { MacAppStrip } from "@/features/desktop/get-mac-app";
 import { FolderIcon, TeamFolderSquare } from "./file-icon";
 import { useFileActions } from "./use-file-actions";
 
 /**
  * An empty folder (W03, first run): its square and "General is empty", then three ways in:
  * upload files (⌘↵, or drop them anywhere here), mount a tool, or connect Claude Code. Files Home
- * shows it for a workspace with no files yet, with its own `title`.
+ * shows it for a workspace with no files yet, with its own `title` and, in a browser, a fourth way
+ * in under the cards: the Mac app, with the workspace as a drive in Finder (`macApp`).
  */
-export function FirstRun({ folder, team, title }: { folder: TreeNode; team: Team | undefined; title?: string }) {
+export function FirstRun({ folder, team, title, macApp = false }: { folder: TreeNode; team: Team | undefined; title?: string; macApp?: boolean }) {
   const navigate = useNavigate();
   const actions = useFileActions();
   const input = useRef<HTMLInputElement>(null);
@@ -136,6 +138,7 @@ export function FirstRun({ folder, team, title }: { folder: TreeNode; team: Team
           }
         />
       </div>
+      {macApp ? <MacAppStrip className="mt-4" /> : null}
 
       <input
         ref={input}

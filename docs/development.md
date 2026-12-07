@@ -310,6 +310,8 @@ The suite plays the browser: app.otterflo.com's link and approval pages through 
 | `VITE_HMR_CLIENT_PORT` | `4300` | unset |
 | `VITE_DOWNLOADS_URL` | unset | unset |
 | `VITE_LIVE` | `on` | unset (`on`) |
+| `VITE_MAC_APP_URL` | unset | unset. Where "Get the Mac app" goes (the Help menu, Settings › Account, Files Home's welcome). Unset: the latest release's DMG, `https://releases.otterflo.com/desktop/Otterflo.dmg` |
+| `VITE_HELP_DOCS_URL` | unset | unset. Where Help › Docs goes. Unset: the user guide, `docs/guide`, on GitHub |
 
 `VITE_LIVE` turns the live view on (the default: presence and editing together through storage's `/v1/live`, `contracts/live.md`, whenever it answers), `off`, or `fake`: a live server inside the tab that speaks the same messages, saves versions through storage and hears outside writes from the change feed, for trying live editing without the storage service's own. Pages keep working on versions whenever live is off or unreachable.
 
