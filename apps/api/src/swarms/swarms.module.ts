@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
+import { MachinesModule } from '../machines/machines.module.js';
 import { RunLocationsModule } from '../run-locations/run-locations.module.js';
 import { RunnersModule } from '../runners/runners.module.js';
 import { Run } from '../runs/entities/run.entity.js';
@@ -17,6 +18,7 @@ import { SwarmHelper } from './entities/swarm-helper.entity.js';
 import { SwarmMessage } from './entities/swarm-message.entity.js';
 import { Swarm } from './entities/swarm.entity.js';
 import { SwarmEstimateService } from './services/swarm-estimate.service.js';
+import { PlanHelpersService } from './services/plan-helpers.service.js';
 import { HelperRepoResults, RoutineHelperLimits } from './services/swarm-seams.js';
 import { SwarmSweepService } from './services/swarm-sweep.service.js';
 import { SwarmTurnsService } from './services/swarm-turns.service.js';
@@ -29,7 +31,7 @@ import { SwarmsService } from './services/swarms.service.js';
  * lead's park and wake, the sweep and the stop cascades. Screens say "agents"; code, the API and
  * the agents' tools say "helper". Other modules use SwarmsService (the MCP tools, spend, privacy,
  * GitHub) and SwarmTurnsService (the runner protocol); the routines module sets RoutineHelperLimits,
- * and the GitHub module HelperRepoResults.
+ * and the GitHub module HelperRepoResults. PlanHelpersService checks helpers on a person's own plan.
  */
 @Module({
   imports: [
@@ -42,11 +44,13 @@ import { SwarmsService } from './services/swarms.service.js';
     SandboxTimeModule,
     TokensModule,
     StorageModule,
-    // The remote runner's `turn-ended` takes the run's lease.
+    // The remote runner's `turn-ended` takes the run's lease; a plan helper's Mac (PlanHelpersService).
     RunnersModule,
+    // A plan helper's cloud machine (PlanHelpersService).
+    MachinesModule,
   ],
   controllers: [RunHelpersController, SwarmsController, SwarmTurnsInternalController, SwarmTurnsRemoteController],
-  providers: [SwarmsService, SwarmTurnsService, SwarmSweepService, SwarmEstimateService, SwarmViewsService, RoutineHelperLimits, HelperRepoResults],
+  providers: [SwarmsService, SwarmTurnsService, SwarmSweepService, SwarmEstimateService, SwarmViewsService, RoutineHelperLimits, HelperRepoResults, PlanHelpersService],
   exports: [SwarmsService, SwarmTurnsService, RoutineHelperLimits, HelperRepoResults],
 })
 export class SwarmsModule {}

@@ -409,7 +409,9 @@ export class RunnersService {
 
   /**
    * Claims a queued run sent to this runner, once, and mints its lease. 404 for another runner's
-   * run; 409 once it was claimed, stopped or ended.
+   * run; 409 once it was claimed, stopped or ended. A lead woken from waiting for the agents it
+   * started is queued again and claimed again (contracts/remote-runners.md, "The channel"): its new
+   * lease replaces the one its last turn had, which stops working.
    */
   async claim(runner: Runner, runId: string): Promise<ClaimAnswer> {
     const missing = notFound('Run not found.');
@@ -422,7 +424,11 @@ export class RunnersService {
       );
       const updated = returned<{ id: string }>(rows);
       if (!updated.length) return false;
-      await tx.insert(RunnerLease, { runId, runnerId: runner.id, tokenHash: minted.hash });
+      await tx.query(
+        `INSERT INTO "runner_leases" ("run_id", "runner_id", "token_hash") VALUES ($1, $2, $3)
+         ON CONFLICT ("run_id") DO UPDATE SET "runner_id" = EXCLUDED."runner_id", "token_hash" = EXCLUDED."token_hash", "created_at" = now()`,
+        [runId, runner.id, minted.hash],
+      );
       return true;
     });
     if (!claimed) {

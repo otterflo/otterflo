@@ -37,6 +37,11 @@ export class PutRunOrderDto {
   @Min(60)
   @Max(1800)
   moveAfterSeconds?: number;
+
+  @ApiPropertyOptional({ description: '"Agents my runs start may use my plan" (contracts/run-locations.md, "Agents a run starts on your plan"). Left out: it stays as it was.' })
+  @IsOptional()
+  @IsBoolean()
+  helpersOnMyPlan?: boolean;
 }
 
 export class PlaceBillingDto {
@@ -82,6 +87,9 @@ export class RunOrderDto {
 
   @ApiProperty({ example: 120 })
   moveAfterSeconds: number;
+
+  @ApiProperty({ description: '"Agents my runs start may use my plan": off by default (contracts/run-locations.md, "Agents a run starts on your plan").' })
+  helpersOnMyPlan: boolean;
 }
 
 export class PlacesQueryDto {

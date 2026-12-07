@@ -10,6 +10,12 @@ export type HelperCaller =
       /** The person the run acts for, as the MCP server built them from the run token. */
       actor: Actor;
       run: Run;
+      /**
+       * The call's own card, answered: the MCP server held this call for a `start_helpers` (or
+       * `message_helper`) card and its person allowed it themselves. Helpers on a person's own plan
+       * start only so (contracts/agent-swarms.md, "Plans", 6); every other start ignores it.
+       */
+      answered?: { by: string; approvalId: string | null } | null;
     }
   | {
       kind: 'local';

@@ -279,6 +279,14 @@ impl Client {
         let url = self.url(&["v1", "runner", "runs", run_id, "github", "branches"]);
         self.send(self.http.post(url).bearer_auth(lease).json(branch)).await
     }
+
+    /// `POST /v1/runner/runs/:id/turn-ended` with `{ turn, stopReason, usage, spentCents, summary }`:
+    /// a lead's or a helper's turn ended (contracts/agent-swarms.md, "Runner protocol"). The
+    /// answer: `{ next: "finish" | "prompt" | "park" }`, with `text` for a prompt.
+    pub async fn turn_ended(&self, lease: &str, run_id: &str, turn: &Value) -> Result<Value, ClientError> {
+        let url = self.url(&["v1", "runner", "runs", run_id, "turn-ended"]);
+        self.send(self.http.post(url).bearer_auth(lease).json(turn)).await
+    }
 }
 
 #[cfg(test)]

@@ -11,6 +11,7 @@ import {
   type HelperState,
   type HelperStoppedBy,
 } from '../lib/swarm-types.js';
+import type { HelperPlan } from '../lib/plans.js';
 import { Swarm } from './swarm.entity.js';
 
 const list = (values: readonly string[]) => values.map((value) => `'${value}'`).join(', ');
@@ -69,6 +70,13 @@ export class SwarmHelper {
   /** Where it runs, as the call asked: `lead`, `auto`, `cloud` or `runner:<id>`. */
   @Column({ type: 'text', default: 'lead' })
   where: string;
+
+  /**
+   * On its person's own plan (contracts/agent-swarms.md, "Plans"): its lead's Mac or cloud machine,
+   * and who answered the card that started it. Null: it runs on keys, placed by `where`.
+   */
+  @Column({ type: 'jsonb', nullable: true })
+  plan: HelperPlan | null;
 
   @Column({ type: 'jsonb' })
   agent: { id: string; name: string };

@@ -87,6 +87,22 @@ describe('slices', () => {
     expect(result).toMatchObject({ problem: { message: 'Your pool has $4.00 and 0 minutes left for the agents you start. Start fewer, or give each one less.' } });
   });
 
+  it('mixes helpers on a plan and on keys in one call: only those on keys share the money, all share the minutes', () => {
+    expect(planSlices(pool(), [undefined, undefined, { maxCostCents: 300 }], { money: [false, true, false] })).toEqual({
+      slices: [
+        // A plan's helper reserves no money, whatever its budget says.
+        { maxCostCents: 0, maxMinutes: 16 },
+        { maxCostCents: 400, maxMinutes: 16 },
+        { maxCostCents: 0, maxMinutes: 16 },
+      ],
+    });
+    // With no helper on keys, the money is never checked: a pool spent on money still starts plan helpers.
+    expect(planSlices(pool({ own: { costCents: 500, minutes: 0 } }), [undefined], { money: [false] })).toEqual({ slices: [{ maxCostCents: 0, maxMinutes: 48 }] });
+    expect(planSlices(pool({ own: { costCents: 480, minutes: 0 } }), [undefined, undefined], { money: [false, true] })).toMatchObject({
+      problem: { code: 'helper_budget', message: 'This run has $0.00 and 48 minutes left for the agents it starts. Start fewer, or give each one less.' },
+    });
+  });
+
   it("turns a helper's run into what it spent: its cost (its whole slice when unknown) and its minutes, never past its slice", () => {
     const slice = { maxCostCents: 120, maxMinutes: 15 };
     expect(spentOfRun(slice, { costCents: 41, minutes: 5.2 })).toEqual({ costCents: 41, minutes: 6 });

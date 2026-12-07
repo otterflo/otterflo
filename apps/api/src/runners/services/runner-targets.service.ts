@@ -5,7 +5,8 @@ import { type AgentDefinition, findAgent } from '@otterflo/agent-registry';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
 import { forbidden, invalid } from '../../common/lib/errors.js';
 import { type ModelProviderKind, PROVIDER_LABELS } from '../../model-providers/lib/model-catalog.js';
-import type { RunModel } from '../../runs/lib/run-types.js';
+import type { RunModel, RunPlanHelper } from '../../runs/lib/run-types.js';
+import { type PlanLeadRun, planPassHolds } from '../../swarms/lib/plans.js';
 import type { WorkspaceRole } from '../../tokens/lib/access-token.js';
 import type { Runner } from '../entities/runner.entity.js';
 import type { Actor } from '../../auth/lib/actor.js';
@@ -148,15 +149,29 @@ export class RunnerTargetsService {
    * The person's own Mac a run names (`mac:<id>`, contracts/remote-runners.md, "A person's Mac"):
    * never for a routine's run (403), only from the person themselves, signed in (an API key or an
    * agent's run token acting for them is 403), only one of their own Macs in the workspace (403 for
-   * anything else, saying nothing of other people's Macs), and one that has connected.
+   * anything else, saying nothing of other people's Macs), and one that has connected. Check 2's one
+   * exception: a helper on the person's plan (`planHelper`), from a card they answered, for a lead
+   * they started themselves on this Mac and that still goes there (contracts/agent-swarms.md, "Plans").
    */
-  async mac(workspaceId: string, runnerId: string, startedBy: Actor, options: { routine: boolean }): Promise<Runner> {
+  async mac(workspaceId: string, runnerId: string, startedBy: Actor, options: { routine: boolean; planHelper?: RunPlanHelper | null }): Promise<Runner> {
     if (options.routine) throw forbidden(ROUTINES_NEVER_ON_A_MAC);
-    if (startedBy.apiKey || startedBy.run) throw forbidden(MACS_ARE_STARTED_BY_PEOPLE);
+    if ((startedBy.apiKey || startedBy.run) && !(await this.planHelperPasses(options.planHelper, startedBy, runnerId))) throw forbidden(MACS_ARE_STARTED_BY_PEOPLE);
     const mac = await this.runners.macOf(workspaceId, runnerId, startedBy.userId);
     if (!mac) throw forbidden(ONLY_YOUR_OWN_MAC);
     if (!mac.lastSeenAt) throw invalid(`${mac.name} hasn't connected yet. Turn on Run my tasks on this Mac in the Otterflo app there.`);
     return mac;
+  }
+
+  /** Whether a helper's start passes the Mac's check 2 as a plan helper: its lead, read now, is the person's own start on this Mac. */
+  private async planHelperPasses(pass: RunPlanHelper | null | undefined, startedBy: Actor, runnerId: string): Promise<boolean> {
+    if (!pass) return false;
+    const rows: Array<{ started_by: string; status: string; parent_run_id: string | null; routine_id: string | null; sandbox: PlanLeadRun['sandbox']; runner_id: string | null }> =
+      await this.dataSource.query(`SELECT "started_by", "status", "parent_run_id", "routine_id", "sandbox", "runner_id" FROM "runs" WHERE "id" = $1`, [pass.leadRunId]);
+    const row = rows[0];
+    const lead: PlanLeadRun | null = row
+      ? { startedBy: row.started_by, status: row.status, parentRunId: row.parent_run_id, routineId: row.routine_id, sandbox: row.sandbox, runnerId: row.runner_id }
+      : null;
+    return planPassHolds(pass, { userId: startedBy.userId, run: startedBy.run ?? null }, lead, { kind: 'mac', id: runnerId });
   }
 
   /**

@@ -8,7 +8,8 @@ import { isUuid } from '../../common/lib/ids.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { ACTIVE_RUN_STATUSES } from '../../runs/lib/run-types.js';
+import { ACTIVE_RUN_STATUSES, type RunPlanHelper } from '../../runs/lib/run-types.js';
+import { type PlanLeadRun, planPassHolds } from '../../swarms/lib/plans.js';
 import { AGENTS_AVAILABLE_KEY, RUN_CONTROL_STREAM, RUN_EVENTS_STREAM } from '../../runs/lib/run-events.js';
 import { SessionsService } from '../../sessions/services/sessions.service.js';
 import { OperatorListsService } from '../../workspaces/services/operator-lists.service.js';
@@ -268,16 +269,18 @@ export class MachinesService {
    * anything is saved: never a routine's, only from the person themselves signed in, a server that
    * offers machines, Claude Code, their machine there that isn't gone or off, signed in. The
    * workspace's switch for the agent and its `maxRunMode` stay the runs' own checks. Returns what
-   * the run is made with.
+   * the run is made with. Check 2's one exception: a helper on the person's plan (`planHelper`), from
+   * a card they answered, for a lead they started themselves on this machine and that still goes
+   * there (contracts/agent-swarms.md, "Plans").
    */
   async forRun(
     startedBy: Pick<Actor, 'userId' | 'apiKey' | 'run'>,
     workspaceId: string,
     agent: { harness?: string | null; name: string },
-    options: { routine: boolean },
+    options: { routine: boolean; planHelper?: RunPlanHelper | null },
   ): Promise<{ machine: Machine; sandbox: { kind: 'machine'; machineId: string }; model: typeof MACHINE_MODEL }> {
     if (options.routine) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
-    if (startedBy.apiKey || startedBy.run) throw forbidden(MACHINES_ARE_STARTED_BY_PEOPLE);
+    if ((startedBy.apiKey || startedBy.run) && !(await this.planHelperPasses(options.planHelper, startedBy, workspaceId))) throw forbidden(MACHINES_ARE_STARTED_BY_PEOPLE);
     if (!(await this.lists.machinesFor(workspaceId))) throw new AppError('machines_off', MACHINES_OFF, 400);
     if (agent.harness !== CLAUDE_CODE) throw invalid(onlyClaudeCode(agent.name));
     const machine = await this.liveOf(workspaceId, startedBy.userId);
@@ -286,6 +289,21 @@ export class MachinesService {
     if (off) throw conflict(off.message);
     if (machine.signIn !== 'signed_in') throw new AppError('machine_signed_out', MACHINE_SIGNED_OUT, 400);
     return { machine, sandbox: { kind: 'machine', machineId: machine.id }, model: MACHINE_MODEL };
+  }
+
+  /** Whether a helper's start passes check 2 as a plan helper: its lead, read now, is the person's own start on their machine. */
+  private async planHelperPasses(pass: RunPlanHelper | null | undefined, startedBy: Pick<Actor, 'userId' | 'run'>, workspaceId: string): Promise<boolean> {
+    if (!pass || !isUuid(pass.leadRunId)) return false;
+    const [machine, rows] = await Promise.all([
+      this.liveOf(workspaceId, startedBy.userId),
+      this.dataSource.query(`SELECT "started_by", "status", "parent_run_id", "routine_id", "sandbox", "runner_id" FROM "runs" WHERE "id" = $1`, [pass.leadRunId]) as Promise<
+        Array<{ started_by: string; status: string; parent_run_id: string | null; routine_id: string | null; sandbox: PlanLeadRun['sandbox']; runner_id: string | null }>
+      >,
+    ]);
+    const row = rows[0];
+    if (!machine || !row) return false;
+    const lead: PlanLeadRun = { startedBy: row.started_by, status: row.status, parentRunId: row.parent_run_id, routineId: row.routine_id, sandbox: row.sandbox, runnerId: row.runner_id };
+    return planPassHolds(pass, { userId: startedBy.userId, run: startedBy.run ?? null }, lead, { kind: 'machine', id: machine.id });
   }
 
   /** A run on a machine started or ended: the machine counts as used now. */

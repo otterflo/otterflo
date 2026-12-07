@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable } from '@nestjs/common';
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, type EntityManager, In, IsNull, LessThan, type Repository } from 'typeorm';
 import { AgentAvailabilityService } from '../../agent-settings/services/agent-availability.service.js';
@@ -22,6 +22,7 @@ import { DEFAULT_RUN_MODE, type RunMode } from '../../runs/lib/run-types.js';
 import { SearchIndexService } from '../../search/services/search-index.service.js';
 import { checkCap } from '../../spend/lib/role-caps.js';
 import { spendError } from '../../spend/lib/spend-errors.js';
+import { RoutineHelperLimits } from '../../swarms/services/swarm-seams.js';
 import { User } from '../../users/entities/user.entity.js';
 import type {
   RoutineActionInputDto,
@@ -88,10 +89,11 @@ export function actorFor(user: Pick<User, 'id' | 'name' | 'email' | 'image'>, wo
 
 /**
  * Routines (contracts/routines.md): who sees and changes them, and their fields. Firing
- * them is RoutineFiringService's; the scheduler, the change listener and webhooks call it.
+ * them is RoutineFiringService's; the scheduler, the change listener and webhooks call it. The
+ * swarms module reads a routine's `limits.maxHelpers` through RoutineHelperLimits.
  */
 @Injectable()
-export class RoutinesService {
+export class RoutinesService implements OnModuleInit {
   private readonly sealer: Sealer;
   private readonly publicUrl: string;
 
@@ -112,9 +114,19 @@ export class RoutinesService {
     private readonly listening: RoutineListeningService,
     private readonly runLocations: RunLocationSettingsService,
     private readonly lanes: RoutineLanesService,
+    private readonly helperLimits: RoutineHelperLimits,
   ) {
     this.sealer = keyring.sealer('routine-webhook-secret');
     this.publicUrl = env.API_PUBLIC_URL;
+  }
+
+  onModuleInit(): void {
+    // A routine's run may start agents only once its owner let it (contracts/routines.md, "Agents its runs start").
+    this.helperLimits.set(async (routineId) => {
+      if (!isUuid(routineId)) return null;
+      const row = await this.routines.findOne({ where: { id: routineId }, select: { id: true, maxHelpers: true } });
+      return row?.maxHelpers ?? null;
+    });
   }
 
   hookUrl(hookId: string): string {
@@ -263,6 +275,7 @@ export class RoutinesService {
     const keeper = this.keeperFor(input.keeper, triggers);
     const maxRunsPerDay = input.limits?.maxRunsPerDay ?? Math.max(LIMITS.defaultRunsPerDay, lanes.length);
     await this.lanes.check({ workspaceId, ownerReach: reach, folder, lanes, keeper, action, triggers, maxRunsPerDay, teams });
+    const maxHelpers = await this.maxHelpersFor(workspaceId, input.limits?.maxHelpers ?? 0);
     const secret = hasWebhook(triggers) ? newWebhookSecret() : null;
 
     const saved = await this.dataSource.transaction(async (tx) => {
@@ -291,6 +304,7 @@ export class RoutinesService {
           lanes,
           keeper,
           maxLanesAtOnce: input.limits?.maxLanesAtOnce ?? LIMITS.defaultLanesAtOnce,
+          maxHelpers,
           state: 'active',
           pausedReason: null,
           pausedAt: null,
@@ -337,6 +351,7 @@ export class RoutinesService {
     if (input.action !== undefined) patch.action = this.actionFor(input.action, current.action);
     if (input.limits?.maxRunsPerDay !== undefined) patch.maxRunsPerDay = input.limits.maxRunsPerDay;
     if (input.limits?.maxLanesAtOnce !== undefined) patch.maxLanesAtOnce = input.limits.maxLanesAtOnce;
+    if (input.limits?.maxHelpers !== undefined) patch.maxHelpers = await this.maxHelpersFor(workspaceId, input.limits.maxHelpers);
     if (input.lanes !== undefined) patch.lanes = this.lanesFor(input.lanes, current.lanes);
     let secret: string | null = null;
     if (input.triggers) {
@@ -600,6 +615,20 @@ export class RoutinesService {
     }
   }
 
+  /**
+   * `limits.maxHelpers` as sent: 0 to the workspace's cap for a routine's tree, `helpers.routines.maxPerLead`
+   * (never above its `maxPerLead`). A cap lowered later caps the tree at its next start (limitsFor).
+   */
+  private async maxHelpersFor(workspaceId: string, value: number): Promise<number> {
+    if (value === 0) return 0;
+    const helpers = await this.settings.helpers(workspaceId);
+    const cap = Math.min(helpers.routines.maxPerLead, helpers.maxPerLead);
+    if (value > cap) {
+      throw invalid(`This workspace lets a routine's runs start at most ${cap} agent${cap === 1 ? '' : 's'}.`, { maxHelpers: cap });
+    }
+    return value;
+  }
+
   /** The lanes as sent, tidied; who may open their folders is RoutineLanesService.check's. */
   private lanesFor(inputs: RoutineLaneInputDto[], existing: readonly Lane[]): Lane[] {
     try {
@@ -661,7 +690,7 @@ export class RoutinesService {
       this.users.findBy({ id: In(userIds) }),
       this.dataSource.query(
         `SELECT "routine_id", count(*)::int AS "count" FROM "runs"
-         WHERE "routine_id" = ANY($1::uuid[]) AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
+         WHERE "routine_id" = ANY($1::uuid[]) AND "parent_run_id" IS NULL AND "created_at" >= (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')
          GROUP BY 1`,
         [ids],
       ) as Promise<Array<{ routine_id: string; count: number }>>,
@@ -720,7 +749,7 @@ export class RoutinesService {
             }
           }
         }),
-        limits: { maxLanesAtOnce: row.maxLanesAtOnce, maxRunsPerDay: row.maxRunsPerDay },
+        limits: { maxLanesAtOnce: row.maxLanesAtOnce, maxRunsPerDay: row.maxRunsPerDay, maxHelpers: row.maxHelpers },
         ...lanesOf(row, teams, names),
         combinedInto: row.combinedIntoId ? { id: row.combinedIntoId, name: combined.get(row.combinedIntoId) ?? null } : null,
         state: row.state,

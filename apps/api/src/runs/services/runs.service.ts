@@ -445,7 +445,7 @@ export class RunsService {
     // first, before any Mac is looked up.
     const macId = macIdOf(input.where);
     if (macId) this.runnerTargets.requireTypedChat(agentId, { kind: runShape(input.kind), routine: !!input.routine, startedBy: input.startedBy });
-    const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine }) : null;
+    const mac = macId ? await this.runnerTargets.mac(input.workspaceId, macId, input.startedBy, { routine: !!input.routine, planHelper: input.tree?.plan ?? null }) : null;
     // The person's own server (contracts/run-locations.md, "Two kinds"): as a Mac, their own task and chat runs on their own plan.
     const serverId = serverIdOf(input.where);
     const server = serverId ? await this.runnerTargets.server(input.workspaceId, serverId, input.startedBy, { routine: !!input.routine }) : null;
@@ -458,7 +458,9 @@ export class RunsService {
           : await this.availability.find(agentId);
     if (!agent) throw invalid(`There is no agent "${agentId}".`);
     // The person's own cloud machine (contracts/agent-runs.md, "Which runs"): checks 1 to 6, in order.
-    const machine = isMachineWhere(input.where) ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine }) : null;
+    const machine = isMachineWhere(input.where)
+      ? await this.machines.forRun(input.startedBy, input.workspaceId, agent, { routine: !!input.routine, planHelper: input.tree?.plan ?? null })
+      : null;
     if (!agent.available || !agent.harness) throw invalid(`${agent.name} isn't available on this server yet.`);
     if (settings.disabledAgents.includes(agent.id)) throw invalid(turnedOffMessage(agent.name));
     if (agent.builtIn && input.where && !runner) {
