@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { Sheet, SheetBody, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@otterflo/ui/components/sheet";
@@ -8,7 +7,6 @@ import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { AlertCircleIcon, HugeiconsIcon, StopIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
 import { chatQuery } from "@/features/chats/api";
@@ -18,7 +16,9 @@ import { useNow } from "@/features/chats/use-now";
 import { useRun, useRunsStore } from "@/features/chats/use-runs";
 import { SpokenAs } from "@/features/chats/working-word";
 import { displayNameOfPath } from "@/features/files/display-name";
-import { nodeTarget } from "@/features/files/open-node";
+import { openHere } from "@/features/chats/item-cards/item-card";
+import type { OpenItem } from "@/shell/open-item";
+import { useOpenItem } from "@/shell/use-open-item";
 import { runningQuery, type ActiveRunEntry, type ActiveRunKind } from "./api";
 import { KeepAllButtons, RunKindIcon } from "./run-bits";
 import { closeRunSheet, useRunSheet, type RunSheetTarget } from "./run-sheet-store";
@@ -199,7 +199,7 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
   const { workspace, me } = useActiveWorkspace();
   const state = useRun(target.runId);
   const store = useRunsStore();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const tree = useTreeState();
   const running = useQuery({ ...runningQuery(workspace.id), enabled: false });
   const entry = running.data?.find((each) => each.id === target.runId) ?? null;
@@ -220,8 +220,8 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
       return;
     }
     closeRunSheet();
-    // A design, or a file inside one, opens in Design (features/files/open-node.ts).
-    void navigate(nodeTarget(tree, node));
+    // Where it opens from the activity the tab shows (shell/open-item.ts): in Files a design stays in Files.
+    opener.openNode(node.id);
   };
   const canStop = entry?.canStop ?? (state.run ? state.run.startedBy.userId === me.user.id || workspace.role !== "member" || state.run.kind === "chat" : true);
   const stop = () =>
@@ -229,22 +229,29 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
 
   const path = target.path ?? entry?.target.path ?? state.run?.path ?? state.changedFiles[0] ?? null;
   const fileNode = path && tree.loaded ? nodeAtPath(tree, path) : undefined;
+  // Each opens where it opens from the activity the tab shows (shell/open-item.ts).
+  const opens = (item: OpenItem, label: ReactNode) => (
+    <a
+      href={opener.href(item)}
+      onClick={(event) =>
+        openHere(event, () => {
+          closeRunSheet();
+          opener.open(item);
+        })
+      }
+      className={cn(buttonVariants({ variant: "outline" }))}
+    >
+      {label}
+    </a>
+  );
   const links = (
     <span className="flex items-center gap-1.5">
-      {state.run?.taskId ? (
-        <Link {...at.task({ id: state.run.taskId })} onClick={closeRunSheet} className={buttonVariants({ variant: "outline" })}>
-          Open task
-        </Link>
-      ) : chatId ? (
-        <Link {...at.chat({ id: chatId, title: chat.data?.title })} onClick={closeRunSheet} className={buttonVariants({ variant: "outline" })}>
-          Open chat
-        </Link>
-      ) : null}
-      {fileNode && !state.run?.taskId && !chatId ? (
-        <Link {...nodeTarget(tree, fileNode)} onClick={closeRunSheet} className={buttonVariants({ variant: "outline" })}>
-          Open {displayNameOfPath(path!)}
-        </Link>
-      ) : null}
+      {state.run?.taskId
+        ? opens({ kind: "task", id: state.run.taskId }, "Open task")
+        : chatId
+          ? opens({ kind: "chat", chat: { id: chatId, title: chat.data?.title } }, "Open chat")
+          : null}
+      {fileNode && !state.run?.taskId && !chatId ? opens({ kind: "node", node: fileNode }, `Open ${displayNameOfPath(path!)}`) : null}
     </span>
   );
 

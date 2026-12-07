@@ -32,7 +32,7 @@ import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { at } from "@/lib/links";
 import { clockTime, isToday, timeAgo } from "@/features/chats/format";
-import { defineInboxRows, type InboxNavigate, type InboxRowProps } from "@/features/inbox/rows";
+import { defineInboxRows, type InboxNavigate, type InboxOpenItem, type InboxRowProps } from "@/features/inbox/rows";
 import { PersonAvatar } from "@/features/settings/settings-page";
 import { budgetsQuery, spendKeys } from "./api";
 import { budgetNoticesApi, budgetNoticesQuery, noticesCoveredBy, spendInboxItems, type BudgetNotice, type SpendInboxItem } from "./inbox-data";
@@ -99,15 +99,15 @@ function SpendInboxRow({ item, selected, handled, onSelect, onOpen, onAnswered }
 }
 
 /** Where ↵ leads from a spend row: the run's task or chat, or the budgets for a budget's item. */
-function openSpendItem(item: SpendInboxItem, navigate: InboxNavigate) {
+function openSpendItem(item: SpendInboxItem, navigate: InboxNavigate, openItem: InboxOpenItem) {
   if (item.kind === "budget_notice") {
     void navigate(at.settings("budgets"));
     return;
   }
   const { run } = item.request;
-  if (run.taskId) void navigate(at.task({ id: run.taskId }));
+  if (run.taskId) openItem({ kind: "task", id: run.taskId });
   // An approver gets no chat id for someone else's chat: it stays where it is.
-  else if (run.chatId) void navigate(at.chat({ id: run.chatId }));
+  else if (run.chatId) openItem({ kind: "chat", chat: { id: run.chatId } });
 }
 
 /** Spend's row kind in the Inbox (features/inbox/row-registry.ts). */

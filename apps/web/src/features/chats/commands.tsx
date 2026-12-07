@@ -1,11 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, MagicWand01Icon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { agentDisplayName } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, onFilesPage, type ChatRef } from "@/lib/links";
+import { at, type ChatRef } from "@/lib/links";
 import { rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
+import { useOpenItem } from "@/shell/use-open-item";
 import { agentSettingsQuery, workspaceAgentsQuery } from "@/features/settings/api";
 import { chatsListQuery } from "./api";
 import { shortTimeAgo } from "./format";
@@ -17,8 +18,9 @@ const MAX_CHATS = 6;
 
 /**
  * Chats in the ⌘K palette (order 20, after files): the recent ones with no query, the matching
- * ones as the person types. ↵ opens the chat (beside the files when they're open), ⌥↵ always
- * beside the files. The last row hands the query to an agent in a new chat (⌘↵).
+ * ones as the person types. ↵ opens the chat where it opens from the activity the tab shows
+ * (shell/open-item.ts: beside the files in Files, else in Chats), ⌥↵ always beside the files. The
+ * last row hands the query to an agent in a new chat (⌘↵).
  */
 export const chatCommands: CommandSource = {
   id: "chats",
@@ -28,15 +30,14 @@ export const chatCommands: CommandSource = {
     const queryClient = useQueryClient();
     const store = useRunsStore();
     const navigate = useNavigate();
-    const pathname = useRouterState({ select: (router) => router.location.pathname });
+    const opener = useOpenItem();
     const chats = useQuery(chatsListQuery(workspace.id));
     const settings = useQuery({ ...agentSettingsQuery(workspace.id), staleTime: 60_000 });
     const agents = useQuery({ ...workspaceAgentsQuery(workspace.id), staleTime: 60_000, retry: false });
 
     const open = (chat: ChatRef, beside: boolean) => {
-      if (onFilesPage(pathname)) void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: chat.id }) });
-      else if (beside) void navigate({ ...at.home(), search: { chat: chat.id } });
-      else void navigate(at.chat(chat));
+      if (beside && opener.from !== "files") void navigate({ ...at.home(), search: { chat: chat.id } });
+      else opener.open({ kind: "chat", chat });
     };
 
     const trimmed = query.trim();

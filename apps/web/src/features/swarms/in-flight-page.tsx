@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { ShortcutScope } from "@otterflo/ui/components/kbd";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
@@ -15,7 +14,7 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
 import { approvalLabel } from "@/features/chats/approval-text";
 import { timeAgo } from "@/features/chats/format";
 import type { Approval } from "@/features/chats/run-types";
@@ -285,7 +284,7 @@ function useLiveInFlight(read: InFlightSections, listedAt: number, viewerId: str
 /** `/in-flight`, in the Inbox's activity. */
 export function InFlightPage() {
   const { me, workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const inFlight = useQuery(inFlightQuery(workspace.id));
   // On a server without In flight, the cards and the runs still come from the Inbox and the Running list.
   const fallback = inFlight.isSuccess && inFlight.data === null;
@@ -295,9 +294,10 @@ export function InFlightPage() {
   const logoFor: LogoFor = (agentId) => agents.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
   const read = inFlightSections(inFlight.data ?? null, { cards: cards.data ?? [], runs: runs.data ?? [] });
   const sections = useLiveInFlight(read, inFlight.dataUpdatedAt, me.user.id, workspace.id);
+  // Each opens where it opens from the Inbox (shell/open-item.ts): its own activity.
   const openWhere = (taskId: string | null | undefined, chatId: string | null | undefined, title?: string | null) => {
-    if (taskId) void navigate(at.task({ id: taskId, title: title ?? null }));
-    else if (chatId) void navigate(at.chat({ id: chatId }));
+    if (taskId) opener.open({ kind: "task", id: taskId, title: title ?? null });
+    else if (chatId) opener.open({ kind: "chat", chat: { id: chatId } });
   };
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
@@ -316,7 +316,7 @@ export function InFlightPage() {
           loading={inFlight.isPending}
           onOpenCard={(card) => openWhere(card.run?.taskId, card.run?.chatId)}
           onOpenLead={(lead) => openWhere(lead.run.taskId, lead.run.chatId, lead.run.title)}
-          onOpenTask={(row) => void navigate(at.task({ id: row.task.id, title: row.task.title }))}
+          onOpenTask={(row) => opener.open({ kind: "task", id: row.task.id, title: row.task.title })}
           onOpenFrom={(from) => openWhere(from.kind === "task" ? from.id : null, from.kind === "chat" ? from.id : null, from.title)}
           onOpenRun={(run) => openWhere(run.target.taskId, run.target.chatId, run.title)}
         />

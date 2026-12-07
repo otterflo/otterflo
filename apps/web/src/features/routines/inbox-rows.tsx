@@ -15,9 +15,8 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { clockTime, firstName, isToday, timeAgo } from "@/features/chats/format";
-import { defineInboxRows, type InboxNavigate, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
+import { defineInboxRows, type InboxNavigate, type InboxOpenItem, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
 import { errorText, firingsQuery, ownerLeftRefusal, routineKeys, routineQuery, routinesApi, useStoreRoutine } from "./api";
 import { RoutineIcon, RoutineTile } from "./bits";
 import { nextTimes } from "./cron";
@@ -283,5 +282,5 @@ export const routineInboxRows = defineInboxRows<RoutineNoticeRow>({
   from: { id: "routines", label: "Routines", icon: RoutineIcon },
   useRows: useRoutineNoticeRows,
   Row: NoticeRow,
-  open: (item: RoutineNoticeRow, navigate: InboxNavigate) => void navigate(at.routine({ id: item.notice.routine.id, name: item.notice.routine.name })),
+  open: (item: RoutineNoticeRow, _navigate: InboxNavigate, openItem: InboxOpenItem) => openItem({ kind: "routine", routine: { id: item.notice.routine.id, name: item.notice.routine.name } }),
 });

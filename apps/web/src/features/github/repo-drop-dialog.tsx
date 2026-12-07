@@ -1,11 +1,10 @@
 import { useState, useSyncExternalStore } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import { Button } from "@otterflo/ui/components/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@otterflo/ui/components/dialog";
 import { toast } from "@otterflo/ui/components/sonner";
 import { ArrowRight01Icon, GitBranchIcon, GitPullRequestIcon, HistoryIcon, HugeiconsIcon, Tick02Icon, Upload04Icon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
 import { tasksApi } from "@/features/tasks/api";
 import { RepoFolderIcon } from "./github-bits";
 import type { RepoMount } from "./types";
@@ -88,7 +87,7 @@ export function RepoDropHost() {
 export function RepoDropForm({ drop, onDone }: { drop: RepoDrop; onDone: () => void }) {
   const [choice, setChoice] = useState<RepoDropChoice>("beside");
   const [busy, setBusy] = useState(false);
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const go = async () => {
     setBusy(true);
     try {
@@ -100,7 +99,8 @@ export function RepoDropForm({ drop, onDone }: { drop: RepoDrop; onDone: () => v
         const taskId = task.id;
         toast.success(`${taskId ?? "A task"} adds it to ${drop.mount.repo}`, {
           description: "Start an agent on it: it pushes to the task's branch, and a pull request opens when the run ends.",
-          action: taskId ? { label: "Open", onClick: () => void navigate(at.task({ id: taskId, title: task.title })) } : undefined,
+          // Where it opens from Files (shell/open-item.ts): its task page there.
+          action: taskId ? { label: "Open", onClick: () => opener.open({ kind: "task", id: taskId, title: task.title }) } : undefined,
         });
       }
       onDone();

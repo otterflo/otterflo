@@ -2,6 +2,7 @@ import { createElement, isValidElement, type ReactElement, type ReactNode } from
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
+import { AppLinksContext, isPlainClick, type AppLinks } from "../app-links";
 import MarkdownRenderer, { markdownComponents, markdownElement } from "../renderer";
 import { decideImage, markdownUrlTransform } from "../urls";
 
@@ -62,6 +63,25 @@ describe("safe Markdown", () => {
     expect(html).toContain("<span>click</span>");
     expect(html).toMatch(/<a [^>]*href="https:\/\/example\.com\/docs"[^>]*>docs<\/a>/);
     expect(html).toMatch(/<a [^>]*target="_blank"[^>]*>docs<\/a>/);
+  });
+
+  it("opens a link to one of the workspace's items in this tab inside a workspace, and any other link in a new tab", () => {
+    const app: AppLinks = { opens: (href) => href.startsWith(`${APP}/w/acme/`), open: () => undefined };
+    const text = `See [MKT-1](${APP}/w/acme/tasks/MKT-1) and [docs](https://example.com/docs).`;
+    const inside = renderToStaticMarkup(createElement(AppLinksContext.Provider, { value: app }, createElement(MarkdownRenderer, { text, imageOrigins: [APP], base: APP })));
+    expect(inside).toMatch(new RegExp(`<a [^>]*href="${APP}/w/acme/tasks/MKT-1"[^>]*>MKT-1</a>`));
+    expect(inside).not.toMatch(/<a [^>]*target="_blank"[^>]*>MKT-1<\/a>/);
+    expect(inside).toMatch(/<a [^>]*target="_blank"[^>]*>docs<\/a>/);
+    // Outside a workspace (no provider), every link opens in a new tab.
+    expect(render(text)).toMatch(/<a [^>]*target="_blank"[^>]*>MKT-1<\/a>/);
+  });
+
+  it("opens in this tab on a plain click only: ⌘, Ctrl, Shift, Alt and other buttons are the browser's", () => {
+    const click = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false };
+    expect(isPlainClick(click)).toBe(true);
+    for (const other of [{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true }, { button: 1 }, { defaultPrevented: true }]) {
+      expect(isPlainClick({ ...click, ...other }), JSON.stringify(other)).toBe(false);
+    }
   });
 
   it("shows keyboard focus on links one shade darker, never a browser ring", () => {

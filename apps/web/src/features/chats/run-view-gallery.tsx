@@ -11,6 +11,7 @@ import { settingsKeys } from "@/features/settings/api";
 import { taskKeys } from "@/features/tasks/queries";
 import type { Task } from "@/features/tasks/types";
 import { ThemePanel, type GalleryTheme } from "@/routes/dev/gallery-kit";
+import { openingHref } from "@/shell/open-item";
 import { type ChatItems, ChatItemsContext } from "./item-cards/item-context";
 import { applyRunEvents, emptyRunState, withRun, type RunState } from "./run-state";
 import { parseRunEvent, type Run, type RunEvent } from "./run-types";
@@ -270,7 +271,7 @@ function Panel({ state, theme, opened }: { state: RunState; theme: GalleryTheme;
 
 function Provide({ children, onGo }: { children: ReactNode; onGo: (path: string) => void }) {
   const items = useMemo<ChatItems>(
-    () => ({ workspaceId: WORKSPACE_ID, place: { origin: ORIGIN, slug: SLUG }, chatId: null, go: onGo, revealFolder: () => undefined, tree: galleryTree() }),
+    () => ({ workspaceId: WORKSPACE_ID, place: { origin: ORIGIN, slug: SLUG }, chatId: null, open: (opening) => onGo(openingHref(SLUG, opening)), tree: galleryTree() }),
     [onGo],
   );
   return <ChatItemsContext value={items}>{children}</ChatItemsContext>;

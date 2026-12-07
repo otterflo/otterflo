@@ -1,20 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { api } from "@/lib/api";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { mediaTypeFromName } from "@/lib/files/media-types";
 import { isApiError } from "@/lib/http/errors";
-import { at } from "@/lib/links";
 import { ConflictError } from "@/lib/storage/client";
 import type { CommitResult, StorageNode } from "@/lib/storage/types";
 import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode } from "@/lib/tree/tree-state";
 import { useWorkspaceRuntime } from "@/shell/runtime/workspace-runtime";
+import { useOpenItem } from "@/shell/use-open-item";
 import { fileTextQuery } from "./content";
 import { filesStore } from "./files-store";
-import { designOf } from "./open-node";
 import { checkCreate, checkMove, checkRename, nodeDelta, removedDelta, uploadNames } from "./tree-ops";
 
 /** Readable messages for the storage service's errors. */
@@ -42,7 +40,7 @@ export function useFileActions() {
   const { workspace } = useActiveWorkspace();
   const { syncActivity } = useWorkspaceRuntime();
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
 
   return useMemo(() => {
     const store = filesStore(workspace.id);
@@ -60,20 +58,22 @@ export function useFileActions() {
       return state ? ancestorsOf(state, nodeId).map((ancestor) => ancestor.id) : [];
     }
 
-    /** Shows a node in Files as itself: a tab in the editor (a design's shows its preview), and its row in the tree. */
-    function preview(nodeId: string, options: { background?: boolean } = {}) {
+    /** Shows a node in Files as itself: a tab in the editor (a design's editor, a task's page), and its row in the tree. */
+    function show(nodeId: string, options: { background?: boolean } = {}) {
       store.openFile(nodeId, { ...options, reveal: reveal(nodeId) });
     }
 
     /**
-     * Opens a node where it opens (./open-node.ts): a design, or a file inside one, full width in
-     * Design; anything else in the editor, shown in the tree.
+     * Opens a node where it opens from the activity the person is in (shell/open-item.ts). In
+     * Files: a tab here (a design's opens its editor, a file inside a design its design), a folder
+     * in the tree. Elsewhere: its own activity (a design in Design, anything else in Files).
      */
     function open(nodeId: string, options: { background?: boolean } = {}) {
       const state = tree();
-      const design = state ? designOf(state, nodeId) : null;
-      if (design) void navigate(at.design(design));
-      else preview(nodeId, options);
+      const opening = opener.opening({ kind: "node", node: (state ? getNode(state, nodeId) : undefined) ?? { id: nodeId } });
+      // A tab in Files, from Files: the address follows the tab.
+      if (opener.from === "files" && opening.how === "go" && opening.file) show(opening.file, options);
+      else opener.perform(opening);
     }
 
     async function create(parentId: string, name: string, kind: "file" | "folder"): Promise<StorageNode | null> {
@@ -287,8 +287,8 @@ export function useFileActions() {
       }
     }
 
-    return { open, preview, create, rename, move, remove, upload, save, restore, download };
-  }, [session, workspace.id, syncActivity, queryClient, navigate]);
+    return { open, show, create, rename, move, remove, upload, save, restore, download };
+  }, [session, workspace.id, syncActivity, queryClient, opener]);
 }
 
 export type FileActions = ReturnType<typeof useFileActions>;

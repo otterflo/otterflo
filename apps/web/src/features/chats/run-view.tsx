@@ -18,12 +18,11 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import type { Message } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { pathIn } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
+import { openingHref, openingOf, useCurrentActivity } from "@/shell/open-item";
 import { runningQuery } from "@/features/runs/api";
 import { useFilesState } from "@/features/files/files-store";
-import { nodeTarget } from "@/features/files/open-node";
 import { FileIcon } from "@/features/files/file-icon";
 import { showsAgentEdit } from "@/features/files/review";
 import { workspaceAgentsQuery } from "@/features/settings/api";
@@ -563,9 +562,12 @@ function stoppedLine(run: RunState, viewerId: string): string {
 function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string[]; workspaceId: string; openPath: (path: string) => void }) {
   // The tree a gallery gives (./item-cards), else the live one.
   const live = useTreeState();
-  const tree = useChatItems()?.tree ?? live;
+  const items = useChatItems();
+  const tree = items?.tree ?? live;
   const files = useFilesState(workspaceId);
   const { workspace } = useActiveWorkspace();
+  // Where each opens from the activity the tab shows (shell/open-item.ts): a design in Files stays in Files.
+  const from = useCurrentActivity();
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>
@@ -580,7 +582,12 @@ function ChangedFiles({ paths, workspaceId, openPath }: { paths: readonly string
             <TooltipTrigger
               render={
                 node ? (
-                  <a href={pathIn(workspace.slug, nodeTarget(tree, node))} data-changed-file={path} onClick={(event) => openHere(event, () => openPath(path))} className={chip} />
+                  <a
+                    href={openingHref(workspace.slug, openingOf(from, { kind: "node", node }, { tree, chat: items?.chatId }))}
+                    data-changed-file={path}
+                    onClick={(event) => openHere(event, () => openPath(path))}
+                    className={chip}
+                  />
                 ) : (
                   <span data-changed-file={path} aria-disabled={gone || undefined} className={cn(chip, "text-muted-foreground hover:bg-muted")} />
                 )

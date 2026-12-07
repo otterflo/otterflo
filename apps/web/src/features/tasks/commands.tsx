@@ -6,7 +6,10 @@ import { CheckmarkSquare02Icon, FolderAddIcon, HugeiconsIcon, TaskAdd01Icon } fr
 import { ProjectIcon, TasksIcon } from "./work-icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
+import { taskFileOf } from "@/shell/open-item";
+import { useOpenItem } from "@/shell/use-open-item";
 import { at } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
 import { tasksQuery } from "./queries";
 import { useComposerDefaults } from "./quick-create";
 import { tasksUi } from "./tasks-ui";
@@ -25,7 +28,9 @@ function useSettled(value: string, delayMs = 180): string {
 
 /**
  * Tasks in the ⌘K palette: New task (the C composer), New project and My tasks, then tasks whose
- * ID, title or description match. Only while typing, so an empty palette stays about files.
+ * ID, title or description match. Only while typing, so an empty palette stays about files. A task
+ * opens where it opens from the activity the tab shows (shell/open-item.ts): its task page in
+ * Files, else in Tasks.
  */
 export const taskCommands: CommandSource = {
   id: "tasks",
@@ -33,6 +38,8 @@ export const taskCommands: CommandSource = {
   useGroups(query) {
     const { workspace } = useActiveWorkspace();
     const navigate = useNavigate();
+    const opener = useOpenItem();
+    const tree = useTreeState();
     const defaults = useComposerDefaults(workspace.id);
     const trimmed = query.trim();
     const settled = useSettled(trimmed);
@@ -92,7 +99,7 @@ export const taskCommands: CommandSource = {
             highlight: matchText(trimmed, task.title)?.ranges ?? [],
             icon: <TaskStatusIcon status={task.status!} className="size-3.5" />,
             meta: task.id!,
-            run: () => void navigate(at.task({ id: task.id!, title: task.title })),
+            run: () => opener.open({ kind: "task", id: task.id!, title: task.title, file: taskFileOf(task, tree) }),
           }))
       : [];
 

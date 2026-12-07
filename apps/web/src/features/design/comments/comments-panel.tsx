@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
@@ -26,7 +25,8 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
+import { openHere } from "@/features/chats/item-cards/item-card";
 import { PersonMark, useNow } from "@/features/tasks/task-bits";
 import type { DesignApi } from "../extensions";
 import { findNode } from "../live-data/live-bits";
@@ -271,7 +271,10 @@ function ThreadCard({
 
 function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
   const { nameOf } = useMentionables();
+  const opener = useOpenItem();
   const chatId = chatForComment(comment);
+  // The agent's chat, where it opens (shell/open-item.ts): beside the design in Files, else in Chats.
+  const chat = chatId ? ({ kind: "chat", chat: { id: chatId } } as const) : null;
   return (
     <div className="group/message flex gap-2">
       {comment.agent ? <AgentTile size="sm" label={comment.agent.name} /> : <PersonMark name={comment.author.name} size={20} />}
@@ -287,11 +290,15 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
           ) : null}
         </div>
         <CommentBody comment={comment} nameOf={nameOf} />
-        {chatId ? (
-          <Link {...at.chat({ id: chatId })} className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline">
+        {chat ? (
+          <a
+            href={opener.href(chat)}
+            onClick={(event) => openHere(event, () => opener.open(chat))}
+            className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline"
+          >
             Open the chat
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} className="size-3" />
-          </Link>
+          </a>
         ) : null}
       </div>
     </div>

@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertDialog,
@@ -36,7 +35,7 @@ import { displayNameAt, displayNameOfPath, fileRoleAt } from "@/features/files/d
 import { NodeIcon } from "@/features/files/node-icon";
 import { fileKind, isTextKind } from "@/features/files/file-kinds";
 import { filesStore, useFilesState } from "@/features/files/files-store";
-import { nodeTarget } from "@/features/files/open-node";
+import { useOpenItem } from "@/shell/use-open-item";
 import type { AgentChanges } from "@/features/files/review";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { baseName, plural } from "./format";
@@ -210,8 +209,7 @@ function ChangedFileRow({
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
   const files = useFilesState(workspace.id);
-  const navigate = useNavigate();
-  const tree = useTreeState();
+  const opener = useOpenItem();
   const fileName = node?.name ?? baseName(path);
   // The name Files shows (W74); the kind still comes from the real name.
   const name = displayNameAt(fileName, path);
@@ -269,13 +267,13 @@ function ChangedFileRow({
                   size="icon-sm"
                   aria-label={`Open ${name}`}
                   className="opacity-0 group-hover/file:opacity-100 focus-visible:opacity-100"
-                  onClick={() => void navigate(nodeTarget(tree, node))}
+                  onClick={() => opener.openNode(node.id)}
                 />
               }
             >
               <HugeiconsIcon icon={LinkSquare02Icon} strokeWidth={1.5} />
             </TooltipTrigger>
-            <TooltipContent>Open in Files</TooltipContent>
+            <TooltipContent>{opener.opening({ kind: "node", node }).activity === "design" ? "Open in Design" : "Open in Files"}</TooltipContent>
           </Tooltip>
         ) : null}
         {node ? (

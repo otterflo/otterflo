@@ -1,4 +1,5 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "@otterflo/ui/components/alert";
 import {
@@ -29,6 +30,7 @@ import {
   HugeiconsIcon,
 } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
 import { authorLabel } from "@/lib/storage/authors";
 import type { ConflictError, StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
@@ -43,7 +45,7 @@ import { RepoFolderIcon } from "@/features/github/github-bits";
 import { useRepoFolders } from "@/features/github/repo-folders";
 import { CodeFileTab, RepoCodeView, RepoFolderView } from "@/features/github/repo-view";
 import { KitFolderView } from "@/features/design/brand-kit/kit-view";
-import { DesignPreview } from "@/features/design/preview/design-preview";
+import { DesignView } from "@/features/design/design-view";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { useTaskSaveGuard, type TaskSaveHold } from "@/features/tasks/task-save-guard";
 import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
@@ -106,6 +108,7 @@ export function EditorPanel({
   const store = filesStore(workspace.id);
   const agents = useAgentActivity();
   const taskFiles = useTaskFiles();
+  const navigate = useNavigate();
   const [closing, setClosing] = useState<string[] | null>(null);
 
   const activeId = files.tabs.active;
@@ -222,8 +225,8 @@ export function EditorPanel({
             // A GitHub repo's folder (W113d, W114a): the repo, not a folder of Otterflo files.
             <RepoFolderView key={node.id} node={node} mount={repoMount} />
           ) : node && session && isDesignNode(node, state) ? (
-            // A design shows its preview here; it opens full width in Design (contracts/design.md, "Where a design opens").
-            <DesignPreview key={node.id} node={node} />
+            // A design opens in its editor here, beside the tree; Open in Design shows it full width (contracts/design.md, "Where a design opens").
+            <DesignView key={node.id} node={node} onOpenInDesign={() => void navigate(at.design(node))} />
           ) : node && session && node.kind === "folder" && !isDesignNode(node, state) ? (
             // A folder opens in a tab only as a brand kit: its Kit view (W107, features/design/brand-kit).
             <KitFolderView key={node.id} node={node} />

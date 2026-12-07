@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
@@ -13,7 +12,9 @@ import type { Message } from "@/lib/api/types";
 import { Markdown } from "@/lib/markdown";
 import { clockTime } from "@/features/chats/format";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { useTreeState } from "@/lib/storage/workspace-storage";
+import { taskFileOf } from "@/shell/open-item";
+import { useOpenItem } from "@/shell/use-open-item";
 import { canManageWorkspace } from "@/features/settings/permissions";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { chatsListQuery } from "@/features/chats/api";
@@ -292,9 +293,11 @@ function useLogoFor(workspaceId: string): LogoFor {
   return (agentId) => agents.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
 }
 
+/** An agent's task, where it opens from the activity the tab shows (shell/open-item.ts): its task page in Files, else Tasks. */
 function useOpenTask() {
-  const navigate = useNavigate();
-  return (row: Helper) => void navigate(at.task({ id: row.task.id, title: row.task.title }));
+  const opener = useOpenItem();
+  const tree = useTreeState();
+  return (row: Helper) => opener.open({ kind: "task", id: row.task.id, title: row.task.title, file: taskFileOf({ path: row.task.path }, tree) ?? undefined });
 }
 
 const openReview = (row: Helper) => {

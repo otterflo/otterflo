@@ -28,6 +28,7 @@ import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { readStored, writeStored } from "@/lib/local-storage";
 import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
 import { errorMessage } from "./api";
 import { taskNumber } from "./board";
 import { projectsQuery, tasksQuery, useCreateProject, useCreateTask } from "./queries";
@@ -185,7 +186,7 @@ function QuickCreateDialog({
   onClose: () => void;
 }) {
   const { workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const create = useCreateTask(workspace.id);
   const { teams, teamId: defaultTeam, remember } = useDefaultTeam(defaults.teamId);
   const projects = useQuery({ ...projectsQuery(workspace.id), enabled: open });
@@ -234,16 +235,18 @@ function QuickCreateDialog({
         ...(assignee ? { assignee } : {}),
       });
       remember(team.id);
+      // It opens where the tab is (shell/open-item.ts): its task page in Files, else in Tasks.
+      const openTask = () => opener.open({ kind: "task", id: task.id!, title: task.title, file: task.nodeId ? { id: task.nodeId, name: task.path.split("/").pop() ?? null } : undefined });
       if (openAfter && task.id) {
         onClose();
-        void navigate(at.task({ id: task.id, title: task.title }));
+        openTask();
         return;
       }
       setTitle("");
       setDescription("");
       toast.success(`Created ${task.id ?? name}`, {
         description: name,
-        action: task.id ? { label: "Open", onClick: () => void navigate(at.task({ id: task.id!, title: task.title })) } : undefined,
+        action: task.id ? { label: "Open", onClick: openTask } : undefined,
       });
     } catch (cause) {
       setError(errorMessage(cause, "Couldn't create the task. Try again."));

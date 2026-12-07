@@ -6,13 +6,12 @@ import { GitMergeIcon, HugeiconsIcon, Upload04Icon } from "@otterflo/ui/lib/icon
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo, agentDisplayName, type AgentLogoProps } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
 import { approvalLabel, canAllow, toolName } from "@/features/chats/approval-text";
 import { timeAgo } from "@/features/chats/format";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
-import { defineInboxRows, type InboxNavigate, type InboxRow, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
+import { defineInboxRows, type InboxNavigate, type InboxOpenItem, type InboxRow, type InboxRowProps, type InboxRowsOptions } from "@/features/inbox/rows";
 import { inboxApprovalsQuery } from "@/features/inbox/use-inbox";
 import { workspaceAgentsQuery } from "@/features/settings/api";
 import { DecisionCard, isReadableDecision } from "./decision-card";
@@ -199,10 +198,10 @@ function AgentsGroupRowItem({ item, selected, onSelect, onOpen, onAnswered }: In
 }
 
 /** Where a group leads: its lead's task, or its chat. */
-function openGroup(row: AgentsGroupRow, navigate: InboxNavigate) {
+function openGroup(row: AgentsGroupRow, _navigate: InboxNavigate, openItem: InboxOpenItem) {
   const lead = row.group.lead;
-  if (lead.taskId) void navigate(at.task({ id: lead.taskId, title: lead.title }));
-  else if (lead.chatId) void navigate(at.chat({ id: lead.chatId }));
+  if (lead.taskId) openItem({ kind: "task", id: lead.taskId, title: lead.title });
+  else if (lead.chatId) openItem({ kind: "chat", chat: { id: lead.chatId } });
 }
 
 export const agentsInboxRows = defineInboxRows<AgentsGroupRow>({

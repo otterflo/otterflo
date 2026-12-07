@@ -23,7 +23,7 @@ import { isEditableTarget, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
 import { chatKeys, chatsApi } from "@/features/chats/api";
 import { ApprovalInput } from "@/features/chats/approval-input";
 import { approvalLabel, approvalOutcome, approvalPlace, canAllow, offersAlwaysAllow } from "@/features/chats/approval-text";
@@ -62,6 +62,7 @@ const registeredRow = (row: RegisteredRow): Listed => ({ key: row.key, at: row.a
 export function InboxPage() {
   const search = useSearch({ strict: false }) as InboxSearch;
   const navigate = useNavigate();
+  const opener = useOpenItem();
   const queryClient = useQueryClient();
   const { me, workspace } = useActiveWorkspace();
   const filter: InboxFilter = search.show ?? "all";
@@ -119,14 +120,15 @@ export function InboxPage() {
 
   // A task's review opens the task (W18); a chat run's, or an approval, opens where it ran; a
   // request for access, its chat; another feature's row, where its kind says.
+  // Each opens where it opens from the Inbox (shell/open-item.ts): in its own activity.
   const open = (row: Listed) => {
     if (row.registered) {
-      row.registered.kind.open?.(row.registered.item, navigate);
+      row.registered.kind.open?.(row.registered.item, navigate, opener.open);
       return;
     }
     const item = row.own;
     if (isAccessItem(item)) {
-      void navigate(at.chat(item.entry.chat));
+      opener.open({ kind: "chat", chat: item.entry.chat });
       return;
     }
     // A fix run has no chat or task: it opens in the run sheet.
@@ -135,8 +137,8 @@ export function InboxPage() {
       return;
     }
     const from = item.kind === "review" ? item.review : item.approval.run;
-    if (from?.taskId) void navigate(at.task({ id: from.taskId }));
-    else if (from?.chatId) void navigate(at.chat({ id: from.chatId }));
+    if (from?.taskId) opener.open({ kind: "task", id: from.taskId });
+    else if (from?.chatId) opener.open({ kind: "chat", chat: { id: from.chatId } });
   };
 
   const decide = async (approval: Approval, decision: ApprovalDecision, message?: string) => {

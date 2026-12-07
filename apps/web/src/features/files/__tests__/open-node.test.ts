@@ -1,12 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { pathIn } from "@/lib/links";
 import { emptyTree, loadTree } from "@/lib/tree/tree-state";
 import { fullTree, node } from "@/test/fixtures";
-import { designOf, nodeTarget } from "../open-node";
+import { designOf } from "../open-node";
 
 /*
- * Where a node opens (contracts/design.md, "Where a design opens"): a design, or anything inside
- * one, full width in Design; everything else in Files.
+ * What a node opens as (contracts/design.md, "Where a design opens"): a design, or anything inside
+ * one, opens as its design. Where it opens is shell/open-item.ts's (its tests).
  */
 
 const tree = loadTree(
@@ -32,7 +31,7 @@ const tree = loadTree(
   ]),
 );
 
-describe("where a node opens", () => {
+describe("what a node opens as", () => {
   it("finds the design a node is, or sits inside", () => {
     expect(designOf(tree, "p")?.id).toBe("p");
     for (const inside of ["pm", "pi", "pab", "pa1", "pas", "plogo"]) expect(designOf(tree, inside)?.id, inside).toBe("p");
@@ -43,16 +42,5 @@ describe("where a node opens", () => {
   it("finds none for plain files, folders, team folders and nodes the tree doesn't have", () => {
     for (const plain of ["brief", "f", "launch", "m", "missing"]) expect(designOf(tree, plain), plain).toBeNull();
     expect(designOf(emptyTree, "p")).toBeNull();
-  });
-
-  it("gives a design, and anything inside it, the design's address in Design", () => {
-    expect(pathIn("acme", nodeTarget(tree, tree.nodes.get("p")!))).toBe("/w/acme/design/social-posts-p");
-    expect(pathIn("acme", nodeTarget(tree, tree.nodes.get("pa1")!))).toBe("/w/acme/design/social-posts-p");
-    expect(pathIn("acme", nodeTarget(tree, tree.nodes.get("da1")!))).toBe("/w/acme/design/ads-d");
-  });
-
-  it("gives everything else its file address in Files", () => {
-    expect(pathIn("acme", nodeTarget(tree, tree.nodes.get("brief")!))).toBe("/w/acme/files/brief-brief");
-    expect(pathIn("acme", nodeTarget(tree, { id: "missing", name: "Old notes.md" }))).toBe("/w/acme/files/old-notes-missing");
   });
 });

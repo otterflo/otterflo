@@ -14,7 +14,7 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, MoreHorizontalIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
 import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -51,12 +51,13 @@ import { engineFor, useDesign } from "./use-design";
 import.meta.glob("./*/register.ts", { eager: true });
 
 /*
- * A design open full width in Design (W105–W112, W136b; contracts/design.md, "Where a design
- * opens"): the bar with the way back and the design's place, the toolbar, the Artboards and
- * Layers panel, the canvas, the inspector (or a plug-in's panel), and at the bottom the Keep and
- * Rewind bar and the plug-ins' bars. While an agent designs, a banner with the halftone sea sits
- * over the canvas with Stop, the sea moves beside the name of the artboard it writes, and the
- * layers it writes build in as a dot screen.
+ * A design open on its canvas (W105–W112, W136b; contracts/design.md, "Where a design opens"): in
+ * Files, in its editor beside the tree (and the chat), with Open in Design; in Design, full width,
+ * with the way back. The bar with the design's place, the toolbar, the Artboards and Layers panel,
+ * the canvas, the inspector (or a plug-in's panel), and at the bottom the Keep and Rewind bar and
+ * the plug-ins' bars. While an agent designs, a banner with the halftone sea sits over the canvas
+ * with Stop, the sea moves beside the name of the artboard it writes, and the layers it writes
+ * build in as a dot screen.
  */
 
 const EMPTY: DesignSelection = { artboard: null, oids: [] };
@@ -72,12 +73,15 @@ export function DesignView({
   node,
   leading,
   onAncestor,
+  onOpenInDesign,
 }: {
   node: TreeNode;
   /** Before the design's place in the bar: the way back (designs/design-page.tsx). */
   leading?: ReactNode;
   /** A folder in the design's place was clicked: show it in Files. */
   onAncestor?: (folder: TreeNode) => void;
+  /** In Files: the bar's Open in Design, the design full width in Design. */
+  onOpenInDesign?: () => void;
 }) {
   const { session, state, design, css, fontsLoaded, readOnly, files } = useDesign(node);
   const controller = useMemo(() => new CanvasController(), []);
@@ -139,7 +143,7 @@ export function DesignView({
   }, [node.id, selection, state.artboards]);
   useEffect(() => () => setDesignFocus(node.id, null), [node.id]);
 
-  // Narrow (a small window): the canvas keeps the room, the layers panel goes.
+  // Narrow (the chat beside it in Files, a small window): the canvas keeps the room, the layers panel goes.
   useLayoutEffect(() => {
     const element = rootRef.current;
     if (!element || typeof ResizeObserver === "undefined") return;
@@ -511,6 +515,12 @@ export function DesignView({
                 HTML
               </label>
             </KeyTooltip>
+            {onOpenInDesign ? (
+              <Button variant="ghost" size="sm" onClick={onOpenInDesign}>
+                <HugeiconsIcon icon={ShapesIcon} strokeWidth={1.75} data-icon="inline-start" />
+                Open in Design
+              </Button>
+            ) : null}
             <DropdownMenu>
               <Tooltip>
                 <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />} />}>

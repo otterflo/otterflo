@@ -27,9 +27,10 @@ describe("which links are the workspace's items", () => {
       tableId: "public.contacts",
     });
     expect(itemFromHref(url(at.pluginAccount({ id: ID, handle: "hello@acme.example" })), place)).toEqual({ kind: "account", accountId: ID });
-    // A design open in Design is its node, as its file address and its preview's are.
+    // A design open in Design is its node, as its file address is, and its old preview address (2026-12-06).
     expect(itemFromHref(url(at.design({ id: ID, name: "Social posts" })), place)).toEqual({ kind: "node", nodeId: ID });
-    expect(itemFromHref(url(at.designPreview({ id: ID, name: "Social posts" })), place)).toEqual({ kind: "node", nodeId: ID });
+    expect(itemFromHref(url(at.file({ id: ID, name: "Social posts" })), place)).toEqual({ kind: "node", nodeId: ID });
+    expect(itemFromHref(`${ORIGIN}/w/acme/files/social-posts-${COMPACT}/preview`, place)).toEqual({ kind: "node", nodeId: ID });
   });
 
   it("matches the addresses the API builds (apps/api/src/common/lib/app-links.ts)", () => {
