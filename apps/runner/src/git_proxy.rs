@@ -818,18 +818,20 @@ async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<Stri
     Some(files)
 }
 
-/// `path` relative to `folder`, comparing names without case; "" when they are the same; None
-/// when `path` isn't inside it.
+/// `path` relative to `folder`, comparing names as the workspace compares them
+/// (`repo_scope::name_key`); "" when they are the same; None when `path` isn't inside it. Cut at
+/// whole names, never at the folder's length in bytes: case can change a name's length (the Kelvin
+/// sign is three bytes, k one).
 pub fn relative_path(path: &str, folder: &str) -> Option<String> {
-    let path = path.trim_end_matches('/');
-    let folder = folder.trim_end_matches('/');
-    if path.eq_ignore_ascii_case(folder) || path.to_lowercase() == folder.to_lowercase() {
-        return Some(String::new());
+    let mut names = path.trim_end_matches('/').split('/');
+    for name in folder.trim_end_matches('/').split('/') {
+        let other = names.next()?;
+        if other != name && crate::repo_scope::name_key(other) != crate::repo_scope::name_key(name)
+        {
+            return None;
+        }
     }
-    let prefix = format!("{}/", folder.to_lowercase());
-    path.to_lowercase()
-        .starts_with(&prefix)
-        .then(|| path[folder.len() + 1..].to_string())
+    Some(names.collect::<Vec<_>>().join("/"))
 }
 
 // --- HTTP --------------------------------------------------------------------------------------
