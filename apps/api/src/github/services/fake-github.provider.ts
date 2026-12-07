@@ -80,6 +80,14 @@ export interface FakeSeed {
 const sha = (...parts: string[]) => createHash('sha1').update(parts.join('\0')).digest('hex');
 const notFound = () => new ProviderError(404, 'GitHub answered 404: Not Found');
 
+export type FakeMergeMethod = 'merge' | 'squash' | 'rebase';
+/** GitHub's 405 for a merge method a repo doesn't take. */
+const METHOD_NOT_TAKEN: Record<FakeMergeMethod, string> = {
+  merge: 'Merge commits are not allowed on this repository.',
+  squash: 'Squash merges are not allowed on this repository.',
+  rebase: 'Rebase merges are not allowed on this repository.',
+};
+
 /**
  * The fake provider (contracts/github.md, "Providers"): GitHub in memory, for the e2e suites and
  * development, with `GITHUB_PROVIDER=fake`. Tests seed installations, repos, branches with their
@@ -100,9 +108,11 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   /** Every read call, `<method> <repo>`, for tests that count them. */
   readonly reads: string[] = [];
   /** Pull requests merged as the App, for tests that read them. */
-  readonly merges: Array<{ repo: string; number: number; sha: string; message: string; actingFor: string }> = [];
+  readonly merges: Array<{ repo: string; number: number; sha: string; message: string; method: FakeMergeMethod; actingFor: string }> = [];
   /** A pull request's `mergeable_state` (`<repo>#<number>`), as tests set it; else `clean`. */
   readonly mergeableStates = new Map<string, string>();
+  /** The merge methods a repo takes (`<repo>`), as tests set them; else all three. */
+  readonly mergeMethods = new Map<string, FakeMergeMethod[]>();
   /** A pull request's size (`<repo>#<number>`), as tests set it. */
   readonly sizes = new Map<string, { additions: number; deletions: number; changedFiles: number }>();
   /** The next call fails with this, once. */
@@ -380,21 +390,41 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     };
   }
 
-  /** Merges as GitHub would: only an open pull request whose head is still `sha`, and only when it can be merged now. */
+  /**
+   * Merges as GitHub would: only an open pull request whose head is still `sha`, and only when it can
+   * be merged now, by the first method the repo takes.
+   */
   async merge(link: GithubLink, repo: string, number: number, input: { sha: string; message: string }, actingFor: ActingFor): Promise<MergeResult> {
+    const method = this.mergeMethods.get(this.repos.get(repo.toLowerCase())?.repo ?? repo)?.[0] ?? 'merge';
+    const answer = await this.mergeAnswer(link, repo, number, { ...input, method }, actingFor);
+    return answer.status === 200 ? { merged: true, sha: answer.body.sha ?? null, message: answer.body.message } : { merged: false, sha: null, message: `GitHub answered ${answer.status}: ${answer.body.message}` };
+  }
+
+  /**
+   * GitHub's answer to `PUT /repos/{repo}/pulls/{number}/merge`, as its REST API gives it: 200 when
+   * merged; 405 when the repo doesn't take `method` (GitHub's default is merge), or the pull request
+   * can't be merged now; 409 when its head moved past `sha`.
+   */
+  async mergeAnswer(
+    link: GithubLink,
+    repo: string,
+    number: number,
+    input: { sha: string; message: string; method?: FakeMergeMethod },
+    actingFor: ActingFor,
+  ): Promise<{ status: 200 | 405 | 409; body: { sha?: string; merged?: boolean; message: string } }> {
     this.failing();
     const now = await this.pull(link, repo, number);
-    if (now.merged || now.state !== 'open') return { merged: false, sha: null, message: 'GitHub answered 405: Pull Request is not mergeable' };
-    if (now.headSha !== input.sha) return { merged: false, sha: null, message: 'GitHub answered 409: Head branch was modified. Review and try the merge again.' };
-    if (now.mergeableState === 'blocked' || now.mergeableState === 'dirty' || now.mergeableState === 'draft') {
-      return { merged: false, sha: null, message: 'GitHub answered 405: Pull Request is not mergeable' };
-    }
     const pull = this.pulls.find((one) => one.repo.toLowerCase() === repo.toLowerCase() && one.number === number)!;
+    const method = input.method ?? 'merge';
+    if (!(this.mergeMethods.get(pull.repo) ?? ['merge', 'squash', 'rebase']).includes(method)) return { status: 405, body: { message: METHOD_NOT_TAKEN[method] } };
+    if (now.merged || now.state !== 'open') return { status: 405, body: { message: 'Pull Request is not mergeable' } };
+    if (now.headSha !== input.sha) return { status: 409, body: { message: 'Head branch was modified. Review and try the merge again.' } };
+    if (now.mergeableState === 'blocked' || now.mergeableState === 'dirty' || now.mergeableState === 'draft') return { status: 405, body: { message: 'Pull Request is not mergeable' } };
     pull.state = 'closed';
     pull.merged = true;
     pull.mergedAt = new Date().toISOString();
-    this.merges.push({ repo: pull.repo, number, sha: input.sha, message: input.message, actingFor: actingFor.userId });
-    return { merged: true, sha: sha(pull.repo, 'merge', String(number)), message: 'Pull Request successfully merged' };
+    this.merges.push({ repo: pull.repo, number, sha: input.sha, message: input.message, method, actingFor: actingFor.userId });
+    return { status: 200, body: { sha: sha(pull.repo, 'merge', String(number)), merged: true, message: 'Pull Request successfully merged' } };
   }
 
   // --- reads (contracts/github.md, "Reads") ------------------------------------------------------

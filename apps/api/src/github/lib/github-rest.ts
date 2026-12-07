@@ -66,20 +66,18 @@ interface GithubRepo {
   description?: string | null;
   language?: string | null;
   pushed_at?: string | null;
-  /** Which merges the repo takes: GitHub shows them to tokens that may push. */
-  allow_merge_commit?: boolean;
-  allow_squash_merge?: boolean;
-  allow_rebase_merge?: boolean;
 }
 
-/** The merge methods a repo takes, in the order Otterflo tries them: GitHub's own order, merge first. */
-export function mergeMethods(repo: Pick<GithubRepo, 'allow_merge_commit' | 'allow_squash_merge' | 'allow_rebase_merge'>): Array<'merge' | 'squash' | 'rebase'> {
-  const methods: Array<'merge' | 'squash' | 'rebase'> = [];
-  if (repo.allow_merge_commit !== false) methods.push('merge');
-  if (repo.allow_squash_merge !== false) methods.push('squash');
-  if (repo.allow_rebase_merge !== false) methods.push('rebase');
-  return methods.length ? methods : ['merge'];
-}
+/** GitHub's merge methods, in the order Otterflo tries them in a repo whose own isn't known yet: GitHub's default first. */
+const MERGE_METHODS = ['merge', 'squash', 'rebase'] as const;
+type MergeMethod = (typeof MERGE_METHODS)[number];
+
+/**
+ * GitHub's 405 for a merge method the repo, or its branch's rules, doesn't take ("Squash merges are
+ * not allowed on this repository."), as against one it can't merge now ("Pull Request is not
+ * mergeable"): only the first is worth another method.
+ */
+const refusesMethod = (status: number, message: string) => status === 405 && /merge commit|squash merge|rebase merge|merge method|linear history/i.test(message);
 
 const repoInfo = (repo: GithubRepo): RepoInfo => ({
   id: String(repo.id),
@@ -125,6 +123,8 @@ export abstract class GithubRest implements GithubReads {
   /** GET answers with their ETags. */
   readonly cache = new RestCache();
   readonly limits = new RateLimits();
+  /** The merge method that last merged in each repo (`<installation> <repo>`): it goes first next time. */
+  private readonly mergeMethods = new Map<string, MergeMethod>();
 
   /** One call to GitHub for the link's installation. Throws ProviderError when no answer came. */
   protected abstract send(link: GithubLink, request: RestRequest): Promise<RestAnswer>;
@@ -209,32 +209,39 @@ export abstract class GithubRest implements GithubReads {
   }
 
   /**
-   * Merges as the App, only while the head is `sha` (GitHub answers 409 once it moved), with the
-   * first method the repo takes: merge, squash, then rebase. GitHub's refusal (405: not mergeable now,
-   * 409: the head moved) comes back as `merged: false` with its words.
+   * Merges as the App, only while the head is `sha` (GitHub answers 409 once it moved), with a token
+   * that may only write contents, as GitHub asks for a merge. Such a token can't see which merge
+   * methods a repo takes, so the one that last merged in the repo goes first, then merge, squash and
+   * rebase: a merge is one PUT once a repo's method is known, and the next method is tried only when
+   * GitHub answers that the repo doesn't take this one. GitHub's other refusals (405: not mergeable
+   * now, 409: the head moved) come back as `merged: false` with its words.
    */
   async merge(link: GithubLink, repo: string, number: number, input: { sha: string; message: string }, _actingFor: ActingFor): Promise<MergeResult> {
-    const settings = await this.rest<GithubRepo>(link, { method: 'GET', path: `/repos/${repo}`, permissions: { metadata: 'read' }, repo }).catch(() => ({}) as GithubRepo);
+    const key = `${link.installationId} ${repo.toLowerCase()}`;
+    const known = this.mergeMethods.get(key);
     let last: MergeResult = { merged: false, sha: null, message: 'GitHub did not merge it.' };
-    for (const method of mergeMethods(settings)) {
+    for (const method of known ? [known, ...MERGE_METHODS.filter((other) => other !== known)] : MERGE_METHODS) {
       const answer = await this.send(link, {
         method: 'PUT',
         path: `/repos/${repo}/pulls/${number}/merge`,
-        permissions: { contents: 'write', pull_requests: 'write' },
+        permissions: { contents: 'write' },
         repo,
         body: { sha: input.sha, merge_method: method, commit_message: input.message },
         timeoutMs: 30_000,
       });
       if (answer.status >= 200 && answer.status < 300) {
+        if (this.mergeMethods.size >= 1000) this.mergeMethods.clear();
+        this.mergeMethods.set(key, method);
         const merged = (answer.text ? JSON.parse(answer.text) : {}) as { merged?: boolean; sha?: string; message?: string };
         return { merged: merged.merged !== false, sha: merged.sha ?? null, message: merged.message ?? 'Pull Request successfully merged' };
       }
       last = { merged: false, sha: null, message: githubMessage(answer.status, answer.text) };
-      // A method the repo doesn't take: try the next. Anything else is GitHub's answer.
-      if (!(answer.status === 405 && /merge (commits?|method)|not allowed/i.test(answer.text))) {
+      if (!refusesMethod(answer.status, last.message)) {
         if (answer.status === 404 || answer.status >= 500 || answer.status === 401 || answer.status === 403) throw new ProviderError(answer.status, last.message);
         return last;
       }
+      // The repo doesn't take this method (any more): the next one.
+      if (this.mergeMethods.get(key) === method) this.mergeMethods.delete(key);
     }
     return last;
   }
