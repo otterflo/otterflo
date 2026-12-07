@@ -158,8 +158,16 @@ export function taskFileName(id: string, title: string): string {
   }
   while (Buffer.byteLength(clean) > 200) clean = clean.slice(0, -1);
   // A title that names a file ("Count words in Welcome.md") doesn't end the name in ".md.md".
-  clean = clean.replace(/(?:[. ]*\.md)+$/i, '').replace(/[. ]+$/, '');
+  clean = trimNameEnd(clean);
+  while (clean.toLowerCase().endsWith('.md')) clean = trimNameEnd(clean.slice(0, -3));
   return clean ? `${id} ${clean}.md` : `${id}.md`;
+}
+
+/** A name without the dots and spaces at its end, which some desktops drop or refuse. */
+function trimNameEnd(name: string): string {
+  let end = name.length;
+  while (end > 0 && (name[end - 1] === '.' || name[end - 1] === ' ')) end--;
+  return name.slice(0, end);
 }
 
 export interface TaskFields {
