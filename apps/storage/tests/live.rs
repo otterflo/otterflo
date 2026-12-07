@@ -15,7 +15,7 @@ use common::*;
 use futures::{SinkExt, StreamExt};
 use object_store::memory::InMemory;
 use otterflo_storage::auth::TokenVerifier;
-use otterflo_storage::live::{Limits, Live, LiveConfig, Rate, Rates, Timings};
+use otterflo_storage::live::{HEAP_PER_STATE_BYTE, Limits, Live, LiveConfig, Rate, Rates, Timings};
 use otterflo_storage::{AppState, feed, router};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
@@ -1924,8 +1924,9 @@ async fn open_hello(addr: SocketAddr, token: &str, tab: &str) -> Socket {
 #[tokio::test]
 async fn pages_share_a_memory_budget() {
     let mut live = fast();
-    // Each page's state is about 5 KB: 150 KB charged, so one fits and two don't.
-    live.limits.workspace_page_memory = 200 * 1024;
+    // Each page's state is about 5 KB, charged at HEAP_PER_STATE_BYTE: a budget of one and a
+    // half pages' charge, so one fits and two don't.
+    live.limits.workspace_page_memory = 5 * 1024 * HEAP_PER_STATE_BYTE * 3 / 2;
     let (app, addr) = start(live).await;
     let marketing = app.root("Marketing").await;
     let one = file(&app, marketing, "One.md", "1").await;
