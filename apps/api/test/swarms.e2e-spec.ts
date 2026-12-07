@@ -649,6 +649,57 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect(await ended(leadId)).toMatchObject({ status: 'finished', summary: 'Woken: with the prices.' });
   });
 
+  it("parks a lead whose turn ends while an agent's result is on its way, and wakes it with that result", async () => {
+    // An agent's run ended, and the hook that keeps its result hasn't run yet (the API is busy, or
+    // tries it again later): a turn of its lead that ends then must not finish without it.
+    await allow('start_helpers');
+    const { SwarmsService } = await import('../src/swarms/services/swarms.service.js');
+    const swarms = t.app.get(SwarmsService) as unknown as { helperEnded: (row: unknown, runId: string) => Promise<void> };
+    const keep = swarms.helperEnded.bind(swarms);
+    const hook = deferred<void>();
+    let held = '';
+    swarms.helperEnded = async (row, runId) => {
+      if (runId === held) await hook.promise;
+      return keep(row, runId);
+    };
+    try {
+      const taskId = await newTask('Seat count');
+      runner.onTask(taskId, async (turn) => {
+        if (turn.number === 1) {
+          await turn.json('start_helpers', { helpers: [{ title: 'Count the seats', instructions: 'Count the seats. [seat-count]', scope: { write: ['/Engineering/seats'] } }] });
+          // It goes on with work of its own, and doesn't wait for its agent.
+          await turn.wait('seats-lead');
+          return;
+        }
+        return { summary: turn.prompt.includes('Counted 42 seats.') ? 'Ordered 42 chairs.' : 'Ordered chairs without the count.' };
+      });
+      runner.onInstruction('[seat-count]', async (turn) => {
+        await turn.wait('seats-helper');
+        return { summary: 'Counted 42 seats.' };
+      });
+      const leadId = await startTask(taskId);
+      const [helper] = (await until(async () => {
+        const found = (await helpersOf(leadId)).helpers as Json[];
+        return found[0]?.run ? found : undefined;
+      })) as Json[];
+      held = helper!.run.id;
+      runner.open('seats-helper');
+      await ended(held);
+      const row = (await t.db.query(`SELECT "state" FROM "swarm_helpers" WHERE "run_id" = $1`, [held])).rows[0] as Json;
+      expect(row.state).toBe('queued');
+
+      // Its lead's turn ends now: it waits for the result on its way, rather than finishing without it.
+      runner.open('seats-lead');
+      expect(await until(async () => runner.answers.find((entry) => entry.runId === leadId)?.answer)).toEqual({ next: 'park' });
+      hook.resolve();
+      expect((await eventOf(leadId, 'run.woken')).data).toMatchObject({ reason: 'helpers', turn: 2 });
+      expect(await ended(leadId)).toMatchObject({ status: 'finished', summary: 'Ordered 42 chairs.' });
+    } finally {
+      hook.resolve();
+      delete (swarms as { helperEnded?: unknown }).helperEnded;
+    }
+  });
+
   it('loses nothing of a waiting lead when its runner restarts: the agents it held fail, and the lead wakes in its session to try them again', async () => {
     const taskId = await newTask('Docs refresh');
     const contexts: Json[] = [];
