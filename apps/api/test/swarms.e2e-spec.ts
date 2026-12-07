@@ -949,10 +949,8 @@ describe('agents a run starts, end to end (e2e)', () => {
     await allow('start_helpers');
     const pull = fake.pulls.find((one) => one.headRef === pricingBranch)!;
     const head = () => fake.repos.get(REPO)!.branches.get(pricingBranch)!.sha;
-    // Its checks pass, on the head the API recorded when it opened the pull request and on the branch's.
-    const passing = [{ name: 'test', status: 'completed' as const, conclusion: 'success' as const, url: null }];
-    fake.setChecks(REPO, pull.headSha, passing);
-    fake.setChecks(REPO, head(), passing);
+    // Its checks pass, on its branch's head, as GitHub reports them.
+    fake.setChecks(REPO, head(), [{ name: 'test', status: 'completed', conclusion: 'success', url: null }]);
     const taskId = await newTask('Launch the pricing page');
     const prompts: string[] = [];
     runner.onTask(taskId, async (turn) => {
