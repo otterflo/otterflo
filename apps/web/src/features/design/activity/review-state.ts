@@ -32,10 +32,14 @@ export interface ReviewInput {
   reviewed: number | null;
 }
 
-export function designReview(files: readonly ReviewInput[]): DesignReview {
+/**
+ * The design's review for `viewerId`: only changes an agent made for them, not kept or rewound.
+ * Someone else's agent changes aren't theirs to keep, so they get no items (and no bar).
+ */
+export function designReview(files: readonly ReviewInput[], viewerId: string): DesignReview {
   const items: ReviewItem[] = [];
   for (const file of files) {
-    const changes = pendingAgentChanges(file.versions, file.reviewed);
+    const changes = pendingAgentChanges(file.versions, file.reviewed, viewerId);
     if (changes) items.push({ nodeId: file.nodeId, artboard: file.artboard, changes });
   }
   const artboards = items.filter((item) => item.artboard !== null);

@@ -156,9 +156,15 @@ describe('the scoreboard (e2e)', () => {
 
     expect(delta((board) => board.signups.total)).toBe(2);
     expect(delta(days)).toBe(2);
-    expect(['signed_up', 'company', 'teams', 'people', 'tools', 'finished', 'first_answer'].map((name) => delta(step(name)))).toEqual([2, 2, 2, 2, 1, 1, 1]);
+    // Both got a first answer (Sam's run, Casey's Search answer): the funnel's last step and time to first answer
+    // count it the same way, over the same people.
+    expect(['signed_up', 'company', 'teams', 'people', 'tools', 'finished', 'first_answer'].map((name) => delta(step(name)))).toEqual([2, 2, 2, 2, 1, 1, 2]);
     expect(delta((board) => board.firstAnswer.people)).toBe(2);
     expect(delta((board) => board.firstAnswer.answered)).toBe(2);
+    for (const board of [before, after]) {
+      expect(step('first_answer')(board)).toBe(board.firstAnswer.answered);
+      expect(step('signed_up')(board)).toBe(board.firstAnswer.people);
+    }
     expect(after.firstAnswer.medianSeconds).toEqual(expect.any(Number));
 
     const listed = (id: string) => after.weeklyActive.workspaces.find((workspace: Json) => workspace.id === id);
