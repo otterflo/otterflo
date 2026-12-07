@@ -74,9 +74,11 @@ pub struct Limits {
 }
 
 /// A Yjs document takes up to about this many bytes of memory for each byte of its state as
-/// one update: text typed a character at a time is the worst case (a security review measured
-/// 6.7 MiB of state taking 177 MiB). Pages are charged against the memory budgets at this rate.
-pub const HEAP_PER_STATE_BYTE: usize = 30;
+/// one update. A security review measured shapes with yrs 0.28: empty paragraphs took 56 times
+/// their state, nested empty maps 35, text typed a character at a time 27, formatted text 18.
+/// Pages are charged against the memory budgets at the worst case's rate, so no shape of page
+/// takes more memory than the budgets say.
+pub const HEAP_PER_STATE_BYTE: usize = 60;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -93,8 +95,9 @@ impl Default for Limits {
             page_rooms_per_person: 16,
             page_rooms_per_workspace: 64,
             presence_rooms_per_workspace: 1000,
-            // A 4 GiB host: at most 1.5 GiB for pages, a quarter of a GiB for any one workspace.
-            workspace_page_memory: 256 * 1024 * 1024,
+            // A 4 GiB host: at most 1.5 GiB for pages, half a GiB for any one workspace (enough
+            // for one page at `state_bytes`).
+            workspace_page_memory: 512 * 1024 * 1024,
             instance_page_memory: 1536 * 1024 * 1024,
             queued_bytes: 16 * 1024 * 1024,
             room_inbox: 1024,
