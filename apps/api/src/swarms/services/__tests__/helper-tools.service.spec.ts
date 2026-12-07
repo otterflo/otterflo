@@ -131,6 +131,12 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
       rule: 'ask',
       card: { title: 'Start a follow-up run on DEV-13?' },
     });
+    // On the person's own plan, it always asks, as its start did, with no Always allow.
+    const planned = service({ helper: { state: 'finished', where: { where: 'mac:r-1', name: "Alex's MacBook Pro", billing: { model: 'plan', compute: 'own' } as never } } });
+    expect(await planned.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-13', text: 'Again.' }, { '*': 'allowed' })).toMatchObject({
+      alwaysAsk: true,
+      card: { card: { kind: 'start', forced: 'plan' } },
+    });
     const working = service();
     expect(await working.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-13', text: 'Hi.' }, {})).toBeNull();
     expect(await working.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-99', text: 'Hi.' }, {})).toMatchObject({ refusal: { _meta: { otterflo: { error: 'not_found' } } } });

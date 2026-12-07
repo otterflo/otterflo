@@ -152,9 +152,16 @@ export class HelperToolsService {
       throw error;
     }
     if (!isEndedHelper(view.state)) return null;
+    // A follow-up on the person's own plan always asks, as its start did (contracts/agent-swarms.md, "Plans", 6).
+    const onPlan = view.where?.billing?.model === 'plan';
     return {
       rule: ruleForTool('start_helpers', rules, false),
-      card: { title: `Start a follow-up run on ${view.helper}?`, details: `${view.agent.name} runs again on ${view.helper} "${view.task.title}" with the message.` },
+      ...(onPlan ? { alwaysAsk: true } : {}),
+      card: {
+        title: `Start a follow-up run on ${view.helper}?`,
+        details: `${view.agent.name} runs again on ${view.helper} "${view.task.title}" with the message.`,
+        ...(onPlan ? { card: { kind: 'start', start: {}, forced: 'plan' } } : {}),
+      },
     };
   }
 
