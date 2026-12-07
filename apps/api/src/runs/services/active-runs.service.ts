@@ -10,8 +10,8 @@ import { User } from '../../users/entities/user.entity.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { ActiveRunDto } from '../dto/active-runs.dto.js';
 import { Run } from '../entities/run.entity.js';
-import { type ChatReadAccess, opensRun, type RunAccessFacts, type RunViewer, stopsRun, toActiveRun } from '../lib/active-runs.js';
-import { ACTIVE_RUN_STATUSES } from '../lib/run-types.js';
+import { type ActiveRunHelpers, type ChatReadAccess, helperCounts, opensRun, type RunAccessFacts, type RunViewer, stopsRun, toActiveRun } from '../lib/active-runs.js';
+import { GOING_RUN_STATUSES } from '../lib/run-types.js';
 import { notInDeletedChat } from '../../chats/lib/deleted-chats.js';
 
 /** The newest active runs read before access is checked, and the most the list returns. */
@@ -19,10 +19,11 @@ const SCAN = 300;
 const LIMIT = 100;
 
 /**
- * The runs at work that a person can open (the web app's "Running" list): their own, their
+ * The runs still going that a person can open (the web app's "Running" list): their own, their
  * chats' (shared ones included), their teams' task runs (every task run for owners and admins),
- * and routine runs among those. Access is `RunsService.findForActor`'s, read in bulk; someone
- * else's chat or fix run that an owner or admin can only see exists is left out.
+ * and routine runs among those, leads waiting for the agents they started included, each lead
+ * with how many of its agents are going. Access is `RunsService.findForActor`'s, read in bulk;
+ * someone else's chat or fix run that an owner or admin can only see exists is left out.
  */
 @Injectable()
 export class ActiveRunsService {
@@ -42,7 +43,7 @@ export class ActiveRunsService {
     // Only runs the caller might open: their own, task runs, and runs in chats they read.
     const candidates = await this.runs
       .createQueryBuilder('r')
-      .where('r.workspaceId = :workspaceId AND r.status IN (:...statuses)', { workspaceId, statuses: [...ACTIVE_RUN_STATUSES] })
+      .where('r.workspaceId = :workspaceId AND r.status IN (:...statuses)', { workspaceId, statuses: [...GOING_RUN_STATUSES] })
       .andWhere(
         `(r.startedBy = :userId OR (r.kind = 'task' AND r.taskId IS NOT NULL) OR r.chat_id IN (
            SELECT c."id" FROM "chats" c WHERE c."workspace_id" = :workspaceId AND c."created_by" = :userId
@@ -67,7 +68,7 @@ export class ActiveRunsService {
     if (!visible.length) return [];
 
     const ids = visible.map((run) => run.id);
-    const [names, taskTitles, routineNames, approvals, steps, placed, hidden] = await Promise.all([
+    const [names, taskTitles, routineNames, approvals, steps, placed, hidden, helpers] = await Promise.all([
       this.namesOf(visible, actor),
       this.taskTitles(workspaceId, visible),
       this.routineNames(workspaceId, visible),
@@ -75,6 +76,7 @@ export class ActiveRunsService {
       this.newestSteps(ids),
       this.runLocations.fieldsFor(visible),
       taskRunsHiddenFrom((sql, params) => this.dataSource.query(sql, params), actor.userId, visible),
+      this.helpersOf(ids),
     ]);
 
     return visible.map((run) => {
@@ -94,6 +96,7 @@ export class ActiveRunsService {
           // A shared chat's steps can name folders the reader can't open: those come masked, through its events.
           showsSteps: run.startedBy === actor.userId || (run.kind === 'task' && !hidden.has(run.id)),
           canStop: stopsRun(run, viewer, factsOf(run)),
+          helpers: helpers.get(run.id) ?? null,
         },
         CLOUD_NAME,
       );
@@ -165,6 +168,21 @@ export class ActiveRunsService {
       [runIds, userId],
     );
     return new Map(rows.map((row) => [row.run_id, row.title]));
+  }
+
+  /**
+   * The agents each lead started (contracts/agent-swarms.md, "Run"): how many are going (waiting
+   * for a place, starting, working or needing their person) and in all, by the lead's run.
+   */
+  private async helpersOf(runIds: string[]): Promise<Map<string, ActiveRunHelpers>> {
+    const rows: Array<{ run_id: string; total: number; going: number }> = await this.dataSource.query(
+      `SELECT s."lead_run_id" AS "run_id", count(h."id")::int AS "total",
+         (count(h."id") FILTER (WHERE h."state" NOT IN ('finished', 'failed', 'stopped')))::int AS "going"
+       FROM "swarms" s JOIN "swarm_helpers" h ON h."swarm_id" = s."id"
+       WHERE s."lead_run_id" = ANY($1::uuid[]) GROUP BY s."lead_run_id"`,
+      [runIds],
+    );
+    return helperCounts(rows);
   }
 
   /** Each run's newest `step.started` event. */

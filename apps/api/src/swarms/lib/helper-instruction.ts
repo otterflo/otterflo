@@ -49,11 +49,21 @@ export interface WakeHelper {
   result: Pick<HelperResult, 'summary' | 'error' | 'changedFiles' | 'conflicts' | 'stoppedBy'> | null;
 }
 
+/** A chat lead's last line after its helpers' news: their reports are posts in the chat, and its reply says what it decided. */
+export const CHAT_LEAD_REPLY = 'Their reports are in the chat. Post what you decided: what you take from each, and what happens next.';
+
 /**
  * What a woken lead is prompted with: why it was woken, each helper's state and summary (each cut
- * to 2,000 characters), and how to read more.
+ * to 2,000 characters), and how to read more. `chat`: the lead is a chat run, whose helpers' reports
+ * are in its chat already ("A lead that stays"), so it ends asking the lead to post what it decided.
  */
-export function wakeText(input: { reason: WakeReason; helpers: readonly WakeHelper[]; message?: { from: string; text: string } | null; waitedHours?: number }): string {
+export function wakeText(input: {
+  reason: WakeReason;
+  helpers: readonly WakeHelper[];
+  message?: { from: string; text: string } | null;
+  waitedHours?: number;
+  chat?: boolean;
+}): string {
   const parts: string[] = [];
   if (input.reason === 'message' && input.message) {
     parts.push(`${input.message.from} sent a message while you waited:\n\n${input.message.text.trim()}`);
@@ -79,6 +89,7 @@ export function wakeText(input: { reason: WakeReason; helpers: readonly WakeHelp
       ? 'Read a whole result with get_helper_result. When you have nothing else to do, end your turn: Otterflo wakes you when the others finish.'
       : 'Read a whole result with get_helper_result. Combine their work, retry a helper with start_helpers if it needs another run, then finish.',
   );
+  if (input.chat && ended.length) parts.push(CHAT_LEAD_REPLY);
   return parts.join('\n\n');
 }
 

@@ -129,6 +129,9 @@ describe('comments (e2e)', () => {
       body: `Drop the mark lower so the button can breathe. <@user:${dana.userId}>`,
       author: { id: alex.userId, name: 'Alex Morgan' },
       agent: null,
+      // A person's comment: no run, so no lead (contracts/design.md, "Comments").
+      runId: null,
+      lead: null,
       mentions: [{ type: 'user', id: dana.userId, name: 'Dana Brooks' }],
       resolvedAt: null,
       resolvedBy: null,

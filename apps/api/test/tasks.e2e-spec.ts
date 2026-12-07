@@ -308,7 +308,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         id: expect.any(String),
         taskId: 'MKT-2',
         content: 'Thursday works best.',
-        author: { userId: owner.userId, name: 'Alex Morgan', agent: null },
+        author: { userId: owner.userId, name: 'Alex Morgan', agent: null, runId: null, lead: null },
         createdAt: expect.any(String),
       });
       await owner.agent.patch('/v1/tasks/MKT-2').send({ status: 'done' }).expect(200);

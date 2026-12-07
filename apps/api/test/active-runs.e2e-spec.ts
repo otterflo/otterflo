@@ -119,6 +119,8 @@ describe('the runs at work a person can open (e2e)', () => {
       agent: { id: 'otterflo', name: 'Otterflo' },
       startedBy: { userId: alex.userId, name: 'Alex Morgan' },
       canStop: true,
+      // It started no agents (contracts/agent-runs.md, "Endpoints").
+      helpers: null,
     });
     expect(mine.find((item) => item.id === sharedChat.runId)).toMatchObject({ kind: 'chat', title: 'Spring campaign', target: { chatId: sharedChat.chatId } });
     expect(mine.find((item) => item.id === taskRun)).toMatchObject({ kind: 'task', title: 'Draft launch emails', target: { taskId: 'MKT-1' }, canStop: true });

@@ -123,6 +123,14 @@ export interface ActiveRunLookups {
   /** Whether the viewer may read the run's steps here (its person, or a task run nothing hides from them). */
   showsSteps: boolean;
   canStop: boolean;
+  /** For a run that started agents (contracts/agent-swarms.md): how many are going, and in all. Null for any other run. */
+  helpers?: ActiveRunHelpers | null;
+}
+
+/** A lead's agents in the Running list: how many are going (waiting for a place, starting, working or needing their person), of how many. */
+export interface ActiveRunHelpers {
+  going: number;
+  total: number;
 }
 
 export type ActivePlaceKind = 'cloud' | 'mac' | 'server' | 'runner' | 'machine';
@@ -133,7 +141,8 @@ export interface ActiveRun {
   kind: ActiveRunKind;
   title: string;
   target: { chatId?: string; taskId?: string; path?: string; routineId?: string };
-  status: 'queued' | 'running' | 'waiting_approval';
+  /** `waiting_helpers`: a lead waiting for the agents it started, which isn't at work (no place, no step, its clock stopped). */
+  status: 'queued' | 'running' | 'waiting_approval' | 'waiting_helpers';
   waiting: { kind: 'approval' | 'place'; label: string } | null;
   currentStep: string | null;
   place: { kind: ActivePlaceKind; name: string };
@@ -142,6 +151,7 @@ export interface ActiveRun {
   agent: { id: string; name: string };
   startedBy: { userId: string; name: string };
   canStop: boolean;
+  helpers: ActiveRunHelpers | null;
 }
 
 /** What the person does about a run that waits for an away place (the Inbox's `run_place` card). */
@@ -199,14 +209,24 @@ export function toActiveRun(run: ActiveRunInput, lookups: ActiveRunLookups, clou
     kind: run.routineId ? 'routine' : run.kind,
     title: activeRunTitle(run, lookups),
     target,
-    status: run.status === 'queued' || run.status === 'waiting_approval' ? run.status : 'running',
+    status: run.status === 'queued' || run.status === 'waiting_approval' || run.status === 'waiting_helpers' ? run.status : 'running',
     waiting: waitingFor(run, lookups),
-    currentStep: lookups.showsSteps ? stepTitle(lookups.step) : null,
+    // A lead waiting for its agents ended its turn: its last step isn't what it does now.
+    currentStep: lookups.showsSteps && run.status !== 'waiting_helpers' ? stepTitle(lookups.step) : null,
     place: placeOf(lookups.location, cloudName),
     startedAt: run.startedAt ?? run.createdAt,
     costUsd: costUsdOf(run.usage),
     agent: { id: run.agent.id, name: run.agent.name },
     startedBy: { userId: run.startedBy, name: lookups.startedByName },
     canStop: lookups.canStop,
+    helpers: lookups.helpers ? { going: lookups.helpers.going, total: lookups.helpers.total } : null,
   };
+}
+
+/**
+ * Each lead's agents from one row per helper state count: going (every state but an ended one)
+ * and in all, by the lead's run. Runs that started none are left out.
+ */
+export function helperCounts(rows: ReadonlyArray<{ run_id: string; total: number | string; going: number | string }>): Map<string, ActiveRunHelpers> {
+  return new Map(rows.map((row) => [row.run_id, { going: Number(row.going) || 0, total: Number(row.total) || 0 }]));
 }

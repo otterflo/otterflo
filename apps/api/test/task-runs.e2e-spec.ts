@@ -262,7 +262,8 @@ describe('agents working on tasks (e2e)', () => {
       {
         type: 'run',
         at: first.createdAt,
-        by: { userId: alex.userId, name: 'Alex Morgan', agent: OTTERFLO },
+        // With the run itself, which no other run started (contracts/tasks-api.md, "Shapes").
+        by: { userId: alex.userId, name: 'Alex Morgan', agent: OTTERFLO, runId: first.id, lead: null },
         run: expect.objectContaining({
           id: first.id,
           status: 'finished',

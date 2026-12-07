@@ -87,6 +87,7 @@ import { PlanHelpersService, type PlannedOnPlan } from './plan-helpers.service.j
 import { SwarmEstimateService } from './swarm-estimate.service.js';
 import { HelperRepoResults, RoutineHelperLimits } from './swarm-seams.js';
 import { SwarmTurnsService } from './swarm-turns.service.js';
+import { ReportPostsService } from './report-posts.service.js';
 import { type SwarmPool, SwarmViewsService } from './swarm-views.service.js';
 
 export type { SwarmPool } from './swarm-views.service.js';
@@ -189,6 +190,8 @@ export class SwarmsService implements OnModuleInit {
     private readonly plans: PlanHelpersService,
     // A lead run's pool is on its ledger row: slices are reserved and given back there (contracts/spend.md, "Runs that start runs").
     private readonly ledger: LedgerService,
+    // A chat lead's agents report in its chat, one post per run (contracts/agent-swarms.md, "A lead that stays").
+    private readonly reports: ReportPostsService,
   ) {}
 
   onModuleInit(): void {
@@ -1099,6 +1102,8 @@ export class SwarmsService implements OnModuleInit {
     });
     if (!updated || !swarm) return;
     const fresh = await this.helpers.findOneByOrFail({ id: row.id });
+    // Its report first, so a chat that reads its messages again on `helper.ended` finds it.
+    await this.reports.post({ swarm, helper: fresh, run, result });
     await this.leadEvent(swarm, HELPER_ENDED, { helper: (await this.views.views([fresh]))[0], result: shortResult(result) });
     await this.startPending(swarm.id);
     if (swarm.leadRunId) await this.turns.wakeIfDue(swarm.leadRunId);

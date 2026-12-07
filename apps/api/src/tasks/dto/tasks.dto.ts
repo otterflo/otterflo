@@ -345,6 +345,33 @@ export class AuthorDto {
   agent: AgentDto | null;
 }
 
+/** A helper run's lead, as an author shows it (contracts/tasks-api.md, "Shapes"). */
+export class AuthorLeadDto {
+  @ApiProperty({ type: AgentDto, description: "The lead's agent: the run (or local agent) that started this one." })
+  agent: AgentDto;
+}
+
+/**
+ * Who did something in a task's activity, or wrote a comment, with the run behind it and that run's
+ * lead: screens say "OpenCode, started by Claude Code for Alex Morgan" (contracts/agent-swarms.md).
+ */
+export class ActivityAuthorDto extends AuthorDto {
+  @ApiProperty({
+    type: String,
+    format: 'uuid',
+    nullable: true,
+    description: "The run behind it: a version's run (as the storage service records it), a comment's run, or the run itself. Null when there is none.",
+  })
+  runId: string | null;
+
+  @ApiProperty({
+    type: AuthorLeadDto,
+    nullable: true,
+    description: 'Set when that run is an agent another run started (contracts/agent-swarms.md): its lead\'s agent. Worked out when read.',
+  })
+  lead: AuthorLeadDto | null;
+}
+
 export class TaskLastRunDto {
   @ApiProperty({ enum: RUN_STATUSES, example: 'finished' })
   status: RunStatus;
@@ -530,8 +557,8 @@ export class CommentDto {
   @ApiProperty()
   content: string;
 
-  @ApiProperty({ type: AuthorDto })
-  author: AuthorDto;
+  @ApiProperty({ type: ActivityAuthorDto, description: 'The person, with the agent that wrote it for them, its run and that run\'s lead.' })
+  author: ActivityAuthorDto;
 
   @ApiProperty({ type: String, format: 'date-time' })
   createdAt: Date;
@@ -555,8 +582,8 @@ export class ActivityItemDto {
   @ApiProperty({ type: String, format: 'date-time', description: 'For runs: when the run started.' })
   at: Date;
 
-  @ApiProperty({ type: AuthorDto, description: 'For runs: the person the run acts for, with its agent.' })
-  by: AuthorDto;
+  @ApiProperty({ type: ActivityAuthorDto, description: 'For runs: the person the run acts for, with its agent. With the run behind the item and its lead.' })
+  by: ActivityAuthorDto;
 
   @ApiPropertyOptional({ type: CommentDto, description: 'For comments.' })
   comment?: CommentDto;

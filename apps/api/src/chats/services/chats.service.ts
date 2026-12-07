@@ -41,6 +41,7 @@ import {
 } from '../dto/chats.dto.js';
 import type { DeleteChatFacts } from '../../mcp/lib/approval-text.js';
 import { canDeleteChat, PIN_LIMIT, PIN_LIMIT_MESSAGE } from '../lib/chat-marks.js';
+import { reportFor } from '../lib/message-reports.js';
 import { ChatMark } from '../entities/chat-mark.entity.js';
 import { ChatMember } from '../entities/chat-member.entity.js';
 import { ChatMessage, type MessageAttachment } from '../entities/chat-message.entity.js';
@@ -90,6 +91,8 @@ const toMessageDto = (message: ChatMessage): MessageDto => ({
   // Posts and the session (contracts/agent-runs.md): an agent's message saved the old way is `legacy`.
   source: message.role === 'assistant' ? (message.source ?? 'legacy') : null,
   model: message.model ? { provider: message.model.provider, id: message.model.id } : null,
+  // A report of an agent a chat run started (contracts/agent-swarms.md, "A lead that stays"); null on every other message.
+  report: reportFor(message.report, false),
   createdAt: message.createdAt,
 });
 
@@ -821,7 +824,7 @@ function shownMessage(
     const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
     const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
     const hidden = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
-    if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden };
+    if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden, report: reportFor(message.report, true) };
     // A post's attachments follow the attachment rule too (their folders are among its roots already).
     return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };
   }
