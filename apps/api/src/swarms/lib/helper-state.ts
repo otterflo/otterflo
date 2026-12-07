@@ -42,6 +42,17 @@ export interface HelperWaitState {
 }
 
 /**
+ * A helper as waiting reads it, from its row and its state now (`liveState`). One whose run ended
+ * before the run-ended hook kept its result still goes, for waiting: its result is on its way, so a
+ * turn of its lead that ends then parks for it, and no wake goes out without it; the hook's own wake
+ * brings it (the sweep's, should the hook be lost).
+ */
+export function waitState(row: { taskId: string; state: HelperState; resultReadAt: Date | null }, live: HelperState): HelperWaitState {
+  const kept = isEndedHelper(row.state);
+  return { helper: row.taskId, state: !kept && isEndedHelper(live) ? 'working' : live, unread: kept && !row.resultReadAt };
+}
+
+/**
  * Whether a lead should hear from its helpers now: something it hasn't read, and either nothing is
  * going any more, or its condition holds for the helpers it waits for: `any`, one ended; `all`, every
  * one ended, or one failed or was stopped (so it can retry it).

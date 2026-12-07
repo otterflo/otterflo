@@ -10,7 +10,7 @@ import { isActiveStatus, type RunBudget, type RunFileChanges } from '../../runs/
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { SwarmHelper } from '../entities/swarm-helper.entity.js';
 import type { Swarm } from '../entities/swarm.entity.js';
-import { type HelperWaitState, liveState } from '../lib/helper-state.js';
+import { type HelperWaitState, liveState, waitState } from '../lib/helper-state.js';
 import { poolLeft, type PoolState, sliceAsSpent, sumSpent } from '../lib/slices.js';
 import {
   type HelperPlace,
@@ -85,14 +85,10 @@ export class SwarmViewsService {
     return new Map(helpers.map((helper) => [helper.id, liveState(helper.state, helper.runId ? (runs.get(helper.runId) ?? null) : null)]));
   }
 
-  /** What waiting reads of each helper: its state now, and whether its lead has its result. */
+  /** What waiting reads of each helper: its state now (still going while its result is on its way), and whether its lead has its result. */
   async waitStates(helpers: readonly SwarmHelper[]): Promise<HelperWaitState[]> {
     const states = await this.states(helpers);
-    return helpers.map((helper) => ({
-      helper: helper.taskId,
-      state: states.get(helper.id) ?? helper.state,
-      unread: isEndedHelper(helper.state) && !helper.resultReadAt,
-    }));
+    return helpers.map((helper) => waitState(helper, states.get(helper.id) ?? helper.state));
   }
 
   /** The contract's Helper for each row, in order. `recent`: also its last 10 steps' titles. */

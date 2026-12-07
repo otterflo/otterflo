@@ -992,20 +992,21 @@ export class SwarmsService implements OnModuleInit {
   }
 
   /**
-   * Starts a swarm's pending helpers, in order, while its tree has places (`maxAtOnce`): each is
-   * claimed under the tree's lock, then started as `POST /v1/tasks/:taskId/runs` does. One that can't
-   * start fails, as any run that can't be queued does, and its task stays for the lead to retry.
-   * Safe to repeat.
+   * Starts a swarm's pending helpers, in order, while its places allow (`maxAtOnce`: a run's whole
+   * tree, or a local agent's connection or key over all its swarms): each is claimed under the
+   * places' lock, then started as `POST /v1/tasks/:taskId/runs` does. One that can't start fails, as
+   * any run that can't be queued does, and its task stays for the lead to retry. Safe to repeat.
    */
   async startPending(swarmId: string): Promise<number> {
     const swarm = await this.swarms.findOneBy({ id: swarmId });
     if (!swarm || swarm.state !== 'active') return 0;
+    const places = placesOf(swarm);
     const claimed = await this.dataSource.transaction(async (tx) => {
-      await tx.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [SWARM_LOCK, `places:${treeKeyOf(swarm)}`]);
+      await tx.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [SWARM_LOCK, `places:${places.key}`]);
       const going: Array<{ count: number }> = await tx.query(
         `SELECT count(*)::int AS "count" FROM "swarm_helpers" h JOIN "swarms" s ON s."id" = h."swarm_id"
-         WHERE h."state" = 'queued' AND ${swarm.rootRunId ? `s."root_run_id" = $1` : `s."id" = $1`}`,
-        [swarm.rootRunId ?? swarm.id],
+         WHERE h."state" = 'queued' AND ${places.where}`,
+        [places.id],
       );
       const free = swarm.limits.maxAtOnce - (going[0]?.count ?? 0);
       if (free <= 0) return [] as SwarmHelper[];
@@ -1106,7 +1107,22 @@ export class SwarmsService implements OnModuleInit {
     await this.reports.post({ swarm, helper: fresh, run, result });
     await this.leadEvent(swarm, HELPER_ENDED, { helper: (await this.views.views([fresh]))[0], result: shortResult(result) });
     await this.startPending(swarm.id);
+    // A local agent's places are its connection's: the place freed may go to one of its other swarms.
+    for (const other of await this.othersWaiting(swarm)) await this.startPending(other);
     if (swarm.leadRunId) await this.turns.wakeIfDue(swarm.leadRunId);
+  }
+
+  /** A local agent's other active swarms with helpers waiting for a place, oldest first; none for a run's tree. */
+  private async othersWaiting(swarm: Swarm): Promise<string[]> {
+    const places = placesOf(swarm);
+    if (places.key === treeKeyOf(swarm)) return [];
+    const rows: Array<{ id: string }> = await this.dataSource.query(
+      `SELECT s."id" FROM "swarms" s WHERE ${places.where} AND s."id" <> $2 AND s."state" = 'active'
+         AND EXISTS (SELECT 1 FROM "swarm_helpers" h WHERE h."swarm_id" = s."id" AND h."state" = 'pending')
+       ORDER BY s."created_at"`,
+      [places.id, swarm.id],
+    );
+    return rows.map((row) => row.id);
   }
 
   /** A lead ended: its helpers still going stop (`lead_ended`, or `lead_stopped` for a stop), pending ones never start, and its swarm ends. */
@@ -1509,6 +1525,18 @@ const sliceCents = (slices: readonly HelperSlice[]): number => slices.reduce((su
 /** A tree's key: its top lead run, or a local agent's swarm. */
 function treeKeyOf(swarm: Pick<Swarm, 'rootRunId' | 'id'>): string {
   return swarm.rootRunId ? `run:${swarm.rootRunId}` : `swarm:${swarm.id}`;
+}
+
+/**
+ * Where a swarm's helpers at work count against `maxAtOnce` (contracts/agent-swarms.md, "Limits"):
+ * a run's whole tree, from its root lead; a local agent's connection, or its API key, over all its
+ * swarms; else the swarm alone. `where` is over `s`, the swarms, with `$1` the `id`.
+ */
+function placesOf(swarm: Pick<Swarm, 'rootRunId' | 'id' | 'leadConnectionId' | 'leadKeyId'>): { key: string; where: string; id: string } {
+  if (swarm.rootRunId) return { key: treeKeyOf(swarm), where: `s."root_run_id" = $1`, id: swarm.rootRunId };
+  if (swarm.leadConnectionId) return { key: `connection:${swarm.leadConnectionId}`, where: `s."lead_connection_id" = $1`, id: swarm.leadConnectionId };
+  if (swarm.leadKeyId) return { key: `key:${swarm.leadKeyId}`, where: `s."lead_key_id" = $1`, id: swarm.leadKeyId };
+  return { key: treeKeyOf(swarm), where: `s."id" = $1`, id: swarm.id };
 }
 
 /** `?state=`: states separated by commas, or `going`. */
