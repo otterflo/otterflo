@@ -27,6 +27,8 @@ Inside Docker, services talk on their standard ports (Postgres 5432, Redis 6379,
 
 nginx answers `404` for `/internal` on `api.otterflo.localhost`, in any letter case, as the production proxy must. Those routes are for services inside the network: the runner reaches the API at `http://api:4302` without nginx. `make smoke` checks both.
 
+nginx proxies storage's two WebSockets, the change feed (`/v1/feed`) and the live view (`/v1/live`), with an hour's read timeout and no access log: their clients offer the access token as a subprotocol, in a header. A production front end must proxy both the same way.
+
 nginx also sends `/_downloads/` on `app.otterflo.localhost` to storage's `/v1/downloads/`, and logs neither path. Those are download links (`contracts/access-token.md`, "Download links"): the web app puts one in a file dragged out of the browser, and Chromium may refuse a dragged download from another origin. Whatever serves a front end must route `/_downloads/` to storage's `/v1/downloads/` the same way, production hosting included.
 
 ## Two ways to run
@@ -156,6 +158,7 @@ pnpm installs no package version published less than 7 days ago: `minimumRelease
 | `TOKEN_ISSUER`, `TOKEN_AUDIENCE` | `otterflo-api`, `otterflo-storage` | same |
 | `SERVICE_TOKEN` | `local-only-service-token` | same |
 | `CORS_ORIGINS` | `http://app.otterflo.localhost:4300` | `http://localhost:4301` |
+| `LIVE` | unset (`on`) | unset (`on`). `off` turns the live view off: `GET /v1/live` answers `404` and the web app stays on versions (`contracts/live.md`, "Hosting") |
 
 `STORAGE_BACKEND` picks where chunks are kept: `local` (a folder), `s3` (AWS S3 or an S3-compatible service such as versitygw), `r2`, `b2` or `otterflo-cloud`. [docs/self-hosting/storage.md](self-hosting/storage.md) sets up each one; `STORAGE_ENCRYPTION=on` encrypts the chunks (off in development). On start the service writes, reads and deletes a probe object, and stops with a plain message naming the likely cause if a step fails; `cargo run -p otterflo-storage -- check` runs that check alone. Its integration tests use versitygw too (`apps/storage/README.md`, "Tests").
 

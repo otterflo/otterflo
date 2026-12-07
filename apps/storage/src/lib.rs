@@ -3,7 +3,8 @@
 //! history (versions and Rewind) and the live change feed.
 //!
 //! The wire contracts are in `contracts/`: `storage-api.yaml` (routes), `access-token.md`
-//! (who may do what) and `change-events.md` (the event journal and feed).
+//! (who may do what), `change-events.md` (the event journal and feed) and `live.md` (presence
+//! and editing together).
 
 pub mod auth;
 pub mod backend;
@@ -21,6 +22,7 @@ pub mod grep;
 pub mod grep_literals;
 pub mod iam;
 pub mod ingest;
+pub mod live;
 pub mod migrate;
 pub mod model;
 pub mod names;
@@ -91,6 +93,8 @@ pub struct AppState {
     pub shutdown: CancellationToken,
     /// Whether chunks are encrypted, and with which key file (`GET /internal/v1/storage-key`).
     pub encryption: encryption::Encryption,
+    /// The live view (`GET /v1/live`): its settings, sessions and rooms.
+    pub live: Arc<live::Live>,
 }
 
 impl AppState {
@@ -118,6 +122,7 @@ impl AppState {
             grep_limits: grep::Limits::default(),
             shutdown: CancellationToken::new(),
             encryption: encryption::Encryption::Off,
+            live: Arc::new(live::Live::new(live::LiveConfig::default())),
         }
     }
 }

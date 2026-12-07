@@ -29,6 +29,7 @@ use object_store::{
 use otterflo_storage::auth::TokenVerifier;
 use otterflo_storage::dev::{DevSigner, TokenSpec, all_actions};
 use otterflo_storage::gates::{CommitGates, CommitLimits};
+use otterflo_storage::live::{Live, LiveConfig};
 use otterflo_storage::objects::Objects;
 use otterflo_storage::{AppState, Timeouts, db, feed, router};
 use serde_json::{Value, json};
@@ -146,6 +147,8 @@ pub struct Options {
     pub storage_limit: Option<u64>,
     /// The object store, in place of a new in-memory one.
     pub objects: Option<Objects>,
+    /// The live view's settings (`GET /v1/live`).
+    pub live: LiveConfig,
 }
 
 impl Default for Options {
@@ -158,6 +161,7 @@ impl Default for Options {
             commit_limits: CommitLimits::default(),
             storage_limit: None,
             objects: None,
+            live: LiveConfig::default(),
         }
     }
 }
@@ -288,6 +292,7 @@ impl TestApp {
         state.timeouts = options.timeouts;
         state.commits = Arc::new(CommitGates::new(options.commit_limits));
         state.quotas = Arc::new(otterflo_storage::quota::Quotas::new(options.storage_limit));
+        state.live = Arc::new(Live::new(options.live.clone()));
         tokio::spawn(feed::listen(
             db.pool.clone(),
             state.hub.clone(),
