@@ -61,7 +61,7 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     (
       await t.db.query(
         `SELECT "team_id", "parent_run_id", "limit_cents", "borrowed_cents"::float AS "borrowed", "held_cents"::float AS "held", "spent_cents"::float AS "spent",
-           "reserved_cents"::float AS "reserved", "helpers_spent_cents"::float AS "helpers_spent", "claim_base_cents"::float AS "claim_base", "settled_at"
+           "reserved_cents"::float AS "reserved", "helpers_spent_cents"::float AS "helpers_spent", "settled_at"
          FROM "run_spend" WHERE "run_id" = $1`,
         [runId],
       )
@@ -202,13 +202,13 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     expect(rows).toEqual([{ shared: true, roots: [general.rootId] }]);
   });
 
-  it('gives back what a parked lead held, refuses it money while it waits, and counts a woken claim from its wake', async () => {
+  it('gives back what a parked lead held, refuses it money while it waits, and reads a woken lead\'s reports as its totals', async () => {
     const before = await workspaceTotals();
     expect((await ledger(lead)).held).toBe(300);
     expect((await turnEnded(lead, 1, 35)).body).toEqual({ next: 'park' });
     await waitForStatus(lead, 'waiting_helpers');
     // It spent 35 in all: charged, and the 300 it held and didn't spend gone back.
-    expect(await ledger(lead)).toMatchObject({ spent: 35, held: 0, borrowed: 35, claim_base: 35, reserved: 150 });
+    expect(await ledger(lead)).toMatchObject({ spent: 35, held: 0, borrowed: 35, reserved: 150 });
     expect(await workspaceTotals()).toEqual({ spent: before.spent + 25, held: before.held - 300 });
     const waiting = await borrow(lead, { spentCents: 35, minCents: 1, wantCents: 100 });
     expect(waiting.status).toBe(409);
@@ -221,9 +221,9 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     expect((await contextOf(lead)).budget).toEqual(expect.objectContaining({ maxCostCents: 405 }));
     await emit(lead, 'run.started', { turn: 2 });
     await waitForStatus(lead, 'running');
-    // The runner counts the woken claim from zero: the ledger adds the 35 from before.
-    expect(await borrow(lead, { spentCents: 0, minCents: 1, wantCents: 100 })).toMatchObject({ status: 200, body: { grantedCents: 100 } });
-    expect(await borrow(lead, { spentCents: 15, minCents: 1, wantCents: 10 })).toMatchObject({ status: 200, body: { grantedCents: 10 } });
+    // The runner reports the run's totals, its turns before the wake included: 35, then 50.
+    expect(await borrow(lead, { spentCents: 35, minCents: 1, wantCents: 100 })).toMatchObject({ status: 200, body: { grantedCents: 100 } });
+    expect(await borrow(lead, { spentCents: 50, minCents: 1, wantCents: 10 })).toMatchObject({ status: 200, body: { grantedCents: 10 } });
     expect(await ledger(lead)).toMatchObject({ spent: 50, held: 95 });
   });
 
@@ -240,9 +240,9 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
   });
 
   it("settles a woken lead's whole run, and rolls its tree up on its row in Usage", async () => {
-    expect((await turnEnded(lead, 2, 30)).body).toEqual({ next: 'finish' });
-    await finishWith(lead, 30);
-    // 35 before it waited, and 30 since its wake.
+    expect((await turnEnded(lead, 2, 65)).body).toEqual({ next: 'finish' });
+    // Its last event says the run's total: 35 before it waited, and 30 since its wake.
+    await finishWith(lead, 65);
     expect(await ledger(lead)).toMatchObject({ spent: 65, held: 0 });
     expect((await run(lead)).usage.costCents).toBe(65);
     const usage = (await alex.agent.get(`/v1/workspaces/${ws}/usage`).expect(200)).body as Json;

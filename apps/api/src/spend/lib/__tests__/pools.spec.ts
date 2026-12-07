@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fitSlices, helpersUse, ownUse, parkOf, type PoolRow, poolRefusal, poolRoom, runSpentOf, settledHelperUse } from '../pools.js';
+import { fitSlices, helpersUse, ownUse, parkOf, type PoolRow, poolRefusal, poolRoom, settledHelperUse } from '../pools.js';
 
 const row = (over: Partial<PoolRow> = {}): PoolRow => ({
   limitCents: 500,
@@ -43,23 +43,17 @@ describe("a lead's pool", () => {
   });
 });
 
-describe('a park and a wake', () => {
-  it('reads what a woken lead reports from its wake: the ledger adds what it spent before', () => {
-    expect(runSpentOf(40, 0)).toBe(40);
-    expect(runSpentOf(40, 160.5)).toBe(200.5);
-    expect(runSpentOf(-3, 10)).toBe(10);
-  });
-
+describe('a park', () => {
   it('charges the turn and gives back everything held, so the waiting lead holds nothing', () => {
     // Borrowed 300, reported 180 at the last borrow, 210 at the end of the turn.
-    expect(parkOf({ spentCents: 180, heldCents: 120, claimBaseCents: 0 }, 210)).toEqual({ deltaCents: 30, heldCents: 120, spentCents: 210 });
+    expect(parkOf({ spentCents: 180, heldCents: 120 }, 210)).toEqual({ deltaCents: 30, heldCents: 120, spentCents: 210 });
     // A report below what the ledger has moves nothing back.
-    expect(parkOf({ spentCents: 180, heldCents: 120, claimBaseCents: 0 }, 150)).toEqual({ deltaCents: 0, heldCents: 120, spentCents: 180 });
+    expect(parkOf({ spentCents: 180, heldCents: 120 }, 150)).toEqual({ deltaCents: 0, heldCents: 120, spentCents: 180 });
   });
 
-  it("counts a second park's report from its wake", () => {
-    // Spent 210 before the first park; the woken claim borrowed 100 and spent 45.
-    expect(parkOf({ spentCents: 230, heldCents: 80, claimBaseCents: 210 }, 45)).toEqual({ deltaCents: 25, heldCents: 80, spentCents: 255 });
+  it("reads a woken lead's second park as the run's total over all its turns", () => {
+    // Spent 210 before the first park; the woken claim borrowed 100 and spent 45: the runner reports 255.
+    expect(parkOf({ spentCents: 230, heldCents: 80 }, 255)).toEqual({ deltaCents: 25, heldCents: 80, spentCents: 255 });
   });
 });
 

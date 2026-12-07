@@ -1,7 +1,7 @@
 // Runs that start runs (contracts/spend.md, "Runs that start runs"): a lead's `maxCostCents` is the
 // pool for its whole tree, kept on its ledger row. What the lead has left for its own borrows and
-// for new slices, what a park gives back, and what a woken lead's reports mean. Framework-free.
-// Amounts are cents, kept to hundredths of a cent as Postgres stores them.
+// for new slices, what a park gives back, and what a helper took from its lead when it ends.
+// Framework-free. Amounts are cents, kept to hundredths of a cent as Postgres stores them.
 import { cents, dollars } from './budget-math.js';
 
 /** A ledger row as the pool needs it. */
@@ -45,31 +45,24 @@ export function fitSlices(row: PoolRow, slicesCents: number): { fits: boolean; l
   return { fits: Math.ceil(cents(slicesCents)) <= leftCents, leftCents };
 }
 
-/**
- * The run's spend so far from what its runner reported. A woken lead's runner counts its spend
- * from zero (a wake is a new claim), so after a park the ledger adds what the run spent before
- * (`claimBase`); a run that never parked has none.
- */
-export const runSpentOf = (reportedCents: number, claimBaseCents: number): number => cents(Math.max(0, reportedCents) + Math.max(0, claimBaseCents));
-
 /** What a park changes: the turn's spend is charged, and everything borrowed and not spent goes back. */
 export interface Park {
   /** Spend reported since the last borrow, moved into spent. */
   deltaCents: number;
   /** What the run held: all of it leaves the budgets' held, the part it spent as spend. */
   heldCents: number;
-  /** The run's spend after the park: also what it keeps borrowed, and the base its next claim counts from. */
+  /** The run's spend after the park: also what it keeps borrowed. */
   spentCents: number;
 }
 
 /**
  * A lead's park (contracts/spend.md, "A parked lead holds nothing"): `reportedCents` is what the
- * runner reported spent at `turn-ended`, counted from the claim. The spend it reported and the
- * ledger hadn't moved yet is charged; every cent held goes back, so the waiting lead holds nothing.
+ * runner reported spent at `turn-ended`, the run's total over all its turns. The spend it reported
+ * and the ledger hadn't moved yet is charged; every cent held goes back, so the waiting lead holds
+ * nothing.
  */
-export function parkOf(row: Pick<PoolRow, 'spentCents' | 'heldCents'> & { claimBaseCents: number }, reportedCents: number): Park {
-  const total = runSpentOf(reportedCents, row.claimBaseCents);
-  const delta = cents(Math.max(0, total - row.spentCents));
+export function parkOf(row: Pick<PoolRow, 'spentCents' | 'heldCents'>, reportedCents: number): Park {
+  const delta = cents(Math.max(0, cents(reportedCents) - row.spentCents));
   return { deltaCents: delta, heldCents: cents(row.heldCents), spentCents: cents(row.spentCents + delta) };
 }
 

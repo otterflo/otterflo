@@ -44,9 +44,6 @@ export class RunSpend {
   @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
   helpersSpentCents: string;
 
-  /** What the run spent before its last park: a woken lead's runner counts from zero, and the ledger adds this. */
-  @Column({ type: 'numeric', precision: 16, scale: 4, default: 0 })
-  claimBaseCents: string;
 
   /** False for runs on a person's own plan: they count tokens, never money. */
   @Column({ type: 'boolean', default: true })
