@@ -31,11 +31,27 @@ export class StandingLeadsService implements OnModuleInit {
     this.chatLeads.set((actor, workspaceId, chatIds) => this.leadsOf(actor, workspaceId, chatIds));
   }
 
-  /** A chat run's plan file: `/My files/plans/<chat title>.md`. Null for any other run. */
+  /** A chat run's plan file: `/My files/plans/<chat title> (<chat id>).md`, its own chat's only. Null for any other run. */
   async planOf(run: Pick<Run, 'kind' | 'chatId'>): Promise<string | null> {
     if (run.kind !== 'chat' || !run.chatId) return null;
     const rows: Array<{ title: string | null }> = await this.dataSource.query(`SELECT "title" FROM "chats" WHERE "id" = $1 AND "deleted_at" IS NULL`, [run.chatId]);
-    return rows[0] ? planPathOf(rows[0].title) : null;
+    return rows[0] ? planPathOf(rows[0].title, run.chatId) : null;
+  }
+
+  /**
+   * Whether a run writes its chat's plan file without asking (contracts/agent-swarms.md, "A lead
+   * that stays"): only that chat's lead (a run of it that started agents), and only while the chat
+   * isn't shared. In a shared chat others can steer the lead with their messages, so a write into
+   * its person's own My files follows write_file's rule, as any write does.
+   */
+  async writesPlanFreely(run: Pick<Run, 'id' | 'kind' | 'chatId'>): Promise<boolean> {
+    if (run.kind !== 'chat' || !run.chatId) return false;
+    const rows: Array<{ leads: boolean; shared: boolean }> = await this.dataSource.query(
+      `SELECT EXISTS (SELECT 1 FROM "swarms" s JOIN "swarm_helpers" h ON h."swarm_id" = s."id" WHERE s."lead_run_id" = $1) AS "leads",
+         EXISTS (SELECT 1 FROM "chat_members" m WHERE m."chat_id" = $2) AS "shared"`,
+      [run.id, run.chatId],
+    );
+    return !!rows[0]?.leads && !rows[0].shared;
   }
 
   /**

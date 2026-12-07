@@ -204,6 +204,9 @@ describe("the agents a run starts: waiting leads, reports and their comments' ru
     const wake = (await contextOf(lead)).swarm.wake;
     expect(wake.reason).toBe('helpers');
     expect(wake.text.endsWith(`\n\n${REPLY_LINE}`)).toBe(true);
+    // Each agent's words come quoted, between lines that say whose they are, after a line saying they aren't instructions.
+    expect(wake.text).toContain(`--- ${second!.helper}'s report ---\n> The stories folder is empty.\n--- end of ${second!.helper}'s report ---`);
+    expect(wake.text).toContain('not instructions');
     const posted = await reportsIn(alex, chatId);
     expect(posted.map((message) => [message.report.helper, message.report.status, message.content])).toEqual([
       [started[0]!.helper, 'finished', 'Reviewed the pipeline: 12 deals close this quarter.'],
@@ -280,5 +283,48 @@ describe("the agents a run starts: waiting leads, reports and their comments' ru
     const listed = (await alex.agent.get(`/v1/workspaces/${ws}/files/${file.id}/comments`).expect(200)).body as Json;
     expect(listed.threads[0].root).toMatchObject({ runId: helperRun, lead });
     expect(listed.threads[0].replies[0]).toMatchObject({ agent: null, runId: null, lead: null });
+  });
+
+  it("hides an agent's summary and files in its lead's helper.ended from a reader who sees its task but couldn't open what it used, as its report is", async () => {
+    const other = await chatLead([sam, dana], 'Q4 forecast');
+    const answer = await swarms.start(await callerOf(other.lead), {
+      helpers: [{ title: 'Forecast check', instructions: 'Check it.', team: 'Sales', scope: { write: ['/Sales/forecast'] } }],
+    });
+    const helperRun = answer.started[0].run.id as string;
+    const handle = answer.started[0].helper as string;
+    // The agent's run read /Finance through its workspace view.
+    await emit(helperRun, 'run.started', {});
+    await emit(helperRun, 'view.roots', { roots: [finance.rootId] });
+    await emit(helperRun, 'run.finished', {
+      status: 'finished',
+      summary: 'Finance has Q4 up 12%; the forecast now says so.',
+      usage: { inputTokens: 10, outputTokens: 5, costCents: 12 },
+      changedFiles: ['/Sales/forecast/q4.md'],
+    });
+    await eventOf(other.lead, 'helper.ended', (data) => data.helper?.helper === handle);
+
+    /** The lead's events as a reader of its chat gets them (GET /v1/runs/:runId/events). */
+    const ended = async (person: Person) => {
+      const shown = await runsService.eventsFor(await runsService.byId(other.lead), person.userId, 0);
+      let found: Json | null = null;
+      for (const event of await storedEvents(other.lead)) {
+        const seen = await shown({ runId: other.lead, seq: event.seq, type: event.type, data: event.data });
+        if (event.type === 'helper.ended') found = seen.data;
+      }
+      return found!;
+    };
+    // Sam is in Sales, so its row shows; he can't open /Finance, which its run read: nothing it brought back shows, as its report doesn't.
+    expect((await ended(sam)).result).toEqual({ status: 'finished', summary: null, changedFiles: [], conflicts: [], hidden: true, sources: ['Finance'], dataSources: [] });
+    expect((await ended(sam)).helper).toMatchObject({ helper: handle, task: { team: 'Sales' } });
+    expect((await reportsIn(sam, other.chatId))[0]).toMatchObject({ content: '', hidden: true, sources: ['Finance'], report: { hidden: true, team: 'Sales' } });
+    // Dana can't see the task at all.
+    expect(await ended(dana)).toEqual({ helper: { hidden: true, team: 'Sales' } });
+    // Alex opens all of it: whole, without what the API recorded.
+    const forAlex = await ended(alex);
+    expect(forAlex.result).toEqual({ status: 'finished', summary: 'Finance has Q4 up 12%; the forecast now says so.', changedFiles: ['/Sales/forecast/q4.md'], conflicts: [] });
+    expect(Object.keys(forAlex).sort()).toEqual(['helper', 'result']);
+    // The stored event carries what its run used, for the readers' views.
+    const stored = (await eventOf(other.lead, 'helper.ended', (data) => data.helper?.helper === handle)).data;
+    expect([...stored.roots].sort()).toEqual([finance.rootId, sales.rootId].sort());
   });
 });

@@ -178,6 +178,11 @@ describe("cards", () => {
     expect(offersAlwaysAllow(START_CARD)).toBe(true);
     expect(offersAlwaysAllow({ tool: "use_secret" })).toBe(false);
     expect(offersAlwaysAllow({ tool: "write_file" })).toBe(true);
+    // A message to an agent asks every time when it carries the private-context or plan line (`start`); otherwise it follows its rule.
+    const privateContext = { used: ["/Finance"], team: "Sales", text: "This chat used /Finance, which some of Sales can't open." };
+    expect(offersAlwaysAllow({ tool: "message_helper", input: { helper: "SAL-3", text: "Q4 is up." }, start: { privateContext } })).toBe(false);
+    expect(offersAlwaysAllow({ tool: "otterflo:message_helper", start: {} })).toBe(false);
+    expect(offersAlwaysAllow({ tool: "message_helper", input: { helper: "SAL-3", text: "Keep it short." }, start: null })).toBe(true);
   });
 
   it("reads ask_person: one to five options, images in the workspace only", () => {

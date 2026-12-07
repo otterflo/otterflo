@@ -349,7 +349,7 @@ export class McpController {
       : undefined;
     const gate =
       run && usesTools(body)
-        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan), (_tool, args, by) =>
+        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan, run), (_tool, args, by) =>
             answered.set(args, by),
           )
         : (local?.gate ?? undefined);
@@ -646,15 +646,19 @@ export class McpController {
    * A run's per-call rules (CallRule): the helper tools' (a start checked and carded, some always
    * asking; a follow-up following start_helpers'), `ask_to_merge` following `merge_pull_request` (Off
    * refuses it; otherwise its card is the ask), and a standing lead's plan file, which write_file keeps
-   * without asking unless it is Off (contracts/agent-swarms.md, "Approvals", "Asking the person", "A
-   * lead that stays").
+   * without asking unless it is Off, in a chat that isn't shared (contracts/agent-swarms.md,
+   * "Approvals", "Asking the person", "A lead that stays").
    */
-  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>): CallRules {
+  private runCallRules(helperRules: CallRules | null, plan: () => Promise<string | null>, run: () => Promise<Run>): CallRules {
     return async (tool, args, rules): Promise<CallRule | null> => {
       if (tool === 'ask_to_merge') return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+      // Its own chat's plan file only (keyed by the chat's id), and only for that chat's lead while the chat isn't shared;
+      // anywhere else, the plan file follows write_file's rule, as any write does.
       if (tool === 'write_file' && mayBePlan(args.path)) {
         const path = await plan();
-        if (path && isPlanPath(args.path as string, path)) return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+        if (path && isPlanPath(args.path as string, path) && (await this.standingLeads.writesPlanFreely(await run()))) {
+          return { rule: offUnder(rules, tool) ? 'off' : 'allowed' };
+        }
       }
       return helperRules ? helperRules(tool, args, rules) : null;
     };

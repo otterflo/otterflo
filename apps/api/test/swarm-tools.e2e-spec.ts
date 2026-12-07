@@ -293,6 +293,39 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     await waitForStatus(chatLead, 'queued');
   });
 
+  it("replaces only its own person's open card with the same id in a shared chat, and keeps a run to 5 open cards", async () => {
+    const shared = await startChatLead('Launch checklist', 'Ask me about the launch.');
+    await alex.agent.put(`/v1/chats/${shared.chatId}/members`).send({ people: [{ userId: sam.userId, access: 'reply' }] }).expect(200);
+    const asked = await json(await agentOf(shared.runId), 'ask_person', { id: 'go', title: 'Go live?', options: [{ label: 'Go' }, { label: 'Wait' }] });
+    // Alex's run ends; its card waits for Alex past it.
+    await emit(shared.runId, 'run.finished', { status: 'finished', summary: 'Asked.', usage: ZERO, changedFiles: [] });
+    await waitForStatus(shared.runId, 'finished');
+
+    // Sam replies in the chat, and his own run asks with the same id: Alex's card is Alex's, and stays.
+    const samRun = (await sam.agent.post(`/v1/chats/${shared.chatId}/messages`).send({ content: 'Ask me too.', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+    await contextOf(samRun);
+    await emit(samRun, 'run.started', {});
+    await waitForStatus(samRun, 'running');
+    const samAgent = await agentOf(samRun);
+    const his = await json(samAgent, 'ask_person', { id: 'go', title: 'Go live, Sam?', options: [{ label: 'Go' }, { label: 'Wait' }] });
+    expect((await pending(alex)).map((approval) => approval.id)).toContain(asked.card.approvalId);
+    expect((await pending(sam)).map((approval) => approval.id)).toContain(his.card.approvalId);
+
+    // At most 5 open at once: a sixth is refused until one is answered or closed. Asking again with an open card's id replaces it.
+    for (const id of ['a', 'b', 'c', 'd']) await json(samAgent, 'ask_person', { id, title: `Pick ${id}?`, options: [{ label: 'Yes' }] });
+    const sixth = await call(samAgent, 'ask_person', { id: 'e', title: 'Pick e?', options: [{ label: 'Yes' }] });
+    expect(sixth.isError).toBe(true);
+    expect(sixth.content[0]!.text).toBe('This run has 5 cards waiting for answers. Close one with close_card, or wait for an answer, before you ask again.');
+    expect(await json(samAgent, 'ask_person', { id: 'a', title: 'Pick a, again?', options: [{ label: 'Yes' }] })).toMatchObject({ card: { id: 'a', status: 'asked' } });
+    await json(samAgent, 'close_card', { id: 'b' });
+    expect(await json(samAgent, 'ask_person', { id: 'e', title: 'Pick e?', options: [{ label: 'Yes' }] })).toMatchObject({ card: { id: 'e', status: 'asked' } });
+    expect((await pending(sam)).filter((approval) => approval.runId === samRun).map((approval) => approval.input.id).sort()).toEqual(['a', 'c', 'd', 'e', 'go']);
+    // Sam's run closes its cards and ends, so nothing of it is in flight for him later.
+    for (const id of ['a', 'c', 'd', 'e', 'go']) await json(samAgent, 'close_card', { id });
+    await emit(samRun, 'run.finished', { status: 'finished', summary: 'Closed.', usage: ZERO, changedFiles: [] });
+    await waitForStatus(samRun, 'finished');
+  });
+
   it('merges through the fake GitHub only while the head is the one asked about, and Merge all answers each card', async () => {
     const task = await newTask('Ship the pricing page');
     const merger = await startTaskLead(task);
@@ -393,8 +426,10 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     await allow(alex, 'start_helpers');
     const answer = await json(agent, 'start_helpers', { helpers: [{ title: 'Launch emails', instructions: 'Write them.', team: 'Engineering', scope: { write: ['/Engineering/emails'] } }] });
     await forget(alex, 'start_helpers');
-    expect(answer.plan).toBe('/My files/plans/Spring launch.md');
-    expect(answer.note).toContain('Keep your plan in /My files/plans/Spring launch.md');
+    // The chat's own file, by its id: no other chat has it, whatever their titles.
+    const plan = `/My files/plans/Spring launch (${standing.chatId}).md`;
+    expect(answer.plan).toBe(plan);
+    expect(answer.note).toContain(`Keep your plan in ${plan}`);
 
     const listed = async () => ((await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).find((chat) => chat.id === standing.chatId)!;
     expect((await listed()).lead).toEqual({ plan: null, going: 1, total: 1, needsYou: 0 });
@@ -402,17 +437,56 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     // write_file asks for Alex now, except for the plan file: Allowed for that one file.
     await forget(alex, 'write_file');
     try {
-      expect(await json(agent, 'write_file', { path: '/My files/plans/Spring launch.md', content: '# Spring launch\n\n- Emails: DEV agent\n' })).toMatchObject({ created: true });
-      const read = (await call(agent, 'read_file', { path: '/My files/plans/Spring launch.md' })) as ToolResult;
+      expect(await json(agent, 'write_file', { path: plan, content: '# Spring launch\n\n- Emails: DEV agent\n' })).toMatchObject({ created: true });
+      const read = (await call(agent, 'read_file', { path: plan })) as ToolResult;
       expect(read.content[1]?.text).toBe('# Spring launch\n\n- Emails: DEV agent\n');
-      // Only that file of My files: the run reaches no other.
+      // Only that file of My files: the run reaches no other, the old title-only name included.
       expect((await call(agent, 'read_file', { path: '/My files/notes.md' })).isError).toBe(true);
+      expect((await call(agent, 'read_file', { path: '/My files/plans/Spring launch.md' })).isError).toBe(true);
     } finally {
       await allow(alex, 'write_file');
     }
-    expect((await listed()).lead).toEqual({ plan: '/My files/plans/Spring launch.md', going: 1, total: 1, needsYou: 0 });
+    expect((await listed()).lead).toEqual({ plan, going: 1, total: 1, needsYou: 0 });
     // Other chats stay ordinary.
     expect(((await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body as Json[]).filter((chat) => chat.lead).map((chat) => chat.id)).toContain(standing.chatId);
+  });
+
+  it("keeps a plan file to its own chat: a chat of the same title reads none of it, and its run that leads no agents, or a shared chat's lead, asks to write it", async () => {
+    const first = (await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body.find((chat: Json) => chat.title === 'Spring launch' && chat.lead) as Json;
+    const firstPlan = `/My files/plans/Spring launch (${first.id}).md`;
+    // Another chat with the same title: its run reaches its own plan file, never the first chat's.
+    const same = await startChatLead('Spring launch', 'What did the other chat plan?');
+    const sameAgent = await agentOf(same.runId);
+    expect((await call(sameAgent, 'read_file', { path: firstPlan })).isError).toBe(true);
+    expect((await call(sameAgent, 'write_file', { path: firstPlan, content: 'Mine now.' })).isError).toBe(true);
+    const ownPlan = `/My files/plans/Spring launch (${same.chatId}).md`;
+    expect(ownPlan).not.toBe(firstPlan);
+
+    await forget(alex, 'write_file');
+    try {
+      // It started no agents, so its plan file follows write_file's rule: Ask, here.
+      const writing = call(sameAgent, 'write_file', { path: ownPlan, content: '# Plan\n' });
+      const card = await eventually(async () => (await pending()).find((approval) => approval.runId === same.runId && approval.tool === 'write_file'), 15_000);
+      expect(card.input).toMatchObject({ path: ownPlan });
+      await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'deny' }).expect(200);
+      expect((await writing).isError).toBe(true);
+
+      // Once shared, others in the chat can steer its lead: the plan file asks there too.
+      const shared = await startChatLead('Launch retro', 'Run the launch retro with an agent.');
+      await alex.agent.put(`/v1/chats/${shared.chatId}/members`).send({ people: [{ userId: sam.userId, access: 'reply' }] }).expect(200);
+      const lead = await agentOf(shared.runId);
+      await allow(alex, 'start_helpers');
+      await json(lead, 'start_helpers', { helpers: [{ title: 'Retro notes', instructions: 'Collect them.', team: 'Engineering', scope: { write: ['/Engineering/retro'] } }] });
+      await forget(alex, 'start_helpers');
+      const sharedPlan = `/My files/plans/Launch retro (${shared.chatId}).md`;
+      const sharedWrite = call(lead, 'write_file', { path: sharedPlan, content: '# Retro\n' });
+      const sharedCard = await eventually(async () => (await pending()).find((approval) => approval.runId === shared.runId && approval.tool === 'write_file'), 15_000);
+      expect(sharedCard.input).toMatchObject({ path: sharedPlan });
+      await alex.agent.post(`/v1/approvals/${sharedCard.id}`).send({ decision: 'allow_once' }).expect(200);
+      expect(JSON.parse((await sharedWrite).content[0]!.text)).toMatchObject({ created: true });
+    } finally {
+      await allow(alex, 'write_file');
+    }
   });
 
   it("gives a local agent the tools with swarm and pool, holds its wait, and keeps its helpers' cards from check_approval", async () => {

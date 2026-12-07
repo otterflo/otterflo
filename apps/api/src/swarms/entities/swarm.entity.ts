@@ -100,7 +100,7 @@ export class Swarm {
 
   /** The prompts the API gave the lead (wakes, and news at the end of a turn), for a woken lead's history: the last 20. */
   @Column({ type: 'jsonb', default: () => "'[]'" })
-  prompts: Array<{ turn: number; text: string }>;
+  prompts: Array<{ turn: number; text: string; quoted?: boolean }>;
 
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;

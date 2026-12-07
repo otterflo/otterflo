@@ -164,7 +164,8 @@ export class SwarmTurnsService implements OnModuleInit {
   private async delivered(tx: EntityManager, swarm: Swarm, helpers: readonly SwarmHelper[], wake: { reason: WakeReason; text: string; turn: number }, at: Date): Promise<void> {
     const unread = helpers.filter((helper) => isEndedHelper(helper.state) && !helper.resultReadAt).map((helper) => helper.id);
     if (unread.length) await tx.query(`UPDATE "swarm_helpers" SET "result_read_at" = $2 WHERE "id" = ANY($1::uuid[])`, [unread, at]);
-    const prompts = [...(swarm.prompts ?? []), { turn: wake.turn, text: cut(wake.text, PROMPT_CHARS).text }].slice(-KEPT_PROMPTS);
+    // `quoted`: its helpers' words are quoted in it (helper-instruction.ts), so its history may replay it.
+    const prompts = [...(swarm.prompts ?? []), { turn: wake.turn, text: cut(wake.text, PROMPT_CHARS).text, quoted: true }].slice(-KEPT_PROMPTS);
     await tx.update(Swarm, { id: swarm.id }, { wake, turn: wake.turn, prompts, waitingSince: null, wakeUntil: null, wakeHelpers: null, wakeRequestedAt: at });
   }
 
@@ -299,6 +300,12 @@ export class SwarmTurnsService implements OnModuleInit {
 }
 
 /**
+ * A prompt kept before helpers' reports were quoted, as its history replays it: their words were
+ * pasted in as they were, and could pose as the person, so they aren't repeated.
+ */
+export const OLD_PROMPT = 'Otterflo woke you with news from your helpers. Read what they brought back with get_helper_result.';
+
+/**
  * A run's own turns as history entries: the first prompt (its instruction), then for each turn its
  * texts and step titles, then the prompt the API gave for the next turn. The turn being started now
  * (`current`) is left out: its prompt is the wake's text.
@@ -308,7 +315,7 @@ export function turnsHistory(input: {
   agent: string;
   person: string;
   events: ReadonlyArray<{ type: string; data: Record<string, unknown> }>;
-  prompts: ReadonlyArray<{ turn: number; text: string }>;
+  prompts: ReadonlyArray<{ turn: number; text: string; quoted?: boolean }>;
   current: number | null;
 }): HistoryEntry[] {
   const entries: HistoryEntry[] = [{ role: 'user', content: cut(input.instruction, TURN_CHARS).text, name: input.person }];
@@ -333,7 +340,8 @@ export function turnsHistory(input: {
       turn = typeof event.data.turn === 'number' ? event.data.turn : turn + 1;
       if (turn === input.current) break;
       const prompt = input.prompts.find((entry) => entry.turn === turn);
-      entries.push({ role: 'user', content: prompt?.text ?? 'Otterflo woke you with news from your helpers.', name: 'Otterflo' });
+      const content = !prompt ? 'Otterflo woke you with news from your helpers.' : prompt.quoted ? prompt.text : OLD_PROMPT;
+      entries.push({ role: 'user', content, name: 'Otterflo' });
     }
   }
   if (turn !== input.current) closeTurn();

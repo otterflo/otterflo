@@ -161,6 +161,54 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
     expect(await working.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-13', text: 'Hi.' }, {})).toBeNull();
     expect(await working.tools.callRules(caller(taskRun))('message_helper', { helper: 'DEV-99', text: 'Hi.' }, {})).toMatchObject({ refusal: { _meta: { otterflo: { error: 'not_found' } } } });
     expect(await working.tools.callRules(caller(taskRun))('list_helpers', {}, {})).toBeNull();
+    // A task lead's agents are in its own team, which read all it read: no check.
+    expect(working.asked).toEqual([]);
+  });
+
+  it("checks a chat lead's message to an agent at work as its start was checked, and always asks when the agent's team couldn't open what the chat used", async () => {
+    // A message is the chat's context shared with the agent's team, as its task is (contracts/agent-swarms.md, "message_helper").
+    const words = "This chat used /Finance, which some of Engineering can't open. Everyone on Engineering will see this message and what the agent does with it.";
+    const { tools, asked } = service({ hidden: ['Finance'] });
+    const rule = await tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'The Q4 numbers are up 12%.' }, { '*': 'allowed' });
+    expect(rule).toEqual({
+      alwaysAsk: true,
+      card: {
+        title: 'Send DEV-13 a message?',
+        details: words,
+        card: { kind: 'start', start: { privateContext: { used: ['/Finance'], team: 'Engineering', text: words } }, forced: 'private_context' },
+      },
+    });
+    // The share-check gets the lead run and the agent's team, for every message.
+    expect(asked).toEqual([{ leadRunId: 'r-1', teams: ['Engineering'] }]);
+    // Nothing hidden from anyone in its team: the message follows its own rule, checked all the same.
+    const open = service();
+    expect(await open.tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'Keep it short.' }, {})).toBeNull();
+    expect(open.asked).toEqual([{ leadRunId: 'r-1', teams: ['Engineering'] }]);
+    // Off still holds: nothing to work out.
+    expect(await tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'Hi.' }, { message_helper: 'off' })).toEqual({});
+  });
+
+  it("always asks a chat lead's follow-up run the same way, by start_helpers' rule, and says so for a plan helper too", async () => {
+    const words = "This chat used /Finance, which some of Engineering can't open. Everyone on Engineering will see this message and what the agent does with it.";
+    const ended = service({ hidden: ['Finance'], helper: { state: 'finished' } });
+    expect(await ended.tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'Again, with the Q4 numbers.' }, { start_helpers: 'allowed' })).toEqual({
+      rule: 'allowed',
+      alwaysAsk: true,
+      card: {
+        title: 'Start a follow-up run on DEV-13?',
+        details: words,
+        card: { kind: 'start', start: { privateContext: { used: ['/Finance'], team: 'Engineering', text: words } }, forced: 'private_context' },
+      },
+    });
+    // On the person's own plan as well: the plan asks first, and the card still says what the team will see.
+    const planned = service({
+      hidden: ['Finance'],
+      helper: { state: 'finished', where: { where: 'mac:r-1', name: "Alex's MacBook Pro", billing: { model: 'plan', compute: 'own' } as never } },
+    });
+    expect(await planned.tools.callRules(caller(chatRun))('message_helper', { helper: 'DEV-13', text: 'Again.' }, {})).toMatchObject({
+      alwaysAsk: true,
+      card: { details: words, card: { kind: 'start', forced: 'plan', start: { privateContext: { used: ['/Finance'] } } } },
+    });
   });
 });
 

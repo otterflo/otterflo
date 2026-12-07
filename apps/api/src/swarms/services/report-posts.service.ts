@@ -61,6 +61,31 @@ export class ReportPostsService {
     }
   }
 
+  /**
+   * What a helper's runs that ended used, its task's team folder first, as its report and its lead's
+   * `helper.ended` record them (contracts/chat-sharing.md, "Hidden parts"): a reader sees what it
+   * brought back only when they could open all of it. Null when its folder or uses can't be told.
+   */
+  async usesOf(swarm: Pick<Swarm, 'leadRunId'>, helper: Pick<SwarmHelper, 'teamId' | 'taskId'>) {
+    if (!swarm.leadRunId || !helper.teamId) return null;
+    const [team] = (await this.dataSource.query(`SELECT "name", "root_id" FROM "teams" WHERE "id" = $1`, [helper.teamId])) as Array<{ name: string; root_id: string | null }>;
+    const uses = await this.helperUses.ofLead(swarm.leadRunId, helper.taskId);
+    if (!team?.root_id || !uses?.found) return null;
+    return { team, roots: [...new Set([team.root_id, ...uses.roots])], uses };
+  }
+
+  /** `helper.ended`'s record of what the helper used (`roots`, `sourceUses`, `pluginUses`), never sent on; none when it can't be told. */
+  async endedUses(swarm: Pick<Swarm, 'leadRunId'>, helper: Pick<SwarmHelper, 'teamId' | 'taskId'>): Promise<Record<string, unknown>> {
+    try {
+      const used = await this.usesOf(swarm, helper);
+      return used ? { roots: used.roots, sourceUses: used.uses.sources.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId })), pluginUses: used.uses.accounts } : {};
+    } catch (error) {
+      // Without a record, readers count every folder its lead's person can open (fail closed).
+      this.logger.warn(`Helper ${helper.taskId}: what it used wasn't recorded on helper.ended: ${String(error)}`);
+      return {};
+    }
+  }
+
   private async write({ swarm, helper, run, result }: EndedHelperRun): Promise<string | null> {
     if (!swarm.leadRunId) return null;
     const [lead] = (await this.dataSource.query(
@@ -83,12 +108,9 @@ export class ReportPostsService {
 
     // What the helper's runs used, its task's team folder first: the report hides by it (fail closed:
     // a helper whose folder or uses can't be told gets no report).
-    const [team] = helper.teamId
-      ? ((await this.dataSource.query(`SELECT "name", "root_id" FROM "teams" WHERE "id" = $1`, [helper.teamId])) as Array<{ name: string; root_id: string | null }>)
-      : [];
-    const uses = await this.helperUses.ofLead(swarm.leadRunId, helper.taskId);
-    if (!team?.root_id || !uses?.found) return null;
-    const roots = [...new Set([team.root_id, ...uses.roots])];
+    const used = await this.usesOf(swarm, helper);
+    if (!used) return null;
+    const { team, roots, uses } = used;
 
     const report: MessageReport = {
       helper: helper.taskId,

@@ -119,12 +119,25 @@ export function listWords(names: readonly string[]): string {
  * Screens never say "helper".
  */
 export function shareWords(teams: readonly HelperShareTeam[]): string | null {
+  const tasks = teams.reduce((sum, team) => sum + team.tasks, 0);
+  return sharedWords(teams, tasks === 1 ? 'this task and what the agent does on it' : `these ${tasks} tasks and what the agents do on them`);
+}
+
+/**
+ * The line of a card for `message_helper` (contracts/agent-swarms.md, "message_helper"): a message
+ * to an agent is a share of the chat's context with its team too, which reads it in the agent's
+ * run. "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this
+ * message and what the agent does with it."
+ */
+export function messageShareWords(teams: readonly HelperShareTeam[]): string | null {
+  return sharedWords(teams, 'this message and what the agent does with it');
+}
+
+function sharedWords(teams: readonly HelperShareTeam[], what: string): string | null {
   if (!teams.length) return null;
   const listed = new Set(teams.flatMap((team) => team.listed));
   const used = [...new Set(teams.flatMap((team) => [...team.folders.filter((folder) => !listed.has(folder)), ...team.dataSources, ...team.plugins]))];
   const names = listWords(teams.map((team) => team.name));
-  const tasks = teams.reduce((sum, team) => sum + team.tasks, 0);
-  const what = tasks === 1 ? 'this task and what the agent does on it' : `these ${tasks} tasks and what the agents do on them`;
   const everyone = `Everyone on ${names} will see ${what}.`;
   if (!used.length) return `This chat listed the workspace's folders, including some ${names} can't open. ${everyone}`;
   if (!listed.size) return `This chat used ${listWords(used)}, which some of ${names} can't open. ${everyone}`;
