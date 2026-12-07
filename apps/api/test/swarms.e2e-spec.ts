@@ -826,6 +826,41 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect(await callJson(local, 'get_helper_result', { helper: helper.helper })).toMatchObject({ status: 'finished', summary: 'Wrote the changelog.' });
   });
 
+  it("counts a local agent's agents at work over all its swarms: past the cap, a new swarm's agent waits for a place", async () => {
+    await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: { maxAtOnce: 1 } }).expect(200);
+    await allow('start_helpers');
+    try {
+      runner.onInstruction('[release-blog]', async (turn) => {
+        await turn.wait('release-blog');
+        return { summary: 'Wrote the release blog post.' };
+      });
+      runner.onInstruction('[release-social]', async () => ({ summary: 'Wrote the release posts.' }));
+      const first = await callJson(local, 'start_helpers', {
+        helpers: [{ title: 'Release blog post', instructions: 'Write the release blog post. [release-blog]', team: 'Engineering', scope: { write: ['/Engineering/blog'] } }],
+      });
+      expect(first.started[0]).toMatchObject({ state: 'queued' });
+      await runIs(first.started[0].run.id, 'running');
+
+      // A second swarm of the same connection: its agent waits for a place while the first one works.
+      const second = await callJson(local, 'start_helpers', {
+        helpers: [{ title: 'Release posts', instructions: 'Write the release posts. [release-social]', team: 'Engineering', scope: { write: ['/Engineering/social'] } }],
+      });
+      expect(second.swarm.id).not.toBe(first.swarm.id);
+      expect(second.started[0]).toMatchObject({ state: 'pending', run: null, waitingFor: { kind: 'slot' } });
+      expect(second.note).toContain(`${second.started[0].helper} waits for a free place`);
+
+      // The first one's end frees the place: the second swarm's agent starts at once, and finishes.
+      runner.open('release-blog');
+      const done = await until(async () => {
+        const [helper] = (await callJson(local, 'list_helpers', { swarm: second.swarm.id })).helpers as Json[];
+        return helper?.state === 'finished' ? helper : undefined;
+      }, 10_000);
+      expect(done).toMatchObject({ helper: second.started[0].helper, run: { attempt: 1 } });
+    } finally {
+      await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: null }).expect(200);
+    }
+  });
+
   // --- decision cards and In flight -------------------------------------------------------------
 
   it('round-trips decision cards: an answer wakes the run, a merge after the head moved does nothing, one at the head it asked about merges', async () => {
