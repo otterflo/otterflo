@@ -581,6 +581,69 @@ else
   stop_model
 fi
 
+# --- Agents a run starts: a lead on a task starts an agent, waits holding nothing, and wakes ------
+# Opt in with SMOKE_SWARM=1. It needs the built-in agent's image (make sandbox-image-agent). The
+# scripted model plays both sides (SCRIPTED_SWARM): the lead, offered start_helpers, starts one
+# agent in the folder below and calls wait_for_helpers, and its turn ends; the runner parks it; the
+# agent, in a sandbox of its own, saves a note there; its end wakes the lead, which answers and
+# finishes. Its cards (start_helpers, and the note's write_file) are allowed as they come. No paid
+# calls (contracts/agent-swarms.md, "Waiting and waking").
+if [ "${SMOKE_SWARM:-0}" != 1 ]; then
+  echo "  skip  agents a run starts (opt in with SMOKE_SWARM=1)"
+elif ! docker image inspect "$BUILTIN_IMAGE" >/dev/null 2>&1; then
+  echo "  skip  agents a run starts: build the built-in agent's image first (make sandbox-image-agent)"
+else
+  SWARM_FOLDER="/Marketing/agents-smoke"
+  stop_swarm_model() { $compose exec -T app pkill -f scripted-model.mjs >/dev/null 2>&1 || true; }
+  trap 'stop_swarm_model; rm -rf "$work"' EXIT
+  stop_swarm_model
+  $compose exec -d -T -e SCRIPTED_HOST=0.0.0.0 -e SCRIPTED_PORT=9999 -e SCRIPTED_MCP_PORT=0 -e "SCRIPTED_SWARM=$SWARM_FOLDER" app node /repo/sandbox/fixtures/scripted-model.mjs
+  api POST "/v1/workspaces/$WS/model-providers" "{\"provider\":\"openai-compatible\",\"label\":\"Scripted\",\"baseUrl\":\"$MODEL_URL\",\"models\":[\"scripted-model\"]}"
+  [ "$STATUS" = 201 ] || fail "add the scripted model for the agents"; SWARM_PROVIDER=$(get 'd["id"]')
+  api POST "/v1/workspaces/$WS/tasks" "{\"teamId\":\"$MKT_TEAM\",\"title\":\"Notes from an agent\"}"
+  [ "$STATUS" = 201 ] || fail "create the lead's task"; SWARM_TASK=$(get 'd["id"]')
+  api POST "/v1/tasks/$SWARM_TASK/runs?workspaceId=$WS" '{"agent":"otterflo","model":{"provider":"openai-compatible","id":"scripted-model"}}'
+  [ "$STATUS" = 201 ] || fail "start the lead on $SWARM_TASK"; SWARM_LEAD=$(get 'd["id"]')
+
+  # Allows the lead's cards and its agent's (grouped under the lead), and waits for the lead to end.
+  asked=""
+  for _ in $(seq 1 300); do
+    api GET "/v1/workspaces/$WS/approvals?status=pending"
+    for id in $(get '" ".join(a["id"] for a in d if a["runId"] == "'"$SWARM_LEAD"'" or (a.get("lead") or {}).get("runId") == "'"$SWARM_LEAD"'")'); do
+      asked="$asked $(get '[a["tool"] for a in d if a["id"] == "'"$id"'"][0]')"
+      api POST "/v1/approvals/$id" '{"decision":"allow_once"}'
+      [ "$STATUS" = 200 ] || fail "allow a card of the lead's or its agent's"
+    done
+    api GET "/v1/runs/$SWARM_LEAD"
+    case "$(get 'd["status"]')" in finished|failed|stopped) break ;; esac
+    sleep 1
+  done
+  [ "$(get 'd["status"]')" = finished ] || fail "the lead finishes (it ended $(get 'd["status"]'): $(get 'd["error"] or d["summary"]'))"
+  [ "$asked" = " start_helpers write_file" ] || fail "the cards were:$asked"
+  [ "$(get 'd["swarm"]["counts"]["finished"]')" = 1 ] || fail "the lead's one agent finished"
+  ok "the lead started an agent after its card, and finished: $(get 'd["summary"]')"
+
+  api GET "/v1/runs/$SWARM_LEAD/helpers"
+  [ "$STATUS" = 200 ] && [ "$(get 'len(d["helpers"])')" = 1 ] || fail "the lead's agents"
+  SWARM_HELPER=$(get 'd["helpers"][0]["helper"]'); SWARM_HELPER_RUN=$(get 'd["helpers"][0]["run"]["id"]')
+  [ "$(get 'd["helpers"][0]["state"]')" = finished ] || fail "$SWARM_HELPER finished"
+  api GET "/v1/tasks/$SWARM_HELPER?workspaceId=$WS"
+  [ "$(get 'd["parent"]["id"]')" = "$SWARM_TASK" ] || fail "$SWARM_HELPER's parent is $SWARM_TASK"
+  st GET "/v1/resolve?path=$(urlpath "$SWARM_FOLDER/notes.md")"
+  [ "$STATUS" = 200 ] && [ "$(get 'd["updatedBy"]["agent"]["name"]')" = Otterflo ] || fail "the agent saved its note as Otterflo"
+  runner_logged "Run $SWARM_HELPER_RUN: starting otterflo" || fail "the runner ran $SWARM_HELPER_RUN in a sandbox"
+  ok "its agent $SWARM_HELPER (parent $SWARM_TASK) ran in its own sandbox and saved $SWARM_FOLDER/notes.md"
+
+  # The lead's own events: it parked while its agent worked, holding nothing, and was woken.
+  curl -sS -o "$work/events" -b "$jar" -H "Origin: $WEB" --max-time 20 "$API/v1/runs/$SWARM_LEAD/events?since=0" || true
+  grep -q '^event: run.parked$' "$work/events" && grep -q '^event: run.waiting_helpers$' "$work/events" && grep -q '^event: run.woken$' "$work/events" \
+    || fail "the lead parked and was woken (run.parked, run.waiting_helpers and run.woken in its events)"
+  ok "the lead parked while its agent worked, and the agent's end woke it"
+
+  api DELETE "/v1/workspaces/$WS/model-providers/$SWARM_PROVIDER"
+  stop_swarm_model
+fi
+
 # --- Otterflo Cloud's models: the built-in agent through a fake model gateway ---------------------
 # Opt in with SMOKE_CLOUD_MODELS=1. It needs the built-in agent's image, the server linked to the
 # fake cloud with `models` on (a server admin pastes a fake key, such as ofck_test_dev_0001, in
