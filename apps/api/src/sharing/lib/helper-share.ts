@@ -3,7 +3,8 @@
 // starting team tasks"). A helper's task is a share of the lead's context with the helper's team:
 // the lead's instructions are written into a task file everyone who opens the team's folder reads.
 // So when the chat used something one of them couldn't open, the start always asks, and its card
-// says what and to whom. Framework-free.
+// says what and to whom. A folder the chat only listed (its workspace map) counts too, since
+// folder names can be sensitive; the card says it was listed. Framework-free.
 import { hiddenRoots, type Reader } from './hidden-parts.js';
 import { hiddenAccounts, type PluginReader } from './plugin-uses.js';
 import { hiddenUses, sourceNames, type SourceReader, type SourceUse } from './source-uses.js';
@@ -18,6 +19,8 @@ export interface HelperShareTeam {
   people: number;
   /** What they couldn't open: folders ("/Finance", "this chat's files", "Alex Morgan's files"). */
   folders: string[];
+  /** Of `folders`, those the chat only listed: its workspace map showed them, and nothing else of it used them. */
+  listed: string[];
   /** Data sources the chat looked at more openly than they may see, by name. */
   dataSources: string[];
   /** App accounts the chat used that they couldn't, by handle. */
@@ -40,6 +43,8 @@ export const SHARED_NOTHING: HelperShareCheck = { ask: false, teams: [], words: 
 /** What a chat used so far: folders, data source looks (one list per part), app accounts. */
 export interface ChatUsed {
   roots: readonly string[];
+  /** Of `roots`, the ones the chat only listed: its workspace map (ChatUsesService.listedOnly). */
+  listed?: ReadonlySet<string>;
   looks: readonly SourceUse[][];
   accounts: readonly string[];
 }
@@ -54,6 +59,8 @@ export interface PersonReaders {
 /** What of the chat's uses one person couldn't open, by name. */
 export interface PersonHidden {
   folders: string[];
+  /** Of `folders`, those the chat only listed. Left out: none. */
+  listed?: string[];
   dataSources: string[];
   plugins: string[];
 }
@@ -61,8 +68,10 @@ export interface PersonHidden {
 /** What of the chat's uses a person couldn't open. `folderName` says how a folder is named ("/Finance"). */
 export function hiddenFrom(used: ChatUsed, readers: PersonReaders, folderName: (rootId: string) => string): PersonHidden {
   const looks = used.looks.flatMap((part) => hiddenUses(part, readers.sources));
+  const roots = hiddenRoots(used.roots, readers.roots);
   return {
-    folders: [...new Set(hiddenRoots(used.roots, readers.roots).map(folderName))],
+    folders: [...new Set(roots.map(folderName))],
+    listed: [...new Set(roots.filter((rootId) => used.listed?.has(rootId)).map(folderName))],
     dataSources: sourceNames(looks, readers.sources),
     plugins: [...new Set(hiddenAccounts(used.accounts, readers.plugins).map((id) => readers.plugins.nameOf(id)))],
   };
@@ -77,6 +86,7 @@ export function teamShare(team: { teamId: string; name: string; tasks: number },
     ...team,
     people: hiding.length,
     folders: all((person) => person.folders),
+    listed: all((person) => person.listed ?? []),
     dataSources: all((person) => person.dataSources),
     plugins: all((person) => person.plugins),
   };
@@ -103,13 +113,20 @@ export function listWords(names: readonly string[]): string {
 /**
  * The start card's line (contracts/agent-swarms.md, "A private chat starting team tasks"): "This
  * chat used /Finance and sam@acme.example, which some of Sales can't open. Everyone on Sales will
- * see these 3 tasks and what the agents do on them." Screens never say "helper".
+ * see these 3 tasks and what the agents do on them." When all it holds against them is folders the
+ * chat only listed (its workspace map), it says so: "This chat listed the workspace's folders,
+ * including some Sales can't open. …"; with both, the used ones by name, then the listing.
+ * Screens never say "helper".
  */
 export function shareWords(teams: readonly HelperShareTeam[]): string | null {
   if (!teams.length) return null;
-  const used = [...new Set(teams.flatMap((team) => [...team.folders, ...team.dataSources, ...team.plugins]))];
+  const listed = new Set(teams.flatMap((team) => team.listed));
+  const used = [...new Set(teams.flatMap((team) => [...team.folders.filter((folder) => !listed.has(folder)), ...team.dataSources, ...team.plugins]))];
   const names = listWords(teams.map((team) => team.name));
   const tasks = teams.reduce((sum, team) => sum + team.tasks, 0);
   const what = tasks === 1 ? 'this task and what the agent does on it' : `these ${tasks} tasks and what the agents do on them`;
-  return `This chat used ${listWords(used)}, which some of ${names} can't open. Everyone on ${names} will see ${what}.`;
+  const everyone = `Everyone on ${names} will see ${what}.`;
+  if (!used.length) return `This chat listed the workspace's folders, including some ${names} can't open. ${everyone}`;
+  if (!listed.size) return `This chat used ${listWords(used)}, which some of ${names} can't open. ${everyone}`;
+  return `This chat used ${listWords(used)}, which some of ${names} can't open, and listed the workspace's folders, including others they can't open. ${everyone}`;
 }

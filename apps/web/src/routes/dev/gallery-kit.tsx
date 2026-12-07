@@ -1,6 +1,7 @@
 import * as React from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { PortalContainerProvider } from "@otterflo/ui/lib/portal-container";
+import { themeAttribute, useColorTheme } from "@/lib/theme/color-theme";
 
 export type GalleryTheme = "light" | "dark";
 
@@ -13,15 +14,18 @@ export function useGalleryTheme(): GalleryTheme {
 
 /**
  * One theme's copy of a board. Overlays (menus, selects, tooltips) render inside it, so they
- * keep its theme.
+ * keep its theme. It shows the color theme this device picked (Settings, or "Use the … theme"),
+ * light or dark: a `light` or `dark` element shows a theme only with its own `data-theme`.
  */
 export function ThemePanel({ theme, children }: { theme: GalleryTheme; children: React.ReactNode }) {
   const [container, setContainer] = React.useState<HTMLDivElement | null>(null);
+  const [colorTheme] = useColorTheme();
   return (
     <GalleryThemeContext.Provider value={theme}>
       <div
         className={cn(theme, "relative min-w-0 rounded-xl border border-border bg-background text-sm text-foreground")}
         data-gallery-theme={theme}
+        data-theme={themeAttribute(colorTheme)}
       >
         <div className="overflow-x-auto px-6 pt-5 pb-8">
           {container ? <PortalContainerProvider container={container}>{children}</PortalContainerProvider> : null}

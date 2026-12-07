@@ -19,7 +19,8 @@ import {
  * icon, a row, a header, a canvas frame), never a texture or a background. `progress` raises the
  * water with real progress only. Under reduced motion it is one still frame, and the words beside
  * it carry the state. Every sea on the page moves on one shared animation frame; seas off screen
- * or on a hidden page aren't drawn. The dots are drawn in the element's `currentColor`.
+ * or on a hidden page aren't drawn. The dots are drawn in the element's `currentColor`: `--sea`,
+ * Otterflo's indigo in every color theme, so the signal looks the same wherever it is.
  */
 function HalftoneSea({
   state,
@@ -30,7 +31,7 @@ function HalftoneSea({
   style,
   ...props
 }: Omit<React.ComponentProps<"canvas">, "children"> & {
-  /** `working`: indigo, moving. `done`: gray, flat, still. */
+  /** `working`: indigo in every color theme, moving. `done`: gray, flat, still. */
   state: "working" | "done"
   size?: SeaSize
   /** 0 to 1, when the steps are known: the water rises with it. */
@@ -95,7 +96,7 @@ function HalftoneSea({
       aria-hidden={label ? undefined : true}
       className={cn(
         "block shrink-0",
-        state === "done" ? "text-muted-foreground" : "text-tint-foreground",
+        state === "done" ? "text-muted-foreground" : "text-sea",
         className
       )}
       style={{ width, height, ...style }}

@@ -146,9 +146,10 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
 
     // Sales (Sam, and Alex as an owner) can't all open Finance: the start must ask, whatever its rule.
     // Two tasks for Sales, by name and by id.
+    // Its map listed Finance too, but it read there: Finance counts as used.
     expect(await shareCheck.check(lead, ['Sales', sales.id])).toEqual({
       ask: true,
-      teams: [{ teamId: sales.id, name: 'Sales', tasks: 2, people: 1, folders: ['/Finance'], dataSources: [], plugins: [] }],
+      teams: [{ teamId: sales.id, name: 'Sales', tasks: 2, people: 1, folders: ['/Finance'], listed: [], dataSources: [], plugins: [] }],
       words: "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the agents do on them.",
     });
     // Finance (Dana, and Alex) opens everything the chat used: the call follows its rule.
@@ -275,5 +276,49 @@ describe('nested spend and privacy for agents a run starts (e2e)', () => {
     await alex.agent.post(`/v1/runs/${taskLead}/stop`).expect(202);
     await eventually(async () => ((await ledger(taskLead)).reserved === 0 ? true : undefined), 15_000);
     await alex.agent.patch(`/v1/workspaces/${ws}/agent-settings`).send({ helpers: null }).expect(200);
+  });
+
+  it("says a private chat only listed the workspace's folders while its map is all it holds against a team, and names them once it reads there", async () => {
+    // A chat only Alex reads: its run's map lists every team folder Alex opens.
+    const privateChat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({}).expect(201)).body.id as string;
+    const privateLead = (await alex.agent.post(`/v1/chats/${privateChat}/messages`).send({ content: 'Plan the spring push', agent: { id: 'otterflo' } }).expect(201))
+      .body.runId as string;
+    await contextOf(privateLead);
+    const mapped = (await t.db.query(`SELECT "roots" FROM "run_roots" WHERE "run_id" = $1 AND "ref" = 'workspace-map'`, [privateLead])).rows[0] as { roots: string[] };
+    expect([...mapped.roots].sort()).toEqual([general.rootId, sales.rootId, marketing.rootId, finance.rootId].sort());
+    await emit(privateLead, 'run.started', {});
+    await waitForStatus(privateLead, 'running');
+
+    // Sam, on Sales, can't open Finance, which the chat only listed: the start still asks, and says why.
+    const listedOnly = {
+      ask: true,
+      teams: [{ teamId: sales.id, name: 'Sales', tasks: 1, people: 1, folders: ['/Finance'], listed: ['/Finance'], dataSources: [], plugins: [] }],
+      words: "This chat listed the workspace's folders, including some Sales can't open. Everyone on Sales will see this task and what the agent does on it.",
+    };
+    expect(await shareCheck.check(privateLead, ['Sales'])).toEqual(listedOnly);
+    // Asking for the map lists it again, and the agent's answer reads nothing more.
+    await emit(privateLead, 'step.started', { stepId: 'map', tool: { name: 'workspace_map', server: 'otterflo' }, title: 'Workspace map', input: {} });
+    await emit(privateLead, 'step.finished', { stepId: 'map', status: 'ok', summary: 'Mapped the workspace' });
+    await emit(privateLead, 'message.completed', { text: 'Finance and Sales both have plans.' });
+    await eventually(async () => ((await messages(alex, privateChat)).some((message) => message.content === 'Finance and Sales both have plans.') ? true : undefined), 15_000);
+    expect((await t.db.query(`SELECT "ref" FROM "run_roots" WHERE "run_id" = $1 ORDER BY "seq"`, [privateLead])).rows.map((row) => row.ref)).toEqual(['workspace-map', 'map']);
+    expect(await shareCheck.check(privateLead, ['Sales'])).toEqual(listedOnly);
+
+    // Once it reads in Finance, Finance is something it used, by name.
+    await emit(privateLead, 'step.started', { stepId: 'read', tool: { name: 'read_file', server: 'otterflo' }, title: 'Read q4.md', input: { path: '/Finance/q4.md' } });
+    await eventually(async () => ((await t.db.query(`SELECT 1 FROM "run_roots" WHERE "run_id" = $1 AND "ref" = 'read'`, [privateLead])).rows.length ? true : undefined), 15_000);
+    expect(await shareCheck.check(privateLead, ['Sales'])).toEqual({
+      ask: true,
+      teams: [{ teamId: sales.id, name: 'Sales', tasks: 1, people: 1, folders: ['/Finance'], listed: [], dataSources: [], plugins: [] }],
+      words: "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.",
+    });
+    // Dana, on Finance, opens Finance, but not Sales or Marketing, which the chat only listed.
+    const forFinance = await shareCheck.check(privateLead, ['Finance']);
+    expect(forFinance).toMatchObject({
+      ask: true,
+      words: "This chat listed the workspace's folders, including some Finance can't open. Everyone on Finance will see this task and what the agent does on it.",
+    });
+    expect([...forFinance.teams[0].listed].sort()).toEqual(['/Marketing', '/Sales']);
+    await alex.agent.post(`/v1/runs/${privateLead}/stop`).expect(202);
   });
 });

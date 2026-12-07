@@ -218,7 +218,7 @@ runs the unit tests, with fakes for Docker, the API, storage and the models. The
 OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker
 ```
 
-Claude Code's own subagents ([contracts/agent-swarms.md](../../contracts/agent-swarms.md), "An agent's own subagents inside one run", the check) run in its image (`make sandbox-image-claude-code`) against a scripted model started in the same sandbox: with the runner's managed settings `Agent`, `Workflow` and `SendMessage` are refused; with `Agent` allowed and the later settings, a managed deny holds inside the subagent, and it prints what it found, such as whether the turn waited for the subagent:
+Claude Code's own subagents ([contracts/agent-swarms.md](../../contracts/agent-swarms.md), "An agent's own subagents inside one run", the check) run in its image (`make sandbox-image-claude-code`) against a scripted model started in the same sandbox: with the runner's managed settings `Agent`, `Workflow`, `SendMessage` and `EnterWorktree` are refused (in a git repo, where `EnterWorktree` makes a worktree once the deny is lifted); with `Agent` allowed and the later settings, a managed deny holds inside the subagent, and it prints what it found, such as whether the turn waited for the subagent:
 
 ```sh
 OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test claude_subagents -- --nocapture

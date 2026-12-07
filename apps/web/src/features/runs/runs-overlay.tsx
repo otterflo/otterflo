@@ -1,4 +1,4 @@
-import { useParams } from "@tanstack/react-router";
+import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef } from "react";
 import {
   AlertDialog,
@@ -13,6 +13,7 @@ import {
 import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { idFromSlug } from "@/lib/links";
+import { inlinePlainText } from "@/lib/markdown/inline";
 import { chatsApi } from "@/features/chats/api";
 import { emptyRunState, withRun } from "@/features/chats/run-state";
 import { useRunsStore } from "@/features/chats/use-runs";
@@ -84,6 +85,7 @@ function RunEndNotices() {
   const running = useRunning();
   const review = useToReview();
   const actions = useReviewActions();
+  const navigate = useNavigate();
   const params = useParams({ strict: false }) as { chat?: string; taskId?: string };
   const open = useRef({ chatId: null as string | null, taskId: null as string | null });
   open.current = { chatId: idFromSlug(params.chat), taskId: params.taskId ?? null };
@@ -96,8 +98,9 @@ function RunEndNotices() {
       open: (notice) => openRunSheet({ runId: notice.runId, title: notice.runTitle, ...(notice.path ? { path: notice.path } : {}) }),
       keepAll: (files) => actions.keepAll(files),
       rewindAll: (files) => void actions.rewindAll(files),
+      go: (path) => void navigate({ href: path }),
     });
-  }, [actions]);
+  }, [actions, navigate]);
   useEffect(() => () => setRunEndToastActions(null), []);
   useEffect(() => {
     const waiting = new Map<string, readonly ReviewFile[]>();
@@ -119,7 +122,8 @@ function RunEndNotices() {
     const permission = typeof Notification === "undefined" ? null : Notification.permission;
     if (notifiesSystem({ hidden, permission })) {
       try {
-        const shown = new Notification(notice.title, { body: notice.reason ?? "", tag: `run-end:${notice.runId}` });
+        // A notification shows plain text: the run's words without their Markdown.
+        const shown = new Notification(notice.title, { body: inlinePlainText(notice.reason ?? ""), tag: `run-end:${notice.runId}` });
         shown.onclick = () => {
           window.focus();
           openRunSheet({ runId: notice.runId, title: notice.runTitle, ...(notice.path ? { path: notice.path } : {}) });

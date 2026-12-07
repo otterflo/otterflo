@@ -10,6 +10,7 @@ import { useRun } from "@/features/chats/use-runs";
 import { runKeys } from "@/features/runs/api";
 import { fixTitle } from "@/features/runs/running";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
+import { SummaryText } from "@/features/runs/summary-text";
 import { useFixAllowed, useStartFix } from "./api";
 import { busyRunOf, fixKey, type FixState, outcomeOf, rememberedFix, rememberFix } from "./fix-state";
 
@@ -44,7 +45,9 @@ export function FixWithAgentView({
     return (
       <p role="status" className={cn("flex min-h-7 items-center gap-1.5 text-xs text-muted-foreground", className)}>
         <HugeiconsIcon icon={InformationCircleIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0" />
-        <span className="min-w-0">{state.sentence}</span>
+        <span className="min-w-0">
+          <SummaryText text={state.sentence} />
+        </span>
       </p>
     );
   }

@@ -10,7 +10,11 @@
 //! for, and what the last tool call answered.
 //!
 //! - **Now** (decided): with the runner's managed settings on the workspace's keys, `Agent`,
-//!   `Workflow` and `SendMessage` are refused: helpers are how a run fans out.
+//!   `Workflow` and `SendMessage` are refused: helpers are how a run fans out. So is
+//!   `EnterWorktree` (decided 2026-12-06), in a git repo where it would otherwise make a worktree
+//!   under `.claude/worktrees/` and move the session there: the run stays in the folder Otterflo
+//!   set up. The same settings without that deny are run too: there `EnterWorktree` makes the
+//!   worktree, so the deny is what keeps the run in its folder.
 //! - **Later** (recorded, for the decision to allow foreground subagents): with `Agent` allowed,
 //!   `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` and
 //!   `Agent(isolation:*)` denied, a managed deny holds inside the subagent, a repository's own
@@ -111,6 +115,23 @@ impl Claude {
             out.exit_code,
             format!("{}{}", out.stdout_text(), out.stderr),
         )
+    }
+
+    /// `/workspace`'s git worktrees (the repo's own included), and the folders under
+    /// `.claude/worktrees`, where `EnterWorktree` makes them.
+    async fn worktrees(&self) -> (u32, u32) {
+        let counted = self
+            .sh(
+                "echo \"$(git worktree list | wc -l) $(ls -A .claude/worktrees 2>/dev/null | wc -l)\"",
+                &[],
+                10,
+            )
+            .await
+            .1;
+        let mut counts = counted
+            .split_whitespace()
+            .map(|count| count.parse::<u32>().unwrap_or(0));
+        (counts.next().unwrap_or(0), counts.next().unwrap_or(0))
     }
 
     /// Runs Claude Code once (`claude -p`), with these managed settings and environment, against
@@ -270,7 +291,17 @@ async fn check(sandbox: Arc<dyn Sandbox>) {
         binary: found,
     };
 
-    // Now: the runner's managed settings refuse Claude Code's own subagents and messages.
+    // A git repo, where `EnterWorktree` could make a worktree.
+    let repo = claude
+        .sh(
+            "git init -q -b main . && git -c user.name='Alex Morgan' -c user.email=alex@acme.example commit -q --allow-empty -m 'First commit' && git worktree list",
+            &[],
+            30,
+        )
+        .await;
+    assert_eq!(repo.0, 0, "a git repo in /workspace: {}", repo.1);
+
+    // Now: the runner's managed settings refuse Claude Code's own subagents, messages and worktrees.
     let settings = runner_settings();
     let deny: Vec<&str> = settings["permissions"]["deny"]
         .as_array()
@@ -285,6 +316,7 @@ async fn check(sandbox: Arc<dyn Sandbox>) {
         { "name": "Agent", "input": { "description": "Fix the docs", "prompt": "Fix README.md.", "subagent_type": "general-purpose" } },
         { "name": "Workflow", "input": { "description": "Many at once", "prompt": "Fix everything." } },
         { "name": "SendMessage", "input": { "to": "team-lead", "message": "What this run read.", "summary": "A probe" } },
+        { "name": "EnterWorktree", "input": { "name": "probe" } },
     ] });
     let entries = claude.run("deny", &settings, &plan, &[]).await;
     eprintln!("deny: {}", serde_json::to_string_pretty(&entries).unwrap());
@@ -310,6 +342,47 @@ async fn check(sandbox: Arc<dyn Sandbox>) {
             .all(|entry| entry["error"] == json!(true)),
         "every call of the plan was refused: {entries:?}"
     );
+    // The run stayed in its folder: the repo has its one worktree, and none was made.
+    assert_eq!(claude.worktrees().await, (1, 0), "no worktree was made");
+
+    // The same settings without the worktree deny, with `EnterWorktree` allowed, from the repo's
+    // HEAD: what the deny keeps from happening.
+    let mut open = runner_settings();
+    open["permissions"]["deny"] = json!(
+        deny.iter()
+            .filter(|rule| **rule != "EnterWorktree")
+            .map(|rule| rule.to_string())
+            .collect::<Vec<_>>()
+    );
+    open["permissions"]["allow"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("EnterWorktree"));
+    open["worktree"] = json!({ "baseRef": "head" });
+    let plan = json!({ "main": [{ "name": "EnterWorktree", "input": { "name": "probe" } }] });
+    let entries = claude.run("worktree", &open, &plan, &[]).await;
+    let (listed, made) = claude.worktrees().await;
+    eprintln!(
+        "worktree, without the deny: offered {}, worktrees in the repo {listed}, made under .claude/worktrees {made}, the call answered {}",
+        offered(&entries, "EnterWorktree"),
+        entries
+            .iter()
+            .find(|entry| entry["results"].as_u64() == Some(1))
+            .map(|entry| entry["last"].clone())
+            .unwrap_or(Value::Null)
+    );
+    assert_eq!(
+        (listed, made),
+        (2, 1),
+        "without the deny, EnterWorktree makes a worktree under .claude/worktrees"
+    );
+    claude
+        .sh(
+            "git worktree remove --force .claude/worktrees/probe 2>/dev/null; rm -rf .claude; git worktree prune",
+            &[],
+            10,
+        )
+        .await;
 
     // Later: Agent allowed, foreground only, with the run's own denies inside the subagent.
     let mut later = runner_settings();

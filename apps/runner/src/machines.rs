@@ -655,18 +655,29 @@ pub fn finish_env(run_id: &str, env: &mut BTreeMap<String, String>) {
     }
 }
 
+/// Claude Code's own features that runs on the workspace's keys deny
+/// (`agents::CLAUDE_SUBAGENT_TOOLS`) and a machine run keeps, on the person's plan: its subagents
+/// (`Agent`, `Workflow`) and its worktrees (`EnterWorktree`, with `ExitWorktree`, which no run
+/// denies).
+const PERSONS_OWN_TOOLS: [&str; 3] = ["Agent", "Workflow", "EnterWorktree"];
+
 /// A machine run's managed settings (`agents.rs`): the run's rules, plus Claude Code's own file
 /// tools kept from the config folder, and cross-session messages off (`SendMessage`, and
 /// `ListAgents`, which finds the person's other sessions), which could carry one conversation
-/// into another box ("Hardening"). Its own subagents (`Agent`, `Workflow`) stay
+/// into another box ("Hardening"). Its own subagents and worktrees (`PERSONS_OWN_TOOLS`) stay
 /// on, on the person's plan, though runs on the workspace's keys deny them
-/// (contracts/agent-swarms.md, "An agent's own subagents inside one run").
+/// (contracts/agent-swarms.md, "An agent's own subagents inside one run"; contracts/agent-runs.md,
+/// "A coding agent's run").
 pub fn harden_settings(settings: &mut Value) {
     let deny = settings
         .pointer_mut("/permissions/deny")
         .and_then(Value::as_array_mut);
     if let Some(deny) = deny {
-        deny.retain(|rule| !matches!(rule.as_str(), Some("Agent" | "Workflow")));
+        deny.retain(|rule| {
+            !rule
+                .as_str()
+                .is_some_and(|rule| PERSONS_OWN_TOOLS.contains(&rule))
+        });
         for rule in [
             format!("Read(/{}/**)", machine_box::CLAUDE_CONFIG),
             format!("Edit(/{}/**)", machine_box::CLAUDE_CONFIG),
@@ -1888,7 +1899,8 @@ mod tests {
     fn hardens_a_machine_runs_settings() {
         let mut settings =
             crate::agents::claude_managed_settings(&crate::rules::Rules::new(), &["otterflo"]);
-        // Runs on the workspace's keys deny Claude Code's own subagents (contracts/agent-swarms.md).
+        // Runs on the workspace's keys deny Claude Code's own subagents (contracts/agent-swarms.md)
+        // and its worktrees (contracts/agent-runs.md).
         for tool in crate::agents::CLAUDE_SUBAGENT_TOOLS {
             assert!(
                 settings["permissions"]["deny"]
@@ -1917,8 +1929,13 @@ mod tests {
                 "{rule} once"
             );
         }
-        // Subagents stay Claude Code's own feature on the person's plan.
-        assert!(!deny.contains(&"Agent") && !deny.contains(&"Workflow"));
+        // Subagents and worktrees stay Claude Code's own features on the person's plan; leaving a
+        // worktree was never denied.
+        for tool in ["Agent", "Workflow", "EnterWorktree", "ExitWorktree"] {
+            assert!(!deny.contains(&tool), "{tool} stays on");
+        }
+        // The rest of the run's denies hold.
+        assert!(deny.contains(&"AskUserQuestion"));
     }
 
     #[test]

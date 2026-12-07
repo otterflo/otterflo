@@ -20,6 +20,7 @@ import { chatsListQuery } from "@/features/chats/api";
 import type { RunState } from "@/features/chats/run-state";
 import { isActiveRunStatus } from "@/features/chats/run-types";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
+import { summaryLinkParts } from "@/features/runs/summary-text";
 import { useLeadAgents } from "./api";
 import { liveRows } from "./events";
 import { endedCount, hiddenReportsText, leadReports, NO_REPORTS, reportHeading, reportToggleLabel, type AgentReport, type LeadReports } from "./reports";
@@ -108,7 +109,11 @@ export function ReportsFold({ reports }: { reports: readonly AgentReport[] }) {
             <span className={report.status === "failed" ? "text-destructive" : undefined}>{reportHeading(report, index, reports.length)}</span>
             <span>· {clockTime(report.at)}</span>
           </span>
-          <Markdown text={report.text} className="max-h-60 gap-1.5 overflow-y-auto text-xs leading-4 [overflow-wrap:anywhere] [&_p]:whitespace-pre-line" />
+          <Markdown
+            text={report.text}
+            components={summaryLinkParts}
+            className="max-h-60 gap-1.5 overflow-y-auto text-xs leading-4 [overflow-wrap:anywhere] [&_p]:whitespace-pre-line"
+          />
         </div>
       ))}
     </div>

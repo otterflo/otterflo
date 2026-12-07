@@ -53,6 +53,7 @@ import { PlanLine, WorkLineView } from "./work-line";
 import { planText, runPieces, runStatusLine } from "./work-lines";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
+import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
 import { startPieceIndex } from "@/features/swarms/reports";
 
@@ -468,12 +469,18 @@ function RunEnd({
       {end.stopped ? (
         <p className="flex items-center gap-2 text-xs text-muted-foreground">
           <RunStatusIcon status="stopped" />
-          <span>{stoppedLine(run, viewerId)}</span>
+          <span>
+            <SummaryText text={stoppedLine(run, viewerId)} />
+          </span>
         </p>
       ) : null}
       {/* A budget stopped it: its person can ask to carry on (features/spend, W44). */}
       {end.stopped ? <BudgetStopNotice runId={run.runId} summary={run.summary} startedBy={run.run?.startedBy.userId} viewerId={viewerId} /> : null}
-      {end.summary ? <p className="text-sm leading-5 text-foreground">{end.summary}</p> : null}
+      {end.summary ? (
+        <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
+          <SummaryText text={end.summary} />
+        </p>
+      ) : null}
       {end.conflicts.length > 0 ? (
         <p className="flex items-start gap-2 text-xs text-warning">
           <HugeiconsIcon icon={Alert02Icon} strokeWidth={1.75} aria-hidden className="mt-px size-3.5 shrink-0" />

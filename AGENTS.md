@@ -40,7 +40,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 | The API's live Otterflo Cloud clients against the cloud's contract stack (opt-in: `make contract-up` in otterflo-cloud first; mock providers and fakes only, never a provider, a model or GitHub) | `make contract` (`docs/development.md`, "Contract tests with Otterflo Cloud") |
 | The built-in agent's image over ACP (needs the image) | `pnpm --filter @otterflo/agent test:image` |
 | The runner with real sandboxes (needs Docker), the registry proxy included: installs from an internal network, and nothing else reached | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test docker` |
-| Claude Code's own subagents with the runner's managed settings, in its image against a scripted model (needs Docker and the image; no model call) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test claude_subagents -- --nocapture` |
+| Claude Code's own subagents and worktrees with the runner's managed settings, in its image against a scripted model (needs Docker and the image; no model call) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test claude_subagents -- --nocapture` |
 | Dependency caches with real sandboxes (needs Docker; reaches npm's registry) | `OTTERFLO_RUNNER_DOCKER=1 cargo test -p otterflo-runner --test dep_cache -- --nocapture --test-threads=1` |
 | The runner on E2B (opt-in: E2B time, temporary tunnels) | `apps/runner/scripts/e2b-spike.sh` (`apps/runner/README.md`, "Tests") |
 | The lazy workspace view with real FUSE mounts (a throwaway container with `/dev/fuse`) | `crates/otterflo-fuse/README.md`, "Mount tests" |

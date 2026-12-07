@@ -63,6 +63,8 @@
   --color-tint-foreground: var(--tint-foreground);
   /* A selected row with keyboard focus: one shade from the tint. */
   --color-tint-hover: var(--tint-hover);
+  /* The halftone sea while an agent works: the brand indigo in every color theme, never a theme's accent. */
+  --color-sea: var(--sea);
   /* Agent activity only: the dot and spinner, content an agent changed, text about agents. */
   --color-agent: var(--agent);
   --color-agent-tint: var(--agent-tint);
@@ -174,6 +176,13 @@
   --tint: #f0ecfe;
   --tint-foreground: #4a12e0;
   --tint-hover: #e4dcfd;
+  /*
+   * "An agent is working": the halftone sea's dots, and the dot screen on layers an agent writes on
+   * a design (the halftone build). Otterflo's indigo in every color theme (themes.css never sets
+   * them), so the signal looks the same everywhere.
+   */
+  --sea: #4a12e0;
+  --sea-build: #4a12e0;
   /* Agent activity is orange: dots and spinners, the tint on changed content, and its text. */
   --agent: #ea580c;
   --agent-tint: #fff3ea;
@@ -267,6 +276,8 @@
   --tint: #212538;
   --tint-foreground: #a4bbff;
   --tint-hover: #2b3150;
+  --sea: #a4bbff;
+  --sea-build: #5437eb;
   --agent: #ff8a3d;
   --agent-tint: #2b2019;
   --agent-foreground: #ff8a3d;
