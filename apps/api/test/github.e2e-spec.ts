@@ -317,7 +317,7 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
         baseBranch: 'main',
         pushedSha: 'c'.repeat(40),
         pushedAt: expect.any(String),
-        pullRequest: { number: 1, url: 'https://github.com/acme/app/pull/1', title: 'ENG-1 Fix the login page', state: 'open', draft: false, headSha: 'a'.repeat(40), mergedAt: null },
+        pullRequest: { number: 1, url: 'https://github.com/acme/app/pull/1', title: 'ENG-1 Fix the login page', state: 'open', draft: false, headSha: fake.repos.get('acme/app')!.branches.get(BRANCH)!.sha, mergedAt: null },
         // contracts/github.md, "Reads": the fake's branch is one commit ahead, with no checks yet.
         commitsAhead: 1,
         checks: [],
@@ -552,7 +552,11 @@ describe('GitHub: repos mounted in the tree, task runs, pull requests and webhoo
 
       const listed = body(await call('list_pull_requests', { repo: 'acme/lib', branch: 'feature/faster' }));
       expect(listed.pullRequests).toEqual([expect.objectContaining({ number: opened.number, title: 'Faster pages', branch: 'feature/faster', state: 'open' })]);
-      expect(body(await call('get_pull_request', { repo: 'acme/lib', number: opened.number }))).toMatchObject({ number: opened.number, checks: [] });
+      // Its checks are its branch's head's: the one set above.
+      expect(body(await call('get_pull_request', { repo: 'acme/lib', number: opened.number }))).toMatchObject({
+        number: opened.number,
+        checks: [{ name: 'test', status: 'completed', conclusion: 'success', url: null, completedAt: null }],
+      });
 
       expect(body(await call('comment_on_pull_request', { repo: 'acme/lib', number: opened.number, body: 'Ready for review.' }))).toEqual({
         repo: 'acme/lib',
