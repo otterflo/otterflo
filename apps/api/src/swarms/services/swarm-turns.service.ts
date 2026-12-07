@@ -110,7 +110,8 @@ export class SwarmTurnsService implements OnModuleInit {
   /** The decision for a run at work, inside the transaction. */
   private async decide(tx: EntityManager, run: Run, input: TurnEndedInput, at: Date): Promise<{ answer: TurnAnswer; effects: TurnEffects | null }> {
     // A helper's messages from its lead come first.
-    const helperRow = run.swarmId ? await tx.findOne(SwarmHelper, { where: { runId: run.id } }) : null;
+    // Its helper by the run's own swarm and task: a run a move started before its row names it is the helper's too.
+    const helperRow = run.swarmId && run.taskId ? await tx.findOne(SwarmHelper, { where: { swarmId: run.swarmId, taskId: run.taskId } }) : null;
     const messages = helperRow ? await tx.find(SwarmMessage, { where: { helperId: helperRow.id, deliveredAt: IsNull() }, order: { createdAt: 'ASC' } }) : [];
     const swarm = await tx.findOne(Swarm, { where: { leadRunId: run.id }, lock: { mode: 'pessimistic_write' } });
     const helpers = swarm ? await tx.find(SwarmHelper, { where: { swarmId: swarm.id }, order: { position: 'ASC' } }) : [];
@@ -253,7 +254,8 @@ export class SwarmTurnsService implements OnModuleInit {
     const routineMax = run.routineId ? await this.routineLimits.maxHelpers(run.routineId) : null;
     const canStartHelpers = canLead(run, settings, routineMax) === null;
     const [helperRow, swarm] = await Promise.all([
-      run.swarmId ? this.dataSource.getRepository(SwarmHelper).findOne({ where: { runId: run.id } }) : Promise.resolve(null),
+      // By the run's own swarm and task, so a run started before its helper's row names it (a move's) still gets its scope.
+      run.swarmId && run.taskId ? this.dataSource.getRepository(SwarmHelper).findOne({ where: { swarmId: run.swarmId, taskId: run.taskId } }) : Promise.resolve(null),
       this.dataSource.getRepository(Swarm).findOne({ where: { leadRunId: run.id } }),
     ]);
     if (!helperRow && !swarm && !canStartHelpers) return null;

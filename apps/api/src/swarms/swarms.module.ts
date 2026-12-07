@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { MoveCarryService } from './services/move-carry.service.js';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AgentSettingsModule } from '../agent-settings/agent-settings.module.js';
 import { MachinesModule } from '../machines/machines.module.js';
@@ -69,6 +70,7 @@ import { MyFilesModule } from '../my-files/my-files.module.js';
   ],
   controllers: [RunHelpersController, SwarmsController, SwarmTurnsInternalController, SwarmTurnsRemoteController],
   providers: [
+    MoveCarryService,
     SwarmsService,
     SwarmTurnsService,
     SwarmSweepService,
@@ -84,6 +86,6 @@ import { MyFilesModule } from '../my-files/my-files.module.js';
     // Reports as posts: a chat lead's agents report in its chat (contracts/agent-swarms.md, "A lead that stays").
     ReportPostsService,
   ],
-  exports: [SwarmsService, SwarmTurnsService, RoutineHelperLimits, HelperRepoResults, TurnCards, HelperToolsService, StandingLeadsService, SwarmViewsService],
+  exports: [MoveCarryService, SwarmsService, SwarmTurnsService, RoutineHelperLimits, HelperRepoResults, TurnCards, HelperToolsService, StandingLeadsService, SwarmViewsService],
 })
 export class SwarmsModule {}

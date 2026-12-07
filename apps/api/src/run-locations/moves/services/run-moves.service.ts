@@ -16,6 +16,7 @@ import type { StartTaskRunDto } from '../../../runs/dto/task-runs.dto.js';
 import type { Run } from '../../../runs/entities/run.entity.js';
 import { isActiveStatus, type RunModel, type RunWhere } from '../../../runs/lib/run-types.js';
 import { RunsService } from '../../../runs/services/runs.service.js';
+import { type MoveCarry, MoveCarryService } from '../../../swarms/services/move-carry.service.js';
 import { TaskRunsService } from '../../../runs/services/task-runs.service.js';
 import type { InboxRunPlaceDto } from '../../dto/run-locations.dto.js';
 import type { MovedRunsDto } from '../dto/run-moves.dto.js';
@@ -81,6 +82,7 @@ export class RunMovesService {
     private readonly agentSettings: AgentSettingsService,
     private readonly providers: ModelProvidersService,
     private readonly access: WorkspaceAccessService,
+    private readonly carry: MoveCarryService,
   ) {}
 
   async move(actor: Actor, runId: string, where: string, options: MoveOptions = {}): Promise<RunDto> {
@@ -91,6 +93,8 @@ export class RunMovesService {
     if (run.finishedAt || !isActiveStatus(run.status) || !run.runnerId) throw conflict(NOT_WAITING_FOR_A_PLACE);
     const target = parseWhere(where);
     if (!target) throw invalid(`You can't send this run to ${where}.`);
+    // An agent another run started never reaches a person's own place (contracts/run-locations.md, "Guards").
+    this.carry.checkPlace(run, target.kind);
     // A person's cloud machine (contracts/agent-runs.md, "Which runs"): as a start, never a routine's run.
     if (target.kind === 'machine' && run.routineId) throw forbidden(ROUTINES_NEVER_ON_A_PLAN);
     const from = await this.currentPlace(run);
@@ -106,6 +110,9 @@ export class RunMovesService {
     const model = await this.modelFor(run, place, from.location.name);
     const cost = placementCost(from.location.billing, place.billing, overage);
     const summary = summarize(await this.handoffEvents(run.id));
+    // A helper the move can't carry stops instead, before anything else changes (contracts/agent-swarms.md, "Where helpers run").
+    const planned = await this.carry.of(run);
+    if ('cannot' in planned) return this.carry.stopInstead(actor, run, place.name, planned.cannot);
     // A place that can still answer (a server, an awake Mac) saves the code first: it commits and
     // pushes the conversation's branches, then ends the run (contracts/github.md, "Moving keeps
     // the code"). An away place can't: its stop is a plain one.
@@ -116,23 +123,43 @@ export class RunMovesService {
     const note = handoffNote({ agentName: run.agent.name, fromName: from.location.name, reason: from.reason, summary, code: code?.note ?? null });
     const startWhere = (place.kind === 'cloud' ? undefined : place.where) as RunWhere | undefined;
     let created: RunDto;
-    if (run.kind === 'task' && run.taskId) {
-      const input: StartTaskRunDto = { agent: run.agent.id, ...(model ? { model } : {}), mode: run.mode, ...(startWhere ? { where: startWhere } : {}) };
-      created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, { extraInstruction: note });
-    } else {
-      if (!run.chatId) throw conflict(NOT_WAITING_FOR_A_PLACE);
-      created = await this.runs.start({
-        workspaceId: run.workspaceId,
-        kind: 'chat',
-        startedBy: actor,
-        instruction: `${run.instruction}\n\n${note}`,
-        agent: run.agent.id,
-        model,
-        mode: run.mode,
-        chatId: run.chatId,
-        messageId: run.messageId,
-        where: startWhere ?? null,
-      });
+    let carried: MoveCarry | null = null;
+    try {
+      // Read again now the old run stopped: a helper's slice counts its whole spend, and its next slice is reserved.
+      carried = await this.carry.afterStop(run, place.name);
+      if (run.kind === 'task' && run.taskId) {
+        const input: StartTaskRunDto = { agent: run.agent.id, ...(model ? { model } : {}), mode: run.mode, budget: carried.budget, ...(startWhere ? { where: startWhere } : {}) };
+        created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
+          extraInstruction: note,
+          ...(carried.routine ? { routine: carried.routine } : {}),
+          ...(carried.ownFolderOnly ? { ownFolderOnly: true } : {}),
+          ...(carried.tree ? { helper: carried.tree } : {}),
+        });
+      } else {
+        if (!run.chatId) throw conflict(NOT_WAITING_FOR_A_PLACE);
+        created = await this.runs.start({
+          workspaceId: run.workspaceId,
+          kind: 'chat',
+          startedBy: actor,
+          instruction: `${run.instruction}\n\n${note}`,
+          agent: run.agent.id,
+          model,
+          budget: carried.budget,
+          mode: run.mode,
+          chatId: run.chatId,
+          messageId: run.messageId,
+          where: startWhere ?? null,
+          routine: carried.routine,
+          writeScope: carried.writeScope,
+          myFiles: carried.myFiles,
+        });
+      }
+    } catch (error) {
+      await this.carry.failed(run, carried);
+      throw error;
+    }
+    await this.carry.started(actor, run, created);
+    if (run.kind !== 'task' || !run.taskId) {
       // The message now names the run that answers it, so the chat shows the new run there.
       if (run.messageId) {
         await this.dataSource.query(`UPDATE "chat_messages" SET "run_id" = $1 WHERE "id" = $2 AND "run_id" = $3`, [created.id, run.messageId, run.id]);

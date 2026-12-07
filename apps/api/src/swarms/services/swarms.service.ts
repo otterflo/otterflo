@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises';
 import { Injectable, Logger, type OnModuleInit } from '@nestjs/common';
 import { InjectDataSource, InjectRepository } from '@nestjs/typeorm';
 import { type DataSource, In, type Repository } from 'typeorm';
@@ -42,6 +43,7 @@ import { canLead, typesOnly } from '../lib/leading.js';
 import { limitsFor } from '../lib/limits.js';
 import { type HelperPlan, type PlanSpot } from '../lib/plans.js';
 import { checkScope, firstOverlap, heldBy } from '../lib/scope.js';
+import { isRunOfHelper, MOVE_GRACE_MS, MOVE_STOPPER, moveOfHelper } from '../lib/moves.js';
 import { planSlices, spentOfRun } from '../lib/slices.js';
 import { HELPER_ENDED, HELPER_STARTED, HELPER_UPDATED, RUN_FOLLOW_UP } from '../lib/swarm-events.js';
 import {
@@ -95,6 +97,8 @@ export type { SwarmPool } from './swarm-views.service.js';
 
 /** Starts in one tree take turns on a Postgres advisory lock ("ofsw"), never across the leader's lock. */
 const SWARM_LOCK = 0x6f66_7377;
+/** How long a move waits for a helper's old run's spend to settle before it reserves the new run's slice. */
+const MOVE_SETTLE_WAIT_MS = 15_000;
 
 /**
  * A call waits this long at most for its tree's lock, then answers `busy` (contracts/agent-swarms.md,
@@ -449,11 +453,117 @@ export class SwarmsService implements OnModuleInit {
 
   // --- scopes --------------------------------------------------------------------------------------
 
-  /** A helper run's scope, for its writes through the MCP tools; null for a run that isn't a helper going. */
-  async scopeOf(runId: string): Promise<HelperScope | null> {
-    if (!isUuid(runId)) return null;
-    const row = await this.helpers.findOneBy({ runId });
-    return row && !isEndedHelper(row.state) ? row.scope : null;
+  /**
+   * A helper run's scope, for its writes through the MCP tools; null for a run that isn't a helper's.
+   * Found by the run's own swarm and task, so a run a move (or a start) made before its helper's row
+   * names it is held to it too, and kept after the helper ended: a helper's run never writes unscoped.
+   */
+  async scopeOf(run: Pick<Run, 'id' | 'swarmId' | 'taskId'>): Promise<HelperScope | null> {
+    return (await this.helperRowOfRun(run))?.scope ?? null;
+  }
+
+  /** The helper a run belongs to (lib/moves.ts, `isRunOfHelper`); null for a run that isn't a helper's. */
+  async helperRowOfRun(run: Pick<Run, 'id' | 'swarmId' | 'taskId'>): Promise<SwarmHelper | null> {
+    if (!run.swarmId || !isUuid(run.swarmId) || !isUuid(run.id)) return null;
+    const byRun = await this.helpers.findOneBy({ runId: run.id });
+    if (byRun) return byRun;
+    return run.taskId ? this.helpers.findOne({ where: { swarmId: run.swarmId, taskId: run.taskId } }) : null;
+  }
+
+  // --- moves (contracts/agent-swarms.md, "Where helpers run": a moved helper stays in its tree) -----
+
+  /**
+   * What a helper's run carries to its next place: its place in the tree and what its slice has left;
+   * or why it can't move (then it stops instead). Null for a run that isn't a helper's.
+   */
+  async moveOf(run: Run, now = new Date()): Promise<{ tree: RunTree; budget: RunBudget } | { cannot: string } | null> {
+    if (!run.swarmId) return null;
+    const row = await this.helperRowOfRun(run);
+    if (!row || isEndedHelper(row.state) || row.runId !== run.id) return { cannot: 'it ended for the run that started it' };
+    const carried = moveOfHelper(row, run, now);
+    if ('cannot' in carried) return carried;
+    return { tree: { parentRunId: run.parentRunId, rootRunId: run.rootRunId, depth: run.depth, swarmId: run.swarmId }, budget: carried.budget };
+  }
+
+  /**
+   * A helper's run moved: the helper's newest run is the new one, its old run's spend is kept, and
+   * its slice is what it left, so its lead's pool doesn't change. False when the helper ended
+   * meanwhile (its lead stopped it): then the new run must stop.
+   */
+  async helperMoved(oldRunId: string, newRunId: string): Promise<boolean> {
+    const old = await this.runRows.findOneBy({ id: oldRunId });
+    const row = old ? await this.helperRowOfRun(old) : null;
+    if (!old || !row) return false;
+    const moved = await this.dataSource.transaction(async (tx) => {
+      await tx.query('SELECT 1 FROM "swarms" WHERE "id" = $1 FOR UPDATE', [row.swarmId]);
+      const current = await tx.findOne(SwarmHelper, { where: { id: row.id } });
+      if (!current || current.runId !== oldRunId || isEndedHelper(current.state)) return false;
+      const carried = moveOfHelper(current, old, new Date());
+      const spent = 'cannot' in carried ? sliceAsSpentOf(current.slice) : carried.spent;
+      await tx.update(
+        SwarmHelper,
+        { id: row.id },
+        {
+          runId: newRunId,
+          runIds: [...(current.runIds ?? []), newRunId],
+          spent: { costCents: (current.spent?.costCents ?? 0) + spent.costCents, minutes: (current.spent?.minutes ?? 0) + spent.minutes },
+          slice: 'cannot' in carried ? { maxCostCents: 0, maxMinutes: 0 } : carried.budget,
+        },
+      );
+      return true;
+    });
+    if (!moved) return false;
+    const swarm = await this.swarms.findOneBy({ id: row.swarmId });
+    const fresh = await this.helpers.findOneByOrFail({ id: row.id });
+    if (swarm) await this.leadEvent(swarm, HELPER_UPDATED, { helper: (await this.views.views([fresh]))[0] });
+    return true;
+  }
+
+  /**
+   * A moved helper's next slice, reserved from its lead's pool once its old run settled (the settle
+   * gives the old slice back and counts what it spent). False when it doesn't fit.
+   */
+  async reserveMove(old: Run, budget: RunBudget): Promise<boolean> {
+    const swarm = old.swarmId ? await this.swarms.findOneBy({ id: old.swarmId }) : null;
+    if (!swarm?.leadRunId) return true;
+    const deadline = Date.now() + MOVE_SETTLE_WAIT_MS;
+    while (Date.now() < deadline) {
+      const rows: Array<{ settled_at: Date | null }> = await this.dataSource.query(`SELECT "settled_at" FROM "run_spend" WHERE "run_id" = $1`, [old.id]);
+      if (!rows[0] || rows[0].settled_at) break;
+      await sleep(100);
+    }
+    return (await this.ledger.reserve(swarm.leadRunId, sliceCents([budget]))).reserved;
+  }
+
+  /** Gives back a moved helper's next slice when its run couldn't start. */
+  async unreserveMove(old: Run, budget: RunBudget): Promise<void> {
+    const swarm = old.swarmId ? await this.swarms.findOneBy({ id: old.swarmId }) : null;
+    await this.unreserve(swarm?.leadRunId ?? null, [budget]);
+  }
+
+  /** A helper a move stopped and couldn't carry on: it ends as stopped by its move, and its lead hears. */
+  async helperNotMoved(runId: string): Promise<void> {
+    const run = await this.runRows.findOneBy({ id: runId });
+    const row = run ? await this.helperRowOfRun(run) : null;
+    if (!run || !row || isEndedHelper(row.state)) return;
+    await this.helpers.update({ id: row.id }, { stoppedBy: MOVE_STOPPER });
+    if (run.finishedAt) await this.helperEnded({ ...row, stoppedBy: MOVE_STOPPER }, run.id, { afterMove: true });
+  }
+
+  /** Marks a helper a move can't carry as stopped by its move, before its run is stopped: its lead may start it again. */
+  async stoppingForMove(run: Run): Promise<void> {
+    const row = await this.helperRowOfRun(run);
+    if (row && !isEndedHelper(row.state) && row.runId === run.id) await this.helpers.update({ id: row.id }, { stoppedBy: MOVE_STOPPER });
+  }
+
+  /** Whether a helper's run was stopped by a move that carries it on, and lately enough that the move may still be at work. */
+  private async movingOn(run: Run, now = new Date()): Promise<boolean> {
+    if (run.status !== 'stopped' || !run.finishedAt || now.getTime() - new Date(run.finishedAt).getTime() > MOVE_GRACE_MS) return false;
+    const rows: unknown[] = await this.dataSource.query(
+      `SELECT 1 FROM "run_events" WHERE "run_id" = $1 AND "type" = 'run.stopped' AND "data"->>'reason' = 'moved' LIMIT 1`,
+      [run.id],
+    );
+    return rows.length > 0;
   }
 
   /** The working helper whose scope holds `path`, so a lead's own write there answers `scope_held`. */
@@ -1102,9 +1212,11 @@ export class SwarmsService implements OnModuleInit {
   }
 
   /** A helper's run ended: its result and spend are kept, its lead hears, and the next pending one starts. */
-  async helperEnded(row: SwarmHelper, runId: string): Promise<void> {
+  async helperEnded(row: SwarmHelper, runId: string, options: { afterMove?: boolean } = {}): Promise<void> {
     const run = await this.runRows.findOneBy({ id: runId });
     if (!run || !run.finishedAt) return;
+    // Moved: the move carries the helper on in a new run (helperMoved), or ends it (helperNotMoved).
+    if (!options.afterMove && (await this.movingOn(run))) return;
     const status = run.status === 'finished' || run.status === 'failed' || run.status === 'stopped' ? run.status : 'failed';
     const result = await this.resultOf(row, run, status);
     const minutes = run.startedAt ? (new Date(run.finishedAt).getTime() - new Date(run.startedAt).getTime()) / 60_000 : 0;
@@ -1277,7 +1389,7 @@ export class SwarmsService implements OnModuleInit {
         }
       }
       if (run.swarmId) {
-        const row = (rows.get(run.swarmId) ?? []).find((candidate) => (candidate.runIds ?? []).includes(run.id));
+        const row = (rows.get(run.swarmId) ?? []).find((candidate) => isRunOfHelper(candidate, run));
         const lead = leads.get(run.swarmId);
         if (row && lead) {
           fields.helper = {
@@ -1286,7 +1398,7 @@ export class SwarmsService implements OnModuleInit {
             scope: row.scope,
             combine: row.combine,
             slice: row.slice,
-            attempt: (row.runIds ?? []).indexOf(run.id) + 1,
+            attempt: Math.max(1, (row.runIds ?? []).indexOf(run.id) + 1),
           };
         }
       }
@@ -1640,3 +1752,7 @@ function shortResult(result: HelperResult): { status: HelperResult['status']; su
   return { status: result.status, summary: result.summary ?? result.error, changedFiles: result.changedFiles, conflicts: result.conflicts.map((conflict) => conflict.path) };
 }
 
+/** A whole slice as spent: what a helper that moved with nothing left of it spent. */
+function sliceAsSpentOf(slice: RunBudget): { costCents: number; minutes: number } {
+  return { costCents: slice.maxCostCents, minutes: slice.maxMinutes };
+}
