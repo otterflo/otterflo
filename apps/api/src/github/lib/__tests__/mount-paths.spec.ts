@@ -34,6 +34,22 @@ describe('where a repo can be mounted', () => {
     expect(relativeTo('/Engineering/app', '/engineering/app')).toBe('');
   });
 
+  // The checkout's path a refusal names (repo-mounts.service.ts). Names compare as the workspace's do
+  // (repo-scope.ts nameKey), and some change length with their case or their form: the path is cut at
+  // whole names, never at the folder's length.
+  it('cuts a path inside a folder at whole names, whatever case and accents do to their length', () => {
+    expect(relativeTo('/Engineering/\u212ait/src', '/Engineering/kit')).toBe('src');
+    expect(relativeTo('/Engineering/kit/src', '/Engineering/\u212aIT')).toBe('src');
+    expect(relativeTo('/Teams/i\u0307stanbul/app', '/Teams/\u0130stanbul')).toBe('app');
+    expect(relativeTo('/Teams/\u0130stanbul/app', '/teams/i\u0307stanbul')).toBe('app');
+    expect(relativeTo('/Docs/cafe\u0301/menu', '/Docs/caf\u00e9')).toBe('menu');
+    expect(relativeTo('/Docs/Stra\u00dfe/app/', '/docs/STRASSE')).toBe('app');
+    expect(relativeTo('/Engineering/app/', '/engineering/APP')).toBe('');
+    // Not inside: no path.
+    expect(relativeTo('/Engineering/kite/src', '/Engineering/kit')).toBeNull();
+    expect(relativeTo('/Engineering', '/Engineering/kit')).toBeNull();
+  });
+
   it('takes repo names as GitHub writes them', () => {
     expect(isRepoName('acme/app')).toBe(true);
     expect(isRepoName('acme-labs/app.web_2')).toBe(true);

@@ -875,6 +875,18 @@ export class RunsService {
   }
 
   /**
+   * Stops the runs going on tasks whose files were deleted, as a person's Stop does, recorded as
+   * stopped by whoever deleted them: deleting a lead's task stops its tree, as deleting its chat
+   * does (contracts/agent-swarms.md, "Stopping"). Returns the runs it asked to stop.
+   */
+  async stopOnDeletedTasks(workspaceId: string, taskIds: readonly string[], by: PersonRef): Promise<string[]> {
+    if (!taskIds.length) return [];
+    const going = await this.runs.find({ where: { workspaceId, taskId: In([...taskIds]), status: In([...GOING_RUN_STATUSES]) } });
+    for (const run of going) await this.requestStop(run, by);
+    return going.map((run) => run.id);
+  }
+
+  /**
    * Stops the runs still at work in deleted chats, a batch at a time, as stopped by whoever deleted
    * each chat (Otterflo once that person is gone): the deleted-chats sweep, for a run a deletion
    * missed. Returns how many were asked to stop.

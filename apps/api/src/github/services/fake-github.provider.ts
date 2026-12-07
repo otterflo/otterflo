@@ -329,7 +329,8 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   ): Promise<PullInfo> {
     this.failing();
     const found = this.visible(link, repo);
-    if (!found.branches.has(input.head)) throw new ProviderError(422, 'GitHub answered 422: Validation Failed');
+    const head = found.branches.get(input.head);
+    if (!head) throw new ProviderError(422, 'GitHub answered 422: Validation Failed');
     const number = this.pulls.length + 1;
     const now = new Date().toISOString();
     const pull: FakePull = {
@@ -341,7 +342,8 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
       merged: false,
       mergedAt: null,
       headRef: input.head,
-      headSha: 'a'.repeat(40),
+      // Its branch's head, as GitHub's answer has it, so checks on that commit are its checks.
+      headSha: head.sha,
       baseRef: input.base,
       author: 'otterflo-fake[bot]',
       createdAt: now,

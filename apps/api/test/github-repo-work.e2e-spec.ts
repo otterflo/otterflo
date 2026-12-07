@@ -295,8 +295,8 @@ describe('GitHub: repo work in every conversation (e2e)', () => {
       alreadyOpen: true,
     });
 
-    // The strip shows it, watched, with its checks in one word.
-    fake.setChecks('acme/app', 'a'.repeat(40), [{ name: 'tests', status: 'in_progress', conclusion: null, url: null }]);
+    // The strip shows it, watched, with its checks in one word: those on its branch's head.
+    fake.setChecks('acme/app', chatBranch, [{ name: 'tests', status: 'in_progress', conclusion: null, url: null }]);
     const after = (await branches(chatId)).find((branch) => branch.repo === 'acme/app')!;
     expect(after.pullRequest).toEqual({ number: chatPull, url: opened.url, title: 'Tidy the styles', state: 'open', draft: false, checks: 'pending' });
     expect(after.watch).toEqual({ on: true, stoppedReason: null, wakes: 0, note: null });
