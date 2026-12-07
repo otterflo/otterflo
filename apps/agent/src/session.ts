@@ -4,7 +4,7 @@ import { Agent } from '@mastra/core/agent';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import { noopLogger } from '@mastra/core/logger';
 import { describeModelError } from './model.js';
-import { instructionsFor, messagesFor, POST_TOOL, type PromptImage } from './prompt.js';
+import { instructionsFor, type ModelMessage, messagesFor, POST_TOOL, type PromptImage } from './prompt.js';
 import { redactInput } from './redact.js';
 import type { RunFile } from './run-file.js';
 import { safeText } from './text.js';
@@ -24,6 +24,8 @@ export interface PromptOptions {
   text: string;
   /** The prompt's images, for a model that sees them. */
   images?: readonly PromptImage[];
+  /** The session's earlier prompts and answers (`turnMessages`): a later prompt goes on from them. */
+  turns?: readonly ModelMessage[];
   signal: AbortSignal;
   /** Sends one `session/update`'s `update`. */
   update(update: Record<string, unknown>): void;
@@ -33,6 +35,15 @@ export interface PromptOptions {
 
 /** A model call that failed; its message is plain text for the run's error. */
 export class ModelCallError extends Error {}
+
+/** How a prompt ended, and what it said and did, for the session's later prompts. */
+export interface PromptResult {
+  stopReason: StopReason;
+  /** The agent's text, its messages apart. */
+  said: string;
+  /** The titles of its steps, in order. */
+  steps: string[];
+}
 
 interface Chunk {
   type: string;
@@ -55,7 +66,7 @@ function approvalOf(result: unknown): string | null {
 }
 
 /** Runs the prompt and says why it stopped. Throws ModelCallError when a model call fails. */
-export async function runPrompt(options: PromptOptions): Promise<StopReason> {
+export async function runPrompt(options: PromptOptions): Promise<PromptResult> {
   const { file, tools, signal, update } = options;
   const agent = new Agent({
     id: 'otterflo',
@@ -70,6 +81,9 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
   const open = new Map<string, { tool: string; server: string }>();
   let messageId: string | null = null;
   let steps = 0;
+  // What it says and does, for the session's later prompts.
+  const said: string[] = [];
+  const titles: string[] = [];
   let lastReason = '';
   let error: unknown = null;
   let aborted = false;
@@ -89,7 +103,7 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
   };
 
   try {
-    const stream = await agent.stream(messagesFor(file, options.text, options.images), {
+    const stream = await agent.stream(messagesFor(file, options.text, options.images, options.turns), {
       toolsets: tools.toolsets,
       maxSteps: file.maxSteps,
       abortSignal: signal,
@@ -100,6 +114,8 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
         case 'text-delta': {
           const text = str(payload.text);
           if (!text) break;
+          if (!messageId) said.push('');
+          said[said.length - 1] += text;
           messageId ??= options.nextMessageId();
           update({ sessionUpdate: 'agent_message_chunk', messageId, content: { type: 'text', text: safeText(text) } });
           break;
@@ -119,10 +135,12 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
           const info = tools.info.get(name);
           const call = { tool: name, server: info?.server ?? '' };
           open.set(id, call);
+          const title = safeText(stepTitle(name, argsOf(payload), info?.title));
+          titles.push(title);
           update({
             sessionUpdate: 'tool_call',
             toolCallId: id,
-            title: safeText(stepTitle(name, argsOf(payload), info?.title)),
+            title,
             kind: toolKind(name, info?.readOnly ?? false),
             status: 'in_progress',
             rawInput: redactInput(argsOf(payload)),
@@ -172,10 +190,18 @@ export async function runPrompt(options: PromptOptions): Promise<StopReason> {
 
   const stopped = aborted || signal.aborted;
   for (const id of [...open.keys()]) finish(id, 'failed', stopped ? 'Stopped' : 'Did not finish');
-  if (stopped) return 'cancelled';
+  const ended = (stopReason: StopReason): PromptResult => ({
+    stopReason,
+    said: said
+      .map((text) => text.trim())
+      .filter(Boolean)
+      .join('\n\n'),
+    steps: titles,
+  });
+  if (stopped) return ended('cancelled');
   if (error) throw new ModelCallError(describeModelError(error, file.model));
-  if (lastReason === 'tool-calls' && steps >= file.maxSteps) return 'max_turn_requests';
-  if (lastReason === 'length') return 'max_tokens';
-  if (lastReason === 'content-filter') return 'refusal';
-  return 'end_turn';
+  if (lastReason === 'tool-calls' && steps >= file.maxSteps) return ended('max_turn_requests');
+  if (lastReason === 'length') return ended('max_tokens');
+  if (lastReason === 'content-filter') return ended('refusal');
+  return ended('end_turn');
 }

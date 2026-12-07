@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FIX_LINE, instructionsFor, LINK_LINE, messagesFor } from '../prompt.js';
+import { FIX_LINE, instructionsFor, LEAD_LINE, LINK_LINE, messagesFor, TURN_CHARS, turnMessages } from '../prompt.js';
 import { parseRunFile } from '../run-file.js';
 
 const file = (kind: 'chat' | 'task' | 'fix', posts?: boolean) =>
@@ -87,5 +87,45 @@ describe('the prompt', () => {
       { role: 'user', content: 'Sam Taylor: Shorter, please.' },
       { role: 'user', content: 'Now save it.' },
     ]);
+  });
+
+  it("puts the session's earlier turns after the chat and before the prompt", () => {
+    // contracts/builtin-agent.md, "session/prompt": a later prompt in the same session goes on from them.
+    const turns = turnMessages('Start helpers for the copy.', 'Started 2 helpers.', ['Start helpers', 'Wait for helpers']);
+    expect(turns).toEqual([
+      { role: 'user', content: 'Start helpers for the copy.' },
+      { role: 'assistant', content: 'Started 2 helpers.\n\nSteps: Start helpers, Wait for helpers' },
+    ]);
+    expect(messagesFor(file('chat'), 'Your helpers have news.', [], turns).slice(-3)).toEqual([
+      ...turns,
+      { role: 'user', content: 'Your helpers have news.' },
+    ]);
+    // A turn that said and did nothing leaves only its prompt; a long one is cut.
+    expect(turnMessages('Hello?', '  ', [])).toEqual([{ role: 'user', content: 'Hello?' }]);
+    expect(turnMessages('x', 'y'.repeat(TURN_CHARS + 50), [])[1]!.content.length).toBe(TURN_CHARS);
+  });
+
+  it("tells a lead how to start helpers, and a helper whose it is, what it may change and where its summary goes", () => {
+    // contracts/agent-swarms.md, "A helper's agent".
+    const now = new Date('2026-12-06T12:00:00Z');
+    const lead = { ...file('task'), swarm: { role: 'lead' as const, depth: 0, canStartHelpers: true, helper: null } };
+    expect(instructionsFor(lead, { now })).toContain(LEAD_LINE);
+    expect(instructionsFor(file('task'), { now })).not.toContain('start_helpers');
+    const helper = {
+      ...file('task'),
+      swarm: {
+        role: 'helper' as const,
+        depth: 1,
+        canStartHelpers: false,
+        helper: { leadAgent: 'Claude Code', scope: { write: ['/Marketing/copy', '/Marketing/sections/2.md'], shared: ['/Marketing/plan.md'] } },
+      },
+    };
+    const prompt = instructionsFor(helper, { now });
+    expect(prompt).toContain(
+      'You are a helper of Claude Code for Alex Morgan. You may change only /Marketing/copy and /Marketing/sections/2.md. Shared files (/Marketing/plan.md) change only through write_file with baseVersion. End with a short summary: it goes back to Claude Code.',
+    );
+    expect(prompt).not.toContain(LEAD_LINE);
+    // A helper that may start helpers of its own (a workspace's depth 2) is told both.
+    expect(instructionsFor({ ...helper, swarm: { ...helper.swarm, canStartHelpers: true } }, { now })).toContain(LEAD_LINE);
   });
 });

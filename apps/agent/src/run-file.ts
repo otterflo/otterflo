@@ -24,6 +24,25 @@ export interface HistoryMessage {
   name: string;
 }
 
+/** The paths a helper may change, as workspace paths (contracts/agent-swarms.md, "Scope"). */
+export interface HelperScope {
+  write: string[];
+  /** Files several helpers change, only through write_file with baseVersion. */
+  shared: string[];
+}
+
+/**
+ * The run's part in runs that start runs (contracts/agent-swarms.md, "Runner protocol"): a lead (a
+ * run that may start helpers, or did), or a helper, with who leads it and what it may change.
+ */
+export interface SwarmPart {
+  role: 'lead' | 'helper';
+  depth: number;
+  /** The run has the helper tools: start_helpers and the rest. */
+  canStartHelpers: boolean;
+  helper: { leadAgent: string; scope: HelperScope } | null;
+}
+
 /**
  * `fix`: repairing one file that reads as broken, for the person who asked (contracts/agent-runs.md,
  * "Fix with agent"). It has no chat and no task.
@@ -46,6 +65,8 @@ export interface RunFile {
   maxSteps: number;
   /** The inline workspace map for the run's person (contracts/workspace-map.md), or null. */
   workspaceMap: string | null;
+  /** A lead's or a helper's part, or null: a run that neither leads nor helps. */
+  swarm: SwarmPart | null;
 }
 
 /** A run file that can't be used; its message says why, plainly. */
@@ -54,6 +75,27 @@ export class RunFileError extends Error {}
 const object = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 const text = (value: unknown): string | null => (typeof value === 'string' && value.trim() ? value : null);
+
+const paths = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((path): path is string => typeof path === 'string' && path.startsWith('/')) : [];
+
+/** The run file's `swarm`, or null when it has none it can use. */
+function swarmOf(value: unknown): SwarmPart | null {
+  const swarm = object(value);
+  if (!swarm || (swarm.role !== 'lead' && swarm.role !== 'helper')) return null;
+  const helper = object(swarm.helper);
+  const scope = object(helper?.scope);
+  const depth = Number(swarm.depth);
+  return {
+    role: swarm.role,
+    depth: Number.isInteger(depth) && depth >= 0 ? depth : 0,
+    canStartHelpers: swarm.canStartHelpers === true,
+    helper:
+      swarm.role === 'helper' && helper
+        ? { leadAgent: text(helper.leadAgent) ?? 'your lead', scope: { write: paths(scope?.write), shared: paths(scope?.shared) } }
+        : null,
+  };
+}
 
 /** Reads and checks the run file. Throws RunFileError. Never puts the file's contents in a message. */
 export async function readRunFile(path: string): Promise<RunFile> {
@@ -119,5 +161,6 @@ export function parseRunFile(parsed: unknown): RunFile {
     mcpToolTimeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 360_000,
     maxSteps: Number.isInteger(maxSteps) && maxSteps > 0 ? maxSteps : DEFAULT_MAX_STEPS,
     workspaceMap: text(file.workspaceMap),
+    swarm: swarmOf(file.swarm),
   };
 }

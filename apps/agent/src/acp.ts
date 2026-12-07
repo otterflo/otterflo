@@ -5,9 +5,9 @@ import { createInterface } from 'node:readline';
 import type { Readable, Writable } from 'node:stream';
 import type { MastraModelConfig } from '@mastra/core/llm';
 import { modelFor } from './model.js';
-import { IMAGE_TYPES, type PromptImage } from './prompt.js';
+import { IMAGE_TYPES, type ModelMessage, type PromptImage, turnMessages } from './prompt.js';
 import { type RunFile, readRunFile } from './run-file.js';
-import { ModelCallError, runPrompt, type StopReason } from './session.js';
+import { ModelCallError, runPrompt } from './session.js';
 import { errorSummary } from './titles.js';
 import { connectTools, type HttpServer, type RunTools } from './tools.js';
 
@@ -45,6 +45,11 @@ interface Session {
   tools: RunTools;
   prompt: { controller: AbortController; done: Promise<unknown> } | null;
   messages: number;
+  /**
+   * The session's earlier prompts and answers: a later prompt in the same session goes on from
+   * them (contracts/builtin-agent.md, "session/prompt"), as a lead's next turn does.
+   */
+  turns: ModelMessage[];
 }
 
 const object = (value: unknown): Record<string, unknown> | null =>
@@ -100,7 +105,7 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
           throw new AcpError(ERRORS.internal, `The agent could not reach the workspace's tools: ${errorSummary(error)}`);
         }
         // Nothing on stderr when all is well: the runner may show it with a run's error.
-        session = { id: randomUUID(), file, tools, prompt: null, messages: 0 };
+        session = { id: randomUUID(), file, tools, prompt: null, messages: 0, turns: [] };
         return { sessionId: session.id };
       } finally {
         starting = false;
@@ -137,13 +142,16 @@ export async function serveAcp(options: AcpOptions): Promise<void> {
         tools: current.tools,
         text,
         images,
+        turns: current.turns,
         signal: controller.signal,
         update: (update) => notify('session/update', { sessionId: current.id, update }),
         nextMessageId: () => `msg_${++current.messages}`,
       });
       current.prompt = { controller, done: run.catch(() => undefined) };
       try {
-        const stopReason: StopReason = await run;
+        const { stopReason, said, steps } = await run;
+        // The next prompt in this session goes on from this one, a canceled one too.
+        current.turns.push(...turnMessages(text, said, steps));
         return { stopReason };
       } catch (error) {
         if (error instanceof ModelCallError) throw new AcpError(ERRORS.internal, error.message);
