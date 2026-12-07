@@ -1,9 +1,23 @@
 import { type ArgumentsHost, Catch, type ExceptionFilter, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AppError, toErrorBody } from '../lib/errors.js';
+import { LOG_METRICS, metricLine } from '../lib/log-metrics.js';
 
 /** A request's method and path for a log line, its query string dropped: queries can carry tokens and codes. */
 const logPath = (req: Pick<Request, 'originalUrl' | 'url'>) => (req.originalUrl ?? req.url ?? '').split('?')[0];
+
+/**
+ * The matched route's pattern (`/v1/chats/:chatId/messages`), never the path itself, whose parts can name files; for a
+ * request no route matched, `(no route)`.
+ */
+export function routePattern(req: Pick<Request, 'route' | 'baseUrl'>): string {
+  const path: unknown = (req.route as { path?: unknown } | undefined)?.path;
+  return typeof path === 'string' ? `${req.baseUrl ?? ''}${path}` : '(no route)';
+}
+
+/** The error's class (`TypeError`, `QueryFailedError`), never its message. */
+const errorClass = (exception: unknown) =>
+  exception instanceof Error ? exception.constructor.name || exception.name || 'Error' : typeof exception;
 
 /** Every error leaves the API as `{ "error": { "code", "message" } }` with its HTTP status. */
 @Catch()
@@ -20,6 +34,10 @@ export class ErrorFilter implements ExceptionFilter {
     if (body.code === 'unavailable' && !(exception instanceof AppError)) {
       this.logger.warn(`${req.method} ${logPath(req)}: no database connection came free in time (503).`);
     } else if (body.status >= 500 && !(exception instanceof AppError)) {
+      // Counted by the operator's API-errors alarm (contracts/product-api.md, "Log lines for alarms").
+      this.logger.error(
+        metricLine(LOG_METRICS.apiError, { event: 'api.error', method: req.method, route: routePattern(req), status: body.status, error: errorClass(exception) }),
+      );
       this.logger.error(
         `${req.method} ${logPath(req)} failed`,
         exception instanceof Error ? exception.stack : String(exception),

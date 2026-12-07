@@ -4,13 +4,23 @@ import type { AuthMailer } from '../../auth/lib/auth.options.js';
 import { LOG_METRICS } from '../../common/lib/log-metrics.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
+import { replyTo } from '../lib/addresses.js';
 import { MailCapsService } from './mail-caps.service.js';
+
+export interface MailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
+}
 
 export interface MailMessage {
   to: string;
   subject: string;
   text: string;
   html: string;
+  /** Where a reply goes: the deployment's Reply-To unless the email names its own (feedback's is its sender). */
+  replyTo?: string;
+  attachments?: MailAttachment[];
 }
 
 const escapeHtml = (value: string) =>
@@ -31,12 +41,14 @@ function render(lines: string[], action: { label: string; url: string }): Pick<M
 /**
  * Sends email over SMTP_URL (Mailpit in development). Without SMTP_URL, emails are written
  * to the log and kept in `outbox`, which is how the tests read them. Every email counts against
- * the deployment's daily ceiling (MAIL_DAILY_LIMIT; mail-caps.ts), written to the outbox or not.
+ * the deployment's daily ceiling (MAIL_DAILY_LIMIT; mail-caps.ts), written to the outbox or not,
+ * and carries the deployment's Reply-To when it has one (contracts/product-api.md, "Reply-To").
  */
 @Injectable()
 export class MailService implements AuthMailer, OnApplicationShutdown {
   private readonly logger = new Logger(MailService.name);
   private readonly from: string;
+  private readonly replyTo: string | null;
   private readonly transporter: Transporter | null;
   readonly outbox: MailMessage[] = [];
 
@@ -45,12 +57,15 @@ export class MailService implements AuthMailer, OnApplicationShutdown {
     private readonly caps: MailCapsService,
   ) {
     this.from = env.MAIL_FROM;
+    this.replyTo = replyTo(env);
     this.transporter = env.SMTP_URL ? nodemailer.createTransport(env.SMTP_URL) : null;
   }
 
   /** Throws MailCapError past the daily ceiling: nothing is sent. */
-  async send(message: MailMessage): Promise<void> {
+  async send(input: MailMessage): Promise<void> {
     await this.caps.takeSend();
+    const reply = input.replyTo ?? this.replyTo;
+    const message: MailMessage = reply ? { ...input, replyTo: reply } : input;
     if (!this.transporter) {
       this.outbox.push(message);
       this.logger.log(`Email to ${message.to}: ${message.subject}\n${message.text}`);

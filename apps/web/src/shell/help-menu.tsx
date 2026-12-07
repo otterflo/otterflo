@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
 import {
   DropdownMenu,
@@ -28,6 +29,9 @@ import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { guideUrl } from "@/lib/guide";
 import { MAC_APP_NEEDS_SHORT } from "@/features/desktop/mac-app";
 import { useMacAppOffer } from "@/features/desktop/get-mac-app";
+import { cloudLinkQuery } from "@/features/cloud/api";
+import type { FeedbackKind } from "@/features/feedback/api";
+import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
 
 /*
  * The ? at the bottom of the activity bar (Paper "Web app · Account and help", W76): keyboard
@@ -39,7 +43,8 @@ const REPOSITORY = "https://github.com/otterflo/otterflo";
 /**
  * Where the help links go. Each can be set at build time (`VITE_HELP_*`); the defaults point at
  * the open-source repository, Docs at its user guide (`docs/guide`, lib/guide.ts). Contact support
- * shows only when `VITE_HELP_SUPPORT_URL` is set.
+ * shows only when `VITE_HELP_SUPPORT_URL` is set. On hosted Otterflo, feedback, bugs and support use
+ * the in-app form instead (`helpActions`).
  */
 export function helpLinks(env: Record<string, string | undefined>) {
   const url = (value: string | undefined, fallback: string | null) => value?.trim() || fallback;
@@ -53,6 +58,19 @@ export function helpLinks(env: Record<string, string | undefined>) {
   };
 }
 
+/** What Send feedback, Report a bug and Contact support do: a link out, the in-app form (hosted Otterflo), or nothing. */
+export type HelpAction = { kind: "link"; href: string } | { kind: "form" } | null;
+
+/**
+ * On hosted Otterflo the three open the private form (contracts/product-api.md, "Feedback (hosted)"), so nothing
+ * lands in the public repository; a self-hosted server keeps its links, and Contact support only when it has one.
+ */
+export function helpActions(links: ReturnType<typeof helpLinks>, hosted: boolean): Record<FeedbackKind, HelpAction> {
+  if (hosted) return { feedback: { kind: "form" }, bug: { kind: "form" }, support: { kind: "form" } };
+  const link = (href: string | null): HelpAction => (href ? { kind: "link", href } : null);
+  return { feedback: link(links.feedback), bug: link(links.bug), support: link(links.support) };
+}
+
 /** "Otterflo 0.14.2", or "Development build" while running the dev server. */
 export function versionLabel(version: string | undefined, dev: boolean): string {
   if (dev || !version || version === "0.0.0") return "Development build";
@@ -64,9 +82,13 @@ const SHORTCUTS_KEY = "mod+/";
 export function HelpMenu() {
   const platform = useKbdPlatform();
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [form, setForm] = useState<{ open: boolean; kind: FeedbackKind }>({ open: false, kind: "feedback" });
   const links = helpLinks(import.meta.env as Record<string, string | undefined>);
   // In a browser: the Mac app (features/desktop/mac-app.ts). The app itself has it already.
   const macApp = useMacAppOffer();
+  const hosted = useQuery(cloudLinkQuery()).data?.mode === "hosted";
+  const actions = helpActions(links, hosted);
+  const openForm = (kind: FeedbackKind) => setForm({ open: true, kind });
   const version = versionLabel(typeof __OTTERFLO_VERSION__ === "string" ? __OTTERFLO_VERSION__ : undefined, import.meta.env.DEV);
 
   // ⌘/ opens the shortcuts from anywhere.
@@ -106,16 +128,28 @@ export function HelpMenu() {
           <LinkItem icon={SparklesIcon} href={links.changelog} label="What's new" />
           <LinkItem icon={LaptopIcon} href={macApp?.url ?? null} label="Get the Mac app" hint={MAC_APP_NEEDS_SHORT} />
           <DropdownMenuSeparator />
-          <LinkItem icon={BubbleChatIcon} href={links.feedback} label="Send feedback" />
-          <LinkItem icon={Bug02Icon} href={links.bug} label="Report a bug" />
+          <ActionItem icon={BubbleChatIcon} action={actions.feedback} label="Send feedback" onForm={() => openForm("feedback")} />
+          <ActionItem icon={Bug02Icon} action={actions.bug} label="Report a bug" onForm={() => openForm("bug")} />
           <DropdownMenuSeparator />
           <LinkItem icon={GithubIcon} href={links.repository} label="GitHub" hint="Open source" />
-          <LinkItem icon={CustomerSupportIcon} href={links.support} label="Contact support" />
+          <ActionItem icon={CustomerSupportIcon} action={actions.support} label="Contact support" onForm={() => openForm("support")} />
           <div className="px-1.5 pt-1.5 pb-1 text-xs text-muted-foreground">{version}</div>
         </DropdownMenuContent>
       </DropdownMenu>
       <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+      <FeedbackDialog open={form.open} kind={form.kind} onOpenChange={(open) => setForm((current) => ({ ...current, open }))} />
     </>
+  );
+}
+
+function ActionItem({ icon, action, label, onForm }: { icon: IconSvgElement; action: HelpAction; label: string; onForm: () => void }) {
+  if (!action) return null;
+  if (action.kind === "link") return <LinkItem icon={icon} href={action.href} label={label} />;
+  return (
+    <DropdownMenuItem onClick={onForm}>
+      <HugeiconsIcon icon={icon} strokeWidth={1.5} />
+      {label}
+    </DropdownMenuItem>
   );
 }
 

@@ -124,6 +124,8 @@ export const settingsActivity = defineActivity({
           validateSearch: validateBillingSearch,
           component: lazyRouteComponent(() => import("@/features/billing/billing-page"), "BillingPage"),
         }),
+        // The server admins' scoreboard (contracts/product-api.md, "Scoreboard (server admins)"): features/scoreboard.
+        page("scoreboard", lazyRouteComponent(() => import("@/features/scoreboard/scoreboard-page"), "ScoreboardPage")),
         // Otterflo Cloud (W126 to W135b): features/cloud. `?start=link|paste` comes from another page's banner.
         createRoute({
           getParentRoute: () => settings,

@@ -69,6 +69,7 @@ import { RunCascades, type StopKind } from './run-cascades.js';
 import { RunFields } from './run-fields.js';
 import { ruleForTool, settleNoAskTools } from '../../tool-rules/lib/tool-catalog.js';
 import { cappedMode, modeRank, rulesForMode } from '../lib/run-modes.js';
+import { runFailedLine } from '../lib/failure-reasons.js';
 import {
   BUDGET_LIMITS,
   DEFAULT_RUN_MODE,
@@ -608,10 +609,9 @@ export class RunsService {
       await this.runLocations.announce(run.id);
     } catch (error) {
       this.logger.error(`Could not queue run ${run.id}: ${String(error)}`);
-      await this.runs.update(
-        { id: run.id },
-        { status: 'failed', error: 'The run could not be queued. Try again in a moment.', finishedAt: () => 'now()' },
-      );
+      const failed = 'The run could not be queued. Try again in a moment.';
+      await this.runs.update({ id: run.id }, { status: 'failed', error: failed, finishedAt: () => 'now()' });
+      this.logger.warn(runFailedLine({ ...run, error: failed }));
       throw unavailable('The agent queue is unavailable. Try again in a moment.');
     }
   }

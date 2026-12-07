@@ -133,6 +133,8 @@ export type SettingsPage =
   // A person's cloud machine (contracts/agent-runs.md): features/machines.
   | "machine"
   | "usage"
+  // The server admins' scoreboard (contracts/product-api.md, "Scoreboard (server admins)"): features/scoreboard.
+  | "scoreboard"
   | "budgets"
   // Settings › Billing, hosted Otterflo only (contracts/plans-and-billing.md): features/billing.
   | "billing"

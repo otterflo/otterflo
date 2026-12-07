@@ -52,6 +52,7 @@ import {
 } from '../lib/run-events.js';
 import { cleanPost, finalAnswerText, type SessionEvent } from '../lib/posts.js';
 import { answerKey } from '../lib/source-answers.js';
+import { runFailedLine } from '../lib/failure-reasons.js';
 import { RunEventsHub } from './run-events.hub.js';
 import { type RunEndedEvent, RunHooks } from './run-hooks.js';
 import { rowToRun, toRunDto } from '../lib/run-mapper.js';
@@ -451,6 +452,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       ]);
       await applied.after?.(updated.lastSeq);
       await client.query('COMMIT');
+      // Counted by the operator's failed-runs alarm (contracts/product-api.md, "Log lines for alarms"); a stopped run isn't.
+      if (type === 'run.failed' && updated.status === 'failed') this.logger.warn(runFailedLine(updated));
       const stored: StoredRunEvent = { runId: run.id, seq: updated.lastSeq, type, data: eventData };
       return { event: stored, ended: applied.ended ? this.endedEvent(updated, person) : undefined };
     } catch (error) {

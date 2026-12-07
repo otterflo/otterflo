@@ -18,6 +18,7 @@ import { DesignReviewModule } from './design-review/design-review.module.js';
 import { DesignDataModule } from './design-data/design-data.module.js';
 import { DesignExportModule } from './design-export/design-export.module.js';
 import { DesktopModule } from './desktop/desktop.module.js';
+import { FeedbackModule } from './feedback/feedback.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { FilesHomeModule } from './files-home/files-home.module.js';
 import { FixesModule } from './fixes/fixes.module.js';
@@ -51,6 +52,7 @@ import { SearchModule } from './search/search.module.js';
 import { SearchAnswersModule } from './search-answers/search-answers.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
+import { ScoreboardModule } from './scoreboard/scoreboard.module.js';
 import { SignupsModule } from './signups/signups.module.js';
 import { SourcesModule } from './sources/sources.module.js';
 import { SpendRequestsModule } from './spend/spend-requests.module.js';
@@ -174,6 +176,9 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     RetentionModule,
     // Who may sign up: the list server admins keep for SIGNUP_MODE=invite (contracts/product-api.md, "Sign-ups").
     SignupsModule,
+    // The alpha's support path: the Help menu's feedback (hosted) and the server admins' scoreboard.
+    FeedbackModule,
+    ScoreboardModule,
     // The kill switch for one workspace: server admins suspend and resume it (contracts/product-api.md, "Suspended workspaces").
     SuspensionsModule,
     // /health (alive) and /ready (the database, its migrations, Better Auth, Redis and storage).

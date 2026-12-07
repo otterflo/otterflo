@@ -192,6 +192,15 @@ export const envSchema = z
     SMTP_URL: z.string().optional(),
     MAIL_FROM: z.string().min(3).default('Otterflo <hello@otterflo.localhost>'),
     /**
+     * Where replies go (contracts/product-api.md, "Reply-To"): the Reply-To of every email. Unset:
+     * SUPPORT_EMAIL, then ALERTS_EMAIL; with none of the three, no Reply-To.
+     */
+    MAIL_REPLY_TO: z.email('must be an email address').optional(),
+    /** The deployment's support inbox: people's feedback (hosted), and the default Reply-To. Unset: ALERTS_EMAIL. */
+    SUPPORT_EMAIL: z.email('must be an email address').optional(),
+    /** The deployment operator's alerts address (hosted: where its alarms go). */
+    ALERTS_EMAIL: z.email('must be an email address').optional(),
+    /**
      * Email caps (contracts/product-api.md, "Email caps"), counted in Redis. 0: no cap. Unset, the
      * first three are 5, 30 and 100 where the sign-in limits are on (AUTH_RATE_LIMIT, else production)
      * and off elsewhere. Sign-in codes to one address an hour; codes asked for from one client
