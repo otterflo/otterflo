@@ -45,7 +45,8 @@ export interface DesignReviewState {
 }
 
 export function useDesignReview(files: DesignFiles, order: readonly string[]): DesignReviewState | null {
-  const { workspace } = useActiveWorkspace();
+  const { workspace, me } = useActiveWorkspace();
+  const viewerId = me.user.id;
   const session = useWorkspaceStorage();
   const storage = session?.storage ?? null;
   const local = useFilesState(workspace.id).kept;
@@ -58,8 +59,9 @@ export function useDesignReview(files: DesignFiles, order: readonly string[]): D
   const candidates = useMemo(() => {
     const all: Array<{ node: TreeNode; artboard: string | null }> = files.artboards.map((file) => ({ node: file.node, artboard: file.id }));
     if (files.manifest) all.push({ node: files.manifest, artboard: null });
-    return all.filter((file) => showsAgentEdit(file.node, local[file.node.id] ?? null));
-  }, [files, local]);
+    // Only what an agent did for this person: the bar's Keep and Rewind are theirs alone.
+    return all.filter((file) => showsAgentEdit(file.node, local[file.node.id] ?? null, viewerId));
+  }, [files, local, viewerId]);
   const nodeIds = useMemo(() => candidates.map((file) => file.node.id).sort(), [candidates]);
 
   const reviews = useQuery({
@@ -83,9 +85,9 @@ export function useDesignReview(files: DesignFiles, order: readonly string[]): D
       if (!list) return;
       inputs.push({ nodeId: file.node.id, artboard: file.artboard, versions: list, reviewed: reviewedVersion(server.get(file.node.id), local[file.node.id]) });
     });
-    return designReview(inputs);
+    return designReview(inputs, viewerId);
     // `versions` is a new array every render; when its data changed is what matters.
-  }, [candidates, reviews.data, local, versions.map((each) => each.dataUpdatedAt).join(",")]);
+  }, [candidates, reviews.data, local, viewerId, versions.map((each) => each.dataUpdatedAt).join(",")]);
 
   if (review.items.length === 0 || (reviews.isPending && nodeIds.length > 0)) return null;
 

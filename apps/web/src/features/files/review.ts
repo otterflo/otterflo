@@ -27,13 +27,16 @@ function sameAgentAuthor(a: Version, b: Version): boolean {
 
 /**
  * The agent's pending changes, or null when the newest version is a person's (they wrote or
- * rewound it) or was kept. `keptVersion` is the newest version the person kept.
+ * rewound it) or was kept or rewound. `keptVersion` is the newest version the person reviewed.
+ * With `viewerId`, only changes an agent made for that person: Keep and Rewind are theirs alone
+ * (the run's person), so anyone else gets null and sees only who changed the file.
  */
-export function pendingAgentChanges(versions: readonly Version[], keptVersion: number | null): AgentChanges | null {
+export function pendingAgentChanges(versions: readonly Version[], keptVersion: number | null, viewerId?: string | null): AgentChanges | null {
   const sorted = [...versions].sort((a, b) => b.version - a.version);
   const latest = sorted[0];
   const agent = latest?.createdBy.agent;
   if (!latest || !agent) return null;
+  if (viewerId !== undefined && latest.createdBy.userId !== viewerId) return null;
   if (keptVersion !== null && keptVersion >= latest.version) return null;
 
   const run: Version[] = [];
@@ -55,13 +58,16 @@ export function pendingAgentChanges(versions: readonly Version[], keptVersion: n
 
 /**
  * Whether a file shows the "agent edited" dot without loading its history: its newest change
- * came from an agent, and that version wasn't kept.
+ * came from an agent, and that version wasn't kept. With `viewerId`, only when the agent worked
+ * for that person: whether a Keep / Rewind bar can be theirs.
  */
 export function showsAgentEdit(
-  node: { kind: string; version?: number | null; updatedBy: { agent?: AgentRef | null } },
+  node: { kind: string; version?: number | null; updatedBy: { userId?: string; agent?: AgentRef | null } },
   keptVersion: number | null,
+  viewerId?: string | null,
 ): boolean {
   if (node.kind !== "file" || !node.updatedBy.agent) return false;
+  if (viewerId !== undefined && node.updatedBy.userId !== viewerId) return false;
   const version = node.version ?? null;
   return version === null || keptVersion === null || keptVersion < version;
 }

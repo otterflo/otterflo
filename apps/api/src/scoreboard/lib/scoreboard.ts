@@ -90,41 +90,49 @@ async function signups(query: Query, since: Date, now: Date): Promise<Scoreboard
   return { total: byDay.reduce((sum, day) => sum + day.count, 0), byDay };
 }
 
+/**
+ * The people who signed up in the window (`cohort`), each with their first useful answer (`firsts.first_at`, null
+ * without one): the first run they started that finished (a chat, a task, onboarding's first result, a routine's run),
+ * their first Search answer that finished, or onboarding's own first answer, whichever came first. One definition and
+ * one population for the funnel's `first_answer` step and for `firstAnswer`, so the two always agree.
+ */
+export const FIRST_ANSWERS = `cohort AS (SELECT "id", "created_at" FROM "users" WHERE "created_at" >= $1),
+     firsts AS (
+       SELECT cohort."id", cohort."created_at", LEAST(
+         (SELECT min(r."finished_at") FROM "runs" r WHERE r."started_by" = cohort."id" AND r."status" = 'finished'),
+         (SELECT min(COALESCE(a."settled_at", a."created_at")) FROM "search_answers" a WHERE a."user_id" = cohort."id" AND a."status" = 'finished'),
+         (SELECT min(o."first_answer_at") FROM "workspace_onboarding" o WHERE o."started_by" = cohort."id")
+       ) AS "first_at"
+       FROM cohort
+     )`;
+
 /** Of the people who signed up in the window, how many reached each step, each counted once at their furthest. */
 async function onboarding(query: Query, since: Date): Promise<Scoreboard['onboarding']> {
   const [row = {}] = await query(
-    `WITH cohort AS (SELECT "id" FROM "users" WHERE "created_at" >= $1),
+    `WITH ${FIRST_ANSWERS},
      reached AS (
        SELECT o."started_by",
          bool_or(o."steps"->>'company' = 'done' OR o."finished_at" IS NOT NULL) AS "teams",
          bool_or(o."steps"->>'teams' IN ('done', 'skipped') OR o."finished_at" IS NOT NULL) AS "people",
          bool_or(o."steps"->>'people' IN ('done', 'skipped') OR o."finished_at" IS NOT NULL) AS "tools",
-         bool_or(o."finished_at" IS NOT NULL) AS "finished",
-         bool_or(o."first_answer_at" IS NOT NULL) AS "first_answer"
+         bool_or(o."finished_at" IS NOT NULL) AS "finished"
        FROM "workspace_onboarding" o JOIN cohort ON cohort."id" = o."started_by"
        GROUP BY o."started_by"
      )
      SELECT (SELECT count(*) FROM cohort)::int AS "signed_up", count(*)::int AS "company",
        count(*) FILTER (WHERE "teams")::int AS "teams", count(*) FILTER (WHERE "people")::int AS "people",
        count(*) FILTER (WHERE "tools")::int AS "tools", count(*) FILTER (WHERE "finished")::int AS "finished",
-       count(*) FILTER (WHERE "first_answer")::int AS "first_answer"
+       (SELECT count("first_at") FROM firsts)::int AS "first_answer"
      FROM reached`,
     [since],
   );
   return ONBOARDING_STEPS.map((step) => ({ step, people: int(row[step]) }));
 }
 
-/** Time from sign-up to the first run that finished, or the first Search answer, whichever came first. */
+/** Time from sign-up to the first useful answer (`FIRST_ANSWERS`), for the same people as the funnel. */
 async function firstAnswer(query: Query, since: Date): Promise<Scoreboard['firstAnswer']> {
   const [row = {}] = await query(
-    `WITH cohort AS (SELECT "id", "created_at" FROM "users" WHERE "created_at" >= $1),
-     firsts AS (
-       SELECT cohort."created_at", LEAST(
-         (SELECT min(r."finished_at") FROM "runs" r WHERE r."started_by" = cohort."id" AND r."status" = 'finished'),
-         (SELECT min(COALESCE(a."settled_at", a."created_at")) FROM "search_answers" a WHERE a."user_id" = cohort."id" AND a."status" = 'finished')
-       ) AS "first_at"
-       FROM cohort
-     ),
+    `WITH ${FIRST_ANSWERS},
      -- GREATEST skips nulls: the CASE keeps people with no answer out of the percentiles.
      waits AS (SELECT "first_at", CASE WHEN "first_at" IS NULL THEN NULL ELSE GREATEST(0, extract(epoch FROM "first_at" - "created_at")) END AS "wait" FROM firsts)
      SELECT count(*)::int AS "people", count("first_at")::int AS "answered",

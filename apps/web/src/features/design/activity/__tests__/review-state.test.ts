@@ -22,7 +22,7 @@ describe("Keep and Rewind for a design", () => {
   ];
 
   it("counts the new and the changed artboards", () => {
-    const review = designReview(files);
+    const review = designReview(files, "u_skyler");
     expect(review.created).toBe(1);
     expect(review.changed).toBe(1);
     expect(review.items.map((item) => item.nodeId)).toEqual(["n-new", "n-li", "n-manifest"]);
@@ -37,7 +37,7 @@ describe("Keep and Rewind for a design", () => {
   });
 
   it("rewinds a changed file to before the agent, and deletes one it made", () => {
-    expect(rewindActions(designReview(files))).toEqual([
+    expect(rewindActions(designReview(files, "u_skyler"))).toEqual([
       { kind: "delete", nodeId: "n-new", latest: 1, agent: claude },
       { kind: "restore", nodeId: "n-li", version: 1, latest: 3, agent: claude },
       { kind: "restore", nodeId: "n-manifest", version: 1, latest: 2, agent: claude },
@@ -45,7 +45,17 @@ describe("Keep and Rewind for a design", () => {
   });
 
   it("has nothing to review once a person wrote last", () => {
-    expect(designReview([{ nodeId: "n", artboard: "a", versions: [version(1, agent), version(2, person)], reviewed: null }]).items).toEqual([]);
+    expect(designReview([{ nodeId: "n", artboard: "a", versions: [version(1, agent), version(2, person)], reviewed: null }], "u_skyler").items).toEqual([]);
+  });
+
+  it("is only for the person the agent worked for, and never for changes they kept or rewound", () => {
+    // An agent's new artboard for Alex: Sam sees who made it, never its Keep or Rewind.
+    const forAlex = { userId: "u_alex", name: "Alex Morgan", agent: { id: "otterflo", name: "Otterflo" } };
+    const made = [{ nodeId: "n-post", artboard: "p1", versions: [version(1, forAlex as never)], reviewed: null }];
+    expect(designReview(made, "u_sam").items).toEqual([]);
+    expect(reviewSummary(designReview(made, "u_alex"))).toBe("1 new artboard");
+    // Alex kept it (or rewound it): no bar for Alex either.
+    expect(designReview([{ ...made[0]!, reviewed: 1 }], "u_alex").items).toEqual([]);
   });
 
   it("counts a file reviewed up to the newer of the server's review and this device's Keep", () => {

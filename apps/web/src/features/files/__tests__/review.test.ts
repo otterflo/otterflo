@@ -69,6 +69,23 @@ describe("an agent's changes waiting for review", () => {
   });
 });
 
+describe("whose Keep and Rewind they are", () => {
+  it("are only the person's the agent worked for: anyone else gets no bar, and nor do changes they kept or rewound", () => {
+    const versions = [version(3, claude), version(2, alex), version(1, alex)];
+    // Claude Code worked for Alex: Alex reviews it, Sam doesn't.
+    expect(pendingAgentChanges(versions, null, "u_alex")?.latestVersion).toBe(3);
+    expect(pendingAgentChanges(versions, null, "u_sam")).toBeNull();
+    // Kept or rewound at version 3 (on any device): nothing left for Alex either.
+    expect(pendingAgentChanges(versions, 3, "u_alex")).toBeNull();
+    const file = { kind: "file", version: 3, updatedBy: claude };
+    expect(showsAgentEdit(file, null, "u_alex")).toBe(true);
+    expect(showsAgentEdit(file, null, "u_sam")).toBe(false);
+    expect(showsAgentEdit(file, 3, "u_alex")).toBe(false);
+    // Without a viewer, the dot still says an agent changed it.
+    expect(showsAgentEdit(file, null)).toBe(true);
+  });
+});
+
 describe("the agent-edited dot", () => {
   it("shows for files an agent changed last, until kept", () => {
     const file = { kind: "file", version: 4, updatedBy: claude };

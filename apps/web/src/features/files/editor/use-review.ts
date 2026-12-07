@@ -1,8 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import type { StorageClient } from "@/lib/storage/client";
 import type { TreeNode } from "@/lib/tree/tree-state";
 import { fileTextQuery, sheetRowsQuery, versionsQuery } from "../content";
+import { fileReviewsQuery, reviewedVersion } from "../file-reviews";
 import { diffSheet, diffTextHunks, type SheetChanges, type TextHunk } from "../diff";
 import { isSheetKind, type FileKind } from "../file-kinds";
 import { pendingAgentChanges, showsAgentEdit, type AgentChanges } from "../review";
@@ -19,7 +21,9 @@ export interface AgentReview {
 
 /**
  * The agent's changes to a file, waiting for Keep or Rewind (W05), with what changed since the
- * version before them. Null when there is nothing to review.
+ * version before them. Null when there is nothing to review: for anyone but the person the agent
+ * worked for (the run's person: others see who changed it, never Keep or Rewind), and for changes
+ * they already kept or rewound, on this device (`keptVersion`) or any other (their file reviews).
  */
 export function useAgentReview(
   storage: StorageClient | null,
@@ -28,17 +32,24 @@ export function useAgentReview(
   kind: FileKind,
   keptVersion: number | null,
 ): AgentReview | null {
+  const { me } = useActiveWorkspace();
+  const viewerId = me.user.id;
   const nodeId = node?.id ?? "";
   const latest = node?.version ?? null;
-  const pending = Boolean(storage && node && showsAgentEdit(node, keptVersion));
+  const pending = Boolean(storage && node && showsAgentEdit(node, keptVersion, viewerId));
+
+  // A Keep or Rewind on another device counts too: the server's record of this file.
+  const records = useQuery({ ...fileReviewsQuery(workspaceId, nodeId ? [nodeId] : []), enabled: pending });
+  const reviewed = reviewedVersion(records.data?.find((record) => record.nodeId === nodeId)?.version, keptVersion);
+  const recordsIn = !pending || records.isFetched;
 
   const versions = useQuery({
     ...versionsQuery(storage as StorageClient, workspaceId, nodeId, latest),
     enabled: pending,
   });
   const changes = useMemo(
-    () => (pending && versions.data ? pendingAgentChanges(versions.data, keptVersion) : null),
-    [pending, versions.data, keptVersion],
+    () => (pending && recordsIn && versions.data ? pendingAgentChanges(versions.data, reviewed, viewerId) : null),
+    [pending, recordsIn, versions.data, reviewed, viewerId],
   );
 
   const textKind = kind === "markdown" || kind === "text";
