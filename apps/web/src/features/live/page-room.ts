@@ -19,6 +19,7 @@ import {
   type RoomMessage,
   type RoomServerMessage,
 } from "@/lib/live/protocol";
+import { applyBlocks } from "./apply-blocks";
 import { mergePages } from "./page-merge";
 import { contentOf, type PageText } from "./page-text";
 
@@ -719,7 +720,10 @@ export class PageRoom implements RoomListener {
     }
   }
 
-  /** Puts a content into the document, touching only the blocks that differ. Returns the update it made. */
+  /**
+   * Puts a content into the document, touching only the blocks that differ (./apply-blocks.ts),
+   * so people typing elsewhere keep their carets. Returns the update it made.
+   */
   #applyContent(content: string, origin: symbol, version: number | null): Uint8Array {
     const target = this.#text.docOf(content);
     const doc = this.#doc;
@@ -730,7 +734,7 @@ export class PageRoom implements RoomListener {
     doc.on("update", capture);
     try {
       doc.transact(() => {
-        updateYFragment(doc, this.fragment, target, { mapping: new Map(), isOMark: new Map() });
+        if (!applyBlocks(doc, this.fragment, target, this.#text.kit.schema)) updateYFragment(doc, this.fragment, target, { mapping: new Map(), isOMark: new Map() });
         if (version !== null) doc.getMap("meta").set("version", version);
       }, origin);
     } finally {
