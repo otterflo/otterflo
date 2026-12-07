@@ -1,7 +1,8 @@
 // The agents a run starts, in its repos (contracts/github.md, "Agents a run starts"): a helper's
 // repo scope, the check of a push against it, and the lines of its lead's pull request. Screens
-// say "agents"; what goes back to the agent itself says "helper", as its tools do. Framework-free.
-import { isAtOrInside, relativeTo } from './mount-paths.js';
+// say "agents"; what goes back to the agent itself says "helper", as its tools do. Which files are
+// inside a scope follows the rule the runner's git proxies keep too (repo-scope.ts). Framework-free.
+import { outsideScope, repoScope } from './repo-scope.js';
 
 /**
  * A helper's repo scope in the repo mounted at `repoPath`: its `write` paths inside the repo,
@@ -10,24 +11,12 @@ import { isAtOrInside, relativeTo } from './mount-paths.js';
  * holds nothing in the repo, so it changes nothing there.
  */
 export function repoWritePaths(write: readonly string[], repoPath: string): string[] | null {
-  const paths: string[] = [];
-  for (const path of write) {
-    if (isAtOrInside(repoPath, path)) return null;
-    if (!isAtOrInside(path, repoPath)) continue;
-    const inside = relativeTo(path, repoPath);
-    if (inside && !paths.some((known) => known.toLowerCase() === inside.toLowerCase())) paths.push(inside);
-  }
-  return paths;
+  return repoScope(write, repoPath);
 }
 
-/** A path in a push, relative to the repo's root, in plain form: no leading `./` or `/`. */
-function plain(file: string): string {
-  return file.replace(/^(\.\/)+/, '').replace(/^\/+/, '');
-}
-
-/** The files of a push outside a helper's repo scope, in their order. Names compare without case, as scopes do. */
+/** The files of a push outside a helper's repo scope, in their order. Names compare as the workspace compares them. */
 export function filesOutside(files: readonly string[], writePaths: readonly string[]): string[] {
-  return files.filter((file) => !writePaths.some((path) => isAtOrInside(plain(file), path)));
+  return outsideScope(files, writePaths);
 }
 
 const MAX_NAMED = 10;

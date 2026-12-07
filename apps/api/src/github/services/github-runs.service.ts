@@ -160,11 +160,12 @@ export class GithubRunsService implements OnModuleInit {
   private async mountsFor(run: Run, options: { remote: boolean }): Promise<RunMounts | null> {
     if (run.agent.harness === BUILT_IN_HARNESS) return null;
     if (run.kind === 'task' ? !run.taskId : run.kind !== 'chat' || !run.chatId) return null;
-    // A helper on a remote runner gets no repos (contracts/agent-swarms.md, "Where helpers run"):
-    // a person's Mac pushes with their own git, and the deployment's git proxy doesn't hold a
-    // server's pushes to a helper's scope. Its scope is held on the deployment's own runners.
-    if (options.remote && run.swarmId) return null;
     const mac = options.remote && (await this.onMac(run));
+    // A helper on its person's Mac gets no repos (contracts/agent-swarms.md, "Where helpers run"):
+    // the Mac pushes with the person's own git, which nothing holds to the helper's scope. On a
+    // server it gets them: its pushes go through the deployment's git proxy, which holds them
+    // (contracts/github.md, "Agents a run starts").
+    if (mac && run.swarmId) return null;
     if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return null;
     if (!(await this.provider.isConfigured())) return null;
     const installation = await this.installations.forWorkspace(run.workspaceId);
@@ -229,9 +230,11 @@ export class GithubRunsService implements OnModuleInit {
    * For the deployment's git proxy (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md,
    * "Repos on a server"): a server's run, while it goes and a lease of the runner it went to holds it,
    * with what the proxy needs to take its tokens: the repos (each `gitToken`), its rules for
-   * `git_push`, and who it works for. `404` for any other run; `409` once it ended.
+   * `git_push`, who it works for, and a helper's scope. `404` for any other run; `409` once it ended.
+   * A helper's repos go only to a proxy that holds its pushes to its scope (`scopes`, `?scopes=1`):
+   * one from before never takes a helper's tokens (contracts/github.md, "Agents a run starts").
    */
-  async remoteRun(runId: string): Promise<RemoteGitRunDto> {
+  async remoteRun(runId: string, options: { scopes: boolean }): Promise<RemoteGitRunDto> {
     const run = isUuid(runId) ? await this.runs.findOneBy({ id: runId }) : null;
     if (!run || !run.runnerId) throw notFound('Run not found.');
     if (run.finishedAt) throw conflict('This run has ended, so it gets no more GitHub access.');
@@ -240,7 +243,12 @@ export class GithubRunsService implements OnModuleInit {
       [run.id, run.runnerId],
     );
     if (!leased.length || (await this.onMac(run))) throw notFound('Run not found.');
-    const [repos, rules, person] = await Promise.all([this.reposFor(run, { remote: true }), this.runsService.rulesFor(run), this.personName(run.startedBy)]);
+    const [repos, rules, person, helper] = await Promise.all([
+      this.reposFor(run, { remote: true }),
+      this.runsService.rulesFor(run),
+      this.personName(run.startedBy),
+      this.helperWork(run),
+    ]);
     return {
       runId: run.id,
       runnerId: run.runnerId,
@@ -249,7 +257,9 @@ export class GithubRunsService implements OnModuleInit {
       person: { userId: run.startedBy, name: person },
       // No rule: the runner's default, Allowed (contracts/github.md, "The push rule").
       gitPush: rules.git_push ?? rules['*'] ?? null,
-      repos,
+      helperScope: helper ? { write: [...helper.scope.write], shared: [...helper.scope.shared] } : null,
+      // A helper's repos only with its scope, to a proxy that holds it: never without either.
+      repos: run.swarmId && (!options.scopes || !helper) ? [] : repos,
     };
   }
 
@@ -259,7 +269,8 @@ export class GithubRunsService implements OnModuleInit {
    * MCP server holds a call (McpApprovalsService), so the run's starter answers it in their Inbox.
    */
   async pushApproval(runId: string, input: PushApprovalRequestDto, signal: AbortSignal): Promise<PushApprovalDto> {
-    const remote = await this.remoteRun(runId);
+    // The run's repos as the proxy took them: a helper's, with the `writePaths` checked below.
+    const remote = await this.remoteRun(runId, { scopes: true });
     const run = (await this.runs.findOneBy({ id: remote.runId }))!;
     // A helper's push outside its repo scope never reaches its person (contracts/github.md, "Agents a run starts").
     const outside = this.outsideScope(remote.repos as RunRepo[], input.input);

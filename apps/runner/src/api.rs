@@ -217,8 +217,10 @@ pub trait Api: Send + Sync {
         Ok(())
     }
     /// A server's run, for the deployment's git proxy to take its tokens
-    /// (`GET /internal/runs/:runId/github/remote`, contracts/run-locations.md, "Repos on a
-    /// server"): `404` for any run that isn't a server's, `409` once it ended. Never log it.
+    /// (`GET /internal/runs/:runId/github/remote?scopes=1`, contracts/run-locations.md, "Repos
+    /// on a server"): `404` for any run that isn't a server's, `409` once it ended. `scopes=1`
+    /// says the proxy holds a helper's pushes to its scope, so the API lists a helper's repos
+    /// (contracts/github.md, "Agents a run starts"). Never log it.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let _ = run_id;
         Err(ApiError {
@@ -300,6 +302,10 @@ pub struct RemoteGitRun {
     /// The run's rule for `git_push`: `allowed`, `ask` or `off`; None: no rule, so Allowed.
     #[serde(default)]
     pub git_push: Option<String>,
+    /// A helper's scope, as its context's `swarm.helper.scope` has it (contracts/github.md,
+    /// "Agents a run starts"): the proxy holds its pushes to it. None for any other run.
+    #[serde(default)]
+    pub helper_scope: Option<crate::protocol::HelperScope>,
     #[serde(default)]
     pub repos: Vec<crate::git_proxy::RepoContext>,
 }
@@ -320,6 +326,7 @@ impl std::fmt::Debug for RemoteGitRun {
             .field("run_id", &self.run_id)
             .field("runner_id", &self.runner_id)
             .field("git_push", &self.git_push)
+            .field("helper_scope", &self.helper_scope)
             .field("repos", &self.repos)
             .finish()
     }
@@ -692,10 +699,14 @@ impl Api for ApiClient {
             .map_err(|(error, _)| error)
     }
 
-    /// A server's run for the git proxy, tried again while the API is down.
+    /// A server's run for the git proxy, tried again while the API is down. `scopes=1`: this
+    /// proxy holds a helper's pushes to its scope.
     async fn git_remote_run(&self, run_id: &str) -> Result<RemoteGitRun, ApiError> {
         let bytes = self
-            .retrying(reqwest::Method::GET, &self.path(run_id, "/github/remote"))
+            .retrying(
+                reqwest::Method::GET,
+                &self.path(run_id, "/github/remote?scopes=1"),
+            )
             .await?;
         serde_json::from_slice(&bytes).map_err(|_| ApiError {
             status: 502,
@@ -1011,6 +1022,49 @@ mod tests {
                 ),
                 ("/v1/runner/runs/r-2/github/branches".to_string(), body),
             ]
+        );
+    }
+
+    /// contracts/github.md, "Agents a run starts": the deployment's git proxy asks about a
+    /// server's run saying it holds a helper's pushes to its scope (`scopes=1`), and reads the
+    /// helper's scope beside its repos.
+    #[tokio::test]
+    async fn asks_about_a_servers_run_as_a_proxy_that_holds_helpers_to_their_scope() {
+        let heard: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let seen = heard.clone();
+        let app = axum::Router::new().fallback(move |uri: axum::http::Uri| {
+            let seen = seen.clone();
+            async move {
+                seen.lock().unwrap().push(uri.to_string());
+                (
+                    axum::http::StatusCode::OK,
+                    serde_json::json!({
+                        "runId": "r-1", "runnerId": "n-1", "workspaceId": "ws-1",
+                        "agent": { "id": "opencode", "name": "OpenCode" },
+                        "person": { "userId": "u-1", "name": "Alex Morgan" },
+                        "gitPush": null,
+                        "helperScope": { "write": ["/Engineering/app/src/pricing"], "shared": [] },
+                        "repos": [],
+                    })
+                    .to_string(),
+                )
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let run = ApiClient::new(&url, "t")
+            .unwrap()
+            .git_remote_run("r-1")
+            .await
+            .unwrap();
+        assert_eq!(
+            *heard.lock().unwrap(),
+            ["/internal/runs/r-1/github/remote?scopes=1"]
+        );
+        assert_eq!(
+            run.helper_scope.unwrap().write,
+            ["/Engineering/app/src/pricing"]
         );
     }
 

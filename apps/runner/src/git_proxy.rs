@@ -16,8 +16,10 @@
 //!   didn't open comes with its run's id (`Otterflo-Run`), and the proxy asks the API whether a
 //!   server's runner holds that run (`GET /internal/runs/:runId/github/remote`), keeping the
 //!   answer a minute. Every rule stays here: their pushes ask through the API's card
-//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner. Their
-//!   branches made are told by their own runner, which sees them made.
+//!   (`POST …/github/push-approval`), since no harness of theirs runs in this runner, and a
+//!   helper's keep to its scope (the answer's `helperScope`), as this runner's own helpers' do. It
+//!   asks with `scopes=1`, so the API lists a helper's repos only to a proxy that holds them.
+//!   Their branches made are told by their own runner, which sees them made.
 
 use crate::api::{Api, ApiError, GitUpstream};
 use crate::git_mirror::{Mirrors, Upstream, ZERO};
@@ -654,7 +656,9 @@ async fn check_remote(
                 pushing: AsyncMutex::new(()),
                 pushed: Mutex::new(None),
                 report: BranchReport::default(),
-                scope: None,
+                // A server's helper keeps to its scope as this runner's own do
+                // (contracts/github.md, "Agents a run starts").
+                scope: repo_scope(run.helper_scope.as_ref(), &repo.path),
             });
             inner
                 .tokens
@@ -739,41 +743,27 @@ async fn sweep_remote(inner: &Inner, api: &dyn Api) {
 
 /// A helper's scope in one of its repos (contracts/agent-swarms.md, "Repos"): its `write` paths
 /// inside the repo's folder, as paths in the repo. None: the whole repo, for a run that isn't a
-/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo.
+/// helper and for a helper whose `write` holds the repo's folder. Empty: nothing in the repo. The
+/// same for this runner's own runs (the context's `swarm`) and a server's (the API's
+/// `helperScope`), by the rule the API keeps too (`repo_scope.rs`).
 pub fn repo_scope(
     scope: Option<&crate::protocol::HelperScope>,
     repo_path: &str,
 ) -> Option<Vec<String>> {
-    let scope = scope?;
-    let mut inside = Vec::new();
-    for write in &scope.write {
-        if relative_path(repo_path, write).is_some() {
-            return None;
-        }
-        if let Some(path) = relative_path(write, repo_path) {
-            inside.push(path);
-        }
-    }
-    Some(inside)
+    crate::repo_scope::in_repo(&scope?.write, repo_path)
 }
 
 /// Why a helper's push is refused (contracts/agent-swarms.md, "Repos"): its commits change files
-/// outside its scope in the repo, named. Paths compare as the workspace compares names.
+/// outside its scope in the repo, named. Paths compare as the workspace compares names, by the
+/// rule the API keeps too (`repo_scope.rs`).
 pub fn outside_scope(files: &[String], scope: &[String]) -> Option<String> {
-    let inside = |file: &str| {
-        let file = file.to_lowercase();
-        scope.iter().any(|root| {
-            let root = root.trim_matches('/').to_lowercase();
-            root.is_empty() || file == root || file.starts_with(&format!("{root}/"))
-        })
-    };
-    let mut outside: Vec<&String> = files.iter().filter(|file| !inside(file)).collect();
+    let mut outside = crate::repo_scope::outside(files, scope);
     if outside.is_empty() {
         return None;
     }
     outside.sort();
     outside.dedup();
-    let shown: Vec<&str> = outside.iter().take(5).map(|file| file.as_str()).collect();
+    let shown: Vec<&str> = outside.iter().take(5).copied().collect();
     let more = match outside.len() - shown.len() {
         0 => String::new(),
         n => format!(" and {n} more"),

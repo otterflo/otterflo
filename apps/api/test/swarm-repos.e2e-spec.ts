@@ -2,7 +2,9 @@
 // the fake GitHub provider and the test playing the runners: a task lead's helpers start from its
 // pushed branch and record it as their base, open no pull request of their own, and come back in
 // the lead's one pull request, whose merge moves their tasks to Done; a helper that opens its own
-// pull request has it in its result; a helper on a team server gets no repos.
+// pull request has it in its result; a helper on a team server gets its repos with its scope, which
+// the deployment's git proxy holds it to (and gets only when it says it does), and the API checks an
+// asking push against; a helper on its person's Mac gets none.
 // Helpers are started through SwarmsService with a run's caller, as the MCP tools start them.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { githubSignature } from '../src/github/lib/webhook-signature.js';
@@ -72,8 +74,8 @@ describe('the agents a run starts, in its repos (e2e)', () => {
       .set('x-hub-signature-256', githubSignature(WEBHOOK_SECRET, body))
       .send(body.toString('utf8'));
   };
-  /** The caller the MCP server builds from a run's token. */
-  const callerOf = async (runId: string) => {
+  /** The caller the MCP server builds from a run's token; `answered`: the card it held the call for, allowed by that person. */
+  const callerOf = async (runId: string, answered?: { by: string }) => {
     const record = await runsService.byId(runId);
     const actor = {
       userId: alex.userId,
@@ -84,8 +86,10 @@ describe('the agents a run starts, in its repos (e2e)', () => {
       activeWorkspaceId: ws,
       run: { id: runId, agent: { id: record.agent.id, name: record.agent.name }, expiresAt: new Date(Date.now() + 3_600_000), record },
     };
-    return { kind: 'run' as const, actor, run: record };
+    return { kind: 'run' as const, actor, run: record, ...(answered ? { answered: { by: answered.by, approvalId: null } } : {}) };
   };
+  const pendingCards = async (runId: string) =>
+    ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).filter((one) => one.runId === runId && one.tool === 'git_push');
 
   beforeAll(async () => {
     t = await startTestApp({ env: { GITHUB_PROVIDER: 'fake', GITHUB_WEBHOOK_SECRET: WEBHOOK_SECRET, GIT_PROXY_PUBLIC_URL: PUBLIC_PROXY } });
@@ -112,7 +116,7 @@ describe('the agents a run starts, in its repos (e2e)', () => {
     runsService = t.app.get(RunsService);
   });
   afterAll(async () => {
-    await t?.redis.hdel('otterflo:agents:available', 'sandbox:docker|runner-1', 'opencode|runner-1');
+    await t?.redis.hdel('otterflo:agents:available', 'sandbox:docker|runner-1', 'opencode|runner-1', 'claude-code|runner-1');
     await t?.close();
   });
 
@@ -189,14 +193,69 @@ describe('the agents a run starts, in its repos (e2e)', () => {
     expect(fake.pulls.filter((one) => one.headRef === 'otterflo/ENG-4-check-prices')).toHaveLength(1);
   });
 
-  it("gives a helper on a team server no repos: the deployment's git proxy holds no server's push to a scope", async () => {
+  let serverBranch: string;
+
+  it("gives a helper on a team server its repos with its scope, and its scope to the deployment's git proxy that holds it", async () => {
     const server = helpers[3]!;
     const claimed = await call(runner.token, 'POST', `/v1/runner/runs/${server.run.id}/claim`);
     expect(claimed.status).toBe(200);
-    expect((await call(claimed.body.lease, 'GET', `/v1/runner/runs/${server.run.id}/context`)).body.repos).toEqual([]);
-    const remote = await internal('GET', `/internal/runs/${server.run.id}/github/remote`);
+    const context = (await call(claimed.body.lease, 'GET', `/v1/runner/runs/${server.run.id}/context`)).body;
+    // Through the deployment's git proxy at its public address, never a GitHub credential.
+    expect(context.repos).toEqual([
+      expect.objectContaining({
+        mountId,
+        repo: 'acme/app',
+        baseBranch: LEAD_BRANCH,
+        branch: expect.stringMatching(/^otterflo\/ENG-5-/),
+        branchMade: false,
+        gitProxyUrl: `${PUBLIC_PROXY}/acme/app.git`,
+        gitToken: expect.stringMatching(/^ofg_/),
+        writePaths: ['src/server'],
+      }),
+    ]);
+    expect(JSON.stringify(context.repos)).not.toMatch(/ghs_|x-access-token|authorization/i);
+    serverBranch = context.repos[0].branch;
+
+    // The proxy that holds a helper to its scope says so, and gets the scope with the repos.
+    const remote = await internal('GET', `/internal/runs/${server.run.id}/github/remote?scopes=1`);
     expect(remote.status).toBe(200);
-    expect(remote.body.repos).toEqual([]);
+    expect(remote.body).toMatchObject({ runId: server.run.id, runnerId: runner.id, workspaceId: ws, helperScope: { write: [`${REPO_PATH}/src/server`], shared: [] } });
+    expect(remote.body.repos).toEqual([expect.objectContaining({ mountId, gitToken: context.repos[0].gitToken, writePaths: ['src/server'] })]);
+    // One from before, which wouldn't hold it, never takes a helper's tokens.
+    const before = await internal('GET', `/internal/runs/${server.run.id}/github/remote`);
+    expect(before.status).toBe(200);
+    expect(before.body.repos).toEqual([]);
+    // A run that isn't a helper is listed as it always was.
+    expect((await internal('GET', `/internal/runs/${lead}/github/remote?scopes=1`)).status).toBe(404);
+  });
+
+  it("refuses a server helper's asking push outside its scope with no card, by the rule the git proxies keep, and asks its person for one inside", async () => {
+    const server = helpers[3]!;
+    const ask = (files: string[], fileCount = files.length) =>
+      internal('POST', `/internal/runs/${server.run.id}/github/push-approval`, {
+        title: `Push 1 commit to ${serverBranch}`,
+        details: `OpenCode wants to push 1 commit to acme/app on GitHub, on the branch ${serverBranch}.`,
+        input: { repo: 'acme/app', branch: serverBranch, baseBranch: LEAD_BRANCH, commitCount: 1, files, fileCount },
+      });
+    expect(await ask(['src/server/checks.ts', 'src/app.ts'])).toEqual({
+      status: 200,
+      body: { decision: 'deny', message: 'This helper may change only src/server in acme/app. Not pushed: src/app.ts. Say what else needs changing in your summary.', expired: false },
+    });
+    // Paths the rule never reads as inside: nothing is resolved or decoded.
+    for (const file of ['src/server/../app.ts', 'src%2Fserver/checks.ts', 'src/server/%2e%2e/app.ts', 'src\\server\\checks.ts']) {
+      expect((await ask([file])).body, file).toMatchObject({ decision: 'deny', message: expect.stringContaining(`Not pushed: ${file}.`) });
+    }
+    // More files than the push lists can't be checked.
+    expect((await ask(['src/server/checks.ts'], 51)).body).toMatchObject({ decision: 'deny', message: expect.stringContaining('more than Otterflo can check in one push') });
+    expect(await pendingCards(server.run.id)).toEqual([]);
+
+    // Inside its scope, however the path is written: its person's card, as any server run's push.
+    const asked = ask(['./src/Server/checks.ts', '/src/server//README.md']);
+    const card = await eventually(async () => (await pendingCards(server.run.id))[0]);
+    expect(card).toMatchObject({ title: `Push 1 commit to ${serverBranch}`, input: { repo: 'acme/app', files: ['./src/Server/checks.ts', '/src/server//README.md'] } });
+    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
+    const answer = await asked;
+    expect(answer).toEqual({ status: 200, body: { decision: 'allow_once', message: null, expired: false } });
   });
 
   it("lists the helpers in the lead's pull request, and its merge moves their tasks in In review to Done", async () => {
@@ -230,5 +289,40 @@ describe('the agents a run starts, in its repos (e2e)', () => {
     // ENG-3 had no branch there, and ENG-4's pull request is its own: they stay as they are.
     expect((await task('ENG-3')).status).toBe('in_review');
     expect((await task('ENG-4')).status).toBe('in_review');
+  });
+
+  it("gives a helper on its person's Mac no repos, while its lead there gets them for the person's own git", async () => {
+    await t.redis.hset('otterflo:agents:available', 'claude-code|runner-1', String(Date.now() + 600_000));
+    const mac = (await alex.agent.post(`/v1/workspaces/${ws}/runners/mine`).send({ name: "Alex's MacBook Pro" }).expect(201)).body as { id: string; token: string };
+    // Claude Code signed in on Alex's plan, as the app reports it.
+    const heartbeat = await call(mac.token, 'POST', '/v1/runner/heartbeat', {
+      version: '0.0.1',
+      agents: ['claude-code'],
+      models: [],
+      sandbox: false,
+      sources: [],
+      runs: [],
+      accounts: { 'claude-code': { version: '2.1.323', plan: 'Max', email: 'alex@acme.example', method: 'claude.ai' } },
+    });
+    expect(heartbeat.status).toBe(200);
+    await alex.agent.put(`/v1/workspaces/${ws}/run-order/mine`).send({ order: [{ where: `mac:${mac.id}` }, { where: 'cloud' }], helpersOnMyPlan: true }).expect(200);
+    const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: engineering.id, title: 'Tidy the pricing page' }).expect(201)).body.id as string;
+    const macLead = (await alex.agent.post(`/v1/tasks/${taskId}/runs?workspaceId=${ws}`).send({ agent: 'claude-code', where: `mac:${mac.id}` }).expect(201)).body.id as string;
+    const started = await swarms.start(await callerOf(macLead, { by: alex.userId }), {
+      helpers: [{ title: 'Tidy the table', instructions: 'Tidy it.', scope: { write: [`${REPO_PATH}/src/pricing`] } }],
+    });
+    const helper = started.started[0];
+    expect(helper.where).toMatchObject({ where: `mac:${mac.id}` });
+
+    // The lead works in the person's own clone, with no proxy address or token.
+    const leadClaim = await call(mac.token, 'POST', `/v1/runner/runs/${macLead}/claim`);
+    expect(leadClaim.status).toBe(200);
+    expect((await call(leadClaim.body.lease, 'GET', `/v1/runner/runs/${macLead}/context`)).body.repos).toEqual([
+      expect.objectContaining({ mountId, repo: 'acme/app', gitProxyUrl: null, gitToken: null }),
+    ]);
+    // Its helper gets none: the person's own git can't hold it to its scope.
+    const helperClaim = await call(mac.token, 'POST', `/v1/runner/runs/${helper.run.id}/claim`);
+    expect(helperClaim.status).toBe(200);
+    expect((await call(helperClaim.body.lease, 'GET', `/v1/runner/runs/${helper.run.id}/context`)).body.repos).toEqual([]);
   });
 });

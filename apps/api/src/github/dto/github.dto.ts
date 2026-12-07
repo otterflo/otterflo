@@ -458,7 +458,19 @@ export class RemoteGitRunDto {
   @ApiProperty({ type: String, nullable: true, enum: ['allowed', 'ask', 'off'], description: "The run's rule for `git_push`, with its mode; null: no rule, so it asks." })
   gitPush: string | null;
 
-  @ApiProperty({ type: Object, isArray: true, description: "The context's `repos`." })
+  @ApiProperty({
+    type: Object,
+    nullable: true,
+    example: { write: ['/Engineering/app/src/pricing'], shared: [] },
+    description: "A helper's scope, as its context's `swarm.helper.scope` has it: the proxy holds its pushes to it. Null for any other run.",
+  })
+  helperScope: { write: string[]; shared: string[] } | null;
+
+  @ApiProperty({
+    type: Object,
+    isArray: true,
+    description: "The context's `repos`. A helper's run lists them only when the proxy asks with `?scopes=1`, saying it holds a helper's pushes to its scope.",
+  })
   repos: unknown[];
 }
 
