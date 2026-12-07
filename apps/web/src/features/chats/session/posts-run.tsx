@@ -41,6 +41,7 @@ import { useRun, useRunsStore } from "../use-runs";
 import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, statusTone, stepCounts, type StepCount } from "./posts";
 import { ForChip } from "./session-panel";
 import { useSessionPanel } from "./session-split";
+import { SummaryText } from "@/features/runs/summary-text";
 import { ChatAgentsCard } from "@/features/swarms/agents-card";
 import { splitAroundAgents } from "@/features/swarms/reports";
 
@@ -253,7 +254,9 @@ export function PostsRunBody({
       {end ? (
         <p className={cn("flex items-center gap-1.5 text-xs", run.status === "failed" ? "text-destructive" : "text-muted-foreground")}>
           {run.status === "failed" ? <HugeiconsIcon icon={AlertCircleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" /> : null}
-          {end}
+          <span className="min-w-0">
+            <SummaryText text={end} />
+          </span>
         </p>
       ) : null}
       {run.ended && run.changedFiles.length > 0 ? <ChangedFiles paths={run.changedFiles} openPath={openPath} /> : null}
