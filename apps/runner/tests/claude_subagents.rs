@@ -35,9 +35,9 @@ fn enabled() -> bool {
     std::env::var("OTTERFLO_RUNNER_DOCKER").as_deref() == Ok("1")
 }
 
-/// The scripted model: `plan.main` for the run's agent (its request offers `Agent`),
-/// `plan.sub` for a subagent; each request takes the next step of its plan by the tool results
-/// it carries, then answers in text.
+/// The scripted model: `plan.main` for the run's agent (its conversation starts with the run's
+/// prompt), `plan.sub` for a subagent (it starts with the prompt the agent gave it); each request
+/// takes the next step of its plan by the tool results it carries, then answers in text.
 const SCRIPTED_MODEL: &str = r#"import http from 'node:http';
 import { appendFileSync, readFileSync } from 'node:fs';
 const plan = JSON.parse(readFileSync(process.env.SCRIPTED_PLAN, 'utf8'));
@@ -53,7 +53,9 @@ http.createServer(async (req, res) => {
   }
   const body = JSON.parse(raw || '{}');
   const tools = (body.tools ?? []).map((tool) => tool.name);
-  const who = tools.includes('Agent') || tools.includes('Task') || tools.includes('SendMessage') ? 'main' : 'sub';
+  const first = (body.messages ?? []).find((m) => m.role === 'user');
+  const opening = !first ? '' : typeof first.content === 'string' ? first.content : (first.content ?? []).map((part) => part.text ?? '').join('');
+  const who = opening.includes('Work on the task.') ? 'main' : 'sub';
   const results = (body.messages ?? []).flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((b) => b.type === 'tool_result');
   if (tools.length > 0) {
     const last = results[results.length - 1];
