@@ -45,23 +45,15 @@ export function standingText(chat: Pick<Chat, "id" | "activeRun"> & { lead?: unk
   return lead ? standingWord(standingState(chat, lead)) : null;
 }
 
-const GROUP_LABELS: Record<string, string> = { pinned: "Pinned", shared: "Shared with you", own: "Your chats" };
-
 /**
- * Standing leads sit with the pinned chats, at the top of Chats (chats/activity.tsx), whatever
- * group they were in. The chats themselves stay as they are, so their menus still say Pin.
+ * Standing leads come first in the group they are in (Your chats, Shared with you), with their
+ * state in place of the time (chats/activity.tsx). Only chats the person pinned sit under Pinned:
+ * a lead they didn't pin never does. The chats themselves stay as they are.
  */
 export function withStandingLeads<T extends object>(groups: ReadonlyArray<{ id: string; label: string | null; chats: T[] }>): Array<{ id: string; label: string | null; chats: T[] }> {
   const isLead = (chat: T) => {
     const lead = (chat as { lead?: unknown }).lead;
     return Boolean(lead && typeof lead === "object");
   };
-  const leads = groups.filter((group) => group.id !== "pinned").flatMap((group) => group.chats.filter(isLead));
-  if (leads.length === 0) return [...groups];
-  const pinned = groups.find((group) => group.id === "pinned");
-  const rest = groups
-    .filter((group) => group.id !== "pinned")
-    .map((group) => ({ ...group, label: group.label ?? GROUP_LABELS[group.id] ?? null, chats: group.chats.filter((chat) => !isLead(chat)) }))
-    .filter((group) => group.chats.length > 0);
-  return [{ id: "pinned", label: GROUP_LABELS.pinned!, chats: [...leads, ...(pinned?.chats ?? [])] }, ...rest];
+  return groups.map((group) => (group.id === "pinned" ? group : { ...group, chats: [...group.chats.filter(isLead), ...group.chats.filter((chat) => !isLead(chat))] }));
 }

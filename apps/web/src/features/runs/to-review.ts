@@ -78,6 +78,16 @@ export function groupReviewFiles(files: readonly ReviewFile[]): ReviewGroup[] {
   return [...groups.values()];
 }
 
+/**
+ * Whether anything of a run still waits for the person's Keep or Rewind: a file whose newest
+ * version it made, or one of its agent's from before runs were recorded (no run to group by). A
+ * run whose files were all kept, rewound or changed since (by the person, or by a later run, where
+ * they wait now) has nothing left. This is what Review opens, so screens that offer Review ask it.
+ */
+export function runWaits(files: readonly ReviewFile[], runId: string, agentId: string | null): boolean {
+  return files.some((file) => file.runId === runId || (file.runId === null && agentId !== null && file.agent.id === agentId));
+}
+
 /** The candidates to ask the server about: files an agent changed for the person that this device hasn't kept. */
 export function reviewCandidates(tree: TreeState, viewerId: string, keptHere: (nodeId: string) => number | null): string[] {
   return reviewFiles(tree, viewerId, keptHere)

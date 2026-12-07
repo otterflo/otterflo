@@ -229,11 +229,11 @@ function ConfirmChange({
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => !next && !saving && onCancel()}>
-      <AlertDialogContent className="sm:max-w-[440px]">
+      <AlertDialogContent className="data-[size=default]:sm:max-w-[440px]">
         <AlertDialogHeader className="text-left">
           <AlertDialogTitle>Change the workspace URL?</AlertDialogTitle>
         </AlertDialogHeader>
-        <div className="flex flex-col gap-2.5 rounded-lg bg-muted px-3.5 py-3">
+        <div className="flex min-w-0 flex-col gap-2.5 rounded-lg bg-muted px-3.5 py-3">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <span className="min-w-0 truncate rounded-md border border-border bg-background px-2 py-0.5 text-muted-foreground">/w/{from}</span>
             <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />

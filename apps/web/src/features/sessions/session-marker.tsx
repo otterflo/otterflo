@@ -27,14 +27,14 @@ export function useSession(target: SessionTarget | null, activity?: string | nul
   return target ? (query.data ?? null) : null;
 }
 
-export function SessionMarker({ target, activity }: { target: SessionTarget | null; activity?: string | null }) {
+export function SessionMarker({ target, activity, working }: { target: SessionTarget | null; activity?: string | null; working?: boolean }) {
   const session = useSession(target, activity);
-  return <SessionMarkerView session={session} />;
+  return <SessionMarkerView session={session} working={working} />;
 }
 
-/** The marker for a session as loaded (null: none). */
-export function SessionMarkerView({ session, now }: { session: AgentSession | null; now?: Date }) {
-  const state = markerOf(session);
+/** The marker for a session as loaded (null: none). `working`: a run is going there, so it isn't Ready. */
+export function SessionMarkerView({ session, now, working = false }: { session: AgentSession | null; now?: Date; working?: boolean }) {
+  const state = markerOf(session, working);
   if (!session || !state) return null;
   if (state === "paused") {
     const tip = pausedTooltip(session, now);

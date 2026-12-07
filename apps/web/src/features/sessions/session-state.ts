@@ -9,10 +9,14 @@ import type { AgentSession } from "./api";
 
 export type MarkerState = "ready" | "paused" | "resuming";
 
-/** The header's marker: nothing without a live session. */
-export function markerOf(session: AgentSession | null | undefined): MarkerState | null {
-  if (!session || session.endedAt) return null;
-  return session.state === "gone" ? null : session.state;
+/**
+ * The header's marker: nothing without a live session. While a run works there (`working`) it
+ * never says Ready: the run's own line says what the agent is doing, so only Resuming shows.
+ */
+export function markerOf(session: AgentSession | null | undefined, working = false): MarkerState | null {
+  if (!session || session.endedAt || session.state === "gone") return null;
+  if (working && session.state !== "resuming") return null;
+  return session.state;
 }
 
 export const MARKER_LABELS: Record<MarkerState, string> = {

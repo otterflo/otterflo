@@ -267,6 +267,36 @@ describe("homeCards", () => {
     expect(cards[1]!.by?.agent).toEqual(CLAUDE);
   });
 
+  it("never shows hidden files: a dotfile, or anything in a dot-folder, in Jump back in or Since you were here", () => {
+    const hidden = loadTree(tree, {
+      full: false,
+      cursor: "41",
+      removed: [],
+      nodes: [
+        folder("r-mine", null, "My files", "r-mine"),
+        file("n-marker", "r-mine", ".otterflo-demo", "r-mine", { mediaType: "application/json", updatedAt: "2026-12-06T10:00:00.000Z", updatedBy: { ...SAM, agent: null } }),
+        folder("f-cache", "r-mkt", ".cache", "r-mkt"),
+        file("n-cached", "f-cache", "notes.md", "r-mkt", { updatedAt: "2026-12-06T10:30:00.000Z", updatedBy: { ...SAM, agent: null } }),
+      ],
+    });
+    const marker = { ...suggestion("n-marker", "edited", at(10)), rootId: "r-mine", name: ".otterflo-demo", path: "/My files/.otterflo-demo" };
+    const cards = homeCards([marker, suggestion("n-plan", "edited", at(9))], hidden, { me: ALEX.userId, minimum: 3 });
+    expect(cards.map((card) => card.file.nodeId)).toEqual(["n-plan", "d-social", "n-brief"]);
+    const rows = homeRows(
+      {
+        changes: [
+          change("n-marker", { at: at(10), rootId: "r-mine", name: ".otterflo-demo", path: "/My files/.otterflo-demo" }),
+          change("n-cached", { at: at(10, 30), name: "notes.md", path: "/Marketing/.cache/notes.md" }),
+          change("n-plan", { at: at(9), name: "plan.md", path: "/Marketing/plan.md" }),
+        ],
+        runs: [],
+        comments: [],
+      },
+      hidden,
+    );
+    expect(rows.map((row) => row.files.map((each) => each.nodeId))).toEqual([["n-plan"]]);
+  });
+
   it("stops at the limit", () => {
     expect(homeCards([suggestion("n-plan", "edited", at(9)), suggestion("n-brief", "edited", at(8))], tree, { me: ALEX.userId, minimum: 0, limit: 1 })).toHaveLength(1);
   });

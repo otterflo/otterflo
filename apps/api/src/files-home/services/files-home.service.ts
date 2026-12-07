@@ -14,7 +14,7 @@ import { StoragePublicClient } from '../../storage/services/storage-public.clien
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import type { FilesHomeDto, FilesHomeVisitDto, HomeChangeDto, HomeCommentDto, HomeRunDto, HomeSuggestionDto } from '../dto/files-home.dto.js';
-import { type ChangeEvent, parseChangeEvent, type Reader, sinceVisit, visibleEvents } from '../lib/changes.js';
+import { type ChangeEvent, isHiddenPath, parseChangeEvent, type Reader, sinceVisit, visibleEvents, withoutHidden } from '../lib/changes.js';
 import { runHomeState } from '../lib/run-state.js';
 import { agentChangedFor, changeSuggestions, newestOfFiles, RECENT_REASON_MS, rankSuggestions, type Suggestion } from '../lib/suggestions.js';
 import { afterSeen, baselineOf, FIRST_VISIT_WINDOW_MS, type Visit } from '../lib/visits.js';
@@ -145,7 +145,8 @@ export class FilesHomeService {
     const baseline = baselineOf(visit, now);
 
     const scanned = rows.flatMap((row) => parseChangeEvent(row.event, Number(row.seq)) ?? []);
-    const visible = visibleEvents(scanned, reader);
+    // Hidden files (dotfiles, dot-folders) never show on Home, as the tree doesn't show them.
+    const visible = withoutHidden(visibleEvents(scanned, reader));
     const { events, more } = sinceVisit(visible, { userId: actor.userId, baseline, now, limit: MAX_CHANGES, scanned, complete: rows.length < SCAN });
 
     const agentChanged = agentChangedFor(newestOfFiles(visible), actor.userId).map((event) => event.nodeId);
@@ -338,7 +339,7 @@ export class FilesHomeService {
     const nodes = await this.visibleNodes(actor, workspaceId, nodeIds);
     return rows.flatMap((row) => {
       const node = nodes.get(row.node_id);
-      if (!node) return [];
+      if (!node || isHiddenPath(node.path)) return [];
       return [
         {
           id: row.id,

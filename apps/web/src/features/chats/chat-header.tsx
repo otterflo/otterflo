@@ -57,6 +57,7 @@ export function ChatHeader({
   onNewChat,
   onOpenChat,
   runActivity,
+  working = false,
   chat,
   onDeleted,
 }: {
@@ -79,6 +80,8 @@ export function ChatHeader({
   onOpenChat: (chatId: string) => void;
   /** Changes when a run starts or ends in the chat, so the session's marker asks again (W118). */
   runActivity?: string | null;
+  /** A run is working in the chat: the session marker doesn't say Ready. */
+  working?: boolean;
   /** The chat as the API sent it, for Pin, Archive and Delete in the menu (contracts/product-api.md, "Pin, archive and delete"). */
   chat?: Chat | null;
   /** The chat was deleted: show a new chat. */
@@ -175,7 +178,7 @@ export function ChatHeader({
           Share
         </Button>
       ) : null}
-      <SessionMarkerView session={session} />
+      <SessionMarkerView session={session} working={working} />
       <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
       <Tooltip>
         <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={onNewChat} />}>

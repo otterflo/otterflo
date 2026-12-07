@@ -117,6 +117,12 @@ describe('the scoreboard (e2e)', () => {
       t.db.query(`INSERT INTO "activity" ("workspace_id", "seq", "event", "received_at") VALUES ($1, $2, $3, $4)`, [workspaceId, seq, { kind: 'update', by }, at]);
     await activity(samWs.id, 900_001, { userId: sam.userId, name: 'Sam Taylor', agent: null, runId: null }, new Date(now - 8 * 24 * 60 * MINUTE));
     await activity(samWs.id, 900_002, { userId: casey.userId, name: 'Casey Foster', agent: { id: 'claude-code', name: 'Claude Code' }, runId: null }, new Date(now - MINUTE));
+    // Nor do people who aren't members: Casey's own change in Sam's workspace, a script's, and Sam's runs and messages
+    // there counted twice over (one person once a week, however much they did).
+    await activity(samWs.id, 900_003, { userId: casey.userId, name: 'Casey Foster', agent: null, runId: null }, new Date(now - MINUTE));
+    await activity(samWs.id, 900_004, { userId: randomUUID(), name: 'Demo seed', agent: null, runId: null }, new Date(now - MINUTE));
+    await activity(samWs.id, 900_005, { userId: 'system', name: 'Otterflo', agent: null, runId: null }, new Date(now - MINUTE));
+    await activity(samWs.id, 900_006, { userId: sam.userId, name: 'Sam Taylor', agent: null, runId: null }, new Date(now - MINUTE));
 
     // Failed and stopped runs, with the runner's own words.
     await run({ workspaceId: samWs.id, startedBy: sam.userId, status: 'failed', error: 'The run failed: E2B answered 429 to making a sandbox: rate limit exceeded' });

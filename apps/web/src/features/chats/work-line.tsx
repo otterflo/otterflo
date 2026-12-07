@@ -79,7 +79,7 @@ function Chevron({ open, label, onToggle, className }: { open: boolean; label: s
       aria-expanded={open}
       aria-label={label}
       onClick={onToggle}
-      className={cn("flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50", className)}
+      className={cn("flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:text-foreground", className)}
     >
       <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className={cn("size-3 transition-transform motion-reduce:transition-none", open && "rotate-90")} />
     </button>

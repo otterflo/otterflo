@@ -11,7 +11,7 @@ import { SearchQueryService } from '../../search/services/search-query.service.j
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import { answerQuery, contentWords, wordsOf } from '../lib/answer-query.js';
-import { bestPassage } from '../lib/passages.js';
+import { bestPassage, isExcerpt } from '../lib/passages.js';
 import type { PromptSource } from '../lib/prompt.js';
 
 /** At most this many things are read for an answer, and this many people. */
@@ -176,5 +176,13 @@ export function promptSource(source: AnswerSource): PromptSource {
         : [source.path ? folderOf(source.path) : null, source.kind === 'task' && source.taskId ? `task ${source.taskId}` : null, source.status ? `status ${source.status}` : null]
             .filter(Boolean)
             .join(', ') || null;
-  return { n: source.n, kind: source.kind, title: source.title, where, changed: source.updatedAt ? source.updatedAt.slice(0, 10) : null, passage: source.passage };
+  return {
+    n: source.n,
+    kind: source.kind,
+    title: source.title,
+    where,
+    changed: source.updatedAt ? source.updatedAt.slice(0, 10) : null,
+    passage: source.passage,
+    excerpt: source.kind !== 'person' && isExcerpt(source.passage),
+  };
 }

@@ -42,20 +42,23 @@ describe("a lead that stays, in Chats", () => {
     expect(standingText(chat("c2"))).toBeNull();
   });
 
-  it("pins standing leads at the top, leaving the chats as they are", () => {
+  it("puts standing leads first in their own group, never under Pinned unless pinned", () => {
     const lead = chat("lead", { lead: { going: 1, total: 2 } });
     const groups = withStandingLeads([{ id: "own", label: null, chats: [chat("a"), lead] }]);
-    expect(groups.map((group) => [group.id, group.label, group.chats.map((each) => each.id)])).toEqual([
-      ["pinned", "Pinned", ["lead"]],
-      ["own", "Your chats", ["a"]],
-    ]);
-    // Its menu still says Pin: the chat itself isn't marked pinned.
+    expect(groups.map((group) => [group.id, group.label, group.chats.map((each) => each.id)])).toEqual([["own", null, ["lead", "a"]]]);
     expect(groups[0]!.chats[0]!.pinned).toBeUndefined();
-    const pinned = withStandingLeads([
+    const shared = withStandingLeads([
       { id: "pinned", label: "Pinned", chats: [chat("p", { pinned: true })] },
-      { id: "shared", label: "Shared with you", chats: [lead] },
+      { id: "shared", label: "Shared with you", chats: [chat("s"), lead] },
     ]);
-    expect(pinned.map((group) => [group.id, group.chats.map((each) => each.id)])).toEqual([["pinned", ["lead", "p"]]]);
+    expect(shared.map((group) => [group.id, group.chats.map((each) => each.id)])).toEqual([
+      ["pinned", ["p"]],
+      ["shared", ["lead", "s"]],
+    ]);
+    // A lead the person pinned stays where they put it.
+    const pinnedLead = chat("pl", { pinned: true, lead: { going: 0, total: 1 } });
+    const pinned = withStandingLeads([{ id: "pinned", label: "Pinned", chats: [chat("p", { pinned: true }), pinnedLead] }]);
+    expect(pinned[0]!.chats.map((each) => each.id)).toEqual(["p", "pl"]);
     const none = [{ id: "own", label: null, chats: [chat("a")] }];
     expect(withStandingLeads(none)).toEqual(none);
   });

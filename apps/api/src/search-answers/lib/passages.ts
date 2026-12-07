@@ -6,7 +6,8 @@
 export const PASSAGE_CHARS = 800;
 /** Characters kept before the first hit of the window, so a sentence reads from its start. */
 const LEAD = 120;
-const ELLIPSIS = '…';
+/** Marks where a passage leaves out the rest of its text, at either end. */
+export const ELLIPSIS = '…';
 
 const isHighSurrogate = (code: number) => code >= 0xd800 && code <= 0xdbff;
 
@@ -73,3 +74,6 @@ export function bestPassage(text: string, pattern: RegExp, max = PASSAGE_CHARS):
   to = safeOffset(text, to);
   return `${from > 0 ? ELLIPSIS : ''}${tidy(text.slice(from, to))}${to < text.length ? ELLIPSIS : ''}`;
 }
+
+/** Whether a passage is part of a longer text: `bestPassage` marks each end it cut with `…`. */
+export const isExcerpt = (passage: string) => passage.startsWith(ELLIPSIS) || passage.endsWith(ELLIPSIS);

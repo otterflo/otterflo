@@ -70,6 +70,28 @@ describe('email caps (e2e)', () => {
     expect(fourth.body.message).toBe('Too many codes were asked for from this network. Try again in 60 minutes.');
   });
 
+  it("sends a signed-in person's verification link again, to their own address only, and counts it", async () => {
+    const from = clientAddress();
+    const sam = unique('sam');
+    const browser = t.browser().set('X-Forwarded-For', from);
+    await browser.post('/api/auth/sign-up/email').send({ name: 'Sam Taylor', email: sam, password: 'correct-horse-battery-staple' }).expect(200);
+    const resend = (email: string) => browser.post('/api/auth/send-verification-email').set('X-Forwarded-For', from).send({ email, callbackURL: '/' });
+
+    await resend(sam).expect(200);
+    await eventually(async () => (outbox.some((mail) => mail.to === sam && mail.subject === 'Confirm your email for Otterflo') ? true : undefined));
+    // Someone else's address: refused, nothing sent.
+    const dana = unique('dana');
+    await resend(dana).expect(400);
+    // Signed out, nobody can make the API mail an address.
+    const signedOut = await t.browser().set('X-Forwarded-For', clientAddress()).post('/api/auth/send-verification-email').send({ email: sam }).expect(401);
+    expect(signedOut.body.message).toBe('Sign in to have the verification email sent again.');
+    // The sign-up and the first resend were two of Sam's two an hour: the third is refused.
+    const refused = await resend(sam).expect(429);
+    expect(refused.body.message).toBe('Too many codes went to this address. Try again in 60 minutes.');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(outbox.filter((mail) => mail.to === dana)).toHaveLength(0);
+  });
+
   it('counts one IPv6 /64 as one client address', async () => {
     const prefix = `2001:db8:${randomInt(1, 0xffff).toString(16)}:${randomInt(1, 0xffff).toString(16)}`;
     for (const host of ['1', '2', '3']) await sendCode(unique('sam'), `${prefix}::${host}`).expect(200);

@@ -4,12 +4,12 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { versionsQuery } from "@/features/files/content";
-import { fileReviewKeys, fileReviewsQuery, recordFileReviews, reviewedVersion } from "@/features/files/file-reviews";
+import { fileReviewKeys, fileReviewsQuery, recordFileReviews, refreshReviews, reviewedVersion } from "@/features/files/file-reviews";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { nodeDelta } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { keepAllFiles, rewindAllFiles, type ReviewDeps } from "./review-actions";
-import { groupReviewFiles, reviewCandidates, reviewFiles, type ReviewFile, type ReviewGroup } from "./to-review";
+import { groupReviewFiles, reviewCandidates, reviewFiles, runWaits, type ReviewFile, type ReviewGroup } from "./to-review";
 
 /*
  * To review, live: the files an agent changed for the signed-in person that wait for their Keep or
@@ -24,6 +24,13 @@ export interface ToReview {
   groupOf: (nodeId: string) => ReviewGroup | null;
   /** The files one run changed that wait for the person. */
   ofRun: (runId: string) => ReviewFile[];
+  /**
+   * The tree is loaded and the server's file reviews are in: until then `waits` can't say a run
+   * has nothing left, so screens keep what the API said.
+   */
+  ready: boolean;
+  /** Whether anything of the run still waits for the person (`runWaits`). */
+  waits: (runId: string, agentId: string | null) => boolean;
 }
 
 export function useToReview(): ToReview {
@@ -34,6 +41,7 @@ export function useToReview(): ToReview {
   // Ask the server only about files this device hasn't kept: a Keep elsewhere counts too.
   const candidates = useMemo(() => reviewCandidates(tree, viewerId, (nodeId) => kept[nodeId] ?? null), [tree, viewerId, kept]);
   const server = useQuery(fileReviewsQuery(workspace.id, candidates));
+  const serverIn = candidates.length === 0 || server.isFetched;
   return useMemo(() => {
     const byNode = new Map((server.data ?? []).map((review) => [review.nodeId, review.version]));
     const files = reviewFiles(tree, viewerId, (nodeId) => reviewedVersion(byNode.get(nodeId), kept[nodeId]));
@@ -45,8 +53,10 @@ export function useToReview(): ToReview {
       groups,
       groupOf: (nodeId: string) => groupByNode.get(nodeId) ?? null,
       ofRun: (runId: string) => groups.find((group) => group.runId === runId)?.files ?? [],
+      ready: tree.loaded && serverIn,
+      waits: (runId: string, agentId: string | null) => runWaits(files, runId, agentId),
     };
-  }, [tree, viewerId, kept, server.data]);
+  }, [tree, viewerId, kept, server.data, serverIn]);
 }
 
 /** Keep all and Rewind all on the files given, with this workspace's storage and file actions. */
@@ -59,7 +69,7 @@ export function useReviewActions() {
 
   return useMemo(() => {
     const store = filesStore(workspace.id);
-    const refresh = () => void queryClient.invalidateQueries({ queryKey: fileReviewKeys.all(workspace.id) });
+    const refresh = () => refreshReviews(queryClient, workspace.id);
     const deps: ReviewDeps = {
       keepMany: (entries) => store.keepMany(entries),
       record: async (records) => {
