@@ -16,8 +16,8 @@ import { useNow } from "@/features/chats/use-now";
 import { useRun, useRunsStore } from "@/features/chats/use-runs";
 import { SpokenAs } from "@/features/chats/working-word";
 import { displayNameOfPath } from "@/features/files/display-name";
-import { openHere } from "@/features/chats/item-cards/item-card";
 import type { OpenItem } from "@/shell/open-item";
+import { OpenLink } from "@/shell/open-link";
 import { useOpenItem } from "@/shell/use-open-item";
 import { runningQuery, type ActiveRunEntry, type ActiveRunKind } from "./api";
 import { KeepAllButtons, RunKindIcon } from "./run-bits";
@@ -231,18 +231,9 @@ function RunSheetContent({ target }: { target: RunSheetTarget }) {
   const fileNode = path && tree.loaded ? nodeAtPath(tree, path) : undefined;
   // Each opens where it opens from the activity the tab shows (shell/open-item.ts).
   const opens = (item: OpenItem, label: ReactNode) => (
-    <a
-      href={opener.href(item)}
-      onClick={(event) =>
-        openHere(event, () => {
-          closeRunSheet();
-          opener.open(item);
-        })
-      }
-      className={cn(buttonVariants({ variant: "outline" }))}
-    >
+    <OpenLink item={item} onOpen={closeRunSheet} className={cn(buttonVariants({ variant: "outline" }))}>
       {label}
-    </a>
+    </OpenLink>
   );
   const links = (
     <span className="flex items-center gap-1.5">

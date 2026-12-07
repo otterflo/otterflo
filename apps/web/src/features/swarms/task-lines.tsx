@@ -1,12 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import { HierarchySquare01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { taskStatusLabels } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { OpenLink } from "@/shell/open-link";
 import { activityQuery } from "@/features/tasks/queries";
 import type { Task, TaskSummary } from "@/features/tasks/types";
 import { leadRunQuery, tasksOfQuery } from "./api";
@@ -86,9 +85,10 @@ export function StartedFromView({ of, leadState, className }: { of: HelperOf; le
       <span className="flex min-w-0 items-center gap-1.5">
         <HugeiconsIcon icon={HierarchySquare01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0" />
         {of.leadTaskId ? (
-          <Link {...at.task({ id: of.leadTaskId, title: of.parent?.title ?? null })} className="shrink-0 text-foreground outline-none hover:underline focus-visible:underline">
+          // Where it opens from the panel's place (shell/open-item.ts): its task page in Files, else Tasks.
+          <OpenLink item={{ kind: "task", id: of.leadTaskId, title: of.parent?.title ?? null }} className="shrink-0 text-foreground outline-none hover:underline focus-visible:underline">
             {of.leadTaskId}
-          </Link>
+          </OpenLink>
         ) : (
           <span className="truncate text-foreground">{startedFromPlace(of)}</span>
         )}
@@ -161,9 +161,12 @@ export function AgentsItStartedView({ tasks }: { tasks: readonly TaskSummary[] }
               <TaskStatusIcon status={task.status ?? "todo"} className="size-3.5 shrink-0" />
               <span className="w-16 shrink-0 truncate text-xs text-muted-foreground tabular-nums">{task.id}</span>
               {task.id ? (
-                <Link {...at.task({ id: task.id, title: task.title })} className="min-w-0 flex-1 truncate text-sm text-foreground outline-none hover:underline focus-visible:underline">
+                <OpenLink
+                  item={{ kind: "task", id: task.id, title: task.title, file: task.nodeId ? { id: task.nodeId, name: task.path.split("/").pop() ?? null } : undefined }}
+                  className="min-w-0 flex-1 truncate text-sm text-foreground outline-none hover:underline focus-visible:underline"
+                >
                   {task.title}
-                </Link>
+                </OpenLink>
               ) : (
                 <span className="min-w-0 flex-1 truncate text-sm text-foreground">{task.title}</span>
               )}
