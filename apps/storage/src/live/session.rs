@@ -106,6 +106,11 @@ impl SessionLink {
         self.send(Out::Text(message.text()));
     }
 
+    /// The session's socket task has ended.
+    pub fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+
     pub fn error(&self, node: Option<Uuid>, code: Code, message: &str, version: Option<i32>) {
         self.text(&ServerMessage::Error {
             node,
@@ -347,13 +352,19 @@ impl Session {
                     Some(Err(_)) | None => Flow::Ended,
                 },
                 Some(out) = outbound.recv() => match self.outbound(out) {
-                    // A write that waits on a client that stopped reading ends when the session
-                    // falls behind, or at the write timeout.
+                    // A write that waits on a client that stopped reading gives way to the
+                    // write timeout, to falling behind, to the token's expiry and to a restart.
                     Ok(Some(message)) => tokio::select! {
                         sent = write(&mut socket, message, timings.write_timeout) => {
                             if sent { Flow::Continue } else { Flow::Ended }
                         }
                         _ = behind.cancelled() => Flow::Ended,
+                        _ = tokio::time::sleep_until(self.expires_at) => {
+                            Flow::Close(wire::CLOSE_UNAUTHORIZED, "token expired")
+                        }
+                        _ = shutdown.cancelled() => {
+                            Flow::Close(wire::CLOSE_RESTARTING, "server restarting")
+                        }
                     },
                     Ok(None) => Flow::Continue,
                     Err((code, reason)) => Flow::Close(code, reason),
@@ -377,14 +388,25 @@ impl Session {
                 Flow::Continue => {}
                 Flow::Ended => return,
                 Flow::Close(code, reason) => {
-                    // Frames already queued for the client (an error, say) go before the close,
-                    // unless it's behind on them.
-                    while code != wire::CLOSE_OVERLOADED
-                        && let Ok(out) = outbound.try_recv()
-                    {
+                    // Out of every room first, so nothing new is queued for a socket that's
+                    // closing (after a 4401, no more of anyone's edits).
+                    self.leave_rooms().await;
+                    // What was queued before the close (an error, say) goes first, unless the
+                    // client is behind on it, within a short deadline.
+                    let deadline = Instant::now() + timings.close_drain;
+                    let queued = if code == wire::CLOSE_OVERLOADED {
+                        0
+                    } else {
+                        outbound.len()
+                    };
+                    for _ in 0..queued {
+                        let Ok(out) = outbound.try_recv() else {
+                            break;
+                        };
                         match self.outbound(out) {
                             Ok(Some(message)) => {
-                                if !write(&mut socket, message, timings.write_timeout).await {
+                                let left = deadline.saturating_duration_since(Instant::now());
+                                if !write(&mut socket, message, left).await {
                                     return;
                                 }
                             }
@@ -431,7 +453,8 @@ impl Session {
     /// Takes the room out of the session's list, giving the person's room back.
     fn forget_room(&mut self, node: Uuid) -> Option<Joined> {
         let joined = self.rooms.remove(&node)?;
-        self.workspace.give_room(&self.access.author.user_id);
+        self.workspace
+            .give_room(&self.access.author.user_id, joined.kind);
         Some(joined)
     }
 
@@ -486,7 +509,13 @@ impl Session {
                     self.rate_limited()
                 }
             }
-            Message::Pong(_) => Flow::Continue,
+            Message::Pong(_) => {
+                if self.other_rate.take() {
+                    Flow::Continue
+                } else {
+                    self.rate_limited()
+                }
+            }
             Message::Close(_) => Flow::Ended,
         }
     }
@@ -711,13 +740,16 @@ impl Session {
             return;
         }
         let user_id = self.access.author.user_id.clone();
-        if !self.workspace.take_room(&user_id, limits.rooms_per_person) {
+        if !self
+            .workspace
+            .take_room(&user_id, join.kind, &self.live.config)
+        {
             self.error(
                 Some(node),
                 Code::TooManyRooms,
                 &format!(
-                    "One person is in at most {} rooms at once",
-                    limits.rooms_per_person
+                    "One person is in at most {} rooms, {} of them pages, at once",
+                    limits.rooms_per_person, limits.page_rooms_per_person
                 ),
             );
             return;
@@ -733,11 +765,11 @@ impl Session {
                 );
             }
             Err(Some((code, message))) => {
-                self.workspace.give_room(&user_id);
+                self.workspace.give_room(&user_id, join.kind);
                 self.error(Some(node), code, &message);
             }
             Err(None) => {
-                self.workspace.give_room(&user_id);
+                self.workspace.give_room(&user_id, join.kind);
                 self.link.send(Out::Close {
                     code: wire::CLOSE_HELD_ELSEWHERE,
                     reason: "another storage instance holds this workspace's rooms",
@@ -747,8 +779,8 @@ impl Session {
     }
 
     /// Asks the node's room to take the session. A room that closes in between is opened again;
-    /// with the workspace's rooms full, it waits a moment for empty ones to close. `Err(None)`:
-    /// another instance holds the room.
+    /// with the workspace's rooms (or page rooms) full, it waits a moment for empty ones to
+    /// close. `Err(None)`: another instance holds the room.
     async fn enter(
         &mut self,
         node: Uuid,
@@ -756,20 +788,21 @@ impl Session {
     ) -> Result<RoomHandle, Option<(Code, String)>> {
         let mut gone = 0;
         let mut full = 0;
+        let rooms_full = || {
+            Some((
+                Code::TooManyRooms,
+                "This workspace has as many rooms open as it may; try again later".to_string(),
+            ))
+        };
         loop {
-            let handle = match self.workspace.room(&self.state, node) {
+            let handle = match self.workspace.room(&self.state, node, join.kind) {
                 Ok(handle) => handle,
                 Err(_) if full < ROOMS_FULL_RETRIES => {
                     full += 1;
                     tokio::time::sleep(ROOMS_FULL_WAIT).await;
                     continue;
                 }
-                Err(_) => {
-                    return Err(Some((
-                        Code::TooManyRooms,
-                        "This workspace has as many rooms open as it may; try again later".into(),
-                    )));
-                }
+                Err(_) => return Err(rooms_full()),
             };
             let (reply, replied) = oneshot::channel();
             let request = JoinRequest {
@@ -788,6 +821,12 @@ impl Session {
                     Ok(JoinReply::Joined) => return Ok(handle),
                     Ok(JoinReply::Refused(code, message)) => return Err(Some((code, message))),
                     Ok(JoinReply::HeldElsewhere) => return Err(None),
+                    Ok(JoinReply::Full) if full < ROOMS_FULL_RETRIES => {
+                        full += 1;
+                        tokio::time::sleep(ROOMS_FULL_WAIT).await;
+                        continue;
+                    }
+                    Ok(JoinReply::Full) => return Err(rooms_full()),
                     Err(_) => {}
                 }
             }
@@ -833,17 +872,18 @@ impl Session {
         Ok(())
     }
 
+    /// Leaves every room. A room too busy to take the leave soon finds the session's socket
+    /// gone on its next tick, and lets it go then.
     async fn leave_rooms(&mut self) {
+        let wait = self.live.config.timings.dispatch_wait;
         let nodes: Vec<Uuid> = self.rooms.keys().copied().collect();
         for node in nodes {
             if let Some(joined) = self.forget_room(node) {
-                joined
-                    .handle
-                    .send(RoomMsg::Leave {
-                        session: self.id.clone(),
-                        conn: self.conn,
-                    })
-                    .await;
+                let leave = RoomMsg::Leave {
+                    session: self.id.clone(),
+                    conn: self.conn,
+                };
+                joined.handle.send_within(leave, wait).await;
             }
         }
     }

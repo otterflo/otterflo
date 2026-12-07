@@ -55,15 +55,28 @@ pub struct Limits {
     pub sockets_per_workspace: usize,
     /// Rooms one person may be in at once, all their sockets together.
     pub rooms_per_person: usize,
-    /// Rooms a workspace may hold in memory, empty ones included (they close early to make way).
-    pub rooms_per_workspace: usize,
-    /// Yjs state a workspace's pages may hold in memory together.
-    pub workspace_state_bytes: usize,
-    /// Yjs state every page on this instance may hold together.
-    pub instance_state_bytes: usize,
+    /// Page rooms one person may be in at once, all their sockets together: their fair share
+    /// of the workspace's.
+    pub page_rooms_per_person: usize,
+    /// Page rooms a workspace may hold in memory, empty ones included (they close early to
+    /// make way).
+    pub page_rooms_per_workspace: usize,
+    /// Presence rooms a workspace may hold in memory: they hold awareness only, and cost little.
+    pub presence_rooms_per_workspace: usize,
+    /// Memory a workspace's pages may take together, as estimated ([`HEAP_PER_STATE_BYTE`]).
+    pub workspace_page_memory: usize,
+    /// Memory every page on this instance may take together, as estimated.
+    pub instance_page_memory: usize,
     /// Bytes waiting for one socket; a session further behind is closed (1013).
     pub queued_bytes: usize,
+    /// Messages waiting for one room.
+    pub room_inbox: usize,
 }
+
+/// A Yjs document takes up to about this many bytes of memory for each byte of its state as
+/// one update: text typed a character at a time is the worst case (a security review measured
+/// 6.7 MiB of state taking 177 MiB). Pages are charged against the memory budgets at this rate.
+pub const HEAP_PER_STATE_BYTE: usize = 30;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -77,10 +90,14 @@ impl Default for Limits {
             sockets_per_person: 10,
             sockets_per_workspace: 1000,
             rooms_per_person: 40,
-            rooms_per_workspace: 64,
-            workspace_state_bytes: 32 * 1024 * 1024,
-            instance_state_bytes: 512 * 1024 * 1024,
+            page_rooms_per_person: 16,
+            page_rooms_per_workspace: 64,
+            presence_rooms_per_workspace: 1000,
+            // A 4 GiB host: at most 1.5 GiB for pages, a quarter of a GiB for any one workspace.
+            workspace_page_memory: 256 * 1024 * 1024,
+            instance_page_memory: 1536 * 1024 * 1024,
             queued_bytes: 16 * 1024 * 1024,
+            room_inbox: 1024,
         }
     }
 }
@@ -113,6 +130,11 @@ pub struct Timings {
     pub flush_window: Duration,
     /// A socket that takes longer than this to accept a frame is dropped.
     pub write_timeout: Duration,
+    /// Longest the change follower waits for a busy room's inbox; a change that can't wait
+    /// (a move, a delete) leaves the room a flag to look again instead.
+    pub dispatch_wait: Duration,
+    /// After a close, frames already queued go first for at most this long.
+    pub close_drain: Duration,
 }
 
 impl Default for Timings {
@@ -131,6 +153,8 @@ impl Default for Timings {
             tick: Duration::from_millis(250),
             flush_window: Duration::from_secs(2),
             write_timeout: Duration::from_secs(10),
+            dispatch_wait: Duration::from_secs(1),
+            close_drain: Duration::from_secs(1),
         }
     }
 }
@@ -186,7 +210,7 @@ pub struct Live {
     next_id: AtomicU64,
     rooms_running: AtomicUsize,
     room_ended: Notify,
-    /// Yjs state every page on this instance holds, about (`Limits::instance_state_bytes`).
+    /// Memory every page on this instance takes, as estimated (`Limits::instance_page_memory`).
     pub(crate) state_held: AtomicUsize,
 }
 

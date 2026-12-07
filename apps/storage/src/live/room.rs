@@ -30,7 +30,6 @@ use yrs::updates::decoder::Decode;
 use yrs::updates::encoder::Encode;
 use yrs::{Doc, ReadTxn, StateVector, Transact, Update, WriteTxn};
 
-use super::Live;
 use super::awareness::Awareness;
 use super::presence::Workspace;
 use super::session::{Out, SessionLink};
@@ -38,6 +37,7 @@ use super::snapshots::{self, Snapshot};
 use super::wire::{
     self, Body, Code, Have, Kind, OutsideKind, PresenceState, Reason, Role, RoomOut, ServerMessage,
 };
+use super::{HEAP_PER_STATE_BYTE, Live};
 use crate::AppState;
 use crate::auth::{Access, Action};
 use crate::db;
@@ -47,9 +47,6 @@ use crate::model::{Author, ChangeKind, Editor, Event, Version};
 use crate::ops::{self, Caller, SaveVersion};
 use crate::repo_folders;
 
-/// Messages waiting for a room.
-const INBOX: usize = 1024;
-
 /// How sessions and the workspace reach a room.
 #[derive(Clone)]
 pub struct RoomHandle {
@@ -58,6 +55,11 @@ pub struct RoomHandle {
     tx: mpsc::Sender<RoomMsg>,
     /// Set while nobody is in the room.
     empty: Arc<AtomicBool>,
+    /// Set while the room holds a page (it counts as a page room).
+    holds_page: Arc<AtomicBool>,
+    /// Set when the room has to look its file up again; checked on every tick, so a move or a
+    /// delete reaches a room whose inbox is full.
+    look_again: Arc<AtomicBool>,
 }
 
 impl RoomHandle {
@@ -71,11 +73,19 @@ impl RoomHandle {
         self.tx.send_timeout(message, wait).await.is_ok()
     }
 
-    /// Asks an empty room to close now rather than at the end of its linger.
-    pub fn evict_if_empty(&self) {
-        if self.empty.load(Ordering::Relaxed) {
+    /// Asks an empty room of a kind to close now rather than at the end of its linger.
+    pub fn evict_if_empty(&self, kind: Kind) {
+        let page = self.holds_page.load(Ordering::Relaxed);
+        if self.empty.load(Ordering::Relaxed) && page == (kind == Kind::Page) {
             let _ = self.tx.try_send(RoomMsg::Evict);
         }
+    }
+
+    /// Tells the room to look its file up again (it moved, or was deleted), without waiting:
+    /// at once when its inbox has room, else at its next tick.
+    pub fn look_again(&self) {
+        self.look_again.store(true, Ordering::Relaxed);
+        let _ = self.tx.try_send(RoomMsg::Recheck);
     }
 }
 
@@ -95,6 +105,8 @@ pub struct JoinRequest {
 pub enum JoinReply {
     Joined,
     Refused(Code, String),
+    /// The workspace holds as many page rooms as it may; empty ones were asked to close.
+    Full,
     /// Another instance holds the room's lease: the socket closes with 4409.
     HeldElsewhere,
 }
@@ -147,10 +159,12 @@ pub struct SaveDone {
 
 /// Opens a room for `node` in `workspace`.
 pub fn spawn(state: AppState, workspace: Arc<Workspace>, node: Uuid) -> RoomHandle {
-    let (tx, rx) = mpsc::channel(INBOX);
     let live = state.live.clone();
+    let (tx, rx) = mpsc::channel(live.config.limits.room_inbox.max(1));
     let id = live.next_id();
     let empty = Arc::new(AtomicBool::new(true));
+    let holds_page = Arc::new(AtomicBool::new(false));
+    let look_again = Arc::new(AtomicBool::new(false));
     live.room_started();
     let exit = Exit {
         live: live.clone(),
@@ -158,6 +172,7 @@ pub fn spawn(state: AppState, workspace: Arc<Workspace>, node: Uuid) -> RoomHand
         node,
         id,
         charged: Arc::new(AtomicUsize::new(0)),
+        holds_page: holds_page.clone(),
     };
     let room = Room {
         me: tx.downgrade(),
@@ -178,12 +193,19 @@ pub fn spawn(state: AppState, workspace: Arc<Workspace>, node: Uuid) -> RoomHand
         // Empty from the start: a room nobody gets into (a refused join) closes after the linger.
         empty_since: Some(Instant::now()),
         empty: empty.clone(),
+        look_again: look_again.clone(),
         evicted: false,
         done: false,
         exit,
     };
     tokio::spawn(room.run(rx));
-    RoomHandle { id, tx, empty }
+    RoomHandle {
+        id,
+        tx,
+        empty,
+        holds_page,
+        look_again,
+    }
 }
 
 /// Whatever ends a room's task, a return or a panic, this takes the room out of the registry,
@@ -193,13 +215,18 @@ struct Exit {
     workspace: Arc<Workspace>,
     node: Uuid,
     id: u64,
-    /// The bytes of state budget the page holds.
+    /// The memory budget the page holds, as estimated.
     charged: Arc<AtomicUsize>,
+    /// The room counts as one of the workspace's page rooms.
+    holds_page: Arc<AtomicBool>,
 }
 
 impl Drop for Exit {
     fn drop(&mut self) {
         self.workspace.unregister_if(self.node, self.id, || false);
+        if self.holds_page.swap(false, Ordering::Relaxed) {
+            self.workspace.give_page_room();
+        }
         let charged = self.charged.swap(0, Ordering::Relaxed);
         self.workspace
             .state_held
@@ -457,6 +484,7 @@ struct Room {
     page: Option<Page>,
     empty_since: Option<Instant>,
     empty: Arc<AtomicBool>,
+    look_again: Arc<AtomicBool>,
     /// Asked to close early, to make way for another room.
     evicted: bool,
     /// The room is finished (its file was deleted).
@@ -531,7 +559,10 @@ impl Room {
                 }
             }
             RoomMsg::Event(event) => self.event(event).await,
-            RoomMsg::Recheck => self.recheck().await,
+            RoomMsg::Recheck => {
+                self.look_again.store(false, Ordering::Relaxed);
+                self.recheck().await;
+            }
             RoomMsg::Saved(done) => self.saved(*done).await,
             RoomMsg::Evict => self.evicted = self.members.is_empty(),
         }
@@ -674,7 +705,21 @@ impl Room {
     async fn open_page(&mut self, request: &JoinRequest, can_write: bool) -> Result<(), JoinReply> {
         let body = request.body.unwrap_or(Body::Whole);
         if self.page.is_none() {
-            let page = self.load_page(body).await?;
+            // A page room counts against the workspace's page rooms while it holds its page.
+            if !self
+                .workspace
+                .take_page_room(self.live.config.limits.page_rooms_per_workspace)
+            {
+                return Err(JoinReply::Full);
+            }
+            self.exit.holds_page.store(true, Ordering::Relaxed);
+            let page = match self.load_page(body).await {
+                Ok(page) => page,
+                Err(reply) => {
+                    self.give_page_room();
+                    return Err(reply);
+                }
+            };
             self.charge(page.estimate);
             self.page = Some(page);
             if self.over_budget() {
@@ -720,7 +765,7 @@ impl Room {
         };
         // No new page while the workspace's (or the instance's) pages hold all they may.
         if self.over_budget() {
-            self.workspace.evict_empty_rooms();
+            self.workspace.evict_empty_rooms(Kind::Page);
             return Err(budget_refusal());
         }
         // Read now that the room is registered: every later version reaches it as an event.
@@ -999,7 +1044,10 @@ impl Room {
     // -----------------------------------------------------------------------------------------
 
     /// Holds `bytes` of the workspace's and the instance's state budgets for this room's page.
-    fn charge(&mut self, bytes: usize) {
+    /// Holds the page's memory, estimated from `state` (its size as one update), against the
+    /// workspace's and the instance's budgets.
+    fn charge(&mut self, state: usize) {
+        let bytes = state.saturating_mul(HEAP_PER_STATE_BYTE);
         let before = self.exit.charged.swap(bytes, Ordering::Relaxed);
         let (workspace, instance) = (&self.workspace.state_held, &self.live.state_held);
         if bytes >= before {
@@ -1011,17 +1059,34 @@ impl Room {
         }
     }
 
-    /// Whether the workspace's pages, or every page on this instance, hold more than they may.
+    /// Whether the workspace's pages, or every page on this instance, take more memory than
+    /// they may.
     fn over_budget(&self) -> bool {
         let limits = self.live.config.limits;
-        self.workspace.state_held.load(Ordering::Relaxed) > limits.workspace_state_bytes
-            || self.live.state_held.load(Ordering::Relaxed) > limits.instance_state_bytes
+        self.workspace.state_held.load(Ordering::Relaxed) > limits.workspace_page_memory
+            || self.live.state_held.load(Ordering::Relaxed) > limits.instance_page_memory
     }
 
-    /// Lets go of a page that would take the state budget past its limit, keeping its snapshot.
+    /// No longer a page room: the workspace may open another.
+    fn give_page_room(&mut self) {
+        if self.exit.holds_page.swap(false, Ordering::Relaxed) {
+            self.workspace.give_page_room();
+        }
+    }
+
+    /// Lets the page go: its memory and its place among the workspace's page rooms.
+    fn drop_page(&mut self) -> Option<Page> {
+        let page = self.page.take();
+        self.charge(0);
+        self.give_page_room();
+        page
+    }
+
+    /// Lets go of a page that would take the memory budget past its limit, keeping its
+    /// snapshot.
     async fn drop_page_for_budget(&mut self) {
-        self.workspace.evict_empty_rooms();
-        if let Some(page) = self.page.take()
+        self.workspace.evict_empty_rooms(Kind::Page);
+        if let Some(page) = self.drop_page()
             && let Err(err) = snapshots::release(
                 &self.state.db,
                 self.node,
@@ -1032,7 +1097,6 @@ impl Room {
         {
             tracing::warn!(error = %err, node = %self.node, "could not let a live room's lease go");
         }
-        self.charge(0);
     }
 
     /// Counts `bytes` the page took in. `true` when the document is past `stateBytes`, or the
@@ -1064,12 +1128,11 @@ impl Room {
     /// versions.
     async fn too_large(&mut self) {
         tracing::info!(node = %self.node, "a live page passed its size limits; the room let it go");
-        if self.page.take().is_some()
+        if self.drop_page().is_some()
             && let Err(err) = snapshots::forget(&self.state.db, self.node).await
         {
             tracing::warn!(error = %err, node = %self.node, "could not drop a live room's snapshot");
         }
-        self.charge(0);
         while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
             self.remove(i, Some(Reason::TooLarge)).await;
         }
@@ -1079,8 +1142,7 @@ impl Room {
     /// stays, and the page's sessions rejoin from it with what they hold.
     async fn broken(&mut self) {
         tracing::error!(node = %self.node, "a live page's document failed; the room let it go unsaved");
-        self.page = None;
-        self.charge(0);
+        self.drop_page();
         while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
             Box::pin(self.remove(i, Some(Reason::Closed))).await;
         }
@@ -1792,12 +1854,11 @@ impl Room {
 
     async fn deleted(&mut self) {
         tracing::info!(node = %self.node, "a live room's file was deleted");
-        if self.page.take().is_some()
+        if self.drop_page().is_some()
             && let Err(err) = snapshots::forget(&self.state.db, self.node).await
         {
             tracing::warn!(error = %err, node = %self.node, "could not drop a live room's snapshot");
         }
-        self.charge(0);
         while let Some(i) = self.members.len().checked_sub(1) {
             Box::pin(self.remove(i, Some(Reason::Deleted))).await;
         }
@@ -1812,6 +1873,17 @@ impl Room {
     async fn tick(&mut self) {
         let timings = self.live.config.timings;
         let now = Instant::now();
+        // A move or a delete the inbox had no room for.
+        if self.look_again.swap(false, Ordering::Relaxed) {
+            self.recheck().await;
+            if self.done {
+                return;
+            }
+        }
+        // Members whose socket is gone without a leave reaching the room.
+        while let Some(i) = self.members.iter().position(|m| m.link.is_closed()) {
+            self.remove(i, None).await;
+        }
         let late = self.page.as_ref().is_some_and(|page| {
             page.doc.is_none() && page.seed_deadline.is_some_and(|deadline| now >= deadline)
         });
@@ -1915,8 +1987,7 @@ impl Room {
     /// longer writes.
     async fn lost_lease(&mut self) {
         tracing::warn!(node = %self.node, "another storage instance took this live room");
-        self.page = None;
-        self.charge(0);
+        self.drop_page();
         while let Some(i) = self.members.iter().rposition(|m| m.kind == Kind::Page) {
             // Boxed: leaving can write a snapshot, which can find the lease gone. Without a page
             // that never happens again here.

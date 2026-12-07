@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use super::room::{self, RoomHandle, RoomMsg};
 use super::session::{Out, SessionLink};
-use super::wire::{App, Person, PersonView, PresenceState, ServerMessage};
+use super::wire::{App, Kind, Person, PersonView, PresenceState, ServerMessage};
 use super::{LiveConfig, clock_ms};
 use crate::AppState;
 use crate::auth::{Access, Action};
@@ -38,9 +38,6 @@ const TAKEOVER_AFTER: Duration = Duration::from_secs(30);
 
 /// Journal entries read at a time when the hub's notices don't line up.
 const JOURNAL_PAGE: i64 = 500;
-
-/// Longest the change follower waits for a busy room.
-const DISPATCH_WAIT: Duration = Duration::from_secs(1);
 
 /// The file a session has open, with the root it's in (for the cut) and its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,7 +122,14 @@ struct Inner {
     /// Person (user id) → color index, while any of their sessions is listed.
     colors: HashMap<String, u8>,
     /// Person (user id) → rooms their sockets are in together.
-    rooms_held: HashMap<String, usize>,
+    rooms_held: HashMap<String, Held>,
+}
+
+/// The rooms one person's sockets are in, and how many of them are page rooms.
+#[derive(Debug, Default, Clone, Copy)]
+struct Held {
+    rooms: usize,
+    pages: usize,
 }
 
 impl Inner {
@@ -215,8 +219,10 @@ pub struct Workspace {
     inner: Mutex<Inner>,
     rooms: Mutex<HashMap<Uuid, RoomHandle>>,
     stopped: CancellationToken,
-    /// Yjs state the workspace's pages hold, about (`Limits::workspace_state_bytes`).
+    /// Memory the workspace's pages take, as estimated (`Limits::workspace_page_memory`).
     pub(crate) state_held: AtomicUsize,
+    /// Rooms holding a page (`Limits::page_rooms_per_workspace`); the rest are presence rooms.
+    pub(crate) page_rooms: AtomicUsize,
 }
 
 /// Why a session couldn't be listed.
@@ -236,6 +242,7 @@ impl Workspace {
             rooms: Mutex::default(),
             stopped: state.shutdown.child_token(),
             state_held: AtomicUsize::new(0),
+            page_rooms: AtomicUsize::new(0),
         });
         tokio::spawn(follow_changes(state.clone(), workspace.clone()));
         workspace
@@ -351,23 +358,31 @@ impl Workspace {
         })
     }
 
-    /// Takes one of the rooms a person may be in. `false` when they're in as many as they may.
-    pub(crate) fn take_room(&self, user_id: &str, limit: usize) -> bool {
+    /// Takes one of the rooms a person may be in, a page room counting toward their share of
+    /// those too. `false` when they're in as many as they may.
+    pub(crate) fn take_room(&self, user_id: &str, kind: Kind, config: &LiveConfig) -> bool {
         let mut inner = self.inner();
-        let held = inner.rooms_held.entry(user_id.to_string()).or_insert(0);
-        if *held >= limit {
+        let held = inner.rooms_held.entry(user_id.to_string()).or_default();
+        let page = kind == Kind::Page;
+        if held.rooms >= config.limits.rooms_per_person
+            || (page && held.pages >= config.limits.page_rooms_per_person)
+        {
             return false;
         }
-        *held += 1;
+        held.rooms += 1;
+        held.pages += usize::from(page);
         true
     }
 
     /// Gives a room back (the person's socket left it, or never got in).
-    pub(crate) fn give_room(&self, user_id: &str) {
+    pub(crate) fn give_room(&self, user_id: &str, kind: Kind) {
         let mut inner = self.inner();
         if let Some(held) = inner.rooms_held.get_mut(user_id) {
-            *held = held.saturating_sub(1);
-            if *held == 0 {
+            held.rooms = held.rooms.saturating_sub(1);
+            if kind == Kind::Page {
+                held.pages = held.pages.saturating_sub(1);
+            }
+            if held.rooms == 0 {
                 inner.rooms_held.remove(user_id);
             }
         }
@@ -515,20 +530,31 @@ impl Workspace {
     // Rooms
     // -----------------------------------------------------------------------------------------
 
-    /// The node's room, opened if it isn't. A workspace holding as many rooms as it may asks its
-    /// empty ones to close, and opens no new one until they have.
+    /// The node's room, opened if it isn't. Page rooms and presence rooms are counted apart (a
+    /// room turns into a page room when it loads its page: [`Self::take_page_room`]). A
+    /// workspace holding as many of a kind as it may asks its empty ones to close, and opens no
+    /// new one until they have.
     pub(crate) fn room(
         self: &Arc<Self>,
         state: &AppState,
         node: Uuid,
+        kind: Kind,
     ) -> Result<RoomHandle, RoomsFull> {
         let mut rooms = self.rooms_map();
         if let Some(handle) = rooms.get(&node) {
             return Ok(handle.clone());
         }
-        if rooms.len() >= state.live.config.limits.rooms_per_workspace {
+        let limits = state.live.config.limits;
+        let pages = self.page_rooms.load(Ordering::Relaxed);
+        let full = match kind {
+            Kind::Page => pages >= limits.page_rooms_per_workspace,
+            Kind::Presence => {
+                rooms.len().saturating_sub(pages) >= limits.presence_rooms_per_workspace
+            }
+        };
+        if full {
             for handle in rooms.values() {
-                handle.evict_if_empty();
+                handle.evict_if_empty(kind);
             }
             return Err(RoomsFull);
         }
@@ -537,11 +563,26 @@ impl Workspace {
         Ok(handle)
     }
 
-    /// Asks every empty room to close now, to free memory for pages that need it.
-    pub(crate) fn evict_empty_rooms(&self) {
+    /// Asks every empty room of a kind to close now, to make way for one that needs it.
+    pub(crate) fn evict_empty_rooms(&self, kind: Kind) {
         for handle in self.rooms_map().values() {
-            handle.evict_if_empty();
+            handle.evict_if_empty(kind);
         }
+    }
+
+    /// Counts a room that is loading its page. `false` when the workspace holds as many page
+    /// rooms as it may; its empty ones are asked to close.
+    pub(crate) fn take_page_room(&self, limit: usize) -> bool {
+        if self.page_rooms.fetch_add(1, Ordering::Relaxed) < limit {
+            return true;
+        }
+        self.page_rooms.fetch_sub(1, Ordering::Relaxed);
+        self.evict_empty_rooms(Kind::Page);
+        false
+    }
+
+    pub(crate) fn give_page_room(&self) {
+        self.page_rooms.fetch_sub(1, Ordering::Relaxed);
     }
 
     /// Takes a closing room out of the registry, unless `busy` says a message is waiting for
@@ -574,15 +615,23 @@ impl Workspace {
         // event of their own: every room checks its file again.
         let wide = event.node_kind == NodeKind::Folder
             && (event.kind == ChangeKind::Delete || event.from_root_id.is_some());
-        // A room too busy to take a change within the wait misses it; an outside write it
-        // missed reaches it anyway, as the conflict on its next save.
+        // A move or a delete is never lost: the room is told to look its file up again, by a
+        // flag it checks on every tick when its inbox is full. A room too busy to take a new
+        // version within the wait misses it; it reaches the room anyway, as the conflict on its
+        // next save.
+        let wait = state.live.config.timings.dispatch_wait;
+        let moved = matches!(event.kind, ChangeKind::Move | ChangeKind::Delete);
         for (node, handle) in rooms {
             if node == event.node_id {
-                handle
-                    .send_within(RoomMsg::Event(event.clone()), DISPATCH_WAIT)
-                    .await;
+                if moved {
+                    handle.look_again();
+                } else {
+                    handle
+                        .send_within(RoomMsg::Event(event.clone()), wait)
+                        .await;
+                }
             } else if wide {
-                handle.send_within(RoomMsg::Recheck, DISPATCH_WAIT).await;
+                handle.look_again();
             }
         }
         match event.kind {

@@ -1799,7 +1799,8 @@ async fn a_session_that_stops_reading_is_dropped() {
     let mut live = fast();
     live.limits.queued_bytes = 256 * 1024;
     live.limits.state_bytes = 64 * 1024 * 1024;
-    live.limits.workspace_state_bytes = 64 * 1024 * 1024;
+    live.limits.workspace_page_memory = 4 << 30;
+    live.limits.instance_page_memory = 4 << 30;
     live.timings.write_timeout = Duration::from_millis(500);
     let (app, addr) = start(live).await;
     let marketing = app.root("Marketing").await;
@@ -1835,36 +1836,42 @@ async fn a_session_that_stops_reading_is_dropped() {
     drop(sam);
 }
 
-/// Finding 2: a person's sockets, and the rooms they're in, are capped; so are the rooms a
-/// workspace holds, where empty ones close early to make way.
+/// Findings 2 and N3: a person's sockets are capped. Page rooms and presence rooms count apart,
+/// each with the workspace's own cap (empty ones close early to make way), and one person holds
+/// at most a fair share of the page rooms.
 #[tokio::test]
 async fn sockets_and_rooms_are_capped() {
     let mut live = fast();
     live.limits.sockets_per_person = 2;
-    live.limits.rooms_per_person = 2;
-    live.limits.rooms_per_workspace = 3;
+    live.limits.page_rooms_per_person = 1;
+    live.limits.page_rooms_per_workspace = 2;
+    live.limits.presence_rooms_per_workspace = 3;
     let (app, addr) = start(live).await;
     let marketing = app.root("Marketing").await;
-    let one = file(&app, marketing, "One.md", "1").await;
-    let two = file(&app, marketing, "Two.md", "2").await;
-    let three = file(&app, marketing, "Three.md", "3").await;
-    let four = file(&app, marketing, "Four.md", "4").await;
+    let mut files = Vec::new();
+    for name in ["A.md", "B.md", "C.md", "D.md", "P1.md", "P2.md", "P3.md"] {
+        files.push(file(&app, marketing, name, "x").await);
+    }
+    let [a, b, c, d, p1, p2, p3] = files[..] else {
+        unreachable!()
+    };
     let alex_token = person(&app, "u_alex", "Alex Morgan", &everywhere());
     let mut alex = Client::connect(addr, &alex_token, "tab-alex-1", view(None)).await;
-    let mut second = Client::connect(addr, &alex_token, "tab-alex-2", view(None)).await;
+    let _second = Client::connect(addr, &alex_token, "tab-alex-2", view(None)).await;
     assert_eq!(
         close_code(&mut open_hello(addr, &alex_token, "tab-alex-3").await).await,
         1013
     );
 
-    // Two rooms for Alex, across both sockets; the workspace could still open a third.
-    alex.join(one, "presence").await;
-    second.join(two, "presence").await;
-    alex.send(json!({ "t": "join", "node": three, "kind": "presence" }))
+    // One page room is Alex's share; presence rooms count apart.
+    alex.join(a, "page").await;
+    alex.send(json!({ "t": "join", "node": b, "kind": "page", "body": "whole" }))
         .await;
     assert_eq!(alex.error().await["code"], "too_many_rooms");
+    alex.join(p1, "presence").await;
+    alex.join(p2, "presence").await;
 
-    // The workspace holds three rooms, all in use: a fourth waits, then gives up.
+    // The workspace's two page rooms in use: a third waits, then gives up.
     let mut sam = Client::connect(
         addr,
         &person(&app, "u_sam", "Sam Taylor", &everywhere()),
@@ -1872,13 +1879,30 @@ async fn sockets_and_rooms_are_capped() {
         view(None),
     )
     .await;
-    sam.join(three, "presence").await;
-    sam.send(json!({ "t": "join", "node": four, "kind": "presence" }))
+    sam.join(b, "page").await;
+    let mut dana = Client::connect(
+        addr,
+        &person(&app, "u_dana", "Dana Brooks", &everywhere()),
+        "tab-dana-1",
+        view(None),
+    )
+    .await;
+    dana.send(json!({ "t": "join", "node": d, "kind": "page", "body": "whole" }))
         .await;
-    assert_eq!(sam.error().await["code"], "too_many_rooms");
-    // Once one is empty, it closes early and the fourth opens.
-    second.send(json!({ "t": "leave", "node": two })).await;
-    assert_eq!(sam.join(four, "presence").await["kind"], "presence");
+    assert_eq!(dana.error().await["code"], "too_many_rooms");
+    // Three presence rooms in use: a fourth gives up too.
+    dana.join(c, "presence").await;
+    dana.send(json!({ "t": "join", "node": p3, "kind": "presence" }))
+        .await;
+    assert_eq!(dana.error().await["code"], "too_many_rooms");
+    // A presence room loading its page counts against the page rooms as well.
+    dana.send(json!({ "t": "join", "node": c, "kind": "page", "body": "whole" }))
+        .await;
+    assert_eq!(dana.error().await["code"], "too_many_rooms");
+
+    // Once a page room is empty, it closes early and that one opens.
+    sam.send(json!({ "t": "leave", "node": b })).await;
+    assert_eq!(dana.join(c, "page").await["kind"], "page");
 }
 
 /// Opens a socket and says hello, for a connection the server may refuse after it.
@@ -1894,12 +1918,14 @@ async fn open_hello(addr: SocketAddr, token: &str, tab: &str) -> Socket {
     socket
 }
 
-/// Finding 2: a workspace's pages share a memory budget; a page that takes it past the budget
-/// stops taking edits.
+/// Finding 2: a workspace's pages share a memory budget, charged at about 30 times their state
+/// (what typed text can cost in memory); a page that takes it past the budget stops taking
+/// edits.
 #[tokio::test]
 async fn pages_share_a_memory_budget() {
     let mut live = fast();
-    live.limits.workspace_state_bytes = 8 * 1024;
+    // Each page's state is about 5 KB: 150 KB charged, so one fits and two don't.
+    live.limits.workspace_page_memory = 200 * 1024;
     let (app, addr) = start(live).await;
     let marketing = app.root("Marketing").await;
     let one = file(&app, marketing, "One.md", "1").await;
@@ -2134,4 +2160,177 @@ async fn awareness_names_only_its_own_session() {
     alex.send_frame(AWARENESS, design, &awareness(&[(22, 1, own)]))
         .await;
     sam.frame(AWARENESS, design).await;
+}
+
+/// N1: a move (or a delete) reaches a room even when its inbox stays full past the change
+/// follower's wait: the room looks its file up again on its next tick.
+#[tokio::test]
+async fn a_move_reaches_a_busy_room() {
+    let mut live = fast();
+    live.limits.room_inbox = 4;
+    live.timings.dispatch_wait = Duration::from_millis(50);
+    let (app, addr) = start(live).await;
+    let marketing = app.root("Marketing").await;
+    let private = uuid::Builder::from_custom_bytes(*Uuid::new_v4().as_bytes()).into_uuid();
+    let made = app
+        .internal(
+            Method::POST,
+            &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
+            json!({ "rootId": private, "name": "My files", "private": true }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let alex_token = person(
+        &app,
+        "u_alex",
+        "Alex Morgan",
+        &[("*".into(), ALL), (private.to_string(), ALL)],
+    );
+    let mut alex = Client::connect(addr, &alex_token, "tab-alex-1", view(None)).await;
+    let mut sam = Client::connect(
+        addr,
+        &person(&app, "u_sam", "Sam Taylor", &everywhere()),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    let alex_doc = seed(&mut alex, &room, "Hello").await;
+    sam.join(plan, "page").await;
+    let sam_doc = Doc::new();
+    sync(&mut sam, &sam_doc, plan).await;
+
+    // The database stalls the room's next snapshot, and its inbox fills behind it.
+    let mut stall = app.db.pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE storage.live_rooms IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut *stall)
+        .await
+        .unwrap();
+    let typed = type_in(&alex_doc, 0, "Busy ");
+    alex.send_frame(SYNC, plan, &update(typed)).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for clock in 1..=12 {
+        let state = json!({ "user": { "userId": "u_alex" } });
+        alex.send_frame(AWARENESS, plan, &awareness(&[(31, clock, state)]))
+            .await;
+    }
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    // Meanwhile the file moves into Alex's private root, out of Sam's reach.
+    let mut spec = app.spec();
+    let all: Vec<String> = ALL.iter().map(|a| a.to_string()).collect();
+    spec.roots = [("*".to_string(), all.clone()), (private.to_string(), all)].into();
+    let mover = app.signer.mint(&spec).unwrap();
+    let ticket = app.ticket(plan, marketing, private, private);
+    let moved = app.move_node(&mover, plan, private, Some(&ticket)).await;
+    assert_eq!(moved.status, StatusCode::OK, "{}", moved.text());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    stall.rollback().await.unwrap();
+
+    assert_eq!(sam.json_for("left", plan).await["reason"], "forbidden");
+}
+
+/// N2: a session closed for its token leaves its rooms first, so none of the edits made after
+/// the close reach it, even while it reads slowly through what was queued before.
+#[tokio::test]
+async fn a_closed_session_gets_no_edits_made_after() {
+    let mut live = fast();
+    live.limits.queued_bytes = 64 * 1024 * 1024;
+    live.limits.state_bytes = 64 * 1024 * 1024;
+    live.limits.workspace_page_memory = 4 << 30;
+    live.limits.instance_page_memory = 4 << 30;
+    let (app, addr) = start_with(Options {
+        leeway: 0,
+        live,
+        ..Options::default()
+    })
+    .await;
+    let marketing = app.root("Marketing").await;
+    let plan = file(&app, marketing, "Plan.md", "Hello").await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    let room = alex.join(plan, "page").await;
+    let alex_doc = seed(&mut alex, &room, "Hello").await;
+    let minted = tokio::time::Instant::now();
+    let mut spec = app.spec();
+    spec.user_id = "u_sam".into();
+    spec.name = "Sam Taylor".into();
+    spec.ttl_secs = 2;
+    let mut sam = Client::connect(
+        addr,
+        &app.signer.mint(&spec).unwrap(),
+        "tab-sam-01",
+        view(None),
+    )
+    .await;
+    sam.join(plan, "page").await;
+    let sam_doc = Doc::new();
+    sync(&mut sam, &sam_doc, plan).await;
+
+    // Sam stops reading; Alex types 16 MiB before Sam's token runs out, then more after.
+    for n in 0..16 {
+        let typed = type_in(
+            &alex_doc,
+            0,
+            &format!("BEFORE{n}{}", "x".repeat(1024 * 1024)),
+        );
+        alex.send_frame(SYNC, plan, &update(typed)).await;
+    }
+    tokio::time::sleep_until(minted + Duration::from_secs(3)).await;
+    for n in 0..10 {
+        let typed = type_in(&alex_doc, 0, &format!("AFTER{n}"));
+        alex.send_frame(SYNC, plan, &update(typed)).await;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep_until(minted + Duration::from_secs(4)).await;
+
+    // Everything Sam gets now came before the close.
+    let mut frames = 0;
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), sam.socket.next()).await {
+            Ok(Some(Ok(Message::Binary(data)))) => {
+                frames += 1;
+                assert!(
+                    !data.windows(5).any(|w| w == b"AFTER"),
+                    "an edit made after the close reached the session"
+                );
+            }
+            Ok(Some(Ok(Message::Close(_)))) | Ok(Some(Err(_))) | Ok(None) => break,
+            Ok(Some(Ok(_))) => {}
+            Err(_) => panic!("the session didn't end"),
+        }
+    }
+    assert!(frames > 0, "Sam got none of what came before");
+}
+
+/// Finding 5: pongs count against a rate too.
+#[tokio::test]
+async fn pongs_count_against_a_rate() {
+    let mut live = fast();
+    live.rates = Rates {
+        other: Rate::new(1.0, 2.0),
+        ..Rates::default()
+    };
+    let (app, addr) = start(live).await;
+    let mut alex = Client::connect(
+        addr,
+        &person(&app, "u_alex", "Alex Morgan", &everywhere()),
+        "tab-alex-1",
+        view(None),
+    )
+    .await;
+    for _ in 0..3 {
+        alex.socket
+            .send(Message::Pong(bytes::Bytes::from_static(b"x")))
+            .await
+            .unwrap();
+    }
+    assert_eq!(alex.json("error").await["code"], "rate_limited");
+    assert_eq!(alex.close_code().await, 4429);
 }
