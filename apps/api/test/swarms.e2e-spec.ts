@@ -609,6 +609,37 @@ describe('agents a run starts, end to end (e2e)', () => {
     }
   });
 
+  it("stops a lead and the agents it started when its task is deleted, as deleting its chat does", async () => {
+    await allow('start_helpers');
+    const taskId = await newTask('Spring banner');
+    runner.onTask(taskId, async (turn) => {
+      await turn.json('start_helpers', { helpers: [{ title: 'Banner art', instructions: 'Draw the banner art. [banner-art]', scope: { write: ['/Engineering/banner-art'] } }] });
+      await turn.json('wait_for_helpers');
+    });
+    runner.onInstruction('[banner-art]', async (turn) => {
+      await turn.wait('never');
+    });
+    const leadId = await startTask(taskId);
+    await runIs(leadId, 'waiting_helpers');
+    const art = (await helpersOf(leadId)).helpers[0].run.id as string;
+    await runIs(art, 'running');
+
+    // Alex deletes the task's file in Files, as the web app does: through storage, with their token.
+    const path = (await task(taskId)).path as string;
+    const node = [...t.storage.nodes.values()].find((one) => one.workspaceId === ws && !one.deleted && t.storage.pathOf(one) === path)!;
+    const token = (await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200)).body.token as string;
+    const deleted = await fetch(`${process.env.STORAGE_INTERNAL_URL}/v1/nodes/${node.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${token}` } });
+    expect(deleted.status).toBeLessThan(300);
+
+    // The lead, which no runner held, ends at once; its agent stops through its runner. Their words are a stop's, by Alex.
+    expect(await ended(leadId)).toMatchObject({ status: 'stopped', summary: 'Stopped by Alex Morgan.' });
+    expect((await eventOf(leadId, 'run.stopped')).data).toEqual({ by: { userId: alex.userId, name: 'Alex Morgan' } });
+    expect(await ended(art)).toMatchObject({ status: 'stopped' });
+    expect((await eventOf(art, 'run.stopped')).data).toEqual({ by: { userId: alex.userId, name: 'Alex Morgan' }, reason: 'lead_stopped' });
+    expect(runner.controls.some((control) => control.type === 'stop' && control.runId === leadId)).toBe(false);
+    await alex.agent.get(`/v1/tasks/${taskId}?workspaceId=${ws}`).expect(404);
+  });
+
   // --- durability -------------------------------------------------------------------------------
 
   it("wakes a lead whose wake was lost, from the run-events leader's sweep", async () => {
