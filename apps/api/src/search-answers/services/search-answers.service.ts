@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Injectable, Logger } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import type { Actor } from '../../auth/lib/actor.js';
-import { forbidden, invalid, notFound, rateLimited } from '../../common/lib/errors.js';
+import { forbidden, invalid, notFound, rateLimited, unavailable } from '../../common/lib/errors.js';
 import { RedisService } from '../../redis/services/redis.service.js';
 import { type ResultKind, ScopeError } from '../../search/lib/scope.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
@@ -257,19 +257,30 @@ export class SearchAnswersService {
     }
   }
 
-  /** At most ANSWERS_PER_MINUTE answers a minute for one person, counted in Redis; Redis away counts nothing. */
   private async limitRate(userId: string): Promise<void> {
-    const minute = Math.floor(Date.now() / 60_000);
-    const key = `otterflo:search-answers:rate:${userId}:${minute}`;
-    let count = 0;
-    try {
-      count = await this.redis.client.incr(key);
-      if (count === 1) await this.redis.client.expire(key, 120);
-    } catch {
-      return;
-    }
-    if (count > ANSWERS_PER_MINUTE) throw rateLimited('Too many answers at once. Wait a minute, then ask again.');
+    await limitAnswerRate(this.redis.client, userId);
   }
+}
+
+/** What an answer refused while its rate can't be counted says: results still show (contracts/search.md, "Cost and limits"). */
+export const ANSWERS_PAUSED = 'Answers are paused for a moment. Your results are below; try asking again shortly.';
+
+/**
+ * At most ANSWERS_PER_MINUTE answers a minute for one person, counted in Redis (contracts/search.md,
+ * "Cost and limits"). It fails closed: while Redis can't count, every answer is refused (`503`), so
+ * nobody asks past the limit, and results work as always.
+ */
+export async function limitAnswerRate(redis: { incr(key: string): Promise<number>; expire(key: string, seconds: number): Promise<unknown> }, userId: string, now = new Date()): Promise<void> {
+  const minute = Math.floor(now.getTime() / 60_000);
+  const key = `otterflo:search-answers:rate:${userId}:${minute}`;
+  let count: number;
+  try {
+    count = await redis.incr(key);
+    if (count === 1) await redis.expire(key, 120);
+  } catch {
+    throw unavailable(ANSWERS_PAUSED);
+  }
+  if (count > ANSWERS_PER_MINUTE) throw rateLimited('Too many answers at once. Wait a minute, then ask again.');
 }
 
 /**
