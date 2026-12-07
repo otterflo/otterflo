@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.21.1](https://github.com/otterflo/otterflo/compare/v0.21.0...v0.21.1) (2026-12-07)
+
+
+### Bug Fixes
+
+* **live:** design pointers reach others, and concurrent typing keeps carets on their lines ([#104](https://github.com/otterflo/otterflo/issues/104)) ([093dc77](https://github.com/otterflo/otterflo/commit/093dc774ccd4bb6559cae7b2c58a8b7dd1e2ba1c))
+* refused messages say why, Home skips hidden files and stale Review, and eight more QA fixes ([#101](https://github.com/otterflo/otterflo/issues/101)) ([34d94ef](https://github.com/otterflo/otterflo/commit/34d94efb840a8ecf879fd9deb2188352120b192b))
+* **spend:** size holds to what is left, give them back while idle, fund helpers and lanes for a model call ([#102](https://github.com/otterflo/otterflo/issues/102)) ([b9f1e2b](https://github.com/otterflo/otterflo/commit/b9f1e2b4d2508b7a8ba621411cd274d8c6c1eb01))
+
 ## [0.21.0](https://github.com/otterflo/otterflo/compare/v0.20.0...v0.21.0) (2026-12-07)
 
 
