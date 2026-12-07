@@ -69,6 +69,7 @@ import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
 import { askRepoDrop, dropLabel, RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
+import { NodeFaces } from "@/features/live/node-faces";
 import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
 import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
@@ -584,6 +585,12 @@ export function FilesSidePanel() {
                       dropTarget={dropTargetId === row.node.id}
                       repo={repos.mountOf(row.node)}
                       repoBranch={repos.mountOf(row.node) ? (viewedRef(files.tabs.active, repos.mountOf(row.node)!) ?? null) : null}
+                      presence={
+                        // Who else has the file open (the live view, features/live).
+                        row.node.kind === "file" || isDesignNode(row.node, state) ? (
+                          <NodeFaces nodeId={row.node.id} edgeClassName={files.selectedId === row.node.id ? "border-tint" : "border-sidebar"} />
+                        ) : null
+                      }
                       trailing={
                         agents.nodes.has(row.node.id) ? (
                           <TreeAgentWorking />
@@ -704,6 +711,7 @@ function ExplorerNodeRow({
   repo,
   repoBranch,
   trailing,
+  presence,
   onActivate,
   onOpen,
   onToggle,
@@ -731,6 +739,8 @@ function ExplorerNodeRow({
   /** The branch its open code tab shows, else its default. */
   repoBranch?: string | null;
   trailing: ReactNode;
+  /** Who else has the file open (the live view). */
+  presence?: ReactNode;
   onActivate: () => void;
   /** A double click: a design opens in Design (a click shows its preview). */
   onOpen?: () => void;
@@ -780,6 +790,7 @@ function ExplorerNodeRow({
       dropTarget={dropTarget}
       icon={icon}
       trailing={trailing}
+      presence={presence}
       title={isRoot && isMyFilesRoot(node) ? `${label} · only you` : label}
       draggable={!isRoot && !renaming}
       onToggle={onToggle}

@@ -9,7 +9,7 @@ import { elementChildren, isAbsolute } from "../layers/layer-tree";
 import { ArtboardHost, type TextEditing } from "./artboard-host";
 import type { CanvasController } from "./canvas-controller";
 import { HANDLES, moveOps, reorderIndex, reorderOps, resizeOps, type DragSubject, type FlowSibling, type Handle } from "./drag-ops";
-import { rectFromPoints, rectToScreen, toCanvas, wheelView, type Point, type Rect, type Viewport } from "./geometry";
+import { rectFromPoints, rectToScreen, toCanvas, toScreen, wheelView, type Point, type Rect, type Viewport } from "./geometry";
 import { deeperTarget, pickTarget } from "./hit-test";
 import { drawnRect, frameHtml, insertOps, textHtml } from "./insert";
 
@@ -33,6 +33,17 @@ export interface AgentMark {
   artboard: string | null;
   oids: readonly string[];
   name: string;
+}
+
+/** Someone else on the design (the live view, features/live/design-presence.ts): their pointer and selected layers. */
+export interface PersonMark {
+  key: string;
+  name: string;
+  color: string;
+  /** In canvas pixels, the space artboards are placed in. */
+  pointer: Point | null;
+  artboard: string | null;
+  oids: readonly string[];
 }
 
 export interface ArtboardBadge {
@@ -80,6 +91,10 @@ export interface CanvasProps {
   canvasClicks: readonly CanvasClick[];
   overlays: readonly ArtboardOverlay[];
   agents: readonly AgentMark[];
+  /** People in the design's presence room, in their colors (agents keep their orange cursors). */
+  people?: readonly PersonMark[];
+  /** Where this person's pointer is, in canvas pixels, and the artboard under it; null when it leaves. */
+  onPointer?: (point: Point | null, artboard: string | null) => void;
   badges: ReadonlyMap<string, ArtboardBadge>;
   /** The frame loader beside each artboard's name while an agent writes it (activity/frame-loaders.ts). */
   frameLoaders?: ReadonlyMap<string, FrameLoaderPhase>;
@@ -346,6 +361,7 @@ export function Canvas(props: CanvasProps) {
   function onPointerMove(event: ReactPointerEvent<HTMLDivElement>) {
     const current = gesture.current;
     const point = controller.local(event);
+    if (props.onPointer) props.onPointer(toCanvas(view, point), hitAt(event.nativeEvent)?.artboard ?? null);
     if (!current) {
       if (tool !== "move" || props.panning || editing) {
         if (hover) setHover(null);
@@ -535,7 +551,10 @@ export function Canvas(props: CanvasProps) {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
-      onPointerLeave={() => setHover(null)}
+      onPointerLeave={() => {
+        setHover(null);
+        props.onPointer?.(null, null);
+      }}
       onDoubleClick={onDoubleClick}
       onContextMenu={(event) => event.preventDefault()}
     >
@@ -598,6 +617,7 @@ export function Canvas(props: CanvasProps) {
                 loader={loader}
                 isNew={badge?.kind === "new"}
                 size={screen.width >= 140 ? rect : null}
+                people={props.people?.filter((person) => person.artboard === artboard.id)}
                 className={cn(!labeled && "invisible")}
                 // Its bottom sits 4px over the artboard; it grows upward when the sea shows.
                 style={{ left: screen.x, top: screen.y - 4, maxWidth: screen.width, transform: "translateY(-100%)" }}
@@ -611,6 +631,10 @@ export function Canvas(props: CanvasProps) {
 
         {props.agents.map((mark, index) => (
           <AgentOutline key={`${mark.artboard}-${index}`} mark={mark} boxOf={(artboard, oid) => screenBox(artboard, oid)} rootOf={(artboard) => artboards.find((each) => each.id === artboard)?.tree.root.oid ?? null} />
+        ))}
+
+        {props.people?.map((person) => (
+          <PersonOutline key={person.key} person={person} view={view} boxOf={(artboard, oid) => screenBox(artboard, oid)} />
         ))}
 
         {selectedBoxes.length > 1
@@ -687,6 +711,48 @@ function ResizeHandle({ handle }: { handle: Handle }) {
   return <div data-handle={handle} className="pointer-events-auto absolute" style={style} />;
 }
 
+/**
+ * Someone else on the design (W143c): their selected layers outlined in their color with a 1px
+ * white halo and their name on top (no handles), and their pointer with a name label.
+ */
+function PersonOutline({ person, view, boxOf }: { person: PersonMark; view: Viewport; boxOf: (artboard: string, oid: string) => Rect | null }) {
+  const boxes = person.artboard ? person.oids.map((oid) => boxOf(person.artboard!, oid)).filter((box): box is Rect => box !== null) : [];
+  const pointer = person.pointer ? toScreen(view, person.pointer) : null;
+  return (
+    <>
+      {boxes.map((box, index) => (
+        <div
+          key={index}
+          className="absolute border-[1.5px]"
+          style={{ ...boxStyle(box), borderColor: person.color, boxShadow: "0 0 0 1px #FFFFFF, inset 0 0 0 1px #FFFFFF" }}
+        >
+          {index === 0 ? (
+            <span
+              className="absolute bottom-full -left-[1.5px] flex h-[18px] items-center rounded-t-[4px] px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-white"
+              style={{ backgroundColor: person.color }}
+            >
+              {person.name}
+            </span>
+          ) : null}
+        </div>
+      ))}
+      {pointer ? (
+        <div className="absolute" style={{ left: pointer.x, top: pointer.y }}>
+          <svg width="14" height="17" viewBox="0 0 14 17" aria-hidden className="absolute top-0 left-0">
+            <path d="M1 1 L1 14.5 L4.6 11.2 L7.3 16 L9.6 14.9 L7 10.2 L12 10.2 Z" fill={person.color} stroke="#FFFFFF" strokeWidth="1.2" strokeLinejoin="round" />
+          </svg>
+          <span
+            className="absolute top-3.5 left-[11px] flex h-5 items-center rounded-md px-1.5 text-xs leading-4 font-medium whitespace-nowrap text-white"
+            style={{ backgroundColor: person.color }}
+          >
+            {person.name}
+          </span>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
 /** An agent's outline and cursor (W106): orange, on the layers it is setting. */
 export function AgentOutline({
   mark,
@@ -731,6 +797,7 @@ export function ArtboardLabel({
   loader,
   isNew = false,
   size,
+  people,
   className,
   style,
 }: {
@@ -741,6 +808,8 @@ export function ArtboardLabel({
   loader: FrameLoaderPhase | null;
   isNew?: boolean;
   size: { width: number; height: number } | null;
+  /** Whoever is on this artboard now (the live view): a face each, filled with their color. */
+  people?: readonly Pick<PersonMark, "key" | "name" | "color">[];
   className?: string;
   style?: React.CSSProperties;
 }) {
@@ -751,6 +820,20 @@ export function ArtboardLabel({
       style={style}
     >
       <span className={cn("min-w-0 truncate font-medium", selected ? "text-primary dark:text-link" : "text-foreground")}>{name}</span>
+      {people && people.length > 0 ? (
+        <span className="flex shrink-0 items-center self-center" aria-label={people.map((person) => person.name).join(", ")} role="img">
+          {people.slice(0, 3).map((person, index) => (
+            <span
+              key={person.key}
+              aria-hidden
+              className="flex size-3.5 items-center justify-center rounded-full border-[1.5px] border-muted text-[7px] leading-none font-semibold text-white dark:border-sidebar"
+              style={{ backgroundColor: person.color, marginLeft: index === 0 ? 0 : -4 }}
+            >
+              {person.name.trim().charAt(0).toUpperCase()}
+            </span>
+          ))}
+        </span>
+      ) : null}
       {loader ? (
         <span
           data-frame-loader={loader}

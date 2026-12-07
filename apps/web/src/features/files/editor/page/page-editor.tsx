@@ -1,4 +1,6 @@
 import { Extension, type Editor } from "@tiptap/core";
+import { isChangeOrigin } from "@tiptap/extension-collaboration";
+import type { Transaction } from "@tiptap/pm/state";
 import { EditorContent, ReactNodeViewRenderer, useEditor } from "@tiptap/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -6,6 +8,7 @@ import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { childrenOf, listFiles, nodeAtPath, pathOf } from "@/lib/tree/tree-state";
 import { useTreeState } from "@/lib/storage/workspace-storage";
+import { LivePageLayer, liveExtensions } from "@/features/live/page-presence";
 import { displayName } from "../../display-name";
 import { fileKind } from "../../file-kinds";
 import { useFileActions } from "../../use-file-actions";
@@ -27,6 +30,9 @@ import "./page.css";
  * A Markdown file's page (Paper "Web app · Editing in place", W64–W66, W70a): the file edited in
  * place with Tiptap. ./markdown-model.ts keeps every untouched byte; this file wires the editor
  * to the panel (FileBodyProps), the menus, the handles and an agent's review.
+ *
+ * A live page (contracts/live.md, `live`) binds the editor to its room's Yjs document instead:
+ * people's carets and selections show, undo is only your own, and the room saves the page.
  */
 
 /** One parser and serializer for every page: they hold no state of their own. */
@@ -44,7 +50,13 @@ function placeholder({ node, pos }: { node: { type: { name: string }; attrs: Rec
   return "";
 }
 
-export default function PageEditor({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource }: PageEditorProps) {
+export default function PageEditor(props: PageEditorProps) {
+  // A live page's editor belongs to one room document; a new document is a new editor.
+  const live = props.live ?? null;
+  return <PageEditorView key={live ? `live:${live.room.node}:${live.snapshot.docKey}` : "versions"} {...props} />;
+}
+
+function PageEditorView({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource, live = null }: PageEditorProps) {
   const tree = useTreeState();
   const actions = useFileActions();
   const filePath = pathOf(tree, node.id) ?? node.path;
@@ -54,6 +66,8 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
   latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions };
 
   const [sync] = useState(() => new PageSync(pageKit(), value));
+  // The room this editor was made for (it never changes for one editor: see PageEditor).
+  const [room] = useState(() => live?.room ?? null);
   const [frontMatter, setFrontMatter] = useState(sync.source.frontMatter);
   // The editor changed the file's blocks while loading it: show it, but don't let edits through.
   const [locked, setLocked] = useState(false);
@@ -89,7 +103,9 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
             image: ReactNodeViewRenderer(ImageView, { as: "span" }),
           },
           placeholder,
+          collaboration: room !== null,
         }),
+        ...(room ? liveExtensions(room) : []),
         slashExtension(menus.slash),
         mentionExtension(menus.mention),
         AgentReview,
@@ -108,7 +124,8 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
           },
         }),
       ],
-      content: sync.content,
+      // A live page's content comes from the room's document.
+      ...(room ? {} : { content: sync.content }),
       editable,
       immediatelyRender: true,
       shouldRerenderOnTransaction: false,
@@ -125,12 +142,15 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
         },
       },
       onCreate: ({ editor: created }) => {
+        if (room) return;
         if (!sync.settle(created.state.doc)) {
           setLocked(true);
           created.setEditable(false, false);
         }
       },
       onUpdate: ({ editor: updated }) => {
+        // The room saves a live page.
+        if (room) return;
         const text = sync.change(updated.state.doc);
         if (text !== null) latest.current.onChange(text);
       },
@@ -154,6 +174,11 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
   // place, keeping the scroll position. The page's own echo never does.
   useEffect(() => {
     if (!editor || editor.isDestroyed || sync.isEcho(value)) return;
+    // A live page changes through its room; the text only keeps an agent's review in step.
+    if (room) {
+      sync.reload(value);
+      return;
+    }
     const top = scroller.current?.scrollTop ?? 0;
     const { from, to } = editor.state.selection;
     sync.reload(value);
@@ -168,7 +193,7 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
     requestAnimationFrame(() => {
       if (scroller.current) scroller.current.scrollTop = top;
     });
-  }, [editor, sync, value]);
+  }, [editor, sync, value, room]);
 
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -179,11 +204,28 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
   // An agent's changes waiting for Keep / Rewind (W66a).
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
-    const marks = reviewing && review ? reviewMarks(editor.state.doc, sync.source, review.hunks) : [];
-    editor.view.dispatch(
-      editor.state.tr.setMeta(reviewKey, reviewDecorations(editor.state.doc, marks)).setMeta("addToHistory", false),
-    );
-  }, [editor, sync, review, reviewing, value]);
+    const mark = () => {
+      if (editor.isDestroyed) return;
+      const marks = reviewing && review ? reviewMarks(editor.state.doc, sync.source, review.hunks) : [];
+      editor.view.dispatch(
+        editor.state.tr.setMeta(reviewKey, reviewDecorations(editor.state.doc, marks)).setMeta("addToHistory", false),
+      );
+    };
+    mark();
+    if (!room) return;
+    // Someone else's edit redraws a live page from its document: draw the marks again.
+    let frame = 0;
+    const again = ({ transaction }: { transaction: Transaction }) => {
+      if (!isChangeOrigin(transaction)) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(mark);
+    };
+    editor.on("transaction", again);
+    return () => {
+      editor.off("transaction", again);
+      cancelAnimationFrame(frame);
+    };
+  }, [editor, sync, review, reviewing, value, room]);
 
   const context = useMemo<PageContextValue>(
     () => ({ node, filePath, editable: editable && !locked, openSource: () => latest.current.onOpenSource() }),
@@ -227,6 +269,7 @@ export default function PageEditor({ node, value, onChange, onSaveNow, editable,
               <TableControls editor={editor} page={surface} />
             </>
           ) : null}
+          {editor && room ? <LivePageLayer editor={editor} room={room} nodeId={node.id} scroller={scroller} surface={surface} /> : null}
         </div>
       </div>
       {editor && canEdit ? (

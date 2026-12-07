@@ -113,6 +113,11 @@ export interface PageExtensionOptions {
   };
   /** The empty-block hint, for the editor; left out in tests. */
   placeholder?: (props: { node: { type: { name: string }; attrs: Record<string, unknown> }; pos: number }) => string;
+  /**
+   * A live page (contracts/live.md): the collaboration extension brings Yjs's undo, which undoes
+   * only this person's changes, so StarterKit's own history is off.
+   */
+  collaboration?: boolean;
 }
 
 /** An opaque block: its exact Markdown, shown quietly, never rewritten. */
@@ -316,7 +321,7 @@ const PageLink = Link.extend({
 const SAFE_LINK = /^(?:https?:|mailto:|tel:|#|\/|\.{1,2}\/|[^:/?#]+(?:[/?#]|$))/i;
 
 /** Every extension of the page, schema and Markdown. */
-export function pageExtensions({ marked, views = {}, placeholder }: PageExtensionOptions): AnyExtension[] {
+export function pageExtensions({ marked, views = {}, placeholder, collaboration = false }: PageExtensionOptions): AnyExtension[] {
   const withView = <T extends AnyExtension>(extension: T, view: NodeViewRenderer | undefined): T =>
     view ? (extension.extend({ addNodeView: () => view }) as T) : extension;
 
@@ -330,6 +335,7 @@ export function pageExtensions({ marked, views = {}, placeholder }: PageExtensio
       heading: { levels: [1, 2, 3, 4, 5, 6] },
       dropcursor: { width: 2, class: "page-dropcursor" },
       link: false,
+      ...(collaboration ? { undoRedo: false as const } : {}),
     }),
     PageLink.configure({
       openOnClick: false,
