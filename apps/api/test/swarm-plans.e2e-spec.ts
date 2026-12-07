@@ -227,7 +227,7 @@ describe("agents a run starts on its person's plan (e2e)", () => {
     expect(context.body.swarm.wake.text).toContain('Built the table.');
   });
 
-  it('checks the lead again when a waiting plan helper starts: a lead that ended takes none', async () => {
+  it("reads the lead again at each start: once it ended, the Mac's check 2 lets no plan helper through", async () => {
     // The Mac ends its woken lead's last turn.
     const events = [
       { seq: 1, type: 'run.started', data: {} },

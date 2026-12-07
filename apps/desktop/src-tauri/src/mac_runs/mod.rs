@@ -1454,6 +1454,21 @@ impl RunIo for LeaseIo {
         // The push report makes the API's record of the branch too: nothing is lost.
         tracing::warn!("The API didn't take the run's new branch: {last}");
     }
+
+    async fn turn_ended(&self, turn: &Value) -> Option<Value> {
+        // The same turn again answers the same: a try that timed out is safe to repeat.
+        for delay in [1u64, 2, 4, 8, 16] {
+            match self.client.turn_ended(&self.lease, &self.run_id, turn).await {
+                Ok(answer) => return Some(answer),
+                Err(error) if error.transient() => tokio::time::sleep(Duration::from_secs(delay)).await,
+                Err(error) => {
+                    tracing::warn!("The API didn't take the run's turn end: {}", error.message);
+                    return None;
+                }
+            }
+        }
+        None
+    }
 }
 
 /// The pull requests of the conversations whose worktrees a sweep looks at, as the API knows

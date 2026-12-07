@@ -39,6 +39,14 @@ const DEFAULT_APPROVAL_SECONDS: f64 = 300.0;
 /// How long a move's save may take from its stop (contracts/github.md, "Moving keeps the code"):
 /// the API starts the new run 60 seconds after the stop, with or without it.
 pub const MOVE_SAVE: Duration = Duration::from_secs(50);
+/// How long a turn's events may take to reach the API before the turn's end is told
+/// (`turn-ended`): a park's `run.waiting_helpers` comes after them.
+const TURN_EVENTS_WAIT: Duration = Duration::from_secs(30);
+/// A woken lead's new session hears at most this many of its history's entries, the newest.
+const WOKEN_HISTORY: usize = 40;
+/// The lines a run that may start helpers gets after its instruction (contracts/agent-swarms.md,
+/// "A helper's agent"): the same as the runner's.
+pub const LEAD_LINES: &str = "You can split work into helpers with start_helpers: each gets a task, its own sandbox and a part of your budget. Give each one a scope. When you've started helpers and have nothing else to do, end your turn: Otterflo wakes you with their results.";
 
 /// What the app says when it quits while Claude Code works on a run (another agent: `quit_message_for`).
 pub fn quit_message(device: &str) -> String {
@@ -230,6 +238,12 @@ pub trait RunIo: Send + Sync {
     /// The conversation's branch was made in a repo's worktree, the first time the agent changed
     /// it (`POST /v1/runner/runs/:runId/github/branches`, with `{ mountId, branch }`).
     async fn branch_made(&self, _branch: &Value) {}
+    /// A lead's or a helper's turn ended (`POST /v1/runner/runs/:runId/turn-ended`, with `{ turn,
+    /// stopReason, usage, spentCents, summary }`): `{ next: "finish" | "prompt" | "park" }`, or
+    /// None when the API couldn't be asked (the run then finishes).
+    async fn turn_ended(&self, _turn: &Value) -> Option<Value> {
+        None
+    }
 }
 
 /// How to start an agent's ACP adapter here (`AgentInfo::command`).
@@ -308,6 +322,81 @@ pub struct RunSpec {
     /// The repos of the run's folder (contracts/github.md, "REST for repo work": a Mac's run gets
     /// them with no git proxy), each on the conversation's branch.
     pub repos: Vec<RunRepo>,
+    /// The run's part in the agents runs start (the context's `swarm`, contracts/agent-swarms.md,
+    /// "Runner protocol"): a lead or a helper tells the API each turn's end. None for any other run.
+    pub swarm: Option<SwarmPart>,
+    /// The conversation so far (the context's `history`), for a woken lead's new session.
+    pub history: Vec<HistoryLine>,
+}
+
+/// The context's `swarm`: whether the run may start helpers, and a woken lead's news.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwarmPart {
+    pub lead: bool,
+    pub can_start_helpers: bool,
+    /// Set once a lead was woken: its next turn's prompt and number.
+    pub wake: Option<Wake>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wake {
+    pub text: String,
+    pub turn: u64,
+}
+
+/// One entry of the context's `history`: who said it, and what.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryLine {
+    pub name: String,
+    pub content: String,
+}
+
+impl SwarmPart {
+    fn from_context(context: &Value) -> Option<Self> {
+        let swarm = context.get("swarm").filter(|swarm| swarm.is_object())?;
+        let wake = swarm.get("wake").and_then(|wake| {
+            let text = wake.get("text").and_then(Value::as_str)?.trim();
+            (!text.is_empty()).then(|| Wake { text: text.to_string(), turn: wake.get("turn").and_then(Value::as_u64).unwrap_or(1).max(1) })
+        });
+        Some(Self {
+            lead: swarm.get("role").and_then(Value::as_str) == Some("lead"),
+            can_start_helpers: swarm.get("canStartHelpers").and_then(Value::as_bool).unwrap_or(false),
+            wake,
+        })
+    }
+}
+
+/// The context's `history`, entries with text only.
+fn history_of(context: &Value) -> Vec<HistoryLine> {
+    context
+        .get("history")
+        .and_then(Value::as_array)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter_map(|entry| {
+                    let content = entry.get("content").and_then(Value::as_str)?.trim();
+                    let name = entry.get("name").and_then(Value::as_str).map(str::trim).filter(|name| !name.is_empty());
+                    let role = entry.get("role").and_then(Value::as_str).unwrap_or("user");
+                    (!content.is_empty()).then(|| HistoryLine { name: name.unwrap_or(role).to_string(), content: content.to_string() })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// A woken lead's first prompt in its new session: the conversation so far, then the news it was
+/// woken with (contracts/agent-swarms.md, "Waiting and waking"). For the agent, so it says "helpers".
+pub fn woken_prompt(history: &[HistoryLine], wake: &str) -> String {
+    if history.is_empty() {
+        return wake.to_string();
+    }
+    let kept = &history[history.len().saturating_sub(WOKEN_HISTORY)..];
+    let lines: Vec<String> = kept.iter().map(|line| format!("{}: {}", line.name, line.content)).collect();
+    format!(
+        "This run waited for the helpers it started, and Otterflo woke it. The conversation so far, oldest first:\n\n{}\n\n{wake}",
+        lines.join("\n\n")
+    )
 }
 
 impl RunSpec {
@@ -348,6 +437,8 @@ impl RunSpec {
             task_id: text("/run/taskId"),
             person_name: text("/person/name").or_else(|| text("/run/startedBy/name")).unwrap_or_default(),
             repos: RunRepo::list(context),
+            swarm: SwarmPart::from_context(context),
+            history: history_of(context),
             run_id,
         })
     }
@@ -527,6 +618,31 @@ pub enum Outcome {
     Finished(String),
     Stopped,
     Failed(String),
+    /// A lead's turn ended while the helpers it started work: the API parked it, and wakes it with
+    /// their news (contracts/agent-swarms.md, "Waiting and waking"). The run doesn't end here.
+    Parked,
+}
+
+/// What the API answers at a turn's end (`turn-ended`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TurnNext {
+    Finish,
+    Prompt(String),
+    Park,
+}
+
+impl TurnNext {
+    fn of(answer: Option<&Value>) -> Self {
+        let Some(answer) = answer else { return Self::Finish };
+        match answer.get("next").and_then(Value::as_str) {
+            Some("park") => Self::Park,
+            Some("prompt") => match answer.get("text").and_then(Value::as_str).map(str::trim).filter(|text| !text.is_empty()) {
+                Some(text) => Self::Prompt(text.to_string()),
+                None => Self::Finish,
+            },
+            _ => Self::Finish,
+        }
+    }
 }
 
 impl Session {
@@ -565,6 +681,20 @@ impl Session {
 
     pub fn changed_files(&self) -> Vec<String> {
         self.state.lock().unwrap().changed.clone()
+    }
+
+    /// Tells the API this turn ended, once the turn's events are out, and reads what comes next
+    /// (contracts/agent-swarms.md, "Runner protocol"). The API not answering finishes the run.
+    async fn turn_ended(&self, turn: u64, stop_reason: &str, said: &str) -> TurnNext {
+        let _ = self.outbox.flush(TURN_EVENTS_WAIT).await;
+        let body = json!({
+            "turn": turn,
+            "stopReason": stop_reason,
+            "usage": self.usage(),
+            "spentCents": 0,
+            "summary": if said.is_empty() { Value::Null } else { Value::String(said.to_string()) },
+        });
+        TurnNext::of(self.io.turn_ended(&body).await.as_ref())
     }
 
     pub fn usage(&self) -> Value {
@@ -1421,6 +1551,18 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
         (Some(words), true) => words.clone(),
         _ => session.spec.instruction.clone(),
     };
+    // A woken lead goes on in a new session: what happened so far, then its news; its turns go on
+    // from the one it was woken for (contracts/agent-swarms.md, "Waiting and waking").
+    let mut prompt_turn = 1;
+    if let Some(swarm) = &session.spec.swarm
+        && let Some(wake) = &swarm.wake
+    {
+        text = woken_prompt(&session.spec.history, &wake.text);
+        if swarm.can_start_helpers {
+            text = format!("{text}\n\n{LEAD_LINES}");
+        }
+        prompt_turn = wake.turn;
+    }
     let mut turn = 0;
     loop {
         if session.handle.stop.is_set() {
@@ -1460,13 +1602,30 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
         }
         session.close_steps("Did not finish");
         session.complete_message();
-        let summary = {
+        let said = {
             let state = session.state.lock().unwrap();
             let text = if state.text.trim().is_empty() { &state.last_text } else { &state.text };
             rules::clip(text, SUMMARY_CHARS)
         };
+        // A lead or a helper tells the API its turn ended: its lead's message, or its helpers' news,
+        // comes as its next prompt; a lead whose helpers still work waits for them, parked.
+        if session.spec.swarm.is_some() && matches!(stop_reason.as_str(), "end_turn" | "max_tokens" | "max_turn_requests") {
+            match session.turn_ended(prompt_turn, &stop_reason, &said).await {
+                TurnNext::Prompt(next) => {
+                    text = next;
+                    prompt_turn += 1;
+                    // The next turn's summary is its own.
+                    let mut state = session.state.lock().unwrap();
+                    state.text.clear();
+                    state.last_text.clear();
+                    continue;
+                }
+                TurnNext::Park => return Ok(Outcome::Parked),
+                TurnNext::Finish => {}
+            }
+        }
         let name = session.spec.harness.name();
-        let summary = if summary.is_empty() { format!("{name} finished.") } else { summary };
+        let summary = if said.is_empty() { format!("{name} finished.") } else { said };
         return Ok(match stop_reason.as_str() {
             "end_turn" | "max_tokens" | "max_turn_requests" => Outcome::Finished(summary),
             "refusal" => Outcome::Failed("The model refused to go on.".into()),
@@ -1487,6 +1646,10 @@ pub fn last_event(outcome: &Outcome, session: &Session) -> (&'static str, Value)
             ("run.finished", json!({ "status": "stopped", "summary": "Stopped.", "usage": usage, "changedFiles": changed, "conflicts": [] }))
         }
         Outcome::Failed(error) => ("run.failed", json!({ "error": error, "usage": usage, "changedFiles": changed, "conflicts": [] })),
+        // Never sent: a parked run has no last event (`execute`), it goes on when it is woken.
+        Outcome::Parked => {
+            ("run.finished", json!({ "status": "stopped", "summary": "Stopped.", "usage": usage, "changedFiles": changed, "conflicts": [] }))
+        }
     }
 }
 
@@ -1520,6 +1683,11 @@ pub async fn execute(
     if let Some(text) = repos.as_ref().and_then(|repos| repos.instructions()) {
         spec.instruction = format!("{}\n\n{text}", spec.instruction.trim_end());
         spec.notes.push(text);
+    }
+    // A run that may start helpers hears how, as the runner's do (contracts/agent-swarms.md, "A helper's agent").
+    if spec.swarm.as_ref().is_some_and(|swarm| swarm.can_start_helpers) {
+        spec.instruction = format!("{}\n\n{LEAD_LINES}", spec.instruction.trim_end());
+        spec.notes.push(LEAD_LINES.to_string());
     }
     // A task run in a repo's folder starts in that folder of its worktree.
     let in_worktree = repos.as_ref().and_then(|repos| spec.folder.as_deref().and_then(|folder| repos.folder_in_worktree(folder)));
@@ -1602,6 +1770,8 @@ pub async fn execute(
             let (_, data) = last_event(&Outcome::Failed(turned_off_message(&device)), &session);
             outbox.push("run.failed", data);
         }
+        // Waiting for the helpers it started: no last event, it goes on here when it is woken.
+        _ if outcome == Outcome::Parked => {}
         _ => {
             let (kind, mut data) = last_event(&outcome, &session);
             // A move: what went to GitHub, and what stays here (the handoff note says so).
@@ -1908,6 +2078,9 @@ pub mod tests {
         pub pushes: StdMutex<Vec<Value>>,
         /// The branches the API heard were made.
         pub branches: StdMutex<Vec<Value>>,
+        /// The turns' ends the API heard of, and its answers to them, in order.
+        pub turn_ends: StdMutex<Vec<Value>>,
+        pub turn_answers: StdMutex<std::collections::VecDeque<Value>>,
     }
 
     #[async_trait]
@@ -1941,6 +2114,10 @@ pub mod tests {
         }
         async fn branch_made(&self, branch: &Value) {
             self.branches.lock().unwrap().push(branch.clone());
+        }
+        async fn turn_ended(&self, turn: &Value) -> Option<Value> {
+            self.turn_ends.lock().unwrap().push(turn.clone());
+            self.turn_answers.lock().unwrap().pop_front()
         }
     }
 
@@ -3598,5 +3775,119 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         execute(spec(json!({}), 30.0), Some(root.path().to_path_buf()), None, outbox, RunHandle::new("r", "k"), Arc::new(FakeIo::default()), None).await;
         assert_eq!(events(&recorded).pop().unwrap().1["error"], json!(no_adapter_message("Alex’s Mac")));
         assert!(handle.done.is_set());
+    }
+
+    /// A run that leads helpers (the context's `swarm`), woken or not.
+    fn lead_spec(wake: Option<Value>, history: Value) -> RunSpec {
+        let mut swarm = json!({ "role": "lead", "depth": 0, "canStartHelpers": true });
+        if let Some(wake) = wake {
+            swarm["wake"] = wake;
+        }
+        RunSpec::from_context(
+            &json!({
+                "run": { "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "status": "queued", "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" } },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "instruction": "Rebuild the pricing page",
+                "folder": "/Development",
+                "rules": {},
+                "approvalTimeoutSeconds": 30.0,
+                "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
+                "swarm": swarm,
+                "history": history,
+            }),
+            "ofrl_lease",
+            "Alex’s Mac",
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_lead_tells_each_turns_end_takes_its_next_prompt_and_parks_while_its_helpers_work() {
+        let (h, mut fake, read, write) = harness_with(lead_spec(None, json!([])));
+        h.io.turn_answers.lock().unwrap().extend([json!({ "next": "prompt", "text": "DEV-13 \"Pricing table\" finished." }), json!({ "next": "park" })]);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Started 2 helpers." } })).await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn", "usage": { "inputTokens": 40, "outputTokens": 3 } })).await;
+        // Its lead's news comes as the next prompt, in the same session.
+        let next = fake.next().await;
+        assert_eq!(next["method"], "session/prompt");
+        assert_eq!(next["params"]["sessionId"], "s1");
+        assert_eq!(next["params"]["prompt"][0]["text"], "DEV-13 \"Pricing table\" finished.");
+        fake.answer(&next["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Parked);
+        let turns = h.io.turn_ends.lock().unwrap().clone();
+        assert_eq!(
+            turns[0],
+            json!({ "turn": 1, "stopReason": "end_turn", "usage": { "inputTokens": 40, "outputTokens": 3, "costCents": 0 }, "spentCents": 0, "summary": "Started 2 helpers." })
+        );
+        assert_eq!((turns[1]["turn"].as_u64(), turns[1]["summary"].is_null()), (Some(2), true));
+        // The turn's text was out before its end was told.
+        assert!(events(&h.recorded).iter().any(|(kind, data)| kind == "message.completed" && data["text"] == "Started 2 helpers."));
+    }
+
+    #[tokio::test]
+    async fn a_woken_lead_starts_a_new_session_from_its_history_and_its_news() {
+        let history = json!([
+            { "role": "user", "content": "Rebuild the pricing page", "name": "Alex Morgan" },
+            { "role": "assistant", "content": "Started 2 helpers.", "name": "Claude Code" },
+            { "role": "user", "content": "  " },
+        ]);
+        let wake = json!({ "reason": "helpers", "text": "DEV-13 \"Pricing table\" finished.", "turn": 2 });
+        let (h, mut fake, read, write) = harness_with(lead_spec(Some(wake), history));
+        h.io.turn_answers.lock().unwrap().push_back(json!({ "next": "finish" }));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        let text = prompt["params"]["prompt"][0]["text"].as_str().unwrap().to_string();
+        assert_eq!(
+            text,
+            format!(
+                "This run waited for the helpers it started, and Otterflo woke it. The conversation so far, oldest first:\n\nAlex Morgan: Rebuild the pricing page\n\nClaude Code: Started 2 helpers.\n\nDEV-13 \"Pricing table\" finished.\n\n{LEAD_LINES}"
+            )
+        );
+        fake.update(json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Merged the table." } })).await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Finished("Merged the table.".into()));
+        // Its turns go on from the one it was woken for.
+        assert_eq!(h.io.turn_ends.lock().unwrap()[0]["turn"], 2);
+    }
+
+    #[tokio::test]
+    async fn only_leads_and_helpers_tell_their_turns_and_one_the_api_doesnt_answer_finishes() {
+        let (h, mut fake, read, write) = harness(json!({}), 30.0);
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Finished("Claude Code finished.".into()));
+        assert!(h.io.turn_ends.lock().unwrap().is_empty());
+
+        let (h, mut fake, read, write) = harness_with(lead_spec(None, json!([])));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "end_turn" })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Finished("Claude Code finished.".into()));
+        assert_eq!(h.io.turn_ends.lock().unwrap().len(), 1);
+        // A turn the model refused ends the run without asking.
+        let (h, mut fake, read, write) = harness_with(lead_spec(None, json!([])));
+        let session = h.session.clone();
+        let running = tokio::spawn(async move { run_over(&session, read, write).await });
+        let prompt = fake.open().await;
+        fake.answer(&prompt["id"], json!({ "stopReason": "refusal" })).await;
+        assert_eq!(running.await.unwrap(), Outcome::Failed("The model refused to go on.".into()));
+        assert!(h.io.turn_ends.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reads_a_runs_part_in_the_agents_runs_start_from_its_context() {
+        assert_eq!(spec(json!({}), 30.0).swarm, None);
+        let lead = lead_spec(Some(json!({ "reason": "message", "text": "  How is it going?  ", "turn": 4 })), json!([{ "role": "assistant", "content": "On it." }]));
+        assert_eq!(lead.swarm, Some(SwarmPart { lead: true, can_start_helpers: true, wake: Some(Wake { text: "How is it going?".into(), turn: 4 }) }));
+        // An entry without a name says whose it was by its role.
+        assert_eq!(lead.history, vec![HistoryLine { name: "assistant".into(), content: "On it.".into() }]);
+        assert_eq!(woken_prompt(&[], "News."), "News.");
     }
 }
