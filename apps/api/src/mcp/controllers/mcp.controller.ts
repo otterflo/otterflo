@@ -342,12 +342,16 @@ export class McpController {
     const local = !run && usesTools(body) ? await this.localFor(actor, agent, era, meta, hangUp.signal, helperCaller ? this.helperTools.callRules(helperCaller) : undefined) : null;
     // A local session's wait_for_helpers holds as check_approval does: the shorter of 540 seconds and its client's tool timeout less 10.
     const waitSeconds = localHoldSeconds(actor.connection ? actor.connection.agent.id : null, !actor.connection, WAIT_HOLD_SECONDS);
+    // Calls of this request its person allowed on their cards, by their arguments: a plan helper's start needs its person's own yes.
+    const answered = new WeakMap<object, { by: string; approvalId: string }>();
     const helpers: HelperToolset | undefined = helperCaller
-      ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal })) ?? undefined)
+      ? ((await this.helperTools.for(helperCaller, { holdSeconds: waitSeconds, signal: hangUp.signal, answeredFor: (args) => answered.get(args) ?? null })) ?? undefined)
       : undefined;
     const gate =
       run && usesTools(body)
-        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan))
+        ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan), (_tool, args, by) =>
+            answered.set(args, by),
+          )
         : (local?.gate ?? undefined);
     // Decision cards, for runs that work for their person in a conversation: never a fix run, nor one kept to one folder.
     const asks = run && usesTools(body) ? ((record: Run) => record.kind !== 'fix' && !record.writeScope)(await run()) : false;
@@ -620,7 +624,12 @@ export class McpController {
   }
 
   /** The rules of a run token's run, as they are now, for every tool call in this request. */
-  private async gateFor(run: Run, signal: AbortSignal, callRules?: CallRules): Promise<ToolGate> {
+  private async gateFor(
+    run: Run,
+    signal: AbortSignal,
+    callRules?: CallRules,
+    onAnswered?: (tool: string, args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void,
+  ): Promise<ToolGate> {
     return new RunToolGate({
       run: { id: run.id, workspaceId: run.workspaceId, startedBy: run.startedBy, agentName: run.agent.name, harness: run.agent.harness },
       rules: await this.runCache.rulesFor(run),
@@ -629,6 +638,7 @@ export class McpController {
       // open_pull_request runs from the run's own task's or chat's branch (contracts/github.md, "The push rule").
       ownBranch: (_tool, args) => this.githubTools.isOwnBranch(run, args),
       ...(callRules ? { callRules } : {}),
+      ...(onAnswered ? { onAnswered } : {}),
     });
   }
 

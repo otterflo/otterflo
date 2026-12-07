@@ -183,6 +183,8 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
      * carries beside its input (a start_helpers card's `start`: contracts/agent-swarms.md, "Approvals").
      */
     card?: { title: string; details: string; card?: Record<string, unknown> };
+    /** Hears who allowed the card, when someone did: a start on a person's own plan needs their own yes. */
+    onAllowed?: (answered: { by: string; approvalId: string }) => void;
   }): Promise<CallToolResult | null> {
     const { run, tool, args } = input;
     if ((await this.expiredCount(run.id)) >= MAX_EXPIRED_APPROVALS) {
@@ -241,9 +243,14 @@ export class McpApprovalsService implements OnApplicationBootstrap, BeforeApplic
     }
 
     switch (outcome.status) {
-      case 'allowed':
-        await this.dataSource.query(`UPDATE "approvals" SET "used_at" = now() WHERE "id" = $1 AND "used_at" IS NULL`, [approvalId]);
+      case 'allowed': {
+        const used = (await this.dataSource.query(`UPDATE "approvals" SET "used_at" = now() WHERE "id" = $1 AND "used_at" IS NULL RETURNING "decided_by"`, [
+          approvalId,
+        ])) as unknown[];
+        const by = returned<{ decided_by: string | null }>(used)[0]?.decided_by ?? null;
+        if (by && input.onAllowed) input.onAllowed({ by, approvalId });
         return null;
+      }
       case 'denied':
         return toolError(
           outcome.message

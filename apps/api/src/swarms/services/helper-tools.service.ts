@@ -66,17 +66,30 @@ export class HelperToolsService {
    * The helper tools for a caller, or null when it doesn't get them (helpers off, a run at its depth,
    * Antigravity…). `holdSeconds`: how long a local session's wait may hold; `signal`: the agent hung up.
    */
-  async for(caller: HelperCaller, options: { holdSeconds: number; signal: AbortSignal }): Promise<HelperToolset | null> {
+  async for(
+    caller: HelperCaller,
+    options: {
+      holdSeconds: number;
+      signal: AbortSignal;
+      /** Whether its person allowed this call on its card themselves, by the call's arguments (the gate held it). */
+      answeredFor?: (args: object) => { by: string; approvalId: string | null } | null;
+    },
+  ): Promise<HelperToolset | null> {
     if (!(await this.swarms.toolsOn(caller))) return null;
     const local = caller.kind === 'local';
+    // A run's call its person allowed on its card: a start on their own plan goes ahead only so (contracts/agent-swarms.md, "Plans").
+    const asAnswered = (args: object): HelperCaller => {
+      const answered = caller.kind === 'run' ? (options.answeredFor?.(args) ?? null) : null;
+      return answered && caller.kind === 'run' ? { ...caller, answered } : caller;
+    };
     return {
       local,
-      start: async (input) => this.withPlan(caller, await this.swarms.start(caller, startInput(input, local))),
+      start: async (input) => this.withPlan(caller, await this.swarms.start(asAnswered(input), startInput(input, local))),
       list: (input) => this.swarms.list(caller, { ...(input.state ? { state: input.state } : {}), ...(local && input.swarm ? { swarm: input.swarm } : {}) }),
       get: (input) => this.swarms.get(caller, input.helper),
       result: (input) => this.swarms.result(caller, input.helper),
       wait: (input, call) => (local ? this.hold(caller, input, options, call) : this.swarms.wait(caller, { helpers: input.helpers, until: input.until })),
-      message: (input) => this.swarms.message(caller, input),
+      message: (input) => this.swarms.message(asAnswered(input), input),
       stop: (input) => this.swarms.stopHelper(caller, input),
     };
   }

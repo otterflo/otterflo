@@ -46,6 +46,7 @@ function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]
       if (helper === 'DEV-99') throw helperError('not_found', "DEV-99 isn't one of your helpers.");
       return { helper, state: 'working', agent: { id: 'opencode', name: 'OpenCode' }, task: { id: helper, title: 'Pricing table', path: '', team: 'Engineering' }, ...options.helper };
     },
+    start: async (caller: HelperCaller) => ({ swarm: { id: 's-1' }, started: [], estimate: {}, note: 'Started.', caller }),
     wait: async (_caller: HelperCaller, input: unknown) => {
       waited.push(input);
       return waits.shift() ?? { status: 'done', ended: [], going: [] };
@@ -172,5 +173,19 @@ describe("a local session's wait (contracts/agent-swarms.md, \"wait_for_helpers\
     expect(progressWords(2, 3, [going('DEV-15')])).toBe('2 of 3 helpers finished · DEV-15 is working');
     expect(progressWords(0, 1, [going('DEV-16', 'needs_person')])).toBe('0 of 1 helper finished · DEV-16 is waiting for its person');
     expect(progressWords(1, 1, [])).toBe('1 of 1 helper finished');
+  });
+});
+
+describe('a start its person allowed on its card (contracts/agent-swarms.md, "Plans", 6)', () => {
+  it("goes to the supervisor as answered, by that call's own arguments only", async () => {
+    const { tools } = service();
+    const allowed = { helpers: [{ title: 'Copy', instructions: 'Write it.' }] };
+    const set = await tools.for(caller(taskRun), {
+      holdSeconds: 1,
+      signal: new AbortController().signal,
+      answeredFor: (args) => (args === allowed ? { by: 'u-alex', approvalId: 'a-1' } : null),
+    });
+    expect(((await set!.start(allowed)) as { caller: HelperCaller }).caller).toMatchObject({ kind: 'run', answered: { by: 'u-alex', approvalId: 'a-1' } });
+    expect(((await set!.start({ helpers: [] })) as { caller: HelperCaller }).caller).not.toHaveProperty('answered');
   });
 });

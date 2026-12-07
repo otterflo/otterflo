@@ -66,6 +66,8 @@ export class RunToolGate implements ToolGate {
       ownBranch?: (tool: string, args: Record<string, unknown>) => Promise<boolean>;
       /** Calls whose rule isn't their tool's plain rule (CallRule). */
       callRules?: CallRules;
+      /** Hears a call its person allowed on its card, with the call's own arguments: a plan helper's start needs it. */
+      onAnswered?: (tool: string, args: Record<string, unknown>, answered: { by: string; approvalId: string }) => void;
     },
   ) {}
 
@@ -88,7 +90,16 @@ export class RunToolGate implements ToolGate {
       call && token !== undefined
         ? (elapsed: number) => call.mcpReq.notify({ method: 'notifications/progress', params: { progressToken: token, progress: elapsed, message: 'Waiting for an approval' } })
         : undefined;
-    return this.options.approvals.hold({ run: this.options.run, tool, args, signal: this.options.signal, progress, ...(special?.card ? { card: special.card } : {}) });
+    const onAnswered = this.options.onAnswered;
+    return this.options.approvals.hold({
+      run: this.options.run,
+      tool,
+      args,
+      signal: this.options.signal,
+      progress,
+      ...(special?.card ? { card: special.card } : {}),
+      ...(onAnswered ? { onAllowed: (answered: { by: string; approvalId: string }) => onAnswered(tool, args, answered) } : {}),
+    });
   }
 }
 

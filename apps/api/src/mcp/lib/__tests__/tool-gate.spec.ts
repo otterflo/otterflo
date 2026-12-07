@@ -108,4 +108,25 @@ describe("a run's gate: calls whose rule isn't their tool's plain rule (contract
     const asks = ruled({}, async () => null);
     expect(await asks.gate.check('ask_to_merge', false, {})).toEqual(WAITING);
   });
+
+  it('tells who allowed a held call, with that call\'s own arguments', async () => {
+    const heard: Array<[string, Record<string, unknown>, unknown]> = [];
+    const approvals = {
+      hold: async (input: { onAllowed?: (answered: { by: string; approvalId: string }) => void }) => {
+        input.onAllowed?.({ by: 'u-1', approvalId: 'a-1' });
+        return null;
+      },
+    };
+    const gate = new RunToolGate({
+      run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
+      rules: {},
+      approvals: approvals as never,
+      signal: new AbortController().signal,
+      onAnswered: (tool, args, answered) => heard.push([tool, args, answered]),
+    });
+    const args = { helpers: [] };
+    expect(await gate.check('start_helpers', false, args)).toBeNull();
+    expect(heard).toEqual([['start_helpers', args, { by: 'u-1', approvalId: 'a-1' }]]);
+    expect(heard[0]![1]).toBe(args);
+  });
 });
