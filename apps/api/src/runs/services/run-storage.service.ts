@@ -14,7 +14,10 @@ import type { RootAccess } from '../../workspace-map/lib/view.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
 import { Run } from '../entities/run.entity.js';
 import { RunStorageScope } from '../entities/run-storage-scope.entity.js';
-import { allows, mountsView, narrowingOf, type RunStorageNarrowing, runTokenOptions, teamNarrowing } from '../lib/run-storage.js';
+import { allows, helperAccounts, helperNarrowing, leadReads, mountsView, narrowingOf, type RunStorageNarrowing, runTokenOptions, teamNarrowing } from '../lib/run-storage.js';
+
+/** A run as its narrowing needs it; a helper's place in its tree too (contracts/agent-swarms.md). */
+type NarrowedRun = Pick<Run, 'id' | 'kind' | 'chatId' | 'taskId' | 'workspaceId' | 'startedBy'> & Partial<Pick<Run, 'parentRunId' | 'swarmId'>>;
 
 /** A task run's app accounts, kept from its start: those every member of its team could use. */
 export interface RunPluginScope {
@@ -101,13 +104,11 @@ export class RunStorageService {
    * A chat run: in a chat already shared then, the share roots every reader could open (the
    * workspace map's rule, chat-scope.ts). A task run: the share roots every member of its task's
    * team could open, the team being the one whose folder holds the task (`taskFolder`, else looked
-   * up), and the app accounts every member could use (contracts/plugins.md, "Task runs"). Null
-   * when there is nothing to work it out from yet (a task whose file is gone).
+   * up), and the app accounts every member could use (contracts/plugins.md, "Task runs"); a helper
+   * keeps to its lead's too (`leadReach`). Null when there is nothing to work it out from yet (a
+   * task whose file is gone).
    */
-  async narrowingFor(
-    run: Pick<Run, 'id' | 'kind' | 'chatId' | 'taskId' | 'workspaceId' | 'startedBy'>,
-    taskFolder?: { rootId: string; path: string },
-  ): Promise<RunStorageNarrowing | null> {
+  async narrowingFor(run: NarrowedRun, taskFolder?: { rootId: string; path: string }): Promise<RunStorageNarrowing | null> {
     const kept = await this.scopes.findOneBy({ runId: run.id });
     if (kept) return { shared: kept.shared, roots: kept.roots };
     let narrowing: RunStorageNarrowing;
@@ -119,6 +120,12 @@ export class RunStorageService {
       // A root no team owns: the run reads its own folder only, and uses no account.
       narrowing = members ? teamNarrowing(run.startedBy, members) : { shared: false, roots: [] };
       pluginAccounts = members ? await this.pluginUses.forTaskRun(run.workspaceId, folder, [run.startedBy, ...members.map((member) => member.userId)]) : [];
+      // A helper never reads or uses more than its lead could: both narrowings, both account sets (contracts/access-token.md, "Run tokens").
+      if (run.parentRunId || run.swarmId) {
+        const lead = await this.leadReach(run);
+        narrowing = helperNarrowing(narrowing, lead.roots);
+        pluginAccounts = helperAccounts(pluginAccounts, lead.accounts);
+      }
     } else {
       const readers = run.chatId ? await this.chatReaders(run.workspaceId, run.chatId) : [];
       narrowing = narrowingOf(chatMapScope(run.startedBy, readers));
@@ -139,7 +146,7 @@ export class RunStorageService {
    * asked before): those every member of its task's team could use then. Null for a chat run. A
    * task whose file is gone uses none. A task run's row from before the column gets its set now.
    */
-  async pluginScopeFor(run: Pick<Run, 'id' | 'kind' | 'chatId' | 'taskId' | 'workspaceId' | 'startedBy'>): Promise<RunPluginScope | null> {
+  async pluginScopeFor(run: NarrowedRun): Promise<RunPluginScope | null> {
     if (run.kind !== 'task') return null;
     let kept = await this.scopes.findOneBy({ runId: run.id });
     if (!kept) {
@@ -167,6 +174,27 @@ export class RunStorageService {
     const members = await this.teamMemberIds(run.workspaceId, folder.rootId);
     if (!members) return null;
     return this.pluginUses.forTaskRun(run.workspaceId, folder, [run.startedBy, ...members]);
+  }
+
+  /**
+   * What a helper's lead may read and use (contracts/agent-swarms.md, "Access and privacy"): a lead
+   * run's narrowing (a task lead's own folder with it) and its usable accounts: a task lead's set, a
+   * chat lead's what its person could use in a chat run. A local agent's helper has no lead run: it
+   * reads what its person can, and uses what they could use as an agent over MCP, as a chat run
+   * would. A lead run that is gone leaves the helper its own folder and no accounts.
+   */
+  private async leadReach(run: NarrowedRun): Promise<{ roots: string[] | null; accounts: string[] }> {
+    if (!run.parentRunId) return { roots: null, accounts: await this.pluginUses.usable(run.workspaceId, run.startedBy) };
+    const lead = isUuid(run.parentRunId) ? await this.runs.findOneBy({ id: run.parentRunId }) : null;
+    if (!lead) return { roots: [], accounts: [] };
+    if (lead.kind === 'task') {
+      const folder = lead.taskId ? await this.tasks.folderOf(lead.workspaceId, lead.taskId) : null;
+      const narrowing = folder ? await this.narrowingFor(lead, folder) : null;
+      const scope = await this.pluginScopeFor(lead);
+      return { roots: narrowing && folder ? leadReads(narrowing, folder.rootId) : [], accounts: scope?.accounts ?? [] };
+    }
+    const narrowing = await this.narrowingFor(lead);
+    return { roots: narrowing ? leadReads(narrowing, null) : [], accounts: await this.pluginUses.usable(lead.workspaceId, lead.startedBy) };
   }
 
   /** Works out a run's narrowing when its context is read. Never fails the read. */

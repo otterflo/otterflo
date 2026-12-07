@@ -16,6 +16,8 @@ import { RunFields } from '../../runs/services/run-fields.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { dollars } from '../../spend/lib/budget-math.js';
+import { LedgerService } from '../../spend/services/ledger.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
 import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
@@ -185,6 +187,8 @@ export class SwarmsService implements OnModuleInit {
     private readonly routineLimits: RoutineHelperLimits,
     private readonly repoResults: HelperRepoResults,
     private readonly plans: PlanHelpersService,
+    // A lead run's pool is on its ledger row: slices are reserved and given back there (contracts/spend.md, "Runs that start runs").
+    private readonly ledger: LedgerService,
   ) {}
 
   onModuleInit(): void {
@@ -245,13 +249,22 @@ export class SwarmsService implements OnModuleInit {
       const answeredBy = checked.items.some((item) => item.plan) ? this.plans.answeredBy(lead, caller) : null;
       const estimate = await this.estimates.estimate(lead.workspaceId, checked.items.map((item) => ({ slice: item.slice, place: item.place })));
       estimate.plan = this.plans.estimatePlan(checked.items.map((item) => item.plan));
-      const swarm = checked.swarm ?? (await this.newSwarm(lead, checked.limits, checked.pool));
-      if (checked.swarm) await this.swarms.update({ id: swarm.id }, { limits: checked.limits });
+      // The call's slices come out of the lead's pool before anything is made (a plan helper's slice holds no money).
+      await this.reserve(lead, checked.items.map((item) => item.slice));
       const rows: SwarmHelper[] = [];
-      let position = (await this.helpers.maximum('position', { swarmId: swarm.id })) ?? 0;
-      for (const item of checked.items) {
-        const plan: HelperPlan | null = item.plan && answeredBy ? { ...item.plan.plan, answeredBy } : null;
-        rows.push(item.retry ? await this.prepareRetry(item.retry, { instructions: item.instructions, slice: item.slice, plan }) : await this.newHelper(lead, swarm, item, ++position, plan));
+      let swarm: Swarm;
+      try {
+        swarm = checked.swarm ?? (await this.newSwarm(lead, checked.limits, checked.pool));
+        if (checked.swarm) await this.swarms.update({ id: swarm.id }, { limits: checked.limits });
+        let position = (await this.helpers.maximum('position', { swarmId: swarm.id })) ?? 0;
+        for (const item of checked.items) {
+          const plan: HelperPlan | null = item.plan && answeredBy ? { ...item.plan.plan, answeredBy } : null;
+          rows.push(item.retry ? await this.prepareRetry(item.retry, { instructions: item.instructions, slice: item.slice, plan }) : await this.newHelper(lead, swarm, item, ++position, plan));
+        }
+      } catch (error) {
+        // Those not made give their slices back; those made keep theirs, waiting for a place.
+        await this.unreserve(lead.run?.id ?? null, checked.items.slice(rows.length).map((item) => item.slice));
+        throw error;
       }
       for (const [index, row] of rows.entries()) {
         const type = checked.items[index]!.retry ? HELPER_UPDATED : HELPER_STARTED;
@@ -370,7 +383,13 @@ export class SwarmsService implements OnModuleInit {
       const pool = await this.views.pool(swarm, await this.views.rowsOf(swarm.id));
       const sliced = planSlices(pool, [undefined], { money: !plan, who: lead.run ? 'run' : 'pool' });
       if ('problem' in sliced) throw helperError('helper_budget', sliced.problem.message, { left: sliced.problem.left });
-      await this.prepareRetry(row, { instructions: `${lead.agent.name} (lead) says:\n\n${text}`, slice: sliced.slices[0]!, plan });
+      await this.reserve(lead, [sliced.slices[0]!]);
+      try {
+        await this.prepareRetry(row, { instructions: `${lead.agent.name} (lead) says:\n\n${text}`, slice: sliced.slices[0]!, plan });
+      } catch (error) {
+        await this.unreserve(lead.run?.id ?? null, [sliced.slices[0]!]);
+        throw error;
+      }
       await this.startPending(swarm.id);
     });
     const started = await this.helpers.findOneBy({ id: row.id });
@@ -1011,6 +1030,8 @@ export class SwarmsService implements OnModuleInit {
       if (!(error instanceof AppError)) this.logger.error(`Helper ${row.taskId} of swarm ${swarm.id} could not start: ${String(error)}`);
       const result = emptyResult(row.taskId, 'failed', message);
       await this.helpers.update({ id: row.id }, { state: 'failed', result, endedAt: new Date(), resultReadAt: null });
+      // A run that never started settles nothing: its slice goes back to the lead's pool here.
+      await this.unreserve(swarm.leadRunId, [row.slice]);
       const fresh = await this.helpers.findOneByOrFail({ id: row.id });
       await this.leadEvent(swarm, HELPER_ENDED, { helper: (await this.views.views([fresh]))[0], result: shortResult(result) });
       if (swarm.leadRunId) await this.turns.wakeIfDue(swarm.leadRunId);
@@ -1098,6 +1119,8 @@ export class SwarmsService implements OnModuleInit {
       );
       if (!changed.affected) return;
       const swarm = await this.swarms.findOneBy({ id: row.swarmId });
+      // It never got a run: its slice goes back to its lead's pool.
+      await this.unreserve(swarm?.leadRunId ?? null, [row.slice]);
       if (swarm) {
         await this.leadEvent(swarm, HELPER_ENDED, { helper: (await this.views.views([(await this.helpers.findOneByOrFail({ id: row.id }))]))[0], result: shortResult(result) });
         if (swarm.leadRunId && stoppedBy.kind !== 'lead') await this.turns.wakeIfDue(swarm.leadRunId);
@@ -1414,6 +1437,27 @@ export class SwarmsService implements OnModuleInit {
   }
 
   /**
+   * Reserves slices from a lead run's pool, on its ledger row (contracts/spend.md, "Runs that start
+   * runs"): the lead's own borrows since the check count too, so a call that no longer fits answers
+   * `helper_budget`. A local agent's pool is its swarm's, which the check held them to.
+   */
+  private async reserve(lead: Lead, slices: readonly HelperSlice[]): Promise<void> {
+    if (!lead.run) return;
+    const reserved = await this.ledger.reserve(lead.run.id, sliceCents(slices));
+    if (!reserved.reserved) {
+      throw helperError('helper_budget', `This run has ${dollars(reserved.leftCents)} left for the agents it starts. Start fewer, or give each one less.`, {
+        left: { costCents: reserved.leftCents },
+      });
+    }
+  }
+
+  /** Gives slices back to a lead run's pool, for helpers that never got a run. */
+  private async unreserve(leadRunId: string | null, slices: readonly HelperSlice[]): Promise<void> {
+    if (!leadRunId || !slices.length) return;
+    await this.ledger.unreserve(leadRunId, sliceCents(slices));
+  }
+
+  /**
    * Starts in one tree take turns, across API instances: a session-level advisory lock on its own
    * connection, held while the call is checked and its helpers made (storage calls included).
    */
@@ -1432,6 +1476,9 @@ export class SwarmsService implements OnModuleInit {
     }
   }
 }
+
+/** What slices hold of money, in cents. */
+const sliceCents = (slices: readonly HelperSlice[]): number => slices.reduce((sum, slice) => sum + Math.max(0, slice.maxCostCents), 0);
 
 /** A tree's key: its top lead run, or a local agent's swarm. */
 function treeKeyOf(swarm: Pick<Swarm, 'rootRunId' | 'id'>): string {

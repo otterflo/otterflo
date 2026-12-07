@@ -10,6 +10,7 @@ import { isActiveStatus, type RunBudget, type RunTurnEnded, type TurnAnswer } fr
 import { type HistoryEntry, RunContextParts } from '../../runs/services/run-context-parts.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
+import { LedgerService } from '../../spend/services/ledger.service.js';
 import { WaitingRuns, type WakingMessage } from '../../runs/services/waiting-runs.js';
 import { SwarmHelper } from '../entities/swarm-helper.entity.js';
 import { SwarmMessage } from '../entities/swarm-message.entity.js';
@@ -54,6 +55,7 @@ export class SwarmTurnsService implements OnModuleInit {
     private readonly waitingRuns: WaitingRuns,
     private readonly settings: AgentSettingsService,
     private readonly routineLimits: RoutineHelperLimits,
+    private readonly ledger: LedgerService,
   ) {}
 
   onModuleInit(): void {
@@ -92,6 +94,8 @@ export class SwarmTurnsService implements OnModuleInit {
         run.id,
         JSON.stringify(turnEnded),
       ]);
+      // A waiting lead holds nothing: its turn's spend is charged and what it borrowed and didn't spend goes back (contracts/spend.md, "A parked lead holds nothing").
+      if (park) await this.ledger.park(run.id, input.spentCents, tx);
       return decided;
     });
     if (effects) await this.write(effects);

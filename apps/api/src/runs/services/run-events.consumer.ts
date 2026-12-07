@@ -8,13 +8,14 @@ import type { DataSource } from 'typeorm';
 import { rowToApproval, toApprovalDto } from '../../approvals/lib/approval-mapper.js';
 import { isUuid } from '../../common/lib/ids.js';
 import { clipText, safeJson, safeText } from '../../common/lib/safe-text.js';
-import { OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
+import { isHelperResultTool, OTTERFLO_SERVER } from '../../sharing/lib/step-places.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { iamAuthOf, type PgConnection, pgConnection } from '../../database/lib/database-connection.js';
 import { RedisService } from '../../redis/services/redis.service.js';
-import { isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
+import { ACCOUNT_USE_ROWS, HELPER_USE_REF, isPluginCallTool, PLUGIN_USE_REF } from '../../sharing/lib/plugin-uses.js';
 import { isSourceTool, useKey } from '../../sharing/lib/source-uses.js';
+import { HelperUsesService } from '../../sharing/services/helper-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService, type StepUse } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -222,6 +223,8 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
     private readonly extraSweeps: RunSweeps,
     // Other modules hear some stored events: the swarms module's helpers (contracts/agent-swarms.md, "Events").
     private readonly listeners: RunEventListeners,
+    // What the agents a run started used, which reading their results counts as using (contracts/chat-sharing.md, "Hidden parts").
+    private readonly helperUses: HelperUsesService,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -526,6 +529,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'step.started': {
         const step = cleanStepStarted(data);
         if (!step) return null;
+        // Reading a helper's result counts as using what it used, in a task lead too (a helper that leads), so its own lead reads it in turn.
+        if (isTaskRun(run) && isHelperResultTool(step.tool)) {
+          const used = await this.useFor(run, step.tool, data.input);
+          return { data: { ...step, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', HELPER_USE_REF, used) };
+        }
         if (!isChatRun(run)) {
           // A task run's plugin call on someone's own account shows only to that person (contracts/plugins.md, "Task runs").
           const own = isTaskRun(run) && isPluginCallTool(step.tool) ? await this.taskStepUse(client, run, step.tool, data.input) : null;
@@ -536,9 +544,11 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         const used = await this.useFor(run, step.tool, data.input);
         // A source tool's step keeps the key of its call (`answerKey`), to take the call's answer when it finishes.
         const key = isSourceTool(step.tool) ? answerKey(step.tool.name, data.input) : null;
+        // A helper's result hides what follows as a call's own record does, so its row is named for that.
+        const ref = isHelperResultTool(step.tool) ? HELPER_USE_REF : step.stepId;
         return {
           data: { ...step, ...storedUse(used), ...(key ? { answerKey: key } : {}) },
-          after: (seq) => this.recordRoots(client, run.id, seq, 'step', step.stepId, used),
+          after: (seq) => this.recordRoots(client, run.id, seq, 'step', ref, used),
         };
       }
       case 'view.roots': {
@@ -658,9 +668,16 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       case 'helper.updated':
       case 'helper.ended':
       case 'run.waiting_helpers':
-      case 'run.woken':
       case 'run.follow_up':
         return { data };
+      case 'run.woken': {
+        // Waking with its helpers' results counts as using what they used (contracts/chat-sharing.md,
+        // "Hidden parts"): recorded at this event's seq as a step named `helpers`, and kept with the
+        // event, never sent on, so what the lead says next hides from readers who couldn't open it.
+        const used = await this.helperUse(client, run);
+        if (!used) return { data };
+        return { data: { ...data, ...storedUse(used) }, after: (seq) => this.recordRoots(client, run.id, seq, 'step', HELPER_USE_REF, used) };
+      }
       case 'run.stopped': {
         await this.cancelApprovals(client, run.id);
         const by = cleanPerson(data.by);
@@ -759,6 +776,17 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
       const own = await this.pluginUses.ownAmong(run.workspaceId, set);
       return own.length ? { roots: [], sources: null, plugins: { accounts: own, unplaced: true }, unplaced: true } : null;
     }
+  }
+
+  /**
+   * What a lead's helpers that ended used, read on the event's own connection: their tasks' team
+   * folders, what their runs recorded, the data sources their calls looked at and the accounts
+   * they called. Null when the run started none, or they used nothing.
+   */
+  private async helperUse(client: pg.Client, run: Run): Promise<StepUse | null> {
+    const uses = await this.helperUses.ofLead(run.id, null, (sql, params) => client.query(sql, params).then((result) => result.rows as Array<Record<string, unknown>>));
+    if (!uses || (!uses.roots.length && !uses.sources.length && !uses.accounts.length)) return null;
+    return { roots: uses.roots, sources: { uses: uses.sources, all: false }, plugins: { accounts: uses.accounts, unplaced: false } };
   }
 
   /** Records the share roots, data sources and app accounts a chat run's step or approval card used (none: nothing recorded). */
@@ -1079,7 +1107,7 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
  * step's own guess (every account, when its input didn't say) hides only that step.
  */
 const PLUGIN_USES_SQL = `(SELECT COALESCE(array_agg(DISTINCT p."account"), '{}') FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
-   WHERE rr."run_id" = $RUN AND (rr."kind" = 'approval' OR rr."ref" = '${PLUGIN_USE_REF}'))`;
+   WHERE rr."run_id" = $RUN AND ${ACCOUNT_USE_ROWS})`;
 
 /** The accounts of a `plugin.used` event: 1 to 50 account ids. */
 function cleanAccounts(value: unknown): string[] | null {
@@ -1113,12 +1141,12 @@ function liveEvent(event: StoredRunEvent): StoredRunEvent {
  */
 function storedUse(used: StepUse): Record<string, unknown> {
   const unplaced = used.unplaced ? { unplaced: true } : {};
-  // A plugin call's accounts, or a write card's own (contracts/chat-sharing.md, "Plugins").
-  if (used.plugins) return { roots: used.roots, pluginUses: used.plugins.accounts, ...unplaced };
-  if (!used.sources) return { roots: used.roots, ...unplaced };
+  // A plugin call's accounts, or a write card's own (contracts/chat-sharing.md, "Plugins"); a helper's result has both.
+  const plugins = used.plugins ? { pluginUses: used.plugins.accounts } : {};
+  if (!used.sources) return { roots: used.roots, ...plugins, ...unplaced };
   // The levels themselves are in `source_level_sets`; the event keeps their id.
   const sourceUses = used.sources.uses.map(({ sourceId, audienceId, levelsId }) => ({ sourceId, audienceId, levelsId }));
-  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}), ...unplaced };
+  return { roots: used.roots, sourceUses, ...(used.sources.all ? { sourceUsesAll: true } : {}), ...plugins, ...unplaced };
 }
 
 /** A cloud machine's run is paid by the person's own Claude plan: its tokens count, its cost is 0. */

@@ -10,11 +10,12 @@ import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
 import { WaitingRuns } from '../../runs/services/waiting-runs.js';
 import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
-import { PLUGIN_USE_REF, type PluginReader } from '../../sharing/lib/plugin-uses.js';
+import type { PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
-import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse, usesOfKeys } from '../../sharing/lib/source-uses.js';
+import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse } from '../../sharing/lib/source-uses.js';
 import { AccessRequestsService } from '../../sharing/services/access-requests.service.js';
 import { type ChatAccess, ChatReadersService } from '../../sharing/services/chat-readers.service.js';
+import { ChatUsesService } from '../../sharing/services/chat-uses.service.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
@@ -122,6 +123,7 @@ export class ChatsService {
     private readonly searchIndex: SearchIndexService,
     private readonly sourceUses: SourceUsesService,
     private readonly pluginUses: PluginUsesService,
+    private readonly chatUses: ChatUsesService,
     private readonly myFiles: MyFilesService,
     private readonly sessions: SessionsService,
     private readonly chatFiles: ChatFilesService,
@@ -540,11 +542,11 @@ export class ChatsService {
     const people = [...new Set(userIds)];
     await this.requireMembers(chat.workspaceId, people);
     const teams = await this.shareRoots.teams(chat.workspaceId);
-    const used = await this.usedRoots(chat, teams);
+    const used = await this.chatUses.roots(chat, teams);
     const sources = await this.sourceUses.sources(chat.workspaceId);
-    const looks = sources.length ? await this.usedSources(chat, sources) : [];
+    const looks = sources.length ? await this.chatUses.sources(chat, sources) : [];
     const accounts = await this.pluginUses.accounts(chat.workspaceId);
-    const calls = await this.usedAccounts(chat);
+    const calls = await this.chatUses.accounts(chat);
     return {
       people: await Promise.all(
         people.map(async (userId) => {
@@ -736,26 +738,6 @@ export class ChatsService {
   }
 
   /**
-   * The app accounts the chat's parts used, with how many used each: plugin calls' steps, approval
-   * cards and agents' messages (contracts/chat-sharing.md, "Plugins"). The calls' own records
-   * (`plugin.used`) aren't parts anyone sees, so they aren't counted.
-   */
-  private async usedAccounts(chat: Chat): Promise<Map<string, number>> {
-    const rows: Array<{ account: string; items: number }> = await this.dataSource.query(
-      `SELECT x."account", sum(x."items")::int AS "items" FROM (
-         SELECT p."account"::text AS "account", count(*) AS "items"
-         FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."plugins") AS p("account")
-         WHERE r."chat_id" = $1 AND rr."ref" <> $2 GROUP BY 1
-         UNION ALL
-         SELECT p."account"::text, count(*) FROM "chat_messages" m, unnest(m."plugin_uses") AS p("account")
-         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1
-       ) x GROUP BY 1`,
-      [chat.id, PLUGIN_USE_REF],
-    );
-    return new Map(rows.filter((row) => isUuid(row.account)).map((row) => [row.account, row.items]));
-  }
-
-  /**
    * Agents' messages saved before data sources were recorded on them have none on record: they
    * count as looking at every source the person they were written for can query now, as their
    * audience now.
@@ -769,43 +751,6 @@ export class ChatsService {
   }
 
   /**
-   * The data source uses of the chat's steps and agents' messages, one list per part: a step's
-   * own with what its run's calls ran as on the same sources, a message's as recorded (or, from
-   * before they were, every source its person can query now).
-   */
-  private async usedSources(chat: Chat, sources: readonly SourceFacts[]): Promise<SourceUse[][]> {
-    const [steps, messages] = (await Promise.all([
-      this.dataSource.query(
-        `SELECT rr."run_id", rr."sources" FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id"
-         WHERE r."chat_id" = $1 AND rr."kind" = 'step' AND cardinality(rr."sources") > 0`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT "source_uses", "author_user_id" FROM "chat_messages"
-         WHERE "chat_id" = $1 AND "role" = 'assistant' AND ("source_uses" IS NULL OR cardinality("source_uses") > 0)`,
-        [chat.id],
-      ),
-    ])) as [Array<{ run_id: string; sources: string[] }>, Array<{ source_uses: string[] | null; author_user_id: string | null }>];
-    const calls = await this.sourceUses.callsOfRuns([...new Set(steps.map((row) => row.run_id))]);
-    const parts: SourceUse[][] = steps.map((row) => {
-      const own = usesOfKeys(row.sources);
-      const looked = new Set(own.map((use) => use.sourceId));
-      return [...own, ...(calls.get(row.run_id) ?? []).filter((use) => looked.has(use.sourceId))];
-    });
-    const legacy = new Map<string, Promise<SourceUse[]>>();
-    for (const row of messages) {
-      if (row.source_uses) {
-        parts.push(usesOfKeys(row.source_uses));
-      } else if (row.author_user_id) {
-        const person = row.author_user_id;
-        if (!legacy.has(person)) legacy.set(person, this.sourceUses.personUses(chat.workspaceId, person, sources));
-        parts.push(await legacy.get(person)!);
-      }
-    }
-    return parts;
-  }
-
-  /**
    * Agents' messages saved before chats could be shared have no roots on record: they count as
    * using every folder the person they were written for can open now.
    */
@@ -815,40 +760,6 @@ export class ChatsService {
     ];
     const roots = await Promise.all(people.map((person) => this.shareRoots.rootsOf(workspaceId, person, teams)));
     return new Map(people.map((person, index) => [person, roots[index]!]));
-  }
-
-  /** The share roots the chat used, with how many of its parts used each: attachments, steps and agents' messages. */
-  private async usedRoots(chat: Chat, teams: readonly TeamRoot[]): Promise<Map<string, number>> {
-    const [attachments, steps, messages, legacy] = (await Promise.all([
-      this.dataSource.query(
-        `SELECT a."value"->>'rootId' AS "root", count(*)::int AS "items"
-         FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
-         WHERE m."chat_id" = $1 AND a."value" ? 'rootId' GROUP BY 1`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT u."root"::text AS "root", count(*)::int AS "items"
-         FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."roots") AS u("root")
-         WHERE r."chat_id" = $1 AND rr."kind" = 'step' GROUP BY 1`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT u."root"::text AS "root", count(*)::int AS "items"
-         FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
-         WHERE m."chat_id" = $1 AND m."role" = 'assistant' GROUP BY 1`,
-        [chat.id],
-      ),
-      this.dataSource.query(
-        `SELECT "author_user_id" AS "person", count(*)::int AS "items" FROM "chat_messages"
-         WHERE "chat_id" = $1 AND "role" = 'assistant' AND "source_roots" IS NULL AND "author_user_id" IS NOT NULL GROUP BY 1`,
-        [chat.id],
-      ),
-    ])) as [Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ root: string; items: number }>, Array<{ person: string; items: number }>];
-    const used = new Map<string, number>();
-    const add = (root: string, items: number) => used.set(root, (used.get(root) ?? 0) + items);
-    for (const row of [...attachments, ...steps, ...messages]) if (isUuid(row.root)) add(row.root, row.items);
-    for (const row of legacy) for (const root of await this.shareRoots.rootsOf(chat.workspaceId, row.person, teams)) add(root, row.items);
-    return used;
   }
 }
 

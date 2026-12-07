@@ -12,6 +12,7 @@ import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, r
 import { type CustomPrice, hasPrice } from '../lib/prices.js';
 import { withAllowances } from '../lib/spend-requests.js';
 import { spendError } from '../lib/spend-errors.js';
+import { fitSlices, parkOf, type PoolRow, poolRefusal, poolRoom, settledHelperUse } from '../lib/pools.js';
 import type { BudgetRef, BudgetScope, BudgetState, Subject } from '../lib/spend-types.js';
 import { BudgetNoticesService } from './budget-notices.service.js';
 import { ModelPricesService } from './model-prices.service.js';
@@ -28,6 +29,8 @@ export interface RunCharge {
   month: string;
   /** On the deployment's included models: it also counts against the included caps (contracts/spend.md, "Included AI"). */
   included?: boolean;
+  /** A helper's lead: the run whose pool reserved its slice (contracts/spend.md, "Runs that start runs"). */
+  parentRunId?: string | null;
 }
 
 export interface BorrowInput {
@@ -130,6 +133,10 @@ interface RunSpendRow {
   /** What its plugin calls hold now, and spent (contracts/plugins.md, "Spend"): apart from model spend. */
   plugin_held_cents: string;
   plugin_spent_cents: string;
+  /** A helper's lead, whose pool reserved its slice; a lead's pool: what its agents reserve and were charged (contracts/spend.md, "Runs that start runs"). */
+  parent_run_id: string | null;
+  reserved_cents: string;
+  helpers_spent_cents: string;
 }
 
 /** The two included caps' implicit budgets (contracts/spend.md, "Included AI"). Never in `spend_budgets`. */
@@ -145,7 +152,7 @@ const INCLUDED_MESSAGES = {
 /** The day a run counts in for the daily cap, UTC: `YYYY-MM-DD`. */
 export const dayOf = (at: Date): string => at.toISOString().slice(0, 10);
 
-const RUN_COLUMNS = `"run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at", "included", "included_day"::text AS "included_day", "plugin_held_cents", "plugin_spent_cents"`;
+const RUN_COLUMNS = `"run_id", "workspace_id", "month"::text AS "month", "user_id", "team_id", "money", "limit_cents", "borrowed_cents", "held_cents", "spent_cents", "settled_at", "included", "included_day"::text AS "included_day", "plugin_held_cents", "plugin_spent_cents", "parent_run_id", "reserved_cents", "helpers_spent_cents"`;
 
 interface BudgetRow {
   id: string;
@@ -158,6 +165,18 @@ interface BudgetRow {
 }
 
 const num = (value: string | number | null | undefined): number => (value === null || value === undefined ? 0 : Number(value));
+
+/** A ledger row's pool (contracts/spend.md, "Runs that start runs"). */
+const poolOf = (run: RunSpendRow): PoolRow => ({
+  limitCents: run.limit_cents,
+  borrowedCents: num(run.borrowed_cents),
+  spentCents: num(run.spent_cents),
+  heldCents: num(run.held_cents),
+  pluginSpentCents: num(run.plugin_spent_cents),
+  pluginHeldCents: num(run.plugin_held_cents),
+  reservedCents: num(run.reserved_cents),
+  helpersSpentCents: num(run.helpers_spent_cents),
+});
 
 /** What a refusal's details name a budget by. */
 export function budgetRef(budget: BudgetState & { teamId?: string | null; userId?: string | null }): BudgetRef {
@@ -411,8 +430,8 @@ export class LedgerService {
   async record(runId: string, workspaceId: string, charge: RunCharge, limitCents: number, manager: EntityManager): Promise<void> {
     const included = !!charge.included && charge.money;
     await manager.query(
-      `INSERT INTO "run_spend" ("run_id", "workspace_id", "month", "user_id", "team_id", "money", "limit_cents", "included", "included_day") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-      [runId, workspaceId, charge.month, charge.userId, charge.teamId, charge.money, Math.round(limitCents), included, included ? dayOf(new Date()) : null],
+      `INSERT INTO "run_spend" ("run_id", "workspace_id", "month", "user_id", "team_id", "money", "limit_cents", "included", "included_day", "parent_run_id") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+      [runId, workspaceId, charge.month, charge.userId, charge.teamId, charge.money, Math.round(limitCents), included, included ? dayOf(new Date()) : null, charge.parentRunId ?? null],
     );
     // A run started by Allow this run takes its grants: once, so only one run goes over.
     const allowance = charge.money ? this.allowanceFor(workspaceId, charge.userId) : null;
@@ -443,6 +462,9 @@ export class LedgerService {
     const outcome = await this.dataSource.transaction(async (tx) => {
       const run = await this.lockRun(tx, runId);
       if (!run.money) throw invalid("This run is on its person's own plan, so it borrows no money.");
+      // A lead waiting for its helpers holds nothing (contracts/spend.md, "A parked lead holds nothing"): read after the row lock, so a park that committed first is seen.
+      const status: Array<{ status: string }> = await tx.query(`SELECT "status" FROM "runs" WHERE "id" = $1`, [runId]);
+      if (status[0]?.status === 'waiting_helpers') throw conflict('This run is waiting for the agents it started, so it borrows nothing until it is woken.');
       const month = run.month;
       const subjects = subjectsOf({ workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id });
       await this.lockTotals(tx, run.workspace_id, month, subjects);
@@ -457,20 +479,20 @@ export class LedgerService {
         );
       }
 
-      // What the run reports spent moves from held to spent.
+      // What the run reports spent moves from held to spent: its total, a woken lead's earlier turns included.
       const held = num(run.held_cents);
       const delta = cents(Math.max(0, cents(input.spentCents) - num(run.spent_cents)));
       const fromHeld = Math.min(delta, held);
       const budgets = before.map((budget) => ({ ...budget, spentCents: cents(budget.spentCents + delta), heldCents: cents(Math.max(0, budget.heldCents - fromHeld)) }));
       const spent = cents(num(run.spent_cents) + delta);
       const runHeld = cents(held - fromHeld);
-      const used = Math.max(num(run.borrowed_cents), cents(spent + runHeld));
       // A budget this run was allowed past lends it up to its limit plus the allowance.
       const allowances = await this.allowancesOf(tx, runId);
       const plan = planGrant({
         budgets: withAllowances(budgets, allowances),
-        // The run's own limit covers its plugin calls too (contracts/plugins.md, "Spend").
-        runRemainingCents: run.limit_cents - used - num(run.plugin_spent_cents) - num(run.plugin_held_cents),
+        // The run's own limit covers its plugin calls too (contracts/plugins.md, "Spend"), and a
+        // lead's is its pool, less what its helpers reserve and were charged ("Runs that start runs").
+        runRemainingCents: poolRoom({ ...poolOf(run), spentCents: spent, heldCents: runHeld }),
         minCents: input.minCents,
         wantCents: input.wantCents,
       });
@@ -514,11 +536,12 @@ export class LedgerService {
       });
     }
     if (refused === 'run') {
-      throw spendError('budget_spent', `This run has borrowed all of its own spending limit of ${dollars(run.limit_cents)}.`, 403, {
+      const words = poolRefusal(poolOf(run));
+      throw spendError('budget_spent', words.message, 403, {
         budget: null,
         month: monthKey(month),
         limitCents: run.limit_cents,
-        summary: `The run reached its spending limit of ${dollars(run.limit_cents)}.`,
+        summary: words.summary,
       });
     }
     if (refused) {
@@ -546,6 +569,9 @@ export class LedgerService {
       const rows: RunSpendRow[] = await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [runId]);
       const run = rows[0];
       if (!run || run.settled_at) return null;
+      // A helper's lead's row, locked before the budgets' totals: its reservation ends here (contracts/spend.md, "Runs that start runs").
+      // A helper on its person's own plan reserved no money, so it gives nothing back.
+      const lead = run.parent_run_id && run.money ? await tx.query(`SELECT "run_id" FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [run.parent_run_id]) : [];
       const month = run.month;
       const reported = num(run.spent_cents);
       // An included run always has a cost (contracts/spend.md, "Included AI"): without one from the
@@ -567,6 +593,13 @@ export class LedgerService {
       }
       const priced = !run.money || !outcome.usageKnown || cost !== null;
       await tx.query(`UPDATE "run_spend" SET "spent_cents" = $2, "held_cents" = 0, "priced" = $3, "settled_at" = now() WHERE "run_id" = $1`, [runId, final, priced]);
+      // A helper's slice stops being reserved: what it took from its lead's pool counts instead, and the rest goes back.
+      if (lead.length) {
+        await tx.query(
+          `UPDATE "run_spend" SET "reserved_cents" = GREATEST("reserved_cents" - $2, 0), "helpers_spent_cents" = "helpers_spent_cents" + $3 WHERE "run_id" = $1`,
+          [run.parent_run_id, run.limit_cents, settledHelperUse({ ...poolOf(run), chargedCents: final })],
+        );
+      }
       // The run shows the cost it was charged, in whole hundredths as the runner reports them.
       if (includedCost !== null) {
         await tx.query(`UPDATE "runs" SET "usage" = jsonb_set("usage", '{costCents}', to_jsonb($2::numeric)) WHERE "id" = $1`, [runId, Math.round(final * 100) / 100]);
@@ -579,6 +612,61 @@ export class LedgerService {
       await this.notices.reached(done.run.workspace_id, done.month, budgets);
     }
     return true;
+  }
+
+  /**
+   * Reserves helpers' slices from a lead run's pool (contracts/spend.md, "Runs that start runs",
+   * "Reserved at start"), under its row lock, so the lead's borrows and its starts take turns. They
+   * fit when what the lead used, what its helpers reserve and were charged, and the new slices are
+   * within its `maxCostCents`. A run from before budgets has no row, so nothing holds them back.
+   */
+  async reserve(leadRunId: string, slicesCents: number): Promise<{ reserved: true } | { reserved: false; leftCents: number }> {
+    const amount = Math.max(0, Math.ceil(cents(slicesCents)));
+    if (!amount || !isUuid(leadRunId)) return { reserved: true };
+    return this.dataSource.transaction(async (tx) => {
+      const rows: RunSpendRow[] = await tx.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [leadRunId]);
+      const run = rows[0];
+      if (!run) return { reserved: true as const };
+      if (run.settled_at) return { reserved: false as const, leftCents: 0 };
+      const fit = fitSlices(poolOf(run), amount);
+      if (!fit.fits) return { reserved: false as const, leftCents: fit.leftCents };
+      await tx.query(`UPDATE "run_spend" SET "reserved_cents" = "reserved_cents" + $2 WHERE "run_id" = $1`, [leadRunId, amount]);
+      return { reserved: true as const };
+    });
+  }
+
+  /** Gives a lead's pool back slices it reserved for helpers that never got a run: stopped while they waited, or whose run couldn't start. */
+  async unreserve(leadRunId: string, slicesCents: number): Promise<void> {
+    const amount = Math.max(0, Math.ceil(cents(slicesCents)));
+    if (!amount || !isUuid(leadRunId)) return;
+    await this.dataSource.query(`UPDATE "run_spend" SET "reserved_cents" = GREATEST("reserved_cents" - $2, 0) WHERE "run_id" = $1`, [leadRunId, amount]);
+  }
+
+  /**
+   * A lead parked to wait for its helpers (contracts/spend.md, "A parked lead holds nothing"), in
+   * the park's own transaction (`manager`): what it reported spent (`reportedCents`, the run's
+   * total over all its turns) is charged, and everything it borrowed and didn't spend goes back to
+   * every budget and included cap. Its helpers' reservations stay. A run on its person's own plan,
+   * a settled one and one from before budgets are left as they are.
+   */
+  async park(runId: string, reportedCents: number, manager: EntityManager): Promise<void> {
+    if (!isUuid(runId)) return;
+    const rows: RunSpendRow[] = await manager.query(`SELECT ${RUN_COLUMNS} FROM "run_spend" WHERE "run_id" = $1 FOR UPDATE`, [runId]);
+    const run = rows[0];
+    if (!run || run.settled_at || !run.money) return;
+    const park = parkOf({ spentCents: num(run.spent_cents), heldCents: num(run.held_cents) }, reportedCents);
+    if (park.deltaCents > 0 || park.heldCents > 0) {
+      const subjects = subjectsOf({ workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id });
+      await this.lockTotals(manager, run.workspace_id, run.month, subjects);
+      await this.addToTotals(manager, run.workspace_id, run.month, subjects, park.deltaCents, -park.heldCents);
+      if (run.included && this.included) {
+        const day = run.included_day ?? dayOf(new Date());
+        await this.lockIncluded(manager, run.workspace_id, run.month, day);
+        await this.addToIncluded(manager, run.workspace_id, run.month, day, park.deltaCents, -park.heldCents);
+      }
+    }
+    // It keeps borrowed only what it spent; a woken lead borrows again from there.
+    await manager.query(`UPDATE "run_spend" SET "spent_cents" = $2, "held_cents" = 0, "borrowed_cents" = $2 WHERE "run_id" = $1`, [runId, park.spentCents]);
   }
 
   /**
@@ -600,10 +688,8 @@ export class LedgerService {
       const budgets = await this.budgetsFor(charge.workspaceId, month, { userId: charge.userId, teamId: charge.teamId }, tx);
       const short = budgets.find((budget) => budget.limitCents - budget.spentCents - budget.heldCents < cost);
       if (short) return { month, refused: short };
-      if (run && !run.settled_at) {
-        const used = Math.max(num(run.borrowed_cents), num(run.spent_cents) + num(run.held_cents)) + num(run.plugin_spent_cents) + num(run.plugin_held_cents);
-        if (run.limit_cents - used < cost) return { month, refused: 'run' as const, limit: run.limit_cents };
-      }
+      // A lead's own limit is its pool, less what its helpers reserve and were charged.
+      if (run && !run.settled_at && poolRoom(poolOf(run)) < cost) return { month, refused: 'run' as const, limit: run.limit_cents };
       await this.addToTotals(tx, charge.workspaceId, month, subjects, 0, cost);
       if (run) await tx.query(`UPDATE "run_spend" SET "plugin_held_cents" = "plugin_held_cents" + $2 WHERE "run_id" = $1`, [run.run_id, cost]);
       return { month, refused: null };

@@ -50,7 +50,7 @@ import { LedgerService, type RunCharge } from '../../spend/services/ledger.servi
 import { ModelPricesService } from '../../spend/services/model-prices.service.js';
 import { ShareRootsService } from '../../sharing/services/share-roots.service.js';
 import type { SourceUse } from '../../sharing/lib/source-uses.js';
-import { hiddenAccounts, PLUGIN_USE_REF, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
+import { ACCOUNT_USE_ROWS, hiddenAccounts, type PluginReader, taskRunsHiddenFrom } from '../../sharing/lib/plugin-uses.js';
 import { PluginUsesService } from '../../sharing/services/plugin-uses.service.js';
 import { SourceUsesService } from '../../sharing/services/source-uses.service.js';
 import { BUILT_IN_AGENT_ID, sandboxFor, turnedOffMessage } from '../lib/agents-catalog.js';
@@ -567,7 +567,8 @@ export class RunsService {
       // A fix run charges the team whose folder holds the file it fixes.
       teamId = input.chargeTeamId;
     }
-    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included };
+    // A helper's slice was reserved from its lead's pool (contracts/spend.md, "Runs that start runs").
+    return { userId: input.startedBy.userId, teamId, money, month: monthOf(new Date()), included: money && included, parentRunId: input.tree?.parentRunId ?? null };
   }
 
   /**
@@ -691,7 +692,8 @@ export class RunsService {
             // `run.started`: the folders a chat run's workspace map showed (contracts/chat-sharing.md, "The workspace map").
             // `view.roots`: what its workspace view touched (contracts/chat-sharing.md, "The workspace view").
             // `plugin.used`: the app accounts its calls picked (contracts/chat-sharing.md, "Plugins").
-            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used']) },
+            // `run.woken`: what the agents it started used, carried in their results (contracts/chat-sharing.md, "Hidden parts").
+            where: { runId: run.id, seq: LessThanOrEqual(uptoSeq), type: In(['run.started', 'step.started', 'approval.requested', 'view.roots', 'plugin.used', 'run.woken']) },
             order: { seq: 'ASC' },
           })
         : Promise.resolve([]),
@@ -1232,7 +1234,7 @@ export class RunsService {
         `SELECT r."agent", r."summary", r."changed_files", r."finished_at",
            COALESCE((SELECT array_agg(DISTINCT u."root") FROM "run_roots" rr, unnest(rr."roots") AS u("root") WHERE rr."run_id" = r."id"), '{}') AS "roots",
            COALESCE((SELECT array_agg(DISTINCT p."account") FROM "run_roots" rr, unnest(rr."plugins") AS p("account")
-             WHERE rr."run_id" = r."id" AND (rr."kind" = 'approval' OR rr."ref" = '${PLUGIN_USE_REF}')), '{}') AS "accounts",
+             WHERE rr."run_id" = r."id" AND ${ACCOUNT_USE_ROWS}), '{}') AS "accounts",
            (EXISTS (SELECT 1 FROM "run_roots" rr WHERE rr."run_id" = r."id" AND cardinality(rr."sources") > 0)
              OR EXISTS (SELECT 1 FROM "run_source_calls" c WHERE c."run_id" = r."id")) AS "looked"
          FROM "runs" r
