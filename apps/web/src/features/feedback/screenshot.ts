@@ -13,8 +13,6 @@ export interface Screenshot {
   /** base64, for the API. */
   data: string;
   bytes: number;
-  /** An object URL for the preview; revoke it when the form closes. */
-  url: string;
 }
 
 export const isScreenshotType = (type: string): type is ScreenshotType => (SCREENSHOT_TYPES as readonly string[]).includes(type);
@@ -52,5 +50,5 @@ export async function prepareScreenshot(file: Blob): Promise<Screenshot> {
   }
   bitmap?.close();
   if (!isScreenshotType(type) || blob.size > SCREENSHOT_MAX_BYTES) throw new Error("Attach a picture under 5 MB.");
-  return { mediaType: type, data: base64Of(new Uint8Array(await blob.arrayBuffer())), bytes: blob.size, url: URL.createObjectURL(blob) };
+  return { mediaType: type, data: base64Of(new Uint8Array(await blob.arrayBuffer())), bytes: blob.size };
 }

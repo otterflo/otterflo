@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useContext, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@otterflo/ui/components/dialog";
@@ -6,7 +6,7 @@ import { FieldError } from "@otterflo/ui/components/field";
 import { Label } from "@otterflo/ui/components/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
 import { Textarea } from "@otterflo/ui/components/textarea";
-import { Cancel01Icon, CheckmarkCircle02Icon, HugeiconsIcon, ImageAdd01Icon } from "@otterflo/ui/lib/icons";
+import { Cancel01Icon, CheckmarkCircle02Icon, HugeiconsIcon, Image01Icon, ImageAdd01Icon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
 import { feedbackInput, feedbackVersion, useSendFeedback, type FeedbackKind } from "./api";
 import { recentErrors } from "./console-note";
@@ -47,8 +47,6 @@ function FeedbackForm({ initialKind }: { initialKind: FeedbackKind }) {
   // The tab's errors as they were when the form opened: what the person sees is what goes.
   const [note] = useState(() => ({ text: recentErrors.note(), count: recentErrors.count }));
   const file = useRef<HTMLInputElement>(null);
-
-  useEffect(() => () => (screenshot ? URL.revokeObjectURL(screenshot.url) : undefined), [screenshot]);
 
   async function attach(picture: Blob) {
     setAttaching(true);
@@ -154,8 +152,8 @@ function FeedbackForm({ initialKind }: { initialKind: FeedbackKind }) {
         </div>
         <div className="flex flex-col gap-2">
           {screenshot ? (
-            <span className="flex h-7 w-fit items-center gap-1.5 rounded-md border border-border bg-muted pr-1 pl-1 text-xs">
-              <img src={screenshot.url} alt="" className="size-5 rounded-sm object-cover" />
+            <span className="flex h-7 w-fit items-center gap-1.5 rounded-md border border-border bg-muted pr-1 pl-2 text-xs">
+              <HugeiconsIcon icon={Image01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-muted-foreground" />
               <span>Screenshot · {kilobytes(screenshot.bytes)}</span>
               <button
                 type="button"
