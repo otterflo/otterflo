@@ -6,7 +6,7 @@
 // provider of the workspace's own wins. Every name and address is invented.
 import { randomUUID } from 'node:crypto';
 import type request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { eventually, PASSWORD, startTestApp, type TestApp } from './setup/test-app.js';
 
 const AGENTS_TOKEN = 'e2e-agents-service-token';
@@ -27,6 +27,11 @@ Object.assign(process.env, {
 
 type Json = Record<string, any>;
 type Browser = request.Agent;
+
+// A fixed clock: the app (in this process) reads the time the suite started all through it, so its
+// day of included spend is one day even when the suite runs across midnight UTC (the deployment's
+// day cap would start over mid-suite). Only Date is fixed; timers run as they do.
+vi.useFakeTimers({ toFake: ['Date'], now: new Date() });
 
 describe('included models (e2e)', () => {
   let t: TestApp;
@@ -97,6 +102,7 @@ describe('included models (e2e)', () => {
   });
   afterAll(async () => {
     await t?.close();
+    vi.useRealTimers();
   });
 
   it('says the deployment includes models', async () => {

@@ -105,6 +105,8 @@ export class FakeRunner {
   private writer: Redis | null = null;
   private loops: Array<Promise<void>> = [];
   private running = false;
+  /** While set, runs read from the queue wait here before they are claimed (`pause`). */
+  private paused: Deferred | null = null;
   /** Crashed: it writes nothing more, and leaves its records as they are. */
   private dead = false;
 
@@ -143,6 +145,21 @@ export class FakeRunner {
     this.gateOf(gate).resolve();
   }
 
+  /**
+   * Claims nothing new until `resume`: runs queued meanwhile stay `queued`, as they do while every
+   * runner is busy. Runs it holds already go on. For a test that reads what a call answered about
+   * runs it queued before a runner could take them.
+   */
+  pause(): void {
+    this.paused ??= deferred();
+  }
+
+  /** Claims again, starting with the runs queued while it was paused. */
+  resume(): void {
+    this.paused?.resolve();
+    this.paused = null;
+  }
+
   /** The runs it holds now. */
   holding(): string[] {
     return [...this.held.keys()];
@@ -151,8 +168,9 @@ export class FakeRunner {
   /**
    * Starts: ends what its records still hold, reports its agents, joins the consumer group, and
    * reads runs and controls. `fresh`: the first process of this name in the suite, which leaves runs
-   * queued before now to whoever read them (the e2e suites share one Redis: an entry another suite
-   * left in the stream is not this one's). A restarted process reads on from where its group was.
+   * queued before now to whoever read them (an entry queued before it started is not this one's;
+   * each suite file starts on an empty Redis, test/setup/file-state.ts). A restarted process reads
+   * on from where its group was.
    */
   async start(options: { fresh?: boolean } = {}): Promise<void> {
     // Its own connections: XREADGROUP and XREAD block theirs while they wait.
@@ -207,6 +225,8 @@ export class FakeRunner {
 
   private async halt(): Promise<void> {
     this.running = false;
+    // A paused claim lets go, and claims nothing.
+    this.resume();
     this.reader?.disconnect();
     this.control?.disconnect();
     await Promise.allSettled(this.loops);
@@ -267,6 +287,9 @@ export class FakeRunner {
 
   /** One `otterflo:runs` entry: its context read, then its run claimed, recorded and started. */
   private async take(entryId: string, runId: string): Promise<void> {
+    // Paused: the entry is read but not claimed until the test resumes it.
+    while (this.paused && this.running) await this.paused.promise;
+    if (!this.running) return;
     const ack = () => this.reader!.xack(RUNS_STREAM, RUNNER_GROUP, entryId);
     const read = await this.internal('GET', `/internal/runs/${runId}/context`);
     // Gone, ended or stopped before a runner read it: nothing to do.

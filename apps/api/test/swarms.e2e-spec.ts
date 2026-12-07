@@ -297,8 +297,14 @@ describe('agents a run starts, end to end (e2e)', () => {
         words: expect.stringMatching(/^Start 2 agents\? Up to \$3\.00 and 24 minutes/),
       },
     });
-    await answer(card.id, { decision: 'allow_once' });
-    pricingHelpers = (await started.promise).started as Json[];
+    // The answer reads its agents' states as it is made: with no runner free to take them yet, both are queued.
+    runner.pause();
+    try {
+      await answer(card.id, { decision: 'allow_once' });
+      pricingHelpers = (await started.promise).started as Json[];
+    } finally {
+      runner.resume();
+    }
     expect(pricingHelpers.map((helper) => [helper.state, helper.combine])).toEqual([
       ['queued', 'lead_branch'],
       ['queued', 'lead_branch'],
@@ -469,7 +475,10 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect(await ended(leadId)).toMatchObject({ status: 'finished', changedFiles: ['/Engineering/launch/plan.md'] });
     for (const helper of helpers) expect(await ended(helper.run.id)).toMatchObject({ status: 'finished', changedFiles: [expect.stringMatching(/^\/Engineering\/launch\/(emails|page)\/draft\.md$/)] });
 
-    // Keep all: every file the lead and its agents changed, and their tasks are done.
+    // Keep all: every file the lead and its agents changed, and their tasks are done. Their person
+    // can press it the moment they ended, before the run-ended hooks counted their changes: here
+    // none were counted yet.
+    await t.db.query(`UPDATE "runs" SET "file_changes" = NULL WHERE "id" = ANY($1::uuid[])`, [[leadId, ...helpers.map((helper) => helper.run.id as string)]]);
     const kept = (await alex.agent.post(`/v1/runs/${leadId}/review-all`).send({ decision: 'keep' }).expect(200)).body as Json;
     expect((kept.files as Json[]).map((file) => file.path).sort()).toEqual(['/Engineering/launch/emails/draft.md', '/Engineering/launch/page/draft.md', '/Engineering/launch/plan.md']);
     expect(kept.tasks).toEqual(helpers.map((helper) => ({ id: helper.helper, status: 'done' })));

@@ -12,6 +12,7 @@ import { Run } from '../../runs/entities/run.entity.js';
 import { DEFAULT_RUN_MODE, type PersonRef, type RunBudget, type RunMode, type RunModel, type RunTree, isGoingStatus, RUN_MODES, whereOf } from '../../runs/lib/run-types.js';
 import { modeRank } from '../../runs/lib/run-modes.js';
 import { RunCascades, type StopKind } from '../../runs/services/run-cascades.js';
+import { RunChangesService } from '../../runs/services/run-changes.service.js';
 import { RunEventListeners } from '../../runs/services/run-event-listeners.js';
 import { RunFields } from '../../runs/services/run-fields.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
@@ -213,6 +214,8 @@ export class SwarmsService implements OnModuleInit {
     private readonly ledger: LedgerService,
     // A chat lead's agents report in its chat, one post per run (contracts/agent-swarms.md, "A lead that stays").
     private readonly reports: ReportPostsService,
+    // Review all reads what each run changed, counted once it ended.
+    private readonly changes: RunChangesService,
   ) {}
 
   onModuleInit(): void {
@@ -675,6 +678,11 @@ export class SwarmsService implements OnModuleInit {
     const runs = runIds.length ? await this.runRows.findBy({ id: In(runIds) }) : [];
     if (runs.some((run) => isGoingStatus(run.status)) || rows.some((row) => !isEndedHelper(row.state))) {
       throw conflict('Some of these agents are still going. Review all once they ended.');
+    }
+    // A run that just ended may not be counted yet: its run-ended hook counts it a moment later.
+    // Counting is done once per run, so counting it here first leaves none of its files out.
+    for (const run of runs) {
+      if (!run.fileChanges && run.changedFiles.length) run.fileChanges = await this.changes.count(run.id);
     }
     const { token } = await this.storageAccess.issue(actor, swarm.workspaceId);
     const session = this.storage.withToken(token);

@@ -228,7 +228,12 @@ describe('coding agents, and the rules on the MCP server (e2e)', () => {
     controller.abort();
     await request;
     await eventually(async () => ((await approvalRow(card.id)).status === 'expired' ? true : undefined));
-    expect((await controls(runId)).map((control) => control.type)).toEqual(['hold', 'release']);
+    // The card expires first; the runner's clock is released as the held call ends, a moment later.
+    const sent = await eventually(async () => {
+      const types = (await controls(runId)).map((control) => control.type);
+      return types.includes('release') ? types : undefined;
+    });
+    expect(sent).toEqual(['hold', 'release']);
   });
 
   it("MCP: applies the run's mode, capped at the workspace's highest mode when the call is made", async () => {
