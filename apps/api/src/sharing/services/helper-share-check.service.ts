@@ -34,7 +34,8 @@ interface Member {
  * `start_helpers` gate calls `check` with the lead run and the team of each helper of the call: when
  * the chat used something (folders, its own files, someone's My files, data sources, app accounts)
  * that one of the people who will see a helper's task couldn't open, the call always asks, and its
- * card says what and to whom. Those people are the team's members and the workspace's owners and
+ * card says what and to whom; folders the chat only listed (its workspace map) are worded as
+ * listed, not used. Those people are the team's members and the workspace's owners and
  * admins, who open every team folder; none of them reads the chat, so its own files count as a
  * folder they can't open. A task lead's helpers are in its own team, which read all it read: no
  * check. A local agent's lead isn't a run: the gate asks by the connection's rule.
@@ -65,8 +66,10 @@ export class HelperShareCheckService {
     const all = await this.teams(workspaceId);
     const asked = this.tasksByTeam(all, teams);
 
-    const [roots, sources, accounts, called, files] = await Promise.all([
+    const [roots, listed, sources, accounts, called, files] = await Promise.all([
       this.chatUses.roots(chat, all),
+      // Folders the chat only listed (its workspace map) still count, but the card says so.
+      this.chatUses.listedOnly(chat, all),
       this.sourceUses.sources(workspaceId),
       this.pluginUses.accounts(workspaceId),
       // What was used, not what will be hidden: the calls' own records count too.
@@ -75,6 +78,7 @@ export class HelperShareCheckService {
     ]);
     const used: ChatUsed = {
       roots: [...roots.keys()],
+      listed,
       looks: sources.length ? await this.chatUses.sources(chat, sources) : [],
       accounts: [...called.keys()],
     };

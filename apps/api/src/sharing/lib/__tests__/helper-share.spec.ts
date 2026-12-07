@@ -46,13 +46,14 @@ describe('the share-check before a chat run starts agents', () => {
   it('names what each person who will see the tasks could not open: folders, My files, data sources and accounts', () => {
     expect(person('u-dana', { roots: [GENERAL, SALES], teamIds: ['t-general', 't-sales'] }, used)).toEqual({
       folders: ['/Finance', "Alex Morgan's files"],
+      listed: [],
       dataSources: [],
       plugins: ['sam@acme.example'],
     });
     // An admin opens every team folder, but not someone's My files or own account, nor a source more openly than their audience.
-    expect(person('u-jordan', { all: true, seesSources: false }, used)).toEqual({ folders: ["Alex Morgan's files"], dataSources: ['Customers'], plugins: ['sam@acme.example'] });
-    // Sam can't open Finance; Alex's files are Alex's alone.
-    expect(person('u-sam', { roots: [GENERAL, SALES, FINANCE], teamIds: ['t-general', 't-sales'] }, used)).toEqual({ folders: ["Alex Morgan's files"], dataSources: [], plugins: [] });
+    expect(person('u-jordan', { all: true, seesSources: false }, used)).toEqual({ folders: ["Alex Morgan's files"], listed: [], dataSources: ['Customers'], plugins: ['sam@acme.example'] });
+    // Sam can open Finance; Alex's files are Alex's alone.
+    expect(person('u-sam', { roots: [GENERAL, SALES, FINANCE], teamIds: ['t-general', 't-sales'] }, used)).toEqual({ folders: ["Alex Morgan's files"], listed: [], dataSources: [], plugins: [] });
   });
 
   it('always asks when anything is hidden from anyone on a team, and says what and to whom', () => {
@@ -61,7 +62,7 @@ describe('the share-check before a chat run starts agents', () => {
       { folders: ['/Finance'], dataSources: [], plugins: ['sam@acme.example'] },
       { folders: ['/Finance'], dataSources: [], plugins: [] },
     ]);
-    expect(sales).toEqual({ teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance'], dataSources: [], plugins: ['sam@acme.example'] });
+    expect(sales).toEqual({ teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance'], listed: [], dataSources: [], plugins: ['sam@acme.example'] });
     const check = shareCheckOf([sales]);
     expect(check.ask).toBe(true);
     expect(check.words).toBe('This chat used /Finance and sam@acme.example, which some of Sales can\'t open. Everyone on Sales will see these 3 tasks and what the agents do on them.');
@@ -75,14 +76,73 @@ describe('the share-check before a chat run starts agents', () => {
   });
 
   it('words one task, several teams and long lists plainly', () => {
-    const one = { teamId: 't-sales', name: 'Sales', tasks: 1, people: 1, folders: ["this chat's files"], dataSources: [], plugins: [] };
+    const one = { teamId: 't-sales', name: 'Sales', tasks: 1, people: 1, folders: ["this chat's files"], listed: [], dataSources: [], plugins: [] };
     expect(shareWords([one])).toBe("This chat used this chat's files, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.");
-    const two = { teamId: 't-finance', name: 'Finance', tasks: 2, people: 4, folders: ['/Sales'], dataSources: ['Customers'], plugins: ['Acme', 'sam@acme.example'] };
+    const two = { teamId: 't-finance', name: 'Finance', tasks: 2, people: 4, folders: ['/Sales'], listed: [], dataSources: ['Customers'], plugins: ['Acme', 'sam@acme.example'] };
     expect(shareWords([one, two])).toBe(
       "This chat used this chat's files, /Sales, Customers, Acme and 1 more, which some of Sales and Finance can't open. Everyone on Sales and Finance will see these 3 tasks and what the agents do on them.",
     );
     expect(listWords([])).toBe('');
     expect(listWords(['A'])).toBe('A');
     expect(listWords(['A', 'B', 'C'])).toBe('A, B and C');
+  });
+
+  describe('folders the chat only listed (its workspace map)', () => {
+    // A private chat of Alex's: its map listed every team folder Alex opens; it read only General.
+    const listedOnly: ChatUsed = { roots: [GENERAL, SALES, FINANCE], listed: new Set([SALES, FINANCE]), looks: [], accounts: [] };
+
+    it('still counts them, and tells them apart from what the chat used', () => {
+      // Dana opens General and Finance: Sales is hidden from her, though the chat only listed it.
+      expect(person('u-dana', { roots: [GENERAL, FINANCE], teamIds: ['t-general', 't-finance'] }, listedOnly)).toEqual({
+        folders: ['/Sales'],
+        listed: ['/Sales'],
+        dataSources: [],
+        plugins: [],
+      });
+      // A folder the chat both listed and used isn't listed only: the caller leaves it out of `listed`.
+      expect(person('u-dana', { roots: [GENERAL], teamIds: ['t-general'] }, { ...listedOnly, listed: new Set([SALES]) })).toEqual({
+        folders: ['/Sales', '/Finance'],
+        listed: ['/Sales'],
+        dataSources: [],
+        plugins: [],
+      });
+      // Someone who opens everything it listed: nothing hidden, nothing to say.
+      expect(person('u-jordan', { all: true }, listedOnly)).toEqual({ folders: [], listed: [], dataSources: [], plugins: [] });
+    });
+
+    it('says plainly that the chat listed the workspace\'s folders when that is all it holds against the team', () => {
+      const sales = teamShare({ teamId: 't-sales', name: 'Sales', tasks: 1 }, [
+        { folders: ['/Finance'], listed: ['/Finance'], dataSources: [], plugins: [] },
+        { folders: [], listed: [], dataSources: [], plugins: [] },
+      ]);
+      expect(sales).toEqual({ teamId: 't-sales', name: 'Sales', tasks: 1, people: 1, folders: ['/Finance'], listed: ['/Finance'], dataSources: [], plugins: [] });
+      // The strict rule holds: it always asks.
+      expect(shareCheckOf([sales])).toEqual({
+        ask: true,
+        teams: [sales],
+        words: "This chat listed the workspace's folders, including some Sales can't open. Everyone on Sales will see this task and what the agent does on it.",
+      });
+      const finance = { teamId: 't-finance', name: 'Finance', tasks: 2, people: 3, folders: ['/Sales', '/Legal'], listed: ['/Sales', '/Legal'], dataSources: [], plugins: [] };
+      expect(shareWords([sales!, finance])).toBe(
+        "This chat listed the workspace's folders, including some Sales and Finance can't open. Everyone on Sales and Finance will see these 3 tasks and what the agents do on them.",
+      );
+    });
+
+    it('names what the chat used, then says it listed more, when it holds both', () => {
+      const used = { teamId: 't-sales', name: 'Sales', tasks: 3, people: 2, folders: ['/Finance', '/Legal'], listed: ['/Legal'], dataSources: [], plugins: ['sam@acme.example'] };
+      expect(shareWords([used])).toBe(
+        "This chat used /Finance and sam@acme.example, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see these 3 tasks and what the agents do on them.",
+      );
+      // A data source or an account alone is a use, never a listing.
+      const looked = { teamId: 't-sales', name: 'Sales', tasks: 1, people: 1, folders: ['/Legal'], listed: ['/Legal'], dataSources: ['Customers'], plugins: [] };
+      expect(shareWords([looked])).toBe(
+        "This chat used Customers, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this task and what the agent does on it.",
+      );
+      // A folder another team's people can't open because the chat used it is named, whatever another team's listing.
+      const other = { teamId: 't-finance', name: 'Finance', tasks: 1, people: 1, folders: ['/Marketing'], listed: [], dataSources: [], plugins: [] };
+      expect(shareWords([{ ...looked, dataSources: [] }, other])).toBe(
+        "This chat used /Marketing, which some of Sales and Finance can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales and Finance will see these 2 tasks and what the agents do on them.",
+      );
+    });
   });
 });

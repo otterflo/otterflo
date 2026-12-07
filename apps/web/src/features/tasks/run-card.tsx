@@ -49,6 +49,7 @@ import { AgentTile } from "./task-bits";
 import type { Approval, ApprovalDecision, Run, RunStatus, SandboxKind } from "./types";
 import { type PlanLimit, planLimitLine } from "@/features/machines/plan-limit";
 import { TaskAgentsCard } from "@/features/swarms/agents-card";
+import { SummaryText } from "@/features/runs/summary-text";
 
 /*
  * An agent run in a task's activity (W17 working, W18 finished): who works for whom, the steps,
@@ -286,7 +287,7 @@ export function RunCard({
         {state.status === "stopped" ? (
           <>
             <Line icon={<RunStatusIcon status="stopped" />} className="text-muted-foreground">
-              {live?.stoppedBy ? `Stopped by ${firstName(live.stoppedBy)}` : (state.summary ?? "Stopped")}
+              {live?.stoppedBy ? `Stopped by ${firstName(live.stoppedBy)}` : <SummaryText text={state.summary ?? "Stopped"} />}
             </Line>
             {/* A budget stopped it: its person can ask to carry on (features/spend, W44). */}
             <BudgetStopNotice runId={run.id} summary={state.summary} startedBy={run.startedBy.userId} viewerId={me} className="pb-1.5 pl-7" />

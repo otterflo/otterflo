@@ -51,25 +51,25 @@ function besideChat(path: string, chatId: string | null): string {
   return chatId ? `${path}?chat=${encodeURIComponent(chatId)}` : path;
 }
 
-/** An item a link points at. */
-export function LinkedItem({ item, shape, fallback }: ShapeProps & { item: ItemRef }) {
+/** An item a link points at. `label`: the words that link, for the `text` shape (a run's summary). */
+export function LinkedItem({ item, shape, fallback, label }: ShapeProps & { item: ItemRef }) {
   switch (item.kind) {
     case "task":
-      return <TaskItem taskId={item.taskId} shape={shape} fallback={fallback} />;
+      return <TaskItem taskId={item.taskId} shape={shape} fallback={fallback} label={label} />;
     case "project":
-      return <ProjectItem projectId={item.projectId} shape={shape} fallback={fallback} />;
+      return <ProjectItem projectId={item.projectId} shape={shape} fallback={fallback} label={label} />;
     case "node":
-      return <NodeItem nodeId={item.nodeId} shape={shape} fallback={fallback} />;
+      return <NodeItem nodeId={item.nodeId} shape={shape} fallback={fallback} label={label} />;
     case "chat":
-      return <ChatItem chatId={item.chatId} shape={shape} fallback={fallback} />;
+      return <ChatItem chatId={item.chatId} shape={shape} fallback={fallback} label={label} />;
     case "routine":
-      return <RoutineItem routineId={item.routineId} shape={shape} fallback={fallback} />;
+      return <RoutineItem routineId={item.routineId} shape={shape} fallback={fallback} label={label} />;
     case "database":
-      return <DatabaseItem sourceId={item.sourceId} shape={shape} fallback={fallback} />;
+      return <DatabaseItem sourceId={item.sourceId} shape={shape} fallback={fallback} label={label} />;
     case "account":
-      return <AccountItem accountId={item.accountId} shape={shape} fallback={fallback} />;
+      return <AccountItem accountId={item.accountId} shape={shape} fallback={fallback} label={label} />;
     case "table":
-      return <TableItem sourceId={item.sourceId} tableId={item.tableId} shape={shape} fallback={fallback} />;
+      return <TableItem sourceId={item.sourceId} tableId={item.tableId} shape={shape} fallback={fallback} label={label} />;
   }
 }
 
@@ -117,12 +117,12 @@ function ProjectShape({ project, shape, label }: { project: Project; shape: Item
 }
 
 /** A project: its icon and name; its team · done/total tasks. */
-export function ProjectItem({ projectId, shape, fallback }: ShapeProps & { projectId: string }) {
+export function ProjectItem({ projectId, shape, fallback, label }: ShapeProps & { projectId: string }) {
   const items = useItems();
   const projects = useQuery(projectsQuery(items.workspaceId));
   if (projects.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   const project = projects.data?.find((candidate) => candidate.id === projectId);
-  return project ? <ProjectShape project={project} shape={shape} /> : fallback;
+  return project ? <ProjectShape project={project} shape={shape} label={label} /> : fallback;
 }
 
 // Files, folders and designs ------------------------------------------------------------------
@@ -203,31 +203,31 @@ export function PathItem({ path, shape, fallback, label }: ShapeProps & { path: 
 // Chats and routines --------------------------------------------------------------------------
 
 /** A chat: its title; when it last moved. */
-export function ChatItem({ chatId, shape, fallback }: ShapeProps & { chatId: string }) {
+export function ChatItem({ chatId, shape, fallback, label }: ShapeProps & { chatId: string }) {
   const items = useItems();
   const chat = useQuery({ ...chatQuery(chatId), ...ONCE });
   if (chat.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!chat.data || chat.data.workspaceId !== items.workspaceId) return fallback;
   const href = pathIn(items.place.slug, at.chat(chat.data));
   const icon = <HugeiconsIcon icon={MessageCircleIcon} strokeWidth={1.5} aria-hidden />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={chatFacts(chat.data, items.now)} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={chatFacts(chat.data, items.now)} onOpen={() => items.go(href)} label={label} />;
 }
 
 /** A routine: its name; its schedule. */
-export function RoutineItem({ routineId, shape, fallback }: ShapeProps & { routineId: string }) {
+export function RoutineItem({ routineId, shape, fallback, label }: ShapeProps & { routineId: string }) {
   const items = useItems();
   const routine = useQuery({ ...routineQuery(items.workspaceId, routineId), ...ONCE });
   if (routine.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
   if (!routine.data) return fallback;
   const href = pathIn(items.place.slug, at.routine(routine.data));
   const icon = <HugeiconsIcon icon={RoutineIcon} strokeWidth={1.5} aria-hidden />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={routineFacts(routine.data)} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={routineFacts(routine.data)} onOpen={() => items.go(href)} label={label} />;
 }
 
 // Plugins and tables --------------------------------------------------------------------------
 
 /** A database in Plugins: its name; what it is. */
-export function DatabaseItem({ sourceId, shape, fallback }: ShapeProps & { sourceId: string }) {
+export function DatabaseItem({ sourceId, shape, fallback, label }: ShapeProps & { sourceId: string }) {
   const items = useItems();
   const sources = useQuery(sourcesQuery(items.workspaceId));
   if (sources.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
@@ -235,11 +235,11 @@ export function DatabaseItem({ sourceId, shape, fallback }: ShapeProps & { sourc
   if (!source) return fallback;
   const href = pathIn(items.place.slug, at.database(source));
   const icon = <ProviderTile provider={source.kind} size={shape === "card" ? 28 : 14} />;
-  return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={() => items.go(href)} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} ownTile facts={pluginFacts(source.name, "Postgres database")} onOpen={() => items.go(href)} label={label} />;
 }
 
 /** An app account in Plugins: its handle; its provider. */
-export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accountId: string }) {
+export function AccountItem({ accountId, shape, fallback, label }: ShapeProps & { accountId: string }) {
   const items = useItems();
   const account = useQuery({ ...accountQuery(accountId), ...ONCE });
   if (account.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
@@ -254,12 +254,13 @@ export function AccountItem({ accountId, shape, fallback }: ShapeProps & { accou
       ownTile
       facts={pluginFacts(account.data.handle || account.data.name, account.data.providerName)}
       onOpen={() => items.go(href)}
+      label={label}
     />
   );
 }
 
 /** A database's table, open in Files: its name; its database. */
-export function TableItem({ sourceId, tableId, shape, fallback }: ShapeProps & { sourceId: string; tableId: string }) {
+export function TableItem({ sourceId, tableId, shape, fallback, label }: ShapeProps & { sourceId: string; tableId: string }) {
   const items = useItems();
   const sources = useQuery(sourcesQuery(items.workspaceId));
   if (sources.isPending) return <ItemLoading shape={shape} fallback={fallback} />;
@@ -267,5 +268,5 @@ export function TableItem({ sourceId, tableId, shape, fallback }: ShapeProps & {
   if (!source) return fallback;
   const href = pathIn(items.place.slug, at.table(source, tableId));
   const icon = <HugeiconsIcon icon={GridTableIcon} strokeWidth={1.5} aria-hidden />;
-  return <ItemShaped shape={shape} href={href} icon={icon} facts={tableFacts(tableId, source.name)} onOpen={() => items.go(besideChat(href, items.chatId))} />;
+  return <ItemShaped shape={shape} href={href} icon={icon} facts={tableFacts(tableId, source.name)} onOpen={() => items.go(besideChat(href, items.chatId))} label={label} />;
 }

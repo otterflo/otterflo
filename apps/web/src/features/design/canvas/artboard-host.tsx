@@ -141,7 +141,7 @@ export const ArtboardHost = memo(function ArtboardHost({
     // onCommitText is stable for the canvas's life.
   }, [editing, id, controller]);
 
-  // The build's dots in the app's indigo for this theme: the filled one, which reads on a light
-  // artboard and a dark one alike. Custom properties reach into the shadow root.
-  return <div ref={ref} data-artboard-host={id} style={{ left: x, top: y, "--otterflo-build-ink": "var(--primary)" } as CSSProperties} />;
+  // The build's dots in Otterflo's filled indigo, whatever the color theme (`--sea-build`): it
+  // reads on a light artboard and a dark one alike. Custom properties reach into the shadow root.
+  return <div ref={ref} data-artboard-host={id} style={{ left: x, top: y, "--otterflo-build-ink": "var(--sea-build)" } as CSSProperties} />;
 });

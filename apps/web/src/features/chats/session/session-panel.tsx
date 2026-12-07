@@ -36,6 +36,7 @@ import { AgentsTree } from "@/features/swarms/agents-tree";
 import { FollowUpNote } from "@/features/swarms/follow-up-note";
 import { answerMeta, maskedFor } from "@/features/sources/step-answer";
 import { StepAnswerView } from "@/features/sources/step-answer-view";
+import { SummaryText } from "@/features/runs/summary-text";
 import { baseName, firstName } from "../format";
 import { hiddenNames } from "../hidden-text";
 import { isRunActive, type RunState, type StepView } from "../run-state";
@@ -427,7 +428,13 @@ function SessionEnd({ run, viewerId, openPath }: { run: RunState; viewerId: stri
       {run.status === "stopped" && run.stoppedBy ? (
         <p className="text-xs text-muted-foreground">Stopped by {run.stoppedBy.userId === viewerId ? "you" : firstName(run.stoppedBy.name)}</p>
       ) : null}
-      {hidden ? <HiddenNote sources={hidden} /> : summary ? <p className="text-xs leading-4 whitespace-pre-wrap text-foreground">{summary}</p> : null}
+      {hidden ? (
+        <HiddenNote sources={hidden} />
+      ) : summary ? (
+        <p className="text-xs leading-4 break-words whitespace-pre-wrap text-foreground">
+          <SummaryText text={summary} />
+        </p>
+      ) : null}
       {run.changedFiles.length ? (
         <div className="flex flex-wrap items-center gap-1.5">
           <span className="pr-0.5 text-xs text-muted-foreground">Changed</span>

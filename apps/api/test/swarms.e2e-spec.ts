@@ -500,10 +500,13 @@ describe('agents a run starts, end to end (e2e)', () => {
     const leadId = (await post(chatId, 'Plan the Q4 push from the numbers.', 'otterflo')).runId as string;
     const card = await cardOf(leadId, 'start_helpers');
     // What it read, and what its workspace map showed (contracts/chat-sharing.md, "The workspace map"): Sam can open neither.
+    // The card names what it read, and says it only listed the other.
     const context = card.start.privateContext as Json;
     expect([...context.used].sort()).toEqual(['/Engineering', '/Finance']);
     expect(context).toMatchObject({ team: 'Sales' });
-    expect(context.text).toBe(`This chat used ${context.used.join(' and ')}, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.`);
+    expect(context.text).toBe(
+      "This chat used /Finance, which some of Sales can't open, and listed the workspace's folders, including others they can't open. Everyone on Sales will see this task and what the agent does on it.",
+    );
     expect(card.details).toBe(card.start.privateContext.text);
     await answer(card.id, { decision: 'deny', message: 'Keep the Finance numbers out of Sales.' });
     const no = await refused.promise;

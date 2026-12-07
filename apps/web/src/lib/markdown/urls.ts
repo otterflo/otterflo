@@ -57,6 +57,50 @@ export function decideImage(src: string | null | undefined, policy: ImagePolicy,
 }
 
 /**
+ * Where a link in a run's summary may lead (features/runs/summary-text.tsx), or null when it may
+ * lead nowhere and stays words:
+ * - `app`: a page of this app, at its origin (an item's `url` the MCP tools gave the agent), or a
+ *   path under `/w/`. It opens here, with the router.
+ * - `path`: a workspace path (`/Marketing/Launch plan.md`). It opens as that file or folder when
+ *   the tree has it.
+ * - `external`: an https page elsewhere. It opens in a new tab, with no opener and no referrer.
+ * Plain http elsewhere, other schemes (`javascript:`, `mailto:`, `data:`), relative addresses and
+ * paths with `.` or `..` lead nowhere.
+ */
+export type LinkTarget = { kind: "app"; path: string } | { kind: "path"; path: string } | { kind: "external"; href: string };
+
+export function linkTarget(href: string | null | undefined, origin: string): LinkTarget | null {
+  const raw = (href ?? "").trim();
+  // eslint-disable-next-line no-control-regex -- control characters never belong in an address
+  if (!raw || /[\u0000-\u001f\u007f]/.test(raw)) return null;
+  if (raw.startsWith("/") && !raw.startsWith("//") && !raw.startsWith("/\\")) {
+    if (/^\/w(?:[/?#]|$)/.test(raw)) return { kind: "app", path: raw };
+    const path = decodedPath(raw.replace(/[?#].*$/, "")).replace(/\/+$/, "");
+    const segments = path.split("/").slice(1);
+    return segments.length && segments.every((segment) => segment && segment !== "." && segment !== "..") ? { kind: "path", path } : null;
+  }
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    // A relative address ("notes.md") isn't a place anyone can follow from a summary.
+    return null;
+  }
+  if ((url.protocol === "https:" || url.protocol === "http:") && url.origin === origin) {
+    return { kind: "app", path: `${url.pathname}${url.search}${url.hash}` };
+  }
+  return url.protocol === "https:" ? { kind: "external", href: url.href } : null;
+}
+
+function decodedPath(path: string): string {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
  * react-markdown's URL check, widened only for image sources it would otherwise drop (`data:`
  * images and `blob:`), which `decideImage` then judges. Links keep the default: http(s), mail and
  * relative URLs; `javascript:` and the like are removed.

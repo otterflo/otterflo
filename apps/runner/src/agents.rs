@@ -309,8 +309,11 @@ const CLAUDE_TOOLS: [(&str, &str, &str); 10] = [
     ("Skill", "skill", "skill"),
 ];
 
-/// Claude Code's tools that start or reach other agents: denied on the workspace's keys.
-pub const CLAUDE_SUBAGENT_TOOLS: [&str; 3] = ["Agent", "Workflow", "SendMessage"];
+/// Claude Code's tools that start or reach other agents, or take the run out of the folder and
+/// the view Otterflo set up (`EnterWorktree` makes a git worktree under `.claude/worktrees/` and
+/// moves the session there): denied on the workspace's keys. `ExitWorktree` needs no rule: it only
+/// leaves a worktree the session's own `EnterWorktree` made, and does nothing otherwise.
+pub const CLAUDE_SUBAGENT_TOOLS: [&str; 4] = ["Agent", "Workflow", "SendMessage", "EnterWorktree"];
 
 /// Run rules as Claude Code managed settings, which outrank a workspace's own settings. Claude
 /// Code checks deny, then ask, then allow.
@@ -371,8 +374,10 @@ pub fn claude_managed_settings(rules: &Rules, servers: &[&str]) -> Value {
     deny.push("AskUserQuestion".into());
     // Its own subagents stay off on the workspace's keys: helpers are how a run fans out, its
     // background subagents outlive the run's turn, and SendMessage reaches past the run
-    // (contracts/agent-swarms.md, "An agent's own subagents inside one run"). On a person's own
-    // cloud machine they are the person's agent's feature (`machines::harden_settings`).
+    // (contracts/agent-swarms.md, "An agent's own subagents inside one run"). So do its worktrees:
+    // the run stays in the folder and the view Otterflo set up, which save-back reads
+    // (contracts/agent-runs.md, "A coding agent's run"). On a person's own cloud machine they are
+    // the person's agent's features (`machines::harden_settings`).
     deny.extend(CLAUDE_SUBAGENT_TOOLS.iter().map(|tool| tool.to_string()));
     json!({
         "permissions": {
@@ -879,7 +884,8 @@ pub(crate) mod tests {
                 "AskUserQuestion",
                 "Agent",
                 "Workflow",
-                "SendMessage"
+                "SendMessage",
+                "EnterWorktree"
             ])
         );
     }
@@ -906,7 +912,13 @@ pub(crate) mod tests {
         );
         assert_eq!(
             off["permissions"]["deny"],
-            json!(["AskUserQuestion", "Agent", "Workflow", "SendMessage"])
+            json!([
+                "AskUserQuestion",
+                "Agent",
+                "Workflow",
+                "SendMessage",
+                "EnterWorktree"
+            ])
         );
         assert!(
             off["permissions"]["allow"]

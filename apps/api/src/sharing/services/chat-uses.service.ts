@@ -2,9 +2,11 @@ import { Injectable } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { isUuid } from '../../common/lib/ids.js';
+import { MAP_ROOTS_REF, MAP_ROOTS_SEQ } from '../../workspace-map/lib/chat-scope.js';
 import type { TeamRoot } from '../lib/hidden-parts.js';
 import { PLUGIN_USE_REF } from '../lib/plugin-uses.js';
 import { type SourceFacts, type SourceUse, usesOfKeys } from '../lib/source-uses.js';
+import { OTTERFLO_SERVER } from '../lib/step-places.js';
 import { ShareRootsService } from './share-roots.service.js';
 import { SourceUsesService } from './source-uses.service.js';
 
@@ -13,6 +15,9 @@ export interface ChatRef {
   id: string;
   workspaceId: string;
 }
+
+/** The MCP tool that lists the workspace map on demand, as its steps name it (src/workspace-map/lib/mcp-tools.ts). */
+const MAP_TOOL = 'workspace_map';
 
 /**
  * What a chat used so far (contracts/chat-sharing.md, "Hidden parts"), for the share-check before
@@ -61,6 +66,54 @@ export class ChatUsesService {
     // Agents' messages saved before chats could be shared have no roots on record: every folder their person can open now.
     for (const row of legacy) for (const root of await this.shareRoots.rootsOf(chat.workspaceId, row.person, teams)) add(root, row.items);
     return used;
+  }
+
+  /**
+   * The share roots the chat only listed (contracts/chat-sharing.md, "The workspace map"): ones a
+   * run's workspace map showed, or a `workspace_map` call counts as used, and nothing else of the
+   * chat used. Listing names a folder (and what the map says of it) without reading anything in
+   * it, so the start card words such folders apart (HelperShareCheckService). Anything else counts
+   * as a use: an attachment (a My files attachment shares the map's row), any other step or card
+   * of the chat's runs, and an agent's message its own run doesn't account for (one with no run
+   * here, or saved before chats could be shared). `teams`: the workspace's, for those old messages.
+   */
+  async listedOnly(chat: ChatRef, teams: readonly TeamRoot[]): Promise<Set<string>> {
+    const [recorded, legacy] = (await Promise.all([
+      this.dataSource.query(
+        `WITH "recorded" AS (
+           SELECT u."root"::text AS "root",
+             bool_and(
+               (rr."seq" = $2 AND rr."ref" = $3)
+               OR (rr."kind" = 'step' AND EXISTS (
+                 SELECT 1 FROM "run_events" e
+                 WHERE e."run_id" = rr."run_id" AND e."seq" = rr."seq" AND e."type" = 'step.started'
+                   AND e."data"->'tool'->>'server' = $4 AND e."data"->'tool'->>'name' = $5))
+             ) AS "listed"
+           FROM "run_roots" rr JOIN "runs" r ON r."id" = rr."run_id", unnest(rr."roots") AS u("root")
+           WHERE r."chat_id" = $1 GROUP BY 1
+         ), "elsewhere" AS (
+           SELECT lower(a."value"->>'rootId') AS "root"
+           FROM "chat_messages" m, jsonb_array_elements(m."attachments") a
+           WHERE m."chat_id" = $1 AND a."value" ? 'rootId'
+           UNION
+           SELECT u."root"::text FROM "chat_messages" m, unnest(m."source_roots") AS u("root")
+           WHERE m."chat_id" = $1 AND m."role" = 'assistant'
+             AND NOT EXISTS (SELECT 1 FROM "runs" r WHERE r."id" = m."run_id" AND r."chat_id" = $1)
+         )
+         SELECT rec."root" FROM "recorded" rec
+         WHERE rec."listed" AND NOT EXISTS (SELECT 1 FROM "elsewhere" el WHERE el."root" = rec."root")`,
+        [chat.id, MAP_ROOTS_SEQ, MAP_ROOTS_REF, OTTERFLO_SERVER, MAP_TOOL],
+      ),
+      this.dataSource.query(
+        `SELECT DISTINCT "author_user_id" AS "person" FROM "chat_messages"
+         WHERE "chat_id" = $1 AND "role" = 'assistant' AND "source_roots" IS NULL AND "author_user_id" IS NOT NULL`,
+        [chat.id],
+      ),
+    ])) as [Array<{ root: string }>, Array<{ person: string }>];
+    const listed = new Set(recorded.map((row) => row.root).filter(isUuid));
+    // Agents' messages with no roots on record count as every folder their person can open now, as in `roots`.
+    for (const row of listed.size ? legacy : []) for (const root of await this.shareRoots.rootsOf(chat.workspaceId, row.person, teams)) listed.delete(root);
+    return listed;
   }
 
   /**

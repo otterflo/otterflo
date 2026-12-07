@@ -54,6 +54,7 @@ import { SessionMarkerView, useSession } from "@/features/sessions/session-marke
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import type { Run, StartRunInput, Task, UpdateTaskInput } from "./types";
 import { AgentsItStarted } from "@/features/swarms/task-lines";
+import { SummaryText } from "@/features/runs/summary-text";
 import { runSwarmFields } from "@/features/swarms/parse";
 import { useTaskStopConfirm } from "@/features/swarms/stop-confirm";
 
@@ -348,7 +349,11 @@ function RunSummary({ run, now }: { run: Run; now: Date }) {
           {timeAgo(run.finishedAt, now)}
         </span>
       </div>
-      {run.summary ? <p className="text-sm leading-5 whitespace-pre-wrap text-foreground">{run.summary}</p> : null}
+      {run.summary ? (
+        <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">
+          <SummaryText text={run.summary} />
+        </p>
+      ) : null}
     </div>
   );
 }
