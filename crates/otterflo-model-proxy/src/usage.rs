@@ -124,6 +124,10 @@ pub struct Reading {
     /// What a stream wrote before it ended, in output tokens, estimated from its deltas (text,
     /// thinking and tool input): for a call a stop cut short, whose final counts never came.
     pub streamed_output_tokens: u64,
+    /// Its client stopped reading before the provider ended the answer or broke it off
+    /// ([`crate::stream::Metered`] dropped part way). A streamed answer's provider stops writing
+    /// once its connection closes; one that isn't streamed is finished there whatever happens.
+    pub cut: bool,
 }
 
 /// A streamed delta's characters per output token, low so the estimate errs high.
@@ -240,6 +244,7 @@ impl UsageReader {
                 .delta_chars
                 .div_ceil(CHARS_PER_STREAMED_TOKEN)
                 .max(self.deltas),
+            cut: false,
         }
     }
 
@@ -473,6 +478,7 @@ mod tests {
             usage: usage(input, output, cached),
             complete: true,
             streamed_output_tokens: 0,
+            cut: false,
         }
     }
 
@@ -531,7 +537,8 @@ mod tests {
             Reading {
                 usage: None,
                 complete: false,
-                streamed_output_tokens: 0
+                streamed_output_tokens: 0,
+                cut: false
             }
         );
         let mut broken = UsageReader::new(Some("text/event-stream"));
@@ -541,7 +548,8 @@ mod tests {
             Reading {
                 usage: None,
                 complete: false,
-                streamed_output_tokens: 0
+                streamed_output_tokens: 0,
+                cut: false
             }
         );
     }
@@ -571,7 +579,8 @@ mod tests {
             Reading {
                 usage: usage(1200, 1, 200),
                 complete: false,
-                streamed_output_tokens: 0
+                streamed_output_tokens: 0,
+                cut: false
             }
         );
     }
@@ -593,7 +602,8 @@ mod tests {
             Reading {
                 usage: Some(expected),
                 complete: true,
-                streamed_output_tokens: 0
+                streamed_output_tokens: 0,
+                cut: false
             }
         );
         // Without the split, every write counts as written for an hour.
