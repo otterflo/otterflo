@@ -3,7 +3,9 @@ import { Check, Column, Entity, PrimaryColumn, UpdateDateColumn } from 'typeorm'
 /**
  * What billing last said about a payer's sandbox time (contracts/run-locations.md, "Included time
  * and overage"): `usage.limit` for `sandboxes` at 80% and 100%. `scope` is the workspace's id
- * (hosted: each workspace's plan pays), or `instance` (a linked server's account pays).
+ * (hosted: each workspace's plan pays), `instance` (a linked server's account pays), or
+ * `person:<userId>`: a person's own time across their workspaces, in the alpha
+ * (contracts/plans-and-billing.md, "The alpha's spend guard").
  */
 @Entity({ name: 'sandbox_time_limits' })
 @Check('chk_sandbox_time_limits_state', `"state" IN ('warning', 'reached')`)
@@ -28,6 +30,10 @@ export class SandboxTimeLimit {
 
   @Column({ type: 'timestamptz' })
   resetsAt: Date;
+
+  /** The plan the cloud said it is on (`billing`, `alpha`, `development`), which picks the words at the door; null when it said none. */
+  @Column({ type: 'text', nullable: true })
+  mode: string | null;
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updatedAt: Date;

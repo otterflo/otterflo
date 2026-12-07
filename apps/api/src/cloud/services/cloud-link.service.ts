@@ -27,7 +27,8 @@ import {
   SERVICES,
 } from '../lib/cloud-wire.js';
 import type { LinkRequestStatus } from '../entities/cloud-link-request.entity.js';
-import type { LinkServices } from '../entities/cloud-link.entity.js';
+import type { LinkLimit, LinkServices } from '../entities/cloud-link.entity.js';
+import { resetsOn } from '../lib/plan-limits.js';
 import { type CloudInstance, CloudService, type LinkRow, planColumns, STORAGE_IN_USE_MS } from './cloud.service.js';
 import { Keyring, type Sealer } from '../../encryption/lib/keyring.js';
 
@@ -85,6 +86,11 @@ interface RequestRow {
 
 const SERVICE_WORDS: Record<CloudServiceName, string> = { plugins: 'plugins', models: 'models', github: 'GitHub', storage: 'storage' };
 
+/** The link's limits as CloudLink shows them: what the banners need, never how they're worded. */
+function limitsView(row: { limits: LinkLimit[] } | null): CloudLinkView['limits'] {
+  return (row?.limits ?? []).map(({ service, meter, state, resetsAt }) => ({ service, meter, state, resetsAt }));
+}
+
 function sameSecret(a: string, b: string): boolean {
   const left = Buffer.from(a);
   const right = Buffer.from(b);
@@ -137,7 +143,7 @@ export class CloudLinkService {
     const status: CloudLinkView['status'] = row ? row.status : 'none';
     const services = this.servicesView(row, mode);
     if (mode !== 'self_hosted') {
-      return { mode, status: mode === 'off' ? 'none' : status, statusAt: null, statusReason: null, checkedAt: null, canManage: false, server: null, account: null, linkedBy: null, linkedAt: null, key: null, services, limits: row?.limits ?? [], usage: null, links: null };
+      return { mode, status: mode === 'off' ? 'none' : status, statusAt: null, statusReason: null, checkedAt: null, canManage: false, server: null, account: null, linkedBy: null, linkedAt: null, key: null, services, limits: limitsView(row), usage: null, links: null };
     }
     const serverId = await this.cloud.serverId();
     const linked = !!row && row.status !== 'revoked';
@@ -154,7 +160,7 @@ export class CloudLinkService {
       linkedAt: row?.linked_at && row.key_source !== 'environment' ? new Date(row.linked_at).toISOString() : null,
       key: canManage && row && row.key_last4 && row.key_source !== 'service' ? { last4: row.key_last4, source: row.key_source } : null,
       services,
-      limits: row?.limits ?? [],
+      limits: limitsView(row),
       usage: canManage && linked ? await this.usage(row!) : null,
       links: row ? { manage: `${this.env.OTTERFLO_CLOUD_WEB_URL}/account/servers/${encodeURIComponent(row.instance_id)}`, billing: `${this.env.OTTERFLO_CLOUD_WEB_URL}/account/billing` } : null,
     };
@@ -183,8 +189,12 @@ export class CloudLinkService {
         message = row.status === 'unreachable' ? 'Otterflo Cloud can’t be reached right now.' : null;
       } else if (limit) {
         state = 'plan_limit';
-        // Past the allowance with no credit left (contracts/plans-and-billing.md, "At each limit").
-        message = `This server’s Otterflo account has used its ${limit.meter.replace(/_/g, ' ')} until ${new Date(limit.resetsAt).toISOString().slice(0, 10)}. A server admin can add credit or change the plan on app.otterflo.com.`;
+        // Past the allowance with no credit left (contracts/plans-and-billing.md, "At each limit"); before billing, nothing
+        // to buy, so when it resets ("The alpha's spend guard", "Words").
+        message =
+          limit.mode === 'billing'
+            ? `This server’s Otterflo account has used its ${limit.meter.replace(/_/g, ' ')} until ${new Date(limit.resetsAt).toISOString().slice(0, 10)}. A server admin can add credit or change the plan on app.otterflo.com.`
+            : `This server’s Otterflo account has used its ${limit.meter.replace(/_/g, ' ')} for this period. It resets on ${resetsOn(limit.resetsAt)}.`;
       }
       out[service] = { on, approved, state, message, ...(service === 'storage' ? { inUse } : {}) };
     }

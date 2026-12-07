@@ -2,6 +2,7 @@
 // contracts/agent-runs.md, "Model resolution and included models"): the cloud's model list as the
 // server reads it, which model a cloud run's quick calls use, the prices runs count with, and the
 // words people see when the cloud refuses. Framework-free.
+import { type PlanLimitDetails, resetsOn } from '../../cloud/lib/plan-limits.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
 import { SMALL_MODELS } from './model-catalog.js';
@@ -119,16 +120,18 @@ export function tokenExpiry(maxMinutes: number, now = Date.now()): Date {
 
 /** What people read when Otterflo Cloud's models can't serve a run (contracts/cloud-services.md, "Models"). */
 export const CLOUD_MODEL_MESSAGES = {
-  /** A self-hosted server's account has used its included AI, and its credit (contracts/plans-and-billing.md, "At each limit"). */
+  /**
+   * A self-hosted server's account has used its included AI, and its credit (contracts/plans-and-billing.md, "At each
+   * limit"). The paid plans' words: only when the cloud says billing is on (`mode: billing`); before, planLimitMessage's.
+   */
   planLimit:
     "This server's Otterflo account has used its included AI for this period. A server admin can add AI credit or change the plan on app.otterflo.com, or an owner or admin can add a model provider of the workspace's own.",
-  /** Hosted: the workspace's own plan's included AI is used up, and its credit ("At each limit"). */
+  /** Hosted: the workspace's own plan's included AI is used up, and its credit ("At each limit"). Billing only, as above. */
   planLimitWorkspace: "This workspace's included AI for this period is used up. Add AI credit, or use a model provider of the workspace's own.",
-  /** Hosted Free: no credit to buy; upgrading is the way on. */
+  /** Hosted Free: no credit to buy; upgrading is the way on. Billing only, as above. */
   planLimitFree: "This workspace's included AI for this period is used up. Upgrade to Pro for more, or use a model provider of the workspace's own.",
   /** The whole deployment's daily cap on Otterflo Cloud's models (`details.scope: deployment`): back the next UTC day. */
-  dailyCap:
-    "Otterflo Cloud's models have reached today's limit for everyone. They're back at midnight UTC; an owner or admin can add a model provider of the workspace's own in Settings meanwhile.",
+  dailyCap: "Otterflo's included AI has reached today's limit for everyone. It resets at midnight UTC, or add your own model key in Settings › Models.",
   /** At start: nothing is lost. */
   unreachableAtStart: "Otterflo Cloud's models can't be reached right now. Start the run again in a few minutes.",
   /** When the runner reads the run's context ("When it fails"). */
@@ -139,3 +142,30 @@ export const CLOUD_MODEL_MESSAGES = {
     "This server isn't linked to Otterflo Cloud any more, so this run can't call its model. An owner or admin can add a model provider of the workspace's own, or a server admin can link the server again.",
   emailUnverified: "Verify your email address to use Otterflo Cloud's models, or add your own model key in Settings.",
 } as const;
+
+const OWN_KEY = 'add your own model key in Settings › Models.';
+
+/**
+ * The words for a refused run on Otterflo Cloud's models (contracts/plans-and-billing.md, "The alpha's spend guard",
+ * "Words"; the gateway says the same ones at a call). Before billing (`mode` anything but `billing`, said or not), nobody
+ * can buy credit or upgrade, so they say what happened and when it resets. With billing on, the paid plans' words: a
+ * hosted workspace's (Free's say to upgrade), or a linked server's account's.
+ */
+export function planLimitMessage(details: PlanLimitDetails, where: { hosted: boolean; free?: boolean }): string {
+  if (details.mode === 'billing' && details.scope !== 'deployment') {
+    if (!where.hosted) return CLOUD_MODEL_MESSAGES.planLimit;
+    return where.free ? CLOUD_MODEL_MESSAGES.planLimitFree : CLOUD_MODEL_MESSAGES.planLimitWorkspace;
+  }
+  const whose = where.hosted ? 'This workspace has' : "This server's Otterflo account has";
+  const on = details.resetsAt ? `on ${resetsOn(details.resetsAt)}` : 'on the 1st';
+  switch (details.scope) {
+    case 'person':
+      return `You've used this month's included AI across your workspaces. It resets ${on}, or ${OWN_KEY}`;
+    case 'share':
+      return `${whose} used its share of today's included AI. It resets at midnight UTC, or ${OWN_KEY}`;
+    case 'deployment':
+      return CLOUD_MODEL_MESSAGES.dailyCap;
+    default:
+      return `${whose} used this month's included AI. It resets ${on}, or ${OWN_KEY}`;
+  }
+}

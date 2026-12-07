@@ -1,5 +1,6 @@
 // Otterflo's sandbox time (contracts/run-locations.md, "Otterflo's sandboxes"): what counts, the
 // standard unit, the usage records and what the limits say. Framework-free.
+import { type CloudPlanMode, resetsOn } from '../../cloud/lib/plan-limits.js';
 
 /** The service every record is for. */
 export const SANDBOX_SERVICE = 'sandboxes';
@@ -124,10 +125,34 @@ export function stateOf(row: LimitRow | null, now = Date.now()): Exclude<Sandbox
   return row.overage && !row.capReached ? 'overage' : 'spent';
 }
 
-/** Past the allowance without credit (contracts/plans-and-billing.md, "At each limit"). */
+/** Past the allowance without credit (contracts/plans-and-billing.md, "At each limit"). Billing only: sandboxTimeMessage. */
 export const SANDBOX_TIME_SPENT = "This workspace's Otterflo cloud time for this period is used up. Add credit, or run on your own runner.";
-/** On Free, which can't buy credit: upgrading is the way on. */
+/** On Free, which can't buy credit: upgrading is the way on. Billing only, as above. */
 export const SANDBOX_TIME_SPENT_FREE = "This workspace's Otterflo cloud time for this period is used up. Upgrade to Pro for more, or run on your own runner.";
+
+/** The scope a person's own time is kept under (`usage.limit` with `scope: "person"`): `person:<userId>`. */
+export const personScope = (userId: string): string => `person:${userId.toLowerCase()}`;
+
+/** Whose time is spent: the workspace's (or the server's account's), or the person's own across their workspaces. */
+export interface SpentTime {
+  scope: 'workspace' | 'person';
+  resetsAt: Date;
+  /** The plan the cloud said it is on, when it said: only `billing` sells credit. */
+  mode: CloudPlanMode | null;
+}
+
+/**
+ * What a start refused for sandbox time reads (contracts/plans-and-billing.md, "The alpha's spend
+ * guard", "Words"): before billing, nothing to buy, so what happened and when it resets; with billing
+ * on, the paid plans' words (Free's say to upgrade).
+ */
+export function sandboxTimeMessage(spent: SpentTime, free = false): string {
+  if (spent.mode === 'billing' && spent.scope === 'workspace') return free ? SANDBOX_TIME_SPENT_FREE : SANDBOX_TIME_SPENT;
+  const on = resetsOn(spent.resetsAt);
+  return spent.scope === 'person'
+    ? `You've used this month's Otterflo cloud time across your workspaces. It resets on ${on}, or run on your own runner.`
+    : `This workspace has used this month's Otterflo cloud time. It resets on ${on}, or run on your own runner.`;
+}
 
 /** The first day of a month, UTC, as `YYYY-MM-01`, and the next one. */
 export function monthBounds(month: string): { start: Date; end: Date } {
