@@ -17,7 +17,7 @@ import { RunFields } from '../../runs/services/run-fields.js';
 import type { RunEndedEvent } from '../../runs/services/run-hooks.js';
 import { RunStreamsService } from '../../runs/services/run-streams.service.js';
 import { RunsService } from '../../runs/services/runs.service.js';
-import { dollars } from '../../spend/lib/budget-math.js';
+import { dollars, monthOf } from '../../spend/lib/budget-math.js';
 import { LedgerService, type RunCharge } from '../../spend/services/ledger.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import type { StoredRunEvent } from '../../runs/lib/run-events.js';
@@ -410,8 +410,10 @@ export class SwarmsService implements OnModuleInit {
       const plan: HelperPlan | null = planned ? { ...planned.plan, answeredBy: this.plans.answeredBy(lead, caller) } : null;
       // Its new run takes a default share of what the pool has left.
       const pool = await this.views.pool(swarm, await this.views.rowsOf(swarm.id));
-      const call = plan ? null : await this.lastCallFloor(lead.workspaceId, row);
-      const sliced = planSlices(pool, [undefined], { money: !plan, who: lead.run ? 'run' : 'pool', calls: [call] });
+      // Its slice holds a model call of its model and fits what the budgets and included AI that charge it have left (contracts/spend.md, "Sizing holds").
+      const last = plan ? null : await this.lastRunCharge(lead.workspaceId, row);
+      const room = last ? await this.ledger.helpersRoom(lead.workspaceId, lead.run?.id ?? null, [last.charge]) : null;
+      const sliced = planSlices(pool, [undefined], { money: !plan, who: lead.run ? 'run' : 'pool', calls: [last?.call ?? null], room });
       if ('problem' in sliced) throw helperError('helper_budget', sliced.problem.message, { left: sliced.problem.left });
       await this.reserve(lead, [sliced.slices[0]!]);
       try {
@@ -1652,16 +1654,22 @@ export class SwarmsService implements OnModuleInit {
   }
 
   /** One model call of a helper's last run's model, for a follow-up run's slice (contracts/spend.md, "Sizing holds"); null without a run. */
-  private async lastCallFloor(workspaceId: string, row: SwarmHelper): Promise<CallFloor | null> {
+  /**
+   * What a follow-up run on a helper that ended will be charged, as its last run was, in this month,
+   * and one model call of that run's model; null without a run that spent money.
+   */
+  private async lastRunCharge(workspaceId: string, row: SwarmHelper): Promise<{ call: CallFloor; charge: RunCharge } | null> {
     const runId = row.runId ?? row.runIds.at(-1);
     if (!runId) return null;
-    const rows: Array<{ model: RunModel | null; included: boolean | null }> = await this.dataSource.query(
-      `SELECT r."model", s."included" FROM "runs" r LEFT JOIN "run_spend" s ON s."run_id" = r."id" WHERE r."id" = $1`,
+    const rows: Array<{ model: RunModel | null; included: boolean | null; user_id: string | null; team_id: string | null; money: boolean | null }> = await this.dataSource.query(
+      `SELECT r."model", s."included", s."user_id", s."team_id", s."money" FROM "runs" r LEFT JOIN "run_spend" s ON s."run_id" = r."id" WHERE r."id" = $1`,
       [runId],
     );
-    const model = rows[0]?.model;
-    if (!model) return null;
-    return { cents: await this.ledger.callFloor(workspaceId, model, { included: !!rows[0]?.included }), model: model.id };
+    const found = rows[0];
+    if (!found?.model) return null;
+    const call = { cents: await this.ledger.callFloor(workspaceId, found.model, { included: !!found.included }), model: found.model.id };
+    if (!found.user_id || !found.money) return { call, charge: { userId: '', teamId: null, money: false, month: monthOf(new Date()) } };
+    return { call, charge: { userId: found.user_id, teamId: found.team_id, money: true, month: monthOf(new Date()), included: !!found.included, parentRunId: null } };
   }
 
   /** Gives slices back to a lead run's pool, for helpers that never got a run. */

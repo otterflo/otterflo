@@ -31,9 +31,12 @@ impl<S> Metered<S> {
         }
     }
 
-    fn settle(&mut self) {
+    /// `cut`: its client stopped reading before the answer ended (`Reading::cut`).
+    fn settle(&mut self, cut: bool) {
         if let Some(settle) = self.settle.take() {
-            settle(self.reader.end());
+            let mut reading = self.reader.end();
+            reading.cut = cut;
+            settle(reading);
         }
     }
 }
@@ -51,11 +54,11 @@ where
                 Poll::Ready(Some(Ok(chunk)))
             }
             Poll::Ready(Some(Err(error))) => {
-                self.settle();
+                self.settle(false);
                 Poll::Ready(Some(Err(error)))
             }
             Poll::Ready(None) => {
-                self.settle();
+                self.settle(false);
                 Poll::Ready(None)
             }
             Poll::Pending => Poll::Pending,
@@ -65,7 +68,8 @@ where
 
 impl<S> Drop for Metered<S> {
     fn drop(&mut self) {
-        self.settle();
+        // Dropped before the answer ended or broke off: its client cut it.
+        self.settle(true);
     }
 }
 
@@ -155,6 +159,7 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert!(seen[0].complete);
+        assert!(!seen[0].cut, "the provider ended it");
         assert_eq!(seen[0].usage.unwrap().output_tokens, 30);
     }
 
@@ -174,6 +179,8 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 1);
         assert!(!seen[0].complete);
+        // Its client stopped reading before the answer ended.
+        assert!(seen[0].cut);
     }
 
     #[test]
@@ -183,6 +190,7 @@ mod tests {
             usage: Some(StepUsage::tokens(800, 10, 0)),
             complete: false,
             streamed_output_tokens: 40,
+            cut: false,
         };
         let charged = charge(worst, true, partial).unwrap();
         assert_eq!((charged.input_tokens, charged.output_tokens), (800, 500));
@@ -192,6 +200,7 @@ mod tests {
             usage: Some(StepUsage::tokens(800, 10, 0)),
             complete: true,
             streamed_output_tokens: 10,
+            cut: false,
         };
         assert_eq!(charge(worst, true, done), done.usage);
     }
@@ -204,6 +213,7 @@ mod tests {
             usage: Some(StepUsage::tokens(12_000, 1, 0)),
             complete: false,
             streamed_output_tokens: 240,
+            cut: true,
         };
         let cut = charge_cut(worst, Some(partial));
         assert_eq!((cut.input_tokens, cut.output_tokens), (12_000, 240));
@@ -215,6 +225,7 @@ mod tests {
             usage: Some(StepUsage::tokens(12_000, 300, 0)),
             complete: true,
             streamed_output_tokens: 280,
+            cut: true,
         };
         assert_eq!(charge_cut(worst, Some(done)), done.usage.unwrap());
     }

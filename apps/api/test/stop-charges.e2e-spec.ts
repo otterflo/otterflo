@@ -177,4 +177,28 @@ describe('stops charge what was used, and cards fit the money (e2e)', () => {
     expect(spent.status).toBe(403);
     expect(spent.body.error).toMatchObject({ code: 'included_spent', retryable: false, summary: "This month's included AI is used up." });
   });
+
+  it('holds a follow-up run on an agent that ended to what the allowance has left', async () => {
+    const helperTask = async (runId: string) => (await t.db.query(`SELECT "task_id" FROM "swarm_helpers" WHERE "run_id" = $1 OR $1 = ANY("run_ids")`, [runId])).rows[0].task_id as string;
+    // South's runner restarted under it (a person stopped North, so its lead can't carry North on).
+    const [south] = (await t.db.query(`SELECT "run_id" FROM "run_spend" WHERE "parent_run_id" = $1 AND "settled_at" IS NOT NULL ORDER BY "spent_cents" ASC LIMIT 1`, [lead])).rows.map(
+      (row: Json) => row.run_id as string,
+    );
+    const going = (await t.db.query(`SELECT "run_id" FROM "run_spend" WHERE "parent_run_id" = $1 AND "settled_at" IS NULL`, [lead])).rows.map((row: Json) => row.run_id as string);
+    expect(going).toHaveLength(2);
+    // $2.00 left this month, and East and West hold $1.50 of it: $0.50 for a follow-up, less than the lead keeps to combine.
+    await setAllowance(300);
+    await expect(swarms.message(await callerOf(lead), { helper: await helperTask(south!), text: 'Check the South numbers again.' })).rejects.toMatchObject({
+      code: 'helper_budget',
+      message: "This month's included AI has $0.50 left, $0.00 of it for the agents this run starts, and each needs at least $0.34 for one model call on claude-opus-5-5. Start fewer.",
+    });
+    // East and West end, $0.10 each: $1.80 left, $0.80 of it for the follow-up.
+    for (const runId of going) {
+      await emit(runId, 'run.finished', { status: 'finished', summary: 'Done.', usage: { inputTokens: 100, outputTokens: 10, costCents: 10 }, changedFiles: [] });
+      await settled(runId);
+    }
+    expect(await swarms.message(await callerOf(lead), { helper: await helperTask(south!), text: 'Check the South numbers again.' })).toMatchObject({ delivered: 'new_run' });
+    const follow = (await t.db.query(`SELECT "run_id" FROM "run_spend" WHERE "parent_run_id" = $1 AND "settled_at" IS NULL`, [lead])).rows[0].run_id as string;
+    expect((await ledger(follow)).limit_cents).toBe(80);
+  });
 });
