@@ -3,11 +3,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import type { ServerContext } from '@modelcontextprotocol/server';
 import type { DataSource } from 'typeorm';
-import { ChatsService } from '../../chats/services/chats.service.js';
-import { AppError } from '../../common/lib/errors.js';
 import type { CallRule, CallRules } from '../../mcp/lib/tool-gate.js';
 import { PROGRESS_EVERY_MS } from '../../mcp/lib/local-session.js';
 import type { Run } from '../../runs/entities/run.entity.js';
+import { HelperShareCheckService } from '../../sharing/services/helper-share-check.service.js';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
 import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
 import type { HelperCaller } from '../lib/helper-caller.js';
@@ -58,7 +57,7 @@ export class HelperToolsService {
 
   constructor(
     private readonly swarms: SwarmsService,
-    private readonly chats: ChatsService,
+    private readonly shareChecks: HelperShareCheckService,
     @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
@@ -167,64 +166,16 @@ export class HelperToolsService {
 
   /**
    * Whether a chat lead's start shares more than the helpers' teams could open (contracts/agent-swarms.md,
-   * "A private chat starting team tasks"): the chat's share-check for the people of each helper's
-   * team. A task lead's helpers are in its own team, which read everything it read: no check.
+   * "A private chat starting team tasks"): the privacy stream's share-check, with the team of each
+   * helper of the call. A task lead's helpers are in its own team, which read everything it read: no check.
    */
   async privateContext(run: Run, plan: HelpersPlan): Promise<PrivateContext | null> {
     if (run.kind !== 'chat' || !run.chatId) return null;
-    const check = await this.shareCheck(run, plan.helpers.map((helper) => helper.team));
+    const check = await this.shareChecks.check(run.id, plan.helpers.map((helper) => helper.team));
     if (!check.ask) return null;
     const used = [...new Set(check.teams.flatMap((team) => [...team.folders, ...team.dataSources, ...team.plugins]))];
     const team = check.teams[0]?.name ?? null;
     return { used, team, text: check.words ?? `Everyone on ${team ?? 'the team'} will see these tasks and what the agents do on them.` };
-  }
-
-  /**
-   * The share-check before a chat run starts agents, answered as the privacy stream's
-   * HelperShareCheckService answers it (`{ ask, teams, words }`, contracts/chat-sharing.md): the
-   * chat's share-check (`ChatsService.shareCheck`) for every member of each helper's team. A chat that
-   * isn't its person's own can't be checked by them: the start always asks.
-   */
-  private async shareCheck(run: Run, teams: readonly string[]): Promise<ShareCheckAnswer> {
-    const actor = { userId: run.startedBy, name: '', email: '', image: null, apiKey: null, activeWorkspaceId: run.workspaceId };
-    const counts = new Map<string, number>();
-    for (const name of teams) counts.set(name, (counts.get(name) ?? 0) + 1);
-    const hiding: ShareCheckAnswer['teams'] = [];
-    for (const [name, tasks] of counts) {
-      const others = (await this.teamMembers(run.workspaceId, name)).filter((userId) => userId !== run.startedBy);
-      if (!others.length) continue;
-      try {
-        const check = await this.chats.shareCheck(actor, run.chatId!, others.slice(0, 100));
-        const people = check.people.filter((person) => person.hidden.length || person.dataSources.length || person.plugins.length);
-        if (!people.length) continue;
-        hiding.push({
-          name,
-          tasks,
-          folders: [...new Set(people.flatMap((person) => person.hidden.map((folder) => `/${folder.name}`)))],
-          dataSources: [...new Set(people.flatMap((person) => person.dataSources.map((source) => source.name)))],
-          plugins: [...new Set(people.flatMap((person) => person.plugins.map((account) => account.name)))],
-        });
-      } catch (error) {
-        if (!(error instanceof AppError)) throw error;
-        return { ask: true, teams: [{ name, tasks, folders: [], dataSources: [], plugins: [] }], words: `Everyone on ${name} will see ${tasksWords(tasks)}.` };
-      }
-    }
-    if (!hiding.length) return { ask: false, teams: [], words: null };
-    const used = [...new Set(hiding.flatMap((team) => [...team.folders, ...team.dataSources, ...team.plugins]))];
-    const names = listWords(hiding.map((team) => team.name));
-    const tasks = hiding.reduce((sum, team) => sum + team.tasks, 0);
-    return { ask: true, teams: hiding, words: `This chat used ${listWords(used)}, which some of ${names} can't open. Everyone on ${names} will see ${tasksWords(tasks)}.` };
-  }
-
-  /** The people on a team, by its name: everyone in the workspace for its General team. */
-  private async teamMembers(workspaceId: string, team: string): Promise<string[]> {
-    const rows: Array<{ user_id: string }> = await this.dataSource.query(
-      `SELECT DISTINCT m."user_id" FROM "teams" t JOIN "workspace_members" m ON m."workspace_id" = t."workspace_id"
-       WHERE t."workspace_id" = $1 AND t."name" = $2
-         AND (t."is_general" OR EXISTS (SELECT 1 FROM "team_members" tm WHERE tm."team_id" = t."id" AND tm."user_id" = m."user_id"))`,
-      [workspaceId, team],
-    );
-    return rows.map((row) => row.user_id);
   }
 
   /** A chat lead's answer names its plan file (contracts/agent-swarms.md, "A lead that stays"). */
@@ -263,27 +214,6 @@ export class HelperToolsService {
       await Promise.race([sleep(Math.min(WAIT_POLL_MS, Math.max(0, deadline - Date.now()))), hungUp]);
     }
   }
-}
-
-/** The share-check's answer, as HelperShareCheckService gives it (contracts/chat-sharing.md, "Before a chat run starts agents"). */
-interface ShareCheckAnswer {
-  ask: boolean;
-  teams: Array<{ name: string; tasks: number; folders: string[]; dataSources: string[]; plugins: string[] }>;
-  words: string | null;
-}
-
-/** "this task and what the agent does on it", "these 3 tasks and what the agents do on them". */
-function tasksWords(count: number): string {
-  return count === 1 ? 'this task and what the agent does on it' : `these ${count} tasks and what the agents do on them`;
-}
-
-/** "A", "A and B", "A, B and C", "A, B, C, D and 2 more". */
-function listWords(names: readonly string[]): string {
-  const shown = names.slice(0, 4);
-  const more = names.length - shown.length;
-  if (more > 0) return `${shown.join(', ')} and ${more} more`;
-  if (shown.length <= 1) return shown[0] ?? '';
-  return `${shown.slice(0, -1).join(', ')} and ${shown.at(-1)}`;
 }
 
 /** "2 of 3 helpers finished · DEV-15 is working". */

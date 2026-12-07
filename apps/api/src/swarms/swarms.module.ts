@@ -30,6 +30,7 @@ import { HelperToolsService } from './services/helper-tools.service.js';
 import { StandingLeadsService } from './services/standing-leads.service.js';
 import { ChatPlan } from './entities/chat-plan.entity.js';
 import { ChatsModule } from '../chats/chats.module.js';
+import { SharingModule } from '../sharing/sharing.module.js';
 import { MyFilesModule } from '../my-files/my-files.module.js';
 
 /**
@@ -57,7 +58,9 @@ import { MyFilesModule } from '../my-files/my-files.module.js';
     MachinesModule,
     // A lead run's pool is on its ledger row: reserved slices, and what a park gives back (contracts/spend.md).
     SpendModule,
-    // A chat lead's start is checked against what its chat used (the share-check); standing leads in the chat list.
+    // A chat lead's start is checked against what its chat used (HelperShareCheckService).
+    SharingModule,
+    // Standing leads in the chat list.
     ChatsModule,
     // A standing lead's plan file is in its person's My files (contracts/agent-swarms.md, "A lead that stays").
     MyFilesModule,

@@ -1,9 +1,9 @@
 import type { ServerContext } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
 import type { DataSource } from 'typeorm';
-import type { ChatsService } from '../../../chats/services/chats.service.js';
-import { forbidden } from '../../../common/lib/errors.js';
 import type { Run } from '../../../runs/entities/run.entity.js';
+import { SHARED_NOTHING, shareCheckOf, teamShare } from '../../../sharing/lib/helper-share.js';
+import type { HelperShareCheckService } from '../../../sharing/services/helper-share-check.service.js';
 import type { HelperCaller } from '../../lib/helper-caller.js';
 import { helperError } from '../../lib/helper-errors.js';
 import type { HelpersPlan, HelperView, WaitForHelpersAnswer } from '../../lib/swarm-types.js';
@@ -35,8 +35,8 @@ const planOf = (overrides: Partial<HelpersPlan['estimate']> = {}, team = 'Sales'
   words: 'Start 1 agent? Up to $1.50 and 15 minutes of Otterflo cloud time, from this run\'s $5.00 and 60 minutes.',
 });
 
-function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]; shareCheck?: () => Promise<unknown>; helper?: Partial<HelperView>; waits?: WaitForHelpersAnswer[] } = {}) {
-  const asked: string[] = [];
+function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]; helper?: Partial<HelperView>; waits?: WaitForHelpersAnswer[] } = {}) {
+  const asked: Array<{ leadRunId: string; teams: readonly string[] }> = [];
   const waits = [...(options.waits ?? [])];
   const waited: unknown[] = [];
   const swarms = {
@@ -52,16 +52,19 @@ function service(options: { plan?: () => Promise<HelpersPlan>; hidden?: string[]
       return waits.shift() ?? { status: 'done', ended: [], going: [] };
     },
   } as unknown as SwarmsService;
-  const chats = {
-    shareCheck:
-      options.shareCheck ??
-      (async (_actor: unknown, _chatId: string, userIds: string[]) => {
-        asked.push(...userIds);
-        return { people: userIds.map((userId) => ({ userId, hidden: (options.hidden ?? []).map((name) => ({ rootId: name, name, items: 1 })), dataSources: [], plugins: [] })) };
-      }),
-  } as unknown as ChatsService;
-  const dataSource = { query: async () => [{ user_id: 'u-alex' }, { user_id: 'u-sam' }] } as unknown as DataSource;
-  return { tools: new HelperToolsService(swarms, chats, dataSource), asked, waited };
+  // The privacy stream's share-check: someone on each team can't open the `hidden` folders.
+  const shareChecks = {
+    check: async (leadRunId: string, teams: readonly string[]) => {
+      asked.push({ leadRunId, teams });
+      if (!options.hidden?.length) return SHARED_NOTHING;
+      const tasks = new Map<string, number>();
+      for (const team of teams) tasks.set(team, (tasks.get(team) ?? 0) + 1);
+      const folders = options.hidden.map((name) => `/${name}`);
+      return shareCheckOf([...tasks].map(([name, count]) => teamShare({ teamId: `t-${name}`, name, tasks: count }, [{ folders, dataSources: [], plugins: [] }])));
+    },
+  } as unknown as HelperShareCheckService;
+  const dataSource = { query: async () => [] } as unknown as DataSource;
+  return { tools: new HelperToolsService(swarms, shareChecks, dataSource), asked, waited };
 }
 
 describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () => {
@@ -87,8 +90,8 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
         start: { helpers: [{ title: 'Launch emails', team: 'Sales' }], pool: { maxCostCents: 500, maxMinutes: 60 }, privateContext: null, notes: [], words: expect.stringContaining('Start 1 agent?') },
       },
     });
-    // The share-check asks about everyone on the team but the person.
-    expect(asked).toEqual(['u-sam']);
+    // The share-check gets the lead run and the team of each helper of the call.
+    expect(asked).toEqual([{ leadRunId: 'r-1', teams: ['Sales'] }]);
   });
 
   it("always asks a chat's start when its team can't open what the chat used, and says what", async () => {
@@ -104,9 +107,7 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
     );
   });
 
-  it("always asks when the chat isn't the person's own to check, and never checks a task run's start", async () => {
-    const shared = service({ shareCheck: async () => Promise.reject(forbidden("Only the chat's creator can share it.")) });
-    expect((await shared.tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, {}))?.alwaysAsk).toBe(true);
+  it("never checks a task run's start: its helpers are in its own team, which read all it read", async () => {
     const task = service({ hidden: ['Finance'] });
     expect((await task.tools.callRules(caller(taskRun))('start_helpers', { helpers: [] }, {}))?.alwaysAsk).toBeUndefined();
     expect(task.asked).toEqual([]);
