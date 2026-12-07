@@ -321,9 +321,11 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
       expect(await requests(dana, '?status=handled')).toEqual([expect.objectContaining({ id: request.id, doneAt: expect.any(String) })]);
       expect(await requests(alex, '?status=open')).toEqual([expect.objectContaining({ id: request.id })]);
 
-      // Asked again: it needs everyone again.
+      // Asked again: Dana's Done stays, so one member can't put it back in every Inbox at will; Alex still has it.
       await casey.agent.post(`/v1/workspaces/${ws}/plugins/requests`).send({ provider: 'github' }).expect(201);
-      expect(await requests(dana, '?status=open')).toEqual([expect.objectContaining({ id: request.id, doneAt: null })]);
+      expect(await requests(dana, '?status=open')).toEqual([]);
+      expect(await requests(dana, '?status=handled')).toEqual([expect.objectContaining({ id: request.id, doneAt: expect.any(String) })]);
+      expect(await requests(alex, '?status=open')).toEqual([expect.objectContaining({ id: request.id })]);
     });
 
     it('is handled for everyone once a plugin of its provider is connected', async () => {
@@ -335,6 +337,21 @@ describe('the Plugins home: Lately, agents asked for, asking an admin (e2e)', ()
         .expect(201);
       expect((await requests(alex, '?status=open')).map((item) => item.id)).not.toContain(sampleApp.id);
       expect((await requests(dana, '?status=handled')).find((item) => item.id === sampleApp.id)).toMatchObject({ connectedAt: expect.any(String), doneAt: null });
+    });
+
+    it('counts every ask toward 20 a day, asking again for the same provider included', async () => {
+      // Casey asked 4 times so far today: 3 for GitHub, once for the sample app.
+      let allowed = 0;
+      for (let i = 0; i < 30; i += 1) {
+        const res = await casey.agent.post(`/v1/workspaces/${ws}/plugins/requests`).send({ provider: 'github' });
+        if (res.status !== 201) {
+          expect(res.status).toBe(429);
+          expect(res.body.error.message).toBe('You asked 20 times today. Try again tomorrow.');
+          break;
+        }
+        allowed += 1;
+      }
+      expect(allowed).toBe(16);
     });
   });
 });
