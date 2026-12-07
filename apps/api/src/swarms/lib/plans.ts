@@ -1,7 +1,7 @@
 // Agents a run starts on its person's own plan (contracts/agent-swarms.md, "Plans";
 // contracts/run-locations.md, "Agents a run starts on your plan"): where such a helper can go, the
-// lead it needs, and the start card's warning. The words that reach people say "agents"; what goes
-// back to the agent as a tool error says "helper", as its tools do. Framework-free.
+// lead it needs, and what the start card's warning is worded from. What goes back to the agent as a
+// tool error says "helper", as its tools do. Framework-free.
 import { isGoingStatus, type RunPlanHelper, type RunSandbox } from '../../runs/lib/run-types.js';
 
 /** A person's own place a plan helper can run at: its lead's Mac or cloud machine. */
@@ -25,9 +25,6 @@ export interface HelperPlan {
   /** The person who answered the `start_helpers` card: the lead's person. */
   answeredBy: string;
 }
-
-/** Runs at once at a person's own place (contracts/agent-swarms.md, "Limits"): a Mac's 2, a machine's `MACHINE_RUNS` (2 unless the runner says otherwise). */
-export const PLACE_RUNS_AT_ONCE = { mac: 2, machine: 2 } as const;
 
 /** The lead's own Mac or cloud machine, the only places its plan helpers go; null for anywhere else. */
 export function planSpotOf(lead: { sandbox: RunSandbox | null; runnerId: string | null }): PlanSpot | null {
@@ -85,20 +82,16 @@ export function planPassHolds(
   return planLeadProblem(lead, startedBy.userId, spot) === null;
 }
 
-/** How many sessions draw on the plan at once: the lead and its plan helpers, up to the place's own limit. */
-export function sessionsAtOnce(kind: PlanSpot['kind'], helpers: number): number {
-  return Math.max(1, Math.min(helpers + 1, PLACE_RUNS_AT_ONCE[kind]));
+/**
+ * The sessions drawing on one plan when its helpers start (the estimate's `plan.sessionsAtOnce`):
+ * the lead's and each plan helper's. The place's own limit still holds: helpers over it wait there.
+ */
+export function sessionsOnPlan(helpers: number): number {
+  return Math.max(0, helpers) + 1;
 }
 
-/**
- * The start card's warning ("Plans"): "This runs 3 agents on your Claude plan, with this run: up to 2
- * sessions at once on one plan's 5-hour limit." Claude's plans have the 5-hour limit; others say
- * "on one plan's limits".
- */
-export function planWarning(input: { helpers: number; planName: string | null; sessionsAtOnce: number; harness: string | null }): string {
-  const agents = `${input.helpers} agent${input.helpers === 1 ? '' : 's'}`;
-  const plan = (input.planName ?? 'your own plan').replace(/^Your /, 'your ');
-  const limit = input.harness === 'claude-code' ? "one plan's 5-hour limit" : "one plan's limits";
-  const sessions = `${input.sessionsAtOnce} session${input.sessionsAtOnce === 1 ? '' : 's'}`;
-  return `This runs ${agents} on ${plan}, with this run: up to ${sessions} at once on ${limit}.`;
+/** A place's plan words as clients put them after "your": "Your Claude plan" is "Claude plan". */
+export function planWords(planName: string | null): string {
+  const words = (planName ?? '').trim().replace(/^your\s+/i, '');
+  return words || 'own plan';
 }

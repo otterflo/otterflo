@@ -11,7 +11,7 @@ import { RunnersService } from '../../runners/services/runners.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import type { HelperCaller } from '../lib/helper-caller.js';
 import { helperError } from '../lib/helper-errors.js';
-import { type HelperPlan, type PlanSpot, planLeadProblem, planSpotOf, planWarning, sessionsAtOnce } from '../lib/plans.js';
+import { type HelperPlan, type PlanSpot, planLeadProblem, planSpotOf, planWords, sessionsOnPlan } from '../lib/plans.js';
 import type { HelperPlace, HelpersEstimate } from '../lib/swarm-types.js';
 
 /** A lead, as the plan checks read it: whom it acts for, and its run (a local agent has none). */
@@ -129,16 +129,14 @@ export class PlanHelpersService {
   }
 
   /**
-   * The estimate's `plan` and the card's warning (check 7's sessions at once), for the plan helpers
-   * of one call; null when it starts none.
+   * The estimate's `plan` for the plan helpers of one call (check 7's sessions on one plan): the
+   * plan's name as clients put it after "your" ("Claude plan"), and the sessions drawing on it, the
+   * lead's and its plan helpers'. Clients word the card's warning from it. Null when it starts none.
    */
-  warning(planned: ReadonlyArray<PlannedOnPlan | null>, spot: PlanSpot | null): { plan: NonNullable<HelpersEstimate['plan']>; words: string } | null {
+  estimatePlan(planned: ReadonlyArray<PlannedOnPlan | null>): NonNullable<HelpersEstimate['plan']> | null {
     const onPlan = planned.filter((item): item is PlannedOnPlan => !!item);
-    if (!onPlan.length || !spot) return null;
-    const first = onPlan[0]!;
-    const atOnce = sessionsAtOnce(spot.kind, onPlan.length);
-    const name = first.plan.planName ?? 'Your own plan';
-    return { plan: { name, sessionsAtOnce: atOnce }, words: planWarning({ helpers: onPlan.length, planName: name, sessionsAtOnce: atOnce, harness: first.harness }) };
+    if (!onPlan.length) return null;
+    return { name: planWords(onPlan[0]!.plan.planName), sessionsAtOnce: sessionsOnPlan(onPlan.length) };
   }
 }
 

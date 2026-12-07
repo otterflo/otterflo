@@ -38,7 +38,7 @@ import { cut, helperInstruction, retryInstruction, startNote } from '../lib/help
 import { canLead, typesOnly } from '../lib/leading.js';
 import { limitsFor } from '../lib/limits.js';
 import { type HelperPlan, type PlanSpot } from '../lib/plans.js';
-import { checkScope, firstOverlap, heldBy, isInside } from '../lib/scope.js';
+import { checkScope, firstOverlap, heldBy } from '../lib/scope.js';
 import { planSlices, spentOfRun } from '../lib/slices.js';
 import { HELPER_ENDED, HELPER_STARTED, HELPER_UPDATED, RUN_FOLLOW_UP } from '../lib/swarm-events.js';
 import {
@@ -143,8 +143,6 @@ interface CheckedStart {
   limits: SwarmLimits;
   items: CheckedHelper[];
   pool: RunBudget;
-  /** The lead's own Mac or cloud machine, when its helpers may use its person's plan. */
-  spot: PlanSpot | null;
 }
 
 /**
@@ -215,9 +213,7 @@ export class SwarmsService implements OnModuleInit {
     const estimate = await this.estimates.estimate(checked.lead.workspaceId, checked.items.map((item) => ({ slice: item.slice, place: item.place })));
     const workspaceName = await this.workspaceName(checked.lead);
     // Helpers on the person's own plan: the card warns of the sessions drawing on it (contracts/agent-swarms.md, "Plans").
-    const warning = this.plans.warning(checked.items.map((item) => item.plan), checked.spot);
-    if (warning) estimate.plan = warning.plan;
-    const notes = [warning?.words, ...(await this.noRepoNotes(checked))].filter(Boolean);
+    estimate.plan = this.plans.estimatePlan(checked.items.map((item) => item.plan));
     return {
       helpers: checked.items.map((item) => ({
         title: item.title,
@@ -232,17 +228,8 @@ export class SwarmsService implements OnModuleInit {
         combine: item.combine,
       })),
       estimate,
-      words: [`${startQuestion(estimate, checked.pool, checked.lead.run ? 'run' : 'pool')} ${estimateWords(estimate, workspaceName)}.`, ...notes].join(' '),
+      words: `${startQuestion(estimate, checked.pool, checked.lead.run ? 'run' : 'pool')} ${estimateWords(estimate, workspaceName)}.`,
     };
-  }
-
-  /** "No repo checkout on Alex's MacBook Pro.": plan helpers on a Mac whose task folders hold repos get none (contracts/github.md, "Agents a run starts"). */
-  private async noRepoNotes(checked: CheckedStart): Promise<string[]> {
-    const onMac = checked.items.filter((item) => item.plan?.place.where.startsWith('mac:'));
-    if (!onMac.length) return [];
-    const repos = await this.repoFolders(checked.lead.workspaceId);
-    const names = new Set(onMac.filter((item) => repos.some((repo) => isInside(repo, item.folder))).map((item) => item.plan!.place.name));
-    return [...names].map((name) => `No repo checkout on ${name}.`);
   }
 
   /**
@@ -257,8 +244,7 @@ export class SwarmsService implements OnModuleInit {
       // Helpers on the person's own plan start only from a card the person answered (contracts/agent-swarms.md, "Plans", 6).
       const answeredBy = checked.items.some((item) => item.plan) ? this.plans.answeredBy(lead, caller) : null;
       const estimate = await this.estimates.estimate(lead.workspaceId, checked.items.map((item) => ({ slice: item.slice, place: item.place })));
-      const warning = this.plans.warning(checked.items.map((item) => item.plan), checked.spot);
-      if (warning) estimate.plan = warning.plan;
+      estimate.plan = this.plans.estimatePlan(checked.items.map((item) => item.plan));
       const swarm = checked.swarm ?? (await this.newSwarm(lead, checked.limits, checked.pool));
       if (checked.swarm) await this.swarms.update({ id: swarm.id }, { limits: checked.limits });
       const rows: SwarmHelper[] = [];
@@ -642,7 +628,7 @@ export class SwarmsService implements OnModuleInit {
       const { budget: _budget, ...rest } = item;
       done.push({ ...rest, slice, place });
     }
-    return { lead, swarm, limits, items: done, pool: pool.budget, spot };
+    return { lead, swarm, limits, items: done, pool: pool.budget };
   }
 
   /**

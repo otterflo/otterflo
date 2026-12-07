@@ -2,7 +2,7 @@
 // the fake GitHub provider and the test playing the runners: a task lead's helpers start from its
 // pushed branch and record it as their base, open no pull request of their own, and come back in
 // the lead's one pull request, whose merge moves their tasks to Done; a helper that opens its own
-// pull request has it in its result; a helper's push outside its scope is refused before any card.
+// pull request has it in its result; a helper on a team server gets no repos.
 // Helpers are started through SwarmsService with a run's caller, as the MCP tools start them.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { githubSignature } from '../src/github/lib/webhook-signature.js';
@@ -11,7 +11,6 @@ import { eventually, startTestApp, type TestApp } from './setup/test-app.js';
 const AGENTS_TOKEN = 'e2e-agents-service-token';
 const WEBHOOK_SECRET = 'e2e-github-webhook-secret';
 process.env.AGENTS_SERVICE_TOKEN = AGENTS_TOKEN;
-process.env.MCP_APPROVAL_TIMEOUT_SECONDS = '20';
 
 type Json = Record<string, any>;
 type Person = Awaited<ReturnType<TestApp['signUp']>>;
@@ -190,35 +189,14 @@ describe('the agents a run starts, in its repos (e2e)', () => {
     expect(fake.pulls.filter((one) => one.headRef === 'otterflo/ENG-4-check-prices')).toHaveLength(1);
   });
 
-  it("refuses a server helper's push outside its scope before any card, and asks for one inside it", async () => {
+  it("gives a helper on a team server no repos: the deployment's git proxy holds no server's push to a scope", async () => {
     const server = helpers[3]!;
     const claimed = await call(runner.token, 'POST', `/v1/runner/runs/${server.run.id}/claim`);
     expect(claimed.status).toBe(200);
+    expect((await call(claimed.body.lease, 'GET', `/v1/runner/runs/${server.run.id}/context`)).body.repos).toEqual([]);
     const remote = await internal('GET', `/internal/runs/${server.run.id}/github/remote`);
     expect(remote.status).toBe(200);
-    expect(remote.body.repos[0]).toMatchObject({ repo: 'acme/app', baseBranch: LEAD_BRANCH, writePaths: ['src/server'] });
-
-    const branch = 'otterflo/ENG-5-server-checks';
-    const ask = (files: string[], fileCount = files.length) =>
-      internal('POST', `/internal/runs/${server.run.id}/github/push-approval`, {
-        title: `Push 1 commit to ${branch}`,
-        details: `OpenCode wants to push 1 commit to acme/app on GitHub, on the branch ${branch}.`,
-        input: { repo: 'acme/app', branch, commitCount: 1, files, fileCount },
-      });
-    expect(await ask(['src/server/check.ts', 'src/app.ts'])).toEqual({
-      status: 200,
-      body: { decision: 'deny', message: 'This helper may change only src/server in acme/app. Not pushed: src/app.ts. Say what else needs changing in your summary.', expired: false },
-    });
-    // More files than the proxy lists can't be checked: refused too.
-    expect((await ask(['src/server/check.ts'], 51)).body).toMatchObject({ decision: 'deny', message: expect.stringContaining('it changes 51 files') });
-    const pending = async () =>
-      ((await alex.agent.get(`/v1/workspaces/${ws}/approvals?status=pending`).expect(200)).body as Json[]).filter((one) => one.runId === server.run.id && one.tool === 'git_push');
-    expect(await pending()).toEqual([]);
-
-    const inside = ask(['src/server/check.ts']);
-    const card = await eventually(async () => (await pending())[0]);
-    await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(200);
-    expect((await inside).body).toEqual({ decision: 'allow_once', message: null, expired: false });
+    expect(remote.body.repos).toEqual([]);
   });
 
   it("lists the helpers in the lead's pull request, and its merge moves their tasks in In review to Done", async () => {

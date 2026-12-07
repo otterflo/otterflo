@@ -327,6 +327,33 @@ pub struct RunSpec {
     pub swarm: Option<SwarmPart>,
     /// The conversation so far (the context's `history`), for a woken lead's new session.
     pub history: Vec<HistoryLine>,
+    /// What a woken lead's earlier turns used and changed (the context's `run.usage` and
+    /// `run.changedFiles`, kept from its `run.parked`): its new session carries on from them, so
+    /// its last event says the whole run's. Nothing for any other run.
+    pub carried: Carried,
+}
+
+/// A woken lead's tokens and changed files so far.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Carried {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub changed: Vec<String>,
+}
+
+impl Carried {
+    fn from_context(context: &Value, woken: bool) -> Self {
+        if !woken {
+            return Self::default();
+        }
+        let tokens = |name: &str| context.pointer(&format!("/run/usage/{name}")).and_then(Value::as_u64).unwrap_or(0);
+        let changed = context
+            .pointer("/run/changedFiles")
+            .and_then(Value::as_array)
+            .map(|files| files.iter().filter_map(Value::as_str).filter(|path| path.starts_with('/')).map(str::to_string).collect())
+            .unwrap_or_default();
+        Self { input_tokens: tokens("inputTokens"), output_tokens: tokens("outputTokens"), changed }
+    }
 }
 
 /// The context's `swarm`: whether the run may start helpers, and a woken lead's news.
@@ -439,6 +466,7 @@ impl RunSpec {
             repos: RunRepo::list(context),
             swarm: SwarmPart::from_context(context),
             history: history_of(context),
+            carried: Carried::from_context(context, SwarmPart::from_context(context).is_some_and(|swarm| swarm.wake.is_some())),
             run_id,
         })
     }
@@ -618,9 +646,10 @@ pub enum Outcome {
     Finished(String),
     Stopped,
     Failed(String),
-    /// A lead's turn ended while the helpers it started work: the API parked it, and wakes it with
-    /// their news (contracts/agent-swarms.md, "Waiting and waking"). The run doesn't end here.
-    Parked,
+    /// A lead's turn ended while the helpers it started work: the API parked it after this turn,
+    /// and wakes it with their news (contracts/agent-swarms.md, "Waiting and waking"). The run
+    /// doesn't end here: it sends `run.parked`, not a last event.
+    Parked(u64),
 }
 
 /// What the API answers at a turn's end (`turn-ended`).
@@ -647,6 +676,13 @@ impl TurnNext {
 
 impl Session {
     pub fn new(spec: RunSpec, folder: PathBuf, roots: Vec<PathBuf>, outbox: Arc<Outbox>, handle: Arc<RunHandle>, io: Arc<dyn RunIo>) -> Arc<Self> {
+        // A woken lead carries on from what its earlier turns used and changed.
+        let state = SessionState {
+            input_tokens: spec.carried.input_tokens,
+            output_tokens: spec.carried.output_tokens,
+            changed: spec.carried.changed.clone(),
+            ..SessionState::default()
+        };
         Arc::new(Self {
             spec,
             folder,
@@ -654,7 +690,7 @@ impl Session {
             outbox,
             handle,
             io,
-            state: Mutex::new(SessionState::default()),
+            state: Mutex::new(state),
             queue: tokio::sync::Mutex::new(()),
             prompting: AtomicBool::new(false),
             asked_sign_in: AtomicBool::new(false),
@@ -1620,7 +1656,7 @@ async fn prompts(session: &Arc<Session>, connection: &Connection, session_id: &s
                     state.last_text.clear();
                     continue;
                 }
-                TurnNext::Park => return Ok(Outcome::Parked),
+                TurnNext::Park => return Ok(Outcome::Parked(prompt_turn)),
                 TurnNext::Finish => {}
             }
         }
@@ -1646,10 +1682,8 @@ pub fn last_event(outcome: &Outcome, session: &Session) -> (&'static str, Value)
             ("run.finished", json!({ "status": "stopped", "summary": "Stopped.", "usage": usage, "changedFiles": changed, "conflicts": [] }))
         }
         Outcome::Failed(error) => ("run.failed", json!({ "error": error, "usage": usage, "changedFiles": changed, "conflicts": [] })),
-        // Never sent: a parked run has no last event (`execute`), it goes on when it is woken.
-        Outcome::Parked => {
-            ("run.finished", json!({ "status": "stopped", "summary": "Stopped.", "usage": usage, "changedFiles": changed, "conflicts": [] }))
-        }
+        // Not a last event: a parked lead goes on when it is woken (`execute`).
+        Outcome::Parked(turn) => ("run.parked", json!({ "turn": turn, "usage": usage, "changedFiles": changed, "conflicts": [] })),
     }
 }
 
@@ -1770,8 +1804,12 @@ pub async fn execute(
             let (_, data) = last_event(&Outcome::Failed(turned_off_message(&device)), &session);
             outbox.push("run.failed", data);
         }
-        // Waiting for the helpers it started: no last event, it goes on here when it is woken.
-        _ if outcome == Outcome::Parked => {}
+        // Waiting for the helpers it started: what it used and changed so far, and no last event
+        // (contracts/agent-runs.md, "run.parked"); it goes on here when it is woken.
+        _ if matches!(outcome, Outcome::Parked(_)) => {
+            let (kind, data) = last_event(&outcome, &session);
+            outbox.push(kind, data);
+        }
         _ => {
             let (kind, mut data) = last_event(&outcome, &session);
             // A move: what went to GitHub, and what stays here (the handoff note says so).
@@ -3816,7 +3854,12 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(next["params"]["sessionId"], "s1");
         assert_eq!(next["params"]["prompt"][0]["text"], "DEV-13 \"Pricing table\" finished.");
         fake.answer(&next["id"], json!({ "stopReason": "end_turn" })).await;
-        assert_eq!(running.await.unwrap(), Outcome::Parked);
+        assert_eq!(running.await.unwrap(), Outcome::Parked(2));
+        // Parked after its second turn: what it used and changed so far, not a last event.
+        assert_eq!(
+            last_event(&Outcome::Parked(2), &h.session),
+            ("run.parked", json!({ "turn": 2, "usage": { "inputTokens": 40, "outputTokens": 3, "costCents": 0 }, "changedFiles": [], "conflicts": [] }))
+        );
         let turns = h.io.turn_ends.lock().unwrap().clone();
         assert_eq!(
             turns[0],
@@ -3879,6 +3922,34 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         fake.answer(&prompt["id"], json!({ "stopReason": "refusal" })).await;
         assert_eq!(running.await.unwrap(), Outcome::Failed("The model refused to go on.".into()));
         assert!(h.io.turn_ends.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_woken_lead_carries_on_from_what_its_earlier_turns_used_and_changed() {
+        let context = |wake: Value| {
+            json!({
+                "run": {
+                    "id": "11111111-1111-4111-8111-111111111111", "kind": "task", "status": "queued",
+                    "agent": { "id": "claude-code", "name": "Claude Code", "harness": "claude-code" },
+                    "usage": { "inputTokens": 100, "outputTokens": 20, "costCents": 0 },
+                    "changedFiles": ["/Development/plan.md", "relative.md"],
+                },
+                "person": { "userId": "u1", "name": "Alex Morgan" },
+                "instruction": "Rebuild the pricing page",
+                "folder": "/Development",
+                "rules": {},
+                "mcp": { "url": "http://api.otterflo.localhost:4300/v1/runner/mcp", "token": "ofr_run", "expiresAt": "x" },
+                "swarm": { "role": "lead", "depth": 0, "canStartHelpers": true, "wake": wake },
+            })
+        };
+        let woken = RunSpec::from_context(&context(json!({ "reason": "helpers", "text": "News.", "turn": 2 })), "ofrl_lease", "Alex’s Mac").unwrap();
+        assert_eq!(woken.carried, Carried { input_tokens: 100, output_tokens: 20, changed: vec!["/Development/plan.md".into()] });
+        let (h, _fake, _read, _write) = harness_with(woken);
+        assert_eq!(h.session.usage(), json!({ "inputTokens": 100, "outputTokens": 20, "costCents": 0 }));
+        assert_eq!(h.session.changed_files(), vec!["/Development/plan.md".to_string()]);
+        // A run that wasn't woken starts from nothing, whatever its context says.
+        let fresh = RunSpec::from_context(&context(Value::Null), "ofrl_lease", "Alex’s Mac").unwrap();
+        assert_eq!(fresh.carried, Carried::default());
     }
 
     #[test]

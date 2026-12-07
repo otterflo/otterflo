@@ -160,10 +160,11 @@ export class GithubRunsService implements OnModuleInit {
   private async mountsFor(run: Run, options: { remote: boolean }): Promise<RunMounts | null> {
     if (run.agent.harness === BUILT_IN_HARNESS) return null;
     if (run.kind === 'task' ? !run.taskId : run.kind !== 'chat' || !run.chatId) return null;
+    // A helper on a remote runner gets no repos (contracts/agent-swarms.md, "Where helpers run"):
+    // a person's Mac pushes with their own git, and the deployment's git proxy doesn't hold a
+    // server's pushes to a helper's scope. Its scope is held on the deployment's own runners.
+    if (options.remote && run.swarmId) return null;
     const mac = options.remote && (await this.onMac(run));
-    // A helper on a person's Mac gets no repos: the app pushes with the person's own git, which
-    // can't hold it to its scope (contracts/github.md, "Agents a run starts").
-    if (mac && run.swarmId) return null;
     if (!mac && !this.env.AGENTS_SERVICE_TOKEN) return null;
     if (!(await this.provider.isConfigured())) return null;
     const installation = await this.installations.forWorkspace(run.workspaceId);

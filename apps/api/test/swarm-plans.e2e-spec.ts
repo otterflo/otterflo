@@ -104,7 +104,6 @@ describe("agents a run starts on its person's plan (e2e)", () => {
     expect(plan.helpers[0]).toMatchObject({ agent: { id: 'claude-code' }, where: { where: 'cloud', billing: { model: 'keys' } } });
     expect(plan.helpers[0].slice.maxCostCents).toBeGreaterThan(0);
     expect(plan.estimate.plan).toBeNull();
-    expect(plan.words).not.toContain('plan,');
   });
 
   it("puts an agent the Mac runs on the lead's Mac once its person lends their plan, with the card's warning (checks 4 and 7)", async () => {
@@ -122,8 +121,8 @@ describe("agents a run starts on its person's plan (e2e)", () => {
     // A plan pays nothing in Otterflo's budgets: minutes, and no money.
     expect(planned.helpers[0].slice).toMatchObject({ maxCostCents: 0 });
     expect(planned.helpers[0].slice.maxMinutes).toBeGreaterThan(0);
-    expect(planned.estimate.plan).toEqual({ name: 'Your Claude plan', sessionsAtOnce: 2 });
-    expect(planned.words).toContain("This runs 1 agent on your Claude plan, with this run: up to 2 sessions at once on one plan's 5-hour limit.");
+    // Clients word the card's warning from it: the lead's session and this one draw on one plan.
+    expect(planned.estimate.plan).toEqual({ name: 'Claude plan', sessionsAtOnce: 2 });
 
     // An agent the Mac doesn't run goes where any agent's start goes, on keys.
     const keys = await swarms.plan(await callerOf(lead), one('Copy deck', { agent: 'opencode' }));
@@ -153,7 +152,7 @@ describe("agents a run starts on its person's plan (e2e)", () => {
   it("starts it on the lead's Mac from the card its person answered, past the Mac's check 2", async () => {
     const started = await swarms.start(await callerOf(lead, { by: alex.userId }), one('Pricing table'));
     const helper = started.started[0];
-    expect(started.estimate.plan).toEqual({ name: 'Your Claude plan', sessionsAtOnce: 2 });
+    expect(started.estimate.plan).toEqual({ name: 'Claude plan', sessionsAtOnce: 2 });
     expect(helper.where).toMatchObject({ where: `mac:${mac.id}`, billing: { model: 'plan' } });
     helperRun = helper.run.id;
     const run = (await alex.agent.get(`/v1/runs/${helperRun}`).expect(200)).body;
@@ -264,7 +263,7 @@ describe("agents a run starts on its person's plan (e2e)", () => {
 
     const plan = await swarms.plan(await callerOf(onMachine), one('Button styles'));
     expect(plan.helpers[0].where).toEqual({ where: 'machine', name: 'Your cloud machine', billing: { model: 'plan', compute: 'otterflo' } });
-    expect(plan.estimate.plan).toEqual({ name: 'Your Claude plan', sessionsAtOnce: 2 });
+    expect(plan.estimate.plan).toEqual({ name: 'Claude plan', sessionsAtOnce: 2 });
     const started = await swarms.start(await callerOf(onMachine, { by: alex.userId }), one('Button styles'));
     expect((await alex.agent.get(`/v1/runs/${started.started[0].run.id}`).expect(200)).body).toMatchObject({ parentRunId: onMachine, sandbox: { kind: 'machine', machineId } });
 

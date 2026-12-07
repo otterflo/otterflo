@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { type PlanLeadRun, planLeadProblem, planPassHolds, planSpotOf, planWarning, sessionsAtOnce } from '../plans.js';
+import { type PlanLeadRun, planLeadProblem, planPassHolds, planSpotOf, planWords, sessionsOnPlan } from '../plans.js';
 
 const ALEX = '0b6b7a1e-0000-4000-8000-00000000a1e0';
 const SAM = '0b6b7a1e-0000-4000-8000-0000000005a3';
@@ -73,19 +73,15 @@ describe("the place's check 2 for a plan helper", () => {
   });
 });
 
-describe("the card's warning", () => {
-  it("counts the sessions on one plan at once, up to the place's own limit (check 7)", () => {
-    expect(sessionsAtOnce('mac', 1)).toBe(2);
-    expect(sessionsAtOnce('mac', 3)).toBe(2);
-    expect(sessionsAtOnce('machine', 4)).toBe(2);
+describe("what the card's warning is worded from (the estimate's plan)", () => {
+  it('counts the sessions on one plan: the lead and each plan helper (check 7 holds at the place)', () => {
+    expect(sessionsOnPlan(1)).toBe(2);
+    expect(sessionsOnPlan(3)).toBe(4);
   });
 
-  it("says how many agents, whose plan and its limit", () => {
-    expect(planWarning({ helpers: 3, planName: 'Your Claude plan', sessionsAtOnce: 2, harness: 'claude-code' })).toBe(
-      "This runs 3 agents on your Claude plan, with this run: up to 2 sessions at once on one plan's 5-hour limit.",
-    );
-    expect(planWarning({ helpers: 1, planName: 'Your ChatGPT plan', sessionsAtOnce: 2, harness: 'codex' })).toBe(
-      "This runs 1 agent on your ChatGPT plan, with this run: up to 2 sessions at once on one plan's limits.",
-    );
+  it('names the plan as clients put it after "your"', () => {
+    expect(planWords('Your Claude plan')).toBe('Claude plan');
+    expect(planWords('Your OpenAI API key')).toBe('OpenAI API key');
+    expect(planWords(null)).toBe('own plan');
   });
 });
