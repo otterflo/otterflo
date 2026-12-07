@@ -6,7 +6,7 @@
 // progress, then answers `waiting` for check_approval.
 import { type CallToolResult, type InputRequiredResult, inputRequired, inputResponse, type ServerContext } from '@modelcontextprotocol/server';
 import type { ToolRuleValue } from '../../tool-rules/entities/tool-rule.entity.js';
-import { ruleForTool } from '../../tool-rules/lib/tool-catalog.js';
+import { ruleForTool, ruleKeyOf } from '../../tool-rules/lib/tool-catalog.js';
 import type { LocalOutcome, LocalSession, McpApprovalsService } from '../services/mcp-approvals.service.js';
 import { approvalTitle, type CardText } from './approval-text.js';
 import {
@@ -20,7 +20,7 @@ import {
   nobodyAnsweringResult,
   waitingResult,
 } from './local-session.js';
-import type { ToolGate } from './tool-gate.js';
+import { type CallRules, offUnder, type ToolGate } from './tool-gate.js';
 
 /** What a 2026-07-28 retry carries back: the card, and a hash of the call it was made for. */
 export interface CardState {
@@ -61,16 +61,21 @@ export class LocalToolGate implements ToolGate {
        * the person may not delete), as there is nothing to ask the person.
        */
       describe?: (tool: string, args: Record<string, unknown>) => Promise<CardText | 'refused' | null>;
+      /** Calls whose rule isn't their tool's plain rule (CallRule): the helper tools'. */
+      callRules?: CallRules;
     },
   ) {}
 
   isOff(tool: string): boolean {
-    return (this.options.rules[tool] ?? this.options.rules['*']) === 'off';
+    return offUnder(this.options.rules, tool);
   }
 
   async check(tool: string, readOnly: boolean, args: Record<string, unknown>, call?: ServerContext): Promise<CallToolResult | InputRequiredResult | null> {
-    const rule = ruleForTool(tool, this.options.rules, readOnly);
+    const special = (await this.options.callRules?.(tool, args, this.options.rules)) ?? null;
+    if (special?.refusal) return special.refusal;
+    let rule = special?.rule ?? ruleForTool(ruleKeyOf(tool), this.options.rules, readOnly);
     if (rule === 'off') return toolError(localOffMessage(tool));
+    if (rule === 'allowed' && special?.alwaysAsk) rule = 'ask';
     if (rule === 'allowed') return null;
 
     const { session, approvals } = this.options;
@@ -78,7 +83,7 @@ export class LocalToolGate implements ToolGate {
     const state = (call?.mcpReq.requestState?.() ?? null) as CardState | null;
     if (state) return this.answered(tool, digest, state, call!);
 
-    const text = (await this.options.describe?.(tool, args)) ?? null;
+    const text = special?.card ?? (await this.options.describe?.(tool, args)) ?? null;
     // Nothing to ask about (delete_chat on a chat that isn't there, or isn't theirs to delete): the tool refuses it itself.
     if (text === 'refused') return null;
     if (await approvals.nobodyAnswering(session)) return nobodyAnsweringResult(agentLabel(session.agent), tool);

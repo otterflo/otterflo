@@ -1,6 +1,10 @@
 /** A problem the agent can fix (bad path, missing file, stale version): returned as a tool error. */
 export class ToolError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    /** A contract's code for it, sent beside the text as `_meta.otterflo.error` (`scope_outside`, `scope_held`). */
+    readonly code?: string,
+  ) {
     super(message);
     this.name = 'ToolError';
   }

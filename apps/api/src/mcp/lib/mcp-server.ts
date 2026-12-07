@@ -22,6 +22,8 @@ import { TASK_ID_PATTERN, TASK_PRIORITIES, TASK_STATUSES } from '../../tasks/lib
 import { registerWorkspaceMapTools, type WorkspaceMapToolset } from '../../workspace-map/lib/mcp-tools.js';
 import { type InstructionToolset, registerInstructionTools } from '../../instructions/lib/instruction-tools.js';
 import { type GithubToolset, registerGithubTools } from '../../github/lib/mcp-tools.js';
+import { type HelperToolset, registerHelperTools } from '../../swarms/lib/helper-tools.js';
+import { type DecisionToolset, registerDecisionTools } from '../../decision-cards/lib/decision-tools.js';
 import { ToolError } from './paths.js';
 import type { TaskToolset } from './run-scope.js';
 import { applyGate, type ToolGate } from './tool-gate.js';
@@ -64,7 +66,9 @@ async function run(open: () => Promise<WorkspaceFiles>, call: (files: WorkspaceF
     return await call(await open());
   } catch (error) {
     if (error instanceof ToolError || error instanceof AppError) {
-      return { isError: true, content: [{ type: 'text', text: error.message }] };
+      // A scope's refusal says its code too (contracts/agent-swarms.md, "Errors").
+      const code = error instanceof ToolError ? error.code : undefined;
+      return { isError: true, content: [{ type: 'text', text: error.message }], ...(code ? { _meta: { otterflo: { error: code } } } : {}) };
     }
     logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
     return { isError: true, content: [{ type: 'text', text: 'Something went wrong. Try again.' }] };
@@ -100,6 +104,10 @@ export function createMcpServer(
   local?: { checkApproval: CheckApproval; requestState: McpServerOptions['requestState'] },
   /** The chat tools: for an API key or a sign-in only, never a run token (contracts/product-api.md, "Pin, archive and delete"). */
   chats?: () => ChatToolset,
+  /** The helper tools, for a run that may lead or a local session, while helpers are on (contracts/agent-swarms.md, "The MCP tools"). */
+  helpers?: HelperToolset,
+  /** ask_person, ask_to_merge and close_card, for runs (contracts/agent-swarms.md, "Asking the person: decision cards"). */
+  decisions?: () => DecisionToolset,
 ): McpServer {
   const server = new McpServer(
     { name: 'otterflo', title: 'Otterflo', version: '0.0.1' },
@@ -230,6 +238,10 @@ export function createMcpServer(
   if (plugins) registerPluginTools(server, plugins, tools, gate);
   // get_instructions and update_instructions (contracts/agents-anywhere.md, "Instructions").
   if (instructions) registerInstructionTools(server, instructions, tools, gate);
+  // start_helpers, list_helpers, get_helper, get_helper_result, wait_for_helpers, message_helper and stop_helper (contracts/agent-swarms.md).
+  if (helpers) registerHelperTools(server, helpers, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
+  // ask_person, ask_to_merge and close_card (contracts/agent-swarms.md, "Asking the person: decision cards").
+  if (decisions) registerDecisionTools(server, decisions, tools, (error) => logger.error(error instanceof Error ? (error.stack ?? error.message) : String(error)));
   // The tools as they run once allowed: check_approval runs a card's call through these, once.
   const ungated = Object.fromEntries(Object.entries(tools).map(([name, tool]) => [name, tool.handler as unknown as ToolHandler]));
   if (gate) applyGate(tools, gate);

@@ -91,4 +91,16 @@ describe("the sweep's clock", () => {
     expect(pastSlice({ startedAt, heldMs: 10 * 60_000, maxMinutes: 15 }, now)).toBe(false);
     expect(pastSlice({ startedAt: null, heldMs: 0, maxMinutes: 15 }, now)).toBe(false);
   });
+
+  // contracts/agent-swarms.md, "Asking the person: decision cards": a run that asked its person waits as a lead does.
+  it('parks a run whose decision card waits for its person, after its messages and its news', () => {
+    expect(decideTurn({ messages: 0, helpers: null, wait: null, cards: 1 })).toEqual({ next: 'park' });
+    expect(decideTurn({ messages: 0, helpers: [], wait: null, cards: 0 })).toEqual({ next: 'finish' });
+    expect(decideTurn({ messages: 2, helpers: null, wait: null, cards: 1 })).toEqual({ next: 'messages' });
+    const news = [{ helper: 'DEV-13', state: 'finished' as const, unread: true }];
+    expect(decideTurn({ messages: 0, helpers: news, wait: null, cards: 1 })).toEqual({ next: 'results' });
+    const read = [{ helper: 'DEV-13', state: 'finished' as const, unread: false }];
+    expect(decideTurn({ messages: 0, helpers: read, wait: null, cards: 1 })).toEqual({ next: 'park' });
+    expect(decideTurn({ messages: 0, helpers: read, wait: null })).toEqual({ next: 'finish' });
+  });
 });

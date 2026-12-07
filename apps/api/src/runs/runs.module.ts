@@ -122,6 +122,8 @@ import { SeatsModule } from '../seats/seats.module.js';
   exports: [
     RemoteEventMasks,
     RunsService,
+    // In flight lists the runs at work as the Running list does (contracts/agent-swarms.md, "In flight").
+    ActiveRunsService,
     RunStreamsService,
     TaskRunsService,
     RunContextParts,

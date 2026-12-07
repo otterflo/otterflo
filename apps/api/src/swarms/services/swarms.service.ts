@@ -307,7 +307,12 @@ export class SwarmsService implements OnModuleInit {
 
   /** `get_helper_result`: what it brought back, once it ended. Reading it counts as using what it used ("Results flow back"). */
   async result(caller: HelperCaller, helper: string): Promise<HelperResult> {
-    const { row } = await this.helperOfCaller(caller, helper);
+    let { row } = await this.helperOfCaller(caller, helper);
+    // Its run ended a moment ago and its hook hasn't kept the result yet (wait_for_helpers already says it ended): keep it now, as the hook would.
+    if (!isEndedHelper(row.state) && row.runId && isEndedHelper((await this.views.states([row])).get(row.id) ?? row.state)) {
+      await this.helperEnded(row, row.runId).catch((error: unknown) => this.logger.warn(`Helper ${row.taskId}'s result wasn't kept on read: ${String(error)}`));
+      row = await this.helpers.findOneByOrFail({ id: row.id });
+    }
     if (!isEndedHelper(row.state) || !row.result) throw conflict(`${row.taskId} is still working. Use wait_for_helpers.`);
     if (!row.resultReadAt) await this.helpers.update({ id: row.id }, { resultReadAt: new Date() });
     return row.result;
@@ -401,9 +406,25 @@ export class SwarmsService implements OnModuleInit {
   async stopHelper(caller: HelperCaller, input: StopHelperInput): Promise<{ stopped: true; helper: string }> {
     const lead = await this.leadOf(caller);
     const { row } = await this.helperOfCaller(caller, input.helper);
-    if (isEndedHelper(row.state)) throw helperError('ended', `${row.taskId} already ended.`);
+    // Its run may have ended before its hook ran: its state now says so.
+    if (isEndedHelper((await this.views.states([row])).get(row.id) ?? row.state)) throw helperError('ended', `${row.taskId} already ended.`);
     await this.stopHelperRun(row, { kind: 'lead', name: lead.agent.name }, { userId: lead.personId, name: `${lead.agent.name} for ${lead.personName}` });
     return { stopped: true, helper: row.taskId };
+  }
+
+  /**
+   * A run that asks its person with a decision card waits for the answer as a lead waits for its
+   * agents (contracts/agent-swarms.md, "Asking the person"): parked at its turn's end, woken with the
+   * answer. Its swarm (none of its own yet: no helpers) carries that wait. Returns the swarm's id.
+   */
+  async ensureSwarm(caller: HelperCaller): Promise<string> {
+    const lead = await this.leadOf(caller);
+    if (!lead.run) throw invalid('Only a run waits for its person.');
+    const found = await this.swarms.findOneBy({ leadRunId: lead.run.id });
+    if (found) return found.id;
+    const settings = await this.settings.helpers(lead.workspaceId);
+    const limits = limitsFor(settings, { routine: !!lead.routine, routineMaxHelpers: lead.routine ? await this.routineLimits.maxHelpers(lead.routine.routineId) : null });
+    return (await this.newSwarm(lead, limits, lead.run.budget)).id;
   }
 
   // --- scopes --------------------------------------------------------------------------------------

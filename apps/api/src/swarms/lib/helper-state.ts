@@ -72,14 +72,16 @@ export type TurnDecision =
 
 /**
  * The three answers of `turn-ended`: messages for a helper come first; a lead never finishes while
- * its helpers work, so it gets its news now, or parks; anything else finishes.
+ * its helpers work, so it gets its news now, or parks; a run whose decision card waits for its
+ * person (or whose answer is on its way: `cards`) parks too; anything else finishes.
  */
-export function decideTurn(input: { messages: number; helpers: readonly HelperWaitState[] | null; wait: WaitCondition | null }): TurnDecision {
+export function decideTurn(input: { messages: number; helpers: readonly HelperWaitState[] | null; wait: WaitCondition | null; cards?: number }): TurnDecision {
   if (input.messages > 0) return { next: 'messages' };
   const helpers = input.helpers ?? [];
-  if (!helpers.length) return { next: 'finish' };
-  if (wakeDue(input.wait, helpers)) return { next: 'results' };
+  if (helpers.length && wakeDue(input.wait, helpers)) return { next: 'results' };
   if (helpers.some((helper) => isGoingHelper(helper.state))) return { next: 'park' };
+  // Asked its person with a card (contracts/agent-swarms.md, "Asking the person"): their answer wakes it.
+  if ((input.cards ?? 0) > 0) return { next: 'park' };
   return { next: 'finish' };
 }
 

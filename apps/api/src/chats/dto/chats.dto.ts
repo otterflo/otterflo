@@ -220,6 +220,29 @@ export class ChatDto {
 
   @ApiProperty({ description: "The caller may delete it for everyone: its creator, or an owner or admin of its workspace." })
   canDelete: boolean;
+
+  @ApiProperty({
+    type: () => ChatLeadDto,
+    nullable: true,
+    description:
+      'A standing lead (contracts/agent-swarms.md, "A lead that stays"): a chat whose runs started agents or kept a plan file. ' +
+      "Null for any other chat. Its state follows from it and `activeRun`: Needs you, then Waiting on, Working, Idle.",
+  })
+  lead: ChatLeadDto | null;
+}
+
+export class ChatLeadDto {
+  @ApiProperty({ type: String, nullable: true, example: '/My files/plans/Spring launch.md', description: "Its plan file, once its lead wrote it." })
+  plan: string | null;
+
+  @ApiProperty({ example: 2, description: 'Agents its runs started that are going now.' })
+  going: number;
+
+  @ApiProperty({ example: 5, description: 'Agents its runs started, in all.' })
+  total: number;
+
+  @ApiProperty({ example: 1, description: "Cards waiting for the caller: its runs' and its agents'." })
+  needsYou: number;
 }
 
 class AgentDto {

@@ -23,6 +23,9 @@ export function toApprovalDto(approval: Approval, run: Pick<Run, 'kind' | 'chatI
     agent: run ? null : (approval.agent ?? null),
     // A helper's card is grouped under its lead in the Inbox: ApprovalsService fills it in.
     lead: null,
+    // What a start card would start, and a merge card's pull request (contracts/agent-swarms.md, "Approvals", "Asking the person").
+    start: approval.card?.kind === 'start' ? approval.card.start : null,
+    pullRequest: approval.card?.kind === 'ask_to_merge' ? (approval.card.pullRequest ?? null) : null,
   };
 }
 
@@ -42,6 +45,7 @@ export function rowToApproval(row: Record<string, unknown>): Approval {
     expiresAt: row.expires_at ?? null,
     usedAt: row.used_at ?? null,
     plugin: row.plugin ?? null,
+    card: row.card ?? null,
     createdAt: row.created_at,
     runId: row.run_id ?? null,
     connectionId: row.connection_id ?? null,

@@ -28,6 +28,8 @@ export const TOOL_GROUPS = [
   { id: 'secrets', title: 'Use secrets' },
   { id: 'web', title: 'Fetch web pages' },
   { id: 'post', title: 'Post to people' },
+  // Runs that start runs (contracts/agent-swarms.md, "The MCP tools"): screens say "agents", never "helpers".
+  { id: 'helpers', title: 'Start and manage agents' },
 ] as const;
 
 export type ToolGroupId = (typeof TOOL_GROUPS)[number]['id'];
@@ -231,6 +233,44 @@ export const CHAT_TOOLS: readonly ToolInfo[] = [
   { tool: 'delete_chat', title: 'Delete a chat', source: 'otterflo', readOnly: false, group: 'chats' },
 ];
 
+/**
+ * The helper tools (src/swarms/lib/helper-tools.ts, contracts/agent-swarms.md, "The MCP tools"), for
+ * runs that may lead and for local sessions. Starting asks by default (money, sandbox time and tasks
+ * the team sees; Accept edits doesn't cover it, Full access does), and some starts always ask (the
+ * gate's forced asks). Reading runs; messaging and stopping the caller's own helpers run by default
+ * (ALLOW_BY_DEFAULT): a message to a helper that ended starts a run, so it follows `start_helpers`.
+ */
+export const HELPER_TOOLS: readonly ToolInfo[] = [
+  { tool: 'start_helpers', title: 'Start agents', source: 'otterflo', readOnly: false, group: 'helpers' },
+  { tool: 'list_helpers', title: 'List agents', source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'get_helper', title: 'Get an agent', source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'get_helper_result', title: "Get an agent's result", source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'wait_for_helpers', title: 'Wait for agents', source: 'otterflo', readOnly: true, group: 'helpers' },
+  { tool: 'message_helper', title: 'Message an agent', source: 'otterflo', readOnly: false, group: 'helpers' },
+  { tool: 'stop_helper', title: 'Stop an agent', source: 'otterflo', readOnly: false, group: 'helpers' },
+];
+
+/**
+ * Decision cards (src/decision-cards/lib/decision-tools.ts, contracts/agent-swarms.md, "Asking the
+ * person: decision cards"), for runs: asking the person and closing one's own card run by default
+ * (ALLOW_BY_DEFAULT), the card being the ask. `merge_pull_request` is the rule for `ask_to_merge`
+ * (RULE_KEYS): Ask or Off only (ASK_ONLY_TOOLS), since Otterflo never merges on its own; Off refuses
+ * the tool, Ask makes its card.
+ */
+export const DECISION_TOOLS: readonly ToolInfo[] = [
+  { tool: 'ask_person', title: 'Ask the person', source: 'otterflo', readOnly: false, group: 'post' },
+  { tool: 'close_card', title: 'Close a card', source: 'otterflo', readOnly: false, group: 'post' },
+  { tool: 'merge_pull_request', title: 'Merge a pull request', source: 'otterflo', readOnly: false, group: 'git' },
+];
+
+/** Tools whose rule has another key: `ask_to_merge` follows `merge_pull_request`. */
+export const RULE_KEYS: Readonly<Record<string, string>> = { ask_to_merge: 'merge_pull_request' };
+
+/** The rule key a tool's call follows: its own name, or the key it follows (RULE_KEYS). */
+export function ruleKeyOf(tool: string): string {
+  return RULE_KEYS[tool] ?? tool;
+}
+
 export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...OTTERFLO_TOOLS,
   ...FIX_TOOLS,
@@ -246,6 +286,8 @@ export const TOOL_CATALOG: readonly ToolInfo[] = [
   ...DOCUMENT_TOOLS,
   ...GITHUB_TOOLS,
   ...SECRET_TOOLS,
+  ...HELPER_TOOLS,
+  ...DECISION_TOOLS,
 ];
 
 /**
@@ -267,6 +309,12 @@ export const ALLOW_BY_DEFAULT: ReadonlySet<string> = new Set([
   'watch_pull_request',
   // Pins and archives are the person's own lists, which nobody else sees (contracts/product-api.md, "Pin, archive and delete").
   'update_chat',
+  // A lead messages and stops only the helpers it started, and spends nothing (contracts/agent-swarms.md, "The MCP tools").
+  'message_helper',
+  'stop_helper',
+  // A decision card is the ask itself; closing one is the run's own card (contracts/agent-swarms.md, "Asking the person").
+  'ask_person',
+  'close_card',
 ]);
 
 /**
@@ -291,12 +339,13 @@ export const NO_ASK_TOOLS: ReadonlySet<string> = new Set(['webfetch']);
 /**
  * Tools whose rule can only be Ask or Off: secrets in chats ask each time (contracts/secrets.md,
  * "Chats"), and so does deleting a chat for everyone (contracts/product-api.md, "Pin, archive and
- * delete"). With no rule they ask; neither a `*` of Allowed nor a run mode or a connection's Full
- * access opens them, Off holds (ruleForTool), and Always allow counts as Allow once. Runs' rules
- * don't list use_secret: the API applies the rule as it builds the context's `secrets`, and the
- * runner asks for those; runs never get delete_chat.
+ * delete"), and merging a pull request, whose card is the ask (contracts/agent-swarms.md, "Asking
+ * the person": Otterflo never merges on its own). With no rule they ask; neither a `*` of Allowed
+ * nor a run mode or a connection's Full access opens them, Off holds (ruleForTool), and Always
+ * allow counts as Allow once. Runs' rules don't list use_secret: the API applies the rule as it
+ * builds the context's `secrets`, and the runner asks for those; runs never get delete_chat.
  */
-export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret', 'delete_chat']);
+export const ASK_ONLY_TOOLS: ReadonlySet<string> = new Set(['use_secret', 'delete_chat', 'merge_pull_request']);
 
 /**
  * Buttons a person presses, with a rule of their own: Allowed or Off only. Pressing the button is

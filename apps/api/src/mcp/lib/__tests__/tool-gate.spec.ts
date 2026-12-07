@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ToolRuleValue } from '../../../tool-rules/entities/tool-rule.entity.js';
-import { RunToolGate } from '../tool-gate.js';
+import { type CallRules, offUnder, RunToolGate } from '../tool-gate.js';
 
 const WAITING = { content: [{ type: 'text' as const, text: 'waiting' }] };
 
@@ -45,5 +45,88 @@ describe("a run's gate: open_pull_request from its own conversation's branch (co
     expect(await g.check('comment_on_pull_request', false, {})).toEqual(WAITING);
     expect(await g.check('watch_pull_request', false, {})).toBeNull();
     expect(held).toEqual(['comment_on_pull_request']);
+  });
+});
+
+describe("a run's gate: calls whose rule isn't their tool's plain rule (contracts/agent-swarms.md, \"Approvals\")", () => {
+  function ruled(rules: Record<string, ToolRuleValue>, callRules: CallRules) {
+    const held: Array<{ tool: string; card?: unknown }> = [];
+    const approvals = {
+      hold: async ({ tool, card }: { tool: string; card?: unknown }) => {
+        held.push({ tool, card });
+        return WAITING;
+      },
+    };
+    const gate = new RunToolGate({
+      run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
+      rules,
+      approvals: approvals as never,
+      signal: new AbortController().signal,
+      callRules,
+    });
+    return { gate, held };
+  }
+  const card = { title: 'Start 2 agents?', details: 'Up to $3.00.', card: { kind: 'start', start: { helpers: [] }, forced: 'private_context' } };
+
+  it('answers a refusal before anyone is asked', async () => {
+    const refusal = { isError: true, content: [{ type: 'text' as const, text: '/General/x is outside /Engineering.' }], _meta: { otterflo: { error: 'scope_outside' } } };
+    const { gate: g, held } = ruled({ '*': 'allowed' }, async () => ({ refusal }));
+    expect(await g.check('start_helpers', false, {})).toEqual(refusal);
+    expect(held).toEqual([]);
+  });
+
+  it('asks a start that always asks even under Full access, with its own card, and Off still holds', async () => {
+    const always: CallRules = async (tool) => (tool === 'start_helpers' ? { alwaysAsk: true, card } : null);
+    const full = ruled({ '*': 'allowed' }, always);
+    expect(await full.gate.check('start_helpers', false, { helpers: [] })).toEqual(WAITING);
+    expect(full.held).toEqual([{ tool: 'start_helpers', card }]);
+    const off = ruled({ '*': 'allowed', start_helpers: 'off' }, always);
+    expect((await off.gate.check('start_helpers', false, {}))?.isError).toBe(true);
+    expect(off.held).toEqual([]);
+  });
+
+  it("follows another rule for a call: a follow-up run follows start_helpers', a plan file is Allowed", async () => {
+    const rules: CallRules = async (tool, args) => {
+      if (tool === 'message_helper') return { rule: 'ask' };
+      if (tool === 'write_file' && args.path === '/My files/plans/Launch.md') return { rule: 'allowed' };
+      return null;
+    };
+    const { gate: g, held } = ruled({}, rules);
+    expect(await g.check('message_helper', false, { helper: 'DEV-13' })).toEqual(WAITING);
+    expect(await g.check('write_file', false, { path: '/My files/plans/Launch.md' })).toBeNull();
+    expect(await g.check('write_file', false, { path: '/General/notes.md' })).toEqual(WAITING);
+    expect(held.map((entry) => entry.tool)).toEqual(['message_helper', 'write_file']);
+  });
+
+  it("reads ask_to_merge's rule under merge_pull_request: Off refuses and hides it", async () => {
+    expect(offUnder({ merge_pull_request: 'off' }, 'ask_to_merge')).toBe(true);
+    expect(offUnder({ '*': 'off' }, 'ask_to_merge')).toBe(true);
+    expect(offUnder({ ask_to_merge: 'off' }, 'ask_to_merge')).toBe(false);
+    const { gate: g } = ruled({ merge_pull_request: 'off' }, async () => null);
+    expect(g.isOff('ask_to_merge')).toBe(true);
+    // Without its card's rule, its key's Ask holds the call, as any Ask does.
+    const asks = ruled({}, async () => null);
+    expect(await asks.gate.check('ask_to_merge', false, {})).toEqual(WAITING);
+  });
+
+  it('tells who allowed a held call, with that call\'s own arguments', async () => {
+    const heard: Array<[string, Record<string, unknown>, unknown]> = [];
+    const approvals = {
+      hold: async (input: { onAllowed?: (answered: { by: string; approvalId: string }) => void }) => {
+        input.onAllowed?.({ by: 'u-1', approvalId: 'a-1' });
+        return null;
+      },
+    };
+    const gate = new RunToolGate({
+      run: { id: 'r-1', workspaceId: 'w-1', startedBy: 'u-1', agentName: 'Claude Code', harness: 'claude-code' },
+      rules: {},
+      approvals: approvals as never,
+      signal: new AbortController().signal,
+      onAnswered: (tool, args, answered) => heard.push([tool, args, answered]),
+    });
+    const args = { helpers: [] };
+    expect(await gate.check('start_helpers', false, args)).toBeNull();
+    expect(heard).toEqual([['start_helpers', args, { by: 'u-1', approvalId: 'a-1' }]]);
+    expect(heard[0]![1]).toBe(args);
   });
 });

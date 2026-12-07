@@ -121,6 +121,14 @@ describe('MCP task tools (e2e)', () => {
       'run_plugin_api',
       'get_instructions',
       'update_instructions',
+      // contracts/agent-swarms.md, "The MCP tools".
+      'start_helpers',
+      'list_helpers',
+      'get_helper',
+      'get_helper_result',
+      'wait_for_helpers',
+      'message_helper',
+      'stop_helper',
       'check_approval',
     ]);
     const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
