@@ -25,6 +25,7 @@ import {
   tooLargeMessage,
 } from '../lib/task-paths.js';
 import { TaskChangeHooks } from './task-change-hooks.js';
+import { TaskRemovals } from './task-removals.js';
 import { TaskStorageService, type TaskStorage } from './task-storage.js';
 
 /** A storage change event (contracts/change-events.md), as the index reads it. */
@@ -302,6 +303,7 @@ export class TaskIndexService {
     private readonly storage: TaskStorageService,
     private readonly teams: TeamsService,
     private readonly changeHooks: TaskChangeHooks,
+    private readonly removals: TaskRemovals,
   ) {}
 
   // --- writes --------------------------------------------------------------------------------
@@ -503,6 +505,30 @@ export class TaskIndexService {
     await this.dataSource.query(`DELETE FROM project_index WHERE file_node_id = ANY($1::uuid[])`, [nodeIds]);
   }
 
+  /**
+   * Files someone deleted: the tasks whose IDs no other file holds are gone, and the runs going on
+   * them stop first (TaskRemovals; contracts/agent-swarms.md, "Stopping"), then the files' rows go.
+   * Stopping before forgetting the rows means a stop that fails fails the event, which is applied again.
+   */
+  private async filesDeleted(workspaceId: string, nodeIds: string[], by: Author | null): Promise<void> {
+    if (!nodeIds.length) return;
+    await this.removals.removed({ workspaceId, taskIds: await this.goneWith(workspaceId, nodeIds), by });
+    await this.removeFiles(nodeIds);
+  }
+
+  /** The task IDs these files' rows hold that no other file's row does: their tasks go with the files. */
+  private async goneWith(workspaceId: string, nodeIds: string[]): Promise<string[]> {
+    if (!nodeIds.length) return [];
+    const rows: Array<{ task_id: string }> = await this.dataSource.query(
+      `SELECT DISTINCT t.task_id FROM task_index t
+       WHERE t.workspace_id = $1 AND t.node_id = ANY($2::uuid[]) AND t.task_id IS NOT NULL
+         AND NOT EXISTS (SELECT 1 FROM task_index o WHERE o.workspace_id = t.workspace_id AND o.task_id = t.task_id AND NOT (o.node_id = ANY($2::uuid[])))
+       ORDER BY t.task_id`,
+      [workspaceId, nodeIds],
+    );
+    return rows.map((row) => row.task_id);
+  }
+
   /** Records a new path for a file whose content didn't change (a rename or a move). */
   private async movePath(node: Pick<FileRef, 'nodeId' | 'path' | 'parentId' | 'rootId'>, seq: number | null): Promise<void> {
     if (isTaskPath(node.path)) await this.moveTaskRows([node], seq);
@@ -661,12 +687,12 @@ export class TaskIndexService {
         if (event.kind === 'rename' || event.kind === 'move' || event.kind === 'restore') {
           await this.reconcile(event.workspaceId, event.rootId, event.nodeId, seq);
         }
-        if (event.kind === 'delete') await this.folderDeleted(event.workspaceId, event.rootId, event.path, seq);
+        if (event.kind === 'delete') await this.folderDeleted(event.workspaceId, event.rootId, event.path, seq, event.by ?? null);
         return;
       }
       if (seq !== null && (await this.appliedSince(event.nodeId, seq))) return;
       if (event.kind === 'delete') {
-        await this.removeFile(event.nodeId);
+        await this.filesDeleted(event.workspaceId, [event.nodeId], event.by ?? null);
         return;
       }
       if (!isIndexedPath(event.path)) {
@@ -745,10 +771,17 @@ export class TaskIndexService {
    * reconciled, and only the rows under the path that aren't its files go. Otherwise every row
    * under the path goes.
    */
-  async folderDeleted(workspaceId: string, rootId: string, folderPath: string, seq: number | null = null): Promise<void> {
+  async folderDeleted(workspaceId: string, rootId: string, folderPath: string, seq: number | null = null, by: Author | null = null): Promise<void> {
     const storage = await this.storage.forIndex(workspaceId, rootId);
     const live = await storage.files.resolve(folderPath);
     const keep = live?.kind === 'folder' && live.rootId === rootId ? await this.reconcile(workspaceId, rootId, live.id, seq) : [];
+    // The tasks whose files went with it stop their runs first, as a deleted task file's do.
+    const going: Array<{ node_id: string }> = await this.dataSource.query(
+      `SELECT node_id FROM task_index WHERE workspace_id = $1 AND root_id = $2 AND starts_with(lower(path), $3 || '/')
+         AND ($4::bigint IS NULL OR event_seq IS NULL OR event_seq < $4::bigint) AND NOT (node_id = ANY($5::uuid[]))`,
+      [workspaceId, rootId, folderPath.toLowerCase(), seq, keep],
+    );
+    await this.removals.removed({ workspaceId, taskIds: await this.goneWith(workspaceId, going.map((row) => row.node_id)), by });
     await this.removeUnder(workspaceId, rootId, folderPath, seq, keep);
   }
 
