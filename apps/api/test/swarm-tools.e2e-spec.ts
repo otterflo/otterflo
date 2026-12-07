@@ -441,9 +441,10 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     expect(checked.content[0]!.text).toBe(`There's no approval card ${approvalId} of yours to wait on here.`);
     await alex.agent.post(`/v1/approvals/${approvalId}`).send({ decision: 'allow_once' }).expect(200);
 
-    // wait_for_helpers holds until the helper is done.
+    // wait_for_helpers holds until the helper is done. Here its run ends a moment before its hook keeps the result
+    // (the run's row says finished, no hook yet): the wait reads the run, and get_helper_result keeps the result on read.
     const waiting = json(local, 'wait_for_helpers', { swarm: answer.swarm.id, helpers: [helper.helper] });
-    await emit(helper.run.id, 'run.finished', { status: 'finished', summary: 'Wrote it.', usage: ZERO, changedFiles: [] });
+    await t.db.query(`UPDATE "runs" SET "status" = 'finished', "finished_at" = now(), "summary" = 'Wrote it.' WHERE "id" = $1`, [helper.run.id]);
     expect(await waiting).toMatchObject({ status: 'done', going: [], ended: [{ helper: helper.helper, state: 'finished' }] });
     expect(await json(local, 'get_helper_result', { helper: helper.helper })).toMatchObject({ status: 'finished', summary: 'Wrote it.' });
   });

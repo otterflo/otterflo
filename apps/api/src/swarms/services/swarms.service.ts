@@ -307,7 +307,12 @@ export class SwarmsService implements OnModuleInit {
 
   /** `get_helper_result`: what it brought back, once it ended. Reading it counts as using what it used ("Results flow back"). */
   async result(caller: HelperCaller, helper: string): Promise<HelperResult> {
-    const { row } = await this.helperOfCaller(caller, helper);
+    let { row } = await this.helperOfCaller(caller, helper);
+    // Its run ended a moment ago and its hook hasn't kept the result yet (wait_for_helpers already says it ended): keep it now, as the hook would.
+    if (!isEndedHelper(row.state) && row.runId && isEndedHelper((await this.views.states([row])).get(row.id) ?? row.state)) {
+      await this.helperEnded(row, row.runId).catch((error: unknown) => this.logger.warn(`Helper ${row.taskId}'s result wasn't kept on read: ${String(error)}`));
+      row = await this.helpers.findOneByOrFail({ id: row.id });
+    }
     if (!isEndedHelper(row.state) || !row.result) throw conflict(`${row.taskId} is still working. Use wait_for_helpers.`);
     if (!row.resultReadAt) await this.helpers.update({ id: row.id }, { resultReadAt: new Date() });
     return row.result;
