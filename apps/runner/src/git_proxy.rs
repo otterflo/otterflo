@@ -2123,4 +2123,39 @@ mod tests {
         );
         assert_eq!(relative_path("/Design/app", "/Engineering"), None);
     }
+
+    /// contracts/agent-swarms.md, "Repos": a helper's push is checked by the names git keeps, as
+    /// they are. A folder named " src" (or "\tsrc") is not `src`, so it never comes into the scope.
+    /// A push of several commits lists each commit's names whole: nothing comes between them.
+    #[tokio::test]
+    async fn a_pushs_files_are_checked_by_their_names_as_git_keeps_them() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new("pushed-names");
+        let base = sh(
+            &dir.0,
+            "git init -q -b main . && mkdir -p src/pricing && echo a > src/pricing/a.ts && git add -A && git commit -q -m one && git rev-parse HEAD",
+        )
+        .await;
+        let new = sh(
+            &dir.0,
+            "echo d > src/pricing/b.ts && git add -A && git commit -q -m two && mkdir -p ' src/pricing' \"$(printf '\\tsrc')/pricing\" && echo b > ' src/pricing/x.ts' && echo c > \"$(printf '\\tsrc')/pricing/y.ts\" && git add -A && git commit -q -m three && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &new, &[base]).await.unwrap();
+        assert_eq!(
+            files,
+            vec![
+                "\tsrc/pricing/y.ts".to_string(),
+                " src/pricing/x.ts".to_string(),
+                "src/pricing/b.ts".to_string(),
+            ]
+        );
+        let refused = outside_scope(&files, &["src/pricing".to_string()]).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: \tsrc/pricing/y.ts,  src/pricing/x.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+    }
 }
