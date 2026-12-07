@@ -493,7 +493,7 @@ export class PushApprovalRequestDto {
   @ApiProperty({
     required: false,
     type: [String],
-    description: `A helper's push only: every file the push's own commits change, as the proxy checked them against its scope (never the branch's diff), at most ${PUSHED_FILES.max} of them. Missing for a helper's push: refused.`,
+    description: `A helper's push only: every file the push's own commits change, a merge commit's with what it changes itself, as the proxy checked them against its scope (never the branch's diff), at most ${PUSHED_FILES.max} of them. Missing for a helper's push: refused.`,
   })
   @IsOptional()
   @IsArray()

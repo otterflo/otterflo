@@ -424,7 +424,8 @@ export class ChatsService {
    * Adds a message from the caller and moves the chat's `updatedAt` forward: its creator, or a
    * member with reply access. When an agent answers in this chat (named in the message, the
    * chat's agent, or the workspace's default), it also starts a run that acts for the caller;
-   * the message's `runId` names it. One run at a time per chat.
+   * the message's `runId` names it. One run at a time per chat: a lead waiting for the agents it
+   * started wakes with its own person's message, sent signed in; anyone else's answers `409`.
    */
   async postMessage(actor: Actor, chatId: string, input: CreateMessageDto, options: { cardAnswer?: boolean } = {}): Promise<MessageDto> {
     const { chat, access } = await this.find(actor, chatId);
@@ -441,9 +442,12 @@ export class ChatsService {
       // Two messages sent at once take turns here, so only one starts a run; so does a deletion.
       const locked = await tx.findOne(Chat, { where: { id: chat.id }, lock: { mode: 'pessimistic_write' } });
       if (!locked || locked.deletedAt) throw notFound('Chat not found.');
-      // A lead waiting for the agents it started takes the message, and wakes with it.
+      // A lead waiting for the agents it started takes the message, and wakes with it: its own
+      // person's, sent signed in, only. It acts with their access, accounts and budget, so anyone
+      // else, and any API key or agent, finds the chat busy, as with a run at work
+      // (contracts/agent-swarms.md, "Waiting and waking").
       const going = await this.runs.goingInChat(chat.id, tx);
-      const waiting = going?.status === 'waiting_helpers' ? going : null;
+      const waiting = going?.status === 'waiting_helpers' && going.startedBy === actor.userId && isSignedIn(actor) ? going : null;
       if (agentId && going && !waiting) {
         throw conflict('The agent is still working on the last message. Wait for it to finish, or stop it.');
       }
