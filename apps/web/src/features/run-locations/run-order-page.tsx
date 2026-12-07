@@ -11,6 +11,7 @@ import { canManageWorkspace } from "@/features/settings/permissions";
 import { LoadError, SettingsCard, SettingsPage, SettingsRow, SettingsSection, SkeletonRows } from "@/features/settings/settings-page";
 import { useRunners } from "@/features/runners/api";
 import { useMyMacs } from "@/features/runners/macs-api";
+import { installCommand } from "@/features/runners/setup-commands";
 import type { Runner } from "@/features/runners/types";
 import { placesQuery, runLocationSettingsQuery, runOrderQuery, usePatchRunLocationSettings, usePutRunOrder, useRunnerMembers } from "./api";
 import { PlaceMark } from "./place-picker";
@@ -194,7 +195,7 @@ function OptionSelect({
 /** The person's own servers: how each is, and how to add one. */
 function ServersSection({ workspaceId }: { workspaceId: string }) {
   const { servers, loaded } = useMyMacs(workspaceId);
-  const install = `curl -fsSL ${window.location.origin}/install/runner | sh`;
+  const install = installCommand(window.location.origin);
   return (
     <SettingsSection title="Your servers" count={servers.length || undefined}>
       {!loaded ? (

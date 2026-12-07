@@ -100,6 +100,15 @@ pub fn valid_role(name: &str) -> bool {
         && name.len() <= 63
 }
 
+/// Why a host on a private network is refused (contracts/data-sources.md, `ALLOW_PRIVATE_SOURCES`),
+/// and the way that works: a runner on that network, which reaches it and dials out. The web app
+/// knows the refusal by its first two sentences (apps/web/src/features/sources/private-host.ts).
+fn private_refusal(host: &str) -> String {
+    format!(
+        "{host} is on a private network. This server doesn't allow sources on private networks: run the Otterflo runner on a machine that can reach the database, and connect it from there."
+    )
+}
+
 fn unreachable(message: impl Into<String>) -> ReplyError {
     ReplyError::new(ErrorCode::Unreachable, message)
 }
@@ -256,9 +265,7 @@ impl Postgres {
                 .iter()
                 .any(|address| crate::endpoints::is_private(*address))
         {
-            return Err(unreachable(format!(
-                "{host} is on a private network. This server doesn't allow sources on private networks."
-            )));
+            return Err(unreachable(private_refusal(host)));
         }
         Ok(first.to_string())
     }
@@ -837,6 +844,45 @@ mod tests {
     use super::super::protocol::ColumnRule;
     use super::*;
     use std::collections::BTreeMap;
+
+    fn connection(host: &str) -> Connection {
+        Connection {
+            host: host.into(),
+            port: 5432,
+            database: "prod".into(),
+            user: "otterflo_reader".into(),
+            password: None,
+            ssl_mode: SslMode::Prefer,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_private_host_is_refused_with_the_way_that_works() {
+        let off = Postgres::new(false);
+        for host in ["10.0.0.5", "192.168.1.20", "[::1]"] {
+            let error = off.address(&connection(host)).await.unwrap_err();
+            assert_eq!(error.code, ErrorCode::Unreachable);
+            let shown = host.trim_start_matches('[').trim_end_matches(']');
+            assert_eq!(
+                error.message,
+                format!(
+                    "{shown} is on a private network. This server doesn't allow sources on private networks: run the Otterflo runner on a machine that can reach the database, and connect it from there."
+                )
+            );
+        }
+        // A public address passes, and with private sources on, any host does, as it was typed.
+        assert_eq!(
+            off.address(&connection("203.0.113.10")).await.unwrap(),
+            "203.0.113.10"
+        );
+        assert_eq!(
+            Postgres::new(true)
+                .address(&connection("db.internal"))
+                .await
+                .unwrap(),
+            "db.internal"
+        );
+    }
 
     #[test]
     fn values_keep_their_json_kind() {

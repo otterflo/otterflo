@@ -350,6 +350,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/halftone",
         component: lazyRouteComponent(() => import("./routes/dev/halftone-gallery"), "HalftoneGallery"),
       }),
+      // Connect Postgres on hosted and self-hosted, one state a load (features/sources/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/connect-postgres",
+        component: lazyRouteComponent(() => import("@/features/sources/dev-gallery"), "ConnectPostgresGallery"),
+      }),
       // Files Home (W139) with made-up files and changes, every state (features/files/home/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

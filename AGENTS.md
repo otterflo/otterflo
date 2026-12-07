@@ -7,6 +7,7 @@ Notes for coding agents working in this repository. The [README](README.md) list
 - [docs/development.md](docs/development.md): running the stack, ports, environment variables, the code layout and the rules for this repository.
 - [docs/architecture.md](docs/architecture.md): which service owns what.
 - Specs: the wire contracts between the services and their clients live in the team's private `otterflo-cloud` repository, in `specs/`. When you change an API, update its spec there too. A code comment that cites `contracts/<name>` means `specs/<name>` there.
+- [docs/guide](docs/guide/README.md): the user guide, for people who use Otterflo. Help › Docs opens it. When you change a screen it describes, update the page.
 
 ## Code layout
 
