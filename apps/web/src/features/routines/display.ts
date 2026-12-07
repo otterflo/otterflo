@@ -19,6 +19,20 @@ const ACTIVE_RUN = new Set(["queued", "running", "waiting_approval"]);
 
 export const isRunActive = (status: string | null | undefined) => Boolean(status && ACTIVE_RUN.has(status));
 
+/**
+ * The run a routine's header shows as going: the active-runs list's, else the newest of its firings'
+ * runs that is active, each read as the page last fetched it on its own. A run that ended there
+ * (stopped, failed) never shows as running because the active-runs list hasn't caught up.
+ */
+export function goingRun(active: Run | null, recent: ReadonlyArray<Run | undefined>, byId: ReadonlyMap<string, Run>): Run | null {
+  for (const run of [active, ...recent]) {
+    if (!run) continue;
+    const fresh = byId.get(run.id) ?? run;
+    if (isRunActive(fresh.status)) return fresh;
+  }
+  return null;
+}
+
 // The list ----------------------------------------------------------------------------------
 
 /** Active first, then paused, each by name. */

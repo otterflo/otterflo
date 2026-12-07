@@ -57,6 +57,12 @@ describe('slices', () => {
     const team = budget({ spentCents: 9_950.5 });
     const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Acme', limitCents: 1_000_000 });
     expect(planGrant({ budgets: [team, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100 })).toEqual({ grantedCents: 49 });
+    // While another run holds money in it: half of the 49.50 left (contracts/spend.md, "Sizing holds"), never less than the call's floor.
+    const shared = { ...team, spentCents: 9_900.5, heldCents: 50 };
+    expect(planGrant({ budgets: [shared, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100 })).toEqual({ grantedCents: 24 });
+    expect(planGrant({ budgets: [shared, workspace], runRemainingCents: 500, minCents: 40, wantCents: 100 })).toEqual({ grantedCents: 40 });
+    // What the run holds itself isn't another run's.
+    expect(planGrant({ budgets: [shared, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100, runHeldCents: 50 })).toEqual({ grantedCents: 49 });
     // No budget: only the run's own limit.
     expect(planGrant({ budgets: [], runRemainingCents: 500, minCents: 30, wantCents: 100 })).toEqual({ grantedCents: 100 });
     expect(planGrant({ budgets: [], runRemainingCents: 60, minCents: 30, wantCents: 100 })).toEqual({ grantedCents: 60 });
@@ -68,8 +74,33 @@ describe('slices', () => {
     const team = budget({ spentCents: 9_990 });
     const person = budget({ budgetId: 'b-3', scope: 'person', subjectId: 'u-1', name: 'Alex Morgan', spentCents: 9_995 });
     const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Acme', limitCents: 1_000_000 });
-    expect(planGrant({ budgets: [team, person, workspace], runRemainingCents: 500, minCents: 20, wantCents: 100 })).toEqual({ refused: person });
-    expect(planGrant({ budgets: [workspace], runRemainingCents: 10, minCents: 20, wantCents: 100 })).toEqual({ refused: 'run' });
+    expect(planGrant({ budgets: [team, person, workspace], runRemainingCents: 500, minCents: 20, wantCents: 100 })).toEqual({ refused: person, retryable: false });
+    expect(planGrant({ budgets: [workspace], runRemainingCents: 10, minCents: 20, wantCents: 100 })).toEqual({ refused: 'run', retryable: false });
+  });
+
+  it("shares a small allowance between runs going at once instead of letting the first take it", () => {
+    // The QA's $5 included allowance: each call's worst case is $1.57, its floor $0.34.
+    let held = 0;
+    const grants: number[] = [];
+    for (let run = 0; run < 4; run++) {
+      const allowance = budget({ budgetId: 'included:month', scope: 'workspace', limitCents: 500, heldCents: held });
+      const grant = planGrant({ budgets: [allowance], runRemainingCents: 500, minCents: 34, wantCents: 157 });
+      expect(grant).toHaveProperty('grantedCents');
+      grants.push((grant as { grantedCents: number }).grantedCents);
+      held += grants.at(-1)!;
+    }
+    expect(grants).toEqual([157, 157, 93, 46]);
+    expect(held).toBeLessThanOrEqual(500);
+  });
+
+  it("says a refusal is retryable when only other runs' holds stand in the way", () => {
+    const allowance = budget({ budgetId: 'included:month', scope: 'workspace', limitCents: 500, spentCents: 100, heldCents: 380 });
+    expect(planGrant({ budgets: [allowance], runRemainingCents: 500, minCents: 34, wantCents: 157, runHeldCents: 0 })).toEqual({ refused: allowance, retryable: true });
+    // What this run holds itself doesn't come back to it.
+    expect(planGrant({ budgets: [allowance], runRemainingCents: 500, minCents: 34, wantCents: 157, runHeldCents: 380 })).toEqual({ refused: allowance, retryable: false });
+    // Spent is spent.
+    const spent = budget({ limitCents: 500, spentCents: 480, heldCents: 10 });
+    expect(planGrant({ budgets: [spent], runRemainingCents: 500, minCents: 34, wantCents: 157 })).toEqual({ refused: spent, retryable: false });
   });
 
   it('names the narrowest budget when several have as little left', () => {

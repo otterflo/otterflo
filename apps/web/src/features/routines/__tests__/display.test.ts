@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { workingWord } from "@/features/chats/working-words";
 import {
+  goingRun,
   canResume,
   canTakeOver,
   deliveryStatus,
@@ -23,6 +24,7 @@ import {
   whenLabel,
 } from "../display";
 import type { Firing, Routine } from "../types";
+import type { Run } from "@/features/tasks/types";
 
 const base = {
   id: "r",
@@ -221,5 +223,22 @@ describe("paused routines", () => {
     expect(canTakeOver(routine({ name: "a" }), { userId: "u2", role: "admin" })).toBe(true);
     expect(canTakeOver(routine({ name: "a" }), { userId: "u1", role: "owner" })).toBe(false);
     expect(canTakeOver(routine({ name: "a" }), { userId: "u2", role: "member" })).toBe(false);
+  });
+});
+
+describe("the header's run", () => {
+  const run = (id: string, status: string) => ({ id, status }) as unknown as Run;
+
+  it("never shows a run as running once the page read it ended", () => {
+    // The active-runs list still has it; its own read says it stopped.
+    const stale = run("r-1", "running");
+    expect(goingRun(stale, [], new Map([["r-1", run("r-1", "stopped")]]))).toBeNull();
+    expect(goingRun(stale, [run("r-1", "stopped")], new Map([["r-1", run("r-1", "stopped")]]))).toBeNull();
+  });
+
+  it("shows the active run, read fresh, else the newest active firing run", () => {
+    expect(goingRun(run("r-1", "queued"), [], new Map([["r-1", run("r-1", "running")]]))?.status).toBe("running");
+    expect(goingRun(null, [undefined, run("r-2", "waiting_approval"), run("r-3", "running")], new Map())?.id).toBe("r-2");
+    expect(goingRun(null, [run("r-4", "finished")], new Map())).toBeNull();
   });
 });

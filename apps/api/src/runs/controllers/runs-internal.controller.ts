@@ -6,8 +6,8 @@ import { Public } from '../../auth/decorators/public.decorator.js';
 import { InjectEnv } from '../../config/config.module.js';
 import type { Env } from '../../config/lib/env.js';
 import { AppError, unauthorized } from '../../common/lib/errors.js';
-import { BorrowSpendDto } from '../../spend/dto/spend.dto.js';
-import { type BorrowResult, LedgerService } from '../../spend/services/ledger.service.js';
+import { BorrowSpendDto, ReleaseSpendDto } from '../../spend/dto/spend.dto.js';
+import { type BorrowResult, LedgerService, type ReleaseResult } from '../../spend/services/ledger.service.js';
 import { type ExpiredApproval, type RunContext, RunsService } from '../services/runs.service.js';
 import { RunStorageService } from '../services/run-storage.service.js';
 
@@ -72,6 +72,14 @@ export class RunsInternalController {
   borrow(@Req() req: Request, @Param('runId') runId: string, @Body() body: BorrowSpendDto): Promise<BorrowResult> {
     this.checkServiceToken(req);
     return this.ledger.borrow(runId, body);
+  }
+
+  /** The model proxy gives back what an idle run holds (contracts/spend.md, "Giving back"). */
+  @Post(':runId/spend/release')
+  @HttpCode(200)
+  release(@Req() req: Request, @Param('runId') runId: string, @Body() body: ReleaseSpendDto): Promise<ReleaseResult> {
+    this.checkServiceToken(req);
+    return this.ledger.release(runId, body);
   }
 
   private checkServiceToken(req: Request): void {

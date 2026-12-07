@@ -73,6 +73,7 @@ import {
   firingOutcome,
   firingTab,
   firingTabCounts,
+  goingRun,
   isRunActive,
   pausedText,
   rowTime,
@@ -187,11 +188,20 @@ function RoutineView({ routine }: { routine: Routine }) {
   const activeRun = active.get(routine.id) ?? null;
   const activeIds = useMemo(() => new Set(withRuns.filter((firing) => isRunActive(firing.run?.status)).map((firing) => firing.run!.id)), [withRuns]);
   const runs = useRuns(
-    thisMonth.slice(0, 50).map((firing) => firing.run!.id).concat(withRuns.slice(0, 10).map((firing) => firing.run!.id)),
-    activeIds,
+    thisMonth
+      .slice(0, 50)
+      .map((firing) => firing.run!.id)
+      .concat(withRuns.slice(0, 10).map((firing) => firing.run!.id))
+      .concat(activeRun ? [activeRun.id] : []),
+    activeRun ? new Set([...activeIds, activeRun.id]) : activeIds,
   );
   const monthCost = thisMonth.reduce((sum, firing) => sum + (runs.get(firing.run!.id)?.usage.costCents ?? 0), 0);
-  const running = activeRun ?? withRuns.map((firing) => runs.get(firing.run!.id)).find((run) => run && isRunActive(run.status)) ?? null;
+  // Read fresh: a run that ended never shows as running beside its Stopped row.
+  const running = goingRun(
+    activeRun,
+    withRuns.map((firing) => runs.get(firing.run!.id)),
+    runs,
+  );
   // A routine with lanes: its lanes' runs going now (contracts/routines.md, "Results").
   const lanesRunning = routine.lanes.length ? list.flatMap((firing) => firing.results ?? []).filter((result) => result.lane && result.state === "running").length : 0;
 

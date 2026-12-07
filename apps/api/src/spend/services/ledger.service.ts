@@ -8,11 +8,12 @@ import type { Env } from '../../config/lib/env.js';
 import { type IncludedModels, includedModelsFrom, includedPriced } from '../../model-providers/lib/included-models.js';
 import { isUuid } from '../../common/lib/ids.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
-import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, startRefusal, subjectsOf } from '../lib/budget-math.js';
+import { bindingBudget, cents, dollars, isSpent, monthKey, monthOf, planGrant, refusalMessage, refusalSummary, remaining, startRefusal, subjectsOf } from '../lib/budget-math.js';
+import { callFloorCents, MIN_CALL_CENTS } from '../lib/call-floor.js';
 import { type CustomPrice, hasPrice } from '../lib/prices.js';
 import { withAllowances } from '../lib/spend-requests.js';
 import { spendError } from '../lib/spend-errors.js';
-import { fitSlices, parkOf, type PoolRow, poolRefusal, poolRoom, settledHelperUse } from '../lib/pools.js';
+import { fitSlices, parkOf, type PoolRow, poolRefusal, poolRoom, releaseOf, settledHelperUse } from '../lib/pools.js';
 import type { BudgetRef, BudgetScope, BudgetState, Subject } from '../lib/spend-types.js';
 import { BudgetNoticesService } from './budget-notices.service.js';
 import { ModelPricesService } from './model-prices.service.js';
@@ -31,6 +32,14 @@ export interface RunCharge {
   included?: boolean;
   /** A helper's lead: the run whose pool reserved its slice (contracts/spend.md, "Runs that start runs"). */
   parentRunId?: string | null;
+  /** What one model call of its model may cost at the least (`callFloorCents`), as `checkStart` found it. */
+  floorCents?: number;
+}
+
+/** What a start must have room for besides a cent (contracts/spend.md, "Sizing holds"). */
+export interface StartNeed {
+  /** A routine's lane: every budget and included cap needs this many model calls left, or the lane waits. */
+  fundCalls?: number;
 }
 
 export interface BorrowInput {
@@ -40,6 +49,19 @@ export interface BorrowInput {
   minCents: number;
   /** What it asks for: at least a slice. */
   wantCents: number;
+}
+
+export interface ReleaseInput {
+  /** The run's spend so far, in cents. */
+  spentCents: number;
+  /** What its calls in flight reserved: kept borrowed. */
+  keepCents: number;
+}
+
+export interface ReleaseResult {
+  releasedCents: number;
+  borrowedCents: number;
+  heldCents: number;
 }
 
 export interface BorrowResult {
@@ -262,11 +284,14 @@ export class LedgerService {
    * its owners its `budget_spent` item. `cloudPrices`: Otterflo Cloud's prices, which price every
    * model of a run on the cloud's models.
    */
-  async checkStart(workspaceId: string, charge: RunCharge, models: RunModel[], cloudPrices: CustomPrice[] = []): Promise<void> {
-    if (!charge.money) return;
-    if (charge.included) await this.checkIncluded(workspaceId, charge, models);
+  async checkStart(workspaceId: string, charge: RunCharge, models: RunModel[], cloudPrices: CustomPrice[] = [], need: StartNeed = {}): Promise<number> {
+    const floor = models[0] ? await this.callFloor(workspaceId, models[0], charge, cloudPrices) : MIN_CALL_CENTS;
+    if (!charge.money) return floor;
+    // A lane needs a model call for each lane run going and itself; any other start a cent (contracts/spend.md, "Sizing holds").
+    const needCents = need.fundCalls ? floor * Math.max(1, need.fundCalls) : 0;
+    if (charge.included) await this.checkIncluded(workspaceId, charge, models, needCents, floor);
     const budgets = await this.budgetsFor(workspaceId, charge.month, charge);
-    if (!budgets.length) return;
+    if (!budgets.length) return floor;
     for (const model of models) {
       const own = await this.prices.forProvider(workspaceId, model.provider);
       const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
@@ -283,9 +308,15 @@ export class LedgerService {
     // A run an owner or admin allowed sees its budgets' limits plus the allowance.
     const allowance = this.allowanceFor(workspaceId, charge.userId);
     const stretched = withAllowances(budgets, new Map(allowance ? allowance.budgetIds.map((id) => [id, allowance.extraCents]) : []));
-    const spentIds = new Set(stretched.filter(isSpent).map((budget) => budget.budgetId));
+    const short = (budget: BudgetState) => (needCents ? remaining(budget) < needCents : isSpent(budget));
+    const spentIds = new Set(stretched.filter(short).map((budget) => budget.budgetId));
     const spent = budgets.filter((budget) => spentIds.has(budget.budgetId));
-    if (!spent.length) return;
+    if (!spent.length) return floor;
+    // Short only of what runs going now hold: the lane waits for them, nothing is spent.
+    if (needCents && stretched.filter(short).every((budget) => cents(budget.limitCents - budget.spentCents) >= floor)) {
+      const budget = bindingBudget(spent, needCents) ?? spent[0]!;
+      throw spendError('budget_spent', startRefusal(budget, charge.month), 403, { budget: budgetRef(budget), month: monthKey(charge.month), retryable: true });
+    }
     const budget = bindingBudget(spent, 1) ?? spent[0]!;
     const probe = this.probe.getStore();
     if (probe) {
@@ -294,7 +325,7 @@ export class LedgerService {
         spent: [budget, ...spent.filter((other) => other.budgetId !== budget.budgetId)].map((spentBudget) => budgetRef(spentBudget)),
         month: charge.month,
       };
-      return;
+      return floor;
     }
     await this.notices.reached(workspaceId, charge.month, [budget], budget.budgetId);
     throw spendError('budget_spent', startRefusal(budget, charge.month), 403, {
@@ -306,6 +337,17 @@ export class LedgerService {
       // The person can ask to go over it: POST /v1/workspaces/:id/spend/requests.
       requestable: true,
     });
+  }
+
+  /**
+   * What one model call of `model` may cost at the least (contracts/spend.md, "Sizing holds"), at
+   * the prices its run pays: the cloud's, the runner's table, then the operator's (included) or the
+   * workspace's own.
+   */
+  async callFloor(workspaceId: string, model: RunModel, charge: Pick<RunCharge, 'included'>, cloudPrices: CustomPrice[] = []): Promise<number> {
+    const own = await this.prices.forProvider(workspaceId, model.provider);
+    const custom = charge.included && this.included ? [...own, ...this.included.prices] : own;
+    return callFloorCents(model, { custom, cloud: cloudPrices });
   }
 
   /**
@@ -346,7 +388,7 @@ export class LedgerService {
    * workspace's monthly allowance and the deployment's daily cap must have money left. Not
    * requestable: nobody in the workspace can raise either.
    */
-  private async checkIncluded(workspaceId: string, charge: RunCharge, models: RunModel[]): Promise<void> {
+  private async checkIncluded(workspaceId: string, charge: RunCharge, models: RunModel[], needCents = 0, floorCents = 0): Promise<void> {
     const included = this.included;
     if (!included) return;
     for (const model of models) {
@@ -364,8 +406,10 @@ export class LedgerService {
     for (const limit of ['month', 'day'] as const) {
       const { spent, held } = state[limit];
       const limitCents = limit === 'month' ? included.monthlyCents : included.dailyCents;
-      if (spent + held >= limitCents) {
-        throw spendError('included_spent', INCLUDED_MESSAGES[limit].message, 403, { limit, limitCents, spentCents: spent, heldCents: held });
+      if (spent + held >= limitCents || (needCents && limitCents - spent - held < needCents)) {
+        // A lane short only of what runs going hold waits for them (contracts/spend.md, "Sizing holds").
+        const retryable = needCents > 0 && limitCents - spent >= floorCents;
+        throw spendError('included_spent', INCLUDED_MESSAGES[limit].message, 403, { limit, limitCents, spentCents: spent, heldCents: held, ...(needCents ? { retryable } : {}) });
       }
     }
   }
@@ -495,9 +539,12 @@ export class LedgerService {
         runRemainingCents: poolRoom({ ...poolOf(run), spentCents: spent, heldCents: runHeld }),
         minCents: input.minCents,
         wantCents: input.wantCents,
+        runHeldCents: runHeld,
       });
       const granted = 'grantedCents' in plan ? plan.grantedCents : 0;
       const refused = 'refused' in plan ? plan.refused : null;
+      // Short only while other runs hold the money: nothing is recorded, and the runner asks again (contracts/spend.md, "Sizing holds").
+      const retryable = 'refused' in plan && plan.retryable;
 
       await this.addToTotals(tx, run.workspace_id, month, subjects, delta, granted - fromHeld);
       if (run.included && this.included) await this.addToIncluded(tx, run.workspace_id, month, includedDay, delta, granted - fromHeld);
@@ -510,18 +557,18 @@ export class LedgerService {
           delta,
           fromHeld,
           granted,
-          refused && refused !== 'run' && !isIncludedCap(refused.budgetId) ? JSON.stringify({ budget: budgetRef(refused), at: new Date().toISOString() }) : null,
+          refused && !retryable && refused !== 'run' && !isIncludedCap(refused.budgetId) ? JSON.stringify({ budget: budgetRef(refused), at: new Date().toISOString() }) : null,
         ],
       );
       const after = budgets.map((budget) => ({ ...budget, heldCents: cents(budget.heldCents + granted) }));
-      return { run, month, delta, granted, refused, after, borrowed: cents(num(run.borrowed_cents) + granted), held: cents(runHeld + granted) };
+      return { run, month, delta, granted, refused, retryable, after, borrowed: cents(num(run.borrowed_cents) + granted), held: cents(runHeld + granted) };
     });
 
-    const { run, month, refused } = outcome;
-    // The included caps aren't budgets anyone owns: no Inbox items for them.
+    const { run, month, refused, retryable } = outcome;
+    // The included caps aren't budgets anyone owns: no Inbox items for them. A refusal that waits on others' holds isn't one.
     const after = outcome.after.filter((budget) => !isIncludedCap(budget.budgetId));
-    if (outcome.delta > 0 || (refused && (refused === 'run' || !isIncludedCap(refused.budgetId)))) {
-      const refusedId = refused && refused !== 'run' && !isIncludedCap(refused.budgetId) ? refused.budgetId : undefined;
+    if (outcome.delta > 0 || (refused && !retryable && (refused === 'run' || !isIncludedCap(refused.budgetId)))) {
+      const refusedId = refused && !retryable && refused !== 'run' && !isIncludedCap(refused.budgetId) ? refused.budgetId : undefined;
       await this.notices.reached(run.workspace_id, month, after, refusedId);
     }
     if (refused && refused !== 'run' && isIncludedCap(refused.budgetId)) {
@@ -533,6 +580,7 @@ export class LedgerService {
         spentCents: state.spentCents,
         heldCents: state.heldCents,
         summary: INCLUDED_MESSAGES[limit].summary,
+        retryable,
       });
     }
     if (refused === 'run') {
@@ -542,6 +590,7 @@ export class LedgerService {
         month: monthKey(month),
         limitCents: run.limit_cents,
         summary: words.summary,
+        retryable: false,
       });
     }
     if (refused) {
@@ -553,9 +602,47 @@ export class LedgerService {
         spentCents: state.spentCents,
         heldCents: state.heldCents,
         summary: refusalSummary(state, month),
+        retryable,
       });
     }
     return { grantedCents: outcome.granted, borrowedCents: outcome.borrowed, heldCents: outcome.held };
+  }
+
+  /**
+   * Gives back what a run holds and won't use now (contracts/spend.md, "Slices", "Giving back"):
+   * moves what it reports spent from held to spent, as a borrow does, then lets go of everything it
+   * borrowed beyond `spentCents + keepCents` (what its calls in flight reserved), in every budget
+   * and included cap. The runner calls it while the run is idle, so a run between calls holds nothing.
+   */
+  async release(runId: string, input: ReleaseInput): Promise<ReleaseResult> {
+    if (!isUuid(runId)) throw notFound('Run not found.');
+    return this.dataSource.transaction(async (tx) => {
+      const run = await this.lockRun(tx, runId);
+      if (!run.money) throw invalid("This run is on its person's own plan, so it holds no money.");
+      const plan = releaseOf(
+        { borrowedCents: num(run.borrowed_cents), spentCents: num(run.spent_cents), heldCents: num(run.held_cents) },
+        input.spentCents,
+        input.keepCents,
+      );
+      if (plan.deltaCents > 0 || plan.releasedCents > 0) {
+        const subjects = subjectsOf({ workspaceId: run.workspace_id, userId: run.user_id, teamId: run.team_id });
+        await this.lockTotals(tx, run.workspace_id, run.month, subjects);
+        // Spend reported moves from held to spent; what goes back leaves held.
+        await this.addToTotals(tx, run.workspace_id, run.month, subjects, plan.deltaCents, -(plan.fromHeldCents + plan.releasedCents));
+        if (run.included && this.included) {
+          const day = run.included_day ?? dayOf(new Date());
+          await this.lockIncluded(tx, run.workspace_id, run.month, day);
+          await this.addToIncluded(tx, run.workspace_id, run.month, day, plan.deltaCents, -(plan.fromHeldCents + plan.releasedCents));
+        }
+      }
+      await tx.query(`UPDATE "run_spend" SET "spent_cents" = $2, "held_cents" = $3, "borrowed_cents" = $4 WHERE "run_id" = $1`, [
+        runId,
+        plan.spentCents,
+        plan.heldCents,
+        plan.borrowedCents,
+      ]);
+      return { releasedCents: plan.releasedCents, borrowedCents: plan.borrowedCents, heldCents: plan.heldCents };
+    });
   }
 
   /**

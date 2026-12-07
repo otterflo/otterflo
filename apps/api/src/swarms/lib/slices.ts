@@ -5,6 +5,12 @@ import type { RunBudget } from '../../runs/lib/run-types.js';
 import { dollars } from '../../spend/lib/budget-math.js';
 import type { HelperSlice, HelperSpent } from './swarm-types.js';
 
+/** What one model call of a helper's model may cost at the least (`callFloorCents`), and the model, for the message. */
+export interface CallFloor {
+  cents: number;
+  model: string;
+}
+
 /** What a lead's pool holds now. */
 export interface PoolState {
   /** The lead's budget: its run's `budget`, or a local agent's pool. */
@@ -60,15 +66,20 @@ export interface SliceProblem {
 export function planSlices(
   pool: PoolState,
   asked: ReadonlyArray<Partial<RunBudget> | undefined>,
-  options: { money: boolean | readonly boolean[]; who?: 'run' | 'pool' } = { money: true },
+  options: { money: boolean | readonly boolean[]; who?: 'run' | 'pool'; calls?: ReadonlyArray<CallFloor | null> } = { money: true },
 ): { slices: HelperSlice[] } | { problem: SliceProblem } {
   const left = poolLeft(pool);
   const reserve = leadReserve(pool.budget, left);
   const pays = (index: number) => (typeof options.money === 'boolean' ? options.money : options.money[index] !== false);
   const money = asked.some((_, index) => pays(index));
+  // A helper's slice holds at least one model call of its model (contracts/spend.md, "Sizing holds").
+  const callOf = (index: number): CallFloor | null => {
+    const call = options.calls?.[index];
+    return call && call.cents > MIN_SLICE.costCents ? call : null;
+  };
   const dims = [
-    { key: 'maxCostCents' as const, spent: 'costCents' as const, min: money ? MIN_SLICE.costCents : 0, on: money, applies: pays },
-    { key: 'maxMinutes' as const, spent: 'minutes' as const, min: MIN_SLICE.minutes, on: true, applies: () => true },
+    { key: 'maxCostCents' as const, spent: 'costCents' as const, min: (index: number) => callOf(index)?.cents ?? MIN_SLICE.costCents, on: money, applies: pays },
+    { key: 'maxMinutes' as const, spent: 'minutes' as const, min: () => MIN_SLICE.minutes, on: true, applies: () => true },
   ];
   const slices: HelperSlice[] = asked.map(() => ({ maxCostCents: 0, maxMinutes: 0 }));
   // What the message says is left for helpers: past the lead's reserve in each dimension default shares come into.
@@ -93,14 +104,19 @@ export function planSlices(
         open.push(index);
         continue;
       }
-      if (!Number.isFinite(value) || value < dim.min) return problem(tooSmall({ money }));
+      if (!Number.isFinite(value) || value < dim.min(index)) return problem(tooSmall({ money, call: callOf(index) }));
       slices[index]![dim.key] = Math.floor(value);
       explicit += Math.floor(value);
     }
     if (explicit > left[dim.spent]) return problem();
     if (!open.length) continue;
     const share = Math.floor((left[dim.spent] - reserve[dim.spent] - explicit) / open.length);
-    if (share < dim.min || share < 1) return problem();
+    const least = Math.max(...open.map((index) => dim.min(index)));
+    if (share < least || share < 1) {
+      // Short of a model call each: say so, so the lead starts fewer instead of agents that stop at once.
+      const call = dim.key === 'maxCostCents' ? open.map(callOf).find((found) => found?.cents === least) : null;
+      return call ? problem(perCall(forHelpers, call, options.who)) : problem();
+    }
     for (const index of open) slices[index]![dim.key] = share;
   }
   return { slices };
@@ -113,10 +129,16 @@ function refusal(left: HelperSpent, options: { money: boolean; who?: 'run' | 'po
     : `This run has ${what} left for the agents it starts. Start fewer, or give each one less.`;
 }
 
-function tooSmall(options: { money: boolean }): string {
+function tooSmall(options: { money: boolean; call?: CallFloor | null }): string {
+  if (options.call) return `Give each agent at least ${dollars(options.call.cents)} (one model call on ${options.call.model}) and ${MIN_SLICE.minutes} minutes.`;
   return options.money
     ? `Give each agent at least ${dollars(MIN_SLICE.costCents)} and ${MIN_SLICE.minutes} minutes.`
     : `Give each agent at least ${MIN_SLICE.minutes} minutes.`;
+}
+
+function perCall(left: HelperSpent, call: CallFloor, who?: 'run' | 'pool'): string {
+  const start = who === 'pool' ? `Your pool has ${dollars(left.costCents)} left for the agents you start` : `This run has ${dollars(left.costCents)} left for the agents it starts`;
+  return `${start}, and each needs at least ${dollars(call.cents)} for one model call on ${call.model}. Start fewer.`;
 }
 
 /** "6 minutes", "1 minute". */

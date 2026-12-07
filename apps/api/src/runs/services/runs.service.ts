@@ -215,6 +215,12 @@ export interface StartRunInput {
   myFiles?: boolean;
   /** A helper's place in its tree: the run that started it, the top lead, its depth and its swarm (contracts/agent-swarms.md). */
   tree?: RunTree | null;
+  /**
+   * A routine's lane: its budgets must have this many model calls left (its routine's lane runs
+   * going and itself), else it waits (contracts/spend.md, "Sizing holds"; `budget_spent` or
+   * `included_spent` with `retryable`).
+   */
+  fundCalls?: number;
 }
 
 /** A run that was checked and filled in with the workspace's defaults, ready to save, with who it charges. */
@@ -518,7 +524,7 @@ export class RunsService {
     // A fix run works on the fast model alone (contracts/agent-runs.md, "Fix with agent").
     const runModel = input.fast ? { provider: fast.provider, id: fast.id } : model;
     const models = fast.id === runModel.id ? [runModel] : [runModel, fast];
-    await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : []);
+    charge.floorCents = await this.ledger.checkStart(input.workspaceId, charge, models, onCloud ? await this.providers.cloudPricesFor() : [], { fundCalls: input.fundCalls });
     return {
       workspaceId: input.workspaceId,
       kind: input.kind,
