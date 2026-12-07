@@ -66,6 +66,8 @@ export function useDesignPresence(nodeId: string, selection: { artboard: string 
   const [people, setPeople] = useState<DesignPersonMark[]>([]);
   const local = useRef<DesignState>({ pointer: null, selection: [], artboard: null });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // The room the pointer's timer publishes to: the one held now, never one let go of.
+  const held = useRef<PresenceRoom | null>(null);
 
   useEffect(() => {
     if (!session) return;
@@ -78,13 +80,18 @@ export function useDesignPresence(nodeId: string, selection: { artboard: string 
     void loading.then((room) => {
       if (canceled) return;
       next = room;
+      held.current = room;
       setRoom(room);
       room.awareness.on("change", update);
       update();
     });
     return () => {
       canceled = true;
+      // A pointer update still waiting goes with the room: left set, the timer would stop every
+      // pointer update after it.
       if (timer.current) clearTimeout(timer.current);
+      timer.current = null;
+      held.current = null;
       if (next) {
         next.awareness.off("change", update);
         next.awareness.setLocalStateField("design", null);
@@ -118,7 +125,7 @@ export function useDesignPresence(nodeId: string, selection: { artboard: string 
       if (!room || timer.current) return;
       timer.current = setTimeout(() => {
         timer.current = null;
-        room.awareness.setLocalStateField("design", local.current);
+        held.current?.awareness.setLocalStateField("design", local.current);
       }, POINTER_MS);
     },
     [room, selection.artboard],

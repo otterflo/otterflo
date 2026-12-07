@@ -1,5 +1,6 @@
 import { updateYFragment, yXmlFragmentToProseMirrorRootNode } from "@tiptap/y-tiptap";
 import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
 import { createPageKit } from "@/features/files/editor/page/extensions";
 import { FakeFiles, FakeLiveServer, type FakeIdentity } from "@/lib/live/fake-server";
 import { LiveClient } from "@/lib/live/live-client";
@@ -373,5 +374,89 @@ describe("awareness in a page room", () => {
     await until(() => alex.room.getPeople().some((each) => each.userId === "u_sam"), "Sam at Alex's");
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(sam.room.getPeople().some((each) => each.userId === "u_alex")).toBe(false);
+  });
+});
+
+/** A caret in a block of the page, as a Yjs relative position (what an editor's caret keeps). */
+function caretIn(room: PageRoom, block: number, offset: number): Y.RelativePosition {
+  const element = room.fragment.get(block) as Y.XmlElement;
+  const content = element.get(0);
+  return content instanceof Y.XmlText ? Y.createRelativePositionFromTypeIndex(content, offset) : Y.createRelativePositionFromTypeIndex(element, 0);
+}
+
+/** Types at a caret, as an editor does: into the text where the caret is, nowhere else. */
+function typeAt(room: PageRoom, caret: Y.RelativePosition, typed: string): void {
+  const at = Y.createAbsolutePositionFromRelativePosition(caret, room.doc);
+  if (!at) throw new Error("The caret's line is gone");
+  room.doc.transact(() => {
+    if (at.type instanceof Y.XmlText) {
+      at.type.insert(at.index, typed);
+      return;
+    }
+    // An empty line: its text starts with what's typed.
+    const line = at.type as Y.XmlElement;
+    line.insert(0, [new Y.XmlText(typed)]);
+  }, "typing");
+}
+
+/** Which block of the page a caret is in now, or -1 when its line went. */
+function blockOf(room: PageRoom, caret: Y.RelativePosition): number {
+  const at = Y.createAbsolutePositionFromRelativePosition(caret, room.doc);
+  if (!at) return -1;
+  let type: Y.AbstractType<unknown> | null = at.type;
+  while (type && type.parent !== room.fragment) type = type.parent as Y.AbstractType<unknown> | null;
+  if (!type || type._item?.deleted) return -1;
+  return room.fragment.toArray().indexOf(type as Y.XmlElement);
+}
+
+describe("people typing in different places while an outside version merges in", () => {
+  const PAGE = ["# Notes", "First line.", "Second line."].join("\n\n") + "\n";
+
+  it("keeps a caret on an empty line on that line, and both people's typing where they typed", async () => {
+    const { files, join } = setup();
+    files.write(NODE, PAGE, ALEX);
+    const alex = join("token-alex", "tab-alex-0101");
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const sam = join("token-sam", "tab-sam-00101");
+    await until(() => phase(sam.room) === "ready", "Sam's room");
+    // Sam presses Enter after the second line and waits on the new, empty line 3.
+    sam.room.doc.transact(() => sam.room.fragment.insert(3, [new Y.XmlElement("paragraph")]), "typing");
+    await until(() => alex.room.fragment.length === 4, "Sam's new line at Alex's");
+    const samCaret = caretIn(sam.room, 3, 0);
+    const alexCaret = caretIn(alex.room, 1, "First line.".length);
+    typeAt(alex.room, alexCaret, " Alex wa");
+    await until(() => textOf(sam.room, PAGE).includes("Alex wa"), "Alex's typing at Sam's");
+    // An agent renames the heading meanwhile: the writer merges it into the live page.
+    files.write(NODE, PAGE.replace("# Notes", "# Notes from Claude Code"), AGENT);
+    await until(() => textOf(alex.room, PAGE).includes("from Claude Code") && textOf(sam.room, PAGE).includes("from Claude Code"), "the merge on both pages");
+    // Nobody's caret moved: Sam is still on line 3, Alex on line 1.
+    expect(blockOf(sam.room, samCaret)).toBe(3);
+    expect(blockOf(alex.room, alexCaret)).toBe(1);
+    typeAt(alex.room, alexCaret, "s here.");
+    typeAt(sam.room, samCaret, "Sam too.");
+    const expected = ["# Notes from Claude Code", "First line. Alex was here.", "Second line.", "Sam too."].join("\n\n") + "\n";
+    await until(() => textOf(alex.room, PAGE) === expected && textOf(sam.room, PAGE) === expected, "both people's typing on both pages");
+  });
+
+  it("keeps a caret in a line the outside version changed, when it also added a line above it", async () => {
+    const { files, join } = setup();
+    files.write(NODE, PAGE, ALEX);
+    const alex = join("token-alex", "tab-alex-0102");
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const sam = join("token-sam", "tab-sam-00102");
+    await until(() => phase(sam.room) === "ready", "Sam's room");
+    const samCaret = caretIn(sam.room, 1, "First".length);
+    const alexCaret = caretIn(alex.room, 2, "Second line.".length);
+    typeAt(alex.room, alexCaret, " Alex was here.");
+    await until(() => textOf(sam.room, PAGE).includes("Alex was here"), "Alex's typing at Sam's");
+    // The agent adds a line above the first line and rewords the first line.
+    files.write(NODE, ["# Notes", "An intro from Claude Code.", "First line, reworded.", "Second line."].join("\n\n") + "\n", AGENT);
+    await until(() => textOf(sam.room, PAGE).includes("reworded") && textOf(alex.room, PAGE).includes("reworded"), "the merge on both pages");
+    // Sam's caret stays in the first line (now the reworded one, below the intro); Alex's in the second.
+    expect(blockOf(sam.room, samCaret)).toBe(2);
+    expect(blockOf(alex.room, alexCaret)).toBe(3);
+    typeAt(sam.room, samCaret, " (Sam)");
+    const expected = ["# Notes", "An intro from Claude Code.", "First (Sam) line, reworded.", "Second line. Alex was here."].join("\n\n") + "\n";
+    await until(() => textOf(alex.room, PAGE) === expected && textOf(sam.room, PAGE) === expected, "Sam's typing in the reworded line on both pages");
   });
 });
