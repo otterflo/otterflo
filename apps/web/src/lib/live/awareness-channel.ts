@@ -77,8 +77,18 @@ export class AwarenessChannel {
     this.#timer = null;
     if (!this.#connected || this.#pending.size === 0) return;
     const clients = [...this.#pending];
-    this.#pending.clear();
     this.#lastSent = Date.now();
-    this.#send(awarenessProtocol.encodeAwarenessUpdate(this.awareness, clients));
+    if (this.#send(awarenessProtocol.encodeAwarenessUpdate(this.awareness, clients))) {
+      this.#pending.clear();
+      return;
+    }
+    // Over the socket's awareness budget (or between sockets): again shortly.
+    this.#timer = setTimeout(() => this.#flush(), this.#throttleMs);
+  }
+
+  /** The tab's session in its awareness state: the server drops entries that name another. */
+  setSession(session: string | null): void {
+    const state = this.awareness.getLocalState();
+    if (state && state.session !== session) this.awareness.setLocalStateField("session", session);
   }
 }

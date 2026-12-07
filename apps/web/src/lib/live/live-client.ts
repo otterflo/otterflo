@@ -1,6 +1,7 @@
 import type { StorageTokenSource } from "@/lib/storage/client";
 import type { StorageCredentials } from "@/lib/storage/token-manager";
 import {
+  CHANNEL_AWARENESS,
   cleanView,
   decodeFrame,
   encodeFrame,
@@ -100,6 +101,9 @@ export interface LiveClientOptions {
 /** A connection that lasted this long and then got 4401 simply outlived its token. */
 const TOKEN_LIFETIME_HINT_MS = 5_000;
 
+/** Awareness frames a second, across rooms: under the server's 20. */
+const AWARENESS_PER_SECOND = 18;
+
 export class LiveClient {
   readonly #tokens: LiveTokenSource;
   readonly #tab: string;
@@ -138,6 +142,8 @@ export class LiveClient {
   #viewTimer: ReturnType<typeof setTimeout> | null = null;
   #unsubscribeTokens: (() => void) | null = null;
   #freshToken: string | null = null;
+  #awarenessTokens = AWARENESS_PER_SECOND;
+  #awarenessAt = 0;
   #presence: { state: PresenceState; view: ClientView } = { state: "active", view: { activity: "files" } };
   #sentPresence: string | null = null;
   readonly #rooms = new Map<string, RoomListener>();
@@ -253,10 +259,15 @@ export class LiveClient {
     }
   }
 
-  /** Sends a binary frame for a room when welcomed; false when it couldn't. */
+  /**
+   * Sends a binary frame for a room when welcomed; false when it couldn't. Awareness frames share
+   * a budget of 18 a second across rooms (the server allows 20): past it, false, and the room's
+   * awareness tries again a moment later.
+   */
   sendFrame(channel: LiveChannel, node: string, payload: Uint8Array): boolean {
     const socket = this.#socket;
     if (!socket || !this.#welcomed) return false;
+    if (channel === CHANNEL_AWARENESS && !this.#takeAwarenessToken()) return false;
     const frame = encodeFrame(channel, node, payload);
     if (!frame) return false;
     try {
@@ -265,6 +276,15 @@ export class LiveClient {
     } catch {
       return false;
     }
+  }
+
+  #takeAwarenessToken(): boolean {
+    const now = this.#now();
+    this.#awarenessTokens = Math.min(AWARENESS_PER_SECOND, this.#awarenessTokens + ((now - this.#awarenessAt) / 1_000) * AWARENESS_PER_SECOND);
+    this.#awarenessAt = now;
+    if (this.#awarenessTokens < 1) return false;
+    this.#awarenessTokens -= 1;
+    return true;
   }
 
   async #connect(): Promise<void> {

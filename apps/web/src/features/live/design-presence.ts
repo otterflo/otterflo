@@ -29,6 +29,8 @@ interface DesignState {
 }
 
 const POINTER_MS = 50;
+/** Selected layers shared at most: an awareness entry stays well under the server's 16 KiB. */
+const MAX_SELECTION = 200;
 
 const isPoint = (value: unknown): value is { x: number; y: number } =>
   typeof value === "object" && value !== null && Number.isFinite((value as { x?: unknown }).x) && Number.isFinite((value as { y?: unknown }).y);
@@ -106,7 +108,7 @@ export function useDesignPresence(nodeId: string, selection: { artboard: string 
   const oids = selection.oids.join("\u0000");
   useEffect(() => {
     if (!room) return;
-    local.current = { ...local.current, selection: [...selection.oids], artboard: selection.artboard ?? local.current.artboard };
+    local.current = { ...local.current, selection: selection.oids.slice(0, MAX_SELECTION), artboard: selection.artboard ?? local.current.artboard };
     room.awareness.setLocalStateField("design", local.current);
   }, [room, selection.artboard, oids]);
 

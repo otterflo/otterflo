@@ -813,17 +813,21 @@ export class FakeLiveServer {
       const client = decoding.readVarUint(decoder);
       const clock = decoding.readVarUint(decoder);
       const state = decoding.readVarString(decoder);
-      // A session may only update the client ids it introduced.
+      // A session may only update the client ids it introduced, at most 4 in a room, each entry at most 16 KiB.
       const owner = [...room.members.entries()].find(([, each]) => each.clients.has(client))?.[0];
       if (owner && owner !== session.id) continue;
+      if (!owner && member.clients.size >= 4) continue;
+      if (state.length > 16 * 1024) continue;
       let parsed: unknown = null;
       try {
         parsed = JSON.parse(state);
       } catch {
         continue;
       }
-      // Each entry's user must be its session's.
-      if (parsed !== null && (parsed as { user?: { userId?: unknown } }).user?.userId !== session.identity.userId) continue;
+      // Each entry's user must be its session's, and its `session`, when it names one, the session itself.
+      const entry = parsed as { user?: { userId?: unknown }; session?: unknown } | null;
+      if (entry !== null && entry.user?.userId !== session.identity.userId) continue;
+      if (entry !== null && entry.session != null && entry.session !== session.id) continue;
       member.clients.set(client, clock);
       kept.push({ client, clock, state });
     }

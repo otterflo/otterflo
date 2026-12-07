@@ -348,3 +348,30 @@ describe("page rooms with the server's later rules", () => {
     expect(room).toMatchObject({ generation: null });
   });
 });
+
+describe("awareness in a page room", () => {
+  it("shows each person to the others, under the session the server gave them", async () => {
+    const { join } = setup();
+    const alex = join("token-alex", "tab-alex-0016");
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const sam = join("token-sam", "tab-sam-00016");
+    await until(() => phase(sam.room) === "ready", "Sam's room");
+    alex.room.setUser({ userId: "u_alex", name: "Alex Morgan", color: "#86198F", session: alex.client.session });
+    sam.room.setUser({ userId: "u_sam", name: "Sam Taylor", color: "#2563EB", session: sam.client.session });
+    await until(() => alex.room.getPeople().some((each) => each.userId === "u_sam") && sam.room.getPeople().some((each) => each.userId === "u_alex"), "each other");
+    expect(sam.room.getPeople().find((each) => each.userId === "u_alex")).toMatchObject({ name: "Alex Morgan", color: "#86198F", session: alex.client.session });
+  });
+
+  it("is dropped by the server when it names another session", async () => {
+    const { join } = setup();
+    const alex = join("token-alex", "tab-alex-0017");
+    await until(() => phase(alex.room) === "ready", "Alex's room");
+    const sam = join("token-sam", "tab-sam-00017");
+    await until(() => phase(sam.room) === "ready", "Sam's room");
+    sam.room.setUser({ userId: "u_sam", name: "Sam Taylor", color: "#2563EB", session: sam.client.session });
+    alex.room.setUser({ userId: "u_alex", name: "Alex Morgan", color: "#86198F", session: "s_someone_else" });
+    await until(() => alex.room.getPeople().some((each) => each.userId === "u_sam"), "Sam at Alex's");
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(sam.room.getPeople().some((each) => each.userId === "u_alex")).toBe(false);
+  });
+});

@@ -12,7 +12,7 @@ import { CHANNEL_AWARENESS, type LiveChannel, type RoomServerMessage } from "./p
 
 export type PresenceRoomStatus = "joining" | "joined" | "closed";
 
-type RoomClient = Pick<LiveClient, "openRoom" | "send" | "sendFrame">;
+type RoomClient = Pick<LiveClient, "openRoom" | "send" | "sendFrame" | "session">;
 
 export class PresenceRoom implements RoomListener {
   readonly node: string;
@@ -46,7 +46,10 @@ export class PresenceRoom implements RoomListener {
   onMessage(message: RoomServerMessage): void {
     if (message.t === "room") {
       // Sent again when this session's access changes: the same room, still joined.
-      if (this.#status !== "joined") this.#channel.connected();
+      if (this.#status !== "joined") {
+        this.#channel.setSession(this.#client.session);
+        this.#channel.connected();
+      }
       this.#retries = 0;
       this.#setStatus("joined");
     } else if (message.t === "error" && message.code === "unavailable" && this.#status === "joining") {

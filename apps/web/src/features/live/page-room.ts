@@ -88,7 +88,7 @@ export interface RoomPerson {
   head: unknown;
 }
 
-export type PageRoomClient = Pick<LiveClient, "openRoom" | "send" | "sendFrame">;
+export type PageRoomClient = Pick<LiveClient, "openRoom" | "send" | "sendFrame" | "session">;
 
 export interface PageRoomOptions {
   client: PageRoomClient;
@@ -486,7 +486,11 @@ export class PageRoom implements RoomListener {
     }
     this.#roomDirty = message.dirty;
     this.#update({ generation, version, readOnly: message.readOnly, closedBy: null });
-    if (afterJoin) this.#channel.connected();
+    if (afterJoin) {
+      // The session this socket has now (a reconnect after 30 s is a new one): entries naming another are dropped.
+      this.#channel.setSession(this.#client.session);
+      this.#channel.connected();
+    }
     if (message.role === "seed") {
       // Asked to seed (once per job: a repeated `room` doesn't start a second build).
       if (phase !== "seeding") {
@@ -697,6 +701,10 @@ export class PageRoom implements RoomListener {
         const baseContent = contentOf(baseText, this.body);
         const ours = this.#text.serialize(this.pageDoc(), baseContent);
         const merged = mergePages(baseContent, contentOf(theirsText, this.body), ours, kit);
+        // Local edits still waiting go first: the merge may build on them, and the room refuses an
+        // update that depends on changes it doesn't have.
+        this.#clearTimer("outbox");
+        this.#sendOutbox();
         const update = this.#applyContent(merged, MERGE, outside.version);
         if (!this.#client.send({ t: "merged", node: this.node, generation, version: outside.version, update: updateToBase64(update) })) return;
         this.#update({ version: outside.version });

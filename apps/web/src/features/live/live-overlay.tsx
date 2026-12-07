@@ -1,12 +1,14 @@
-import { useMatches, useNavigate } from "@tanstack/react-router";
+import { useMatches, useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { env } from "@/env";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { at, idFromSlug } from "@/lib/links";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
 import { activeActivityId } from "@/shell/activity";
+import { isDesignNode } from "@/features/files/display-name";
 import { useFilesState } from "@/features/files/files-store";
+import { isHome } from "@/features/files/home/home-tab";
 import { isCodeTab } from "@/features/github/format";
 import { isTableTab } from "@/features/sources/table-tab";
 import { isMapTab } from "@/features/workspace-map/map-tab";
@@ -64,14 +66,20 @@ export function LiveOverlay() {
   return <FollowFrame />;
 }
 
-/** The shell activity open in this tab and, in Files, the file in its active tab. */
+/**
+ * The shell activity open in this tab and the file open in it: in Files, the active tab's file;
+ * in Design, the design open full width (`/design/{name}-{id}`).
+ */
 function useViewReporter(session: LiveSession | null) {
   const { workspace } = useActiveWorkspace();
   const matches = useMatches();
+  const params = useParams({ strict: false }) as { design?: string };
   const activity = activeActivityId(matches) ?? "";
   const files = useFilesState(workspace.id);
   const active = files.tabs.active;
-  const node = activity === "files" && active && !isTableTab(active) && !isMapTab(active) && !isCodeTab(active) ? active : null;
+  const fileNode = activity === "files" && active && !isTableTab(active) && !isMapTab(active) && !isCodeTab(active) && !isHome(active) ? active : null;
+  const designNode = activity === "design" ? (idFromSlug(params.design) ?? null) : null;
+  const node = fileNode ?? designNode;
   useEffect(() => {
     session?.setView({ activity, node });
   }, [session, activity, node]);
@@ -91,8 +99,12 @@ function useFollowing(session: LiveSession | null) {
     if (!session) return;
     session.setOpener(({ place }) => {
       if (place.node) {
-        const node = getNode(treeRef.current, place.node);
-        if (node) void navigate(at.file({ id: node.id, name: node.name }));
+        const state = treeRef.current;
+        const node = getNode(state, place.node);
+        if (!node) return;
+        // A design opens full width in Design when that's where they have it; a file, in Files.
+        if (isDesignNode(node, state) && place.activity === "design") void navigate(at.design({ id: node.id, name: node.name }));
+        else void navigate(at.file({ id: node.id, name: node.name }));
         return;
       }
       const path = ACTIVITIES[place.activity]?.path;
