@@ -56,10 +56,13 @@ describe('slices', () => {
   it('grants the most that fits in every budget and in the run, in whole cents', () => {
     const team = budget({ spentCents: 9_950.5 });
     const workspace = budget({ budgetId: 'b-2', scope: 'workspace', subjectId: 'w-1', name: 'Acme', limitCents: 1_000_000 });
-    // 49.50 left: half of it, so runs going at once share what is left (contracts/spend.md, "Sizing holds").
-    expect(planGrant({ budgets: [team, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100 })).toEqual({ grantedCents: 24 });
-    // Never less than the call's floor while that fits.
-    expect(planGrant({ budgets: [team, workspace], runRemainingCents: 500, minCents: 40, wantCents: 100 })).toEqual({ grantedCents: 40 });
+    expect(planGrant({ budgets: [team, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100 })).toEqual({ grantedCents: 49 });
+    // While another run holds money in it: half of the 49.50 left (contracts/spend.md, "Sizing holds"), never less than the call's floor.
+    const shared = { ...team, spentCents: 9_900.5, heldCents: 50 };
+    expect(planGrant({ budgets: [shared, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100 })).toEqual({ grantedCents: 24 });
+    expect(planGrant({ budgets: [shared, workspace], runRemainingCents: 500, minCents: 40, wantCents: 100 })).toEqual({ grantedCents: 40 });
+    // What the run holds itself isn't another run's.
+    expect(planGrant({ budgets: [shared, workspace], runRemainingCents: 500, minCents: 10, wantCents: 100, runHeldCents: 50 })).toEqual({ grantedCents: 49 });
     // No budget: only the run's own limit.
     expect(planGrant({ budgets: [], runRemainingCents: 500, minCents: 30, wantCents: 100 })).toEqual({ grantedCents: 100 });
     expect(planGrant({ budgets: [], runRemainingCents: 60, minCents: 30, wantCents: 100 })).toEqual({ grantedCents: 60 });

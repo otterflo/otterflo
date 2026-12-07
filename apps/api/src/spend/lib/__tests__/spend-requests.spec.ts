@@ -37,9 +37,7 @@ describe('withAllowances', () => {
 
   it('lets an allowed run borrow up to the allowance past a spent budget, and no more', () => {
     const budgets = withAllowances([marketing, acme], new Map([['b-team', 500]]));
-    // Half of what is left at a time (contracts/spend.md, "Sizing holds"), and all of it for a call that needs it.
-    expect(planGrant({ budgets, runRemainingCents: 2_000, minCents: 1, wantCents: 800 })).toEqual({ grantedCents: 250 });
-    expect(planGrant({ budgets, runRemainingCents: 2_000, minCents: 500, wantCents: 800 })).toEqual({ grantedCents: 500 });
+    expect(planGrant({ budgets, runRemainingCents: 2_000, minCents: 1, wantCents: 800 })).toEqual({ grantedCents: 500 });
     const after = withAllowances([{ ...marketing, heldCents: 500 }, acme], new Map([['b-team', 500]]));
     const refused = planGrant({ budgets: after, runRemainingCents: 1_500, minCents: 1, wantCents: 100 });
     expect('refused' in refused && refused.refused !== 'run' && refused.refused.budgetId).toBe('b-team');

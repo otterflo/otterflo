@@ -89,8 +89,12 @@ describe('holds sized to a $5 included allowance (e2e)', () => {
     return runId;
   };
 
+  /** The deployment's day before this suite: the day's cap is shared by every suite's workspaces, so it is put back after. */
+  let dayBefore: Array<{ day: string; spent: string; held: string }> = [];
+
   beforeAll(async () => {
     t = await startTestApp({ env: { ROUTINE_JITTER_SECONDS: '0' } });
+    dayBefore = (await t.db.query(`SELECT "day"::text AS "day", "spent_cents" AS "spent", "held_cents" AS "held" FROM "included_spend_daily"`)).rows;
     // The ticks below look at every workspace: only this suite's routines take part.
     await t.db.query(`UPDATE "routines" SET "state" = 'paused' WHERE "state" = 'active'`);
     alex = await t.signUp('Alex Morgan');
@@ -106,6 +110,11 @@ describe('holds sized to a $5 included allowance (e2e)', () => {
   });
   afterAll(async () => {
     await t?.db.query(`UPDATE "routines" SET "state" = 'paused'`).catch(() => undefined);
+    // Later suites cap the deployment's day low: what this one spent there leaves with it.
+    await t?.db.query(`DELETE FROM "included_spend_daily"`).catch(() => undefined);
+    for (const row of dayBefore) {
+      await t?.db.query(`INSERT INTO "included_spend_daily" ("day", "spent_cents", "held_cents") VALUES ($1, $2, $3)`, [row.day, row.spent, row.held]).catch(() => undefined);
+    }
     await t?.close();
   });
 
