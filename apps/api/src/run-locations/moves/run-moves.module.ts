@@ -4,6 +4,7 @@ import { ModelProvidersModule } from '../../model-providers/model-providers.modu
 import { RunsModule } from '../../runs/runs.module.js';
 import { SessionsModule } from '../../sessions/sessions.module.js';
 import { SpendModule } from '../../spend/spend.module.js';
+import { SwarmsModule } from '../../swarms/swarms.module.js';
 import { WorkspacesModule } from '../../workspaces/workspaces.module.js';
 import { RunLocationsModule } from '../run-locations.module.js';
 import { RunMovesController } from './controllers/run-moves.controller.js';
@@ -17,7 +18,7 @@ import { RunReroutesService } from './services/run-reroutes.service.js';
  * It starts and stops runs, so it sits above RunsModule and RunLocationsModule.
  */
 @Module({
-  imports: [RunsModule, RunLocationsModule, AgentSettingsModule, ModelProvidersModule, SpendModule, SessionsModule, WorkspacesModule],
+  imports: [RunsModule, RunLocationsModule, AgentSettingsModule, ModelProvidersModule, SpendModule, SessionsModule, WorkspacesModule, SwarmsModule],
   controllers: [RunMovesController],
   providers: [RunMovesService, RunReroutesService],
 })

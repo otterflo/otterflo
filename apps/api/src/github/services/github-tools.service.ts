@@ -12,7 +12,7 @@ import { taskIdFromBranch } from '../lib/branch-names.js';
 import { isGitRef } from '../lib/git-reads.js';
 import { GITHUB_PROVIDER, type GithubLink, type GithubProvider, mergesOf, ProviderError, type PullState } from '../lib/github-provider.js';
 import { checksState } from '../lib/watch.js';
-import { mergeBlock, type MergeCardPull } from '../lib/merge-cards.js';
+import { fromFork, mergeBlock, type MergeCardPull } from '../lib/merge-cards.js';
 import { type GithubToolset, type RepoTarget } from '../lib/mcp-tools.js';
 import { GithubTaskBranch } from '../entities/github-task-branch.entity.js';
 import { GithubBranchesService } from './github-branches.service.js';
@@ -225,10 +225,39 @@ export class GithubToolsService {
     return { mountId: mount.id, repo: mount.repo };
   }
 
-  /** A merge card's pull request now, as the person sees it. Throws a tool error GitHub's way. */
-  async mergeView(actor: Actor, mountId: string, number: number, headSha: string): Promise<MergeCardPull> {
+  /** A merge card's pull request now, as the person sees it, held to the base it was asked with (`base`). Throws a tool error GitHub's way. */
+  async mergeView(actor: Actor, mountId: string, number: number, headSha: string, base: string | null = null): Promise<MergeCardPull> {
     const { mount, pull, checks } = await this.readPull(actor, mountId, number);
-    return this.view(mount.repo, pull, checks, headSha);
+    return this.view(mount.repo, pull, checks, headSha, base);
+  }
+
+  /**
+   * Whether a pull request is the run's tree's own (contracts/agent-swarms.md, "Only the tree's own
+   * pull requests"): one Otterflo linked to a branch, in this repo, of the run's conversation (its
+   * task's or its chat's) or of an agent its conversation's runs started, their agents' agents included.
+   */
+  async isTreePull(run: Pick<Run, 'workspaceId' | 'kind' | 'chatId' | 'taskId'>, mountId: string, branch: string, number: number): Promise<boolean> {
+    const chatId = run.kind === 'chat' ? run.chatId : null;
+    const taskId = run.kind === 'task' ? run.taskId : null;
+    if (!chatId && !taskId) return false;
+    const rows: unknown[] = await this.dataSource.query(
+      `WITH RECURSIVE "convo" AS (
+         SELECT r."id" FROM "runs" r
+         WHERE r."workspace_id" = $1 AND (($2::uuid IS NOT NULL AND r."kind" = 'chat' AND r."chat_id" = $2::uuid) OR ($3::text IS NOT NULL AND r."kind" = 'task' AND upper(r."task_id") = upper($3::text)))
+       ), "helpers"("task_id") AS (
+         SELECT h."task_id" FROM "swarm_helpers" h JOIN "swarms" s ON s."id" = h."swarm_id" WHERE s."lead_run_id" IN (SELECT "id" FROM "convo")
+         UNION
+         SELECT h."task_id" FROM "swarm_helpers" h JOIN "swarms" s ON s."id" = h."swarm_id" JOIN "runs" lr ON lr."id" = s."lead_run_id"
+           JOIN "helpers" p ON lr."kind" = 'task' AND lr."workspace_id" = $1 AND upper(lr."task_id") = upper(p."task_id")
+       )
+       SELECT 1 FROM "github_task_branches" b
+       WHERE b."workspace_id" = $1 AND b."mount_id" = $4 AND b."branch" = $5 AND b."pr_number" = $6
+         AND ((b."chat_id" IS NOT NULL AND b."chat_id" = $2::uuid)
+           OR (b."task_id" IS NOT NULL AND (upper(b."task_id") = upper($3::text) OR upper(b."task_id") IN (SELECT upper("task_id") FROM "helpers"))))
+       LIMIT 1`,
+      [run.workspaceId, chatId, taskId, mountId, branch, number],
+    );
+    return rows.length > 0;
   }
 
   /**
@@ -236,9 +265,9 @@ export class GithubToolsService {
    * person"): only while its head is still `headSha` (GitHub refuses a moved head too) and GitHub can
    * merge it. Answers the pull request after, and `merged`; refused, its `blocked` says why.
    */
-  async mergeAsApp(actor: Actor, mountId: string, number: number, headSha: string): Promise<{ merged: boolean; pull: MergeCardPull }> {
+  async mergeAsApp(actor: Actor, mountId: string, number: number, headSha: string, base: string | null = null): Promise<{ merged: boolean; pull: MergeCardPull }> {
     const { mount, pull, checks, link } = await this.readPull(actor, mountId, number);
-    const before = this.view(mount.repo, pull, checks, headSha);
+    const before = this.view(mount.repo, pull, checks, headSha, base);
     if (before.blocked) return { merged: false, pull: before };
     const merges = mergesOf(this.provider)!;
     const result = await this.calling(mount, () =>
@@ -246,7 +275,7 @@ export class GithubToolsService {
     );
     if (result.merged) return { merged: true, pull: { ...before, state: 'merged', blocked: null } };
     // GitHub said no: read it again for why, else its own words.
-    const after = await this.readPull(actor, mountId, number).then((read) => this.view(mount.repo, read.pull, read.checks, headSha)).catch(() => before);
+    const after = await this.readPull(actor, mountId, number).then((read) => this.view(mount.repo, read.pull, read.checks, headSha, base)).catch(() => before);
     return { merged: false, pull: { ...after, blocked: after.blocked ?? `GitHub didn't merge it: ${result.message.replace(/^GitHub answered \d+: /, '')}` } };
   }
 
@@ -262,7 +291,7 @@ export class GithubToolsService {
     return { mount, pull, checks, link };
   }
 
-  private view(repo: string, pull: PullState, checks: Awaited<ReturnType<GithubProvider['checks']>>, headSha: string): MergeCardPull {
+  private view(repo: string, pull: PullState, checks: Awaited<ReturnType<GithubProvider['checks']>>, headSha: string, base: string | null): MergeCardPull {
     return {
       repo,
       number: pull.number,
@@ -272,9 +301,12 @@ export class GithubToolsService {
       checks: checksState(checks),
       files: pull.changedFiles,
       lines: pull.additions !== null && pull.deletions !== null ? { added: pull.additions, removed: pull.deletions } : null,
-      blocked: mergeBlock(pull, headSha, checks),
+      blocked: mergeBlock(pull, headSha, checks, { base }),
       headSha: pull.headSha,
+      headBranch: pull.headRef,
       baseBranch: pull.baseRef,
+      author: pull.author,
+      fromFork: fromFork(pull),
     };
   }
 

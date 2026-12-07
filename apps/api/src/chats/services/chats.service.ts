@@ -11,7 +11,8 @@ import { RunsService } from '../../runs/services/runs.service.js';
 import { WaitingRuns } from '../../runs/services/waiting-runs.js';
 import { ChatLeads } from './chat-leads.js';
 import { ChatAnswers } from './chat-answers.js';
-import { attachmentFor, hiddenBy, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { attachmentFor, hiddenBy, hiddenChats, messageRoots, messageUses, type Reader, type TeamRoot } from '../../sharing/lib/hidden-parts.js';
+import { readableChats } from '../lib/readable-chats.js';
 import type { PluginReader } from '../../sharing/lib/plugin-uses.js';
 import { startedByOf } from '../../routines/lib/plugin-triggers.js';
 import { hiddenUses, type SourceFacts, type SourceReader, type SourceUse } from '../../sharing/lib/source-uses.js';
@@ -758,7 +759,9 @@ export class ChatsService {
     const sourceReader = await this.sourceUses.reader(workspaceId, userId, sources);
     const legacySources = await this.legacySources(workspaceId, messages, sources);
     const plugins = await this.pluginUses.reader(workspaceId, userId);
-    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources, plugins));
+    // The chats its answers opened as chats quoted: each reader must be able to read them (contracts/chat-sharing.md).
+    const chats = await readableChats((sql, params) => this.dataSource.query(sql, params), workspaceId, userId, messages.flatMap((message) => message.sourceChats ?? []));
+    return messages.map((message) => shownMessage(message, reader, userId, legacy, sourceReader, legacySources, plugins, chats));
   }
 
   /**
@@ -822,12 +825,16 @@ function shownMessage(
   sources: SourceReader,
   legacySources: ReadonlyMap<string, SourceUse[]>,
   plugins: PluginReader,
+  /** Of the chats these messages quoted, those the reader can read. */
+  chats: ReadonlySet<string>,
 ): MessageDto {
   const dto = toMessageDto(message);
   if (message.role === 'assistant') {
     const roots = messageRoots(message.sourceRoots, (message.authorUserId && legacy.get(message.authorUserId)) || []);
     const uses = messageUses(message.sourceUses, (message.authorUserId && legacySources.get(message.authorUserId)) || []);
-    const hidden = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
+    const quoted = hiddenChats(message.sourceChats, chats);
+    const byPlaces = hiddenBy(roots, uses, reader, sources, { accounts: message.pluginUses ?? [], reader: plugins });
+    const hidden = byPlaces || quoted.length ? { sources: [...(byPlaces?.sources ?? []), ...quoted], dataSources: byPlaces?.dataSources ?? [], ...(byPlaces?.plugins ? { plugins: byPlaces.plugins } : {}) } : null;
     if (hidden) return { ...dto, content: '', attachments: [], hidden: true, ...hidden, report: reportFor(message.report, true) };
     // A post's attachments follow the attachment rule too (their folders are among its roots already).
     return { ...dto, attachments: (message.attachments ?? []).map((attachment) => attachmentFor(attachment, reader, false)) };

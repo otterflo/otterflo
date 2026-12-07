@@ -15,6 +15,7 @@ import { RunsService } from '../../runs/services/runs.service.js';
 import { TaskRunsService } from '../../runs/services/task-runs.service.js';
 import type { Run } from '../../runs/entities/run.entity.js';
 import { macAgentOf } from '../../runners/lib/runner-types.js';
+import { type MoveCarry, MoveCarryService } from '../../swarms/services/move-carry.service.js';
 import {
   carryOnNote,
   CLAUDE_CODE_PROVIDER,
@@ -45,6 +46,7 @@ export class FinishInCloudService {
     private readonly settings: AgentSettingsService,
     private readonly providers: ModelProvidersService,
     @InjectDataSource() private readonly dataSource: DataSource,
+    private readonly carry: MoveCarryService,
   ) {}
 
   async finish(actor: Actor, runId: string): Promise<RunDto> {
@@ -58,25 +60,50 @@ export class FinishInCloudService {
     if (macAgentOf(run.agent.harness)?.cloud === false) throw invalid(macOnlyAgent(run.agent.name, macName));
     // Checked before anything changes: when the cloud can't run it, the run keeps waiting.
     const model = await this.cloudModelFor(run, macName);
+    // What holds the run goes with it (contracts/run-locations.md, "What a move carries"); a helper it
+    // can't carry (one on its person's plan, as a Mac's are) stops instead.
+    const planned = await this.carry.of(run);
+    if ('cannot' in planned) return this.carry.stopInstead(actor, run, 'Otterflo cloud', planned.cannot);
     await this.runs.stop(actor, run.id);
     await this.stopped(run.id);
     const note = carryOnNote(macName, run.agent.name);
-    if (run.kind === 'task' && run.taskId) {
-      const input: StartTaskRunDto = { agent: run.agent.id, model, mode: run.mode };
-      return this.taskRuns.start(actor, run.taskId, input, run.workspaceId, { extraInstruction: note });
+    let created: RunDto;
+    let carried: MoveCarry | null = null;
+    try {
+      // Read again now the old run stopped: a helper's slice counts its whole spend, and its next slice is reserved.
+      carried = await this.carry.afterStop(run, 'Otterflo cloud');
+      if (run.kind === 'task' && run.taskId) {
+        const input: StartTaskRunDto = { agent: run.agent.id, model, mode: run.mode, budget: carried.budget };
+        created = await this.taskRuns.start(actor, run.taskId, input, run.workspaceId, {
+          extraInstruction: note,
+          ...(carried.routine ? { routine: carried.routine } : {}),
+          ...(carried.ownFolderOnly ? { ownFolderOnly: true } : {}),
+          ...(carried.tree ? { helper: carried.tree } : {}),
+        });
+      } else {
+        if (!run.chatId) throw conflict(NOT_WAITING_FOR_A_MAC);
+        created = await this.runs.start({
+          workspaceId: run.workspaceId,
+          kind: 'chat',
+          startedBy: actor,
+          instruction: `${run.instruction}\n\n${note}`,
+          agent: run.agent.id,
+          model,
+          budget: carried.budget,
+          mode: run.mode,
+          chatId: run.chatId,
+          messageId: run.messageId,
+          routine: carried.routine,
+          writeScope: carried.writeScope,
+          myFiles: carried.myFiles,
+        });
+      }
+    } catch (error) {
+      await this.carry.failed(run, carried);
+      throw error;
     }
-    if (!run.chatId) throw conflict(NOT_WAITING_FOR_A_MAC);
-    const created = await this.runs.start({
-      workspaceId: run.workspaceId,
-      kind: 'chat',
-      startedBy: actor,
-      instruction: `${run.instruction}\n\n${note}`,
-      agent: run.agent.id,
-      model,
-      mode: run.mode,
-      chatId: run.chatId,
-      messageId: run.messageId,
-    });
+    await this.carry.started(actor, run, created);
+    if (run.kind === 'task' && run.taskId) return created;
     // The message now names the run that answers it, so the chat shows the cloud run there.
     if (run.messageId) {
       await this.dataSource.query(`UPDATE "chat_messages" SET "run_id" = $1 WHERE "id" = $2 AND "run_id" = $3`, [created.id, run.messageId, run.id]);

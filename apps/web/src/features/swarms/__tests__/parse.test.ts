@@ -209,6 +209,11 @@ describe("cards", () => {
   it("reads ask_to_merge, with what the API read of the pull request", () => {
     const merge = readAskToMerge(ASK_TO_MERGE)!;
     expect(merge).toMatchObject({ repo: "acme/web", number: 482, headSha: "9f2c1ab", pullRequest: { title: "Annual plan toggle", state: "open", checks: "passing", files: 6, lines: { added: 214, removed: 31 }, blocked: null } });
+    // Its branches, who opened it and whether it comes from a fork: what the person merges into what.
+    expect(merge.pullRequest).toMatchObject({ headBranch: "otterflo/DEV-12-annual-plan-toggle", baseBranch: "main", author: "otterflo[bot]", fromFork: false });
+    const older = readAskToMerge({ input: { repo: "acme/web", number: 7 }, pullRequest: { title: "Old card", state: "open" } })!;
+    expect(older.pullRequest).toMatchObject({ headBranch: null, baseBranch: null, author: null, fromFork: false });
+    expect(readAskToMerge({ input: { repo: "acme/web", number: 8 }, pullRequest: { title: "A fork's", fromFork: true } })!.pullRequest!.fromFork).toBe(true);
     expect(readAskToMerge({ input: { repo: "acme/web", number: 5 } })!.pullRequest).toBeNull();
     expect(readAskToMerge({ input: { repo: "acme/web" } })).toBeNull();
   });

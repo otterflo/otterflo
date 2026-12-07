@@ -66,7 +66,11 @@ export class PluginRequestsService {
     private readonly list: PluginsListService,
   ) {}
 
-  /** `POST …/plugins/requests`: one open request per person and provider; asking again makes it new. */
+  /**
+   * `POST …/plugins/requests`: one open request per person and provider; asking again makes it new.
+   * Every ask counts toward the person's 20 a day, asking again included, and asking again keeps each
+   * owner's and admin's Done (contracts/plugins.md, "Asking an admin").
+   */
   async request(actor: Actor, workspaceId: string, provider: string): Promise<PluginRequestView> {
     if (actor.apiKey) throw forbidden('Asking an admin needs a person signed in.');
     await this.access.membership(actor, workspaceId);
@@ -74,19 +78,26 @@ export class PluginRequestsService {
     if (!entries.some((entry) => entry.provider === provider)) {
       throw invalid(`${providerName(provider)} isn't something this workspace can connect.`, { field: 'provider' });
     }
-    const today: Array<{ count: number }> = await this.db.query(
-      `SELECT count(*)::int AS "count" FROM "plugin_requests" WHERE "requested_by" = $1 AND "created_at" > now() - interval '1 day'`,
-      [actor.userId],
-    );
-    if ((today[0]?.count ?? 0) >= PER_DAY) throw rateLimited(`You asked ${PER_DAY} times today. Try again tomorrow.`);
-    const saved: Array<{ id: string }> = await this.db.query(
-      `INSERT INTO "plugin_requests" ("workspace_id", "provider", "requested_by") VALUES ($1, $2, $3)
-       ON CONFLICT ("workspace_id", "provider", "requested_by") DO UPDATE SET "created_at" = now() RETURNING "id"`,
-      [workspaceId, provider, actor.userId],
-    );
-    const id = saved[0]!.id;
-    // Made again: it needs every owner and admin again.
-    await this.db.query(`DELETE FROM "plugin_request_dones" WHERE "request_id" = $1`, [id]);
+    const id = await this.db.transaction(async (tx) => {
+      // One person's asks take turns, so two at once can't both take the last one of the day.
+      await tx.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [`plugin-requests:${actor.userId}`]);
+      const today: Array<{ count: number }> = await tx.query(
+        `SELECT COALESCE(sum(CASE WHEN cardinality("asks") = 0 THEN (CASE WHEN "created_at" > now() - interval '1 day' THEN 1 ELSE 0 END)
+                                  ELSE (SELECT count(*) FROM unnest("asks") AS a("at") WHERE a."at" > now() - interval '1 day') END), 0)::int AS "count"
+         FROM "plugin_requests" WHERE "requested_by" = $1`,
+        [actor.userId],
+      );
+      if ((today[0]?.count ?? 0) >= PER_DAY) throw rateLimited(`You asked ${PER_DAY} times today. Try again tomorrow.`);
+      // Asked again: made again now, its asks of the day kept; each owner's and admin's Done stays.
+      const saved: Array<{ id: string }> = await tx.query(
+        `INSERT INTO "plugin_requests" ("workspace_id", "provider", "requested_by", "asks") VALUES ($1, $2, $3, ARRAY[now()])
+         ON CONFLICT ("workspace_id", "provider", "requested_by") DO UPDATE SET "created_at" = now(),
+           "asks" = ARRAY(SELECT a."at" FROM unnest("plugin_requests"."asks") AS a("at") WHERE a."at" > now() - interval '1 day') || now()
+         RETURNING "id"`,
+        [workspaceId, provider, actor.userId],
+      );
+      return saved[0]!.id;
+    });
     const rows = await this.rows(workspaceId, actor.userId, { ids: [id], includeOwn: true });
     return viewOf(rows[0]!);
   }

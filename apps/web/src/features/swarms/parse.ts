@@ -455,6 +455,10 @@ export function readAskToMerge(approval: { input?: unknown; pullRequest?: unknow
           files: num(pr.files),
           lines: lines(pr.lines),
           blocked: str(pr.blocked),
+          headBranch: str(pr.headBranch),
+          baseBranch: str(pr.baseBranch),
+          author: str(pr.author),
+          fromFork: pr.fromFork === true,
         }
       : null,
   };

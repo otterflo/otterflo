@@ -270,6 +270,12 @@ export interface AskToMerge {
     lines: { added: number; removed: number } | null;
     /** Why Merge can't go ahead (the head moved, a required check fails); null when it can. */
     blocked: string | null;
+    /** Its branches (head into base) and who opened it; null on a card from before they were sent. */
+    headBranch: string | null;
+    baseBranch: string | null;
+    author: string | null;
+    /** Its head is in another repo: Otterflo never merges it. */
+    fromFork: boolean;
   } | null;
 }
 

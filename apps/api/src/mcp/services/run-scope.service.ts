@@ -44,7 +44,7 @@ export class RunScopeService {
    * helpers end meanwhile.
    */
   async writesOf(run: Run): Promise<WriteGuard | null> {
-    const [helper, leads] = await Promise.all([run.swarmId ? this.swarms.scopeOf(run.id) : Promise.resolve(null), this.leadsHelpers(run.id)]);
+    const [helper, leads] = await Promise.all([run.swarmId ? this.swarms.scopeOf(run) : Promise.resolve(null), this.leadsHelpers(run.id)]);
     const guard: WriteGuard = {
       ...(run.writeScope ? { folder: { path: run.writeScope.path, ...(run.writeScope.file ? { file: true } : {}) } } : {}),
       ...(helper ? { helper } : {}),

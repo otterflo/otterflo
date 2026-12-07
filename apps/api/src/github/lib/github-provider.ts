@@ -88,6 +88,11 @@ export interface PullInfo {
  */
 export interface PullState extends PullInfo {
   mergeableState: string | null;
+  /** Its author's GitHub login, or null. */
+  author: string | null;
+  /** The repos of its head and base (`owner/name`): another head repo is a fork's; null when GitHub doesn't say (a deleted fork). */
+  headRepo: string | null;
+  baseRepo: string | null;
   additions: number | null;
   deletions: number | null;
   changedFiles: number | null;

@@ -27,8 +27,8 @@ describe('who may read an answer opened as a chat', () => {
     const sources = [
       source({ kind: 'file', rootId: 'root-marketing' }),
       source({ kind: 'task', rootId: 'root-finance' }),
-      source({ kind: 'chat', messageId: 'm1' }),
-      source({ kind: 'chat', messageId: 'm2' }),
+      source({ kind: 'chat', chatId: 'c1', messageId: 'm1' }),
+      source({ kind: 'chat', chatId: 'c2', messageId: 'm2' }),
       source({ kind: 'person', userId: 'u1' }),
     ];
     const messages = [
@@ -39,11 +39,19 @@ describe('who may read an answer opened as a chat', () => {
       sourceRoots: ['root-finance', 'root-marketing', 'root-sales'],
       sourceUses: ['src1:default'],
       pluginUses: ['acct1', 'acct2'],
+      sourceChats: ['c1', 'c2'],
     });
+  });
+
+  it('records the chats it quoted, and the chats its chat sources quoted in turn, so sharing it never shows them to someone they were not shared with', () => {
+    const sources = [source({ kind: 'chat', chatId: 'c1', messageId: 'm1' }), source({ kind: 'chat', chatId: 'c3' }), source({ kind: 'file', rootId: 'root-sales' })];
+    const messages = [{ id: 'm1', role: 'assistant', source_roots: [], source_uses: [], plugin_uses: [], source_chats: ['c9', 'c1'] }];
+    expect(reachOf(sources, messages).sourceChats).toEqual(['c1', 'c3', 'c9']);
+    expect(reachOf([source({ kind: 'file', rootId: 'root-sales' })], []).sourceChats).toEqual([]);
   });
 
   it('counts an agent message with nothing on record as every folder and source its person opens', () => {
     const reach = reachOf([source({ kind: 'chat', messageId: 'm1' })], [{ id: 'm1', role: 'assistant', source_roots: null, source_uses: null, plugin_uses: [] }]);
-    expect(reach).toEqual({ sourceRoots: null, sourceUses: null, pluginUses: [] });
+    expect(reach).toEqual({ sourceRoots: null, sourceUses: null, pluginUses: [], sourceChats: [] });
   });
 });

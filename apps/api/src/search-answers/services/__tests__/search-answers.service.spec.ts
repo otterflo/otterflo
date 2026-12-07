@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { answerPrompt, promptBytes } from '../../lib/prompt.js';
 import type { AnswerModel } from '../answer-models.service.js';
-import { chargeFor, worstCase } from '../search-answers.service.js';
+import { ANSWERS_PAUSED, chargeFor, limitAnswerRate, worstCase } from '../search-answers.service.js';
 
 const at = new Date('2026-12-06T12:00:00Z');
 const haiku: AnswerModel = {
@@ -55,5 +55,32 @@ describe('what an answer holds and is charged', () => {
     expect(chargeFor(haiku, { called: true, refused: true, usage: null, worstCents: 0.5 }, at)).toEqual({ chargeCents: 0, costCents: null });
     // A model without a price: its tokens count, its money is unknown.
     expect(chargeFor({ ...haiku, model: { provider: 'openai-compatible', id: 'llama' } }, { called: true, refused: false, usage, worstCents: 0 }, at)).toEqual({ chargeCents: 0, costCents: null });
+  });
+});
+
+describe('the rate of answers', () => {
+  /** A Redis that counts, or fails as one that can't be reached. */
+  const redis = (fails = false) => {
+    const counts = new Map<string, number>();
+    return {
+      incr: async (key: string) => {
+        if (fails) throw new Error('Connection is closed.');
+        counts.set(key, (counts.get(key) ?? 0) + 1);
+        return counts.get(key)!;
+      },
+      expire: async () => 1,
+    };
+  };
+
+  it('allows 20 a minute for one person, then refuses', async () => {
+    const counter = redis();
+    for (let i = 0; i < 20; i += 1) await limitAnswerRate(counter, 'u1', at);
+    await expect(limitAnswerRate(counter, 'u1', at)).rejects.toMatchObject({ code: 'rate_limited' });
+    await expect(limitAnswerRate(counter, 'u2', at)).resolves.toBeUndefined();
+  });
+
+  it("fails closed: while Redis can't count, answers are refused, saying results still show", async () => {
+    await expect(limitAnswerRate(redis(true), 'u1', at)).rejects.toMatchObject({ code: 'unavailable', message: ANSWERS_PAUSED });
+    expect(ANSWERS_PAUSED).toBe('Answers are paused for a moment. Your results are below; try asking again shortly.');
   });
 });

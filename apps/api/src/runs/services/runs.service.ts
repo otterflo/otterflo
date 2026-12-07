@@ -31,6 +31,7 @@ import { WorkspaceAccessService } from '../../workspaces/services/workspace-acce
 import {
   canOpenPath,
   hiddenBy,
+  hiddenChats,
   hiddenRoots,
   messageRoots,
   messageUses,
@@ -41,6 +42,7 @@ import {
   SEES_EVERY_SOURCE,
   type SourceContext,
 } from '../../sharing/lib/hidden-parts.js';
+import { readableChats } from '../../chats/lib/readable-chats.js';
 import { ChatReadersService } from '../../sharing/services/chat-readers.service.js';
 import { monthOf } from '../../spend/lib/budget-math.js';
 import type { CustomPrice } from '../../spend/lib/prices.js';
@@ -1293,6 +1295,7 @@ export class RunsService {
       if (!legacy.has(userId)) legacy.set(userId, this.shareRoots.rootsOf(run.workspaceId, userId, teams));
       return legacy.get(userId)!;
     };
+    const chats = await readableChats((sql, params) => this.dataSource.query(sql, params), run.workspaceId, run.startedBy, rows.flatMap((row) => row.sourceChats ?? []));
     // Earlier runs with posts give their summaries, after their posts (contracts/agent-runs.md).
     const summaries = await this.runSummaries(run, before, reader, plugins);
     const history: HistoryMessage[] = [];
@@ -1304,6 +1307,8 @@ export class RunsService {
         const roots = messageRoots(row.sourceRoots, row.sourceRoots ? [] : await personRoots(row.authorUserId));
         const uses = messageUses(row.sourceUses, row.sourceUses ? [] : await personSources(row.authorUserId));
         if (hiddenBy(roots, uses, reader, sourceReader, { accounts: row.pluginUses ?? [], reader: plugins })) continue;
+        // An answer opened as a chat that quoted a chat the run's person can't read now.
+        if (hiddenChats(row.sourceChats, chats).length) continue;
       }
       const said = row.content.length > MESSAGE_CHARS ? `${row.content.slice(0, MESSAGE_CHARS)}…` : row.content;
       // An agent's report is that agent's own words: quoted, so none of it reads as the person's or this agent's.

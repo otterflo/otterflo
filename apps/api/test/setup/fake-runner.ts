@@ -117,14 +117,15 @@ export class FakeRunner {
     return this.options.consumer;
   }
 
-  /** The agent for runs whose context `match` takes, the first that matches. */
-  script(match: (context: Json) => boolean, script: Script): void {
-    this.shared.scripts.push({ match, script });
+  /** The agent for runs whose context `match` takes, the first that matches; `first`: before those set already. */
+  script(match: (context: Json) => boolean, script: Script, options: { first?: boolean } = {}): void {
+    if (options.first) this.shared.scripts.unshift({ match, script });
+    else this.shared.scripts.push({ match, script });
   }
 
-  /** The agent of a task's runs. */
-  onTask(taskId: string, script: Script): void {
-    this.script((context) => context.run?.taskId === taskId, script);
+  /** The agent of a task's runs; `first`: it takes the task's next runs over from a script set before. */
+  onTask(taskId: string, script: Script, options: { first?: boolean } = {}): void {
+    this.script((context) => context.run?.taskId === taskId, script, options);
   }
 
   /** The agent of a chat's runs. */

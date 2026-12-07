@@ -342,7 +342,9 @@ export class FakeCloudGithub {
         if ([...query.keys()].length) return this.notAllowlisted();
         const pull = await this.github.pull(link, repo, pullNumber);
         const size = pull.additions !== null && pull.deletions !== null && pull.changedFiles !== null ? { additions: pull.additions, deletions: pull.deletions, changed_files: pull.changedFiles } : {};
-        return github(200, { ...this.pullJson({ ...pull, author: null, createdAt: null, updatedAt: null }), mergeable_state: pull.mergeableState ?? 'unknown', ...size });
+        const json = this.pullJson({ ...pull, createdAt: null, updatedAt: null });
+        const repos = { head: { ...(json.head as Json), repo: pull.headRepo ? { full_name: pull.headRepo } : null }, base: { ...(json.base as Json), repo: pull.baseRepo ? { full_name: pull.baseRepo } : null } };
+        return github(200, { ...json, ...repos, mergeable_state: pull.mergeableState ?? 'unknown', ...size });
       }
       if (method === 'PUT' && pullNumber && parts.length === 3 && parts[2] === 'merge') {
         if ([...query.keys()].length) return this.notAllowlisted();

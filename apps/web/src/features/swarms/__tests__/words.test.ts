@@ -7,6 +7,7 @@ import {
   goingCount,
   hiddenRowText,
   leadGroupTitle,
+  mergeBranchesText,
   minutesText,
   money,
   needsYouCount,
@@ -179,5 +180,13 @@ describe("screen words", () => {
 
   it("says the runs going now by place", () => {
     expect(placesLine([{ name: "Alex's MacBook Pro", kind: "mac", count: 3 }, { name: "Otterflo cloud", kind: "cloud", count: 5 }])).toBe("3 on Alex's MacBook Pro, 5 in Otterflo cloud");
+  });
+});
+
+describe("a merge card's branches", () => {
+  it("says what merges into what, and who opened it", () => {
+    expect(mergeBranchesText({ headBranch: "otterflo/DEV-12-annual-plan-toggle", baseBranch: "main", author: "sam-taylor" })).toBe("otterflo/DEV-12-annual-plan-toggle into main · by sam-taylor");
+    expect(mergeBranchesText({ headBranch: null, baseBranch: "main", author: null })).toBe("Into main");
+    expect(mergeBranchesText({ headBranch: null, baseBranch: null, author: null })).toBeNull();
   });
 });

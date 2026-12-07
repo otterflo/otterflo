@@ -58,6 +58,8 @@ export interface FakePull extends PullDetails {
   body: string;
   /** Whom it was opened for: the run's person. */
   actingFor: string;
+  /** A fork's repo (`owner/name`) its head is in; absent: the same repo. */
+  headRepo?: string;
 }
 
 /** What `GITHUB_FAKE_SEED` holds (contracts/github.md, "Providers"); also the fake cloud's `github` seed. */
@@ -195,7 +197,7 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
   }
 
   /** A pull request someone opened on GitHub. */
-  addPull(repo: string, input: { title: string; head: string; base?: string; author?: string; draft?: boolean }): FakePull {
+  addPull(repo: string, input: { title: string; head: string; base?: string; author?: string; draft?: boolean; headRepo?: string }): FakePull {
     const found = this.repoOf(repo);
     const head = found.branches.get(input.head);
     if (!head) throw notFound();
@@ -218,6 +220,7 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
       repo: found.repo,
       body: '',
       actingFor: '',
+      ...(input.headRepo ? { headRepo: input.headRepo } : {}),
     };
     this.pulls.push(pull);
     return pull;
@@ -381,9 +384,12 @@ export class FakeGithubProvider implements GithubProvider, GithubReads {
     if (!pull) throw notFound();
     const key = `${found.repo}#${number}`;
     const size = this.sizes.get(key);
-    const { repo: _repo, body: _body, actingFor: _actingFor, author: _author, createdAt: _createdAt, updatedAt: _updatedAt, ...info } = pull;
+    const { repo: _repo, body: _body, actingFor: _actingFor, author, createdAt: _createdAt, updatedAt: _updatedAt, headRepo, ...info } = pull;
     return {
       ...info,
+      author,
+      headRepo: headRepo ?? found.repo,
+      baseRepo: found.repo,
       headSha: pull.state === 'open' ? (found.branches.get(pull.headRef)?.sha ?? pull.headSha) : pull.headSha,
       mergeableState: pull.merged ? null : (this.mergeableStates.get(key) ?? 'clean'),
       additions: size?.additions ?? null,

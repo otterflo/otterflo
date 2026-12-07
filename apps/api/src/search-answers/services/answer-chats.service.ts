@@ -23,25 +23,42 @@ export interface AnswerReach {
   /** Data source uses of its chat sources' messages; null when one has none on record. */
   sourceUses: string[] | null;
   pluginUses: string[];
+  /** The chats it quoted: its chat sources', and those their messages quoted in turn. A reader who can't read one gets it hidden. */
+  sourceChats: string[];
+}
+
+/** A chat source's message as Open as chat reads its record. */
+interface SourceMessage {
+  id: string;
+  role: string;
+  source_roots: string[] | null;
+  source_uses: string[] | null;
+  plugin_uses: string[];
+  source_chats?: string[] | null;
 }
 
 /** What an answer drew on: its file and task sources' roots, and its chat sources' messages' own records. */
-export function reachOf(sources: readonly AnswerSource[], messages: ReadonlyArray<{ id: string; role: string; source_roots: string[] | null; source_uses: string[] | null; plugin_uses: string[] }>): AnswerReach {
+export function reachOf(sources: readonly AnswerSource[], messages: ReadonlyArray<SourceMessage>): AnswerReach {
   const roots = new Set<string>();
+  const chats = new Set<string>();
   const uses = new Set<string>();
   const plugins = new Set<string>();
   let legacyRoots = false;
   let legacyUses = false;
-  for (const source of sources) if ((source.kind === 'file' || source.kind === 'task') && source.rootId) roots.add(source.rootId);
+  for (const source of sources) {
+    if ((source.kind === 'file' || source.kind === 'task') && source.rootId) roots.add(source.rootId);
+    if (source.kind === 'chat' && source.chatId) chats.add(source.chatId);
+  }
   for (const message of messages) {
     for (const account of message.plugin_uses ?? []) plugins.add(account);
+    for (const chat of message.source_chats ?? []) chats.add(chat);
     if (message.role !== 'assistant') continue;
     if (message.source_roots === null) legacyRoots = true;
     else for (const root of message.source_roots) roots.add(root);
     if (message.source_uses === null) legacyUses = true;
     else for (const use of message.source_uses) uses.add(use);
   }
-  return { sourceRoots: legacyRoots ? null : [...roots].sort(), sourceUses: legacyUses ? null : [...uses].sort(), pluginUses: [...plugins].sort() };
+  return { sourceRoots: legacyRoots ? null : [...roots].sort(), sourceUses: legacyUses ? null : [...uses].sort(), pluginUses: [...plugins].sort(), sourceChats: [...chats].sort() };
 }
 
 /**
@@ -76,8 +93,8 @@ export class AnswerChatsService {
     const title = Array.from(thread[0]!.question.replace(/\s+/g, ' ').trim()).slice(0, TITLE_CHARS).join('');
     const chat = await this.chats.create(actor, workspaceId, title);
     const messageIds = thread.flatMap((turn) => turn.sources.filter((source) => source.kind === 'chat' && source.messageId).map((source) => source.messageId!));
-    const records: Array<{ id: string; role: string; source_roots: string[] | null; source_uses: string[] | null; plugin_uses: string[] }> = messageIds.length
-      ? await this.dataSource.query(`SELECT "id", "role", "source_roots", "source_uses", "plugin_uses" FROM "chat_messages" WHERE "id" = ANY($1::uuid[])`, [messageIds])
+    const records: SourceMessage[] = messageIds.length
+      ? await this.dataSource.query(`SELECT "id", "role", "source_roots", "source_uses", "plugin_uses", "source_chats" FROM "chat_messages" WHERE "id" = ANY($1::uuid[])`, [messageIds])
       : [];
     const written: string[] = [];
     await this.dataSource.transaction(async (tx) => {
@@ -86,14 +103,14 @@ export class AnswerChatsService {
       let at = Date.now();
       const insert = async (values: unknown[]) => {
         const inserted: Array<{ id: string }> = await tx.query(
-          `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "source_roots", "source_uses", "plugin_uses", "source", "model", "created_at")
-           VALUES ($1, $2, $3, '[]', $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING "id"`,
+          `INSERT INTO "chat_messages" ("chat_id", "role", "content", "attachments", "author_name", "author_agent", "author_user_id", "source_roots", "source_uses", "plugin_uses", "source", "model", "created_at", "source_chats")
+           VALUES ($1, $2, $3, '[]', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING "id"`,
           values,
         );
         written.push(inserted[0]!.id);
       };
       for (const turn of thread) {
-        await insert([chat.id, 'user', turn.question, displayName(actor), null, actor.userId, null, null, '{}', null, null, new Date(at++)]);
+        await insert([chat.id, 'user', turn.question, displayName(actor), null, actor.userId, null, null, '{}', null, null, new Date(at++), '{}']);
         const reach = reachOf(turn.sources, records.filter((record) => turn.sources.some((source) => source.messageId === record.id)));
         await insert([
           chat.id,
@@ -108,6 +125,7 @@ export class AnswerChatsService {
           'final_answer',
           JSON.stringify(turn.model),
           new Date(at++),
+          reach.sourceChats,
         ]);
       }
       await tx.query(`UPDATE "search_answers" SET "chat_id" = $2 WHERE "id" = $1`, [answerId, chat.id]);

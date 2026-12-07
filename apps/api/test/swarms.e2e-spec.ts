@@ -1010,7 +1010,8 @@ describe('agents a run starts, end to end (e2e)', () => {
     const head = () => fake.repos.get(REPO)!.branches.get(pricingBranch)!.sha;
     // Its checks pass, on its branch's head, as GitHub reports them.
     fake.setChecks(REPO, head(), [{ name: 'test', status: 'completed', conclusion: 'success', url: null }]);
-    const taskId = await newTask('Launch the pricing page');
+    // A new run on the task whose pull request it is: a run asks to merge only its own tree's (contracts/agent-swarms.md).
+    const taskId = pricingTask;
     const prompts: string[] = [];
     runner.onTask(taskId, async (turn) => {
       prompts.push(turn.prompt);
@@ -1030,7 +1031,7 @@ describe('agents a run starts, end to end (e2e)', () => {
         return;
       }
       return { summary: 'Launches on Thursday: merged, with release notes.' };
-    });
+    }, { first: true });
     runner.onInstruction('[release-notes]', async (turn) => {
       await turn.wait('release-notes');
       return { summary: 'Wrote the release notes.' };
@@ -1053,7 +1054,7 @@ describe('agents a run starts, end to end (e2e)', () => {
     expect(times).toEqual([...times].sort((a, b) => a - b));
     expect((seen.cards as Json[]).filter((card) => card.runId === leadId).map((card) => card.tool)).toEqual(['ask_person', 'ask_to_merge']);
     expect((seen.leads as Json[]).find((row) => row.lead?.id === leadId)).toMatchObject({
-      lead: { id: leadId, status: 'waiting_helpers', title: 'Launch the pricing page' },
+      lead: { id: leadId, status: 'waiting_helpers', title: 'Rebuild the pricing page' },
       helpers: [{ helper: notes.helper, state: 'working' }],
     });
     expect(seen.pullRequests).toEqual(
