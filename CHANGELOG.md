@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.19.0](https://github.com/otterflo/otterflo/compare/v0.18.0...v0.19.0) (2026-12-07)
+
+
+### Features
+
+* **swarms:** agents a run starts in repos, in routines and on a person's own plan ([#79](https://github.com/otterflo/otterflo/issues/79)) ([fcf629a](https://github.com/otterflo/otterflo/commit/fcf629ac50765af15cccaa0d0525e8016e792159))
+* **swarms:** the agents' tools, decision cards and In flight ([#81](https://github.com/otterflo/otterflo/issues/81)) ([12b07af](https://github.com/otterflo/otterflo/commit/12b07af069605efbe83cde4d752b2e848be818ed))
+
 ## [0.18.0](https://github.com/otterflo/otterflo/compare/v0.17.0...v0.18.0) (2026-12-07)
 
 
