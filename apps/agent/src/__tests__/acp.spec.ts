@@ -170,6 +170,36 @@ describe('the built-in agent over ACP', () => {
     expect(JSON.stringify(call.body)).not.toContain('cache_control');
   });
 
+  it('goes on from the earlier prompts of its session: a later prompt keeps their turns', async () => {
+    // contracts/builtin-agent.md, "session/prompt": a lead prompted again in the same session (a
+    // helper's news, a message from its lead) remembers what it said and did.
+    const client = start();
+    const sessionId = await session(client);
+    model.queue({ text: 'Reading first.', tools: [{ name: 'read_file', args: { path: '/Marketing/plan.md' } }] }, { text: 'Started 2 helpers.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    model.queue({ text: 'Combined their work.' });
+    expect(await prompt(client, sessionId, 'Your helpers have news.')).toEqual({ stopReason: 'end_turn' });
+    const messages = model.calls.at(-1)!.body.messages as Array<{ role: string; content: string }>;
+    expect(messages.slice(1)).toEqual([
+      { role: 'user', content: 'Can you look at the launch notes?' },
+      { role: 'assistant', content: 'Sure.' },
+      { role: 'user', content: 'Sam Taylor: And keep them short.' },
+      // The session's first prompt, and what it said and did.
+      { role: 'user', content: 'Tidy the launch notes.' },
+      { role: 'assistant', content: 'Reading first.\n\nStarted 2 helpers.\n\nSteps: Read plan.md' },
+      { role: 'user', content: 'Your helpers have news.' },
+    ]);
+  });
+
+  it("tells a lead in its prompt how to start helpers, from its run file's swarm", async () => {
+    const client = start(runFile({ swarm: { role: 'lead', depth: 0, canStartHelpers: true } }));
+    const sessionId = await session(client);
+    model.queue({ text: 'Done.' });
+    expect(await prompt(client, sessionId)).toEqual({ stopReason: 'end_turn' });
+    const system = (model.calls[0]!.body.messages as Array<{ role: string; content: string }>)[0]!.content;
+    expect(system).toContain('You can split work into helpers with start_helpers');
+  });
+
   it("streams what the model sends as its reasoning as the agent's thinking, apart from its answer", async () => {
     const client = start();
     const sessionId = await session(client);

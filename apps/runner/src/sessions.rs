@@ -104,6 +104,14 @@ pub struct SessionRecord {
     /// contracts/workspace-view.md, "Runs").
     #[serde(default)]
     pub view: bool,
+    /// Its run is a lead waiting for the agents it started (contracts/agent-swarms.md, "Waiting
+    /// and waking"): the session doesn't expire before this (ms since the epoch), though it
+    /// pauses and may be evicted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_until: Option<i64>,
+    /// The `write` paths its view's daemon was mounted with: a helper's. Empty: the run's folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub view_scope: Vec<String>,
 }
 
 impl SessionRecord {
@@ -481,6 +489,10 @@ pub struct SessionSpec {
     pub labels: BTreeMap<String, String>,
     /// The run mounts the workspace view: a sandbox made the other way is replaced.
     pub view: bool,
+    /// With the view, a helper's `write` paths (contracts/agent-swarms.md, "Scope"): the view's
+    /// daemon is mounted with them and keeps them for the session's later runs, so a sandbox
+    /// whose view was mounted with others is replaced. Empty: the run's folder, as always.
+    pub view_scope: Vec<String>,
     /// Host folders its sandbox mounts: a server's view (`host_view.rs`). A warm sandbox, made
     /// without them, never serves it.
     pub binds: Vec<crate::sandbox::BindMount>,
@@ -494,6 +506,8 @@ pub struct RunSession {
     /// The agent's own ACP session: the last run's when the sandbox is reused, then the one this
     /// run's agent started or loaded. Kept for the next run's `session/load`.
     pub agent_session: Arc<Mutex<Option<String>>>,
+    /// The run parked: it waits for the agents it started, and its session with it.
+    pub waiting: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RunSession {
@@ -502,6 +516,7 @@ impl RunSession {
             reference,
             sessions,
             agent_session: Arc::new(Mutex::new(None)),
+            waiting: Arc::default(),
         }
     }
 
@@ -513,7 +528,22 @@ impl RunSession {
     pub fn set_agent_session(&self, id: &str) {
         *self.agent_session.lock().unwrap() = Some(id.to_string());
     }
+
+    /// The run parked (a lead waiting for the agents it started): its session keeps for its next
+    /// turn.
+    pub fn set_waiting(&self, waiting: bool) {
+        self.waiting
+            .store(waiting, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.waiting.load(std::sync::atomic::Ordering::SeqCst)
+    }
 }
+
+/// How long a parked lead's session keeps without its run, at the least: the API wakes a lead
+/// after `HELPERS_WAIT_HOURS` (24) at the latest, and a woken run may wait 10 minutes for a runner.
+pub const WAITING_KEEP: Duration = Duration::from_secs(26 * 3600);
 
 /// A run's hold on its session's sandbox, from `acquire` to `release`.
 pub struct Lease {
@@ -668,7 +698,8 @@ impl Sessions {
                 && record.network == network_name(spec.network)
                 && record.workdir == spec.workdir
                 && record.folder == spec.folder
-                && record.view == spec.view;
+                && record.view == spec.view
+                && (!spec.view || record.view_scope == spec.view_scope);
             // A copy without the versions it was made from can't be refreshed safely.
             let snapshot = if fits && spec.folder.is_some() {
                 self.store.files(&record.session_id).await.ok().flatten()
@@ -690,6 +721,8 @@ impl Sessions {
                         record.last_used_at = now_ms();
                         record.run_id = Some(run_id.to_string());
                         record.storage_url = spec.storage_url.clone();
+                        // A woken lead is back: its session ages from its use again.
+                        record.waiting_until = None;
                         *run.agent_session.lock().unwrap() = record.agent_session.clone();
                         let _ = self.store.put(&record).await;
                         self.report(&record, SessionState::Ready, None).await;
@@ -769,6 +802,12 @@ impl Sessions {
             memory_bytes: None,
             storage_url: spec.storage_url.clone(),
             view: spec.view,
+            waiting_until: None,
+            view_scope: if spec.view {
+                spec.view_scope.clone()
+            } else {
+                Vec::new()
+            },
         };
         *run.agent_session.lock().unwrap() = None;
         if let Err(error) = self.store.put(&record).await {
@@ -822,6 +861,9 @@ impl Sessions {
         record.agent_session = run.agent_session();
         record.last_used_at = now_ms();
         record.state = SessionState::Ready;
+        record.waiting_until = run
+            .is_waiting()
+            .then(|| record.last_used_at + millis(WAITING_KEEP.max(self.settings.ttl)));
         if self.settings.idle.is_zero() && self.provider.capabilities().pause {
             match sandbox.pause().await {
                 Ok(()) => {
@@ -1007,7 +1049,8 @@ impl Sessions {
                 self.discard(&record).await;
                 continue;
             }
-            if now - record.last_used_at > ttl {
+            let waiting = record.waiting_until.is_some_and(|until| now < until);
+            if now - record.last_used_at > ttl && !waiting {
                 tracing::info!(
                     "Session {}: unused for too long; it ends",
                     record.session_id
@@ -1677,6 +1720,7 @@ pub mod tests {
             storage_url: None,
             labels: BTreeMap::from([("dev.otterflo.runner".to_string(), "runner-a".to_string())]),
             view: false,
+            view_scope: Vec::new(),
             binds: Vec::new(),
         }
     }
@@ -1893,6 +1937,101 @@ pub mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    /// contracts/agent-swarms.md, "Waiting and waking": a session whose run waits for the
+    /// agents it started doesn't expire meanwhile; once the lead is back, it ages as before.
+    #[tokio::test]
+    async fn a_parked_leads_session_keeps_while_it_waits() {
+        let provider = Arc::new(FakeProvider::default());
+        let store = Arc::new(MemorySessionStore::default());
+        let sessions = sessions(&provider, &store, DEFAULT_SETTINGS);
+        let take = || RunSession::new(reference("s-1", "task:w:DEV-12:u"), sessions.clone());
+        let parked = take();
+        let lease = sessions
+            .acquire(&parked, &spec(None), "lead")
+            .await
+            .unwrap()
+            .unwrap();
+        parked.set_waiting(true);
+        sessions.release(lease, &parked, None).await;
+        let record = store.records.lock().unwrap()["task:w:DEV-12:u"].clone();
+        let until = record.waiting_until.expect("it waits");
+        assert!(until - record.last_used_at >= millis(WAITING_KEEP));
+        // Unused for a day and more, but its lead waits: it stays.
+        let age = |ms: i64| {
+            let mut records = store.records.lock().unwrap();
+            let record = records.get_mut("task:w:DEV-12:u").unwrap();
+            record.last_used_at -= ms;
+            if let Some(until) = record.waiting_until.as_mut() {
+                *until -= ms;
+            }
+        };
+        age(25 * 3600 * 1000);
+        sessions.sweep(&HashMap::new(), &[]).await;
+        assert!(!provider.created.lock().unwrap()[0].1.is_stopped());
+        assert_eq!(store.list().await.unwrap().len(), 1);
+        // Woken: the same sandbox, and the session ages from its use again.
+        let lease = sessions
+            .acquire(&take(), &spec(None), "lead")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(lease.reused);
+        sessions.release(lease, &take(), None).await;
+        assert_eq!(
+            store.records.lock().unwrap()["task:w:DEV-12:u"].waiting_until,
+            None
+        );
+        age(25 * 3600 * 1000);
+        sessions.sweep(&HashMap::new(), &[]).await;
+        assert!(provider.created.lock().unwrap()[0].1.is_stopped());
+    }
+
+    /// A helper's view is mounted with its scope (contracts/agent-swarms.md, "Scope"), which the
+    /// session's daemon keeps: a run with another scope gets a new sandbox.
+    #[tokio::test]
+    async fn a_view_mounted_for_another_scope_is_replaced() {
+        let provider = Arc::new(FakeProvider::default());
+        let store = Arc::new(MemorySessionStore::default());
+        let sessions = sessions(&provider, &store, DEFAULT_SETTINGS);
+        let take = || RunSession::new(reference("s-1", "task:w:DEV-13:u"), sessions.clone());
+        let helper = SessionSpec {
+            view: true,
+            view_scope: vec!["/Engineering/web/src/pricing".into()],
+            ..spec(None)
+        };
+        let lease = sessions
+            .acquire(&take(), &helper, "helper")
+            .await
+            .unwrap()
+            .unwrap();
+        sessions.release(lease, &take(), None).await;
+        assert_eq!(
+            store.records.lock().unwrap()["task:w:DEV-13:u"].view_scope,
+            ["/Engineering/web/src/pricing"]
+        );
+        // Its retry, with the same scope: the same sandbox.
+        let lease = sessions
+            .acquire(&take(), &helper, "retry")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(lease.reused);
+        sessions.release(lease, &take(), None).await;
+        // The person's own run on the task, with the whole folder: a new sandbox.
+        let own = SessionSpec {
+            view: true,
+            ..spec(None)
+        };
+        let lease = sessions
+            .acquire(&take(), &own, "own")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!lease.reused);
+        assert!(provider.created.lock().unwrap()[0].1.is_stopped());
+        sessions.release(lease, &take(), None).await;
     }
 
     #[tokio::test]

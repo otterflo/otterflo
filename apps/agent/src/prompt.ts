@@ -19,6 +19,7 @@ export function instructionsFor(file: RunFile, options: PromptOptions = {}): str
     `You are ${file.run.agent.name}, the built-in agent of the Otterflo workspace "${file.workspace.name}". You work for ${person}.`,
     "The workspace keeps files in team folders: paths start with the folder, such as /General/notes.md. Use your tools to find, read and change files. Read a file before you change it, and pass the version you read as baseVersion when you save, so nobody else's change is lost.",
     file.run.posts ? postsLine(file, options.canPost === true) : answerLine(file),
+    ...swarmLines(file),
     ...(file.run.kind === 'fix' ? [] : [LINK_LINE]),
     `Some actions wait for ${person}'s approval. If one is denied, take the reason into account and don't try the same action again.`,
     `Today is ${now.toISOString().slice(0, 10)}.`,
@@ -43,6 +44,37 @@ function answerLine(file: RunFile): string {
   return file.run.kind === 'task'
     ? `You are working on a task (${file.run.taskId ?? 'no ID'}). Do the work, then say briefly what you did.`
     : 'Answer in the chat. Keep answers short and plain, and say which files you changed.';
+}
+
+/**
+ * What a run that may start helpers is told (contracts/agent-swarms.md, "A helper's agent"); the
+ * runner tells coding agents the same.
+ */
+export const LEAD_LINE =
+  "You can split work into helpers with start_helpers: each gets a task, its own sandbox and a part of your budget. Give each one a scope, the paths it may change. For several helpers on one document, give each its own part file (such as sections/2-pricing.md) and combine the parts yourself once they are back. When you've started helpers and have nothing else to do, end your turn: Otterflo wakes you with their results. Don't wait for them in a loop.";
+
+/** "a, b and c". */
+function words(items: readonly string[]): string {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** A lead's line, and a helper's: who it helps, what it may change, and where its summary goes. */
+function swarmLines(file: RunFile): string[] {
+  const lines: string[] = [];
+  const helper = file.swarm?.role === 'helper' ? file.swarm.helper : null;
+  if (helper) {
+    const { write, shared } = helper.scope;
+    lines.push(
+      [
+        `You are a helper of ${helper.leadAgent} for ${file.person.name}. You may change only ${write.length ? words(write) : 'nothing'}.`,
+        shared.length ? `Shared files (${words(shared)}) change only through write_file with baseVersion.` : 'Shared files change only through write_file with baseVersion.',
+        `End with a short summary: it goes back to ${helper.leadAgent}.`,
+      ].join(' '),
+    );
+  }
+  if (file.swarm?.canStartHelpers) lines.push(LEAD_LINE);
+  return lines;
 }
 
 /**
@@ -84,19 +116,38 @@ function postsLine(file: RunFile, canPost: boolean): string {
 export type UserPart = { type: 'text'; text: string } | { type: 'image'; image: string; mediaType: string };
 export type ModelMessage = { role: 'user'; content: string | UserPart[] } | { role: 'assistant'; content: string };
 
-/** The run's messages for the model: the chat so far, then the person's message (the prompt). */
-export function messagesFor(file: RunFile, text: string, images: readonly PromptImage[] = []): ModelMessage[] {
-  const history = file.history.map((message): ModelMessage => {
-    if (message.role === 'assistant') return { role: 'assistant', content: message.content };
-    // Name other people, so the agent can tell them apart from the person it works for.
-    return { role: 'user', content: message.name && message.name !== file.person.name ? `${message.name}: ${message.content}` : message.content };
-  });
+/**
+ * The run's messages for the model: the chat so far (a woken lead's earlier turns included), the
+ * session's own earlier turns, then the prompt (contracts/builtin-agent.md, "session/prompt").
+ */
+export function messagesFor(file: RunFile, text: string, images: readonly PromptImage[] = [], turns: readonly ModelMessage[] = []): ModelMessage[] {
+  const history = [
+    ...file.history.map((message): ModelMessage => {
+      if (message.role === 'assistant') return { role: 'assistant', content: message.content };
+      // Name other people, so the agent can tell them apart from the person it works for.
+      return { role: 'user', content: message.name && message.name !== file.person.name ? `${message.name}: ${message.content}` : message.content };
+    }),
+    ...turns,
+  ];
   // The attached images go after the person's words, as image content (contracts/builtin-agent.md, "session/prompt").
   if (!images.length) return [...history, { role: 'user', content: text }];
   return [
     ...history,
     { role: 'user', content: [{ type: 'text', text }, ...images.map((image) => ({ type: 'image' as const, image: image.data, mediaType: image.mimeType }))] },
   ];
+}
+
+/** The most of one earlier turn a session keeps for its later prompts. */
+export const TURN_CHARS = 8_000;
+
+/**
+ * One of the session's prompts, as its later prompts see it: the prompt as `user`, then what the
+ * agent said, with the titles of its steps, as `assistant` (as a woken lead's history has them).
+ */
+export function turnMessages(prompt: string, said: string, steps: readonly string[]): ModelMessage[] {
+  const cut = (value: string) => (value.length > TURN_CHARS ? `${value.slice(0, TURN_CHARS - 1)}…` : value);
+  const answer = [said.trim(), steps.length ? `Steps: ${steps.slice(-30).join(', ')}` : ''].filter(Boolean).join('\n\n');
+  return [{ role: 'user', content: cut(prompt) }, ...(answer ? [{ role: 'assistant' as const, content: cut(answer) }] : [])];
 }
 
 /** An ACP image block the agent passes on: base64 data and its type. */

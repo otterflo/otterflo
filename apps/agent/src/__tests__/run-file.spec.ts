@@ -27,6 +27,8 @@ describe('the run file', () => {
       maxSteps: DEFAULT_MAX_STEPS,
       // No workspace map in the run file: none in the prompt.
       workspaceMap: null,
+      // Neither a lead nor a helper.
+      swarm: null,
     });
     expect(parseRunFile({ ...base, maxSteps: 7 }).maxSteps).toBe(7);
     expect(parseRunFile({ ...base, model: { ...base.model, images: true } }).model.images).toBe(true);
@@ -34,6 +36,28 @@ describe('the run file', () => {
     expect(parseRunFile({ ...base, workspaceMap: '# Workspace map\n' }).workspaceMap).toBe('# Workspace map\n');
     expect(parseRunFile({ ...base, workspaceMap: 42 }).workspaceMap).toBeNull();
     expect(parseRunFile({ ...base, mcpToolTimeoutMs: undefined }).mcpToolTimeoutMs).toBe(360_000);
+  });
+
+  it("reads a lead's and a helper's part (contracts/agent-swarms.md, \"Runner protocol\")", () => {
+    expect(parseRunFile({ ...base, swarm: { role: 'lead', depth: 0, canStartHelpers: true, wake: { reason: 'helpers', text: 'News.', turn: 2 } } }).swarm).toEqual({
+      role: 'lead',
+      depth: 0,
+      canStartHelpers: true,
+      helper: null,
+    });
+    expect(
+      parseRunFile({
+        ...base,
+        swarm: {
+          role: 'helper',
+          depth: 1,
+          canStartHelpers: false,
+          helper: { leadAgent: 'Claude Code', scope: { write: ['/Marketing/copy', 'relative', 7], shared: ['/Marketing/plan.md'] }, combine: 'lead_branch' },
+        },
+      }).swarm,
+    ).toEqual({ role: 'helper', depth: 1, canStartHelpers: false, helper: { leadAgent: 'Claude Code', scope: { write: ['/Marketing/copy'], shared: ['/Marketing/plan.md'] } } });
+    expect(parseRunFile({ ...base, swarm: null }).swarm).toBeNull();
+    expect(parseRunFile({ ...base, swarm: { role: 'boss' } }).swarm).toBeNull();
   });
 
   it('says plainly what is missing or wrong, and never repeats the token', () => {

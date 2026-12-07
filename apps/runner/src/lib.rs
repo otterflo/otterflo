@@ -46,6 +46,7 @@ pub mod storage;
 pub mod storage_proxy;
 pub mod text;
 pub mod titles;
+pub mod turns;
 pub mod view_helper;
 pub mod workspace;
 pub mod workspace_view;

@@ -58,6 +58,11 @@ describe("a remote runner's events", () => {
     // A chat run copies nothing in, so it changed nothing.
     expect(remoteEventData('run.failed', { error: 'x', changedFiles: ['/General/a.md'] }, { kind: 'chat', folder: null })).toEqual({ error: 'x', changedFiles: [] });
     expect(remoteEventData('run.failed', { error: 'x' }, task)).toEqual({ error: 'x' });
+    // A lead parked on a server keeps its changed files inside its folder too (contracts/agent-swarms.md).
+    expect(
+      remoteEventData('run.parked', { turn: 1, changedFiles: ['/Marketing/Spring launch/plan.md', '/Finance/q4.xlsx'], conflicts: [] }, task),
+    ).toEqual({ turn: 1, changedFiles: ['/Marketing/Spring launch/plan.md'], conflicts: [] });
+    expect(parseRemoteEvents([{ seq: 1, type: 'run.parked', data: { turn: 1 } }])[0]!.type).toBe('run.parked');
   });
 });
 

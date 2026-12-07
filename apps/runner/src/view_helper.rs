@@ -168,9 +168,12 @@ pub struct MountArgs {
     pub gid: u32,
     #[serde(default)]
     pub hide: Vec<String>,
-    /// A task run's folder: changes only there.
+    /// A task run's folder: changes only there. A helper's first `write` path.
     #[serde(default)]
     pub write_under: Option<String>,
+    /// A helper's further `write` paths (contracts/agent-swarms.md, "Scope"): changes there too.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub write_under_more: Vec<String>,
     /// Its repos' folders.
     #[serde(default)]
     pub holes: Vec<Hole>,
@@ -275,6 +278,14 @@ impl MountArgs {
         {
             return Err("writeUnder must be an absolute view path".into());
         }
+        if self.write_under_more.len() > 20
+            || self.write_under.is_none() && !self.write_under_more.is_empty()
+            || !self.write_under_more.iter().all(|under| view_path(under))
+        {
+            return Err(
+                "writeUnderMore takes up to 20 absolute view paths, beside writeUnder".into(),
+            );
+        }
         if self.holes.len() > 32 {
             return Err("a view takes up to 32 repo folders".into());
         }
@@ -325,7 +336,7 @@ pub fn mount_command(layout: &Layout, key: &KeyPaths, args: &MountArgs) -> Vec<S
             format!("{name}={}", path(&key.map.join(name))),
         ]);
     }
-    if let Some(under) = &args.write_under {
+    for under in args.write_under.iter().chain(&args.write_under_more) {
         command.extend(["--write-under".into(), under.clone()]);
     }
     command.extend(["--control".into(), path(&key.control), path(&key.mnt)]);
@@ -970,6 +981,7 @@ pub(crate) mod tests {
             gid: 1000,
             hide: vec![".claude".into(), ".mcp.json".into()],
             write_under: Some("/Marketing/Spring launch".into()),
+            write_under_more: Vec::new(),
             holes: vec![Hole {
                 path: "/Marketing/Spring launch/site".into(),
                 mount: "4c1f8f4e-1111-4000-8000-000000000001".into(),
@@ -1101,6 +1113,17 @@ pub(crate) mod tests {
             (
                 mount(|a| a.write_under = Some("/Marketing/../Finance".into())),
                 "absolute view path",
+            ),
+            (
+                mount(|a| a.write_under_more = vec!["Marketing/copy".into()]),
+                "writeUnderMore",
+            ),
+            (
+                mount(|a| {
+                    a.write_under = None;
+                    a.write_under_more = vec!["/Marketing/copy".into()];
+                }),
+                "writeUnderMore",
             ),
             (
                 mount(|a| a.workspace_id = "x; rm -rf /".into()),

@@ -343,7 +343,10 @@ impl ViewPlace for HostPlace {
             uid: spec.uid,
             gid: spec.gid,
             hide: spec.hide.clone(),
-            write_under: spec.write_under.clone(),
+            // The first in the field every helper reads; a helper's further `write` paths beside
+            // it. A root helper from before them keeps the agent to the first: never more.
+            write_under: spec.write_under.first().cloned(),
+            write_under_more: spec.write_under.iter().skip(1).cloned().collect(),
             holes: host_holes(&spec.holes)?,
         };
         let answer = self
@@ -466,7 +469,7 @@ mod tests {
                 "/Marketing/site".into(),
                 crate::workspace_view::hole_dir("4c1f8f4e-1111-4000-8000-000000000001"),
             )],
-            write_under: Some("/Marketing".into()),
+            write_under: vec!["/Marketing".into()],
         };
         // A new daemon takes its repo folders at mount: nothing asked before it.
         place.holes(&spec.holes, true, "run-1").await.unwrap();

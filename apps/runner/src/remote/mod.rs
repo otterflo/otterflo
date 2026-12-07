@@ -256,6 +256,9 @@ impl RemoteRunner {
             view: host_views.as_ref().map(|views| views.proxy.clone()),
             host_view: host_views,
             registry,
+            helpers_yield: config.helpers_yield,
+            // A parked lead's carry-over, in its record file: its wake comes back to this runner.
+            parked: Some(store.clone()),
         });
         let images = parse_images(config.images.as_deref(), &default_images());
         tracing::info!(

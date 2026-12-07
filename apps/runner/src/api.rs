@@ -55,6 +55,62 @@ pub enum BorrowError {
     Failed(ApiError),
 }
 
+/// The body of `turn-ended` (contracts/agent-swarms.md, "Runner protocol"): the turn that ended,
+/// and the run's totals so far, all its turns together.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnEnded {
+    /// 1 for the run's first prompt, one more for each prompt Otterflo sent after it; a woken
+    /// lead's first is its context's `wake.turn`.
+    pub turn: u64,
+    /// The agent's (ACP `stopReason`).
+    pub stop_reason: String,
+    pub usage: TurnUsage,
+    /// What the run reported spent to the model proxy so far, in cents.
+    pub spent_cents: f64,
+    /// The turn's last text, or None.
+    pub summary: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_cents: Option<f64>,
+    /// Whole seconds of working time.
+    pub working_seconds: u64,
+}
+
+/// What `turn-ended` answers: what the runner does next.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TurnAnswer {
+    /// The run ends as before.
+    Finish,
+    /// The agent is prompted again in the same session with this text.
+    Prompt(String),
+    /// Helpers still go: the run parks, holding nothing, until the API wakes it.
+    Park,
+}
+
+impl TurnAnswer {
+    /// `{ next: "finish" | "prompt" | "park", text? }`. A prompt without text, or a `next` this
+    /// runner doesn't know, finishes the run: it never waits on an answer it can't read.
+    pub fn parse(body: &[u8]) -> Option<TurnAnswer> {
+        let value: serde_json::Value = serde_json::from_slice(body).ok()?;
+        match value.get("next").and_then(|next| next.as_str())? {
+            "finish" => Some(TurnAnswer::Finish),
+            "park" => Some(TurnAnswer::Park),
+            "prompt" => value
+                .get("text")
+                .and_then(|text| text.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| TurnAnswer::Prompt(text.to_string())),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StorageToken {
@@ -194,6 +250,16 @@ pub trait Api: Send + Sync {
         Err(ApiError {
             status: 501,
             message: "This runner's API doesn't serve secrets.".into(),
+        })
+    }
+    /// One of a lead's or a helper's turns ended (`POST /internal/runs/:runId/turn-ended`, a
+    /// remote runner's with the run's lease; contracts/agent-swarms.md, "Runner protocol"): the
+    /// API says what's next. The same turn again answers the same.
+    async fn turn_ended(&self, run_id: &str, ended: &TurnEnded) -> Result<TurnAnswer, ApiError> {
+        let _ = (run_id, ended);
+        Err(ApiError {
+            status: 501,
+            message: "This runner's API doesn't take turns.".into(),
         })
     }
 }
@@ -716,6 +782,22 @@ impl Api for ApiClient {
             message: "The API sent secrets the runner can't read.".into(),
         })
     }
+
+    /// A turn's end, tried again while the API is down: the same turn answers the same.
+    async fn turn_ended(&self, run_id: &str, ended: &TurnEnded) -> Result<TurnAnswer, ApiError> {
+        let body = serde_json::to_value(ended).map_err(|error| ApiError {
+            status: 500,
+            message: format!("The turn's end can't be written ({error})."),
+        })?;
+        let bytes = self
+            .post_json(&self.path(run_id, "/turn-ended"), &body)
+            .await
+            .map_err(|(error, _)| error)?;
+        TurnAnswer::parse(&bytes).ok_or_else(|| ApiError {
+            status: 502,
+            message: "The API's answer to a turn's end can't be read.".into(),
+        })
+    }
 }
 
 /// What the agent hears when the budgets can't be asked: money is never spent without their say.
@@ -726,6 +808,9 @@ pub const LEDGER_UNREACHABLE: &str =
 pub struct ApiLender {
     api: Arc<dyn Api>,
     run_id: String,
+    /// What the run spent before this runner took it (a woken lead's earlier turns): the ledger
+    /// hears the run's spend so far, all its turns together.
+    spent_before_cents: f64,
 }
 
 impl ApiLender {
@@ -733,7 +818,14 @@ impl ApiLender {
         ApiLender {
             api,
             run_id: run_id.to_string(),
+            spent_before_cents: 0.0,
         }
+    }
+
+    /// A woken lead's lender: it reports its spend on top of what the run spent before.
+    pub fn spent_before(mut self, cents: f64) -> ApiLender {
+        self.spent_before_cents = cents.max(0.0);
+        self
     }
 }
 
@@ -745,6 +837,7 @@ impl Lender for ApiLender {
         min_cents: f64,
         want_cents: f64,
     ) -> Result<f64, Refusal> {
+        let spent_cents = self.spent_before_cents + spent_cents;
         match self
             .api
             .borrow_spend(&self.run_id, spent_cents, min_cents, want_cents)
@@ -928,5 +1021,132 @@ mod tests {
             total >= Duration::from_secs(55) && total <= Duration::from_secs(75),
             "{total:?}"
         );
+    }
+
+    #[test]
+    fn reads_what_turn_ended_answers() {
+        assert_eq!(
+            TurnAnswer::parse(br#"{"next":"finish"}"#),
+            Some(TurnAnswer::Finish)
+        );
+        assert_eq!(
+            TurnAnswer::parse(br#"{"next":"park"}"#),
+            Some(TurnAnswer::Park)
+        );
+        assert_eq!(
+            TurnAnswer::parse(br#"{"next":"prompt","text":"Your helpers have news."}"#),
+            Some(TurnAnswer::Prompt("Your helpers have news.".into()))
+        );
+        // A prompt without text, or an answer this runner doesn't know: unreadable.
+        assert_eq!(TurnAnswer::parse(br#"{"next":"prompt","text":" "}"#), None);
+        assert_eq!(TurnAnswer::parse(br#"{"next":"later"}"#), None);
+        assert_eq!(TurnAnswer::parse(b"not json"), None);
+    }
+
+    /// contracts/agent-swarms.md, "Runner protocol": `POST /internal/runs/:runId/turn-ended` with
+    /// the agents service token and the exact body, tried again while the API is down.
+    #[tokio::test]
+    async fn tells_the_api_a_turn_ended_and_reads_what_comes_next() {
+        /// Each call: its path, its authorization and its body.
+        type Seen = Arc<std::sync::Mutex<Vec<(String, Option<String>, serde_json::Value)>>>;
+        let seen: Seen = Arc::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (heard, count) = (seen.clone(), calls.clone());
+        let app = axum::Router::new().fallback(
+            move |uri: axum::http::Uri, headers: axum::http::HeaderMap, body: axum::body::Bytes| {
+                let (heard, count) = (heard.clone(), count.clone());
+                async move {
+                    if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                        return (
+                            axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                            "{}".to_string(),
+                        );
+                    }
+                    let auth = headers
+                        .get("authorization")
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string);
+                    heard.lock().unwrap().push((
+                        uri.path().to_string(),
+                        auth,
+                        serde_json::from_slice(&body).unwrap(),
+                    ));
+                    (
+                        axum::http::StatusCode::OK,
+                        r#"{"next":"prompt","text":"Use the monthly prices."}"#.to_string(),
+                    )
+                }
+            },
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let client = ApiClient::new(&url, "service-token")
+            .unwrap()
+            .with_delays(vec![Duration::from_millis(10)]);
+        let ended = TurnEnded {
+            turn: 2,
+            stop_reason: "cancelled".into(),
+            usage: TurnUsage {
+                input_tokens: 2000,
+                output_tokens: 200,
+                cost_cents: None,
+                working_seconds: 95,
+            },
+            spent_cents: 0.0,
+            summary: None,
+        };
+        let answer = client.turn_ended("run-1", &ended).await.unwrap();
+        assert_eq!(answer, TurnAnswer::Prompt("Use the monthly prices.".into()));
+        let seen = seen.lock().unwrap().clone();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].0, "/internal/runs/run-1/turn-ended");
+        assert_eq!(seen[0].1.as_deref(), Some("Bearer service-token"));
+        assert_eq!(
+            seen[0].2,
+            serde_json::json!({
+                "turn": 2,
+                "stopReason": "cancelled",
+                "usage": { "inputTokens": 2000, "outputTokens": 200, "costCents": null, "workingSeconds": 95 },
+                "spentCents": 0.0,
+                "summary": null,
+            })
+        );
+    }
+
+    /// A woken lead's lender reports the run's spend so far: its earlier turns' and this claim's.
+    #[tokio::test]
+    async fn a_woken_leads_lender_reports_the_runs_spend_so_far() {
+        struct Ledger(std::sync::Mutex<Vec<f64>>);
+        #[async_trait]
+        impl Api for Ledger {
+            async fn context(&self, _: &str) -> Result<RunContext, ApiError> {
+                unreachable!()
+            }
+            async fn storage_token(&self, _: &str) -> Result<StorageToken, ApiError> {
+                unreachable!()
+            }
+            async fn expire_approval(&self, _: &str, _: &str) -> Result<ExpiredApproval, ApiError> {
+                unreachable!()
+            }
+            async fn borrow_spend(
+                &self,
+                _: &str,
+                spent: f64,
+                _: f64,
+                want: f64,
+            ) -> Result<SpendGrant, BorrowError> {
+                self.0.lock().unwrap().push(spent);
+                Ok(SpendGrant {
+                    granted_cents: want,
+                    borrowed_cents: want,
+                    held_cents: want,
+                })
+            }
+        }
+        let ledger = Arc::new(Ledger(std::sync::Mutex::default()));
+        let lender = ApiLender::new(ledger.clone(), "run-1").spent_before(42.5);
+        assert_eq!(lender.borrow(7.5, 1.0, 100.0).await.unwrap(), 100.0);
+        assert_eq!(*ledger.0.lock().unwrap(), [50.0]);
     }
 }
