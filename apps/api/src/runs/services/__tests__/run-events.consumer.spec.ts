@@ -196,6 +196,22 @@ describe('run events consumer', () => {
   });
 });
 
+describe('a parked lead', () => {
+  it('keeps what the run used and saved so far, and stays going', async () => {
+    // contracts/agent-swarms.md, "Waiting and waking": the runner parked it while its helpers work.
+    const { client, stored } = fakeClient(() => null);
+    const { handle } = consumerWith();
+    const usage = { inputTokens: 2000, outputTokens: 200, costCents: 0.6 };
+    await handle(client, entry('1-1', 'run.parked', { turn: 2, usage, workingSeconds: 95, changedFiles: ['/Marketing/plan.md', 'relative.md'], conflicts: [] }));
+    expect(stored).toEqual([{ type: 'run.parked', data: { turn: 2, usage, changedFiles: ['/Marketing/plan.md'], conflicts: [] } }]);
+    const update = (client as unknown as { query: ReturnType<typeof vi.fn> }).query.mock.calls.find(([sql]) => String(sql).startsWith('UPDATE "runs"'))!;
+    expect(String(update[0])).toContain('"usage"');
+    expect(String(update[0])).toContain('"changed_files"');
+    expect(String(update[0])).not.toContain('"finished_at"');
+    expect(update[1]).toEqual(expect.arrayContaining([JSON.stringify(usage), JSON.stringify(['/Marketing/plan.md'])]));
+  });
+});
+
 describe('run events of a chat run', () => {
   const chatId = '5a6b7c8d-1111-4222-8333-944455556666';
   const root = '9e8d7c6b-1111-4222-8333-944455556666';

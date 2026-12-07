@@ -52,6 +52,9 @@ export const RUN_EVENT_TYPES = [
   'run.waiting_helpers',
   'run.woken',
   'run.follow_up',
+  // The runner's, when it parked a lead whose helpers still work: what the run used and saved so
+  // far, all its turns together (contracts/agent-swarms.md, "Waiting and waking").
+  'run.parked',
 ] as const;
 export type RunEventType = (typeof RUN_EVENT_TYPES)[number];
 

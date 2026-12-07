@@ -707,6 +707,16 @@ export class RunEventsConsumer implements OnApplicationBootstrap, BeforeApplicat
         if (summary) changes.summary = stored.summary = summary;
         return { changes, data: stored, ended: true };
       }
+      // The runner parked a lead whose helpers still work (contracts/agent-swarms.md, "Waiting and
+      // waking"): what it used and saved so far, all its turns together. The run goes on; its Run
+      // shows them while it waits, and a stop while it waits ends with them.
+      case 'run.parked': {
+        const usage = planPaid(run, cleanUsage(data.usage));
+        const changedFiles = cleanChangedFiles(data.changedFiles);
+        const conflicts = cleanChangedFiles(data.conflicts);
+        const turn = Number.isInteger(data.turn) && (data.turn as number) > 0 ? (data.turn as number) : null;
+        return { changes: { usage, changed_files: changedFiles, conflicts }, data: { turn, usage, changedFiles, conflicts } };
+      }
     }
   }
 
