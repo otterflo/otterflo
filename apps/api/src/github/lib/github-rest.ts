@@ -197,11 +197,22 @@ export abstract class GithubRest implements GithubReads {
   /** One pull request with its `mergeable_state` and size, read fresh: a merge card decides on it. */
   async pull(link: GithubLink, repo: string, number: number): Promise<PullState> {
     const pull = await this.rest<
-      Parameters<typeof pullFromGithub>[0] & { mergeable_state?: string | null; additions?: number; deletions?: number; changed_files?: number }
+      Parameters<typeof pullFromGithub>[0] & {
+        mergeable_state?: string | null;
+        additions?: number;
+        deletions?: number;
+        changed_files?: number;
+        user?: { login?: string } | null;
+        head: { repo?: { full_name?: string } | null };
+        base: { repo?: { full_name?: string } | null };
+      }
     >(link, { method: 'GET', path: `/repos/${repo}/pulls/${number}`, permissions: { pull_requests: 'read' }, repo });
     return {
       ...pullFromGithub(pull),
       mergeableState: pull.mergeable_state ?? null,
+      author: pull.user?.login ?? null,
+      headRepo: pull.head.repo?.full_name ?? null,
+      baseRepo: pull.base.repo?.full_name ?? null,
       additions: pull.additions ?? null,
       deletions: pull.deletions ?? null,
       changedFiles: pull.changed_files ?? null,

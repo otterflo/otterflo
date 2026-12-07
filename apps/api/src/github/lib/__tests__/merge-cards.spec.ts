@@ -23,4 +23,14 @@ describe('a merge card\'s Merge (contracts/agent-swarms.md, "Asking the person":
     expect(mergeBlock({ ...open, merged: true, state: 'closed' }, head, [])).toBe('It was merged.');
     expect(mergeBlock({ ...open, state: 'closed' }, head, [])).toBe('It was closed.');
   });
+
+  it('holds a card to the base it was asked with, and never merges a fork', () => {
+    const pinned = { ...open, headRepo: 'acme/web', baseRepo: 'acme/web' };
+    expect(mergeBlock(pinned, head, [], { base: 'main' })).toBeNull();
+    expect(mergeBlock({ ...pinned, baseRef: 'release' }, head, [], { base: 'main' })).toBe('Its base changed from main to release since it was asked: ask again.');
+    expect(mergeBlock({ ...pinned, baseRef: 'Main' }, head, [], { base: 'main' })).toBe('Its base changed from main to Main since it was asked: ask again.');
+    expect(mergeBlock({ ...pinned, headRepo: 'outsider/web' }, head, [], { base: 'main' })).toBe('It comes from a fork, so Otterflo does not merge it.');
+    // A fork deleted since: its head repo is gone, so it counts as a fork.
+    expect(mergeBlock({ ...pinned, headRepo: null }, head, [], { base: 'main' })).toBe('It comes from a fork, so Otterflo does not merge it.');
+  });
 });

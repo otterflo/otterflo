@@ -53,6 +53,13 @@ export function filesLeft(review: HelperReview | null): number {
 }
 
 /** `+142 −8`, with a real minus. */
+/** "otterflo/DEV-12-annual-plan-toggle into main · by sam-taylor": what a merge card merges into what, and who opened it. */
+export function mergeBranchesText(pull: { headBranch: string | null; baseBranch: string | null; author: string | null }): string | null {
+  if (!pull.baseBranch) return null;
+  const branches = pull.headBranch ? `${pull.headBranch} into ${pull.baseBranch}` : `Into ${pull.baseBranch}`;
+  return pull.author ? `${branches} · by ${pull.author}` : branches;
+}
+
 export function linesText(lines: { added: number; removed: number } | null): string | null {
   return lines ? `+${lines.added} −${lines.removed}` : null;
 }

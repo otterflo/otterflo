@@ -326,12 +326,68 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     await waitForStatus(samRun, 'finished');
   });
 
+  /** Links a pull request to a conversation's branch, as Otterflo does when it opens one. */
+  const linkPull = async (taskId: string, branch: string, number: number) => {
+    const mount = (await t.db.query(`SELECT "id" FROM "repo_mounts" WHERE "workspace_id" = $1`, [ws])).rows[0].id as string;
+    await t.db.query(
+      `INSERT INTO "github_task_branches" ("workspace_id", "mount_id", "task_id", "branch", "base_branch", "started_by", "pr_number", "pr_state")
+       VALUES ($1, $2, $3, $4, 'main', $5, $6, 'open')
+       ON CONFLICT ("mount_id", "task_id") DO UPDATE SET "branch" = EXCLUDED."branch", "pr_number" = EXCLUDED."pr_number", "pr_state" = 'open'`,
+      [ws, mount, taskId, branch, alex.userId, number],
+    );
+  };
+
+  it("asks to merge only its tree's own pull requests, never a fork's, and holds Merge to the base it asked with", async () => {
+    const task = await newTask('Tidy the pricing copy');
+    const asker = await startTaskLead(task);
+    const agent = await agentOf(asker);
+    const branch = `otterflo/${task}-tidy-the-pricing-copy`;
+    fake.pushBranch('acme/web', branch, { files: { 'copy.md': 'v1' } });
+    const head = () => fake.repos.get('acme/web')!.branches.get(branch)!.sha;
+
+    // An outsider's pull request into main, from a branch of no conversation of this run's.
+    fake.pushBranch('acme/web', 'fix-login-typo', { files: { 'login.md': 'v1' } });
+    const outsider = fake.addPull('acme/web', { title: 'Fix login typo', head: 'fix-login-typo', author: 'outsider' });
+    const refused = await call(agent, 'ask_to_merge', { repo: 'acme/web', number: outsider.number, headSha: fake.repos.get('acme/web')!.branches.get('fix-login-typo')!.sha });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toContain(`#${outsider.number} isn't a pull request from your conversation's branch or the branches of the agents it started, so you can't ask to merge it.`);
+    // Its own branch, but a pull request Otterflo never linked to it: refused too.
+    const unlinked = fake.addPull('acme/web', { title: 'Tidy the pricing copy', head: branch });
+    expect((await call(agent, 'ask_to_merge', { repo: 'acme/web', number: unlinked.number, headSha: head() })).isError).toBe(true);
+    // A fork's, even from a branch of the same name that Otterflo linked.
+    const fork = fake.addPull('acme/web', { title: 'Tidy the pricing copy', head: branch, headRepo: 'outsider/web' });
+    await linkPull(task, branch, fork.number);
+    const forked = await call(agent, 'ask_to_merge', { repo: 'acme/web', number: fork.number, headSha: head() });
+    expect(forked.content[0]!.text).toContain(`#${fork.number} comes from a fork, so Otterflo doesn't ask to merge it.`);
+    await t.db.query(`DELETE FROM "github_task_branches" WHERE "workspace_id" = $1 AND "task_id" = $2`, [ws, task]);
+    expect(await pending()).not.toEqual(expect.arrayContaining([expect.objectContaining({ tool: 'ask_to_merge', runId: asker })]));
+
+    // Its own, linked: the card shows its branches and who opened it, and pins its base.
+    const own = fake.addPull('acme/web', { title: 'Tidy the pricing copy', head: branch, author: 'otterflo-fake[bot]' });
+    await linkPull(task, branch, own.number);
+    const asked = await json(agent, 'ask_to_merge', { repo: 'acme/web', number: own.number, headSha: head() });
+    const card = (await pending()).find((approval) => approval.id === asked.card.approvalId)!;
+    expect(card.input).toMatchObject({ base: 'main' });
+    expect(card.pullRequest).toMatchObject({ headBranch: branch, baseBranch: 'main', author: 'otterflo-fake[bot]', fromFork: false, blocked: null });
+    // Someone points it at another base: Merge merges nothing, and the card says why.
+    fake.pulls.find((one) => one.number === own.number)!.baseRef = 'release';
+    const moved = await alex.agent.post(`/v1/approvals/${card.id}`).send({ decision: 'allow_once' }).expect(409);
+    expect(moved.body.error.message).toBe('Its base changed from main to release since it was asked: ask again.');
+    expect(fake.merges.filter((merge) => merge.number === own.number)).toEqual([]);
+    await alex.agent.post(`/v1/runs/${asker}/stop`).expect(202);
+  });
+
   it('merges through the fake GitHub only while the head is the one asked about, and Merge all answers each card', async () => {
     const task = await newTask('Ship the pricing page');
     const merger = await startTaskLead(task);
     const agent = await agentOf(merger);
+    // An agent it starts, whose branch's pull request it asks to merge too.
+    await allow(alex, 'start_helpers');
+    const helpers = await json(agent, 'start_helpers', { helpers: [{ title: 'Pricing FAQ', instructions: 'Write it.', scope: { write: ['/Engineering/faq'] } }] });
+    await forget(alex, 'start_helpers');
     fake.pushBranch('acme/web', 'otterflo/pricing', { files: { 'pricing.md': 'v1' } });
     const pull = fake.addPull('acme/web', { title: 'Pricing page', head: 'otterflo/pricing' });
+    await linkPull(task, 'otterflo/pricing', pull.number);
     const firstHead = fake.repos.get('acme/web')!.branches.get('otterflo/pricing')!.sha;
 
     const asked = await json(agent, 'ask_to_merge', { repo: 'acme/web', number: pull.number, headSha: firstHead, summary: 'Checks pass.' });
@@ -351,6 +407,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     const again = await json(agent, 'ask_to_merge', { repo: 'acme/web', number: pull.number, headSha: secondHead });
     fake.pushBranch('acme/web', 'otterflo/faq', { files: { 'faq.md': 'v1' } });
     const other = fake.addPull('acme/web', { title: 'Pricing FAQ', head: 'otterflo/faq' });
+    await linkPull(helpers.started[0].helper, 'otterflo/faq', other.number);
     const otherCard = await json(agent, 'ask_to_merge', { path: '/Engineering/web', number: other.number, headSha: fake.repos.get('acme/web')!.branches.get('otterflo/faq')!.sha });
     expect((await pending()).filter((approval) => approval.tool === 'ask_to_merge').map((approval) => approval.id).sort()).toEqual([again.card.approvalId, otherCard.card.approvalId].sort());
     const merged = await Promise.all(

@@ -18,7 +18,7 @@ import type { Approval, ApprovalDecision, PersonRef } from "@/features/chats/run
 import { toolName } from "@/features/chats/approval-text";
 import { readAskPerson, readAskToMerge } from "./parse";
 import type { AskPerson, AskToMerge } from "./types";
-import { linesText } from "./words";
+import { linesText, mergeBranchesText } from "./words";
 
 /*
  * Decision cards (contracts/agent-swarms.md, "Asking the person"): an agent asks with buttons
@@ -151,6 +151,7 @@ export function AskToMergeCard({ approval, merge, viewerId, deciding, onDecide }
   const counts = [pr?.files !== null && pr?.files !== undefined ? `${pr.files} ${pr.files === 1 ? "file" : "files"}` : null, linesText(pr?.lines ?? null)].filter(Boolean).join(" ");
   const busy = deciding !== undefined;
   const title = pr?.title ?? `Pull request #${merge.number}`;
+  const branches = pr ? mergeBranchesText(pr) : null;
   return (
     <Card data-approval-card={approval.id} aria-label={`Merge #${merge.number}?`} className="gap-0 border-warning/55 bg-background">
       <div className="flex flex-col gap-3 p-3.5">
@@ -167,6 +168,8 @@ export function AskToMergeCard({ approval, merge, viewerId, deciding, onDecide }
               {checks ? <span className={cn("shrink-0", checks.tone)}>{checks.text}</span> : null}
               {counts ? <span className="shrink-0 tabular-nums">{counts}</span> : null}
             </span>
+            {branches ? <span className="truncate text-xs text-muted-foreground">{branches}</span> : null}
+            {pr?.fromFork ? <span className="text-xs font-medium text-destructive">From a fork</span> : null}
           </div>
         </div>
         {merge.summary ? <p className="text-sm leading-5 break-words whitespace-pre-wrap text-foreground">{merge.summary}</p> : null}

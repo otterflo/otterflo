@@ -152,6 +152,11 @@ export class DecisionCardsService implements OnModuleInit {
     const pull = await this.github.mergeView(caller.actor, target.mountId, input.number, input.headSha);
     const key = mergeKey(target.repo, input.number);
     if (pull.state !== 'open') throw new ToolError(`${key} is ${pull.state} already: there is nothing to merge.`);
+    // Only the tree's own pull requests, never a fork's (contracts/agent-swarms.md, "Only the tree's own pull requests").
+    if (pull.fromFork) throw new ToolError(`#${input.number} comes from a fork, so Otterflo doesn't ask to merge it.`);
+    if (!(await this.github.isTreePull(run, target.mountId, pull.headBranch, input.number))) {
+      throw new ToolError(`#${input.number} isn't a pull request from your conversation's branch or the branches of the agents it started, so you can't ask to merge it.`);
+    }
     if (pull.headSha.toLowerCase() !== input.headSha.toLowerCase()) {
       throw new ToolError(`${key}'s head moved past ${input.headSha.slice(0, 7)}: it is at ${pull.headSha.slice(0, 7)} now. Check it again, then ask with its head now.`);
     }
@@ -160,11 +165,13 @@ export class DecisionCardsService implements OnModuleInit {
       ...(input.path ? { path: input.path } : {}),
       number: input.number,
       headSha: input.headSha.toLowerCase(),
+      // The base it was asked with: Merge holds to it.
+      base: pull.baseBranch,
       ...(input.summary?.trim() ? { summary: input.summary.trim() } : {}),
     };
     const approvalId = await this.newCard(caller, run, 'ask_to_merge', key, {
       title: clipText(`Merge #${input.number} ${pull.title}?`, 200),
-      details: clipText(input.summary?.trim() || `${run.agent.name} asks to merge ${key}: ${pull.title}.`, 500),
+      details: clipText(input.summary?.trim() || `${run.agent.name} asks to merge ${key} (${pull.headBranch} into ${pull.baseBranch}): ${pull.title}.`, 500),
       input: args,
       card: { kind: 'ask_to_merge', key, mountId: target.mountId, pullRequest: cardPull(pull), checkedAt: new Date().toISOString(), deliveredAt: null },
     });
@@ -310,10 +317,11 @@ export class DecisionCardsService implements OnModuleInit {
       await this.claim(approval.id, status, 'allow_once', message, actor.userId);
       const number = Number((approval.input as { number?: unknown }).number);
       const headSha = String((approval.input as { headSha?: unknown }).headSha ?? '');
+      const base = pinnedBase(approval.input);
       let outcome: { merged: boolean; pull: MergeCardPull };
       try {
         if (!card.mountId) throw new ToolError("This card doesn't say which repo its pull request is in.");
-        outcome = await this.github.mergeAsApp(actor, card.mountId, number, headSha);
+        outcome = await this.github.mergeAsApp(actor, card.mountId, number, headSha, base);
       } catch (error) {
         await this.unclaim(approval.id);
         if (error instanceof ToolError) throw conflict(error.message);
@@ -555,7 +563,7 @@ export class DecisionCardsService implements OnModuleInit {
       const person = await personOf(approval);
       if (!person) return;
       const input = approval.input as { number?: unknown; headSha?: unknown };
-      const pull = await this.github.mergeView(person, card.mountId, Number(input.number), String(input.headSha ?? ''));
+      const pull = await this.github.mergeView(person, card.mountId, Number(input.number), String(input.headSha ?? ''), pinnedBase(approval.input));
       await this.setPull(approval.id, pull);
       approval.card = { ...card, pullRequest: cardPull(pull), checkedAt: new Date().toISOString() };
       if (pull.state !== 'open' && approval.runId) {
@@ -596,7 +604,17 @@ function cardPull(pull: MergeCardPull): Record<string, unknown> {
     files: pull.files,
     lines: pull.lines,
     blocked: pull.blocked,
+    headBranch: pull.headBranch,
+    baseBranch: pull.baseBranch,
+    author: pull.author,
+    fromFork: pull.fromFork,
   };
+}
+
+/** The base a merge card was asked with (`input.base`); null on a card from before bases were pinned. */
+function pinnedBase(input: unknown): string | null {
+  const base = (input as { base?: unknown } | null)?.base;
+  return typeof base === 'string' && base ? base : null;
 }
 
 /** DECISION_CARD_SQL over the `a` alias. */

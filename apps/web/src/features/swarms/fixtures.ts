@@ -278,7 +278,19 @@ export const ASK_TO_MERGE = approval({
   tool: "ask_to_merge",
   title: "Merge #482",
   input: { repo: "acme/web", number: 482, headSha: "9f2c1ab", summary: "The annual toggle, with its tests." },
-  pullRequest: { title: "Annual plan toggle", url: "https://github.com/acme/web/pull/482", state: "open", checks: "passing", files: 6, lines: { added: 214, removed: 31 }, blocked: null },
+  pullRequest: {
+    title: "Annual plan toggle",
+    url: "https://github.com/acme/web/pull/482",
+    state: "open",
+    checks: "passing",
+    files: 6,
+    lines: { added: 214, removed: 31 },
+    blocked: null,
+    headBranch: "otterflo/DEV-12-annual-plan-toggle",
+    baseBranch: "main",
+    author: "otterflo[bot]",
+    fromFork: false,
+  },
 });
 
 export const ASK_TO_MERGE_BLOCKED = approval({
