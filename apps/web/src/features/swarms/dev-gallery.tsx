@@ -1,8 +1,16 @@
-import { useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useRef, useState } from "react";
+import { cn } from "@otterflo/ui/lib/utils";
 import { BoardPair, Group } from "@/routes/dev/gallery-kit";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
+import { Markdown } from "@/lib/markdown";
 import type { Approval, ApprovalDecision } from "@/features/chats/run-types";
-import type { TaskSummary } from "@/features/tasks/types";
+import { taskBranchesQuery } from "@/features/github/api";
+import { TaskActivity } from "@/features/tasks/task-activity";
+import { PROPERTIES_COLUMN, TASK_COLUMN } from "@/features/tasks/task-layout";
+import { TaskPropertiesPanel } from "@/features/tasks/task-properties-panel";
+import type { ActivityItem, Project, Run, TaskSummary } from "@/features/tasks/types";
+import { leadRunQuery } from "./api";
 import { AgentsCardView, ReportsFold, type PoolNumbers } from "./agents-card";
 import { parseActiveRuns } from "@/features/runs/api";
 import { runningRow, runningSummary } from "@/features/runs/running";
@@ -17,13 +25,16 @@ import { DecisionCard, DecisionOutcomeRow } from "./decision-card";
 import {
   ALEX,
   ASK_PERSON,
+  AT,
   ASK_TO_MERGE,
   ASK_TO_MERGE_BLOCKED,
   EVERY_STATE,
   HIDDEN,
   IN_FLIGHT,
   INBOX_CARDS,
+  LEAD_RUN,
   READY,
+  SAM,
   START_CARD,
   START_CARD_PRIVATE,
   THREE,
@@ -152,9 +163,15 @@ const helperTask = (id: string, title: string, overrides: Partial<TaskSummary> =
 function TaskBoard() {
   return (
     <div className="flex flex-col gap-6">
-      <Group title="An agent's task" note="Started from its lead's task, with its agent and state">
-        <StartedFromView of={{ runId: "run-lead", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: ALEX.name, parent: { id: "DEV-12", title: "Rebuild the pricing page" } }} leadState="Waiting for its agents" />
-        <StartedFromView of={{ runId: "run-chat", leadAgent: "Claude Code", leadTaskId: null, startedFor: ALEX.name, parent: null }} leadState="Done" />
+      <Group title="An agent's task" note="In its Properties panel: its lead's task or chat, then the lead's agent and state">
+        <div className="flex w-[272px] flex-col gap-3 rounded-lg border border-border bg-background p-2">
+          <StartedFromView
+            of={{ runId: "run-lead", leadAgent: "Claude Code", leadTaskId: "DEV-12", startedFor: ALEX.name, parent: { id: "DEV-12", title: "Rebuild the pricing page" } }}
+            leadState="Waiting for its agents"
+            className="px-2"
+          />
+          <StartedFromView of={{ runId: "run-chat", leadAgent: "Claude Code", leadTaskId: null, startedFor: ALEX.name, parent: null }} leadState="Done" className="px-2" />
+        </div>
       </Group>
       <Group title="Agents it started" note="On a task lead's page">
         <AgentsItStartedView
@@ -167,6 +184,128 @@ function TaskBoard() {
         />
       </Group>
     </div>
+  );
+}
+
+const CLAUDE = { id: "claude-code", name: "Claude Code" };
+const OPENCODE = { id: "opencode", name: "OpenCode" };
+const minutesFromAt = (minutes: number) => new Date(Date.parse(AT) + minutes * 60_000).toISOString();
+
+const PRICING: Project = {
+  id: "p-pricing",
+  teamId: "t-eng",
+  name: "Pricing page",
+  status: "in_progress",
+  lead: null,
+  targetDate: null,
+  path: "/Engineering/Pricing page",
+  nodeId: null,
+  progress: { done: 1, total: 4 },
+  error: null,
+};
+
+/** DEV-13, an agent's task: Claude Code started OpenCode on it while working on DEV-12. */
+const AGENT_TASK = {
+  ...helperTask("DEV-13", "Pricing table component", {
+    status: "in_review",
+    priority: "high",
+    assignee: { type: "agent", id: OPENCODE.id, name: OPENCODE.name },
+    labels: ["pricing"],
+    due: "2026-12-12",
+    projectId: PRICING.id,
+    lastRun: { status: "finished", changedFiles: 2 },
+    createdAt: minutesFromAt(-40),
+    createdBy: { ...ALEX, agent: CLAUDE },
+  }),
+  parent: { id: "DEV-12", title: "Rebuild the pricing page" },
+  helperOf: { runId: "run-13", leadAgent: CLAUDE, leadTaskId: "DEV-12", startedFor: ALEX.name },
+};
+
+const AGENT_RUN: Run = {
+  id: "run-13",
+  workspaceId: ACTIVE.workspace.id,
+  kind: "task",
+  chatId: null,
+  taskId: "DEV-13",
+  agent: { ...OPENCODE, harness: "opencode" },
+  model: { provider: "anthropic", id: "claude-sonnet" },
+  startedBy: ALEX,
+  status: "finished",
+  mode: "accept_edits",
+  budget: { maxCostCents: 300, maxMinutes: 30 },
+  usage: { inputTokens: 9_200, outputTokens: 2_400, costCents: 41 },
+  sandbox: { kind: "hosted" },
+  summary: "Built the table from plans.json, with monthly and annual prices.",
+  error: null,
+  changedFiles: ["src/pricing/PricingTable.tsx", "src/pricing/plans.ts"],
+  conflicts: [],
+  contentHidden: false,
+  createdAt: minutesFromAt(-38),
+  startedAt: minutesFromAt(-38),
+  finishedAt: minutesFromAt(-20),
+};
+
+const viaClaude = { ...ALEX, agent: OPENCODE, runId: AGENT_RUN.id, lead: { agent: CLAUDE } };
+const AGENT_ACTIVITY: ActivityItem[] = [
+  { type: "version", at: minutesFromAt(-40), by: { ...ALEX, agent: CLAUDE }, version: 1, changes: [] },
+  { type: "run", at: minutesFromAt(-38), by: viaClaude, run: AGENT_RUN },
+  {
+    type: "comment",
+    at: minutesFromAt(-21),
+    by: viaClaude,
+    comment: { id: "c-13", taskId: "DEV-13", content: "Annual prices show per month, as on the old page. The table reads from `plans.json`.", author: viaClaude, createdAt: minutesFromAt(-21) },
+  },
+  { type: "version", at: minutesFromAt(-20), by: viaClaude, version: 4, changes: [{ field: "status", from: "in_progress", to: "in_review" }] },
+  {
+    type: "comment",
+    at: minutesFromAt(-5),
+    by: { ...SAM, agent: null },
+    comment: { id: "c-14", taskId: "DEV-13", content: "Looks right on mobile too.", author: { ...SAM, agent: null }, createdAt: minutesFromAt(-5) },
+  },
+];
+
+/** The task page's columns with the real activity and Properties panel; queries answered from here. */
+function TaskPageBoard() {
+  const scroller = useRef<HTMLDivElement>(null);
+  const [queryClient] = useState(() => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+    client.setQueryData(taskBranchesQuery(ACTIVE.workspace.id, "DEV-13").queryKey, []);
+    // "Waiting for its agents": the agent's own run names its lead's, which waits.
+    client.setQueryData(leadRunQuery(AGENT_RUN.id).queryKey, { ...AGENT_RUN, helper: { swarmId: "swarm-1", lead: { runId: LEAD_RUN.id, agent: CLAUDE } } } as never);
+    client.setQueryData(leadRunQuery(LEAD_RUN.id).queryKey, LEAD_RUN as never);
+    return client;
+  });
+  return (
+    <QueryClientProvider client={queryClient}>
+      <Group title="The activity under the description" note="Linear-style: the comment box at the activity's end; the properties in their own column, Started from and Created by last">
+        <div className="flex h-[620px] overflow-hidden rounded-lg border border-border bg-background">
+          <div ref={scroller} className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+            <div className={cn(TASK_COLUMN, "flex flex-col gap-4 pt-7 pb-10")}>
+              <h1 className="text-xl leading-7 font-semibold tracking-[-0.01em] text-foreground">{AGENT_TASK.title}</h1>
+              <Markdown
+                text={"Build the pricing table from the plan list: three plans, monthly and annual.\n\n- [x] Read the plans from `plans.json`\n- [ ] Check the sizes on mobile"}
+                className="max-w-[600px]"
+              />
+              <TaskActivity
+                items={AGENT_ACTIVITY}
+                loading={false}
+                taskId="DEV-13"
+                workspaceId={ACTIVE.workspace.id}
+                me={ALEX.userId}
+                live={null}
+                liveRunId={null}
+                now={new Date(minutesFromAt(0))}
+                scroller={scroller}
+                className="mt-4 border-t border-border pt-6"
+              />
+            </div>
+          </div>
+          <div className={cn(PROPERTIES_COLUMN, "overflow-y-auto pt-5")}>
+            <TaskPropertiesPanel task={AGENT_TASK} project={PRICING} onChange={noop} />
+          </div>
+        </div>
+      </Group>
+    </QueryClientProvider>
   );
 }
 
@@ -371,6 +510,9 @@ export function AgentsGallery() {
           </div>
           <div data-shot="tasks">
             <BoardPair id="tasks" number="05" title="Tasks: Started from, and Agents it started" board={TaskBoard} />
+          </div>
+          <div data-shot="task-page">
+            <BoardPair id="task-page" number="05b" title="An agent's task page" board={TaskPageBoard} stacked />
           </div>
           <div data-shot="inbox">
             <BoardPair id="inbox" number="06" title="The Inbox" board={InboxBoard} />

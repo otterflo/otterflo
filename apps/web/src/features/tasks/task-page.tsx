@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -37,15 +37,14 @@ import { agentDisplayName } from "@/lib/agents";
 import { AgentPicker } from "./agent-picker";
 import { conflictingTask, errorMessage } from "./api";
 import { firstName, folderLabel, plural, relativePath, timeAgo } from "./format";
-import { activityQuery, projectsQuery, taskKeys, taskQuery, useStartRun, useStopRun, useUpdateTask } from "./queries";
+import { projectsQuery, taskQuery, useStartRun, useStopRun, useUpdateTask } from "./queries";
 import { startAgainInput } from "@/features/runners/run-wait";
 import { ReviewSection } from "./review-section";
-import { useRunEvents } from "./run-events";
 import { AgentTile, Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams } from "./task-bits";
-import { ActivityPanel } from "./task-activity";
+import { TaskActivity, useActivityFeed } from "./task-activity";
+import { PROPERTIES_COLUMN, TASK_COLUMN } from "./task-layout";
 import { TaskDescription, type SaveResult } from "./task-description";
 import { TaskProblemBanner } from "./task-problem";
-import { latestRun } from "./task-display";
 import { TaskPropertiesPanel } from "./task-properties-panel";
 import { DesignReview, DesignReviewFooter } from "@/features/design/review/design-review";
 import { TaskCodeCard } from "@/features/github/task-code";
@@ -54,13 +53,14 @@ import type { AgentSession, SessionTarget } from "@/features/sessions/api";
 import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import type { Run, StartRunInput, Task, UpdateTaskInput } from "./types";
-import { AgentsItStarted, StartedFromLine } from "@/features/swarms/task-lines";
+import { AgentsItStarted } from "@/features/swarms/task-lines";
 import { runSwarmFields } from "@/features/swarms/parse";
 import { useTaskStopConfirm } from "@/features/swarms/stop-confirm";
 
 /**
- * A task (W16), with an agent at work (W17) or its work in review (W18): the document at the
- * left (title, properties, description, where agents write), the activity at the right.
+ * A task (W16), with an agent at work (W17) or its work in review (W18), Linear-style: the title,
+ * the description, where agents write, then the activity under them in one centered column; the
+ * properties in a column of their own at the right.
  */
 export function TaskPage() {
   const params = useParams({ strict: false }) as { taskId: string; title?: string };
@@ -87,10 +87,11 @@ export function TaskPage() {
 
 function TaskView({ task }: { task: Task }) {
   const { me, workspace } = useActiveWorkspace();
-  const queryClient = useQueryClient();
   const navigate = useNavigate();
   const tree = useTreeState();
-  const activity = useQuery(activityQuery(workspace.id, task.id!));
+  const runningId = task.running?.runId ?? null;
+  // Follow the run on the task; with none, replay the newest run for its steps.
+  const { activity, latest, followId, live } = useActivityFeed(workspace.id, task.id, runningId);
   const projects = useQuery(projectsQuery(workspace.id));
   const { byId } = useTaskTeams();
   const update = useUpdateTask(workspace.id);
@@ -103,25 +104,7 @@ function TaskView({ task }: { task: Task }) {
   const team = task.teamId ? byId.get(task.teamId) : undefined;
   const project = task.projectId ? projects.data?.find((item) => item.id === task.projectId) : undefined;
   const folderPath = project?.path ?? (team ? `/${team.name}` : null);
-  const latest = latestRun(activity.data);
-  const runningId = task.running?.runId ?? null;
-
-  // Follow the run on the task; with none, replay the newest run for its steps.
-  const followId = runningId ?? latest?.id ?? null;
-  const refresh = () => {
-    void queryClient.invalidateQueries({ queryKey: taskKeys.all(workspace.id) });
-  };
-  const live = useRunEvents(followId, refresh);
-
-  // A run that just started: show it in the activity without waiting for the next refresh.
-  const seen = useRef<string | null>(null);
-  useEffect(() => {
-    if (!runningId || seen.current === runningId) return;
-    if (activity.data && !activity.data.some((item) => item.run?.id === runningId)) {
-      seen.current = runningId;
-      void activity.refetch();
-    }
-  }, [runningId, activity.data]);
+  const scroller = useRef<HTMLDivElement>(null);
 
   const change = (input: UpdateTaskInput) => update.mutate({ task, input });
   const saveDescription = async (description: string, baseVersion: number): Promise<SaveResult> => {
@@ -217,19 +200,16 @@ function TaskView({ task }: { task: Task }) {
 
       {stopAgents.dialog}
       <div className="flex min-h-0 flex-1">
-        <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
-          <div className="flex flex-col gap-4 px-10 pt-7 pb-6">
+        {/*
+          Linear-style: the title, the description and what belongs to it, then the activity, in
+          one centered column that scrolls; the properties in their own column at the right. A
+          change to a file that needs fixing rewrites it cleanly (contracts/tasks-api.md), so
+          nothing locks.
+        */}
+        <div ref={scroller} className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+          <div className={cn(TASK_COLUMN, "flex flex-col gap-4 pt-7 pb-10")}>
             {task.error ? <TaskProblemBanner task={task} updatedBy={task.updatedBy} onOpenFile={() => openFile(task.nodeId)} /> : null}
-            {/*
-              The title and description keep the main column to themselves; the properties are in
-              the right column, above Activity. A change to a file that needs fixing rewrites it
-              cleanly (contracts/tasks-api.md), so nothing locks.
-            */}
-            <div className="flex flex-col gap-3">
-              <TaskTitle title={task.title} onSave={(title) => change({ title })} />
-              {/* An agent's task: the lead that started it (features/swarms). */}
-              <StartedFromLine task={task} />
-            </div>
+            <TaskTitle title={task.title} onSave={(title) => change({ title })} />
 
             {reviewRun ? (
               <>
@@ -276,27 +256,31 @@ function TaskView({ task }: { task: Task }) {
               <FileIcon name="task.md" strokeWidth={1.75} className="size-3.5" />
               {relativePath(task.path, folderPath)}
             </button>
+
+            <TaskActivity
+              items={activity.data}
+              loading={activity.isPending}
+              taskId={task.id!}
+              workspaceId={workspace.id}
+              me={me.user.id}
+              live={followId ? live : null}
+              liveRunId={followId}
+              now={now}
+              scroller={scroller}
+              onRetry={canStart ? () => setPickerOpen(true) : undefined}
+              onMoveBack={stuckWithAgent ? () => change({ status: "todo", assignee: task.startedBy ? `user:${task.startedBy.id}` : "me" }) : undefined}
+              onStartAgain={canStart ? startAgain : undefined}
+              starting={startRun.isPending}
+              className="mt-4 border-t border-border pt-6"
+            />
           </div>
           {/* ⌘↵ stays with Start or Mark done when either shows. */}
-          <DesignReviewFooter task={task} shortcuts={!reviewRun && !canStart} />
+          <DesignReviewFooter task={task} shortcuts={!reviewRun && !canStart} className={TASK_COLUMN} />
         </div>
 
-        <ActivityPanel
-          items={activity.data}
-          loading={activity.isPending}
-          taskId={task.id!}
-          workspaceId={workspace.id}
-          me={me.user.id}
-          live={followId ? live : null}
-          liveRunId={followId}
-          now={now}
-          wide={Boolean(task.running)}
-          onRetry={canStart ? () => setPickerOpen(true) : undefined}
-          onMoveBack={stuckWithAgent ? () => change({ status: "todo", assignee: task.startedBy ? `user:${task.startedBy.id}` : "me" }) : undefined}
-          onStartAgain={canStart ? startAgain : undefined}
-          starting={startRun.isPending}
-          top={<TaskPropertiesPanel task={task} project={project} onChange={change} disabled={update.isPending} />}
-        />
+        <div className={cn(PROPERTIES_COLUMN, "overflow-y-auto pt-5")}>
+          <TaskPropertiesPanel task={task} project={project} onChange={change} disabled={update.isPending} />
+        </div>
       </div>
     </ShortcutScope>
   );
@@ -466,15 +450,20 @@ function TaskSkeleton() {
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <Skeleton className="h-3 w-48" />
       </div>
-      <div className="flex flex-col gap-3 px-10 pt-7">
-        <Skeleton className="h-6 w-72" />
-        <div className="flex gap-1.5">
-          <Skeleton className="h-7 w-20 rounded-md" />
-          <Skeleton className="h-7 w-20 rounded-md" />
-          <Skeleton className="h-7 w-28 rounded-md" />
+      <div className="flex min-h-0 flex-1">
+        <div className="min-w-0 flex-1">
+          <div className={cn(TASK_COLUMN, "flex flex-col gap-3 pt-7")}>
+            <Skeleton className="h-6 w-72 max-w-full" />
+            <Skeleton className="mt-2 h-3 w-[420px] max-w-full" />
+            <Skeleton className="h-3 w-[360px] max-w-full" />
+          </div>
         </div>
-        <Skeleton className="mt-2 h-3 w-[420px]" />
-        <Skeleton className="h-3 w-[360px]" />
+        <div className={cn(PROPERTIES_COLUMN, "flex flex-col gap-2.5 px-4 pt-7")}>
+          <Skeleton className="h-3 w-16" />
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-4 w-20" />
+          <Skeleton className="h-4 w-32" />
+        </div>
       </div>
     </div>
   );

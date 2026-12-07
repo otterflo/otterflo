@@ -42,6 +42,8 @@ const pageKit = () => (sharedKit ??= createPageKit());
 export interface PageEditorProps extends FileBodyProps {
   /** Shows the raw Markdown (the "Markdown" switch). */
   onOpenSource: () => void;
+  /** Something follows the page in its column (a task's activity): less room after its last block. */
+  followed?: boolean;
 }
 
 function placeholder({ node, pos }: { node: { type: { name: string }; attrs: Record<string, unknown> }; pos: number }): string {
@@ -56,7 +58,7 @@ export default function PageEditor(props: PageEditorProps) {
   return <PageEditorView key={live ? `live:${live.room.node}:${live.snapshot.docKey}` : "versions"} {...props} />;
 }
 
-function PageEditorView({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource, live = null }: PageEditorProps) {
+function PageEditorView({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource, live = null, followed = false }: PageEditorProps) {
   const tree = useTreeState();
   const actions = useFileActions();
   const filePath = pathOf(tree, node.id) ?? node.path;
@@ -238,7 +240,7 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
       <div ref={scroller} className="otterflo-page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div
           ref={surface}
-          className={cn("relative mx-auto flex w-full max-w-[880px] flex-col pt-9 pr-16 pb-32 pl-18", !canEdit && "is-readonly")}
+          className={cn("relative mx-auto flex w-full max-w-[880px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
             // A click below the last block puts the caret at the end, as in a page.
             if (event.target === event.currentTarget && editor && canEdit) {

@@ -32,17 +32,19 @@ export function ThemePanel({ theme, children }: { theme: GalleryTheme; children:
   );
 }
 
-/** A board, shown twice: light on the left, dark on the right. */
+/** A board, shown twice: light on the left, dark on the right, or light above dark when `stacked` (a whole page). */
 export function BoardPair({
   id,
   number,
   title,
   board: Board,
+  stacked = false,
 }: {
   id: string;
   number: string;
   title: string;
   board: React.ComponentType;
+  stacked?: boolean;
 }) {
   return (
     <section id={id} className="flex scroll-mt-16 flex-col gap-3">
@@ -50,7 +52,7 @@ export function BoardPair({
         <span className="text-xs font-normal text-muted-foreground">{number}</span>
         {title}
       </h2>
-      <div className="grid grid-cols-2 gap-4">
+      <div className={cn("grid gap-4", stacked ? "grid-cols-1" : "grid-cols-2")}>
         <ThemePanel theme="light">
           <Board />
         </ThemePanel>

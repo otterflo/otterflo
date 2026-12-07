@@ -147,7 +147,10 @@ export function CreatedBy({
 }: {
   task: TaskSummary;
   label?: boolean;
-  /** "Created by" on a line of its own, for narrow columns (the Properties panel). */
+  /**
+   * For narrow columns (the Properties panel): "Created by", who, and when, a line each, so a
+   * long name ("Claude Code for Alex Morgan") isn't cut short for the time.
+   */
   stacked?: boolean;
   className?: string;
 }) {
@@ -155,22 +158,23 @@ export function CreatedBy({
   if (!by) return null;
   const name = createdByName(by);
   const when = task.createdAt ? timeAgo(task.createdAt) : "";
-  const who = (
-    <>
-      {by.agent ? <AgentTile size="xs" /> : <PersonMark name={by.name} />}
-      <span className="truncate text-foreground">{name}</span>
-      {when ? <span className="shrink-0">· {when}</span> : null}
-    </>
-  );
+  const mark = by.agent ? <AgentTile size="xs" /> : <PersonMark name={by.name} />;
   const text = stacked ? (
     <span className={cn("flex min-w-0 flex-col gap-1 text-xs text-muted-foreground", className)}>
       {label ? <span>Created by</span> : null}
-      <span className="flex min-w-0 items-center gap-1.5">{who}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        {mark}
+        <span className="truncate text-foreground">{name}</span>
+      </span>
+      {/* Under the name: past the 16px mark and its gap. */}
+      {when ? <span className="pl-[22px]">{when}</span> : null}
     </span>
   ) : (
     <span className={cn("flex min-w-0 items-center gap-1.5 text-sm text-muted-foreground", className)}>
       {label ? <span className="shrink-0">Created by</span> : null}
-      {who}
+      {mark}
+      <span className="truncate text-foreground">{name}</span>
+      {when ? <span className="shrink-0">· {when}</span> : null}
     </span>
   );
   if (!task.createdAt) return text;
