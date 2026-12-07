@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
@@ -9,16 +8,15 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isStringArray, useStoredState } from "@/lib/local-storage";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { ancestorsOf, childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
+import { childrenOf, getNode, nodeAtPath, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
-import { at } from "@/lib/links";
 import { fileTextQuery } from "@/features/files/content";
-import { displayName, fileRole, isDesignNode } from "@/features/files/display-name";
+import { displayName, fileRole } from "@/features/files/display-name";
 import { FolderIcon } from "@/features/files/file-icon";
 import { NodeIcon } from "@/features/files/node-icon";
 import { fileKind } from "@/features/files/file-kinds";
-import { filesStore, useFilesState } from "@/features/files/files-store";
-import { useOpenNode } from "@/features/files/open-node";
+import { useFilesState } from "@/features/files/files-store";
+import { useOpenItem } from "@/shell/use-open-item";
 import { showsAgentEdit } from "@/features/files/review";
 import { Markdown } from "@/lib/markdown";
 import { authorLabel } from "@/lib/storage/authors";
@@ -77,8 +75,7 @@ export function ProjectFiles({
   const tree = useTreeState();
   const files = useFilesState(workspace.id);
   const agents = useAgentActivity();
-  const navigate = useNavigate();
-  const openNode = useOpenNode();
+  const opener = useOpenItem();
   const folder = nodeAtPath(tree, project.path);
   const [expanded, setExpanded] = useStoredState<string[]>(`otterflo.tasks.${workspace.id}.project-open.${project.id}`, [], isStringArray);
   const [showAll, setShowAll] = useStoredState<string[]>(`otterflo.tasks.${workspace.id}.project-all.${project.id}`, [], isStringArray);
@@ -110,17 +107,9 @@ export function ProjectFiles({
     return <p className="p-6 text-sm text-muted-foreground">The project's folder, {folderLabel(project.path)}, isn't in the files.</p>;
   }
 
-  const openInFiles = (node: TreeNode) => {
-    const store = filesStore(workspace.id);
-    // A file opens in the workbench, a design full width in Design (features/files/open-node.ts).
-    if (node.kind === "file" || isDesignNode(node, tree)) {
-      openNode(node.id);
-    } else {
-      store.expand([...ancestorsOf(tree, node.id).map((ancestor) => ancestor.id), node.id]);
-      store.select(node.id);
-      void navigate(at.home());
-    }
-  };
+  // Where it opens from Tasks (shell/open-item.ts): a file in Files, a design in Design, a folder
+  // in Files' tree.
+  const openInFiles = (node: TreeNode) => opener.openNode(node.id);
 
   return (
     <div className="flex min-h-0 flex-1">

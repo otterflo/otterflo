@@ -1,9 +1,8 @@
-import { Link } from "@tanstack/react-router";
 import { cn } from "@otterflo/ui/lib/utils";
 import { FOLDER_MARK_COLOR } from "@/features/files/file-icon";
 import { ReviewerMenu, reviewerInput } from "@/features/design/review/reviewer";
 import { StartedFromLine } from "@/features/swarms/task-lines";
-import { at } from "@/lib/links";
+import { OpenLink } from "@/shell/open-link";
 import { AssigneeMenu, CreatedBy, DueMenu, LabelsMenu, PriorityMenu, StatusMenu } from "./task-properties";
 import { ProjectIcon } from "./work-icons";
 import type { Project, TaskSummary, UpdateTaskInput } from "./types";
@@ -45,15 +44,15 @@ export function TaskPropertiesPanel({
         <ReviewerMenu task={task} disabled={disabled} onPick={(reviewer) => onChange(reviewerInput(reviewer))} pillClassName={PROPERTY_ROW} />
         <LabelsMenu task={task} disabled={disabled} onPick={(labels) => onChange({ labels })} pillClassName={PROPERTY_ROW} />
         <DueMenu task={task} disabled={disabled} onPick={(due) => onChange({ due })} pillClassName={PROPERTY_ROW} />
-        {/* The project is the folder the task file is in: the row opens it. */}
+        {/* The project is the folder the task file is in: the row opens it where it opens (shell/open-item.ts): its page in Tasks, its folder in Files' tree. */}
         {project ? (
-          <Link
-            {...at.project(project)}
+          <OpenLink
+            item={{ kind: "project", project, folder: project.nodeId ? { id: project.nodeId, name: project.name } : null }}
             className="flex h-8 items-center gap-1.5 rounded-md px-2 text-sm text-foreground outline-none hover:bg-accent focus-visible:bg-accent"
           >
             <ProjectIcon className={cn("size-3.5", FOLDER_MARK_COLOR)} strokeWidth={1.75} />
             <span className="truncate">{project.name}</span>
-          </Link>
+          </OpenLink>
         ) : null}
         {/* An agent's task: the lead that started it (features/swarms). */}
         <StartedFromLine task={task} className="px-2 pt-2 pb-1" />

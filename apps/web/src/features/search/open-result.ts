@@ -1,26 +1,38 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useCallback } from "react";
-import { at } from "@/lib/links";
-import { useOpenNode } from "@/features/files/open-node";
+import { useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { emptyTree, getNode, type TreeState } from "@/lib/tree/tree-state";
+import type { OpenItem } from "@/shell/open-item";
+import { useOpenItem } from "@/shell/use-open-item";
 import type { SearchResult } from "./api";
 import { resultTarget } from "./search-state";
 
 /**
- * Opens a result, as ⌘K opens files: the workbench shows the file, its folders opened; a design
- * opens full width in Design (contracts/design.md, "Where a design opens").
+ * What a result opens, as shell/open-item.ts takes it: a task, a chat, or a node of the tree (a
+ * file, a design). Results are only what the person may open, so their titles may go in the address.
+ */
+export function resultItem(result: SearchResult, tree: TreeState): OpenItem | null {
+  const target = resultTarget(result);
+  if (!target) return null;
+  if (target.to === "task") {
+    const file = result.nodeId ? { id: result.nodeId, name: result.path?.split("/").pop() ?? null } : undefined;
+    return { kind: "task", id: target.taskId, title: result.title, ...(file ? { file } : {}) };
+  }
+  if (target.to === "chat") return { kind: "chat", chat: { id: target.chatId, title: result.title } };
+  return { kind: "node", node: getNode(tree, target.nodeId) ?? { id: target.nodeId, name: result.title } };
+}
+
+/**
+ * Opens a result where it opens from Search (shell/open-item.ts): its own activity, so a task in
+ * Tasks, a chat in Chats, a file in Files (its folders opened) and a design full width in Design.
  */
 export function useOpenResult(): (result: SearchResult) => void {
-  const navigate = useNavigate();
-  const openNode = useOpenNode();
+  const opener = useOpenItem();
+  const session = useWorkspaceStorage();
   return useCallback(
     (result: SearchResult) => {
-      const target = resultTarget(result);
-      if (!target) return;
-      // Results are only what the person may open, so their titles may go in the address.
-      if (target.to === "task") void navigate(at.task({ id: target.taskId, title: result.title }));
-      else if (target.to === "chat") void navigate(at.chat({ id: target.chatId, title: result.title }));
-      else openNode(target.nodeId, { name: result.title ?? undefined });
+      const item = resultItem(result, session?.tree.getState() ?? emptyTree);
+      if (item) opener.open(item);
     },
-    [navigate, openNode],
+    [opener, session],
   );
 }

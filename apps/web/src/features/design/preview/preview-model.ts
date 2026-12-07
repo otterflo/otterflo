@@ -3,9 +3,9 @@ import { descendantIds, getNode, type TreeNode, type TreeState } from "@/lib/tre
 import { thumbnailLayout, type Size, type ThumbnailRect } from "../new-design/thumbnails";
 
 /*
- * What a design's preview in Files shows (contracts/design.md, "Where a design opens"): its
- * first artboards laid out on the plate at one scale, and who changed it last. Plain functions,
- * so the tests need no DOM.
+ * What a design's preview shows (Search's preview pane; contracts/design.md, "Where a design
+ * opens"): its first artboards laid out on the plate at one scale, and who changed it last. Plain
+ * functions, so the tests need no DOM.
  */
 
 /** At most this many artboards on the plate; the rest are counted ("+3 more"). */

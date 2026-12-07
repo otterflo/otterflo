@@ -1,5 +1,4 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useMemo, useState, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
@@ -26,7 +25,7 @@ import {
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { OpenLink } from "@/shell/open-link";
 import { PersonMark, useNow } from "@/features/tasks/task-bits";
 import type { DesignApi } from "../extensions";
 import { findNode } from "../live-data/live-bits";
@@ -288,10 +287,14 @@ function Message({ comment, api }: { comment: DesignComment; api: DesignApi }) {
         </div>
         <CommentBody comment={comment} nameOf={nameOf} />
         {chatId ? (
-          <Link {...at.chat({ id: chatId })} className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline">
+          // The agent's chat, where it opens (shell/open-item.ts): beside the design in Files, else in Chats.
+          <OpenLink
+            item={{ kind: "chat", chat: { id: chatId } }}
+            className="flex w-fit items-center gap-1 text-2xs font-medium text-agent-foreground outline-none hover:underline focus-visible:underline"
+          >
             Open the chat
             <HugeiconsIcon icon={ArrowUpRight01Icon} strokeWidth={2} className="size-3" />
-          </Link>
+          </OpenLink>
         ) : null}
       </div>
     </div>

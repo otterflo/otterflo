@@ -157,12 +157,10 @@ export const at = {
   /** Design: every design the person can open. */
   designs: () => page("/design"),
   /**
-   * A design, open full width in Design (contracts/design.md, "Where a design opens"). Its file
-   * address, `at.file`, redirects here; features/files/open-node.ts says which a node takes.
+   * A design, open full width in Design (contracts/design.md, "Where a design opens"). In Files it
+   * opens in its editor at its file address, `at.file`; shell/open-item.ts says which a place takes.
    */
   design: (design: FileRef) => page("/design/$design", { design: designParam(design) }),
-  /** A design's preview in Files, the tab Files shows while the design is selected there. */
-  designPreview: (design: FileRef) => page("/files/$file/preview", { file: designParam(design) }),
   chats: () => page("/chats"),
   chat: (chat: ChatRef) => page("/chats/$chat", { chat: chatParam(chat) }),
   tasks: () => page("/tasks"),

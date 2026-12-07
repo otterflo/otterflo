@@ -7,7 +7,10 @@ import { Button } from "@otterflo/ui/components/button";
 import { HugeiconsIcon, PropertyViewIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { childrenOf, listFiles, nodeAtPath, pathOf } from "@/lib/tree/tree-state";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
+import { useOpenItem } from "@/shell/use-open-item";
+import { itemFromHref } from "@/features/chats/item-cards/item-links";
 import { LivePageLayer, liveExtensions } from "@/features/live/page-presence";
 import { displayName } from "../../display-name";
 import { fileKind } from "../../file-kinds";
@@ -61,11 +64,13 @@ export default function PageEditor(props: PageEditorProps) {
 function PageEditorView({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource, live = null, followed = false }: PageEditorProps) {
   const tree = useTreeState();
   const actions = useFileActions();
+  const opener = useOpenItem();
+  const { workspace } = useActiveWorkspace();
   const filePath = pathOf(tree, node.id) ?? node.path;
   const scroller = useRef<HTMLDivElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions });
-  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions };
+  const latest = useRef({ onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug });
+  latest.current = { onChange, onSaveNow, onOpenSource, filePath, tree, node, actions, opener, slug: workspace.slug };
 
   const [sync] = useState(() => new PageSync(pageKit(), value));
   // The room this editor was made for (it never changes for one editor: see PageEditor).
@@ -160,16 +165,22 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
     [],
   );
 
-  /** ⌘-click on a link: a file in the workspace opens here; anything else in a new tab. */
+  /**
+   * ⌘-click on a link: a file, a design or a folder of the workspace, or a link to one of its
+   * items (a task, a chat…), opens where it opens from the page (shell/open-item.ts: in Files a
+   * tab, a folder in the tree, a task's page, a chat beside); anything else in a new tab.
+   */
   function openLink(href: string) {
-    const { filePath: from, tree: state, actions: files } = latest.current;
+    const { filePath: from, tree: state, actions: files, opener: open, slug } = latest.current;
     const path = resolvePath(from, href);
     if (path !== null) {
       const target = nodeAtPath(state, path);
-      if (target?.kind === "file") files.open(target.id);
+      if (target) files.open(target.id);
       return;
     }
-    if (/^(?:https?:|mailto:)/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
+    const item = itemFromHref(href, { origin: globalThis.location?.origin ?? "", slug });
+    if (item) open.openRef(item);
+    else if (/^(?:https?:|mailto:)/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
   }
 
   // Text that changed outside (an agent's save, "Show theirs", a rewind) reloads the page in

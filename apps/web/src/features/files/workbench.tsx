@@ -43,7 +43,10 @@ export interface FilesParams {
   table?: string;
   /** The address is the workspace map's, `/w/{ws}/map` (W116): no router param, read from the path. */
   map?: boolean;
-  /** The address is a design's preview, `/w/{ws}/files/{name}-{id}/preview`: read from the path. */
+  /**
+   * The address is a design's old preview address, `/w/{ws}/files/{name}-{id}/preview` (read from
+   * the path): it opens the design here, and the address becomes the design's own.
+   */
   preview?: boolean;
 }
 
@@ -56,29 +59,22 @@ export function linkedTab(params: FilesParams): string | undefined {
 }
 
 /** Where a tab lives: its file, its table, or the workspace's home with no tab open. */
-export function tabTarget(
-  tabId: string | null | undefined,
-  names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined; design?: (id: string) => boolean },
-): Target {
+export function tabTarget(tabId: string | null | undefined, names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined }): Target {
   if (!tabId) return at.home();
   if (isMapTab(tabId)) return at.map();
   // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home.
   if (isCodeTab(tabId)) return at.home();
-  // A design's tab shows its preview, at an address of its own: the design's file address opens
-  // it in Design (contracts/design.md, "Where a design opens").
-  if (names.design?.(tabId)) return at.designPreview({ id: tabId, name: names.file(tabId) });
   const table = parseTableTab(tabId);
   if (table) return at.table({ id: table.sourceId, name: names.source(table.sourceId) }, table.tableId);
   return at.file({ id: tabId, name: names.file(tabId) });
 }
 
-const PREVIEW_TO = at.designPreview({ id: "" }).to;
 const PREVIEW_PATH = /^\/files\/[^/]+\/preview$/;
 
-/** Whether the address in the bar is already where `target` points. */
+/** Whether the address in the bar is already where `target` points (a design's old preview address never is). */
 export function showsTarget(params: FilesParams, target: Target): boolean {
   const want = target.params ?? {};
-  if (want.file) return params.file === want.file && Boolean(params.preview) === (target.to === PREVIEW_TO);
+  if (want.file) return params.file === want.file && !params.preview;
   if (want.source) return params.source === want.source && params.table === want.table;
   if (target.to === at.map().to) return Boolean(params.map);
   return !params.file && !params.source && !params.map;
@@ -141,10 +137,8 @@ export function FilesWorkbench() {
   // A link to a file opens it once the tree has loaded; then the URL follows the open tab. The
   // workspace's own address is Files Home (W139): arriving there takes the tab out of view, its tabs
   // kept, unless the tab in view has no address of its own (a repo's file at a branch) and Files was open.
-  // A design's file address is its old one: it opens the design in Design instead, in place of this
-  // history entry (contracts/web-addresses.md, "Redirects"); its preview's address opens the preview.
+  // A design's file address opens its editor here (contracts/design.md, "Where a design opens").
   const linkedNode = linked ? state.nodes.get(linked) : undefined;
-  const linkedDesign = state.loaded && !params.preview && isDesignNode(linkedNode, state) ? linkedNode! : null;
   const linkHandled = useRef(false);
   const lastLinked = useRef<string | undefined>(undefined);
   useEffect(() => {
@@ -158,13 +152,9 @@ export function FilesWorkbench() {
       if (first || (before !== undefined && tabHasAddress)) filesStore(workspace.id).goHome();
       return;
     }
-    if (linkedDesign) {
-      void navigate({ ...at.design(linkedDesign), replace: true });
-      return;
-    }
     if (!first && linked === files.tabs.active) return;
-    // A design's preview, or a file as itself: inside a design too, raw (the problem bar's link to a broken one).
-    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.preview(linked);
+    // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
+    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.show(linked);
     else if (isTableTab(linked) || isMapTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
@@ -174,16 +164,15 @@ export function FilesWorkbench() {
   const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: tableOpen });
   const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
   const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
-  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName, design: () => isDesignNode(activeNode, state) });
+  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName });
   const targetKey = target.params ? `${target.to}|${target.params.file ?? ""}|${target.params.source ?? ""}|${target.params.table ?? ""}` : target.to;
   const showing = showsTarget(params, target);
   useEffect(() => {
-    // A design's old address is on its way to Design (above).
-    if (!linkHandled.current || showing || linkedDesign) return;
+    if (!linkHandled.current || showing) return;
     // The store moved on since this render (Home took the tab out of view): the next render decides.
     if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
     void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
-  }, [targetKey, showing, navigate, linkedDesign]);
+  }, [targetKey, showing, navigate]);
 
   const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
   // A design's selected layer rides along on its chip (W105).
@@ -244,9 +233,6 @@ export function FilesWorkbench() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hasFile, setLayout]);
-
-  // On its way to Design: nothing of Files shows meanwhile.
-  if (linkedDesign) return null;
 
   const selected = files.selectedId ? getNode(state, files.selectedId) : undefined;
   const emptyFolder =

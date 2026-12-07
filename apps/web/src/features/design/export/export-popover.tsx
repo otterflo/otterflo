@@ -33,6 +33,7 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, urlIn } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { getNode } from "@/lib/tree/tree-state";
+import { useOpenItem } from "@/shell/use-open-item";
 import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useTeamsByRoot } from "@/features/files/use-teams";
 import type { DesignApi } from "../extensions";
@@ -101,6 +102,7 @@ function ExportPanel({ api, onClose }: { api: DesignApi; onClose: () => void }) 
   const { design } = api;
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
+  const opener = useOpenItem();
   const { byRoot } = useTeamsByRoot();
   const [format, setFormat] = useState<ExportFormat>(remembered.format);
   const [scale, setScale] = useState<ExportScale>(remembered.scale);
@@ -122,8 +124,10 @@ function ExportPanel({ api, onClose }: { api: DesignApi; onClose: () => void }) 
 
   const node = getNode(state, design.nodeId);
   const team = node ? byRoot.get(node.rootId) : undefined;
-  // The design's own address: it opens full width in Design (contracts/web-addresses.md).
-  const link = urlIn(workspace.slug, at.design({ id: design.nodeId, name: design.name }));
+  // The design's address where it is open (shell/open-item.ts): in Files its file address, in
+  // Design its Design address; each opens it there (contracts/web-addresses.md).
+  const opening = opener.opening({ kind: "design", design: { id: design.nodeId, name: design.name } });
+  const link = urlIn(workspace.slug, opening.how === "go" ? opening.to : at.design({ id: design.nodeId, name: design.name }));
 
   async function copyAsHtml() {
     const chosen = api.selection.artboard ? design.artboards.filter((artboard) => artboard.id === api.selection.artboard) : design.artboards;

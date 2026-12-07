@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { PRESETS, TEMPLATES, type BrandKit, type Preset, type Template } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
@@ -33,7 +32,7 @@ import { agentDisplayName, AgentLogo, type AgentEntry } from "@/lib/agents";
 import { membersQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { at } from "@/lib/links";
+import { useOpenItem } from "@/shell/use-open-item";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, getNode, pathOf, type TreeState } from "@/lib/tree/tree-state";
 import { chatAgents } from "@/features/chats/picker";
@@ -111,7 +110,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
   const session = useWorkspaceStorage();
   const files = useFilesState(workspace.id);
   const actions = useFileActions();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const queryClient = useQueryClient();
   const runs = useRunsStore();
   const { byRoot } = useTeamsByRoot();
@@ -224,6 +223,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
       // The change feed brings it a moment later.
     }
 
+    let chatId: string | null = null;
     if (track && team) {
       try {
         const task = await createTask.mutateAsync(
@@ -249,7 +249,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
       }
     } else if (filling && agent.kind === "runner") {
       try {
-        await postChatMessage(
+        const sent = await postChatMessage(
           { workspaceId: workspace.id, queryClient, store: runs, me: { userId: me.user.id, name: me.user.name }, agentName: agentDisplayName(agent.entry) },
           null,
           {
@@ -258,6 +258,7 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
             agent: { id: agent.id },
           },
         );
+        chatId = sent.chatId;
       } catch (error) {
         toast.error(`${agent.name} couldn't start`, { description: errorMessage(error, "Ask from a chat instead.") });
       }
@@ -265,10 +266,11 @@ function NewDesignDialog({ folderId }: { folderId: string }) {
 
     setBusy(false);
     closeNewDesign();
-    // Files keeps the new design selected, its preview in a tab; the design opens full width in
-    // Design, where an agent filling it shows on the canvas (contracts/design.md, "Where a design opens").
-    actions.preview(created.nodeId);
-    void navigate(at.design({ id: created.nodeId, name }));
+    // It opens where the dialog was opened (shell/open-item.ts): in its editor in Files, beside the
+    // chat of the agent filling it, or full width in Design; the agent shows on the canvas. Files
+    // keeps it in a tab, selected.
+    actions.show(created.nodeId);
+    opener.open({ kind: "design", design: { id: created.nodeId, name } }, { chat: chatId });
   }
 
   function onGridKeyDown(event: KeyboardEvent<HTMLDivElement>) {

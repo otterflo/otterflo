@@ -6,6 +6,7 @@ import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Button } from "@otterflo/ui/components/button";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Comment01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { authorLabel } from "@/lib/storage/authors";
@@ -33,18 +34,26 @@ import { useDesign } from "../use-design";
 import { coverLayout, coverSize, lastDesignChange } from "./preview-model";
 
 /*
- * A design selected in Files (contracts/design.md, "Where a design opens"; W136's covers): a
- * preview, not the canvas. Its first artboards are drawn the way the canvas draws them (the same
- * artboard host, sanitized HTML, kit and assets) and follow every change; then its name, how many
- * artboards it has, who changed it last, its open comments, and Open in Design (⌘↵, or a double
- * click on the plate). While an agent works in it, the plate shows it as the canvas does (W106):
- * the banner with the halftone sea and Stop, the sea beside the artboard it writes, its layers
- * outlined in orange with its cursor, and the halftone build. Nothing is edited or saved here.
+ * A design's preview (W136's covers): Search's preview pane shows a design result with it
+ * (contracts/design.md, "Where a design opens"). Its first artboards are drawn the way the canvas
+ * draws them (the same artboard host, sanitized HTML, kit and assets) and follow every change;
+ * then its name, how many artboards it has, who changed it last, its open comments, and, on its
+ * own, Open in Design (⌘↵, or a double click on the plate). While an agent works in it, the plate
+ * shows it as the canvas does (W106): the banner with the halftone sea and Stop, the sea beside
+ * the artboard it writes, its layers outlined in orange with its cursor, and the halftone build.
+ * Nothing is edited or saved here.
  */
 
 const noop = () => undefined;
 
-export function DesignPreview({ node }: { node: TreeNode }) {
+export function DesignPreview({
+  node,
+  embedded = false,
+}: {
+  node: TreeNode;
+  /** Inside a pane that has its own header and Open (Search's): the plate and the facts only. */
+  embedded?: boolean;
+}) {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -89,9 +98,10 @@ export function DesignPreview({ node }: { node: TreeNode }) {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" onKeyDown={onKeyDown}>
-      <Breadcrumb node={node} className="pr-3 pl-4" />
+    <div className={cn("flex flex-col", !embedded && "min-h-0 flex-1")} onKeyDown={onKeyDown}>
+      {embedded ? null : <Breadcrumb node={node} className="pr-3 pl-4" />}
       <DesignPreviewView
+        embedded={embedded}
         name={designDisplayName(node.name)}
         artboards={state.artboards}
         count={files.artboards.length}
@@ -104,7 +114,7 @@ export function DesignPreview({ node }: { node: TreeNode }) {
         banner={banner ? <AgentBanner text={banner} onStop={activity.banner ? activity.stop : null} stopping={activity.stopping} /> : null}
         change={change}
         comments={comments.data?.counts ?? null}
-        onOpen={open}
+        onOpen={embedded ? undefined : open}
       />
     </div>
   );
@@ -115,6 +125,7 @@ export function DesignPreview({ node }: { node: TreeNode }) {
  * ./dev-gallery.tsx): the plate, then the design's facts and Open in Design.
  */
 export function DesignPreviewView({
+  embedded = false,
   name,
   artboards,
   count,
@@ -129,6 +140,8 @@ export function DesignPreviewView({
   comments,
   onOpen,
 }: {
+  /** Without its own padding and scrolling, inside a pane (Search's). */
+  embedded?: boolean;
   name: string;
   /** The artboards read so far, in the canvas's order. */
   artboards: readonly CanvasArtboard[];
@@ -144,10 +157,11 @@ export function DesignPreviewView({
   banner: ReactNode;
   change: { at: string; by: Author } | null;
   comments: ThreadCounts | null;
-  onOpen: () => void;
+  /** Open in Design, its main action; without it (inside Search's pane, which has its own Open) none. */
+  onOpen?: () => void;
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col items-center overflow-y-auto px-6 pt-2 pb-10">
+    <div className={cn("flex flex-col items-center", !embedded && "min-h-0 flex-1 overflow-y-auto px-6 pt-2 pb-10")}>
       <div className="flex w-full max-w-[880px] flex-col gap-3.5">
         <Plate
           label={name}
@@ -176,9 +190,11 @@ export function DesignPreviewView({
               ) : null}
             </div>
           </div>
-          <Button shortcut="mod+enter" onClick={onOpen}>
-            Open in Design
-          </Button>
+          {onOpen ? (
+            <Button shortcut="mod+enter" onClick={onOpen}>
+              Open in Design
+            </Button>
+          ) : null}
         </div>
       </div>
     </div>
@@ -230,7 +246,7 @@ function Plate({
   frameLoaders: ReadonlyMap<string, FrameLoaderPhase>;
   marks: readonly AgentMark[];
   banner: ReactNode;
-  onOpen: () => void;
+  onOpen?: () => void;
 }) {
   const plate = useRef<HTMLDivElement>(null);
   const controller = useMemo(() => new CanvasController(), []);

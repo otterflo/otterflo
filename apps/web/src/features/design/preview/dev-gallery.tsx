@@ -11,11 +11,12 @@ import type { CanvasArtboard } from "../extensions";
 import { DesignPreviewView } from "./design-preview";
 
 /*
- * Development only (`/dev/design-preview`, registered only in dev builds): a design selected in
- * Files (contracts/design.md, "Where a design opens"). Made-up artboards for Acme, drawn by the
- * canvas's own artboard host: quiet, with an agent at work (banner, the sea beside its artboard,
- * its layers outlined, the build's dot screen), with more artboards than the plate shows, and
- * empty. Light and dark, for review and screenshots.
+ * Development only (`/dev/design-preview`, registered only in dev builds): a design's preview, as
+ * Search's preview pane shows a design result (contracts/design.md, "Where a design opens"); on
+ * its own it has Open in Design. Made-up artboards for Acme, drawn by the canvas's own artboard
+ * host: quiet, with an agent at work (banner, the sea beside its artboard, its layers outlined,
+ * the build's dot screen), with more artboards than the plate shows, and empty. Light and dark,
+ * for review and screenshots.
  */
 
 const FONT = "font-family: Inter, system-ui, sans-serif;";
@@ -157,7 +158,7 @@ export function DesignPreviewGallery() {
   return (
     <div className="min-h-svh bg-muted/40 px-8 py-8">
       <div className="mx-auto flex max-w-[1400px] flex-col gap-10">
-        <h1 className="text-lg font-semibold">A design selected in Files: its preview</h1>
+        <h1 className="text-lg font-semibold">A design's preview, as Search's preview pane shows it</h1>
         <div data-shot="quiet">
           <BoardPair id="quiet" number="01" title="The preview" board={QuietBoard} />
         </div>

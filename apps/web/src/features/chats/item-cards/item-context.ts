@@ -1,20 +1,22 @@
 import { createContext, useContext } from "react";
 import type { TreeState } from "@/lib/tree/tree-state";
+import type { Opening } from "@/shell/open-item";
 import type { LinkPlace } from "./item-links";
 
 /** What a chat answer's cards and chips need from where they are drawn (./chat-items.tsx makes it). */
 export interface ChatItems {
   workspaceId: string;
   place: LinkPlace;
-  /** Goes to a page of the app in this tab, with the router: a path such as `/w/acme/tasks/MKT-1`. */
-  go: (path: string) => void;
+  /**
+   * Opens an item where shell/open-item.ts says, from the activity the tab shows: a page of the
+   * app with the router, a folder in Files' tree, a chat in Files' chat column.
+   */
+  open: (opening: Opening) => void;
   /**
    * The chat the answer is in, when it has one: files, designs and tables open beside it in Files
    * (`?chat=`), as the chat's own file chips open them.
    */
   chatId: string | null;
-  /** Shows a folder in the Files explorer: its folders opened, the folder selected. */
-  revealFolder: (nodeId: string) => void;
   /** The time "Active 4 min ago" counts from; now unless a gallery or test pins it. */
   now?: Date;
   /** The workspace's tree, when a gallery or a test gives one; else the live tree. */

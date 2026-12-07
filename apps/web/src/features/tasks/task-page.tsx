@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate, useParams } from "@tanstack/react-router";
+import { useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -30,9 +30,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, taskTitleParam, urlIn } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { useTreeState } from "@/lib/storage/workspace-storage";
-import { ancestorsOf, descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
+import { descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
+import { useOpenItem } from "@/shell/use-open-item";
 import { FileIcon } from "@/features/files/file-icon";
-import { filesStore } from "@/features/files/files-store";
 import { agentDisplayName } from "@/lib/agents";
 import { AgentPicker } from "./agent-picker";
 import { conflictingTask, errorMessage } from "./api";
@@ -88,7 +88,7 @@ export function TaskPage() {
 
 function TaskView({ task }: { task: Task }) {
   const { me, workspace } = useActiveWorkspace();
-  const navigate = useNavigate();
+  const opener = useOpenItem();
   const tree = useTreeState();
   const runningId = task.running?.runId ?? null;
   // Follow the run on the task; with none, replay the newest run for its steps.
@@ -141,14 +141,11 @@ function TaskView({ task }: { task: Task }) {
       onError: (error) => toast.error("The agent couldn't start again", { description: errorMessage(error, "Try again, or start it elsewhere.") }),
     });
 
-  const openFile = (nodeId: string) => void navigate(at.file(tree.nodes.get(nodeId) ?? { id: nodeId }));
+  // The task's file and its folders, where they open from Tasks (shell/open-item.ts): in Files.
+  const openFile = (nodeId: string) => opener.openNode(nodeId);
   const openFolder = (path: string) => {
     const node = nodeAtPath(tree, path);
-    if (!node) return;
-    const store = filesStore(workspace.id);
-    store.expand([...ancestorsOf(tree, node.id).map((ancestor) => ancestor.id), node.id]);
-    store.select(node.id);
-    void navigate(at.home());
+    if (node) opener.openNode(node.id);
   };
 
   // The person's own session on the task (W118): its marker beside the menu, and Start fresh in it.

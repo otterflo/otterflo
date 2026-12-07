@@ -73,18 +73,18 @@ describe("the way back", () => {
     expect(designOrigin([entry("/w/acme/search?q=posts")], here)).toEqual({ href: "/w/acme/search?q=posts", kind: "search", label: "Search" });
   });
 
-  it("skips this design's own addresses, under any name, and the Files links that redirected here", () => {
-    const trail = [
-      entry("/w/acme"),
-      entry(`/w/acme/files/social-posts-${DESIGN_HEX}`),
-      entry(`/w/acme/design/old-name-${DESIGN_HEX}`),
-      entry(`/w/acme/files/instagram-post-${ARTBOARD_HEX}`),
-      entry(designPage),
-    ];
+  it("skips this design's own Design addresses, under any name", () => {
+    const trail = [entry("/w/acme"), entry(`/w/acme/design/old-name-${DESIGN_HEX}`), entry(`/w/acme/design/social-posts-${DESIGN_HEX}`), entry(designPage)];
     expect(designOrigin(trail, here)).toEqual({ href: "/w/acme", kind: "files", label: "Files" });
   });
 
-  it("goes back to the design's preview in Files, where it was opened", () => {
+  it("goes back to the design in Files, where Open in Design was pressed", () => {
+    const inFiles = `/w/acme/files/social-posts-${DESIGN_HEX}?chat=${CHAT_HEX}`;
+    expect(designOrigin([entry("/w/acme"), entry(inFiles), entry(designPage)], here)).toEqual({ href: inFiles, kind: "files", label: "Files" });
+    // A file inside it, opened as itself in Files (the problem bar's link), is a page of Files too.
+    const raw = `/w/acme/files/instagram-post-${ARTBOARD_HEX}`;
+    expect(designOrigin([entry("/w/acme"), entry(raw), entry(designPage)], here)).toEqual({ href: raw, kind: "files", label: "Files" });
+    // Its old preview address (2026-12-06) too.
     const preview = `/w/acme/files/social-posts-${DESIGN_HEX}/preview`;
     expect(designOrigin([entry("/w/acme"), entry(preview), entry(designPage)], here)).toEqual({ href: preview, kind: "files", label: "Files" });
   });

@@ -104,7 +104,8 @@ describe("targets", () => {
     expect(pathIn("acme", at.teamRoutines({ id: ID, name: "Sales" }))).toBe(`/w/acme/routines/teams/sales-${HEX}`);
     expect(pathIn("acme", at.designs())).toBe("/w/acme/design");
     expect(pathIn("acme", at.design({ id: ID, name: "Social posts" }))).toBe(`/w/acme/design/social-posts-${HEX}`);
-    expect(pathIn("acme", at.designPreview({ id: ID, name: "Social posts.design" }))).toBe(`/w/acme/files/social-posts-${HEX}/preview`);
+    // In Files a design opens at its file address.
+    expect(pathIn("acme", at.file({ id: ID, name: "Social posts" }))).toBe(`/w/acme/files/social-posts-${HEX}`);
   });
 
   it("names a design after its folder, without a legacy .design ending (contracts/web-addresses.md)", () => {

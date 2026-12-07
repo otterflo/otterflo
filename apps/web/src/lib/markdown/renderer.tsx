@@ -1,10 +1,11 @@
-import { memo, useLayoutEffect, useMemo, useRef } from "react";
+import { memo, useContext, useLayoutEffect, useMemo, useRef, type ComponentProps } from "react";
 import ReactMarkdown, { type Components, type ExtraProps, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { HugeiconsIcon, Image01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
+import { AppLinksContext, isPlainClick } from "./app-links";
 import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } from "./urls";
 
 /*
@@ -13,7 +14,8 @@ import { decideImage, imageOrigins, markdownUrlTransform, type ImagePolicy } fro
  * headings, gray bullets, Geist Mono for code, 28px table rows.
  *
  * - Raw HTML is ignored, and links keep react-markdown's URL check (no `javascript:`); they open
- *   in a new tab with no referrer.
+ *   in a new tab with no referrer, except links to the workspace's items inside a workspace,
+ *   which open in this tab where they open from the activity it shows (./app-links.ts).
  * - Images load only from the app, the storage service, `data:` and `blob:` (./urls.ts). Any
  *   other image is a link showing its host, so text can't make the browser call out on its own.
  * - Checklist items (`- [ ]`) draw the kit checkbox where the bullet would be. It ticks only
@@ -73,6 +75,34 @@ function pageOrigin(): string {
   return origin && origin !== "null" ? origin : "http://localhost";
 }
 
+/** A link: the workspace's items open in this tab (./app-links.ts), anything else in a new one. */
+function MarkdownLink({ className, href, children, ...props }: ComponentProps<"a">) {
+  const app = useContext(AppLinksContext);
+  // A link whose URL was removed (`javascript:` and the like) stays as its text.
+  if (!href) return <span className={className}>{children}</span>;
+  if (app?.opens(href)) {
+    return (
+      <a
+        className={cn(linkClassName, className)}
+        href={href}
+        {...props}
+        onClick={(event) => {
+          if (!isPlainClick(event)) return;
+          event.preventDefault();
+          app.open(href);
+        }}
+      >
+        {children}
+      </a>
+    );
+  }
+  return (
+    <a className={cn(linkClassName, className)} href={href} target="_blank" rel="noreferrer noopener" {...props}>
+      {children}
+    </a>
+  );
+}
+
 export interface ComponentOptions {
   policy: ImagePolicy;
   base: string;
@@ -88,15 +118,7 @@ export function markdownComponents({ policy, base, onToggleTask }: ComponentOpti
     h4: ({ node: _node, className, ...props }) => <h6 className={cn("text-sm font-semibold", className)} {...props} />,
     p: ({ node: _node, className, ...props }) => <p className={cn("text-sm leading-5", className)} {...props} />,
     strong: ({ node: _node, className, ...props }) => <strong className={cn("font-semibold", className)} {...props} />,
-    a: ({ node: _node, className, href, children, ...props }) =>
-      // A link whose URL was removed (`javascript:` and the like) stays as its text.
-      href ? (
-        <a className={cn(linkClassName, className)} href={href} target="_blank" rel="noreferrer noopener" {...props}>
-          {children}
-        </a>
-      ) : (
-        <span className={className}>{children}</span>
-      ),
+    a: ({ node: _node, ...props }) => <MarkdownLink {...props} />,
     img: ({ node: _node, src, alt, title }) => {
       const decision = decideImage(typeof src === "string" ? src : null, policy, base);
       if (decision.load) {

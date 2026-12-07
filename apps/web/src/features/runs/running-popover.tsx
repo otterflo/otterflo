@@ -1,4 +1,3 @@
-import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
@@ -6,17 +5,15 @@ import { toast } from "@otterflo/ui/components/sonner";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { TaskDone01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at, pathIn } from "@/lib/links";
-import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ChatItemsProvider } from "@/features/chats/chat-markdown";
-import { nodeTarget } from "@/features/files/open-node";
 import { openHere } from "@/features/chats/item-cards/item-card";
 import { useNow } from "@/features/chats/use-now";
 import { useRunsStore } from "@/features/chats/use-runs";
 import { NameText } from "@/features/chats/work-line";
 import { WorkingWord } from "@/features/chats/working-word";
 import { activityItemClass } from "@/shell/activity-bar";
+import type { OpenItem } from "@/shell/open-item";
+import { useOpenItem } from "@/shell/use-open-item";
 import { KeepAllButtons, ReviewFileRow, RunKindIcon, SectionHeading, WaitingLine } from "./run-bits";
 import { reviewGroupLabel } from "./run-names";
 import { openRunSheet } from "./run-sheet-store";
@@ -330,18 +327,21 @@ function RunningPopover({
   /** A lead with agents going: its confirm opens. */
   onStopLead: (row: RunningRow) => void;
 }) {
-  const navigate = useNavigate();
   const store = useRunsStore();
   const review = useToReview();
   const actions = useReviewActions();
-  const { workspace } = useActiveWorkspace();
-  const tree = useTreeState();
+  const opener = useOpenItem();
   const now = useNow(1_000, rows.length > 0);
-  const hrefOf = (row: RunningRow) => {
+  // A row's chat or task, opening where it opens from the activity the tab shows (shell/open-item.ts).
+  const itemOf = (row: RunningRow): OpenItem | null => {
     const target = openOf(row);
-    if (target.to === "chat") return pathIn(workspace.slug, at.chat({ id: target.chatId, title: target.title }));
-    if (target.to === "task") return pathIn(workspace.slug, at.task({ id: target.taskId, title: target.title }));
-    return undefined;
+    if (target.to === "chat") return { kind: "chat", chat: { id: target.chatId, title: target.title } };
+    if (target.to === "task") return { kind: "task", id: target.taskId, title: target.title };
+    return null;
+  };
+  const hrefOf = (row: RunningRow) => {
+    const item = itemOf(row);
+    return item ? opener.href(item) : undefined;
   };
   return (
     // A file or task named in a step opens in the app: the popover closes behind it.
@@ -353,21 +353,23 @@ function RunningPopover({
       now={now}
       loading={loading}
       hrefOf={hrefOf}
-      fileHref={(file) => pathIn(workspace.slug, nodeTarget(tree, file.node))}
+      fileHref={(file) => opener.href({ kind: "node", node: file.node })}
       onOpen={(row) => {
         onClose();
+        const item = itemOf(row);
+        if (item) {
+          opener.open(item);
+          return;
+        }
         const target = openOf(row);
-        if (target.to === "chat") void navigate(at.chat({ id: target.chatId, title: target.title }));
-        else if (target.to === "task") void navigate(at.task({ id: target.taskId, title: target.title }));
-        else openRunSheet({ runId: target.runId, title: target.title, ...(target.path ? { path: target.path } : {}) });
+        if (target.to === "sheet") openRunSheet({ runId: target.runId, title: target.title, ...(target.path ? { path: target.path } : {}) });
       }}
       onStop={(row) => ((row.agents?.going ?? 0) > 0 ? onStopLead(row) : stopRow(store, row))}
       onKeepAll={(files) => actions.keepAll(files)}
       onRewindAll={(files) => void actions.rewindAll(files)}
       onOpenFile={(file) => {
         onClose();
-        // A design's file opens its design in Design (features/files/open-node.ts).
-        void navigate(nodeTarget(tree, file.node));
+        opener.open({ kind: "node", node: file.node });
       }}
     />
     </ChatItemsProvider>

@@ -4,12 +4,12 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { ancestorsOf, getNode, listFiles, shareRoots, type FileEntry } from "@/lib/tree/tree-state";
 import { matchText, rankByMatch, type CommandEntry, type CommandSource } from "@/shell/commands";
+import { useOpenItem } from "@/shell/use-open-item";
 import { at, onFilesPage } from "@/lib/links";
 import { useTaskFiles } from "@/features/tasks/task-files";
 import { displayName, fileRole } from "./display-name";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
-import { useOpenNode } from "./open-node";
 import { targetFolderId } from "./tree-ops";
 
 const MAX_FILES = 8;
@@ -23,8 +23,10 @@ function folderLabel(entry: FileEntry, state: ReturnType<typeof useTreeState>): 
 
 /**
  * Files in the ⌘K palette: names first, then paths. With no query, the open files. ↵ opens the
- * file in the workbench (a design in Design); ⌥↵ opens it in a tab behind the one in view. Names are the ones Files
- * shows (W74): pages without ".md", tasks with their status, a project.md as its project.
+ * file where it opens from the activity the tab shows (shell/open-item.ts): in Files a tab, a
+ * design's editor too; elsewhere a design full width in Design, any other file in Files. ⌥↵ in
+ * Files opens it in a tab behind the one in view. Names are the ones Files shows (W74): pages
+ * without ".md", tasks with their status, a project.md as its project.
  */
 export const fileCommands: CommandSource = {
   id: "files",
@@ -37,7 +39,7 @@ export const fileCommands: CommandSource = {
     const pathname = useRouterState({ select: (router) => router.location.pathname });
     const store = filesStore(workspace.id);
     const taskFiles = useTaskFiles();
-    const openNode = useOpenNode();
+    const opener = useOpenItem();
     const nameOf = (item: FileEntry) => displayName(item.node, state);
 
     const open = (nodeId: string, background: boolean) => {
@@ -45,8 +47,7 @@ export const fileCommands: CommandSource = {
         store.openFile(nodeId, { background: true, reveal: ancestorsOf(state, nodeId).map((ancestor) => ancestor.id) });
         return;
       }
-      // A file in the workbench; a design (or a file inside one) full width in Design.
-      openNode(nodeId);
+      opener.openNode(nodeId);
     };
 
     const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => {

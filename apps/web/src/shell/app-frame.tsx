@@ -1,5 +1,5 @@
 import { useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
-import { Navigate, Outlet, useMatches, useNavigate, useParams } from "@tanstack/react-router";
+import { Navigate, Outlet, useMatches, useNavigate, useParams, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
@@ -20,11 +20,13 @@ import { isDesktop } from "@/features/desktop/bridge";
 import { RunningActivityItem } from "@/features/runs/running-popover";
 import { AccountMenu } from "./account-menu";
 import { activeActivityId } from "./activity";
+import { AppLinksProvider } from "./app-links";
 import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
 import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
 import { useRegisterSidePanel } from "./layout-store";
+import { CurrentActivityContext } from "./open-item";
 import { activities, commandSources, slots, statusItems } from "./registry";
 import { WorkspaceRuntimeProvider } from "./runtime/workspace-runtime";
 import { ShellSlotsContext } from "./slots";
@@ -87,6 +89,8 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
   useWorkspaceInUrl(me, workspace);
   const navigate = useNavigate();
   const [palette, setPalette] = useState({ open: false, query: "" });
+  // The activity the tab shows: where chips, links, rows, ⌘K and notices open things (./open-item.ts).
+  const activity = useRouterState({ select: (router) => activeActivityId(router.matches) });
 
   const controls = useMemo<CommandPaletteControls>(
     () => ({
@@ -116,24 +120,28 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
       <WorkspaceStorageProvider workspaceId={workspace.id}>
         <WorkspaceRuntimeProvider workspaceId={workspace.id}>
           <ShellSlotsContext value={slots}>
-            <CommandPaletteContext value={controls}>
-              <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
-                <TitleBar />
-                {workspace.suspended ? <SuspendedBanner name={workspace.name} /> : null}
-                <div className="flex min-h-0 flex-1 flex-col">
-                  <Outlet />
-                </div>
-              </div>
-              <CommandPalette
-                sources={commandSources}
-                open={palette.open}
-                initialQuery={palette.query}
-                onOpenChange={(open) => setPalette((previous) => ({ ...previous, open }))}
-              />
-              {slots.overlays.map((Overlay, index) => (
-                <Overlay key={index} />
-              ))}
-            </CommandPaletteContext>
+            <CurrentActivityContext value={activity}>
+              <AppLinksProvider>
+                <CommandPaletteContext value={controls}>
+                  <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
+                    <TitleBar />
+                    {workspace.suspended ? <SuspendedBanner name={workspace.name} /> : null}
+                    <div className="flex min-h-0 flex-1 flex-col">
+                      <Outlet />
+                    </div>
+                  </div>
+                  <CommandPalette
+                    sources={commandSources}
+                    open={palette.open}
+                    initialQuery={palette.query}
+                    onOpenChange={(open) => setPalette((previous) => ({ ...previous, open }))}
+                  />
+                  {slots.overlays.map((Overlay, index) => (
+                    <Overlay key={index} />
+                  ))}
+                </CommandPaletteContext>
+              </AppLinksProvider>
+            </CurrentActivityContext>
           </ShellSlotsContext>
         </WorkspaceRuntimeProvider>
       </WorkspaceStorageProvider>

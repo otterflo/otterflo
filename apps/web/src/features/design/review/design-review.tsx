@@ -1,5 +1,4 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@otterflo/ui/components/popover";
@@ -9,9 +8,9 @@ import { Textarea } from "@otterflo/ui/components/textarea";
 import { HugeiconsIcon, ShapesIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { nodeAtPath } from "@/lib/tree/tree-state";
+import { OpenLink } from "@/shell/open-link";
 import { fileTextQuery } from "@/features/files/content";
 import { useAddComment, useUpdateTask } from "@/features/tasks/queries";
 import type { Task } from "@/features/tasks/types";
@@ -51,12 +50,13 @@ export function DesignReview({ task }: { task: Task }) {
               <span className="shrink-0 text-xs text-muted-foreground">
                 {files?.artboards.length ?? 0} {files?.artboards.length === 1 ? "artboard" : "artboards"}
               </span>
-              <Link
-                {...at.design(node)}
+              {/* Where it opens from here (shell/open-item.ts): full width in Design from the task page, its editor in Files. */}
+              <OpenLink
+                item={{ kind: "node", node }}
                 className="flex h-5 shrink-0 items-center rounded-[4px] bg-tint px-1.5 text-2xs font-medium text-tint-foreground outline-none hover:bg-tint-hover focus-visible:bg-tint-hover"
               >
                 Open
-              </Link>
+              </OpenLink>
             </>
           ) : (
             <span className="shrink-0 text-xs text-muted-foreground">{tree.loaded ? "Not found" : "Loading…"}</span>

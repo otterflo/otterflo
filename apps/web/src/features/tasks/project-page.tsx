@@ -28,9 +28,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, idFromSlug, namedParam, urlIn } from "@/lib/links";
 import { useCanonicalAddress } from "@/lib/use-canonical-address";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { ancestorsOf, descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
+import { descendantIds, nodeAtPath } from "@/lib/tree/tree-state";
+import { useOpenItem } from "@/shell/use-open-item";
 import { fileTextQuery } from "@/features/files/content";
-import { filesStore } from "@/features/files/files-store";
 import { Markdown } from "@/lib/markdown";
 import { errorMessage } from "./api";
 import { formatDay } from "./format";
@@ -86,6 +86,7 @@ function ProjectView({ project }: { project: Project }) {
   const { workspace } = useActiveWorkspace();
   const search = useSearch({ strict: false }) as ProjectSearch;
   const navigate = useNavigate();
+  const opener = useOpenItem();
   const tree = useTreeState();
   const session = useWorkspaceStorage();
   const { byId } = useTaskTeams();
@@ -121,18 +122,8 @@ function ProjectView({ project }: { project: Project }) {
   const setTab = (next: ProjectTab, file?: string) =>
     void navigate({ ...at.project(project), search: { tab: next === "overview" ? undefined : next, file }, replace: true });
 
-  const openInFiles = (nodeId: string, kind: "file" | "folder") => {
-    const store = filesStore(workspace.id);
-    const reveal = ancestorsOf(tree, nodeId).map((ancestor) => ancestor.id);
-    if (kind === "file") {
-      store.openFile(nodeId, { reveal });
-      void navigate(at.file(tree.nodes.get(nodeId) ?? { id: nodeId }));
-    } else {
-      store.expand([...reveal, nodeId]);
-      store.select(nodeId);
-      void navigate(at.home());
-    }
-  };
+  // Where a file or a folder opens from Tasks (shell/open-item.ts): in Files, a design in Design.
+  const openInFiles = (nodeId: string) => opener.openNode(nodeId);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -175,7 +166,7 @@ function ProjectView({ project }: { project: Project }) {
                 </DropdownMenuGroup>
                 <DropdownMenuSeparator />
                 {folder ? (
-                  <DropdownMenuItem onClick={() => openInFiles(folder.id, "folder")}>
+                  <DropdownMenuItem onClick={() => openInFiles(folder.id)}>
                     <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
                     Open the folder
                   </DropdownMenuItem>
@@ -216,7 +207,7 @@ function ProjectView({ project }: { project: Project }) {
           <ProjectProblemBanner
             project={project}
             rootId={projectFile?.rootId ?? null}
-            onOpenFile={projectFile ? () => openInFiles(projectFile.id, "file") : undefined}
+            onOpenFile={projectFile ? () => openInFiles(projectFile.id) : undefined}
           />
         ) : null}
         <div className="flex flex-wrap items-center gap-1.5">
@@ -291,7 +282,7 @@ function ProjectView({ project }: { project: Project }) {
             )}
             {projectFile ? (
               <div>
-                <Button size="sm" variant="outline" onClick={() => openInFiles(projectFile.id, "file")}>
+                <Button size="sm" variant="outline" onClick={() => openInFiles(projectFile.id)}>
                   Edit project.md
                 </Button>
               </div>

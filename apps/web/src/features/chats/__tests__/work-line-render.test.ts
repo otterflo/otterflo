@@ -33,8 +33,7 @@ function render(element: ReactElement): string {
     workspaceId: WORKSPACE_ID,
     place: { origin: ORIGIN, slug: SLUG },
     chatId: null,
-    go: () => undefined,
-    revealFolder: () => undefined,
+    open: () => undefined,
     now: NOW,
     tree: itemsTree(),
   };
