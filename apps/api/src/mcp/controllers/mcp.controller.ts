@@ -331,6 +331,8 @@ export class McpController {
       run && usesTools(body)
         ? await this.gateFor(await run(), hangUp.signal, this.runCallRules(helpers && helperCaller ? this.helperTools.callRules(helperCaller) : null, plan))
         : (local?.gate ?? undefined);
+    // Decision cards, for runs that work for their person in a conversation: never a fix run, nor one kept to one folder.
+    const asks = run && usesTools(body) ? ((record: Run) => record.kind !== 'fix' && !record.writeScope)(await run()) : false;
     // An Off tool isn't listed; a call to one anyway gets a plain answer.
     const call = gate ? calledTool(body) : null;
     if (gate && call && gate.isOff(call.name)) {
@@ -466,7 +468,7 @@ export class McpController {
       run ? undefined : () => this.chatTools.for(actor, links),
       helpers,
       // Decision cards, for runs only (contracts/agent-swarms.md, "Asking the person: decision cards").
-      run
+      run && asks
         ? () =>
             this.decisionCards.for({
               actor,

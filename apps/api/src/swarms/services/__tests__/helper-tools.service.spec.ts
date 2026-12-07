@@ -90,8 +90,13 @@ describe('the helper tools\' gate (contracts/agent-swarms.md, "Approvals")', () 
     const { tools } = service({ hidden: ['Finance'] });
     const rule = await tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, { '*': 'allowed' });
     expect(rule?.alwaysAsk).toBe(true);
-    expect(rule?.card?.details).toBe("This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the agents do on it.");
+    expect(rule?.card?.details).toBe("This chat used /Finance, which some of Sales can't open. Everyone on Sales will see this task and what the agent does on it.");
     expect(rule?.card?.card).toMatchObject({ forced: 'private_context', start: { privateContext: { used: ['/Finance'], team: 'Sales' } } });
+    // Two tasks in a team, and a data source and an account too: all of them named, once.
+    const two = service({ plan: async () => ({ ...planOf(), helpers: [...planOf().helpers, { ...planOf().helpers[0]!, title: 'Follow-ups' }] }), hidden: ['Finance'] });
+    expect((await two.tools.callRules(caller(chatRun))('start_helpers', { helpers: [] }, {}))?.card?.details).toBe(
+      "This chat used /Finance, which some of Sales can't open. Everyone on Sales will see these 2 tasks and what the agents do on them.",
+    );
   });
 
   it("always asks when the chat isn't the person's own to check, and never checks a task run's start", async () => {
