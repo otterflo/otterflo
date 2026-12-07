@@ -4,6 +4,7 @@ import { InjectDataSource } from '@nestjs/typeorm';
 import type { DataSource } from 'typeorm';
 import { AppError, conflict, invalid, unavailable } from '../../common/lib/errors.js';
 import { CloudError } from '../../cloud/lib/cloud-wire.js';
+import { readPlanLimit } from '../../cloud/lib/plan-limits.js';
 import { CloudService } from '../../cloud/services/cloud.service.js';
 import type { RunModel } from '../../runs/lib/run-types.js';
 import {
@@ -12,6 +13,7 @@ import {
   type CloudModelProvider,
   type MintedModelToken,
   mintedLimit,
+  planLimitMessage,
   readModelList,
   tokenExpiry,
 } from '../lib/cloud-models.js';
@@ -125,11 +127,16 @@ export class CloudModelsService {
 
   /**
    * Before a run on a cloud model starts: refused while the plan's allowance is used up (403
-   * `plan_limit`) or the cloud's models can't be reached (503). Nothing is minted yet.
+   * `plan_limit`, in the words for the plan the cloud said it is on) or the cloud's models can't be
+   * reached (503). Nothing is minted yet.
    */
   async checkStart(): Promise<void> {
     const { block } = await this.state();
-    if (block === 'plan_limit') throw new AppError('plan_limit', CLOUD_MODEL_MESSAGES.planLimit, 403, { service: 'models' });
+    if (block === 'plan_limit') {
+      const limit = (await this.cloud.link())?.limits.find((one) => one.service === 'models' && one.state === 'reached');
+      const details = readPlanLimit({ resetsAt: limit?.resetsAt, mode: limit?.mode });
+      throw new AppError('plan_limit', planLimitMessage(details, { hosted: false }), 403, { service: 'models' });
+    }
     if (block === 'cloud_unreachable' || !(await this.list())) throw unavailable(CLOUD_MODEL_MESSAGES.unreachableAtStart);
   }
 
@@ -277,15 +284,9 @@ export class CloudModelsService {
     if (!(error instanceof CloudError)) return error instanceof Error ? error : new Error(String(error));
     if (error.status === 0 || error.status >= 500) return unavailable(CLOUD_MODEL_MESSAGES.unreachable);
     if (error.code === 'plan_limit') {
-      // Whose limit: the deployment's daily cap, a hosted workspace's own plan, or this server's account's.
-      const message =
-        error.details?.scope === 'deployment'
-          ? CLOUD_MODEL_MESSAGES.dailyCap
-          : this.cloud.mode === 'hosted'
-            ? free
-              ? CLOUD_MODEL_MESSAGES.planLimitFree
-              : CLOUD_MODEL_MESSAGES.planLimitWorkspace
-            : CLOUD_MODEL_MESSAGES.planLimit;
+      // Whose limit (a person's own, a hosted workspace's plan or its share of the day, the deployment's day, or this
+      // server's account's), in the words for the plan the cloud is on: credit and upgrades only once billing is.
+      const message = planLimitMessage(readPlanLimit(error.details), { hosted: this.cloud.mode === 'hosted', free });
       return new AppError('plan_limit', message, 403, { service: 'models', ...(error.details ?? {}) });
     }
     if (error.code === 'service_off') return new AppError('service_off', CLOUD_MODEL_MESSAGES.serviceOff, 403);

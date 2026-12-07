@@ -152,8 +152,18 @@ describe("Otterflo Cloud's models: the row, run tokens and refusals (e2e)", () =
 
   it('refuses at start while the plan’s allowance is used up, and when a token is refused, as the gateway words it', async () => {
     // The cloud said the limit is reached (usage.limit): no run starts on its models.
-    const resetsAt = new Date(Date.now() + 86_400_000).toISOString();
-    cloud.fake.emit(instanceId, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'reached', resetsAt });
+    const resetsAt = new Date(Date.UTC(2031, 0, 1)).toISOString();
+    // Before billing (the alpha's, or no plan said): nothing to buy, so when it resets (contracts/plans-and-billing.md, "The alpha's spend guard").
+    cloud.fake.emit(instanceId, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'reached', resetsAt, mode: 'alpha' });
+    await cloud.events.pollOnce();
+    const alpha = await chatRun(admin.agent, ws);
+    expect(alpha.status).toBe(403);
+    expect(alpha.body.error).toMatchObject({
+      code: 'plan_limit',
+      message: "This server's Otterflo account has used this month's included AI. It resets on Jan 1, or add your own model key in Settings › Models.",
+    });
+    // With billing on, the paid plans' words.
+    cloud.fake.emit(instanceId, 'usage.limit', null, { service: 'models', meter: 'cost_micros', state: 'reached', resetsAt, mode: 'billing' });
     await cloud.events.pollOnce();
     const refused = await chatRun(admin.agent, ws);
     expect(refused.status).toBe(403);
@@ -171,7 +181,7 @@ describe("Otterflo Cloud's models: the row, run tokens and refusals (e2e)", () =
     models.fake!.setAllowanceUsedUp(instanceId, true);
     const res = await contextOf(started.body.runId);
     expect(res.status).toBe(403);
-    expect(((await res.json()) as Json).error).toMatchObject({ code: 'plan_limit', message: expect.stringMatching(/^This month's Otterflo Cloud model allowance is used up|^This server's Otterflo account has used its included AI/) });
+    expect(((await res.json()) as Json).error).toMatchObject({ code: 'plan_limit', message: expect.stringMatching(/^This server's Otterflo account has used this month's included AI\. It resets on [A-Z][a-z]{2} 1, or add your own model key in Settings › Models\.$/) });
     models.fake!.setAllowanceUsedUp(instanceId, false);
   });
 

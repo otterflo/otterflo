@@ -288,13 +288,15 @@ export class CloudEventsService implements OnApplicationBootstrap, OnApplication
     if (event.workspaceId) return;
     const row = await this.cloud.link(true);
     if (!row) return;
-    const data = event.data as { service?: unknown; meter?: unknown; state?: unknown; resetsAt?: unknown; paidFromCredit?: unknown };
+    const data = event.data as { service?: unknown; meter?: unknown; state?: unknown; resetsAt?: unknown; paidFromCredit?: unknown; scope?: unknown; mode?: unknown };
+    // A person's own limit (the alpha's spend guard) is never the server's: the door reads it per person.
+    if (data.scope === 'person') return;
     if (!isService(data.service) || typeof data.meter !== 'string' || (data.state !== 'warning' && data.state !== 'reached') || typeof data.resetsAt !== 'string') return;
     const limits: LinkLimit[] = row.limits.filter((limit) => !(limit.service === data.service && limit.meter === data.meter) && new Date(limit.resetsAt).getTime() > Date.now());
     // Past the allowance with credit paying on (`paidFromCredit`), the service still works: a warning, not a block.
     // `creditOut` comes as `reached` and blocks (contracts/plans-and-billing.md, "What the product is told").
     const state = data.state === 'reached' && data.paidFromCredit === true ? 'warning' : data.state;
-    limits.push({ service: data.service, meter: data.meter, state, resetsAt: data.resetsAt });
+    limits.push({ service: data.service, meter: data.meter, state, resetsAt: data.resetsAt, ...(typeof data.mode === 'string' ? { mode: data.mode } : {}) });
     await this.db.query(`UPDATE "cloud_links" SET "limits" = $1, "updated_at" = now() WHERE "id" = 1`, [JSON.stringify(limits)]);
     this.cloud.invalidate();
   }

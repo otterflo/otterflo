@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { FAKE_CLOUD_MODELS } from '../fake-cloud-models.js';
-import { cloudDefault, cloudFastModel, cloudHas, cloudPrices, mintedLimit, readModelList, tokenExpiry } from '../cloud-models.js';
+import { readPlanLimit } from '../../../cloud/lib/plan-limits.js';
+import { CLOUD_MODEL_MESSAGES, cloudDefault, cloudFastModel, cloudHas, cloudPrices, mintedLimit, planLimitMessage, readModelList, tokenExpiry } from '../cloud-models.js';
 
 const list = readModelList({ models: FAKE_CLOUD_MODELS, fastModel: 'claude-haiku-5-5' });
 
@@ -51,5 +52,45 @@ describe("Otterflo Cloud's models (contracts/cloud-services.md, \"How a run uses
     expect(mintedLimit({ maxCostCents: 900 }, 500)).toBe(500);
     expect(mintedLimit({ maxCostCents: 0 }, 500)).toBe(500);
     expect(mintedLimit({ maxCostCents: '50' }, 500)).toBe(500);
+  });
+});
+
+describe("refusals of Otterflo Cloud's models: the alpha's spend guard's words (contracts/plans-and-billing.md)", () => {
+  const month = '2027-01-01T00:00:00.000Z';
+  const day = '2026-12-07T00:00:00.000Z';
+  const words = (details: Record<string, unknown>, where: { hosted: boolean; free?: boolean } = { hosted: true }) => planLimitMessage(readPlanLimit(details), where);
+
+  it('says what happened and when it resets at each cap, before billing', () => {
+    expect(words({ scope: 'payer', resetsAt: month, mode: 'alpha' })).toBe(
+      "This workspace has used this month's included AI. It resets on Jan 1, or add your own model key in Settings › Models.",
+    );
+    expect(words({ scope: 'person', resetsAt: month, mode: 'alpha' })).toBe(
+      "You've used this month's included AI across your workspaces. It resets on Jan 1, or add your own model key in Settings › Models.",
+    );
+    expect(words({ scope: 'share', resetsAt: day, mode: 'alpha' })).toBe(
+      "This workspace has used its share of today's included AI. It resets at midnight UTC, or add your own model key in Settings › Models.",
+    );
+    expect(words({ scope: 'deployment', resetsAt: day, mode: 'alpha' })).toBe(
+      "Otterflo's included AI has reached today's limit for everyone. It resets at midnight UTC, or add your own model key in Settings › Models.",
+    );
+    expect(words({ scope: 'payer', resetsAt: month, mode: 'alpha' }, { hosted: false })).toBe(
+      "This server's Otterflo account has used this month's included AI. It resets on Jan 1, or add your own model key in Settings › Models.",
+    );
+  });
+
+  it('never offers credit or an upgrade until the cloud says billing is on, Free or not', () => {
+    for (const details of [{ scope: 'payer', resetsAt: month }, { scope: 'payer', resetsAt: month, mode: 'alpha' }, {}]) {
+      for (const where of [{ hosted: true }, { hosted: true, free: true }, { hosted: false }]) expect(words(details, where)).not.toMatch(/credit|Upgrade/);
+    }
+    // A cloud that sends no reset says the 1st.
+    expect(words({})).toBe("This workspace has used this month's included AI. It resets on the 1st, or add your own model key in Settings › Models.");
+  });
+
+  it("keeps the paid plans' words behind billing", () => {
+    const billing = { scope: 'payer', resetsAt: month, mode: 'billing' };
+    expect(words(billing)).toBe(CLOUD_MODEL_MESSAGES.planLimitWorkspace);
+    expect(words(billing, { hosted: true, free: true })).toBe(CLOUD_MODEL_MESSAGES.planLimitFree);
+    expect(words(billing, { hosted: false })).toBe(CLOUD_MODEL_MESSAGES.planLimit);
+    expect(CLOUD_MODEL_MESSAGES.planLimitWorkspace).toMatch(/Add AI credit/);
   });
 });

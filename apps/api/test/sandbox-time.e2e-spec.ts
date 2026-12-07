@@ -96,14 +96,19 @@ describe('sandbox time (e2e)', () => {
     const time = await service();
     const limit = (data: Json) =>
       (time as unknown as { usageLimit: (event: Json) => Promise<void> }).usageLimit({ id: `e-${Math.random()}`, seq: 1, type: 'usage.limit', workspaceId: ws, at: new Date().toISOString(), data });
-    const resetsAt = new Date(Date.now() + 86_400_000).toISOString();
+    const resetsAt = new Date(Date.UTC(2031, 0, 1)).toISOString();
     expect(await time.state(ws)).toBe('included');
+    // Before billing (no plan said, or the alpha's): nothing to buy, so when it resets (contracts/plans-and-billing.md, "The alpha's spend guard").
     await limit({ service: 'sandboxes', meter: 'sandbox_seconds', state: 'reached', resetsAt, includedSeconds: 100 });
     expect(await time.state(ws)).toBe('spent');
-    await expect(time.check(ws)).rejects.toMatchObject({ code: 'sandbox_time_spent', message: "This workspace's Otterflo cloud time for this period is used up. Add credit, or run on your own runner." });
+    const alpha = "This workspace has used this month's Otterflo cloud time. It resets on Jan 1, or run on your own runner.";
+    await expect(time.check(ws)).rejects.toMatchObject({ code: 'sandbox_time_spent', message: alpha });
     // The picker grays Otterflo cloud out, saying why.
     const places = (await alex.agent.get(`/v1/workspaces/${ws}/places`).expect(200)).body as Json[];
-    expect(places.find((place) => place.kind === 'cloud')).toMatchObject({ state: 'unavailable', billing: { model: 'keys', compute: 'otterflo' }, reason: "This workspace's Otterflo cloud time for this period is used up. Add credit, or run on your own runner." });
+    expect(places.find((place) => place.kind === 'cloud')).toMatchObject({ state: 'unavailable', billing: { model: 'keys', compute: 'otterflo' }, reason: alpha });
+    // With billing on, the paid plans' words.
+    await limit({ service: 'sandboxes', meter: 'sandbox_seconds', state: 'reached', resetsAt, includedSeconds: 100, mode: 'billing' });
+    await expect(time.check(ws)).rejects.toMatchObject({ code: 'sandbox_time_spent', message: "This workspace's Otterflo cloud time for this period is used up. Add credit, or run on your own runner." });
     await limit({ service: 'sandboxes', meter: 'sandbox_seconds', state: 'reached', resetsAt, overage: true });
     expect(await time.check(ws)).toBe('overage');
     const month = await time.month(ws, new Date().toISOString().slice(0, 7));

@@ -7,7 +7,7 @@ import { AgentSettingsService } from '../../agent-settings/services/agent-settin
 import { RedisService } from '../../redis/services/redis.service.js';
 import { macAgentOf } from '../../runners/lib/runner-types.js';
 import { turnedOffMessage } from '../../runs/lib/agents-catalog.js';
-import { SANDBOX_TIME_SPENT, type SandboxTimeState } from '../../sandbox-time/lib/sandbox-time.js';
+import type { SandboxTimeState } from '../../sandbox-time/lib/sandbox-time.js';
 import { SandboxTimeService } from '../../sandbox-time/services/sandbox-time.service.js';
 import { billingOf, kindAllowed, kindOffMessage, type OrderPlace, parseWhere, type Place, type RunLocationSettings, sameWhere } from '../lib/places.js';
 import { busyKey, RUNNER_PLACE_COLUMNS, runnerKindSql, runnerPlace, type RunnerPlaceRow, SERVER_HARNESSES } from '../lib/runner-rows.js';
@@ -80,7 +80,9 @@ export class PlacesService {
     const rows = known ?? (ids.length ? await this.runnerRows(asker, ids) : []);
     const busy = await this.busyOf(rows.map((row) => row.id));
     const agent = agentId ? await this.agent(asker.workspaceId, agentId) : null;
-    const sandbox = await this.sandboxTime.state(asker.workspaceId);
+    // The workspace's sandbox time and the asker's own (the alpha's spend guard), and when spent, why, in whose words.
+    const sandbox = await this.sandboxTime.state(asker.workspaceId, asker.userId);
+    const spent = sandbox === 'spent' ? await this.sandboxTime.spentMessage(asker.workspaceId, await this.sandboxTime.standing(asker.workspaceId, asker.userId)) : null;
     const places: Place[] = [];
     for (const entry of order) {
       const parsed = parseWhere(entry.where);
@@ -91,7 +93,7 @@ export class PlacesService {
         continue;
       }
       if (parsed.kind === 'cloud') {
-        places.push(this.cloudPlace(agent, sandbox, agentId));
+        places.push(this.cloudPlace(agent, sandbox, agentId, spent));
         continue;
       }
       const row = rows.find((candidate) => sameWhere(candidate.id, parsed.id));
@@ -151,13 +153,13 @@ export class PlacesService {
     return !!onRunner && onRunner.available && harnesses.has(agent.harness);
   }
 
-  private cloudPlace(agent: (AgentDefinition & { turnedOff: boolean }) | null, sandbox: SandboxTimeState, agentId: string | null): Place {
+  private cloudPlace(agent: (AgentDefinition & { turnedOff: boolean }) | null, sandbox: SandboxTimeState, agentId: string | null, spent: string | null): Place {
     const billing = billingOf('cloud', { sandboxTime: sandbox !== 'off' });
     const base = { where: 'cloud', kind: 'cloud' as const, name: CLOUD_NAME, billing };
     if (agentId && !agent) return { ...base, state: 'unavailable', agents: [], reason: `There is no agent "${agentId}".` };
     if (agent?.turnedOff) return { ...base, state: 'unavailable', agents: [], reason: turnedOffMessage(agent.name) };
     if (agent && (!agent.available || !agent.harness)) return { ...base, state: 'unavailable', agents: [], reason: `${agent.name} can't start in ${CLOUD_NAME} right now.` };
-    if (sandbox === 'spent') return { ...base, state: 'unavailable', agents: agent?.harness ? [agent.harness] : [], reason: SANDBOX_TIME_SPENT };
+    if (sandbox === 'spent') return { ...base, state: 'unavailable', agents: agent?.harness ? [agent.harness] : [], reason: spent ?? "Otterflo cloud's time is used up." };
     return { ...base, state: 'ready', agents: agent?.harness ? [agent.harness] : [], reason: null };
   }
 
