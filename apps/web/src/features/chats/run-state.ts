@@ -16,6 +16,7 @@ import {
 } from "./run-types";
 import { withPlaceKept } from "@/features/run-locations/place-events";
 import type { PlanLimit } from "@/features/machines/plan-limit";
+import { applySwarmEvent, type SwarmLive } from "@/features/swarms/events";
 
 /**
  * One run as the chat shows it, built from its events (W04 to W06): what the agent wrote, its
@@ -122,6 +123,8 @@ export interface RunState {
   stopping: boolean;
   /** Set by the store: answers on their way to the API, by approval id. */
   deciding: Readonly<Record<string, ApprovalDecision>>;
+  /** A lead: the agents it started, as its own events said (features/swarms/events.ts). */
+  swarm?: SwarmLive;
 }
 
 export function emptyRunState(runId: string): RunState {
@@ -157,7 +160,7 @@ export function emptyRunState(runId: string): RunState {
 function rank(status: RunStatus | null): number {
   if (status === null) return -1;
   if (status === "queued") return 0;
-  if (status === "running" || status === "waiting_approval") return 1;
+  if (status === "running" || status === "waiting_approval" || status === "waiting_helpers") return 1;
   return 2;
 }
 
@@ -545,6 +548,18 @@ function applyNewEvent(state: RunState, event: RunEvent): RunState {
 
     case "run.rerouted": {
       if (state.run) next.run = { ...state.run, location: event.location, fallback: event.fallback, waiting: null };
+      return next;
+    }
+
+    // A lead and the agents it started: their rows, and its turn ending to wait for them until it is woken.
+    case "helper.started":
+    case "helper.updated":
+    case "helper.ended":
+    case "run.waiting_helpers":
+    case "run.woken": {
+      next.swarm = applySwarmEvent(state.swarm, event);
+      if (event.type === "run.waiting_helpers" && rank(state.status) < 2) next.status = "waiting_helpers";
+      if (event.type === "run.woken" && state.status === "waiting_helpers") next.status = "queued";
       return next;
     }
 

@@ -41,6 +41,7 @@ import { useRun, useRunsStore } from "../use-runs";
 import { endLine, postMayHaveLanded, runCostLine, runSteps, statusLine, statusTone, stepCounts, type StepCount } from "./posts";
 import { ForChip } from "./session-panel";
 import { useSessionPanel } from "./session-split";
+import { ChatAgentsCard } from "@/features/swarms/agents-card";
 
 /*
  * A run with posts in the conversation (W47, "Conversation, steps folded"): the agent, who it
@@ -102,6 +103,7 @@ export function PostsRun({ runId, replies, fallbackAgent, workspaceId, viewerId,
       onToggleSession={() => session?.toggle(runId)}
       onOpenSession={() => session?.open(runId)}
       openPath={openPath}
+      agents={<ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} />}
       approvalCard={(approval) => {
         const props = {
           approval,
@@ -133,6 +135,7 @@ export function PostsRunBody({
   onOpenSession,
   openPath,
   approvalCard,
+  agents,
 }: {
   run: RunState;
   /** The run's posts (and final answer), oldest first. */
@@ -152,6 +155,8 @@ export function PostsRunBody({
   openPath: (path: string) => void;
   /** The card for an approval that waits for this reader. */
   approvalCard: (approval: Approval) => ReactNode;
+  /** A lead's agents, under its posts (features/swarms). */
+  agents?: ReactNode;
 }) {
   const steps = runSteps(run);
   const active = isRunActive(run);
@@ -198,6 +203,8 @@ export function PostsRunBody({
           {index === 0 ? bar : null}
         </div>
       ))}
+
+      {agents}
 
       {pending.map((approval) =>
         approval.requestedFor.userId === viewerId ? (

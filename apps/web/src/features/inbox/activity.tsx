@@ -35,6 +35,12 @@ export const inboxActivity = defineActivity({
       validateSearch: validateInboxSearch,
       component: lazyRouteComponent(() => import("./inbox-page"), "InboxPage"),
     }),
+    // In flight, beside the Inbox: everything the person's agents are carrying (features/swarms/in-flight-page.tsx).
+    createRoute({
+      getParentRoute: () => parent,
+      path: "/in-flight",
+      component: lazyRouteComponent(() => import("@/features/swarms/in-flight-page"), "InFlightPage"),
+    }),
     // An approval card's own page, which an agent's terminal links to (contracts/agents-anywhere.md, "Asking").
     createRoute({
       getParentRoute: () => parent,

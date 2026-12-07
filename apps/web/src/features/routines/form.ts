@@ -61,6 +61,8 @@ export interface RoutineDraft {
   /** Kept as it was: the form doesn't change it. */
   maxMinutes: number | null;
   maxRunsPerDay: number;
+  /** Agents each run may start (features/swarms/routine-field.tsx); left out: none. */
+  maxHelpers?: number;
 }
 
 export function emptyDraft(options: { teamId?: string | null; projectId?: string | null; timeZone?: string } = {}): RoutineDraft {
@@ -120,6 +122,7 @@ export function draftFromRoutine(routine: Routine): RoutineDraft {
     budget: dollarsText(routine.budget.maxCostCents),
     maxMinutes: routine.budget.maxMinutes,
     maxRunsPerDay: routine.limits.maxRunsPerDay,
+    maxHelpers: routine.limits.maxHelpers ?? 0,
   };
 }
 
@@ -262,7 +265,12 @@ export function createInput(draft: RoutineDraft): CreateRoutineInput {
     instruction: draft.instruction,
     action: actionInput(draft),
     triggers: draft.triggers.map(triggerInput),
-    limits: { maxRunsPerDay: draft.maxRunsPerDay, ...(draft.lanes.length ? { maxLanesAtOnce: draft.maxLanesAtOnce } : {}) },
+    // A server from before agents started agents never sees `maxHelpers` unless it is set.
+    limits: {
+      maxRunsPerDay: draft.maxRunsPerDay,
+      ...(draft.lanes.length ? { maxLanesAtOnce: draft.maxLanesAtOnce } : {}),
+      ...(draft.maxHelpers ? { maxHelpers: draft.maxHelpers } : {}),
+    },
     ...(draft.lanes.length ? { lanes: lanesInput(draft.lanes) } : {}),
     ...(draft.keeper.userId ? { keeper: keeperInput(draft.keeper) } : {}),
   };
@@ -307,6 +315,8 @@ export function updateInput(draft: RoutineDraft, routine: Routine): UpdateRoutin
   if (draft.maxRunsPerDay !== routine.limits.maxRunsPerDay) input.limits = { maxRunsPerDay: draft.maxRunsPerDay };
   const { maxLanesAtOnce, ...lanes } = laneChanges(draft, routine);
   if (maxLanesAtOnce !== undefined) input.limits = { ...input.limits, maxLanesAtOnce };
+  // Agents each run may start (features/swarms): sent only when it changed.
+  if ((draft.maxHelpers ?? 0) !== (routine.limits.maxHelpers ?? 0)) input.limits = { ...input.limits, maxHelpers: draft.maxHelpers ?? 0 };
   return Object.assign(input, lanes);
 }
 

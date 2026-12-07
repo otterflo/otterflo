@@ -1,0 +1,333 @@
+import { useQuery } from "@tanstack/react-query";
+import { useNavigate } from "@tanstack/react-router";
+import type { ReactNode } from "react";
+import { Button } from "@otterflo/ui/components/button";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { RunStatusIcon } from "@otterflo/ui/components/run-row";
+import { GitPullRequestIcon, HugeiconsIcon, LockKeyIcon, Note01Icon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import { AgentLogo, type AgentLogoProps } from "@/lib/agents";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { at } from "@/lib/links";
+import { canManageWorkspace } from "@/features/settings/permissions";
+import { workspaceAgentsQuery } from "@/features/settings/api";
+import { chatsListQuery } from "@/features/chats/api";
+import type { RunState } from "@/features/chats/run-state";
+import { openRunSheet } from "@/features/runs/run-sheet-store";
+import { useLeadAgents } from "./api";
+import { liveRows } from "./events";
+import { runSwarmFields } from "./parse";
+import { standingLeadOf } from "./standing-lead";
+import { useStopConfirm } from "./stop-confirm";
+import { isHiddenHelper, type Helper, type HelperRow, type MoneyAndMinutes, type RunSwarm } from "./types";
+import {
+  goingCount,
+  hiddenRowText,
+  isGoing,
+  money,
+  needsYouCount,
+  needsYouText,
+  poolLine,
+  reservedLine,
+  rowText,
+  rowWords,
+  startedTitle,
+  waitingLine,
+  type RowTone,
+  type RowWords,
+} from "./words";
+
+/*
+ * The agents card (contracts/agent-swarms.md, "What people see"; W138): under a lead's live line
+ * or post in a chat, and in a task lead's activity. "Claude Code started 3 agents", then one live
+ * row per agent (its logo, its task's ID and title, its state, what it spent so far), Review on a
+ * row ready for review, and a footer with the pool; while the lead waits, "Waiting for 2 of 3
+ * agents" with Stop all. A row opens its task; a row the reader can't see says only its team.
+ */
+
+type LogoFor = (agentId: string) => AgentLogoProps["agent"];
+
+const TONES: Record<RowTone, string> = {
+  muted: "text-muted-foreground",
+  working: "text-tint-foreground",
+  waiting: "font-medium text-warning",
+  review: "text-muted-foreground",
+  failing: "text-destructive",
+  failed: "text-destructive",
+  done: "text-muted-foreground",
+};
+
+/** The 12px mark before a row's words: the sea while it works or waits for its person. */
+function StateMark({ row, words }: { row: Helper; words: RowWords }) {
+  switch (row.state) {
+    case "working":
+      return <HalftoneSea state="working" size="glyph" label="Working" />;
+    case "needs_person":
+      return <HalftoneSea state="working" size="glyph" label="Needs you" />;
+    case "pending":
+    case "queued":
+      return <RunStatusIcon status="queued" />;
+    case "failed":
+      return <RunStatusIcon status="failed" />;
+    case "stopped":
+      return <RunStatusIcon status="stopped" />;
+    case "finished":
+      if (words.label === "PR open") return <HugeiconsIcon icon={GitPullRequestIcon} strokeWidth={2} aria-hidden className={cn("size-3 shrink-0", words.tone === "failing" ? "text-destructive" : "text-muted-foreground")} />;
+      if (words.review) return <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-tint-foreground" />;
+      return <RunStatusIcon status={words.label === "Done" ? "finished" : "stopped"} />;
+  }
+}
+
+export interface AgentRowProps {
+  row: HelperRow;
+  logoFor: LogoFor;
+  /** Whom its cards wait for: "Needs you" when that is the viewer. */
+  person: { name: string; isViewer: boolean } | null;
+  onOpenTask?: (row: Helper) => void;
+  onReview?: (row: Helper) => void;
+  /** After the cost: where it runs, on In flight. */
+  trailing?: ReactNode;
+}
+
+/** One agent: logo, task ID, title, its state, and what it spent so far. */
+export function AgentRow({ row, logoFor, person, onOpenTask, onReview, trailing }: AgentRowProps) {
+  if (isHiddenHelper(row)) {
+    return (
+      <li className="flex h-9 items-center gap-2.5 border-b border-border px-3 last:border-b-0" aria-label={hiddenRowText(row.team)}>
+        <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-muted">
+          <HugeiconsIcon icon={LockKeyIcon} strokeWidth={2} aria-hidden className="size-3 text-muted-foreground" />
+        </span>
+        <span className="w-16 shrink-0" />
+        <span className="min-w-0 flex-1 truncate text-sm text-muted-foreground">{hiddenRowText(row.team)}</span>
+      </li>
+    );
+  }
+  const words = rowWords(row, person);
+  const spent = row.spent && row.where?.billing?.model !== "plan" && row.spent.costCents > 0 ? money(row.spent.costCents) : null;
+  return (
+    <li className="flex h-9 items-center gap-2.5 border-b border-border px-3 last:border-b-0" data-agent-state={row.state}>
+      <AgentLogo agent={logoFor(row.agent.id)} size={18} builtInMark="wand" />
+      <span className="w-16 shrink-0 truncate text-xs text-muted-foreground tabular-nums">{row.task.id}</span>
+      {onOpenTask ? (
+        <button
+          type="button"
+          onClick={() => onOpenTask(row)}
+          title={`Open ${row.task.id}`}
+          className="min-w-24 flex-1 truncate text-left text-sm text-foreground outline-none hover:underline focus-visible:underline"
+        >
+          {row.task.title}
+        </button>
+      ) : (
+        <span className="min-w-24 flex-1 truncate text-sm text-foreground">{row.task.title}</span>
+      )}
+      <span className={cn("flex min-w-0 max-w-[55%] shrink items-center gap-1.5 text-xs", TONES[words.tone])}>
+        <span className="flex w-4 shrink-0 justify-center">
+          <StateMark row={row} words={words} />
+        </span>
+        <span className="truncate">{rowText(words)}</span>
+      </span>
+      {words.review && onReview ? (
+        <Button size="sm" variant="outline" onClick={() => onReview(row)}>
+          Review
+        </Button>
+      ) : null}
+      <span className="w-11 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{spent ?? ""}</span>
+      {trailing}
+    </li>
+  );
+}
+
+export interface PoolNumbers {
+  spentCents: number;
+  maxCostCents: number;
+  spentMinutes: number;
+  maxMinutes: number;
+}
+
+/**
+ * The pool's numbers: what the lead and its agents spent of the lead's budget. Its agents' spend
+ * is what the lead's `swarm` rolls up, else what its rows say; minutes are its agents' (a lead's
+ * clock stops while it waits).
+ */
+export function poolNumbers(budget: MoneyAndMinutes | null | undefined, leadCents: number | null | undefined, swarm: RunSwarm | null, rows: readonly HelperRow[]): PoolNumbers | null {
+  if (!budget || (budget.maxCostCents <= 0 && budget.maxMinutes <= 0)) return null;
+  const visible = rows.filter((row): row is Helper => !isHiddenHelper(row));
+  const agentsCents = swarm ? swarm.spentCents : visible.reduce((sum, row) => sum + (row.spent?.costCents ?? 0), 0);
+  const agentsMinutes = swarm ? swarm.spentMinutes : visible.reduce((sum, row) => sum + (row.spent?.minutes ?? 0), 0);
+  return { spentCents: (leadCents ?? 0) + agentsCents, maxCostCents: budget.maxCostCents, spentMinutes: agentsMinutes, maxMinutes: budget.maxMinutes };
+}
+
+/** What the agents still going may spend: their slices less what they spent. */
+export function stillReserved(rows: readonly HelperRow[]): { cents: number; minutes: number } {
+  let cents = 0;
+  let minutes = 0;
+  for (const row of rows) {
+    if (isHiddenHelper(row) || !isGoing(row.state) || !row.slice) continue;
+    cents += Math.max(0, row.slice.maxCostCents - (row.spent?.costCents ?? 0));
+    minutes += Math.max(0, row.slice.maxMinutes - (row.spent?.minutes ?? 0));
+  }
+  return { cents, minutes };
+}
+
+export interface AgentsCardViewProps {
+  /** The lead's agent: "Claude Code". */
+  leadAgent: string;
+  rows: readonly HelperRow[];
+  logoFor: LogoFor;
+  person: { name: string; isViewer: boolean } | null;
+  /** The lead's turn ended and it waits for its agents. */
+  waiting: boolean;
+  pool: PoolNumbers | null;
+  /** A standing lead's plan file, linked from the card. */
+  plan?: { path: string; onOpen: () => void } | null;
+  onOpenTask?: (row: Helper) => void;
+  onReview?: (row: Helper) => void;
+  /** Stops the lead and the agents it started (after the confirm). Shown while the lead waits. */
+  onStopAll?: () => void;
+  stopping?: boolean;
+  className?: string;
+}
+
+export function AgentsCardView({ leadAgent, rows, logoFor, person, waiting, pool, plan, onOpenTask, onReview, onStopAll, stopping, className }: AgentsCardViewProps) {
+  if (rows.length === 0) return null;
+  const going = goingCount(rows);
+  const needsYou = needsYouText(needsYouCount(rows));
+  const working = rows.some((row) => row.state === "working" || row.state === "needs_person");
+  const title = startedTitle(leadAgent, rows.length);
+  const reserved = reservedLine(stillReserved(rows), going);
+  const footer = [waiting && going > 0 ? waitingLine(going, rows.length) : null, pool ? poolLine(pool) : null].filter(Boolean).join(" · ");
+  return (
+    <section aria-label={title} className={cn("flex flex-col overflow-hidden rounded-lg border border-border bg-background", className)}>
+      <header className="flex h-9 shrink-0 items-center gap-2 border-b border-border pr-2 pl-3">
+        <HalftoneSea state={working ? "working" : "done"} size="row" label={working ? "Agents working" : undefined} />
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title}</span>
+        {needsYou ? <span className="shrink-0 text-xs font-medium text-warning">{needsYou}</span> : null}
+        {plan ? (
+          <Button variant="ghost" size="sm" onClick={plan.onOpen} title={plan.path}>
+            <HugeiconsIcon icon={Note01Icon} strokeWidth={1.75} data-icon="inline-start" />
+            Plan
+          </Button>
+        ) : null}
+      </header>
+      <ul aria-label="Agents" className="flex flex-col">
+        {rows.map((row) => (
+          <AgentRow key={isHiddenHelper(row) ? row.key : row.helper} row={row} logoFor={logoFor} person={person} onOpenTask={onOpenTask} onReview={onReview} />
+        ))}
+      </ul>
+      {footer || (waiting && onStopAll) ? (
+        <footer className="flex h-9 shrink-0 items-center gap-2 border-t border-border bg-sidebar pr-1.5 pl-3">
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground tabular-nums" title={reserved ?? undefined}>
+            {footer}
+          </span>
+          {waiting && going > 0 && onStopAll ? (
+            <Button variant="ghost" size="sm" loading={stopping} onClick={() => onStopAll()}>
+              Stop all
+            </Button>
+          ) : null}
+        </footer>
+      ) : null}
+    </section>
+  );
+}
+
+/** Logos go by the agents list's `logo`, not the id. */
+function useLogoFor(workspaceId: string): LogoFor {
+  const agents = useQuery({ ...workspaceAgentsQuery(workspaceId), staleTime: 60_000, retry: false });
+  return (agentId) => agents.data?.find((entry) => entry.id === agentId) ?? (agentId ? { id: agentId } : null);
+}
+
+function useOpenTask() {
+  const navigate = useNavigate();
+  return (row: Helper) => void navigate(at.task({ id: row.task.id, title: row.task.title }));
+}
+
+const openReview = (row: Helper) => {
+  if (row.run) openRunSheet({ runId: row.run.id, title: `${row.task.id} ${row.task.title}` });
+};
+
+/**
+ * In a chat: the agents a lead run started, live from its own events and its list. Nothing for a
+ * run that started none. A standing lead's card links its plan file (./standing-lead.ts).
+ */
+export function ChatAgentsCard({ run, workspaceId, viewerId, openPath, className }: { run: RunState; workspaceId: string; viewerId: string; openPath: (path: string) => void; className?: string }) {
+  const { workspace } = useActiveWorkspace();
+  // The chat list (read already by Chats) says whether this chat is a lead that stays, and its plan.
+  const chats = useQuery({ ...chatsListQuery(workspaceId), enabled: false });
+  const chat = run.run?.chatId ? chats.data?.find((entry) => entry.id === run.run!.chatId) : undefined;
+  const planPath = chat ? (standingLeadOf(chat)?.plan ?? null) : null;
+  const plan = planPath ? { path: planPath, onOpen: () => openPath(planPath) } : null;
+  const fields = runSwarmFields(run.run);
+  const leads = Boolean(fields.swarm) || (run.swarm?.order.length ?? 0) > 0;
+  const agents = useLeadAgents(run.runId, { enabled: leads, live: run.swarm });
+  const rows = agents.rows.length ? agents.rows : liveRows(run.swarm);
+  const logoFor = useLogoFor(workspaceId);
+  const openTask = useOpenTask();
+  const person = run.run?.startedBy ?? null;
+  const leadAgent = run.run?.agent.name || "The agent";
+  const stop = useStopConfirm({ runId: run.runId, leadAgent, rows });
+  if (!leads || rows.length === 0) return null;
+  const canStop = person?.userId === viewerId || canManageWorkspace(workspace.role);
+  return (
+    <>
+      <AgentsCardView
+        leadAgent={leadAgent}
+        rows={rows}
+        logoFor={logoFor}
+        person={person ? { name: person.name, isViewer: person.userId === viewerId } : null}
+        waiting={run.status === "waiting_helpers"}
+        pool={poolNumbers(run.run?.budget, run.usage?.costCents ?? run.run?.usage.costCents, fields.swarm, rows)}
+        plan={plan}
+        onOpenTask={openTask}
+        onReview={openReview}
+        onStopAll={canStop ? stop.request : undefined}
+        stopping={stop.stopping}
+        className={className}
+      />
+      {stop.dialog}
+    </>
+  );
+}
+
+/** A task lead's run, as the task's activity has it. */
+export interface TaskLeadRun {
+  id: string;
+  status: string;
+  agent: { id: string; name: string };
+  startedBy: { userId: string; name: string };
+  budget: MoneyAndMinutes;
+  usage: { costCents: number | null };
+}
+
+/**
+ * In a task lead's activity (tasks/run-card.tsx): the agents its run started, from its list.
+ * `waiting`: the lead's turn ended and it waits for them, as its events say.
+ */
+export function TaskAgentsCard({ run, me, waiting, className }: { run: TaskLeadRun; me: string; waiting?: boolean; className?: string }): ReactNode {
+  const { workspace } = useActiveWorkspace();
+  const fields = runSwarmFields(run);
+  const agents = useLeadAgents(run.id, { enabled: Boolean(fields.swarm) });
+  const logoFor = useLogoFor(workspace.id);
+  const openTask = useOpenTask();
+  const leadAgent = run.agent.name || "The agent";
+  const stop = useStopConfirm({ runId: run.id, leadAgent, rows: agents.rows });
+  if (!fields.swarm || agents.rows.length === 0) return null;
+  const canStop = run.startedBy.userId === me || canManageWorkspace(workspace.role);
+  return (
+    <>
+      <AgentsCardView
+        leadAgent={leadAgent}
+        rows={agents.rows}
+        logoFor={logoFor}
+        person={{ name: run.startedBy.name, isViewer: run.startedBy.userId === me }}
+        waiting={waiting ?? run.status === "waiting_helpers"}
+        pool={poolNumbers(run.budget, run.usage.costCents, fields.swarm, agents.rows)}
+        onOpenTask={openTask}
+        onReview={openReview}
+        onStopAll={canStop ? stop.request : undefined}
+        stopping={stop.stopping}
+        className={className}
+      />
+      {stop.dialog}
+    </>
+  );
+}

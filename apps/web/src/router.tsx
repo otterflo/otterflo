@@ -332,6 +332,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-view",
         component: lazyRouteComponent(() => import("@/features/chats/run-view-gallery"), "RunViewGallery"),
       }),
+      // Agents that start agents in every state: the agents card, cards, the tree, In flight (features/swarms/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/agents",
+        component: lazyRouteComponent(() => import("@/features/swarms/dev-gallery"), "AgentsGallery"),
+      }),
       // Each color theme on the same file tree, light and dark (routes/dev/themes-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

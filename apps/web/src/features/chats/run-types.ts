@@ -8,8 +8,15 @@ import { reroutedFromEvent, waitingFromEvent } from "@/features/run-locations/pl
 import type { RunLocationFields } from "@/features/run-locations/types";
 import { parseStepAnswer, type StepAnswer } from "@/features/sources/step-answer";
 import { type PlanLimit, planLimitOf } from "@/features/machines/plan-limit";
+import { parseSwarmEvent, type SwarmRunEvent } from "@/features/swarms/events";
+import { parseApprovalLead } from "@/features/swarms/parse";
+import type { ApprovalLead } from "@/features/swarms/types";
 
-export type RunStatus = "queued" | "running" | "waiting_approval" | "finished" | "failed" | "stopped";
+/**
+ * `waiting_helpers`: a lead whose turn ended while the agents it started work (contracts/agent-swarms.md).
+ * Still going, but not at work: it holds no place and takes messages, which wake it.
+ */
+export type RunStatus = "queued" | "running" | "waiting_approval" | "waiting_helpers" | "finished" | "failed" | "stopped";
 /** `fix`: the built-in agent repairing one file that reads as broken (contracts/agent-runs.md, "Fix with agent"). */
 export type RunKind = "chat" | "task" | "fix";
 export type RunMode = "ask_before_changes" | "accept_edits" | "full_access";
@@ -138,6 +145,13 @@ export interface Approval {
    * shown as W125's card. Null on other cards.
    */
   plugin?: PluginApproval | null;
+  /** A card an agent asks that a lead started: the lead, for the Inbox's group (contracts/agent-swarms.md, "Approvals"). */
+  lead?: ApprovalLead | null;
+  /** What a `start_helpers` card would start, as the API read the call, and its estimate (features/swarms/parse.ts). */
+  start?: unknown;
+  estimate?: unknown;
+  /** What an `ask_to_merge` card's pull request is now: its title, checks, files and lines. */
+  pullRequest?: unknown;
 }
 
 export type StepStatus = "ok" | "error" | "denied";
@@ -251,6 +265,8 @@ export type RunEvent = (
   | { type: "run.waiting"; seq: number; waiting: NonNullable<RunLocationFields["waiting"]> }
   /** It was placed again before it started: where it is now, and why. */
   | { type: "run.rerouted"; seq: number; location: NonNullable<RunLocationFields["location"]>; fallback: NonNullable<RunLocationFields["fallback"]> }
+  /** A lead and the agents it started: `helper.*`, `run.waiting_helpers`, `run.woken` (features/swarms/events.ts). */
+  | SwarmRunEvent
 ) & { at?: number };
 
 /**
@@ -390,6 +406,19 @@ export function parseApproval(value: unknown): Approval | null {
       ? { agent: { id: str((data.agent as Data).id), name: str((data.agent as Data).name)!, device: str((data.agent as Data).device) } }
       : {}),
     ...(hidden ? {} : withPlugin(data.plugin)),
+    ...withSwarmFields(data, hidden),
+  };
+}
+
+/** A lead's agent's card: its lead; a start card's and a merge card's own reading (features/swarms). */
+function withSwarmFields(data: Data, hidden: boolean): Pick<Approval, "lead" | "start" | "estimate" | "pullRequest"> {
+  const lead = parseApprovalLead(data.lead);
+  if (hidden) return lead ? { lead } : {};
+  return {
+    ...(lead ? { lead } : {}),
+    ...(data.start && typeof data.start === "object" ? { start: data.start } : {}),
+    ...(data.estimate && typeof data.estimate === "object" ? { estimate: data.estimate } : {}),
+    ...(data.pullRequest && typeof data.pullRequest === "object" ? { pullRequest: data.pullRequest } : {}),
   };
 }
 
@@ -523,6 +552,6 @@ function parseEvent(type: string, raw: unknown): RunEvent | null {
       return rerouted ? { type, seq, ...rerouted } : null;
     }
     default:
-      return null;
+      return parseSwarmEvent(type, seq, data);
   }
 }

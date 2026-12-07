@@ -42,6 +42,7 @@ import { useFileActions } from "@/features/files/use-file-actions";
 import { baseName, plural } from "./format";
 import { diffRows } from "./text-helpers";
 import type { Run } from "./types";
+import { ReviewAllBar } from "@/features/swarms/review-all";
 
 /*
  * In review (W18): the files the agent changed, each with what it changed, and one Keep / Rewind
@@ -163,6 +164,9 @@ export function ReviewSection({
           </>
         )}
       </ShortcutScope>
+
+      {/* A lead's review: Keep all or Rewind all, its agents' files with its own (features/swarms). */}
+      <ReviewAllBar run={run} leadFiles={waiting.length} />
 
       <AlertDialog open={confirmDelete !== null} onOpenChange={(open) => !open && setConfirmDelete(null)}>
         <AlertDialogContent>

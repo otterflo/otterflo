@@ -1,6 +1,7 @@
 import type { Approval } from "./run-types";
 import { baseName } from "./format";
 import { hiddenNames } from "./hidden-text";
+import { startAlwaysAsks } from "@/features/swarms/start-rules";
 
 /*
  * What an approval card shows about the call it holds: the request itself in a mono box (a
@@ -49,8 +50,9 @@ export function canAllow(approval: Pick<Approval, "inputTruncated">): boolean {
  */
 const ASK_EVERY_TIME = new Set(["use_secret", "run_plugin_api"]);
 
-export function offersAlwaysAllow(approval: Pick<Approval, "tool">): boolean {
-  return !ASK_EVERY_TIME.has(toolName(approval.tool));
+export function offersAlwaysAllow(approval: Pick<Approval, "tool"> & Partial<Pick<Approval, "input" | "start" | "estimate">>): boolean {
+  // A start of agents that carries the private-context or plan line asks every time too (features/swarms).
+  return !ASK_EVERY_TIME.has(toolName(approval.tool)) && !startAlwaysAsks(approval);
 }
 
 /** The tool's rule key without a server prefix: `otterflo:write_file` → `write_file`. */

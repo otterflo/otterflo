@@ -54,6 +54,9 @@ import type { AgentSession, SessionTarget } from "@/features/sessions/api";
 import { SessionMarkerView, useSession } from "@/features/sessions/session-marker";
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import type { Run, StartRunInput, Task, UpdateTaskInput } from "./types";
+import { AgentsItStarted, StartedFromLine } from "@/features/swarms/task-lines";
+import { runSwarmFields } from "@/features/swarms/parse";
+import { useTaskStopConfirm } from "@/features/swarms/stop-confirm";
 
 /**
  * A task (W16), with an agent at work (W17) or its work in review (W18): the document at the
@@ -145,6 +148,9 @@ function TaskView({ task }: { task: Task }) {
   const stuckWithAgent =
     !task.running && status === "in_progress" && task.assignee?.type === "agent" && (latest?.status === "failed" || latest?.status === "stopped");
   const place = project?.name ?? team?.name ?? "this team";
+  // A lead's Stop stops the agents it started too, so it asks first, listing them (features/swarms).
+  const runningRun = activity.data?.find((item) => item.run?.id === runningId)?.run;
+  const stopAgents = useTaskStopConfirm(runningId, task.running?.agentName ?? "The agent", Boolean(runningRun && runSwarmFields(runningRun).swarm));
   // W103: a run its remote runner ended starts again the same way, on the same runner.
   const startAgain = (run: Run) =>
     startRun.mutate(startAgainInput(run) as StartRunInput, {
@@ -185,7 +191,7 @@ function TaskView({ task }: { task: Task }) {
               onMoveBack={stuckWithAgent ? () => change({ status: "todo", assignee: task.startedBy ? `user:${task.startedBy.id}` : "me" }) : undefined}
             />
             {task.running ? (
-              <Button variant="outline" shortcut="mod+." loading={stop.isPending} onClick={() => stop.mutate(task.running!.runId)}>
+              <Button variant="outline" shortcut="mod+." loading={stop.isPending} onClick={() => stopAgents.request(() => stop.mutate(task.running!.runId))}>
                 <HugeiconsIcon icon={StopIcon} strokeWidth={2} data-icon="inline-start" className="size-3.5" />
                 Stop
               </Button>
@@ -209,6 +215,7 @@ function TaskView({ task }: { task: Task }) {
         <Breadcrumb team={team} crumbs={crumbs} />
       </PageHeader>
 
+      {stopAgents.dialog}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <div className="flex flex-col gap-4 px-10 pt-7 pb-6">
@@ -217,6 +224,8 @@ function TaskView({ task }: { task: Task }) {
               {/* A change to a file that needs fixing rewrites it cleanly (contracts/tasks-api.md), so nothing locks. */}
               <TaskTitle title={task.title} onSave={(title) => change({ title })} />
               <TaskProperties task={task} onChange={change} disabled={update.isPending} />
+              {/* An agent's task: the lead that started it (features/swarms). */}
+              <StartedFromLine task={task} />
             </div>
 
             {reviewRun ? (
@@ -239,6 +248,9 @@ function TaskView({ task }: { task: Task }) {
                 <TaskDescription text={task.description} version={task.version} onSave={saveDescription} />
               </div>
             )}
+
+            {/* A task lead's agents: their tasks with their states (features/swarms). */}
+            <AgentsItStarted task={task} />
 
             {/* Code the task changed (W115a, W115b): its branch, pull request and checks. */}
             <TaskCodeCard

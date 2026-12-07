@@ -53,6 +53,7 @@ import { PlanLine, WorkLineView } from "./work-line";
 import { planText, runPieces, runStatusLine } from "./work-lines";
 import { SpokenAs, WorkingWord } from "./working-word";
 import { planLimitLine } from "@/features/machines/plan-limit";
+import { ChatAgentsCard } from "@/features/swarms/agents-card";
 
 /*
  * One agent run in a chat (W04 to W06, and the approved chat flow): the agent, whose access it
@@ -238,6 +239,9 @@ export function RunView({
             ),
           )
       )}
+
+      {/* The agents it started, live (features/swarms): under its line, or its post. */}
+      <ChatAgentsCard run={run} workspaceId={workspaceId} viewerId={viewerId} openPath={openPath} />
 
       {onMac.wait ? (
         <MacWaitCard
@@ -593,7 +597,7 @@ function HiddenRun({ run, agentName, personName }: { run: RunState; agentName: s
       <RunRow
         agentName={agentName}
         startedFor={firstName(personName)}
-        status={status}
+        status={status === "waiting_helpers" ? "running" : status}
         activity={`Only ${firstName(personName) || "its person"} can see what it does`}
         meta={
           active ? (
