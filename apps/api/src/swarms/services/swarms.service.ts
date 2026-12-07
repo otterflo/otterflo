@@ -33,6 +33,7 @@ import type { RunDto } from '../../runs/dto/runs.dto.js';
 import { SwarmHelper } from '../entities/swarm-helper.entity.js';
 import { SwarmMessage } from '../entities/swarm-message.entity.js';
 import { Swarm } from '../entities/swarm.entity.js';
+import { CallSlots } from '../lib/call-slots.js';
 import { buildEstimate, estimateWords, startQuestion } from '../lib/estimate.js';
 import type { HelperCaller } from '../lib/helper-caller.js';
 import { helperError, isHelperToolError } from '../lib/helper-errors.js';
@@ -94,6 +95,19 @@ export type { SwarmPool } from './swarm-views.service.js';
 
 /** Starts in one tree take turns on a Postgres advisory lock ("ofsw"), never across the leader's lock. */
 const SWARM_LOCK = 0x6f66_7377;
+
+/**
+ * A call waits this long at most for its tree's lock, then answers `busy` (contracts/agent-swarms.md,
+ * "Errors"): it holds a database connection while it waits, so it never waits long.
+ */
+const TREE_LOCK_WAIT = '5s';
+/** Calls that take a tree's lock (`start_helpers`, a follow-up `message_helper`) one caller may have at work at once, here. */
+const TREE_CALLS_PER_CALLER = 2;
+/**
+ * Such calls at work at once in this API instance, from every caller: each holds a connection for its
+ * lock while its work takes others, so the rest of the pool stays for every other request.
+ */
+const TREE_CALLS_AT_ONCE = 3;
 
 /** A local agent's pool, when its new swarm gives none: 4 × the workspace's default minutes. */
 const LOCAL_POOL_MINUTES_TIMES = 4;
@@ -161,6 +175,9 @@ interface CheckedStart {
 @Injectable()
 export class SwarmsService implements OnModuleInit {
   private readonly logger = new Logger(SwarmsService.name);
+  /** Calls that take a tree's lock at work, per caller and in all (`withTreeLock`). */
+  private readonly callerSlots = new CallSlots(TREE_CALLS_PER_CALLER);
+  private readonly treeSlots = new CallSlots(TREE_CALLS_AT_ONCE);
 
   constructor(
     @InjectDataSource() private readonly dataSource: DataSource,
@@ -246,7 +263,7 @@ export class SwarmsService implements OnModuleInit {
    */
   async start(caller: HelperCaller, input: StartHelpersInput): Promise<StartHelpersAnswer> {
     const lead = await this.leadOf(caller);
-    return this.withTreeLock(lead.treeKey, async () => {
+    return this.withTreeLock(caller, lead.treeKey, async () => {
       const checked = await this.check(caller, input, lead);
       // Helpers on the person's own plan start only from a card the person answered (contracts/agent-swarms.md, "Plans", 6).
       const answeredBy = checked.items.some((item) => item.plan) ? this.plans.answeredBy(lead, caller) : null;
@@ -379,7 +396,7 @@ export class SwarmsService implements OnModuleInit {
       return { delivered: mode === 'interrupt' ? 'interrupting' : 'queued', helper: row.taskId };
     }
     // A helper that ended: a follow-up run on its task, in its session, counted as a retry.
-    await this.withTreeLock(lead.treeKey, async () => {
+    await this.withTreeLock(caller, lead.treeKey, async () => {
       const settings = await this.settings.helpers(lead.workspaceId);
       const limits = limitsFor(settings, { routine: !!lead.routine, routineMaxHelpers: lead.routine ? await this.routineLimits.maxHelpers(lead.routine.routineId) : null });
       await this.checkRetry(row, limits);
@@ -1500,27 +1517,66 @@ export class SwarmsService implements OnModuleInit {
   }
 
   /**
-   * Starts in one tree take turns, across API instances: a session-level advisory lock on its own
-   * connection, held while the call is checked and its helpers made (storage calls included).
+   * Starts in one tree take turns, across API instances: an advisory lock in a transaction of its own,
+   * held while the call is checked and its helpers made (storage calls included), and let go when that
+   * transaction ends, however the work ends. A call waits `TREE_LOCK_WAIT` at most for it; a caller has
+   * at most `TREE_CALLS_PER_CALLER` such calls at work and this instance `TREE_CALLS_AT_ONCE`, the rest
+   * turned away at once. Each answers `busy` (contracts/agent-swarms.md, "Errors"), so calls on one tree
+   * never take the database's connections from other requests.
    */
-  private async withTreeLock<T>(key: string, work: () => Promise<T>): Promise<T> {
-    const runner = this.dataSource.createQueryRunner();
-    await runner.connect();
+  private async withTreeLock<T>(caller: HelperCaller, key: string, work: () => Promise<T>): Promise<T> {
+    const mine = this.callerSlots.take(callerKey(caller));
+    if (!mine) {
+      throw helperError('busy', `You already have ${TREE_CALLS_PER_CALLER} calls starting or messaging helpers at work. Wait for their answers, then try again.`);
+    }
+    const ours = this.treeSlots.take('all');
+    if (!ours) {
+      mine();
+      throw helperError('busy', 'Otterflo is starting other helpers right now. Try again in a few seconds.');
+    }
     try {
-      await runner.query('SELECT pg_advisory_lock($1::int, hashtext($2))', [SWARM_LOCK, key]);
+      const runner = this.dataSource.createQueryRunner();
+      await runner.connect();
       try {
+        await runner.startTransaction();
+        await runner.query(`SET LOCAL lock_timeout = '${TREE_LOCK_WAIT}'`);
+        try {
+          await runner.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [SWARM_LOCK, key]);
+        } catch (error) {
+          if (isLockTimeout(error)) throw helperError('busy', 'Another call is starting or messaging helpers in this tree. Try again in a few seconds.');
+          throw error;
+        }
         return await work();
       } finally {
-        await runner.query('SELECT pg_advisory_unlock($1::int, hashtext($2))', [SWARM_LOCK, key]).catch(() => undefined);
+        // The transaction holds the lock and nothing else: ending it lets the lock go.
+        if (runner.isTransactionActive) await runner.rollbackTransaction().catch(() => undefined);
+        await runner.release();
       }
     } finally {
-      await runner.release();
+      ours();
+      mine();
     }
   }
 }
 
 /** What slices hold of money, in cents. */
 const sliceCents = (slices: readonly HelperSlice[]): number => slices.reduce((sum, slice) => sum + Math.max(0, slice.maxCostCents), 0);
+
+/** Postgres: a lock not had within `lock_timeout`. */
+const LOCK_NOT_AVAILABLE = '55P03';
+
+function isLockTimeout(error: unknown): boolean {
+  const failed = error as { code?: unknown; driverError?: { code?: unknown } } | null;
+  return (failed?.driverError?.code ?? failed?.code) === LOCK_NOT_AVAILABLE;
+}
+
+/** Who a helper tool's call is from, for its cap: a run, or a local agent's connection or key. */
+function callerKey(caller: HelperCaller): string {
+  if (caller.kind === 'run') return `run:${caller.run.id}`;
+  if (caller.connectionId) return `connection:${caller.connectionId}`;
+  if (caller.keyId) return `key:${caller.keyId}`;
+  return `person:${caller.actor.userId}`;
+}
 
 /** A tree's key: its top lead run, or a local agent's swarm. */
 function treeKeyOf(swarm: Pick<Swarm, 'rootRunId' | 'id'>): string {

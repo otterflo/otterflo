@@ -24,8 +24,11 @@ const MAX_NAMED = 5;
 
 /**
  * The files of a helper's push, as the git proxy checked them against its scope and sends them
- * with the card (`pushedFiles`, `pushedFileCount`): every file the push's own commits change, never
- * the branch's diff, which a merge or rebase of its base fills with others' files.
+ * with the card (`pushedFiles`, `pushedFileCount`): every file the push's own commits change, a
+ * merge commit's with what it changes itself (where it differs from git's own merge of its
+ * parents), never the branch's diff, which a merge or rebase of its base fills with others' files.
+ * The proxy refuses a push it can't list so, a merge of more than two branches included, before it
+ * asks.
  */
 export interface PushedFiles {
   files?: readonly string[] | null;

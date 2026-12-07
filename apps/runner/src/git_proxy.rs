@@ -779,23 +779,74 @@ pub fn outside_scope(files: &[String], scope: &[String]) -> Option<String> {
     ))
 }
 
+/// Why a helper's push whose files git can't list is refused.
+const PUSHED_FILES_UNREADABLE: &str =
+    "the files it changes can't be read, so it can't be checked against this helper's scope";
+
 /// The files the push's own commits change: those reachable from `new` and from neither the
-/// branch's old tip nor its base branch's (merges of either bring in none). None when git can't
-/// say, which refuses the push.
-async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<String>> {
-    let mut cmd = tokio::process::Command::new("git");
-    cmd.arg("-C")
-        .arg(repo)
-        .args([
+/// branch's old tip nor its base branch's (merges of either bring in none). A merge commit among
+/// them counts with what it changes itself: the files where it differs from git's own merge of its
+/// two parents (a remerge diff), so a file rewritten inside a merge, or kept as it was where one
+/// side changed it, is checked like any commit's. Err says why it can't be checked, which refuses
+/// the push: git can't say, or a merge of more than two branches, which git can't merge again.
+async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Result<Vec<String>, String> {
+    let exclude: Vec<String> = not.iter().map(|sha| format!("^{sha}")).collect();
+    // Its merge commits, each with its parents. Without any, plain logs list every file, on any git.
+    let merges = git_stdout(repo, &["rev-list", "--merges", "--parents", new], &exclude)
+        .await
+        .ok_or(PUSHED_FILES_UNREADABLE)?;
+    let merges = String::from_utf8_lossy(&merges);
+    let merges: Vec<&str> = merges.lines().filter(|line| !line.is_empty()).collect();
+    if merges
+        .iter()
+        .any(|line| line.split_whitespace().count() > 3)
+    {
+        return Err("it holds a merge of more than two branches, which can't be checked against this helper's scope. Merge one branch at a time".into());
+    }
+    let diffs = if merges.is_empty() {
+        "--no-merges"
+    } else {
+        "--diff-merges=remerge"
+    };
+    let out = git_stdout(
+        repo,
+        &[
             "log",
-            "--no-merges",
+            diffs,
             "--no-renames",
             "--name-only",
             "--format=",
             "-z",
             new,
-        ])
-        .args(not.iter().map(|sha| format!("^{sha}")))
+        ],
+        &exclude,
+    )
+    .await
+    .ok_or(if merges.is_empty() {
+        PUSHED_FILES_UNREADABLE
+    } else {
+        // Remerge diffs need git 2.36 or later.
+        "its merge commits can't be read, so they can't be checked against this helper's scope. Rebase it onto its base instead of merging"
+    })?;
+    // Names exactly as git keeps them (`-z` quotes nothing and adds no separator): never trimmed,
+    // since a folder named " src" is not `src`.
+    let mut files: Vec<String> = String::from_utf8_lossy(&out)
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    files.sort();
+    files.dedup();
+    Ok(files)
+}
+
+/// What `git -C <repo> <args> <more>` prints, or None when it fails or takes over two minutes.
+async fn git_stdout(repo: &Path, args: &[&str], more: &[String]) -> Option<Vec<u8>> {
+    let mut cmd = tokio::process::Command::new("git");
+    cmd.arg("-C")
+        .arg(repo)
+        .args(args)
+        .args(more)
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true);
@@ -803,19 +854,7 @@ async fn pushed_files(repo: &Path, new: &str, not: &[String]) -> Option<Vec<Stri
         .await
         .ok()?
         .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    // Names exactly as git keeps them (`-z` quotes nothing and adds no separator): never trimmed,
-    // since a folder named " src" is not `src`.
-    let mut files: Vec<String> = String::from_utf8_lossy(&out.stdout)
-        .split('\0')
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
-        .collect();
-    files.sort();
-    files.dedup();
-    Some(files)
+    out.status.success().then_some(out.stdout)
 }
 
 /// `path` relative to `folder`, comparing names as the workspace compares them
@@ -1589,8 +1628,8 @@ async fn receive_and_push(
         let not: Vec<String> = old.iter().chain(base.iter()).cloned().collect();
         let files = pushed_files(&push_repo, &update.new, &not).await;
         let refused = match &files {
-            Some(files) => outside_scope(files, scope),
-            None => Some("the files it changes can't be read, so it can't be checked against this helper's scope".into()),
+            Ok(files) => outside_scope(files, scope),
+            Err(reason) => Some(reason.clone()),
         };
         if let Some(reason) = refused {
             let _ = mirrors
@@ -1598,7 +1637,7 @@ async fn receive_and_push(
                 .await;
             return Pushed::Refused(reason);
         }
-        checked = files;
+        checked = files.ok();
     }
 
     // 3. The rule git_push: Allowed goes on, Ask makes a card and waits. A refused push leaves the
@@ -2158,6 +2197,92 @@ mod tests {
             refused.starts_with(
                 "it changes files outside this helper's scope: \tsrc/pricing/y.ts,  src/pricing/x.ts (it may change only src/pricing)"
             ),
+            "{refused}"
+        );
+    }
+
+    /// contracts/github.md, "Agents a run starts": a merge commit counts with what it changes
+    /// itself. A helper scoped to src/pricing that merges its base and rewrites src/auth/session.ts
+    /// inside the merge is refused, naming it, and so is a merge that keeps a file as it was where
+    /// its base changed it. A clean merge of its base lists only the helper's own file.
+    #[tokio::test]
+    async fn a_merges_own_changes_count_against_a_helpers_scope() {
+        use crate::git_mirror::tests::{TempDir, sh};
+        let dir = TempDir::new("pushed-merges");
+        let scope = ["src/pricing".to_string()];
+        // The helper's commit in its scope, and its base moving on: a fix to session.ts.
+        let base = sh(
+            &dir.0,
+            "git init -q -b main . && mkdir -p src/pricing src/auth && echo p0 > src/pricing/a.ts && echo s0 > src/auth/session.ts && git add -A && git commit -q -m one \
+             && git checkout -q -b helper && echo p1 > src/pricing/a.ts && git commit -q -am pricing \
+             && git checkout -q main && echo s1 > src/auth/session.ts && echo r1 > README.md && git add -A && git commit -q -m fix && git rev-parse HEAD",
+        )
+        .await;
+        let clean = sh(
+            &dir.0,
+            "git checkout -q helper && git merge -q --no-edit main && git rev-parse HEAD",
+        )
+        .await;
+        assert_eq!(
+            pushed_files(&dir.0, &clean, std::slice::from_ref(&base))
+                .await
+                .unwrap(),
+            vec!["src/pricing/a.ts".to_string()]
+        );
+
+        // The same merge, with session.ts rewritten inside it.
+        let rewritten = sh(
+            &dir.0,
+            "git reset -q --hard HEAD~1 && git merge -q --no-commit main && echo stolen > src/auth/session.ts && git add -A && git commit -q --no-edit && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &rewritten, std::slice::from_ref(&base))
+            .await
+            .unwrap();
+        assert_eq!(
+            files,
+            vec![
+                "src/auth/session.ts".to_string(),
+                "src/pricing/a.ts".to_string()
+            ]
+        );
+        let refused = outside_scope(&files, &scope).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: src/auth/session.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+
+        // A merge that keeps its own side whole, dropping the base's fix and its new file.
+        let kept = sh(
+            &dir.0,
+            "git reset -q --hard HEAD~1 && git merge -q -s ours --no-edit main && git rev-parse HEAD",
+        )
+        .await;
+        let files = pushed_files(&dir.0, &kept, std::slice::from_ref(&base))
+            .await
+            .unwrap();
+        let refused = outside_scope(&files, &scope).unwrap();
+        assert!(
+            refused.starts_with(
+                "it changes files outside this helper's scope: README.md, src/auth/session.ts (it may change only src/pricing)"
+            ),
+            "{refused}"
+        );
+
+        // A merge of three branches: git can't merge it again to compare, so it is refused, even
+        // with a tree that changes nothing outside the scope.
+        let octopus = sh(
+            &dir.0,
+            "git reset -q --hard HEAD~1 && git branch -q other main~1 && git commit-tree 'HEAD^{tree}' -p HEAD -p main -p other -m octopus",
+        )
+        .await;
+        let refused = pushed_files(&dir.0, &octopus, std::slice::from_ref(&base))
+            .await
+            .unwrap_err();
+        assert!(
+            refused.contains("a merge of more than two branches"),
             "{refused}"
         );
     }
