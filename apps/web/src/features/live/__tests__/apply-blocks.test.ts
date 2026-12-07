@@ -18,7 +18,12 @@ function pageOf(content: string, extra?: (fragment: Y.XmlFragment) => void) {
   return { doc, fragment };
 }
 
-const lines = (fragment: Y.XmlFragment) => fragment.toArray().map((item) => (item as Y.XmlElement).toArray().map((child) => child.toString().replace(/<[^>]+>/g, "")).join(""));
+/** Each block's text, as the editor reads the document. */
+function lines(fragment: Y.XmlFragment): string[] {
+  const out: string[] = [];
+  yXmlFragmentToProseMirrorRootNode(fragment, schema).forEach((block) => out.push(block.textContent));
+  return out;
+}
 
 function apply(doc: Y.Doc, fragment: Y.XmlFragment, content: string): boolean {
   let done = false;
