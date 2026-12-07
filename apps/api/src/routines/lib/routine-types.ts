@@ -9,6 +9,13 @@ export type RoutineState = (typeof ROUTINE_STATES)[number];
 export const PAUSED_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected', 'combined'] as const;
 export type PausedReason = (typeof PAUSED_REASONS)[number];
 
+/**
+ * What a `routine_paused` Inbox item can say (`routine_notices.reason`): every reason to pause but
+ * `combined`, which tells nobody (contracts/routines.md, "Pausing"). The table's check holds these.
+ */
+export const NOTICE_REASONS = ['manual', 'failures', 'owner_left', 'lost_access', 'taken_over', 'plugin_disconnected'] as const satisfies readonly PausedReason[];
+export type NoticeReason = (typeof NOTICE_REASONS)[number];
+
 export const TRIGGER_KINDS = ['schedule', 'event', 'webhook', 'github', 'plugin'] as const;
 export type TriggerKind = (typeof TRIGGER_KINDS)[number];
 
