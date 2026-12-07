@@ -2159,4 +2159,34 @@ mod tests {
             "{refused}"
         );
     }
+
+    /// A repo's checkout in a run's folder (`open`): its path below the folder, cut at whole names,
+    /// which compare as the workspace compares them. Case can change a name's length in bytes (the
+    /// Kelvin sign is three bytes, its lowercase k one), so the path is never cut at the folder's
+    /// length, which would put the checkout elsewhere or split a character and panic.
+    #[test]
+    fn a_checkouts_path_in_the_runs_folder_is_cut_at_whole_names() {
+        assert_eq!(
+            relative_path("/Engineering/\u{212a}it/src", "/Engineering/kit").as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            relative_path("/Engineering/kit/src", "/Engineering/\u{212a}it").as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            relative_path("/Engineering/\u{2126}mega/app", "/Engineering/\u{3c9}mega").as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            relative_path("/Docs/cafe\u{301}/app", "/Docs/caf\u{e9}").as_deref(),
+            Some("app")
+        );
+        assert_eq!(
+            relative_path("/Engineering/\u{212a}", "/engineering/K").as_deref(),
+            Some("")
+        );
+        assert_eq!(relative_path("/Engineering/kite", "/Engineering/kit"), None);
+        assert_eq!(relative_path("/Engineering", "/Engineering/kit"), None);
+    }
 }
