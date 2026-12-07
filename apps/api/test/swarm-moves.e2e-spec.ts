@@ -41,7 +41,7 @@ describe('a moved helper stays in its tree (e2e)', () => {
   const runRow = async (runId: string) =>
     (await t.db.query(`SELECT "parent_run_id", "root_run_id", "depth", "swarm_id", "budget", "status", "runner_id", "task_id" FROM "runs" WHERE "id" = $1`, [runId])).rows[0] as Json;
   const helperRow = async (taskId: string) =>
-    (await t.db.query(`SELECT "state", "run_id", "run_ids", "slice", "spent", "stopped_by" FROM "swarm_helpers" WHERE "task_id" = $1`, [taskId])).rows[0] as Json;
+    (await t.db.query(`SELECT "state", "run_id", "run_ids", "slice", "spent", "stopped_by" FROM "swarm_helpers" WHERE "workspace_id" = $1 AND "task_id" = $2`, [ws, taskId])).rows[0] as Json;
   const reserved = async (runId: string) => Number((await t.db.query(`SELECT "reserved_cents" FROM "run_spend" WHERE "run_id" = $1`, [runId])).rows[0].reserved_cents);
   const eventsOf = async (runId: string, type: string) => (await t.db.query(`SELECT "data" FROM "run_events" WHERE "run_id" = $1 AND "type" = $2 ORDER BY "seq"`, [runId, type])).rows as Array<{ data: Json }>;
   const callerOf = async (runId: string) => {
@@ -137,7 +137,7 @@ describe('a moved helper stays in its tree (e2e)', () => {
     await eventually(async () => ((await helperRow(helperTask)).state === 'stopped' ? true : undefined), 15_000);
     expect((await helperRow(helperTask)).stopped_by).toEqual({ kind: 'lead_ended', name: 'Its move' });
     // No new run on its task: it stopped instead of moving.
-    expect((await t.db.query(`SELECT count(*)::int AS "n" FROM "runs" WHERE "task_id" = $1`, [helperTask])).rows[0].n).toBe(1);
+    expect((await t.db.query(`SELECT count(*)::int AS "n" FROM "runs" WHERE "workspace_id" = $1 AND "task_id" = $2`, [ws, helperTask])).rows[0].n).toBe(1);
     await eventually(async () => ((await eventsOf(lead, 'helper.ended')).length ? true : undefined), 15_000);
     await alex.agent.post(`/v1/runs/${lead}/stop`).expect(202);
   });
