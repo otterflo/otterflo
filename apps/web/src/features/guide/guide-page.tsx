@@ -353,7 +353,7 @@ function TeamCard({ workspaceId, team, folder }: { workspaceId: string; team: Te
       if (file) await session.storage.saveContent(file.id, savedTeamNotes(original, team.name, draft), { baseVersion: file.version ?? 1, mediaType: "text/markdown" });
       else await session.storage.createFile({ parentId: team.rootId, name: "AGENTS.md", body: newTeamNotes(team.name, draft), mediaType: "text/markdown" });
       setEditing(false);
-      toast.success(`Saved ${team.name}'s notes`, { description: "Agents working there read them from their next start." });
+      toast.success(`Saved ${team.name} notes`, { description: "Agents working there read them from their next start." });
       void queryClient.invalidateQueries({ queryKey: mapKeys.map(workspaceId) });
     } catch (error) {
       toast.error(isApiError(error, "conflict") ? "Someone changed them while you edited" : "Couldn't save them", {
@@ -391,7 +391,7 @@ function TeamCard({ workspaceId, team, folder }: { workspaceId: string; team: Te
       </div>
       {editing ? (
         <InlineEditor
-          label={`${team.name}'s notes`}
+          label={`${team.name} notes`}
           initial={body}
           limit="team"
           placeholder={`How ${team.name} likes things done: its voice, who approves what, where drafts go.`}

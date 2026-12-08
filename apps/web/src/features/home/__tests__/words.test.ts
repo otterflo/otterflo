@@ -70,8 +70,8 @@ describe("what Home calls a file", () => {
   });
 
   it("calls a folder's AGENTS.md its notes, as the Guide does", () => {
-    expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" }, "# Sales\n\nShort emails.\n")).toBe("Sales's notes");
-    expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" })).toBe("Sales's notes");
+    expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" }, "# Sales\n\nShort emails.\n")).toBe("Sales notes");
+    expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" })).toBe("Sales notes");
   });
 
   it("reads anything else as documentTitle does", () => {

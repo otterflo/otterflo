@@ -93,12 +93,12 @@ export function documentTitle(name: string, text: string | null | undefined): st
 /**
  * What Home calls a file (Jump back in, suggestions, Since you were here): a project's project.md
  * is its project, by the front matter's `name` or else its folder's name; a folder's AGENTS.md is
- * its notes, as the Guide calls them ("Sales's notes"); a design's design.json is the design;
+ * its notes, as the Guide calls them ("Sales notes"); a design's design.json is the design;
  * anything else is `documentTitle`'s.
  */
 export function itemTitle(file: { name: string; path: string }, text?: string | null): string {
   const segments = file.path.split("/").filter(Boolean);
-  if (file.name === "AGENTS.md" && segments.length >= 2) return `${segments[segments.length - 2]}'s notes`;
+  if (file.name === "AGENTS.md" && segments.length >= 2) return `${segments[segments.length - 2]} notes`;
   // A design's manifest is the design: its folder's name.
   if (file.name.toLowerCase() === "design.json" && segments.length >= 2) return segments[segments.length - 2]!;
   if (file.name.toLowerCase() === "project.md") {
