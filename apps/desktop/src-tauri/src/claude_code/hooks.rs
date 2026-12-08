@@ -382,6 +382,8 @@ mod tests {
             assert!(ran.status.success(), "bash -c {command}: {}", String::from_utf8_lossy(&ran.stderr));
             assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), expected.trim(), "bash -c {command}");
         } else {
+            // GitHub's Windows runners have Git for Windows: there, Git Bash must have been tried.
+            assert!(std::env::var_os("GITHUB_ACTIONS").is_none(), "no Git Bash on this runner");
             eprintln!("no Git Bash here: checked cmd only");
         }
     }
