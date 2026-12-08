@@ -11,6 +11,8 @@ import { displayName, fileRole } from "./display-name";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
 import { targetFolderId } from "./tree-ops";
+import { searchItems, type SearchItem } from "./search-items";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 
 const MAX_FILES = 8;
 
@@ -50,6 +52,19 @@ export const fileCommands: CommandSource = {
       opener.openNode(nodeId);
     };
 
+    const itemName = (item: SearchItem) => item.name ?? displayName(item.node, state);
+    const itemEntry = (item: SearchItem, highlight: Array<[number, number]>): CommandEntry => {
+      if (item.kind === "file") return entry({ node: item.node, path: item.path }, highlight);
+      return {
+        id: `file:${item.node.id}`,
+        label: itemName(item),
+        highlight,
+        icon: <ItemIcon nodeId={iconNodeId(item.node, item.kind)} fallback={<NodeIcon name={item.node.name} mediaType={item.node.mediaType} role={item.kind} />} />,
+        meta: folderLabel({ node: item.kind === "project" && item.node.parentId ? (getNode(state, item.node.parentId) ?? item.node) : item.node, path: item.path }, state),
+        run: (event) => open(item.node.id, event.altKey),
+      };
+    };
+
     const entry = (item: FileEntry, highlight: Array<[number, number]>): CommandEntry => {
       const role = fileRole(item.node, state);
       return {
@@ -79,22 +94,18 @@ export const fileCommands: CommandSource = {
       return [{ heading: "Open files", entries: recent }];
     }
 
+    // Items, not their insides: a design as the design, a project.md as its project (./search-items.ts).
     const all = listFiles(state);
-    const byName = rankByMatch(all, trimmed, nameOf, MAX_FILES);
+    const byName = rankByMatch(all, trimmed, nameOf, MAX_FILES * 4);
     const seen = new Set(byName.map(({ item }) => item.node.id));
-    const byPath =
-      byName.length < MAX_FILES
-        ? rankByMatch(
-            all.filter((item) => !seen.has(item.node.id)),
-            trimmed,
-            (item) => item.path,
-            MAX_FILES - byName.length,
-          )
-        : [];
-    const entries = [
-      ...byName.map(({ item, match }) => entry(item, match.ranges)),
-      ...byPath.map(({ item }) => entry(item, matchText(trimmed, nameOf(item))?.ranges ?? [])),
-    ];
+    const byPath = rankByMatch(
+      all.filter((item) => !seen.has(item.node.id)),
+      trimmed,
+      (item) => item.path,
+      MAX_FILES * 4,
+    );
+    const items = searchItems([...byName.map(({ item }) => item), ...byPath.map(({ item }) => item)], state, trimmed).slice(0, MAX_FILES);
+    const entries = items.map((item) => itemEntry(item, matchText(trimmed, itemName(item))?.ranges ?? []));
 
     const actions: CommandEntry[] = [];
     const target = targetFolderId(state, files.selectedId) ?? shareRoots(state)[0]?.id ?? null;

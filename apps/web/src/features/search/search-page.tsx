@@ -1,6 +1,6 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { TeamFolderSquare } from "@/features/files/file-icon";
-import { useCallback, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -22,6 +22,8 @@ import { AnswerPanel } from "./answer-panel";
 import { answersApi, type AnswerSource } from "./answers-api";
 import { isSearchable, SEARCH_KINDS, type SearchKind, type SearchResult, type TextPart } from "./api";
 import { KIND_ICONS, ResultIcon } from "./kind-icon";
+import { itemGroups } from "./result-items";
+import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenResult } from "./open-result";
 import { PreviewPane, type PreviewTarget } from "./preview-pane";
 import { AUTO_ASK_MS, readsLikeQuestion } from "./question";
@@ -93,7 +95,10 @@ export function SearchPage() {
     return () => clearTimeout(timer);
   }, [draft, navigate]);
 
-  const view = useSearchResults(workspace.id, urlQ, kind, team);
+  const searched = useSearchResults(workspace.id, urlQ, kind, team);
+  // Items, not their insides: a design as the design, a project.md as its project (./result-items.ts).
+  const itemTree = useTreeState();
+  const view = useMemo(() => ({ ...searched, groups: itemGroups(searched.groups, itemTree, urlQ) }), [searched, itemTree, urlQ]);
   const { rows, groupStarts } = flattenGroups(view.groups);
   const words = queryWords(urlQ);
 
