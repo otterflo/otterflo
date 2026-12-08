@@ -7,8 +7,7 @@ import { DEFAULT_SECTION_ORDER, type SectionId } from "./sections";
  *
  *   registerSidePanelSection({ id: "shared", label: "Shared with you", Body: SharedRows, useVisible: useHasShares });
  *
- * Registering an id again replaces the section (the built-in "shared" slot is empty until the
- * sharing feature fills it). The header, collapsing, moving, dragging and the new dot are the
+ * Registering an id again replaces the section. The header, collapsing, moving, dragging and the new dot are the
  * side panel's; a section draws only its rows.
  */
 

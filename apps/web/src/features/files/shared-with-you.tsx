@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
@@ -12,7 +13,7 @@ import { childrenOf, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useOpenItem } from "@/shell/use-open-item";
 import { displayName, fileRole } from "./display-name";
 import { NodeIcon } from "./node-icon";
-import { sharedByText, sharedWithText, type SharedWithMe, type SharePerson, useShareChanges, useSharedWithMeSync } from "./shares";
+import { sharedByText, sharedWithMeQuery, sharedWithText, type SharedWithMe, type SharePerson, useShareChanges, useSharedWithMeSync } from "./shares";
 
 /*
  * Shared with you (contracts/person-shares.md, "In the web app"; the side panel's `shared` section in
@@ -20,28 +21,43 @@ import { sharedByText, sharedWithText, type SharedWithMe, type SharePerson, useS
  * each row with the sharer's avatar. Shown only when something is shared. A folder (a design is
  * one) opens like any folder, from the tree the session's token lists through its items.
  *
- * Self-contained until the side panel's section framework lands (feat/side-panel-sections): it
- * draws its own header, and the framework can take `SharedWithYouRows` and its `useSharedItems`.
+ * The side panel (features/side-panel/builtin-sections) registers it as its `shared` section: the
+ * header, collapsing, moving and the new dot are the panel's; these are its rows and hooks.
  */
 
-/** The items shared with the person, kept in step with the tree. */
+/** The items shared with the person, as last read. */
 export function useSharedItems(): SharedWithMe[] {
   const { workspace } = useActiveWorkspace();
-  return useSharedWithMeSync(workspace.id).data ?? [];
+  return useQuery(sharedWithMeQuery(workspace.id)).data ?? [];
 }
 
-export function SharedWithYouSection() {
-  const items = useSharedItems();
-  const [open, setOpen] = useState(true);
-  if (!items.length) return null;
-  return (
-    <section aria-label="Shared with you" className="flex flex-col px-2 pt-2">
-      <button type="button" className="flex h-6 items-center px-1.5 text-xs text-muted-foreground hover:text-foreground" aria-expanded={open} onClick={() => setOpen(!open)}>
-        Shared with you
-      </button>
-      {open ? <SharedWithYouRows items={items} /> : null}
-    </section>
-  );
+/**
+ * Whether the section shows: only while something is shared with the person. Its one caller (the
+ * side panel, whether or not the section is collapsed) also keeps the session's storage token and
+ * tree in step with the shared items.
+ */
+export function useHasSharedItems(): boolean {
+  const { workspace } = useActiveWorkspace();
+  return (useSharedWithMeSync(workspace.id).data ?? []).length > 0;
+}
+
+/** When the newest item was shared, in milliseconds, for the section's new dot; null with none. */
+export function newestSharedAt(items: readonly Pick<SharedWithMe, "sharedAt">[]): number | null {
+  let newest: number | null = null;
+  for (const item of items) {
+    const at = Date.parse(item.sharedAt);
+    if (Number.isFinite(at) && (newest === null || at > newest)) newest = at;
+  }
+  return newest;
+}
+
+export function useNewestShared(): number | null {
+  return newestSharedAt(useSharedItems());
+}
+
+/** The section's rows. */
+export function SharedWithYouBody() {
+  return <SharedWithYouRows items={useSharedItems()} />;
 }
 
 export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] }) {

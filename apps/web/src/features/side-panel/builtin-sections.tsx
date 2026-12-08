@@ -12,6 +12,7 @@ import { NEW_PAGE_NAME } from "@/features/files/display-name";
 import { FilesTree } from "@/features/files/explorer";
 import { filesStore } from "@/features/files/files-store";
 import { isMyFilesRoot } from "@/features/files/my-files";
+import { SharedWithYouBody, useHasSharedItems, useNewestShared } from "@/features/files/shared-with-you";
 import { freeName } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
 import { ChatsSectionRows, useOpenChat } from "./chats-section";
@@ -21,7 +22,7 @@ import { registerSidePanelSection } from "./registry";
 
 /*
  * The side panel's own sections (contracts/side-panel.md): Favorites, Teamspaces, Shared with you
- * (an empty slot the sharing feature fills), Private and Chats. Registered when the side panel
+ * (features/files/shared-with-you), Private and Chats. Registered when the side panel
  * loads; ./registry.ts says how another feature adds or fills one.
  */
 
@@ -73,13 +74,14 @@ registerSidePanelSection({
   },
 });
 
-// Shared with you: shown only when something is shared with the person; the sharing feature
-// registers the real section under this id.
+// Shared with you (contracts/person-shares.md): what others shared with the person from their
+// Private, shown only while something is.
 registerSidePanelSection({
   id: "shared",
   label: "Shared with you",
-  Body: () => null,
-  useVisible: () => false,
+  Body: SharedWithYouBody,
+  useVisible: useHasSharedItems,
+  useLatest: useNewestShared,
 });
 
 registerSidePanelSection({
