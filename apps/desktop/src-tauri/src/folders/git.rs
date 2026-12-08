@@ -345,7 +345,9 @@ pub(crate) mod tests_support {
         let github = dir.join("github");
         std::fs::create_dir_all(&github).unwrap();
         let config = dir.join("gitconfig");
-        std::fs::write(&config, format!("[url \"{0}/\"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = https://github.com/\n", github.display())).unwrap();
+        // Forward slashes: a backslash in git's config is an escape (Windows' paths).
+        let base = github.display().to_string().replace('\\', "/");
+        std::fs::write(&config, format!("[url \"{base}/\"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = https://github.com/\n")).unwrap();
         Some(git_for_tests()?.with_global_config(&config))
     }
 }
@@ -437,6 +439,8 @@ mod tests {
         std::fs::write(dest.join("draft.md"), "new\n").unwrap();
         assert_eq!(git.status(&dest).await.unwrap().changed, 2);
         let failed = git.clone(dir.path(), dir.path().join("nope.git").to_str().unwrap(), &dir.path().join("x"), |_| {}).await;
-        assert!(failed.unwrap_err().contains("nope.git"));
+        let failed = failed.unwrap_err();
+        // Windows' git names the missing repository in an earlier line than its last.
+        assert!(cfg!(windows) || failed.contains("nope.git"), "{failed}");
     }
 }

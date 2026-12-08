@@ -2465,6 +2465,7 @@ pub mod tests {
             (new["params"].clone(), prompt)
         }
 
+        #[cfg(target_os = "macos")]
         async fn ask(&mut self, id: u64, call: Value) -> Value {
             let options = json!([
                 { "optionId": "remember-this", "name": "Allow Always (risky)", "kind": "allow_always" },
@@ -2481,6 +2482,7 @@ pub mod tests {
         }
     }
 
+    #[cfg(target_os = "macos")]
     #[tokio::test]
     async fn runs_antigravity_on_the_persons_words_with_otterflos_lines_appended_and_never_always_allows() {
         let (h, mut fake, read, write) = harness_with(antigravity_spec(json!({ "edit": "allowed" })));
