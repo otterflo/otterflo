@@ -37,7 +37,7 @@ export function orderedRoots(state: TreeState, teamRootOrder: readonly string[])
  * The rows the explorer shows: team folders, and the contents of each open folder, depth
  * first. A new file or folder being named appears at the top of its folder. A design (a folder
  * holding design.json, or a legacy `.design` one) is one row: its files stay out of the tree
- * (contracts/design.md, "In Files").
+ * (contracts/design.md, "In Files"). Hidden files and folders (a name starting with ".") don't show.
  */
 export function explorerRows(
   state: TreeState,
@@ -53,7 +53,8 @@ export function explorerRows(
     if (creating && creating.parentId === node.id) {
       rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth });
     }
-    for (const child of childrenOf(state, node.id)) visit(child, depth);
+    // Hidden files (a dot name, like the demo's .otterflo-demo marker) stay out of the tree, as in Finder.
+    for (const child of childrenOf(state, node.id)) if (!isHiddenName(child.name)) visit(child, depth);
   };
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
@@ -68,6 +69,9 @@ export function explorerRows(
   }
   return rows;
 }
+
+/** A hidden file or folder's name: one starting with a dot. */
+export const isHiddenName = (name: string): boolean => name.startsWith(".");
 
 /** The row to focus after pressing ← on `id`: its folder, unless it is an open folder (then it closes). */
 export function parentRowId(state: TreeState, id: string): string | null {

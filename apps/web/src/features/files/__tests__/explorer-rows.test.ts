@@ -30,6 +30,7 @@ const tree = loadTree(
     node({ id: PRIVATE_ROOT, name: "Private", kind: "folder", rootId: PRIVATE_ROOT }),
     node({ id: "ideas", name: "Ideas", kind: "folder", parentId: PRIVATE_ROOT, rootId: PRIVATE_ROOT }),
     node({ id: "notes", name: "Notes to self.md", parentId: PRIVATE_ROOT, rootId: PRIVATE_ROOT }),
+    node({ id: "marker", name: ".otterflo-demo", parentId: PRIVATE_ROOT, rootId: PRIVATE_ROOT }),
   ]),
 );
 
@@ -59,7 +60,7 @@ describe("the side panel's trees", () => {
     expect(ids(explorerRows(tree, [tree.nodes.get("s")!], new Set(["s"]), null, { pluginsFor: () => false }))).not.toContain("plugins:s");
   });
 
-  it("shows Private's contents at the top, without a row for Private itself", () => {
+  it("shows Private's contents at the top, without a row for Private itself, and no hidden files", () => {
     const rows = explorerRows(tree, [tree.nodes.get(PRIVATE_ROOT)!], new Set(), { mode: "create", parentId: PRIVATE_ROOT, kind: "file" }, { flatten: true });
     expect(ids(rows)).toEqual([`create:${PRIVATE_ROOT}`, "ideas", "notes"]);
     expect(rows.every((row) => row.depth === 0)).toBe(true);
