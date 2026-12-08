@@ -1,0 +1,65 @@
+import { useContext } from "react";
+import { DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
+import { ArrowDown01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import type { WorkspaceSummary } from "@/lib/api/types";
+import { ShellSlotsContext } from "./slots";
+import { WorkspaceAvatar } from "./workspace-avatar";
+
+/*
+ * Where the workspace menu opens from (2026-12-08): the side panel's footer while the side panel
+ * shows (the workspace's square, its name and ⌄), else the square alone at the bottom of the
+ * activity bar. Both open the same menu: switch workspace, settings, account, sign out, and the
+ * workspace's own items (`slots.workspaceMenuItems`: Refresh files, Layout).
+ */
+
+export type WorkspaceMenuPlace = "footer" | "bar";
+
+/** Where the menu opens: upward from the footer, to the right of the activity bar's square. */
+export function workspaceMenuPosition(place: WorkspaceMenuPlace) {
+  return place === "footer" ? ({ side: "top", align: "start", sideOffset: 6 } as const) : ({ side: "right", align: "end", sideOffset: 8 } as const);
+}
+
+/** The menu's button: the square, plus the name and ⌄ in the footer. */
+export function WorkspaceMenuTrigger({ place, workspace, label }: { place: WorkspaceMenuPlace; workspace: WorkspaceSummary; label: string }) {
+  if (place === "footer") {
+    return (
+      <DropdownMenuTrigger
+        aria-label={label}
+        className="flex h-7 min-w-0 items-center gap-1.5 rounded-md pr-1 pl-1 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+      >
+        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />
+        <span className="min-w-0 truncate">{workspace.name}</span>
+        <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+      </DropdownMenuTrigger>
+    );
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <DropdownMenuTrigger
+            aria-label={label}
+            className="flex size-8 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+          />
+        }
+      >
+        {/* 24px in the bar's 32px slot, beside its 22px icons, with the same gray on hover. */}
+        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
+      </TooltipTrigger>
+      <TooltipContent side="right">{workspace.name}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+/** The workspace's own items a feature adds to the menu (`slots.workspaceMenuItems`), after a separator; nothing without one. */
+export function WorkspaceMenuItems() {
+  const Items = useContext(ShellSlotsContext)?.workspaceMenuItems;
+  if (!Items) return null;
+  return (
+    <>
+      <DropdownMenuSeparator />
+      <Items />
+    </>
+  );
+}

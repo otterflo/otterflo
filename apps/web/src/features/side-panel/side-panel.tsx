@@ -1,14 +1,12 @@
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
 import { SidebarContent } from "@otterflo/ui/components/sidebar";
 import { TreeRow } from "@otterflo/ui/components/tree";
-import { Add01Icon, ArrowReloadHorizontalIcon, BookOpen01Icon, HugeiconsIcon, MoreHorizontalIcon, Settings01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, BookOpen01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn, workspaceRelativePath } from "@/lib/links";
-import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
+import { useTreeState } from "@/lib/storage/workspace-storage";
 import { isCodeTab } from "@/features/github/format";
 import { isTableTab } from "@/features/sources/table-tab";
 import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
@@ -21,20 +19,17 @@ import { useSidePanelSections, type SidePanelSection } from "./registry";
 import { DropLine, SECTION_DRAG_TYPE, SectionFrame } from "./section-frame";
 import { dropBefore, moveBefore, moveBy, resolveOrder, setCollapsed, type SectionId } from "./sections";
 import { useSidePanelSettings } from "./ui-settings";
-import { LayoutSubmenu } from "@/shell/layout-controls";
 import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /**
  * The Home side panel (Paper "Home · For everyone", "Side panel · section states";
- * contracts/side-panel.md): the workspace's name, the pinned + New and Guide, then the sections in
+ * contracts/side-panel.md): its name, the pinned + New and Guide, then the sections in
  * the person's order (Favorites, Teamspaces, Shared with you, Private, Chats), each collapsible
  * and movable from its ··· menu or by dragging its name. Order and collapsed sections are the
  * person's UI settings, so they follow them to every device.
  */
 export function HomeSidePanel() {
   const { workspace } = useActiveWorkspace();
-  const session = useWorkspaceStorage();
-  const files = useFilesState(workspace.id);
   const store = filesStore(workspace.id);
   const sections = useSidePanelSections();
   const [settings, change] = useSidePanelSettings(workspace.id);
@@ -83,14 +78,9 @@ export function HomeSidePanel() {
 
   return (
     <>
+      {/* The activity's name; the workspace's name and menu are in the footer (shell/side-panel-footer.tsx). */}
       <SidePanelHeader>
-        <span className="truncate">{workspace.name}</span>
-        <WorkspaceMenu
-          onRefresh={() => void session?.sync.refresh().catch(() => {})}
-          onCloseFolders={() => {
-            for (const id of files.expanded) store.setExpanded(id, false);
-          }}
-        />
+        <span className="truncate">Home</span>
       </SidePanelHeader>
       <SidebarContent className="pb-3">
         <PinnedRows />
@@ -275,30 +265,5 @@ function PinnedRow({
     >
       {label}
     </TreeRow>
-  );
-}
-
-function WorkspaceMenu({ onRefresh, onCloseFolders }: { onRefresh: () => void; onCloseFolders: () => void }) {
-  const navigate = useNavigate();
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Workspace options" />}>
-        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem onClick={onRefresh}>
-          <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
-          Refresh files
-        </DropdownMenuItem>
-        <DropdownMenuItem onClick={onCloseFolders}>Close all folders</DropdownMenuItem>
-        {/* The layout menu (W79), while a file is open beside the chat. */}
-        <LayoutSubmenu />
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void navigate(at.settings("workspace"))}>
-          <HugeiconsIcon icon={Settings01Icon} strokeWidth={1.5} />
-          Workspace settings
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
   );
 }

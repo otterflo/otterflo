@@ -5,11 +5,10 @@ import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { RunList, RunRow } from "@otterflo/ui/components/run-row";
 import { SidebarMenu, SidebarProvider } from "@otterflo/ui/components/sidebar";
-import { StatusBar, StatusBarGroup, StatusItem } from "@otterflo/ui/components/status-bar";
 import { TaskCard } from "@otterflo/ui/components/task-card";
 import { TaskList, TaskListRow } from "@otterflo/ui/components/task-list";
 import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
-import { CloudSavingDone01Icon, File02Icon, HistoryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { File02Icon, HistoryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { Chat } from "@/lib/api/types";
 import { ChatRow } from "@/features/chats/activity";
@@ -27,7 +26,6 @@ import { RunningItemView } from "@/features/runs/running-popover";
 import { RunCard } from "@/features/tasks/run-card";
 import { emptyRunView, type RunView as TaskRunView } from "@/features/tasks/run-events";
 import type { Run as TaskRun } from "@/features/tasks/types";
-import { AgentStatusView } from "@/shell/status-items";
 import { BoardPair, Specimen } from "./gallery-kit";
 
 /*
@@ -41,8 +39,6 @@ import { BoardPair, Specimen } from "./gallery-kit";
 const NOW = Date.parse("2026-12-03T10:00:00.000Z");
 const ago = (seconds: number) => new Date(NOW - seconds * 1000).toISOString();
 const ALEX = { userId: "u-alex", name: "Alex Morgan" };
-const SAM = { userId: "u-sam", name: "Sam Taylor" };
-const OTTERFLO = { id: "otterflo", name: "Otterflo" };
 const CLAUDE = { id: "claude-code", name: "Claude Code" };
 const noop = () => {};
 
@@ -357,31 +353,6 @@ function ShellBoard() {
   const file = <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />;
   return (
     <div className="flex flex-col gap-6">
-      <Specimen label="The status bar: working, then waiting for you (amber, as in the Running list)">
-        <div className="flex w-[640px] flex-col gap-2">
-          {[
-            [{ agent: CLAUDE, userId: ALEX.userId, userName: ALEX.name, runId: "r-1" }],
-            [
-              { agent: CLAUDE, userId: ALEX.userId, userName: ALEX.name, runId: "r-1", waiting: true },
-              { agent: OTTERFLO, userId: SAM.userId, userName: SAM.name, runId: "r-2" },
-            ],
-          ].map((agents, index) => (
-            <div key={index} className="overflow-hidden rounded-md border border-border">
-              <StatusBar>
-                <StatusBarGroup>
-                  <StatusItem>
-                    <HugeiconsIcon icon={CloudSavingDone01Icon} strokeWidth={1.75} />
-                    All files synced
-                  </StatusItem>
-                </StatusBarGroup>
-                <StatusBarGroup>
-                  <AgentStatusView agents={agents} viewerId={ALEX.userId} onOpenInbox={noop} />
-                </StatusBarGroup>
-              </StatusBar>
-            </div>
-          ))}
-        </div>
-      </Specimen>
       <div className="flex flex-wrap items-start gap-6">
         <Specimen label="An editor tab while an agent writes the file">
           <div className="w-[420px] overflow-hidden rounded-xl border border-border bg-background">

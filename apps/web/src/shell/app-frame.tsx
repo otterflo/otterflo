@@ -3,7 +3,6 @@ import { Navigate, Outlet, useMatches, useNavigate, useParams, useRouterState } 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { SidebarProvider } from "@otterflo/ui/components/sidebar";
-import { StatusBar, StatusBarGroup } from "@otterflo/ui/components/status-bar";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { rememberWorkspace } from "@/features/workspaces/last-workspace";
 import { SuspendedBanner } from "@/features/workspaces/suspended-banner";
@@ -25,6 +24,7 @@ import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
 import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
+import { SidePanelFooter } from "./side-panel-footer";
 import { useRegisterSidePanel, type PanelControl } from "./layout-store";
 import { CurrentActivityContext } from "./open-item";
 import { activities, commandSources, slots, statusItems } from "./registry";
@@ -154,8 +154,9 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
 }
 
 /**
- * The shell (W04): the activity bar, the open activity's side panel, its main view and the
- * status bar, from the window's top (there's no title bar). ⌘B, or clicking the open activity
+ * The shell (W04): the activity bar, the open activity's side panel with its footer (the
+ * workspace menu, statuses and help), and its main view, from the window's top to its bottom
+ * (there's no title bar or status bar). ⌘B, or clicking the open activity
  * again, hides and shows the side panel. Its right edge drags to resize it (one width for every
  * activity, kept on this device); a double-click puts it back to 260px.
  */
@@ -189,9 +190,17 @@ export function ShellLayout() {
             <>
               {/* Every agent at work and every change waiting for Keep (features/runs). */}
               <RunningActivityItem />
-              <HelpMenu />
-              {/* In the Otterflo app: every signed-in account (D11). */}
-              {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}
+              {/* The side panel's footer has these while it shows; with it hidden, they're here. */}
+              {sidePanelShown ? null : (
+                <>
+                  {statusItems.map((Item, index) => (
+                    <Item key={index} />
+                  ))}
+                  <HelpMenu />
+                  {/* In the Otterflo app: every signed-in account (D11). */}
+                  {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}
+                </>
+              )}
             </>
           }
         />
@@ -203,6 +212,7 @@ export function ShellLayout() {
               style={{ width: sidePanelWidth }}
             >
               <SidePanel />
+              <SidePanelFooter statusItems={statusItems} />
             </aside>
             <ResizeHandle
               label="Resize the side panel"
@@ -224,18 +234,6 @@ export function ShellLayout() {
           <Aside key={index} />
         ))}
       </div>
-      <StatusBar>
-        <StatusBarGroup>
-          {statusItems.start.map((Item, index) => (
-            <Item key={index} />
-          ))}
-        </StatusBarGroup>
-        <StatusBarGroup>
-          {statusItems.end.map((Item, index) => (
-            <Item key={index} />
-          ))}
-        </StatusBarGroup>
-      </StatusBar>
     </SidebarProvider>
   );
 }

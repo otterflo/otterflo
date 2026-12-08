@@ -5,7 +5,7 @@ import { useEffect, useSyncExternalStore } from "react";
  * 2026-12-08). The shell and the open page register what they can show or hide here, and the
  * panes' headers draw the buttons (./layout-controls.tsx): the side panel (every activity with
  * one), the chat and the file panel on Files, the session panel on Chats. The layouts are the
- * Layout submenu of the workspace's ··· menu.
+ * Layout submenu of the workspace menu.
  */
 
 /** Which part of the window a panel takes, for its icon: the side panel, the middle, the right. */

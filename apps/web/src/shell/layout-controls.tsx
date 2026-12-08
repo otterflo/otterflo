@@ -19,7 +19,7 @@ import { useLayoutState, type LayoutPreset, type PanelControl, type PanelPlace }
  * hide button sits in a pane's own header (the side panel's at the right of its header, or at the
  * top of the activity bar while it's hidden; the chat's and the file panel's in the chat header
  * and the tab bar; the session's in the chat header on Chats), and the layout menu is the Layout
- * submenu of the workspace's ··· menu in Home's side panel. A panel's part of the icon is filled
+ * submenu of the workspace menu (the side panel's footer). A panel's part of the icon is filled
  * while it's showing.
  */
 
@@ -114,7 +114,7 @@ export function usePanelControl(id: string): PanelControl | null {
 }
 
 /**
- * The layout menu (W79) as a submenu, for the workspace's ··· menu: the layouts the open page
+ * The layout menu (W79) as a submenu, for the workspace menu: the layouts the open page
  * offers (Chat and file, File only, Chat only, Swap sides), showing the side panel (⌘B), and
  * Reset layout. Nothing while the page offers none (no file open).
  */
