@@ -85,6 +85,29 @@
     checkForUpdates: () => call("shell.checkForUpdates"),
   });
 
+  // Zoom, as a browser does it (src/zoom.rs): ⌘ (Ctrl off the Mac) with + or =, −, 0, the
+  // numpad's too. The app keeps the level for every window.
+  const mac = /Mac/i.test(navigator.platform || navigator.userAgent);
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      if (event.altKey || (mac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey)) return;
+      const step =
+        event.key === "+" || event.key === "=" || event.code === "NumpadAdd"
+          ? "in"
+          : event.key === "-" || event.code === "NumpadSubtract"
+            ? "out"
+            : event.key === "0" || event.code === "Numpad0"
+              ? "actual"
+              : null;
+      if (!step) return;
+      event.preventDefault();
+      event.stopPropagation();
+      call("shell.zoom", step).catch(() => {});
+    },
+    true,
+  );
+
   Object.defineProperty(window, "otterfloDesktop", { value: bridge, enumerable: false });
   Object.defineProperty(window, "otterfloDesktopShell", { value: shell, enumerable: false });
 })();

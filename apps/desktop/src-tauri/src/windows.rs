@@ -82,7 +82,16 @@ pub fn create_main_shown<R: Runtime>(app: &AppHandle<R>, config: &Config, path: 
         // inset's y is where AppKit's title bar container ends below the buttons, not their center:
         // 21 put the lights 4.5 px below the otter (measured 2026-12-04), so 16.5.
         .traffic_light_position(LogicalPosition::new(14.0, 16.5));
-    guarded(builder, config).build()
+    let window = guarded(builder, config).build()?;
+    zoom_as_set(app, &window);
+    Ok(window)
+}
+
+/// A new window at this computer's zoom (src/zoom.rs).
+fn zoom_as_set<R: Runtime>(app: &AppHandle<R>, window: &WebviewWindow<R>) {
+    if let Some(zoom) = app.try_state::<crate::zoom::Zoom>() {
+        let _ = window.set_zoom(f64::from(zoom.percent()) / 100.0);
+    }
 }
 
 /// The menu bar extra's panel (D12): no frame, above other windows, hidden until the otter is clicked.
@@ -99,7 +108,9 @@ pub fn create_menu_bar<R: Runtime>(app: &AppHandle<R>, config: &Config) -> tauri
         .skip_taskbar(true)
         .visible(false)
         .focused(false);
-    guarded(builder, config).build()
+    let window = guarded(builder, config).build()?;
+    zoom_as_set(app, &window);
+    Ok(window)
 }
 
 pub fn focus_main<R: Runtime>(app: &AppHandle<R>) {

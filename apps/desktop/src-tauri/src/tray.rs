@@ -8,7 +8,7 @@
 //! taskbar. Windows and Linux add "Open at login" (`platform::login`).
 
 use tauri::image::Image;
-use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager};
 
@@ -46,6 +46,25 @@ pub fn create(app: &App) -> tauri::Result<()> {
     }
     if let Some(at_login) = &at_login {
         items.push(at_login);
+    }
+    // Windows and Linux have no menu bar: View's zoom items are here (src/zoom.rs; the keys work
+    // in every window). The app's own handler hears them (src/lib.rs).
+    let view = if cfg!(target_os = "macos") {
+        None
+    } else {
+        Some(Submenu::with_items(
+            app,
+            "View",
+            true,
+            &[
+                &MenuItem::with_id(app, crate::zoom::MENU_IN, "Zoom In", true, Some("CmdOrCtrl+="))?,
+                &MenuItem::with_id(app, crate::zoom::MENU_OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?,
+                &MenuItem::with_id(app, crate::zoom::MENU_ACTUAL, "Actual Size", true, Some("CmdOrCtrl+0"))?,
+            ],
+        )?)
+    };
+    if let Some(view) = &view {
+        items.push(view);
     }
     items.extend([&separator as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quit]);
     let menu = Menu::with_items(app, &items)?;

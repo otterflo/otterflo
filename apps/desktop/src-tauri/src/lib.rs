@@ -31,6 +31,7 @@ pub mod state;
 pub mod tray;
 pub mod updates;
 pub mod windows;
+pub mod zoom;
 
 use std::sync::Arc;
 
@@ -98,6 +99,29 @@ fn handle_args(app: &tauri::AppHandle, args: &[String]) {
     }
 }
 
+/// The Mac's default menu bar, with Zoom In, Zoom Out and Actual Size in its View menu.
+#[cfg(target_os = "macos")]
+fn zoom_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind, PredefinedMenuItem};
+    let menu = Menu::default(app)?;
+    let items = [
+        MenuItem::with_id(app, zoom::MENU_ACTUAL, "Actual Size", true, Some("CmdOrCtrl+0"))?,
+        MenuItem::with_id(app, zoom::MENU_IN, "Zoom In", true, Some("CmdOrCtrl+="))?,
+        MenuItem::with_id(app, zoom::MENU_OUT, "Zoom Out", true, Some("CmdOrCtrl+-"))?,
+    ];
+    for item in menu.items()? {
+        if let MenuItemKind::Submenu(submenu) = item
+            && submenu.text()? == "View"
+        {
+            submenu.append(&PredefinedMenuItem::separator(app)?)?;
+            for zoom in &items {
+                submenu.append(zoom)?;
+            }
+        }
+    }
+    Ok(menu)
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("OTTERFLO_LOG").unwrap_or_else(|_| "info".into()))
@@ -159,6 +183,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(zoom::Zoom::load(&config.data_dir))
         .manage(state)
         .manage(mac_runs.clone())
         .invoke_handler(tauri::generate_handler![bridge::bridge])
@@ -232,6 +257,16 @@ pub fn run() {
                 tracing::info!("no tray on this desktop: the workbench stays in the taskbar");
             }
             updates::start(app.handle());
+            // Zoom (src/zoom.rs): View's items in the Mac's menu bar (the tray's menu elsewhere),
+            // heard here from wherever they are chosen; every window at this computer's level.
+            #[cfg(target_os = "macos")]
+            app.set_menu(zoom_menu(app.handle())?)?;
+            app.on_menu_event(|app, event| {
+                if let Some(step) = zoom::Step::from_menu(event.id().as_ref()) {
+                    zoom::take(app, step);
+                }
+            });
+            zoom::apply(app.handle());
             #[cfg(debug_assertions)]
             tray::open_at_start(app.handle());
 

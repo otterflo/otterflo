@@ -112,6 +112,10 @@ A workspace folder also never syncs:
 - **Run my tasks on this computer**, in Settings › This computer: tasks and chats you start yourself can run here, in your own Claude Code or Codex, on your own plan. Only you can send work here: routines and teammates' requests never come. Otterflo never sees your Claude login. It needs the workspace on this computer, and offers **Install** when an agent's adapter is missing. Antigravity is on the Mac only.
 - Runs that Otterflo starts itself, such as routines and teammates' requests, use the workspace's model keys, never your Claude Code.
 
+## Zoom
+
+**⌘+**, **⌘−** and **⌘0** on a Mac (**Ctrl** on Windows and Linux) zoom the app in, out and back to 100%, from 50% to 200%, as a browser does; **⌘=** and the numpad's keys work too. They are also in View › **Zoom In**, **Zoom Out** and **Actual Size** (in the tray's menu on Windows and Linux). The level stays for every window until you change it, after restarts too.
+
 ## Updates
 
 The app looks for a new version a minute after it starts and every 6 hours, and downloads it in the background. The menu (the menu bar's otter on a Mac, the tray's on Windows and Linux) then shows **Restart to update to _version_**: choose it, or quit the app, and the new version is in place. **Check for updates…** looks now.

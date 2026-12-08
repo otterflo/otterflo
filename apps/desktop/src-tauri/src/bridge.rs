@@ -334,6 +334,12 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
             crate::updates::chosen(&app);
             json(())
         }
+        // Zoom's keys, heard in the page (src/zoom.rs): `in`, `out` or `actual`; the new percent.
+        "shell.zoom" => {
+            let step: String = arg(&args, 0, "step")?;
+            let step = crate::zoom::Step::parse(&step).ok_or_else(|| BridgeError::new("invalid", "Zoom is in, out or actual."))?;
+            json(crate::zoom::take(&app, step))
+        }
         // As the menu's Quit: a downloaded update goes in place first (src/updates.rs).
         "shell.quit" => {
             crate::updates::quit(&app);
