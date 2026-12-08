@@ -44,7 +44,7 @@ describe('parseUiSettingsPatch', () => {
     expect(refusal({ sidePanel: { order: ['a'.repeat(41)] } })).toMatch(/doesn't fit/);
     expect(refusal({ sidePanel: { collapsed: [3] } })).toMatch(/doesn't fit/);
     expect(refusal({ sidePanel: { collapsed: ['chats', 'chats'] } })).toMatch(/names "chats" twice/);
-    expect(refusal({ sidePanel: { order: Array.from({ length: 25 }, (_, i) => `s${i}`) } })).toMatch(/at most 24/);
+    expect(refusal({ sidePanel: { order: Array.from({ length: 65 }, (_, i) => `s${i}`) } })).toMatch(/at most 64/);
     expect(refusal({ layout: { chatSide: 'left' } })).toMatch(/"center" or "right"/);
     expect(refusal({ layout: { filePanelWidth: 239 } })).toMatch(/240 to 1600/);
     expect(refusal({ layout: { filePanelWidth: 1601 } })).toMatch(/240 to 1600/);
@@ -52,8 +52,8 @@ describe('parseUiSettingsPatch', () => {
     expect(refusal({ layout: { filePanelWidth: '480' } })).toMatch(/whole number/);
   });
 
-  it('accepts 24 ids and the width bounds', () => {
-    expect(() => parseUiSettingsPatch({ sidePanel: { order: Array.from({ length: 24 }, (_, i) => `s${i}`) } })).not.toThrow();
+  it('accepts 64 ids and the width bounds', () => {
+    expect(() => parseUiSettingsPatch({ sidePanel: { order: Array.from({ length: 64 }, (_, i) => `s${i}`) } })).not.toThrow();
     expect(() => parseUiSettingsPatch({ layout: { filePanelWidth: 240 } })).not.toThrow();
     expect(() => parseUiSettingsPatch({ layout: { filePanelWidth: 1600 } })).not.toThrow();
   });

@@ -27,7 +27,7 @@ export interface StoredUiSettings {
 
 export const SECTION_ID = /^[a-z][a-z0-9-]*$/;
 export const SECTION_ID_MAX = 40;
-export const SECTION_IDS_MAX = 24;
+export const SECTION_IDS_MAX = 64;
 export const FILE_PANEL_WIDTH = { min: 240, max: 1600 } as const;
 const CHAT_SIDES: readonly ChatSide[] = ['center', 'right'];
 

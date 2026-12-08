@@ -35,7 +35,7 @@ export class UiSettingsDto {
 }
 
 class SidePanelPatchDto {
-  @ApiPropertyOptional({ type: [String], nullable: true, description: 'Replaces the order whole; null: the default order. At most 24 ids, no repeats, each `^[a-z][a-z0-9-]*$`, 1 to 40 characters.' })
+  @ApiPropertyOptional({ type: [String], nullable: true, description: 'Replaces the order whole; null: the default order. At most 64 ids, no repeats, each `^[a-z][a-z0-9-]*$`, 1 to 40 characters.' })
   order?: string[] | null;
 
   @ApiPropertyOptional({ type: [String], nullable: true, description: 'Replaces the collapsed list whole; null: every section open.' })

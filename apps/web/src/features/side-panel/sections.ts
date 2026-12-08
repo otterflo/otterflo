@@ -11,7 +11,7 @@ export type SectionId = string;
 export const DEFAULT_SECTION_ORDER: readonly SectionId[] = ["favorites", "teamspaces", "shared", "private", "chats"];
 
 /** At most this many ids in `order` and in `collapsed` (the API refuses more). */
-export const MAX_SECTION_IDS = 24;
+export const MAX_SECTION_IDS = 64;
 
 /** Home's side panel: its activity id. Its sections keep their bare ids in UI settings. */
 export const HOME_PANEL = "files";
