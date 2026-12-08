@@ -46,7 +46,7 @@ export interface DesignToolContext {
   /** The design's page in the app (`url` in design_create and design_get_info), so an agent can link it. */
   links?: WorkspaceLinksSource;
   /** The tasks linked to a design that the person can see (contracts/icons-and-design-links.md), for design_get_info. */
-  linkedTasks?(designNodeId: string, designPath: string): Promise<Array<{ id: string; title: string; status: string | null }>>;
+  linkedTasks?(design: { nodeId: string; path: string; rootId: string }): Promise<Array<{ id: string; title: string; status: string | null }>>;
 }
 
 /** Properties a bare number means as it is; for every other property a number is px. */
@@ -235,7 +235,8 @@ export class DesignToolset {
         refresh: binding.refresh,
       })),
     );
-    const tasks = (await this.context.linkedTasks?.(design.node.id, design.path).catch(() => [])) ?? [];
+    // Only tasks in the design's own team folder: the step is placed there (contracts/chat-sharing.md, "Hidden parts").
+    const tasks = (await this.context.linkedTasks?.({ nodeId: design.node.id, path: design.path, rootId: design.node.rootId }).catch(() => [])) ?? [];
     const icon = readIcon(manifest.icon);
     return {
       design,

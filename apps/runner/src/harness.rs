@@ -270,6 +270,11 @@ fn with_saved(result: &mut HarnessResult, saved: workspace::SaveResult) {
     result.conflicts = saved.conflicts.into_iter().map(|(path, _)| path).collect();
     result.skipped = saved.skipped;
     result.deleted = saved.deleted;
+    for note in saved.notes {
+        if !result.notes.contains(&note) {
+            result.notes.push(note);
+        }
+    }
 }
 
 /// Runs `agent` in the run's session's sandbox (woken, its copy of the folder refreshed), or in

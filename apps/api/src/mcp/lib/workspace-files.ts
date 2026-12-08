@@ -6,6 +6,7 @@ import { checkTaskText } from '../../tasks/lib/task-check.js';
 import { NOT_TEXT } from '../../tasks/lib/task-file.js';
 import { isTaskPath, MAX_TASK_FILE_BYTES, tooLargeMessage } from '../../tasks/lib/task-paths.js';
 import { teamFileRefusal } from '../../instructions/lib/team-file.js';
+import { holdsIconLine, ICON_KEPT_NOTE, keepIcon } from '../../item-icons/lib/keep-icon.js';
 import { checkImage, MAX_IMAGE_BYTES, maybeImage, sizeText } from './images.js';
 import { decodeText, mediaTypeFor, normalizePath, pathSegments, splitPath, ToolError } from './paths.js';
 
@@ -208,10 +209,22 @@ export class WorkspaceFiles {
     // A team folder's own AGENTS.md is its team's instructions: agents change it through update_instructions.
     const teamFile = teamFileRefusal(path);
     if (teamFile) throw new ToolError(teamFile);
-    const text = typeof input.content === 'string' ? input.content : null;
-    const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
+    let text = typeof input.content === 'string' ? input.content : null;
     const { parent, name } = splitPath(path);
     const [existing, links] = await Promise.all([this.storage.resolve(path).catch((error) => explain(error, path)), linksFrom(this.links)]);
+    // Agents never set icons (contracts/icons-and-design-links.md): a changed or added `icon:` line goes back as it was.
+    let iconKept = false;
+    if (text !== null && holdsIconLine(path) && existing?.kind !== 'folder') {
+      const previous = existing ? await this.currentText(existing) : null;
+      // A file whose text can't be read now (not text, too large) is left as written.
+      if (!existing || previous !== null) {
+        const kept = keepIcon(previous, text);
+        text = kept.text;
+        iconKept = kept.kept;
+      }
+    }
+    const bytes = text !== null ? Buffer.from(text, 'utf8') : Buffer.from(input.content);
+    const iconNote = iconKept ? { note: ICON_KEPT_NOTE } : {};
 
     if (existing) {
       if (existing.kind === 'folder') throw new ToolError(`${existing.path} is a folder.`);
@@ -229,6 +242,7 @@ export class WorkspaceFiles {
           size: saved.version.size,
           created: false,
           ...taskProblem(saved.node.path, text),
+          ...iconNote,
           ...urlOf(saved.node, links),
         };
       } catch (error) {
@@ -249,6 +263,7 @@ export class WorkspaceFiles {
         size: created.version.size,
         created: true,
         ...taskProblem(created.node.path, text),
+        ...iconNote,
         ...urlOf(created.node, links),
       };
     } catch (error) {
@@ -312,6 +327,14 @@ export class WorkspaceFiles {
       restoredFrom: input.version,
       ...(await this.restoredProblem(restored.node, restored.version)),
     };
+  }
+
+  /** A file's latest text, for keeping its icon line; null when it isn't text or is too large to be a task file. */
+  private async currentText(node: StorageNode): Promise<string | null> {
+    const content = await this.storage
+      .readContent(node.id, undefined, { maxBytes: MAX_TASK_FILE_BYTES })
+      .catch((error) => (error instanceof FileTooLargeError ? null : explain(error, node.path)));
+    return content ? decodeText(content.bytes) : null;
   }
 
   /** `taskProblem` for the version a task file was rewound to. Nothing when it can't be read back. */

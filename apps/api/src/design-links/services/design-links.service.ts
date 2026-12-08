@@ -4,7 +4,8 @@ import type { DataSource } from 'typeorm';
 import { type Actor, actorAgent } from '../../auth/lib/actor.js';
 import { forbidden, invalid, notFound } from '../../common/lib/errors.js';
 import { isUuid } from '../../common/lib/ids.js';
-import { DesignError, type DesignFiles, type DesignRef } from '../../design/lib/design-files.js';
+import { DesignError, DesignFiles, type DesignRef } from '../../design/lib/design-files.js';
+import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import { DesignEventsService } from '../../design/services/design-events.service.js';
 import { DesignFilesService, httpError } from '../../design/services/design-files.service.js';
 import { DesignIndexService } from '../../design/services/design-index.service.js';
@@ -52,8 +53,8 @@ export class DesignLinksService implements OnModuleInit {
       await this.dataSource.query(`DELETE FROM task_design_links WHERE workspace_id = $1 AND task_id = ANY($2::text[])`, [workspaceId, taskIds]);
     });
     this.toolLinks.set({
-      designPathsOf: async (acting, workspaceId, taskId) => (await this.designs(acting.actor, taskId, workspaceId, acting.agent ?? undefined)).designs.map((design) => design.path),
-      change: (acting, workspaceId, taskId, link, unlink) => this.change(acting, workspaceId, taskId, link, unlink),
+      designPathsOf: (acting, workspaceId, taskId, storage) => this.designPathsForAgent(acting, workspaceId, taskId, storage),
+      change: (acting, workspaceId, taskId, link, unlink, storage) => this.change(acting, workspaceId, taskId, link, unlink, storage),
     });
   }
 
@@ -61,6 +62,22 @@ export class DesignLinksService implements OnModuleInit {
   async designs(actor: Actor, taskId: string, workspaceId?: string, agent?: Acting['agent']): Promise<{ designs: LinkedDesignDto[] }> {
     const { workspace, task, files } = await this.open(actor, taskId, workspaceId, agent);
     return { designs: await this.list(workspace, task, files) };
+  }
+
+  /**
+   * get_task's `designs`: only designs the agent's own file token opens (`storage`; a task run's
+   * reaches its team folder only), and only in the task's own team folder, so the step that
+   * shows them is hidden from every chat reader who can't open them (contracts/chat-sharing.md,
+   * "Hidden parts": get_task works in the task's team folder). Others aren't mentioned, not even
+   * as a count.
+   */
+  async designPathsForAgent(acting: Acting, workspaceId: string, taskId: string, storage?: () => Promise<StorageSession>): Promise<string[]> {
+    const { workspace, task, files } = await this.open(acting.actor, taskId, workspaceId, acting.agent);
+    const rootId = await this.rootOfTask(task);
+    if (!rootId) return [];
+    const reader = storage ? new DesignFiles(await storage()) : files;
+    const refs = await this.listRefs(workspace, task, reader);
+    return refs.filter((ref) => ref.design.node.rootId === rootId).map((ref) => ref.design.path);
   }
 
   /** Links a design (a path or a folder's node id) to the task. Linking one already linked changes nothing. */
@@ -124,10 +141,15 @@ export class DesignLinksService implements OnModuleInit {
     };
   }
 
-  /** update_task's `linkDesigns` and `unlinkDesigns`: every path is checked before anything is saved. */
-  async change(acting: Acting, workspaceId: string, taskId: string, link: string[], unlink: string[]): Promise<void> {
+  /**
+   * update_task's `linkDesigns` and `unlinkDesigns`: every path is checked before anything is
+   * saved, with the agent's own file token (`storage`) when it has one.
+   */
+  async change(acting: Acting, workspaceId: string, taskId: string, link: string[], unlink: string[], storage?: () => Promise<StorageSession>): Promise<void> {
     if (link.length + unlink.length > MAX_TOOL_LINKS * 2) throw invalid(`Link or unlink at most ${MAX_TOOL_LINKS} designs at once.`);
-    const { workspace, task, files } = await this.open(acting.actor, taskId, workspaceId, acting.agent);
+    const opened = await this.open(acting.actor, taskId, workspaceId, acting.agent);
+    const { workspace, task } = opened;
+    const files = storage ? new DesignFiles(await storage()) : opened.files;
     await this.requireChange(acting.actor, workspace, task);
     const toLink = await Promise.all(link.map((path) => this.designOf(files, path)));
     const toUnlink = await Promise.all(unlink.map((path) => this.designOf(files, path)));
@@ -146,10 +168,14 @@ export class DesignLinksService implements OnModuleInit {
     return { workspace, task, files };
   }
 
+  private async rootOfTask(task: TaskDto): Promise<string | null> {
+    const rows: Array<{ root_id: string }> = await this.dataSource.query(`SELECT root_id FROM task_index WHERE node_id = $1`, [task.nodeId]);
+    return rows[0]?.root_id ?? null;
+  }
+
   /** Anyone who can change the task: they can write its team folder. */
   private async requireChange(actor: Actor, workspaceId: string, task: TaskDto): Promise<void> {
-    const rows: Array<{ root_id: string }> = await this.dataSource.query(`SELECT root_id FROM task_index WHERE node_id = $1`, [task.nodeId]);
-    const rootId = rows[0]?.root_id;
+    const rootId = await this.rootOfTask(task);
     const { roots } = await this.storageAccess.issue(actor, workspaceId);
     if (!rootId || !(roots[rootId] ?? roots['*'] ?? []).includes('write')) throw forbidden(`You can't change ${task.id}.`);
   }
@@ -186,8 +212,12 @@ export class DesignLinksService implements OnModuleInit {
     });
   }
 
-  /** Removes one link, the front matter's `design:` included. Answers the task as it is after. */
+  /**
+   * Removes one link, the front matter's `design:` included, when the caller can see the design:
+   * a design they can't open is never touched (nor told of). Answers the task as it is after.
+   */
   private async remove(acting: Acting, workspaceId: string, task: TaskDto, files: DesignFiles, designNodeId: string): Promise<TaskDto> {
+    if (!isUuid(designNodeId) || !(await this.resolveQuietly(files, designNodeId))) return task;
     await this.dataSource.query(`DELETE FROM task_design_links WHERE workspace_id = $1 AND task_id = $2 AND design_node_id = $3`, [
       workspaceId,
       task.id,
@@ -200,17 +230,22 @@ export class DesignLinksService implements OnModuleInit {
     return task;
   }
 
+  /** The task's linked designs `files` opens (each reader's own): the rest are left out, not counted. */
   private async list(workspaceId: string, task: TaskDto, files: DesignFiles): Promise<LinkedDesignDto[]> {
+    return (await this.listRefs(workspaceId, task, files)).map((ref) => linkedDesign(ref.design, ref.kind));
+  }
+
+  private async listRefs(workspaceId: string, task: TaskDto, files: DesignFiles): Promise<Array<{ design: DesignRef; kind: 'link' | 'request' }>> {
     const rows: LinkRow[] = await this.dataSource.query(
       `SELECT design_node_id, created_at FROM task_design_links WHERE workspace_id = $1 AND task_id = $2 ORDER BY created_at, design_node_id`,
       [workspaceId, task.id],
     );
     const request = task.design ? await this.resolveQuietly(files, task.design) : null;
     const linked = await Promise.all(rows.map((row) => this.resolveQuietly(files, row.design_node_id)));
-    const out: LinkedDesignDto[] = [];
-    if (request) out.push(linkedDesign(request, 'request'));
+    const out: Array<{ design: DesignRef; kind: 'link' | 'request' }> = [];
+    if (request) out.push({ design: request, kind: 'request' });
     for (const design of linked) {
-      if (design && design.node.id !== request?.node.id) out.push(linkedDesign(design, 'link'));
+      if (design && design.node.id !== request?.node.id) out.push({ design, kind: 'link' });
     }
     return out;
   }

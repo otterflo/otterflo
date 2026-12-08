@@ -53,8 +53,8 @@ export class DesignToolsService {
           if (event.type === 'design.changed') this.index.schedule(options.workspaceId, designNodeId, options.actor.userId);
           return this.events.publish(options.workspaceId, designNodeId, event);
         },
-        linkedTasks: async (designNodeId, designPath) =>
-          (await linkedTasks((sql, params) => this.dataSource.query(sql, params), options.workspaceId, options.actor.userId, designNodeId, designPath)).map(
+        linkedTasks: async (design) =>
+          (await linkedTasks((sql, params) => this.dataSource.query(sql, params), options.workspaceId, options.actor.userId, design.nodeId, design.path, design.rootId)).map(
             (row) => ({ id: row.task_id, title: row.title, status: row.status }),
           ),
         sourceName: async (sourceId) => {

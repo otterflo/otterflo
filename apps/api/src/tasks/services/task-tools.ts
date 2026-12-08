@@ -11,6 +11,7 @@ import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { TaskAccessService, type TeamRef } from './task-access.service.js';
 import type { TaskPriority, TaskStatus } from '../lib/task-file.js';
 import type { ActivityItemDto, RefDto, TaskDto, TaskSummaryDto } from '../dto/tasks.dto.js';
+import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import { TaskDesignLinks } from './task-design-links.js';
 import { TasksService } from './tasks.service.js';
 
@@ -116,6 +117,8 @@ export class TaskTools {
     private readonly links?: WorkspaceLinksSource,
     /** Task design links, when the design links module serves them. */
     private readonly designLinks?: TaskDesignLinks,
+    /** The agent's file token, which get_task's linked designs are checked with. */
+    private readonly storage?: () => Promise<StorageSession>,
   ) {}
 
   private get acting() {
@@ -154,7 +157,7 @@ export class TaskTools {
       const task = await this.tasks.get(this.actor, input.id, this.workspaceId);
       // Only the newest items: only their versions are read and compared.
       const activity = await this.tasks.activity(this.actor, input.id, this.workspaceId, { limit: RECENT_ACTIVITY });
-      const designs = task.id ? await this.designLinks?.current?.designPathsOf(this.acting, this.workspaceId, task.id) : undefined;
+      const designs = task.id ? await this.designLinks?.current?.designPathsOf(this.acting, this.workspaceId, task.id, this.storage) : undefined;
       return {
         ...(await this.detail(task)),
         ...(designs?.length ? { designs } : {}),
@@ -203,7 +206,7 @@ export class TaskTools {
         const linker = this.designLinks?.current;
         if (!linker) throw new ToolError('Linking designs isn\'t available on this server.');
         // Checked before anything else is saved: a path that isn't a design fails the whole call.
-        await linker.change(this.acting, this.workspaceId, id, linkDesigns ?? [], unlinkDesigns ?? []);
+        await linker.change(this.acting, this.workspaceId, id, linkDesigns ?? [], unlinkDesigns ?? [], this.storage);
       }
       let task: TaskDto | null = null;
       if (Object.keys(changes).length) {
@@ -352,8 +355,8 @@ export class TaskToolsFactory {
     private readonly designLinks: TaskDesignLinks,
   ) {}
 
-  for(actor: Actor, agent: ActingAgent, workspaceId: string, links?: WorkspaceLinksSource): TaskTools {
+  for(actor: Actor, agent: ActingAgent, workspaceId: string, links?: WorkspaceLinksSource, storage?: () => Promise<StorageSession>): TaskTools {
     if (!isUuid(workspaceId)) throw new ToolError('This session has no workspace.');
-    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId, links, this.designLinks);
+    return new TaskTools(this.tasks, this.projects, this.access, actor, agent, workspaceId, links, this.designLinks, storage);
   }
 }

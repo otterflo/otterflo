@@ -36,7 +36,7 @@ import type { Run } from '../../runs/entities/run.entity.js';
 import type { SearchToolset } from '../../search/lib/mcp-tools.js';
 import { SearchToolsFactory } from '../../search/services/search-tools.js';
 import { SourceToolsService } from '../../sources/services/source-tools.service.js';
-import { StoragePublicClient } from '../../storage/services/storage-public.client.js';
+import { type StorageSession, StoragePublicClient } from '../../storage/services/storage-public.client.js';
 import { TaskToolsFactory } from '../../tasks/services/task-tools.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
 import { StorageAccessService } from '../../tokens/services/storage-access.service.js';
@@ -379,7 +379,7 @@ export class McpController {
     });
     const build: BuildServer = () => createMcpServer(
       () => this.files(actor, agent, team, run, links, plan),
-      () => this.tasks(actor, agent, team, links),
+      () => this.tasks(actor, agent, team, links, once(async () => this.storage.withToken(await this.storageToken(actor, agent, team, run)))),
       gate,
       () => this.search(actor, agent, team, run, links),
       // A task run reaches the sources in its task's team folder only (contracts/data-sources.md).
@@ -930,9 +930,16 @@ export class McpController {
   }
 
   /** The task tools as the key's owner and this agent; a task run's, kept to its team. */
-  private tasks(actor: Actor, agent: ActingAgent, team: () => Promise<RunTeam | null>, links?: WorkspaceLinksSource): TaskToolset {
+  private tasks(
+    actor: Actor,
+    agent: ActingAgent,
+    team: () => Promise<RunTeam | null>,
+    links?: WorkspaceLinksSource,
+    /** The file tools' storage token: get_task's linked designs are the ones it opens (contracts/icons-and-design-links.md). */
+    storage?: () => Promise<StorageSession>,
+  ): TaskToolset {
     const workspaceId = actor.apiKey!.workspaceId;
-    const tools = this.taskTools.for(actor, agent, workspaceId, links);
+    const tools = this.taskTools.for(actor, agent, workspaceId, links, storage);
     return actor.run ? teamScopedTasks(tools, team, (taskId) => this.scopes.rootOfTask(workspaceId, taskId)) : tools;
   }
 }

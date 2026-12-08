@@ -177,6 +177,20 @@ describe('icons and design links (e2e)', () => {
       await eventually(async () => ((await pathOf(plan.id)) === undefined && (await pathOf(inner.id)) === undefined ? true : undefined));
     });
 
+    it("keeps the icon line when an agent's write_file changes or adds one, and says so", async () => {
+      const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Holiday copy' }).expect(201)).body;
+      await alex.agent.put(`/v1/workspaces/${ws}/icons/${task.nodeId}`).send({ icon: '🎄' }).expect(200);
+      const rewritten = textAt(task.path)!.replace('icon: 🎄', 'icon: 🔥').replace('status: todo', 'status: in_progress');
+      const saved = json(await call('write_file', { path: task.path, content: rewritten }));
+      expect(saved.note).toMatch(/Icons are set by people/);
+      expect(textAt(task.path)).toContain('icon: 🎄\n');
+      expect(textAt(task.path)).toContain('status: in_progress\n');
+      // A new task file written by an agent doesn't bring one.
+      const path = '/Marketing/tasks/MKT-900 By an agent.md';
+      json(await call('write_file', { path, content: '---\nid: MKT-900\ntitle: By an agent\nicon: icon:star:red\n---\n' }));
+      expect(textAt(path)).toBe('---\nid: MKT-900\ntitle: By an agent\n---\n');
+    });
+
     it('refuses keys, people who cannot change the item, and values that are not icons', async () => {
       const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Price sheet' }).expect(201)).body;
       await t.browser().put(`/v1/workspaces/${ws}/icons/${task.nodeId}`).set('Authorization', `Bearer ${key}`).send({ icon: '💼' }).expect(403);
@@ -272,6 +286,95 @@ describe('icons and design links (e2e)', () => {
         const { rows } = await t.db.query(`SELECT 1 FROM task_design_links WHERE workspace_id = $1 AND task_id = $2`, [ws, task.id]);
         return rows.length ? undefined : true;
       });
+    });
+  });
+
+  // Lead review: linked designs reach only readers who can open them, people and agents alike,
+  // and never as a count; an agent's answers name only what its step's readers can open.
+  describe('who sees linked designs', () => {
+    const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
+    let sam: Person & { key: string };
+    let danaKey: string;
+    let mine: Json;
+    let theirs: Json;
+    let task: Json;
+    let salesTask: Json;
+    const designsOf = async (id: string, who: Person) => (await who.agent.get(`/v1/tasks/${id}/designs?workspaceId=${ws}`).expect(200)).body.designs as Json[];
+
+    beforeAll(async () => {
+      const signed = await t.signUp('Sam Taylor');
+      await t.db.query(`INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'member')`, [ws, signed.userId]);
+      sam = { ...signed, key: (await signed.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key };
+      danaKey = (await dana.agent.post(`/v1/workspaces/${ws}/api-keys`).send({ name: 'Tests' }).expect(201)).body.key;
+      // A Marketing task linked to a Marketing design and to one in Sales (renamed Revenue above).
+      mine = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: project.path, name: 'Launch posters' }).expect(201)).body;
+      theirs = (await alex.agent.post(`/v1/workspaces/${ws}/designs`).send({ folder: '/Revenue', name: 'Pricing one-pager' }).expect(201)).body;
+      task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Plan the launch' }).expect(201)).body;
+      salesTask = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: sales.id, title: 'Quote the launch' }).expect(201)).body;
+      await alex.agent.post(`/v1/tasks/${task.id}/designs?workspaceId=${ws}`).send({ design: mine.path }).expect(201);
+      await alex.agent.post(`/v1/tasks/${task.id}/designs?workspaceId=${ws}`).send({ design: theirs.path }).expect(201);
+      await alex.agent.post(`/v1/tasks/${salesTask.id}/designs?workspaceId=${ws}`).send({ design: mine.path }).expect(201);
+    });
+
+    it('shows an owner every linked design they can open', async () => {
+      expect((await designsOf(task.id, alex)).map((d) => d.path)).toEqual([mine.path, theirs.path]);
+      expect((await alex.agent.get(`/v1/workspaces/${ws}/designs/${mine.nodeId}/tasks`).expect(200)).body.tasks.map((row: Json) => row.id).sort()).toEqual(
+        [task.id, salesTask.id].sort(),
+      );
+    });
+
+    it("leaves out, without a count, what a member of another team can't open, and never unlinks it for them", async () => {
+      const seen = await designsOf(task.id, dana);
+      expect(seen).toEqual([{ nodeId: mine.nodeId, path: mine.path, name: 'Launch posters', kind: 'link' }]);
+      expect(JSON.stringify(seen)).not.toContain('Pricing');
+      // The Sales design isn't hers to open, nor its tasks; Marketing's design lists only Marketing's task for her.
+      await dana.agent.get(`/v1/workspaces/${ws}/designs/${theirs.nodeId}/tasks`).expect(404);
+      expect((await dana.agent.get(`/v1/workspaces/${ws}/designs/${mine.nodeId}/tasks`).expect(200)).body.tasks.map((row: Json) => row.id)).toEqual([task.id]);
+      // Unlinking a design she can't see does nothing.
+      await dana.agent.delete(`/v1/tasks/${task.id}/designs/${theirs.nodeId}?workspaceId=${ws}`).expect(200);
+      expect((await designsOf(task.id, alex)).map((d) => d.path)).toEqual([mine.path, theirs.path]);
+      // Her agent sees what she does.
+      const danaClient = new Client({ name: 'claude-code', version: '2.1.0' });
+      await danaClient.connect(new StreamableHTTPClientTransport(new URL(`${t.url}/mcp`), { requestInit: { headers: { Authorization: `Bearer ${danaKey}` } } }));
+      try {
+        const got = json((await danaClient.callTool({ name: 'get_task', arguments: { id: task.id } })) as ToolResult);
+        expect(got.designs).toEqual([mine.path]);
+        expect(JSON.stringify(got)).not.toContain('Pricing');
+      } finally {
+        await danaClient.close();
+      }
+    });
+
+    it("tells an agent only of designs and tasks in the step's own team folder, so a shared chat's readers can open what it names", async () => {
+      // Alex opens Sales too, but get_task works in Marketing: a Sales design isn't named there.
+      const got = json(await call('get_task', { id: task.id }));
+      expect(got.designs).toEqual([mine.path]);
+      const info = json(await call('design_get_info', { path: mine.path }));
+      expect(info.tasks.map((row: Json) => row.id)).toEqual([task.id]);
+
+      // In a chat Alex shares, the get_task step is hidden from Sam (General only), who can't open Marketing.
+      const chat = (await alex.agent.post(`/v1/workspaces/${ws}/chats`).send({ title: 'Launch' }).expect(201)).body;
+      await alex.agent
+        .put(`/v1/chats/${chat.id}/members`)
+        .send({ people: [{ userId: sam.userId, access: 'view' }, { userId: dana.userId, access: 'view' }] })
+        .expect(200);
+      const runId = (await alex.agent.post(`/v1/chats/${chat.id}/messages`).send({ content: 'What is the launch plan?', agent: { id: 'otterflo' } }).expect(201)).body.runId as string;
+      const emit = (type: string, data: Json = {}) => t.redis.xadd('otterflo:run-events', '*', 'runId', runId, 'type', type, 'data', JSON.stringify(data));
+      await emit('run.started', {});
+      await emit('step.started', { stepId: 'g1', tool: { name: 'get_task', server: 'otterflo' }, title: `Read ${task.id}`, input: { id: task.id } });
+      await emit('step.finished', { stepId: 'g1', status: 'ok', summary: 'Launch posters' });
+      await emit('message.completed', { text: 'It links Launch posters.' });
+      await emit('run.finished', { status: 'finished', summary: 'Done.', usage: ZERO, changedFiles: [] });
+      await eventually(async () => ((await alex.agent.get(`/v1/runs/${runId}`).expect(200)).body.status === 'finished' ? true : undefined));
+      const contents = async (person: Person) => ((await person.agent.get(`/v1/chats/${chat.id}/messages`).expect(200)).body as Json[]).map((m) => [m.content, m.hidden ?? false]);
+      expect(await contents(sam)).toEqual([
+        ['What is the launch plan?', false],
+        ['', true],
+      ]);
+      expect(await contents(dana)).toEqual([
+        ['What is the launch plan?', false],
+        ['It links Launch posters.', false],
+      ]);
     });
   });
 });
