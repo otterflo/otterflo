@@ -116,7 +116,7 @@ export function HelpMenu({ place = "bar" }: { place?: "bar" | "footer" }) {
                 aria-label="Help"
                 className={cn(
                   "flex items-center justify-center rounded-md text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground aria-expanded:bg-sidebar-accent aria-expanded:text-foreground",
-                  footer ? "size-7" : "size-8",
+                  "size-8",
                 )}
               />
             }
