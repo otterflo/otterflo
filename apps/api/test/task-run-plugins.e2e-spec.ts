@@ -23,7 +23,9 @@ type ToolResult = { isError?: boolean; content: Array<{ type: string; text: stri
 /** What a task run in Sales hears about Sam's own Notion. */
 const SAMS_OWN =
   "sam@acme.example is Sam Taylor's own account, and everyone on the Sales team sees what this task's runs do, so a task run can't use it. " +
-  'Use a workspace account the whole team can use, or do this from a chat instead.';
+  'Use a workspace account the whole team can use, or do this from a chat instead.' +
+  // The team could use each person's own Notion (contracts/plugins.md, "Teamspace plugins").
+  " An owner or admin can set Sales to use each person's own Notion on the Sales page.";
 
 const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
 const RUN_TOOL = { name: 'run_plugin_api', server: 'otterflo' };

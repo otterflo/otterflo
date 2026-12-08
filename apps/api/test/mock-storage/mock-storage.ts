@@ -51,6 +51,16 @@ interface Access {
   workspaceId: string;
   author: Author;
   roots: Record<string, Action[]>;
+  /** Items of private roots shared with the person (contracts/access-token.md, "Items"). */
+  items: Array<{ node: string; root: string; actions: Action[]; as: string }>;
+}
+
+/** How a token reaches a node through its items: the union of their actions, whether it is an item's own node, its path then. */
+interface ItemReach {
+  actions: Set<Action>;
+  items: string[];
+  isItem: boolean;
+  path: string;
 }
 
 export interface ChangeEvent {
@@ -213,7 +223,7 @@ export class MockStorage {
       this.treeQueries.push(url.searchParams.toString());
       return this.listing(access, url.searchParams) ?? this.tree(access);
     }
-    if (method === 'GET' && path === '/v1/resolve') return [200, this.view(this.resolve(access, url.searchParams.get('path') ?? ''))];
+    if (method === 'GET' && path === '/v1/resolve') return [200, this.viewFor(access, this.resolve(access, url.searchParams.get('path') ?? ''))];
     if (method === 'POST' && path === '/v1/nodes') return this.createNode(access, json(body));
     if (method === 'POST' && path === '/v1/files') {
       return this.createFile(access, url.searchParams.get('parentId') ?? '', url.searchParams.get('name') ?? '', body, req.headers['content-type'] ?? null);
@@ -221,7 +231,7 @@ export class MockStorage {
     if ((match = path.match(/^\/v1\/nodes\/([^/]+)(\/[a-z]+)?$/))) {
       const node = this.node(access, match[1]!, 'list');
       const sub = match[2];
-      if (!sub && method === 'GET') return [200, this.view(node)];
+      if (!sub && method === 'GET') return [200, this.viewFor(access, node)];
       if (!sub && method === 'PATCH') return this.updateNode(access, node, json(body));
       if (!sub && method === 'DELETE') return this.deleteNode(access, node);
       if (sub === '/content' && method === 'GET') return this.readContent(access, node, url.searchParams.get('version'));
@@ -267,6 +277,10 @@ export class MockStorage {
         device: typeof dev === 'string' ? dev : null,
       },
       roots: (claims.roots ?? {}) as Record<string, Action[]>,
+      items: (Array.isArray(claims.items) ? claims.items : []).filter(
+        (item): item is Access['items'][number] =>
+          !!item && typeof item === 'object' && typeof item.node === 'string' && typeof item.root === 'string' && Array.isArray(item.actions) && item.actions.includes('list') && typeof item.as === 'string' && !!item.as && !item.as.includes('/'),
+      ),
     };
     if (!this.workspaces.has(access.workspaceId)) throw new HttpError(404, 'not_found', 'Unknown workspace');
     if (!INDEX_READERS.has(access.author.userId)) this.seenAccess.push(access);
@@ -291,7 +305,51 @@ export class MockStorage {
   }
 
   private require(access: Access, node: MockNode, action: Action): void {
-    if (!this.can(access, node.rootId, action)) throw new HttpError(403, 'forbidden', `No ${action} access to this folder`);
+    if (this.can(access, node.rootId, action)) return;
+    if (this.itemReach(access, node)?.actions.has(action)) return;
+    throw new HttpError(403, 'forbidden', `No ${action} access to this folder`);
+  }
+
+  /**
+   * How a token reaches `node` through its items, as the storage service's items.rs: the item's node
+   * is live in the item's root, and `node` is it or inside it. Null when no item reaches it.
+   */
+  private itemReach(access: Access, node: MockNode): ItemReach | null {
+    if (!access.items.length || this.isDeleted(node)) return null;
+    const chain: MockNode[] = [];
+    for (let n: MockNode | undefined = node; n; n = n.parentId ? this.nodes.get(n.parentId) : undefined) chain.push(n);
+    const reach: ItemReach = { actions: new Set(), items: [], isItem: false, path: '' };
+    for (let i = 0; i < chain.length; i++) {
+      const at = chain[i]!;
+      for (const item of access.items) {
+        if (item.node !== at.id || item.root !== at.rootId || at.rootId !== node.rootId) continue;
+        for (const action of item.actions) reach.actions.add(action);
+        reach.items.push(item.node);
+        if (i === 0) reach.isItem = true;
+        // The outermost item names the path.
+        reach.path = ['', 'Shared with you', item.as, ...chain.slice(0, i).reverse().map((n) => n.name)].join('/');
+      }
+    }
+    return reach.items.length ? reach : null;
+  }
+
+  /** Whether the token may `list` the node: through its root, or through an item. */
+  private lists(access: Access, node: MockNode): boolean {
+    return this.can(access, node.rootId, 'list') || !!this.itemReach(access, node);
+  }
+
+  /** A node as the token sees it: through an item (and not its root), at `/Shared with you/<as>/…`. */
+  private viewFor(access: Access, node: MockNode) {
+    const view = this.view(node);
+    if (this.can(access, node.rootId, 'list')) return view;
+    const reach = this.itemReach(access, node);
+    return reach ? { ...view, path: reach.path } : view;
+  }
+
+  /** Renaming, moving or deleting an item's own node through the item: only its owner does. */
+  private refuseItemNode(access: Access, node: MockNode): void {
+    if (this.can(access, node.rootId, 'write')) return;
+    if (this.itemReach(access, node)?.isItem) throw new HttpError(403, 'forbidden', 'Only its owner can rename, move or delete a shared item.');
   }
 
   // --- internal API --------------------------------------------------------------------------
@@ -362,13 +420,13 @@ export class MockStorage {
 
   private visible(access: Access): MockNode[] {
     return [...this.nodes.values()].filter(
-      (n) => n.workspaceId === access.workspaceId && !this.isDeleted(n) && this.can(access, n.rootId, 'list'),
+      (n) => n.workspaceId === access.workspaceId && !this.isDeleted(n) && this.lists(access, n),
     );
   }
 
   private tree(access: Access): RouteResult {
     const ws = this.workspaces.get(access.workspaceId)!;
-    return [200, { cursor: String(ws.seq), full: true, nodes: this.visible(access).map((n) => this.view(n)), removed: [] }];
+    return [200, { cursor: String(ws.seq), full: true, nodes: this.visible(access).map((n) => this.viewFor(access, n)), removed: [] }];
   }
 
   /**
@@ -399,7 +457,7 @@ export class MockStorage {
       .sort((a, b) => a.level - b.level || compare(a.name, b.name) || compare(a.node.id, b.node.id));
     const truncated = most !== null && found.length > most;
     const ws = this.workspaces.get(access.workspaceId)!;
-    return [200, { cursor: String(ws.seq), nodes: found.slice(0, most ?? undefined).map((item) => this.view(item.node)), truncated }];
+    return [200, { cursor: String(ws.seq), nodes: found.slice(0, most ?? undefined).map((item) => this.viewFor(access, item.node)), truncated }];
   }
 
   /** 1 for a share root. */
@@ -419,6 +477,17 @@ export class MockStorage {
   private resolve(access: Access, path: string): MockNode {
     const segments = path.split('/').filter(Boolean);
     let current: MockNode | undefined;
+    if (segments[0]?.toLowerCase() === 'shared with you' && access.items.length) {
+      const item = access.items.find((candidate) => candidate.as.toLowerCase() === (segments[1] ?? '').toLowerCase());
+      const node = item ? this.nodes.get(item.node) : undefined;
+      if (!item || !node || node.rootId !== item.root || this.isDeleted(node)) throw new HttpError(404, 'not_found', `Nothing at ${path}`);
+      current = node;
+      for (const segment of segments.slice(2)) {
+        current = [...this.nodes.values()].find((n) => n.parentId === current!.id && !this.isDeleted(n) && n.name.toLowerCase() === segment.toLowerCase());
+        if (!current) throw new HttpError(404, 'not_found', `Nothing at ${path}`);
+      }
+      return current;
+    }
     for (const segment of segments) {
       current = this.visible(access).find(
         (n) => n.parentId === (current?.id ?? null) && n.name.toLowerCase() === segment.toLowerCase(),
@@ -431,7 +500,7 @@ export class MockStorage {
 
   private node(access: Access, id: string, action: Action): MockNode {
     const node = this.nodes.get(id);
-    if (!node || node.workspaceId !== access.workspaceId || this.isDeleted(node) || !this.can(access, node.rootId, 'list')) {
+    if (!node || node.workspaceId !== access.workspaceId || this.isDeleted(node) || !this.lists(access, node)) {
       throw new HttpError(404, 'not_found', 'No such node');
     }
     this.require(access, node, action);
@@ -493,7 +562,7 @@ export class MockStorage {
     const node = this.add({ id: randomUUID(), workspaceId: parent.workspaceId, parentId: parent.id, rootId: parent.rootId, kind, name, by: access.author });
     if (kind === 'file') this.addVersion(node, Buffer.alloc(0), typeof body.mediaType === 'string' ? body.mediaType : null, access.author, null);
     await this.emit(node, 'create', access.author);
-    return [201, this.view(node)];
+    return [201, this.viewFor(access, node)];
   }
 
   private async createFile(access: Access, parentId: string, rawName: string, content: Buffer, mediaType: string | null): Promise<RouteResult> {
@@ -504,7 +573,7 @@ export class MockStorage {
     const node = this.add({ id: randomUUID(), workspaceId: parent.workspaceId, parentId: parent.id, rootId: parent.rootId, kind: 'file', name, by: access.author });
     const version = this.addVersion(node, content, mediaType, access.author, null);
     await this.emit(node, 'create', access.author);
-    return [201, { node: this.view(node), version: versionView(version) }];
+    return [201, { node: this.viewFor(access, node), version: versionView(version) }];
   }
 
   private async saveContent(access: Access, node: MockNode, baseVersion: number, content: Buffer, mediaType: string | null): Promise<RouteResult> {
@@ -518,7 +587,7 @@ export class MockStorage {
     }
     const version = this.addVersion(node, content, mediaType, access.author, null);
     await this.emit(node, 'update', access.author);
-    return [200, { node: this.view(node), version: versionView(version) }];
+    return [200, { node: this.viewFor(access, node), version: versionView(version) }];
   }
 
   /** A move into another share root needs write there and a move ticket for exactly this move (contracts/access-token.md). */
@@ -544,6 +613,7 @@ export class MockStorage {
   /** Rename, or move within the same share root (or into another one, with a move ticket). Share roots are renamed through the internal API. */
   private async updateNode(access: Access, node: MockNode, body: Record<string, unknown>): Promise<RouteResult> {
     this.require(access, node, 'write');
+    this.refuseItemNode(access, node);
     if (node.parentId === null) throw new HttpError(403, 'forbidden', 'Team folders are renamed through the product API');
     this.refuseAround(node);
     if (body.name === undefined && body.parentId === undefined) throw new HttpError(400, 'invalid', 'Give a new name, a new parentId, or both');
@@ -552,6 +622,14 @@ export class MockStorage {
     const moving = typeof body.parentId === 'string' && body.parentId !== node.parentId;
     if (moving) {
       parent = this.node(access, String(body.parentId), 'list');
+      // Through items, a move stays inside one of them, with write there.
+      if (!this.can(access, node.rootId, 'write')) {
+        const from = this.itemReach(access, node);
+        const to = this.itemReach(access, parent);
+        if (!from || !to || !to.actions.has('write') || !from.items.some((item) => to.items.includes(item))) {
+          throw new HttpError(403, 'forbidden', 'Nothing moves out of a shared item.');
+        }
+      }
       if (parent.rootId !== node.rootId) await this.checkMoveTicket(access, node, parent, body.moveTicket);
       if (parent.kind !== 'folder') throw new HttpError(400, 'invalid', 'You can only move into a folder');
       this.refuseInside(parent);
@@ -559,7 +637,7 @@ export class MockStorage {
         if (n.id === node.id) throw new HttpError(400, 'invalid', "A folder can't move into itself");
       }
     }
-    if (!moving && name === node.name) return [200, this.view(node)];
+    if (!moving && name === node.name) return [200, this.viewFor(access, node)];
     const taken = [...this.nodes.values()].some(
       (n) => n.parentId === parent.id && n.id !== node.id && !n.deleted && n.name.toLowerCase() === name.toLowerCase(),
     );
@@ -574,12 +652,13 @@ export class MockStorage {
       for (const moved of [node, ...inside(node.id)]) moved.rootId = parent.rootId;
     }
     await this.emit(node, moving ? 'move' : 'rename', access.author);
-    return [200, this.view(node)];
+    return [200, this.viewFor(access, node)];
   }
 
   /** Soft-deletes a node and everything in it (one event, for the node itself). */
   private async deleteNode(access: Access, node: MockNode): Promise<RouteResult> {
     this.require(access, node, 'write');
+    this.refuseItemNode(access, node);
     if (node.parentId === null) throw new HttpError(403, 'forbidden', 'Team folders are archived through the product API');
     this.refuseAround(node);
     node.deleted = true;
@@ -611,7 +690,7 @@ export class MockStorage {
     if (!from) throw new HttpError(404, 'not_found', 'No such version');
     const version = this.addVersion(node, from.content, from.mediaType, access.author, from.version);
     await this.emit(node, 'restore', access.author);
-    return [200, { node: this.view(node), version: versionView(version) }];
+    return [200, { node: this.viewFor(access, node), version: versionView(version) }];
   }
 
   // --- model ---------------------------------------------------------------------------------

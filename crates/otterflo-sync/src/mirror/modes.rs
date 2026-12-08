@@ -20,15 +20,18 @@ const WRITE: u32 = 0o222;
 const OWNER_WRITE: u32 = 0o200;
 
 /// The read-only team a path is in, by its name (`read_only` is keyed by the team's path in lower
-/// case, `/finance`).
+/// case, `/finance`). An item shared with the person to view counts as one, by its path in Shared
+/// with you (`/shared with you/offsite plan.md`).
 pub(super) fn team_of<'a>(read_only: &'a HashMap<String, String>, path: &str) -> Option<&'a str> {
-    let team = path
-        .trim_start_matches('/')
-        .split('/')
-        .next()
-        .filter(|team| !team.is_empty())?;
+    let mut parts = path.trim_start_matches('/').split('/');
+    let team = parts.next().filter(|team| !team.is_empty())?;
+    let key = format!("/{}", team.to_lowercase());
+    if let Some(name) = read_only.get(&key) {
+        return Some(name.as_str());
+    }
+    let item = parts.next().filter(|item| !item.is_empty())?;
     read_only
-        .get(&format!("/{}", team.to_lowercase()))
+        .get(&format!("{key}/{}", item.to_lowercase()))
         .map(String::as_str)
 }
 
@@ -117,6 +120,16 @@ pub(super) fn apply(root: &Path, teams: &[(String, Want)], skip: &dyn Fn(&str, b
         let Ok(meta) = dir.symlink_metadata() else {
             continue;
         };
+        if meta.is_file() {
+            // An item shared with the person that is one file.
+            match want {
+                Want::ReadOnly => remove_write(&dir, &meta),
+                Want::Reopen => add_write(&dir, &meta),
+                Want::Writable if !has_owner_write(&meta) => add_write(&dir, &meta),
+                Want::Writable => {}
+            }
+            continue;
+        }
         if !meta.is_dir() || team.trim_start_matches('/').eq_ignore_ascii_case(WORK_DIR) {
             continue;
         }

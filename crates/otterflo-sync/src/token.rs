@@ -11,6 +11,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::Deserialize;
 
 use crate::error::SyncError;
+use crate::shared::{ItemClaim, SharedItems};
 
 /// What the engine asks a storage token for. Send both fields as the body of
 /// `POST /v1/workspaces/:id/storage-token` (`contracts/desktop.md`, "Agent and device labels").
@@ -93,6 +94,23 @@ struct Claims {
     exp: Option<i64>,
     #[serde(default)]
     roots: HashMap<String, Vec<String>>,
+    /// Items of others' Private shared with the person (`contracts/access-token.md`, "Items").
+    /// A malformed claim reads as none: the storage service has the last word.
+    #[serde(default, deserialize_with = "lenient_items")]
+    items: Vec<ItemClaim>,
+}
+
+fn lenient_items<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ItemClaim>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    let serde_json::Value::Array(entries) = value else {
+        return Ok(Vec::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value(entry).ok())
+        .collect())
 }
 
 /// Actions a token allows per team folder (`roots`), for item capabilities.
@@ -136,6 +154,8 @@ pub(crate) struct Tokens {
     /// By agent label (`None` for the person's own changes).
     cache: tokio::sync::Mutex<HashMap<Option<String>, Token>>,
     roots: std::sync::Mutex<Roots>,
+    /// The items the person's last token named; `None` before the first token.
+    items: std::sync::Mutex<Option<SharedItems>>,
 }
 
 impl Tokens {
@@ -150,6 +170,7 @@ impl Tokens {
             device,
             cache: tokio::sync::Mutex::new(HashMap::new()),
             roots: std::sync::Mutex::new(Roots::default()),
+            items: std::sync::Mutex::new(None),
         }
     }
 
@@ -193,10 +214,13 @@ impl Tokens {
             // Tokens live 10 minutes; one without `exp` is used for 5.
             expires_at: claims.exp.unwrap_or_else(|| now_secs() + 300),
         };
-        if key.is_none()
-            && let Ok(mut roots) = self.roots.lock()
-        {
-            *roots = Roots(claims.roots);
+        if key.is_none() {
+            if let Ok(mut roots) = self.roots.lock() {
+                *roots = Roots(claims.roots);
+            }
+            if let Ok(mut items) = self.items.lock() {
+                *items = Some(SharedItems::from_claims(&claims.items));
+            }
         }
         cache.insert(key, token.clone());
         Ok(token)
@@ -209,6 +233,12 @@ impl Tokens {
         if cache.get(&key).is_some_and(|t| t.token == token) {
             cache.remove(&key);
         }
+    }
+
+    /// The items shared with the person, as their last token named them; `None` before the
+    /// first token (`shared.rs`).
+    pub fn items(&self) -> Option<SharedItems> {
+        self.items.lock().ok().and_then(|items| items.clone())
     }
 
     pub fn roots(&self) -> Roots {
@@ -370,5 +400,23 @@ pub(crate) mod tests {
         )]));
         assert!(all.allows("r9", "write"));
         assert!(decode_claims("not-a-jwt").is_err());
+    }
+
+    #[test]
+    fn items_come_from_the_claim_and_a_bad_one_reads_as_none() {
+        let token = fake_token(serde_json::json!({
+            "ws": "ws-1",
+            "items": [
+                { "node": "n1", "root": "p1", "actions": ["list", "read"], "as": "Offsite plan.md" },
+                { "node": 7 },
+                { "node": "n2", "root": "p1", "actions": ["list", "read", "write"], "as": "Rate card" }
+            ]
+        }));
+        let claims = decode_claims(&token).unwrap();
+        let items = SharedItems::from_claims(&claims.items);
+        assert_eq!(items.items().len(), 2);
+        assert!(items.by_name("rate card").unwrap().write);
+        let odd = fake_token(serde_json::json!({ "ws": "ws-1", "items": "nope" }));
+        assert!(decode_claims(&odd).unwrap().items.is_empty());
     }
 }

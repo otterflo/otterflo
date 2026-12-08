@@ -22,6 +22,10 @@ import type {
   PluginActivity,
   PluginCatalog,
   PluginRequest,
+  TeamPlugin,
+  TeamPluginMode,
+  TeamPluginNudge,
+  TeamPlugins,
 } from "./types";
 
 /** What a request needs: the app's client by default, a fake in tests. */
@@ -80,6 +84,14 @@ export function createPluginsApi(request: Requester) {
     },
     markRequestsDone: (workspaceId: string, requestIds: string[]) =>
       request<{ requestIds: string[] }>("POST", `${ws(workspaceId)}/inbox/plugin-requests/done`, { requestIds }),
+    /** A team's plugins (contracts/plugins.md, "Teamspace plugins"): each provider's mode, your account, who connected, the nudges. */
+    teamPlugins: (workspaceId: string, teamId: string) => request<TeamPlugins>("GET", `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}/plugins`),
+    setTeamPlugin: (workspaceId: string, teamId: string, provider: string, mode: TeamPluginMode) =>
+      request<TeamPlugin>("PUT", `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}/plugins/${encodeURIComponent(provider)}`, { mode }),
+    removeTeamPlugin: (workspaceId: string, teamId: string, provider: string) =>
+      request<{ removedEntries: number }>("DELETE", `${ws(workspaceId)}/teams/${encodeURIComponent(teamId)}/plugins/${encodeURIComponent(provider)}`),
+    /** Every each-person provider of the caller's teams they haven't connected: the home's nudges. */
+    nudges: async (workspaceId: string) => (await request<{ nudges: TeamPluginNudge[] }>("GET", `${ws(workspaceId)}/plugins/nudges`)).nudges,
   };
 }
 
@@ -91,6 +103,8 @@ export const pluginKeys = {
   activity: (workspaceId: string, plugin?: string) => ["workspaces", workspaceId, "plugins", "activity", plugin ?? "all"] as const,
   asked: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "asked"] as const,
   requests: (workspaceId: string) => ["workspaces", workspaceId, "inbox", "plugin-requests"] as const,
+  team: (workspaceId: string, teamId: string) => ["workspaces", workspaceId, "plugins", "teams", teamId] as const,
+  nudges: (workspaceId: string) => ["workspaces", workspaceId, "plugins", "nudges"] as const,
   account: (accountId: string) => ["plugin-accounts", accountId] as const,
   actions: (accountId: string) => ["plugin-accounts", accountId, "actions"] as const,
 };
@@ -117,6 +131,31 @@ export const pluginActivityQuery = (workspaceId: string, pluginId: string) =>
     getNextPageParam: (page) => page.next,
     refetchInterval: 30_000,
   });
+
+/** A team's plugins, for its teamspace page. */
+export const teamPluginsQuery = (workspaceId: string, teamId: string) =>
+  queryOptions({ queryKey: pluginKeys.team(workspaceId, teamId), queryFn: () => pluginsApi.teamPlugins(workspaceId, teamId) });
+
+export const nudgesQuery = (workspaceId: string) =>
+  queryOptions({ queryKey: pluginKeys.nudges(workspaceId), queryFn: () => pluginsApi.nudges(workspaceId), staleTime: 60_000 });
+
+/** Sets how a team uses a provider (owners and admins). */
+export function useSetTeamPlugin(workspaceId: string, teamId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ provider, mode }: { provider: string; mode: TeamPluginMode }) => pluginsApi.setTeamPlugin(workspaceId, teamId, provider, mode),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "plugins"] }),
+  });
+}
+
+/** Turns a provider off for a team (owners and admins). */
+export function useRemoveTeamPlugin(workspaceId: string, teamId: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (provider: string) => pluginsApi.removeTeamPlugin(workspaceId, teamId, provider),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ["workspaces", workspaceId, "plugins"] }),
+  });
+}
 
 export const askedQuery = (workspaceId: string) =>
   queryOptions({ queryKey: pluginKeys.asked(workspaceId), queryFn: () => pluginsApi.asked(workspaceId), staleTime: 60_000 });

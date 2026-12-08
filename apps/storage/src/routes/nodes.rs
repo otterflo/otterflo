@@ -57,8 +57,10 @@ pub async fn get(
     ApiPath(node_id): ApiPath<Uuid>,
 ) -> ApiResult<Json<Node>> {
     let mut conn = state.db.acquire().await?;
-    let node = ops::node_for(&mut conn, &Caller::token(&access), node_id, Action::List).await?;
+    let caller = Caller::token(&access);
+    let node = ops::node_for(&mut conn, &caller, node_id, Action::List).await?;
     let path = db::path_of(&mut conn, node.id).await?;
+    let path = caller.shown_path(&mut conn, &node, path).await?;
     Ok(Json(node.to_node(path)))
 }
 

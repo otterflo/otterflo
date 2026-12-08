@@ -37,7 +37,8 @@ pub fn name_key(name: &str) -> String {
 /// Names kept for every person's own files (contracts/product-api.md, "My files and From
 /// chats"): a share root that isn't private can't take one, so `/My files/…` is always the
 /// person's own.
-pub const RESERVED_ROOT_NAMES: [&str; 2] = ["My files", "From chats"];
+/// "Shared with you" is where items others shared with the person are (`contracts/person-shares.md`).
+pub const RESERVED_ROOT_NAMES: [&str; 3] = ["My files", "From chats", "Shared with you"];
 
 /// Refuses a reserved name for a share root that isn't private.
 pub fn check_root_name(name: &str, private: bool) -> Result<(), ApiError> {

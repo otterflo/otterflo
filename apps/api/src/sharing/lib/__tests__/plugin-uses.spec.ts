@@ -188,6 +188,25 @@ describe('the accounts a task run may use (contracts/plugins.md, "Task runs")', 
   it('uses nothing without members to check (a task with no team)', () => {
     expect(taskRunAccounts(taskAccounts, sales, [])).toEqual([]);
   });
+
+  it("uses the run's person's own account in a team of several when the team uses its provider each person's way", () => {
+    const SAM_MAIL = '00000000-0000-4000-8000-0000000000f1';
+    const ALEX_NOTION = '00000000-0000-4000-8000-0000000000f2';
+    const withProviders: TaskAccountFacts[] = [
+      { ...taskAccounts[0]!, provider: 'gmail' },
+      { id: SAM_MAIL, ownerKind: 'person', ownerUserId: SAM, provider: 'gmail', entries: [] },
+      { id: ALEX_NOTION, ownerKind: 'person', ownerUserId: ALEX, provider: 'notion', entries: [] },
+      ...taskAccounts.slice(1).map((account) => ({ ...account, provider: 'notion' })),
+    ];
+    const gmailEach = { personId: ALEX, providers: new Set(['gmail']) };
+    // Alex's run in a team of two: his own Gmail, never Sam's, and not his own Notion (shared there).
+    expect(taskRunAccounts(withProviders, sales, [ALEX, SAM], gmailEach)).toEqual([MAILBOX, SALES_INBOX]);
+    // Sam's run: Sam's own Gmail only.
+    expect(taskRunAccounts(withProviders, sales, [SAM, ALEX], { personId: SAM, providers: new Set(['gmail']) })).toEqual([SAM_MAIL, SALES_INBOX]);
+    // Without the setting, a team of two uses no one's own.
+    expect(taskRunAccounts(withProviders, sales, [ALEX, SAM])).toEqual([SALES_INBOX]);
+    expect(taskRunAccounts(withProviders, sales, [ALEX, SAM], { personId: ALEX, providers: new Set() })).toEqual([SALES_INBOX]);
+  });
 });
 
 describe("a task run's parts drawn from someone's own account (contracts/plugins.md, \"Task runs\")", () => {

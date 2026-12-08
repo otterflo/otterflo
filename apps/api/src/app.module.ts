@@ -21,6 +21,7 @@ import { DesktopModule } from './desktop/desktop.module.js';
 import { FeedbackModule } from './feedback/feedback.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { FilesHomeModule } from './files-home/files-home.module.js';
+import { PersonSharesModule } from './person-shares/person-shares.module.js';
 import { FixesModule } from './fixes/fixes.module.js';
 import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -97,6 +98,7 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FileReviewsModule,
     // Files Home: Jump back in and Since you were here, and each person's visits (contracts/product-api.md, "Files Home").
     FilesHomeModule,
+    PersonSharesModule,
     // Chats, and who they are shared with (contracts/chat-sharing.md).
     SharingModule,
     ChatsModule,

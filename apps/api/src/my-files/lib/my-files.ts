@@ -10,8 +10,11 @@ export const MY_FILES = 'My files';
 /** The view inside My files of the chats' files a person can read. */
 export const FROM_CHATS = 'From chats';
 
+/** Where what others shared with a person is, for them (contracts/person-shares.md). */
+export const SHARED_WITH_YOU_FOLDER = 'Shared with you';
+
 /** Names a team folder can't take (any case): they are everyone's own. */
-export const RESERVED_ROOT_NAMES = [MY_FILES, FROM_CHATS] as const;
+export const RESERVED_ROOT_NAMES = [MY_FILES, FROM_CHATS, SHARED_WITH_YOU_FOLDER] as const;
 
 /** Whether a team name is kept for everyone's own files. */
 export const isReservedRootName = (name: string): boolean =>

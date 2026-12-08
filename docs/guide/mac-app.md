@@ -46,6 +46,17 @@ Right-click a file or folder for:
 
 A team's `tasks` and `projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
 
+### Shared with you
+
+While someone has shared something from their Private with you ([Share a private file with people](sharing.md)), the drive has a **Shared with you** folder at its top, beside the team folders. Each item in it is the shared item itself, not a copy, under the name you see in the app (`Offsite plan (Sam Taylor).md` when two have the same name).
+
+- **Can edit:** your changes sync to its owner like any change. Inside a shared folder you can add, rename, move and delete.
+- **Can view:** it is read only, and a change made anyway is put back.
+- The items themselves can't be renamed, moved or deleted from Finder, and nothing can be added at the top of **Shared with you**.
+- When sharing ends, the item leaves the folder, and the folder goes with the last one. Changes from others arrive within a couple of minutes.
+
+A workspace folder shows **Shared with you** the same way.
+
 ## A workspace folder instead
 
 For developers, a workspace can be a real folder instead of a drive: every file downloaded, documents syncing both ways, and each GitHub repo folder a clone made by your own git.

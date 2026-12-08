@@ -20,7 +20,13 @@ import { ConnectDialog, type ConnectStart } from "./connect-dialog";
 import { addableEntries, connectAction, isLockedEntry, type Role } from "./format";
 import { ImapDialog } from "./imap-dialog";
 import { ProviderTile } from "./provider-tile";
-import type { CatalogEntry } from "./types";
+import type { CatalogEntry, OwnerChoice, UsedByEntry } from "./types";
+
+/** Whose account and who can use it, picked ahead of the Connect dialog (a team's Plugins, its nudge, `?owner=me`). */
+export interface ConnectPreset {
+  owner?: OwnerChoice;
+  usedBy?: UsedByEntry[];
+}
 
 /**
  * Connecting from the Plugins activity, as Settings › Plugins' chips did (contracts/plugins.md,
@@ -28,7 +34,7 @@ import type { CatalogEntry } from "./types";
  * form (W123), Connect Postgres (W37), GitHub's page (W113a); a locked entry takes a server admin
  * to link the server (W132). `dialogs` goes in the page.
  */
-export function useConnecting(): { start: (entry: CatalogEntry) => void; dialogs: ReactNode } {
+export function useConnecting(): { start: (entry: CatalogEntry, preset?: ConnectPreset) => void; dialogs: ReactNode } {
   const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const role = workspace.role as Role;
@@ -37,7 +43,7 @@ export function useConnecting(): { start: (entry: CatalogEntry) => void; dialogs
   const [connecting, setConnecting] = useState<ConnectStart | null>(null);
   const [imap, setImap] = useState(false);
 
-  const start = (entry: CatalogEntry) => {
+  const start = (entry: CatalogEntry, preset: ConnectPreset = {}) => {
     if (isLockedEntry(entry)) {
       if (catalog.data?.cloud.canLink) void navigate(at.settings("otterflo-cloud"));
       return;
@@ -45,7 +51,7 @@ export function useConnecting(): { start: (entry: CatalogEntry) => void; dialogs
     switch (connectAction(entry, role)) {
       case "oauth":
       case "api_key":
-        setConnecting({ kind: "connect", entry });
+        setConnecting({ kind: "connect", entry, ...preset });
         break;
       case "imap":
         setImap(true);

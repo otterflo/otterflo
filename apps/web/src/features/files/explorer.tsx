@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -47,6 +48,7 @@ import {
   MoreHorizontalIcon,
   PencilEdit02Icon,
   Upload01Icon,
+  UserMultipleIcon,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
@@ -85,6 +87,9 @@ import { useFileActions } from "./use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "./use-teams";
 import { fromChatsStorage, FromChatsRows, MyFilesSquare } from "./from-chats";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot } from "./my-files";
+import { ShareItemDialog } from "./share-item-dialog";
+import { SharedWithYouSection, TreeShared } from "./shared-with-you";
+import { sharedByMeQuery, sharedPeopleByNode } from "./shares";
 import { copyToFiles } from "@/features/chats/chat-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
@@ -126,6 +131,11 @@ export function FilesSidePanel() {
   const roots = useMemo(() => orderedRoots(state, order), [state, order]);
   const rows = useMemo(() => explorerRows(state, roots, files.expanded, files.edit), [state, roots, files.expanded, files.edit]);
   const general = roots.find((root) => byRoot.get(root.id)?.isGeneral) ?? roots[0] ?? null;
+  // Private's items shared with people (contracts/person-shares.md): a people icon on their rows, and Share in their menus.
+  const myFilesRootId = roots.find(isMyFilesRoot)?.id ?? null;
+  const sharedByMe = useQuery({ ...sharedByMeQuery(workspace.id), enabled: myFilesRootId !== null });
+  const sharedPeople = useMemo(() => sharedPeopleByNode(sharedByMe.data), [sharedByMe.data]);
+  const [sharing, setSharing] = useState<TreeNode | null>(null);
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
@@ -599,6 +609,8 @@ export function FilesSidePanel() {
                           <TreeSyncing />
                         ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
                           <TreeAgentDot />
+                        ) : sharedPeople.get(row.node.id)?.length ? (
+                          <TreeShared people={sharedPeople.get(row.node.id)!} />
                         ) : row.node.parentId === null && !canWrite(row.node.id) ? (
                           <TreeReadOnly />
                         ) : fileRole(row.node, state) === "project" ? (
@@ -656,14 +668,20 @@ export function FilesSidePanel() {
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}
                 onDelete={(node) => setConfirmDelete(node)}
+                onShare={myFilesRootId ? (node) => (node.rootId === myFilesRootId && node.id !== myFilesRootId ? () => setSharing(node) : null) : undefined}
               />
             </ContextMenuContent>
           </ContextMenu>
         )}
       </SidebarContent>
 
+      {/* What others shared with the person (contracts/person-shares.md); the side panel's sections take it over. */}
+      <SharedWithYouSection />
+
       {/* W92: the workspace's chats under the tree, like VS Code's Timeline. */}
       <FilesChatsSection />
+
+      <ShareItemDialog node={sharing} open={sharing !== null} onOpenChange={(open) => !open && setSharing(null)} />
 
       <input
         ref={uploadInput}
@@ -923,9 +941,12 @@ function ExplorerMenu({
   onDownload,
   onCopyLink,
   onDelete,
+  onShare,
 }: {
   node: TreeNode | null;
   writable: boolean;
+  /** Share with people: for an item of the person's own Private only (null elsewhere). */
+  onShare?: (node: TreeNode) => (() => void) | null;
   onOpen: (node: TreeNode) => void;
   onOpenInDesign: (node: TreeNode) => void;
   onNewPage: (node: TreeNode | null) => void;
@@ -964,6 +985,7 @@ function ExplorerMenu({
           <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
           Copy link
         </DropdownMenuItem>
+        <ShareMenuItem share={node ? (onShare?.(node) ?? null) : null} />
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
           <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
@@ -1006,6 +1028,7 @@ function ExplorerMenu({
       </DropdownMenuItem>
       {node && !isRoot ? (
         <>
+          <ShareMenuItem share={onShare?.(node) ?? null} />
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
             <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
@@ -1021,6 +1044,17 @@ function ExplorerMenu({
         </>
       ) : null}
     </>
+  );
+}
+
+/** "Share…": an item of the person's own Private, with people (contracts/person-shares.md). */
+function ShareMenuItem({ share }: { share: (() => void) | null }) {
+  if (!share) return null;
+  return (
+    <DropdownMenuItem onClick={share}>
+      <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.5} />
+      Share…
+    </DropdownMenuItem>
   );
 }
 

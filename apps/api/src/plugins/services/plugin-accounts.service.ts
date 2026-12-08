@@ -295,7 +295,7 @@ export class PluginAccountsService {
     }));
   }
 
-  private summary(account: AccountRow, abilities: readonly AbilityView[]): PluginView['rules'] {
+  summary(account: AccountRow, abilities: readonly AbilityView[]): PluginView['rules'] {
     const { headline } = abilitiesOf(account.provider);
     const writes = abilities.filter((ability) => ability.effect === 'write');
     return {

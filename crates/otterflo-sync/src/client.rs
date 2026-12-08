@@ -305,17 +305,36 @@ impl Client {
 
     /// Every node the token can list, and the cursor they were read at.
     pub async fn tree(&self) -> Result<TreeResponse, Failure> {
-        self.json(Request::get("/v1/tree".into()).timeout(Duration::from_secs(300)))
-            .await
+        let mut tree: TreeResponse = self
+            .json(Request::get("/v1/tree".into()).timeout(Duration::from_secs(300)))
+            .await?;
+        self.place(&mut tree.nodes);
+        Ok(tree)
+    }
+
+    /// Items shared with the person go into the "Shared with you" folder (`shared.rs`), under
+    /// their names for this person: every node the engine gets passes through here.
+    fn place(&self, nodes: &mut [Node]) {
+        if let Some(items) = self.tokens.items() {
+            items.place_all(nodes);
+        }
+    }
+
+    fn placed(&self, mut node: Node) -> Node {
+        self.place(std::slice::from_mut(&mut node));
+        node
     }
 
     /// Nodes created or changed after `cursor`, and the ids removed.
     pub async fn tree_since(&self, cursor: &str) -> Result<TreeResponse, Failure> {
-        self.json(
-            Request::get(format!("/v1/tree?since={}", encode(cursor)))
-                .timeout(Duration::from_secs(300)),
-        )
-        .await
+        let mut tree: TreeResponse = self
+            .json(
+                Request::get(format!("/v1/tree?since={}", encode(cursor)))
+                    .timeout(Duration::from_secs(300)),
+            )
+            .await?;
+        self.place(&mut tree.nodes);
+        Ok(tree)
     }
 
     /// What is directly in a folder, or the team folders with `under = None`.
@@ -324,8 +343,11 @@ impl Client {
             Some(id) => format!("/v1/tree?under={}&depth=1", encode(id)),
             None => "/v1/tree?depth=1".to_string(),
         };
-        self.json(Request::get(path).timeout(Duration::from_secs(120)))
-            .await
+        let mut listing: TreeListing = self
+            .json(Request::get(path).timeout(Duration::from_secs(120)))
+            .await?;
+        self.place(&mut listing.nodes);
+        Ok(listing)
     }
 
     /// The journal position now, cheaply.
@@ -337,8 +359,10 @@ impl Client {
     }
 
     pub async fn node(&self, id: &str) -> Result<Node, Failure> {
-        self.json(Request::get(format!("/v1/nodes/{}", encode(id))))
-            .await
+        let node = self
+            .json(Request::get(format!("/v1/nodes/{}", encode(id))))
+            .await?;
+        Ok(self.placed(node))
     }
 
     /// The node at a storage path, if there is one.
@@ -347,7 +371,7 @@ impl Client {
             .json(Request::get(format!("/v1/resolve?path={}", encode(path))))
             .await
         {
-            Ok(node) => Ok(Some(node)),
+            Ok(node) => Ok(Some(self.placed(node))),
             Err(failure) if failure.status() == Some(404) => Ok(None),
             Err(failure) => Err(failure),
         }
@@ -388,13 +412,15 @@ impl Client {
         if let Some(ticket) = move_ticket {
             body["moveTicket"] = json!(ticket);
         }
-        self.json(Request::write(
-            Method::PATCH,
-            format!("/v1/nodes/{}", encode(id)),
-            Body::Json(body),
-            agent,
-        ))
-        .await
+        let node = self
+            .json(Request::write(
+                Method::PATCH,
+                format!("/v1/nodes/{}", encode(id)),
+                Body::Json(body),
+                agent,
+            ))
+            .await?;
+        Ok(self.placed(node))
     }
 
     /// Soft-deletes a node and everything in it.
@@ -475,16 +501,19 @@ impl Client {
         commit: &CommitRequest,
         agent: Option<&str>,
     ) -> Result<CommitResult, Failure> {
-        self.json(
-            Request::write(
-                Method::POST,
-                "/v1/commit".into(),
-                Body::Json(commit.to_json()),
-                agent,
+        let mut result: CommitResult = self
+            .json(
+                Request::write(
+                    Method::POST,
+                    "/v1/commit".into(),
+                    Body::Json(commit.to_json()),
+                    agent,
+                )
+                .timeout(Duration::from_secs(11 * 60)),
             )
-            .timeout(Duration::from_secs(11 * 60)),
-        )
-        .await
+            .await?;
+        self.place(std::slice::from_mut(&mut result.node));
+        Ok(result)
     }
 }
 

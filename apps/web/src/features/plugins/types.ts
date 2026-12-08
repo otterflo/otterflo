@@ -453,3 +453,50 @@ export interface PluginRequest {
   connectedAt: string | null;
   doneAt: string | null;
 }
+
+// Teamspace plugins (contracts/plugins.md, "Teamspace plugins") ------------------------------------
+
+/** How a team uses a provider: one workspace account, or every member's own. */
+export type TeamPluginMode = "shared" | "each_person";
+
+export interface TeamPluginPerson {
+  userId: string;
+  name: string;
+}
+
+export interface TeamPlugin {
+  provider: string;
+  providerName: string;
+  group: PluginGroup;
+  mode: TeamPluginMode;
+  /** The catalog's `available`: a gray card when false. */
+  available: boolean;
+  /** `each_person` only: the caller's own account of it. */
+  yourStatus: { status: "connected" | "needs_reconnect" | "not_connected"; accountId: string | null; handle: string | null } | null;
+  /** `each_person` only: the team's members with their own account of it. */
+  connectedCount: number | null;
+  memberCount: number;
+  connectedMembers: TeamPluginPerson[];
+  rules: PluginRuleSummary;
+  /** Workspace accounts of the provider the team uses (`folder` null: every folder of the team). */
+  accounts: Array<{ id: string; handle: string; status: string; folder: string | null; connectedBy: TeamPluginPerson | null }>;
+  connectedBy: TeamPluginPerson | null;
+  setBy: TeamPluginPerson | null;
+  setAt: string | null;
+}
+
+/** A team's each-person provider the caller hasn't connected. */
+export interface TeamPluginNudge {
+  provider: string;
+  providerName: string;
+  teamId: string;
+  teamName: string;
+}
+
+export interface TeamPlugins {
+  teamId: string;
+  memberCount: number;
+  canManage: boolean;
+  plugins: TeamPlugin[];
+  nudges: TeamPluginNudge[];
+}

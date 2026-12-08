@@ -2335,3 +2335,62 @@ async fn pongs_count_against_a_rate() {
     assert_eq!(alex.json("error").await["code"], "rate_limited");
     assert_eq!(alex.close_code().await, 4429);
 }
+
+/// A page of a private root shared with someone (contracts/person-shares.md): a view share joins
+/// read only, an edit share joins to write, and the rest of the root isn't there for them.
+#[tokio::test]
+async fn shared_items_join_at_their_level() {
+    let (app, addr) = start(fast()).await;
+    let mine = uuid::Builder::from_custom_bytes(*Uuid::new_v4().as_bytes()).into_uuid();
+    let made = app
+        .internal(
+            Method::POST,
+            &format!("/internal/v1/workspaces/{}/roots", app.workspace_id),
+            json!({ "rootId": mine, "name": "My files", "private": true }),
+        )
+        .await;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.text());
+    let owner = app.token_for(mine, ALL);
+    let pitch = id(&app.folder(&owner, mine, "Pitch").await["id"]);
+    let notes = id(&app
+        .upload(&owner, pitch, "Notes.md", Some("text/markdown"), b"Hello")
+        .await["node"]["id"]);
+    let secret = id(&app
+        .upload(&owner, mine, "Secret.md", Some("text/markdown"), b"Hidden")
+        .await["node"]["id"]);
+    let shared = |user: &str, name: &str, actions: &[&str]| {
+        let mut spec = app.spec();
+        spec.user_id = user.into();
+        spec.name = name.into();
+        spec.roots = Default::default();
+        spec.items =
+            Some(json!([{ "node": pitch, "root": mine, "actions": actions, "as": "Pitch" }]));
+        app.signer.mint(&spec).unwrap()
+    };
+
+    let mut viewer = Client::connect(
+        addr,
+        &shared("u_dana", "Dana Brooks", READ),
+        "tab-dana-1",
+        view(None),
+    )
+    .await;
+    let room = viewer.join(notes, "page").await;
+    assert_eq!(room["readOnly"], true);
+
+    let mut editor = Client::connect(
+        addr,
+        &shared("u_casey", "Casey Foster", ALL),
+        "tab-casey-1",
+        view(None),
+    )
+    .await;
+    let room = editor.join(notes, "page").await;
+    assert_eq!(room["readOnly"], false);
+
+    // The rest of the root isn't there for them.
+    viewer
+        .send(json!({ "t": "join", "node": secret, "kind": "page", "body": "whole" }))
+        .await;
+    assert_eq!(viewer.error().await["code"], "not_found");
+}
