@@ -140,3 +140,16 @@ export function useShareChanges(workspaceId: string) {
     stop: useMutation({ mutationFn: (nodeId: string) => sharesApi.stop(workspaceId, nodeId), onSettled: settle }),
   };
 }
+
+/**
+ * The people a move ends sharing with: everyone `node`, or anything inside it, is shared with,
+ * once each. `isInside(itemId)` says whether a shared item is the node or inside it.
+ */
+export function peopleLosingShare(items: readonly SharedByMe[] | undefined, isInside: (itemId: string) => boolean): SharePerson[] {
+  const people = new Map<string, SharePerson>();
+  for (const item of items ?? []) {
+    if (!isInside(item.nodeId)) continue;
+    for (const person of item.people) if (!people.has(person.userId)) people.set(person.userId, person);
+  }
+  return [...people.values()];
+}

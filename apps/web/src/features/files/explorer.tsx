@@ -90,7 +90,7 @@ import { fromChatsStorage, FromChatsRows, MyFilesSquare } from "./from-chats";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot } from "./my-files";
 import { ShareItemDialog } from "./share-item-dialog";
 import { TreeShared } from "./shared-with-you";
-import { sharedByMeQuery, sharedPeopleByNode } from "./shares";
+import { peopleLosingShare, sharedByMeQuery, sharedPeopleByNode } from "./shares";
 import { copyToFiles } from "@/features/chats/chat-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
@@ -99,6 +99,12 @@ const NODE_DRAG_TYPE = "application/x-otterflo-node";
  * A link that opens a node in Files, where it was copied (contracts/web-addresses.md): a file, or
  * a design in its editor, `/w/{ws}/files/{name}-{id}`.
  */
+/** Whether `nodeId` is inside the folder `folderId` (at any depth). */
+function isInside(state: Parameters<typeof getNode>[0], nodeId: string, folderId: string): boolean {
+  for (let node = getNode(state, nodeId); node?.parentId; node = getNode(state, node.parentId)) if (node.parentId === folderId) return true;
+  return false;
+}
+
 export function fileLink(workspaceSlug: string, node: FileRef): string {
   return urlIn(workspaceSlug, at.file(node));
 }
@@ -160,6 +166,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<TreeNode | null>(null);
+  const [confirmMove, setConfirmMove] = useState<{ nodeId: string; folderId: string; name: string; people: number; team: string } | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
   const uploadTarget = useRef<string | null>(null);
@@ -483,6 +490,16 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         toast.error(problem);
         return;
       }
+      // Out of Private into a teamspace: that ends its sharing, so ask first (contracts/person-shares.md).
+      const draggedNode = getNode(state, dragged);
+      const target = getNode(state, folderId);
+      if (draggedNode && target && draggedNode.rootId !== target.rootId && isMyFilesRoot({ id: draggedNode.rootId, parentId: null })) {
+        const people = peopleLosingShare(sharedByMe.data, (itemId) => itemId === dragged || isInside(state, itemId, dragged));
+        if (people.length) {
+          setConfirmMove({ nodeId: dragged, folderId, name: displayName(draggedNode, state), people: people.length, team: byRoot.get(target.rootId)?.name ?? getNode(state, target.rootId)?.name ?? "the teamspace" });
+          return;
+        }
+      }
       void actions.move(dragged, folderId);
       return;
     }
@@ -695,6 +712,28 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         }}
       />
 
+      <AlertDialog open={confirmMove !== null} onOpenChange={(open) => !open && setConfirmMove(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Move “{confirmMove?.name}” into {confirmMove?.team}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This ends sharing with {confirmMove?.people === 1 ? "1 person" : `${confirmMove?.people ?? 0} people`}. They'll get access only if they're in {confirmMove?.team}.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                const move = confirmMove;
+                setConfirmMove(null);
+                if (move) void actions.move(move.nodeId, move.folderId);
+              }}
+            >
+              Move
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <DeleteDialog
         node={confirmDelete}
         label={confirmDelete ? displayName(confirmDelete, state) : ""}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createSharesApi, itemSetKey, sharedByText, sharedPeopleByNode, sharedWithText } from "../shares";
+import { createSharesApi, itemSetKey, peopleLosingShare, sharedByText, sharedPeopleByNode, sharedWithText } from "../shares";
 
 const person = (name: string) => ({ shareId: name, userId: name, name, image: null, level: "view" as const, sharedAt: "2026-12-08T10:00:00.000Z" });
 
@@ -40,5 +40,19 @@ describe("sharing a private item with people (contracts/person-shares.md)", () =
     expect(itemSetKey([a])).not.toBe(itemSetKey([a, b]));
     expect(itemSetKey([a])).not.toBe(itemSetKey([{ ...a, level: "edit" }]));
     expect(sharedPeopleByNode([{ nodeId: "n1", people: [person("Sam Taylor")] }]).get("n1")).toHaveLength(1);
+  });
+});
+
+describe("peopleLosingShare", () => {
+  const items = [
+    { nodeId: "doc", people: [person("sam"), person("dana")] },
+    { nodeId: "inside", people: [person("sam")] },
+    { nodeId: "elsewhere", people: [person("jordan")] },
+  ] as unknown as Parameters<typeof peopleLosingShare>[0];
+
+  it("counts each person once, for the item and what's inside it", () => {
+    const inside = new Set(["doc", "inside"]);
+    expect(peopleLosingShare(items, (id) => inside.has(id)).map((p) => p.userId)).toEqual(["sam", "dana"]);
+    expect(peopleLosingShare(items, () => false)).toEqual([]);
   });
 });
