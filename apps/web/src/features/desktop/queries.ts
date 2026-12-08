@@ -13,6 +13,7 @@ import {
   type DesktopChange,
   type DesktopDrive,
   type DesktopFolders,
+  type DesktopPlatform,
   type DesktopUpdates,
   type DriveSyncStatus,
   type FolderPlan,
@@ -24,6 +25,7 @@ import {
 } from "./bridge";
 import { driveRepos } from "./folder";
 import { macRunsBusy } from "./mac-runs";
+import { desktopPlatform, guessPlatform } from "./platform";
 
 export const desktopKeys = {
   all: ["desktop"] as const,
@@ -41,6 +43,8 @@ export const desktopKeys = {
   macRunsAll: ["desktop", "mac-runs"] as const,
   macRuns: (userId: string, workspaceId: string) => ["desktop", "mac-runs", userId, workspaceId] as const,
   updates: ["desktop", "updates"] as const,
+  /** The computer the app runs on: read once, it never changes. */
+  platform: ["desktop", "platform"] as const,
 };
 
 /** Which queries an app change makes stale. */
@@ -62,6 +66,24 @@ export function staleKeys(change: DesktopChange): (readonly string[])[] {
     case "notification":
       return [];
   }
+}
+
+/**
+ * The computer the app runs on (`platform()`): macOS, Windows or Linux, whether a workspace can be
+ * a drive, and its file manager. Read once. Until the app answers, the window's own browser says
+ * (`guessPlatform`), so nothing flips on Windows; apps from before it are the Mac. Safe in a
+ * browser, where it is the browser's guess.
+ */
+export function useDesktopPlatform(): DesktopPlatform {
+  const bridge = desktopBridge();
+  const query = useQuery<DesktopPlatform>({
+    queryKey: desktopKeys.platform,
+    queryFn: () => desktopPlatform(bridge),
+    enabled: bridge !== null,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: Number.POSITIVE_INFINITY,
+  });
+  return query.data ?? guessPlatform(globalThis.navigator);
 }
 
 /** The bridge, which every desktop-only screen can count on. */
@@ -145,7 +167,7 @@ export function useDesktopUpdates(shell: OtterfloDesktopShell | null) {
 }
 
 /**
- * D19: "Run my tasks on this Mac" for this account's workspace. Null data when the app is older
+ * D19: "Run my tasks on this computer" for this account's workspace. Null data when the app is older
  * than the feature: the card then doesn't show.
  */
 export function useMacRuns(workspaceId: string, userId: string) {

@@ -4,6 +4,7 @@ import { HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { isDesktop } from "@/features/desktop/bridge";
+import { useDesktopPlatform } from "@/features/desktop/queries";
 import { useCommandPalette } from "./command-palette-state";
 import { LayoutControls } from "./layout-controls";
 
@@ -16,12 +17,14 @@ import { LayoutControls } from "./layout-controls";
  * (W75, ./account-menu).
  */
 export function TitleBar() {
-  // In the Otterflo app (D11) the Mac's traffic lights sit at the left, and the bar moves the window.
+  // In the Otterflo app (D11) the bar moves the window; on the Mac its traffic lights sit at the left.
   const desktop = isDesktop();
+  const platform = useDesktopPlatform();
+  const lights = desktop && platform.os === "macos";
   return (
     <header
       data-tauri-drag-region={desktop ? "deep" : undefined}
-      className={cn("flex h-[38px] shrink-0 items-center border-b border-border bg-sidebar pr-2.5", desktop ? "pl-[86px] select-none" : "pl-5")}
+      className={cn("flex h-[38px] shrink-0 items-center border-b border-border bg-sidebar pr-2.5", desktop && "select-none", lights ? "pl-[86px]" : "pl-5")}
     >
       <div className="flex min-w-0 flex-1 items-center">
         <OtterMark size={20} title="Otterflo" />

@@ -9,7 +9,7 @@ interface ImportMetaEnv {
   readonly VITE_DOWNLOADS_URL?: string;
   /** The live view: `on` (default), `off`, or `fake` for an in-tab live server in development. */
   readonly VITE_LIVE?: string;
-  /** Where "Get the Mac app" goes. Default: the latest release's DMG (features/desktop/mac-app.ts). */
+  /** Where "Get the Mac app" goes. Default: the latest release's DMG (features/desktop/mac-app.ts). Windows and Linux use the release addresses. */
   readonly VITE_MAC_APP_URL?: string;
 }
 

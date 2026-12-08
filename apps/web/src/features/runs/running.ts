@@ -256,7 +256,7 @@ export function costLabel(usd: number | null | undefined): string | null {
 /** Where it runs: "Otterflo cloud", "Alex's MacBook Pro", a server's or runner's name. */
 export function placeLabel(place: ActiveRunEntry["place"]): string {
   if (place.kind === "cloud") return place.name || "Otterflo cloud";
-  return place.name || (place.kind === "mac" ? "A Mac" : place.kind === "machine" ? "Your cloud machine" : "A server");
+  return place.name || (place.kind === "mac" ? "A computer" : place.kind === "machine" ? "Your cloud machine" : "A server");
 }
 
 /** Where a row leads: a chat to its chat, a task to its task, anything else to the run sheet. */

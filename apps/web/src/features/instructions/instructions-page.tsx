@@ -25,7 +25,7 @@ export function InstructionsPage() {
   return (
     <SettingsPage
       title="Agent instructions"
-      description="What every agent reads before it works here: in Otterflo's runs, in your own terminal and on your Mac."
+      description="What every agent reads before it works here: in Otterflo's runs, in your own terminal and on your computer."
     >
       {layers.isError ? <LoadError error={layers.error} onRetry={() => void layers.refetch()} /> : null}
       <SettingsSection title="Instructions for every agent" aside={manage ? "Owners and admins change them" : "Owners and admins change them; suggest a change for their approval"}>

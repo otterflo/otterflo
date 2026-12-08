@@ -1,7 +1,7 @@
 /**
  * The desktop app's bridge, `window.otterfloDesktop` (contracts/desktop.md, "The bridge"). The
- * Otterflo app for macOS defines it in pages from its configured address; in a browser it is
- * missing, and the desktop-only pages and menus never show.
+ * Otterflo app for macOS, Windows and Linux defines it in pages from its configured address; in a
+ * browser it is missing, and the desktop-only pages and menus never show.
  */
 import type { KeepAwake } from "@/features/run-locations/types";
 import type { WorkspaceRole } from "@/lib/api/types";
@@ -35,16 +35,16 @@ export interface DesktopDrive {
   workspace: DesktopWorkspace;
   /** The name in Finder, with the email when two signed-in accounts share a workspace name. */
   name: string;
-  /** On this Mac, as a drive or a workspace folder. */
+  /** On this computer, as a drive or a workspace folder. */
   on: boolean;
-  /** How it is on this Mac: a drive in Finder or a workspace folder (D18a). Older apps leave it out. */
+  /** How it is on this computer: a drive in Finder or a workspace folder (D18a). Older apps leave it out. */
   mode?: FolderMode | null;
   /** `/Users/alex/Otterflo/Acme Software`, or the workspace folder. */
   path: string | null;
   /** `~/Otterflo/Acme Software`. */
   displayPath: string | null;
   keepOnThisMac: boolean;
-  /** Folders kept on this Mac inside it. */
+  /** Folders kept on this computer inside it. */
   kept: string[];
   /** Bytes downloaded here. */
   onThisMac: number | null;
@@ -64,14 +64,14 @@ export interface ClaudeCodeStatus {
   openWith: OpenApp;
   /** Drive ids connected to Claude Code. */
   connected: string[];
-  /** This Mac's name: keys are "Claude Code on <device>". */
+  /** This computer's name: keys are "Claude Code on <device>". */
   device: string;
 }
 
 export interface SyncConflict {
   /** Inside the drive: `/Sales/pricing-faq.md`. */
   path: string;
-  /** This Mac's version, saved beside it: `/Sales/pricing-faq (Alex's Mac).md`. */
+  /** This computer's version, saved beside it: `/Sales/pricing-faq (Alex's Mac).md`. */
   copy: string;
   at: string | null;
 }
@@ -92,7 +92,7 @@ export interface DriveSyncStatus {
   pending: number;
   conflicts: SyncConflict[];
   spaceUsed: number | null;
-  /** Today's edits by Claude Code on this Mac (D14). */
+  /** Today's edits by Claude Code on this computer (D14). */
   claudeCodeEdits: ClaudeCodeFileEdits[];
   /**
    * A drive's repos, as D18b's repo rows: each cloned outside the drive and linked in at its path
@@ -113,7 +113,7 @@ export interface AccountOption {
   userId?: string;
 }
 
-/** How a workspace lives on this Mac (contracts/desktop.md, "Two modes, one per workspace"). */
+/** How a workspace lives on this computer (contracts/desktop.md, "Two modes, one per workspace"). */
 export type FolderMode = "drive" | "folder";
 
 /** Whether a folder can be the workspace's, and if not, why in one sentence. */
@@ -181,7 +181,7 @@ export interface FolderRow {
   /** 0 to 1 while cloning. */
   progress: number | null;
   message: string | null;
-  /** A team folder's bytes on this Mac, once counted. Older apps leave it out. */
+  /** A team folder's bytes on this computer, once counted. Older apps leave it out. */
   bytes?: number | null;
   /** A team folder holds a repo folder or a git checkout: its files never go to the Trash. */
   repoInside?: boolean;
@@ -191,7 +191,7 @@ export interface FolderRow {
   linked?: boolean;
 }
 
-/** D18b: a workspace folder on this Mac. */
+/** D18b: a workspace folder on this computer. */
 export interface FolderStatus {
   driveId: string;
   path: string;
@@ -207,7 +207,7 @@ export interface FolderStatus {
 /** Workspace folders on the bridge. Apps from before them don't have these. */
 export interface DesktopFolders {
   folderPlan(workspaceId: string, path?: string | null, options?: AccountOption): Promise<FolderPlan>;
-  /** The macOS folder picker; the folder picked, or null. */
+  /** The computer's folder picker; the folder picked, or null. */
   chooseFolder(path?: string | null): Promise<string | null>;
   /** Starts the folder at `path` (`replaceDrive` turns the drive off first), or stops it (`null`; the files stay). */
   setFolder(workspaceId: string, path: string | null, options?: AccountOption & { replaceDrive?: boolean }): Promise<void>;
@@ -221,13 +221,29 @@ export interface DesktopFolders {
    * first; with `trash`, its files here then go to the Trash (refused with `repo_inside`).
    */
   setLeftOut(workspaceId: string, path: string, leftOut: boolean, options?: AccountOption & { trash?: boolean }): Promise<void>;
-  /** A Terminal window at a drive's or a folder's path. */
+  /** A terminal at a drive's or a folder's path: Terminal on the Mac, Windows Terminal or PowerShell on Windows, the default terminal on Linux. */
   openTerminal(path: string): Promise<void>;
 }
 
+/** The computer the app runs on (contracts/desktop.md, "The bridge": `platform()`). */
+export type DesktopOs = "macos" | "windows" | "linux";
+
+export type DesktopArch = "aarch64" | "x86_64";
+
+export interface DesktopPlatform {
+  os: DesktopOs;
+  arch: DesktopArch;
+  /** A workspace can be a drive (File Provider): macOS only. Elsewhere only workspace folders. */
+  drives: boolean;
+  /** "Finder", "File Explorer", "Files": where Show in … opens. */
+  fileManager: string;
+}
+
 export interface OtterfloDesktop {
+  /** The computer the app runs on. Apps from before Windows and Linux have none: they are the Mac (`./platform.ts`). */
+  platform?(): Promise<DesktopPlatform>;
   /**
-   * Shows a macOS notification from the app (contracts/desktop.md, "The bridge"); the same `id`
+   * Shows a notification from the app (contracts/desktop.md, "The bridge"); the same `id`
    * replaces the one showing. Clicking it sends `notification` with its `id`. Apps from before
    * 2026-12-06 have none.
    */
@@ -243,36 +259,37 @@ export interface OtterfloDesktop {
   drives(): Promise<DesktopDrive[]>;
   setDrive(workspaceId: string, on: boolean, options?: AccountOption): Promise<void>;
   keepOnThisMac(path: string, on: boolean): Promise<void>;
+  /** Opens the computer's file manager at `path` (Finder, File Explorer, Files); the name is the Mac's. */
   revealInFinder(path: string): Promise<void>;
   claudeCode(options?: { checkAgain?: boolean }): Promise<ClaudeCodeStatus>;
   /** `labelEdits`: also add the hook that labels Claude Code's edits (the person said yes). */
   connect(workspaceId: string, options?: AccountOption & { labelEdits?: boolean }): Promise<void>;
   disconnect(workspaceId: string, options?: AccountOption): Promise<void>;
-  /** `app` left out: the one used last. */
+  /** `app` left out: the one used last. `iterm` is the Mac's only. */
   openIn(workspaceId: string, app?: OpenApp | null, options?: AccountOption): Promise<void>;
   syncStatus(options?: SyncStatusOptions): Promise<DriveSyncStatus[]>;
   pauseSync(on: boolean): Promise<void>;
 }
 
-/** D19's "If this Mac sleeps": ask to finish in the cloud, or wait for this Mac. */
+/** D19's "If this computer sleeps": ask to finish in the cloud, or wait for this computer. */
 export type WhenAway = "ask" | "wait";
 
 /** D19's card: off, waiting for the API's first answer, connected, out of reach, or refused. */
 export type MacRunsState = "off" | "connecting" | "online" | "offline" | "error";
 
 /**
- * "Run my tasks on this Mac" for one account's workspace (D19; contracts/desktop.md, "Run my
- * tasks on this Mac"): tasks and chats the person starts run here with their own Claude Code or
+ * "Run my tasks on this computer" for one account's workspace (D19; contracts/desktop.md, "Run my
+ * tasks on this computer"): tasks and chats the person starts run here with their own Claude Code or
  * Codex, and chats they type with their own Antigravity.
  */
 export interface MacRuns {
   on: boolean;
-  /** This Mac's runner id in the workspace, while it is on. */
+  /** This computer's runner id in the workspace, while it is on. */
   runnerId: string | null;
   /** "Alex's MacBook Pro": the name the web's pickers show. */
   name: string | null;
   whenAway: WhenAway;
-  /** "Keep this Mac awake for runs" (contracts/run-locations.md); apps from before it leave it out. */
+  /** "Keep this computer awake for runs" (contracts/run-locations.md); apps from before it leave it out. */
   keepAwake?: KeepAwake;
   /** The app holds its power assertion now. */
   keepingAwake?: boolean;
@@ -329,9 +346,9 @@ export interface MacAgentStatus {
   antigravity?: AntigravitySetup | null;
 }
 
-/** Antigravity on this Mac for this account (D19's Antigravity row; the person's Google sign-in in a profile of the app's own). */
+/** Antigravity on this computer for this account (D19's Antigravity row; the person's Google sign-in in a profile of the app's own). */
 export interface AntigravitySetup {
-  /** The person turned Antigravity on for this account on this Mac, after the notice. */
+  /** The person turned Antigravity on for this account on this computer, after the notice. */
   enabled: boolean;
   /** The person's own `agy` path, when they set one instead of the app's copy. */
   own: string | null;
@@ -375,13 +392,13 @@ export interface AdapterInstall {
   progress?: number | null;
 }
 
-/** Run my tasks on this Mac on the bridge (D19). Apps from before it don't have these. */
+/** Run my tasks on this computer on the bridge (D19). Apps from before it don't have these. */
 export interface DesktopMacRuns {
   macRuns(workspaceId: string, options?: AccountOption): Promise<MacRuns>;
   /** Turns it on or off. Refusals: `not_a_drive`, `claude_not_found`, `adapter_not_found`, `signed_out`, `network`, `failed`. */
   setMacRuns(workspaceId: string, on: boolean, options?: AccountOption): Promise<MacRuns>;
   setWhenAway(workspaceId: string, whenAway: WhenAway, options?: AccountOption): Promise<MacRuns>;
-  /** "Keep this Mac awake for runs": kept on this Mac and sent as `PATCH /v1/runners/:id { keepAwake }`. Apps from before it don't have it. */
+  /** "Keep this computer awake for runs": kept on this computer and sent as `PATCH /v1/runners/:id { keepAwake }`. Apps from before it don't have it. */
   setKeepAwake?(workspaceId: string, keepAwake: KeepAwake, options?: AccountOption): Promise<MacRuns>;
   /**
    * Installs Claude Code's ACP adapter, pinned, into the app's own folder, and resolves with
@@ -511,7 +528,7 @@ export function desktopFolders(bridge: OtterfloDesktop | null = desktopBridge())
 
 const MAC_RUNS_METHODS: readonly (keyof DesktopMacRuns)[] = ["macRuns", "setMacRuns", "setWhenAway"];
 
-/** The bridge's Run my tasks on this Mac methods, or null when this app has none (or in a browser). */
+/** The bridge's Run my tasks on this computer methods, or null when this app has none (or in a browser). */
 export function desktopMacRuns(bridge: OtterfloDesktop | null = desktopBridge()): (OtterfloDesktop & DesktopMacRuns) | null {
   if (!bridge) return null;
   const has = MAC_RUNS_METHODS.every((method) => typeof (bridge as unknown as Record<string, unknown>)[method] === "function");

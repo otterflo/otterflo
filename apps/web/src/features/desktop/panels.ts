@@ -1,5 +1,5 @@
 /**
- * Which desktop view is open in the workbench: "Changes from this Mac" in the chat column (D14)
+ * Which desktop view is open in the workbench: "Changes from this computer" in the chat column (D14)
  * and the conflict dialog (D15). One small store, so the status bar, the menu bar extra's
  * "Resolve" and the panels agree.
  */

@@ -2,7 +2,8 @@
  * Words and numbers for the desktop pages: sizes, dates, sync states and what Claude Code runs.
  * Framework-free.
  */
-import type { ClaudeCodeStatus, DesktopDrive, DriveSyncStatus, OpenApp, SyncState } from "./bridge";
+import type { ClaudeCodeStatus, DesktopDrive, DesktopOs, DriveSyncStatus, OpenApp, SyncState } from "./bridge";
+import { isWindowsPath } from "./platform";
 
 /** 1.4 GB, 640 MB, 12 MB, 4 KB, 0 KB: one decimal under 10, in powers of 1000 as Finder counts. */
 export function formatBytes(bytes: number | null | undefined): string {
@@ -18,7 +19,7 @@ export function formatBytes(bytes: number | null | undefined): string {
   return `${shown} ${units[unit]}`;
 }
 
-/** "Nov 25", from an RFC 3339 date, in the Mac's time zone. */
+/** "Nov 25", from an RFC 3339 date, in the computer's time zone. */
 export function shortDate(iso: string | null | undefined): string {
   if (!iso) return "";
   const date = new Date(iso);
@@ -46,13 +47,22 @@ export const OPEN_APPS: readonly { id: OpenApp; label: string; note?: string }[]
   { id: "cursor", label: "Cursor", note: "its terminal" },
 ];
 
+/** The apps Open in Claude Code offers on this computer: iTerm is the Mac's only. */
+export function openApps(os: DesktopOs): readonly { id: OpenApp; label: string; note?: string }[] {
+  return os === "macos" ? OPEN_APPS : OPEN_APPS.filter((app) => app.id !== "iterm");
+}
+
 /** A path quoted for the shell the way the app does: `'…'`, with `'` as `'\''`. */
 export function shellQuote(value: string): string {
   return /^[A-Za-z0-9_./~@%+=:,-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`;
 }
 
-/** "cd ~/Otterflo/Acme && claude": what Terminal and iTerm run in the drive (D13). */
+/**
+ * "cd ~/Otterflo/Acme && claude": what Terminal and iTerm run in the drive (D13). A Windows path
+ * is PowerShell's: `cd "C:\Users\alex\Otterflo\acme"; claude`.
+ */
 export function claudeCommand(displayPath: string): string {
+  if (isWindowsPath(displayPath)) return `cd "${displayPath.replace(/"/g, '`"')}"; claude`;
   // `~/` stays unquoted so the shell expands it; the rest is quoted when it needs to be.
   const home = displayPath.startsWith("~/") ? "~/" : "";
   const rest = home ? displayPath.slice(2) : displayPath;
@@ -104,7 +114,7 @@ export function drivesByAccount(drives: readonly DesktopDrive[]): { userId: stri
   return groups;
 }
 
-/** The space bar of D17: each drive's share of what's on this Mac. */
+/** The space bar of D17: each drive's share of what's on this computer. */
 export function spaceShares(drives: readonly DesktopDrive[]): { onThisMac: number; total: number; parts: { drive: DesktopDrive; bytes: number }[] } {
   const on = drives.filter((drive) => drive.on);
   const parts = on.map((drive) => ({ drive, bytes: drive.onThisMac ?? 0 })).filter((part) => part.bytes > 0);

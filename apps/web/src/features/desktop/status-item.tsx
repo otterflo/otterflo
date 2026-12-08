@@ -7,7 +7,8 @@ import { bridgeErrorMessage, desktopBridge, isDesktop } from "./bridge";
 import { ClaudeCodeMark } from "./claude-code-actions";
 import { driveFor } from "./format";
 import { panels } from "./panels";
-import { useDesktopDrives, useSyncStatus } from "./queries";
+import { revealLabel } from "./platform";
+import { useDesktopDrives, useDesktopPlatform, useSyncStatus } from "./queries";
 
 /**
  * The status bar in the Otterflo app (D11): the drive's folder after the sync state
@@ -23,6 +24,7 @@ function DriveStatus() {
   const { me, workspace } = useActiveWorkspace();
   const drives = useDesktopDrives();
   const sync = useSyncStatus();
+  const platform = useDesktopPlatform();
   const drive = driveFor(drives.data, workspace.id, me.user.id);
   if (!drive?.on || !drive.displayPath) return null;
   const status = sync.data?.find((item) => item.driveId === drive.id);
@@ -45,7 +47,7 @@ function DriveStatus() {
           <span aria-hidden>·</span>
           <span className="font-mono">{drive.displayPath}</span>
         </TooltipTrigger>
-        <TooltipContent side="top">Show in Finder</TooltipContent>
+        <TooltipContent side="top">{revealLabel(platform)}</TooltipContent>
       </Tooltip>
       {conflicts > 0 ? (
         <StatusItem render={<button type="button" />} className="text-warning" onClick={panels.openConflict}>

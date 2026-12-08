@@ -15,7 +15,7 @@ import { panels, usePanels } from "./panels";
 import { useClaudeCode, useDesktopDrives, useSyncStatus } from "./queries";
 
 /**
- * The chat column, or in the Otterflo app "Changes from this Mac" (D14) while it is open: what the
+ * The chat column, or in the Otterflo app "Changes from this computer" (D14) while it is open: what the
  * person's own Claude Code changed in this drive today. Its edits then show in the editor like an
  * agent's, with Keep and Rewind (contracts/desktop.md, "Labeling Claude Code's edits").
  */
@@ -36,13 +36,13 @@ function ChangesFromThisMac({ activeFile, openFile }: ChatPanelProps) {
   const tree = useTreeState();
   const drive = driveFor(drives.data, workspace.id, me.user.id);
   const files = sync.data?.find((status) => status.driveId === drive?.id)?.claudeCodeEdits ?? [];
-  const device = claude.data?.device ?? "this Mac";
+  const device = claude.data?.device ?? "this computer";
   const person = firstName(me.user.name || me.user.email);
 
   return (
-    <section aria-label="Changes from this Mac" className="flex h-full min-h-0 flex-col">
+    <section aria-label="Changes from this computer" className="flex h-full min-h-0 flex-col">
       <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-4">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Changes from this Mac</h2>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Changes from this computer</h2>
         <span className="text-xs text-muted-foreground">Today</span>
         <Tooltip>
           <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Back to the chat" onClick={panels.closeChanges} />}>

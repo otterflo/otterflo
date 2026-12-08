@@ -38,8 +38,8 @@ describe("the pickers' places", () => {
   it("fills the order in with the agent's places, and grays Macs out for a chats-only task", () => {
     const choices = placeChoices(PLACES, order(MAC, "cloud"))!;
     expect(choices.order.map((one) => one.name)).toEqual(["Alex's MacBook Pro", "Otterflo cloud"]);
-    const blocked = placeChoices(PLACES, order(MAC, "cloud"), { blockMac: "Antigravity runs on your Mac only for chats you type yourself." })!;
-    expect(blocked.places[0]).toMatchObject({ state: "unavailable", reason: "Antigravity runs on your Mac only for chats you type yourself." });
+    const blocked = placeChoices(PLACES, order(MAC, "cloud"), { blockMac: "Antigravity runs on your computer only for chats you type yourself." })!;
+    expect(blocked.places[0]).toMatchObject({ state: "unavailable", reason: "Antigravity runs on your computer only for chats you type yourself." });
     expect(placeChoices(undefined, order("cloud"))).toBeNull();
   });
 

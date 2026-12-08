@@ -191,7 +191,7 @@ function DesktopSignIn({ request }: { request: DesktopSignInRequest }) {
             </span>
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="truncate text-sm font-semibold">{request.device}</span>
-              <span className="text-xs text-muted-foreground">Otterflo app for Mac</span>
+              <span className="text-xs text-muted-foreground">Otterflo desktop app</span>
             </div>
           </div>
         </div>

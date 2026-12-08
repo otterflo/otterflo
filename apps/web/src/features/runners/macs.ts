@@ -63,7 +63,7 @@ export interface MacReason {
 }
 
 /** The API's refusal of any start but a chat its person types, for a chats-only agent ("Where a run goes", check 0). */
-export const chatsOnlyText = (agentName: string) => `${agentName} runs on your Mac only for chats you type yourself.`;
+export const chatsOnlyText = (agentName: string) => `${agentName} runs on your computer only for chats you type yourself.`;
 
 /**
  * Why a chats-only agent (Antigravity) can't take this kind of run anywhere, or null: it runs
@@ -80,7 +80,7 @@ export function chatsOnlyReason(agent: { id?: string | null; name?: string | nul
  * Why the person's Mac can't take a run of this agent now (Claude Code when none is named), or
  * null when it can: the agent takes only chats there and this is a task (`kind`, a task when
  * not said), it never connected, the app there didn't find the agent, or it is asleep (W119:
- * "Alex's Mac is asleep. Open the lid to use it."). The API would take a run for an away Mac and
+ * "Alex's Mac is asleep. Wake it to use it."). The API would take a run for an away Mac and
  * keep it waiting; the picker doesn't offer one.
  */
 export function macReason(
@@ -95,7 +95,7 @@ export function macReason(
     return {
       kind: "never",
       short: "Hasn't connected yet",
-      full: `${name} hasn't connected yet. Turn on Run my tasks on this Mac in the Otterflo app there.`,
+      full: `${name} hasn't connected yet. Turn on Run my tasks on this computer in the Otterflo app there.`,
     };
   }
   const onMac = macAgentOf(agent?.id ?? MAC_AGENT_ID) ?? MAC_AGENTS[0]!;
@@ -111,7 +111,7 @@ export function macReason(
 }
 
 /** W119's line under an away Mac in the picker. */
-export const asleepText = (name: string) => `${name} is asleep. Open the lid to use it.`;
+export const asleepText = (name: string) => `${name} is asleep. Wake it to use it.`;
 
 /** "max" → "Max": the plan as Claude Code names it, with a capital. */
 export function planName(plan: string | null | undefined): string | null {
@@ -176,7 +176,7 @@ export function isMacRun(run: { sandbox?: RunSandboxRef | null } | null | undefi
 /** The Mac a run went to: its id, and the name it had when the run started ("Alex's Mac"). */
 export function macOfRun(run: { sandbox?: RunSandboxRef | null } | null | undefined): { runnerId: string | null; name: string } | null {
   if (!isMacRun(run)) return null;
-  return { runnerId: run!.sandbox!.runnerId ?? null, name: run!.sandbox!.name?.trim() || "their Mac" };
+  return { runnerId: run!.sandbox!.runnerId ?? null, name: run!.sandbox!.name?.trim() || "their computer" };
 }
 
 /** What a run on a Mac costs the workspace: nothing. It's the person's plan (W119). Claude Code's words. */

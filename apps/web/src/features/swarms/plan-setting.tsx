@@ -5,7 +5,7 @@ import { SettingsCard, SettingsRow, SettingsSection } from "@/features/settings/
 /*
  * "Agents my runs start may use my plan" (contracts/agent-swarms.md, "Plans"; the person's run
  * order, `helpersOnMyPlan`): off by default. On, an agent a run of theirs starts may use their own
- * plan only when they started that run themselves, it runs on the same Mac or cloud machine, and
+ * plan only when they started that run themselves, it runs on the same computer or cloud machine, and
  * they answer the start's card themselves. Shown once the run order carries the setting.
  */
 
@@ -24,7 +24,7 @@ export function HelpersOnMyPlanSetting({ order, saving, onChange }: { order: obj
         <SettingsRow
           label="Agents my runs start may use my plan"
           labelId="helpers-on-my-plan-label"
-          description="Only for runs you start yourself, on the same Mac or cloud machine, and each start asks you first."
+          description="Only for runs you start yourself, on the same computer or cloud machine, and each start asks you first."
           controlWidth="auto"
         >
           <Switch aria-labelledby="helpers-on-my-plan-label" checked={on} disabled={saving} onCheckedChange={(checked) => onChange(Boolean(checked))} />

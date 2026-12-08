@@ -59,7 +59,7 @@ export const billingLine = (place: { kind: PlaceKind; billing: PlaceBilling }, o
 };
 
 /** How a place's kind reads on a row: "Your Mac", "Your server", "Team server", "Otterflo cloud". */
-export const KIND_WORDS: Record<PlaceKind, string> = { mac: "Your Mac", server: "Your server", runner: "Team server", cloud: "Otterflo cloud", machine: "Your cloud machine" };
+export const KIND_WORDS: Record<PlaceKind, string> = { mac: "Your computer", server: "Your server", runner: "Team server", cloud: "Otterflo cloud", machine: "Your cloud machine" };
 
 const AWAY: Record<PlaceState, string> = {
   ready: "is ready",
@@ -158,7 +158,7 @@ export const WHEN_IT_COSTS_OPTIONS: ReadonlyArray<{ value: WhenItCosts; label: s
 ];
 
 export const WHEN_AWAY_OPTIONS: ReadonlyArray<{ value: WhenAway; label: string; detail: string }> = [
-  { value: "move", label: "Move it to the next place", detail: "A Mac run with repo changes asks first." },
+  { value: "move", label: "Move it to the next place", detail: "A run on a person’s own computer with repo changes asks first." },
   { value: "ask", label: "Ask me", detail: "A card in your Inbox asks first." },
   { value: "wait", label: "Wait for it", detail: "Up to a day." },
 ];

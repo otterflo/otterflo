@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { DesktopDrive, DriveSyncStatus } from "../bridge";
-import { changesLabel, claudeCommand, drivesByAccount, formatBytes, serverName, spaceShares, syncLine } from "../format";
+import { changesLabel, claudeCommand, drivesByAccount, formatBytes, openApps, serverName, spaceShares, syncLine } from "../format";
 import { staleKeys } from "../queries";
 
 const drive = (id: string, userId: string, on: boolean, onThisMac: number | null, total: number | null = onThisMac): DesktopDrive => ({
@@ -43,6 +43,16 @@ describe("desktop formatting", () => {
     expect(claudeCommand("~/Otterflo/Acme")).toBe("cd ~/Otterflo/Acme && claude");
     expect(claudeCommand("~/Otterflo/Alex's sandbox")).toBe("cd ~/'Otterflo/Alex'\\''s sandbox' && claude");
     expect(claudeCommand("/Volumes/Work/Acme Software")).toBe("cd '/Volumes/Work/Acme Software' && claude");
+  });
+
+  it("writes PowerShell's command for a Windows folder", () => {
+    expect(claudeCommand("C:\\Users\\alex\\Otterflo\\acme")).toBe('cd "C:\\Users\\alex\\Otterflo\\acme"; claude');
+  });
+
+  it("offers iTerm on the Mac only", () => {
+    expect(openApps("macos").map((app) => app.id)).toEqual(["terminal", "iterm", "vscode", "cursor"]);
+    expect(openApps("windows").map((app) => app.id)).toEqual(["terminal", "vscode", "cursor"]);
+    expect(openApps("linux").map((app) => app.id)).toEqual(["terminal", "vscode", "cursor"]);
   });
 
   it("names MCP servers as the app does", () => {
