@@ -55,7 +55,7 @@ export function TeamInstructionsSection({ workspaceId }: { workspaceId: string }
       {mine.map((team) => (
         <TeamRow key={team.id} workspaceId={workspaceId} team={team} onSuggest={setSuggesting} />
       ))}
-      {mine.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted-foreground">You aren't on a team yet.</p> : null}
+      {mine.length === 0 ? <p className="px-3.5 py-3 text-sm text-muted-foreground">You aren't in a teamspace yet.</p> : null}
       <SuggestDialog workspaceId={workspaceId} target={suggesting} onClose={() => setSuggesting(null)} />
     </div>
   );
@@ -104,7 +104,7 @@ function TeamRow({ workspaceId, team, onSuggest }: { workspaceId: string; team: 
           <span className="truncate text-xs text-muted-foreground">
             {file
               ? `Version ${file.version ?? 1}${file.updatedBy ? ` · ${authorLine({ name: file.updatedBy.name, agent: file.updatedBy.agent ?? null, device: file.updatedBy.device ?? null })}` : ""} · ${within(timeAgo(file.updatedAt))}`
-              : "No AGENTS.md yet: agents on this team read only the workspace's instructions and their own"}
+              : "No AGENTS.md yet: agents in this teamspace read only the workspace's instructions and their own"}
           </span>
         </div>
         {file ? (

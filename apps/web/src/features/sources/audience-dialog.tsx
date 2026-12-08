@@ -134,7 +134,7 @@ function AudienceForm({
           />
         </Field>
         <Field>
-          <FieldLabel id="audience-teams">Teams</FieldLabel>
+          <FieldLabel id="audience-teams">Teamspaces</FieldLabel>
           <div role="group" aria-labelledby="audience-teams" className="flex max-h-56 flex-col overflow-y-auto rounded-md border border-border">
             {teams.map((team) => {
               const checked = teamIds.includes(team.id);

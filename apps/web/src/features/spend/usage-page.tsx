@@ -314,9 +314,9 @@ function Note({ icon, children }: { icon: ReactNode; children: ReactNode }) {
 function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: readonly SettingsTeam[]; own: boolean; manager: boolean }) {
   const byId = new Map(teams.map((team) => [team.id, team]));
   return (
-    <section aria-label="By team" className="flex flex-col gap-2">
+    <section aria-label="By teamspace" className="flex flex-col gap-2">
       <div className="flex items-baseline gap-2 px-1">
-        <h2 className="text-sm font-semibold">By team</h2>
+        <h2 className="text-sm font-semibold">By teamspace</h2>
         <span className="truncate text-xs text-muted-foreground">{own ? "your runs, and each team's budget" : "against each team's budget"}</span>
         <span className="grow" />
         {manager ? (
@@ -349,7 +349,7 @@ function TeamsSection({ rows, teams, own, manager }: { rows: TeamRow[]; teams: r
                   label={`${row.team?.name ?? ""} budget`}
                 />
               ) : (
-                <span className="w-90 text-xs text-muted-foreground max-md:hidden">{row.team ? "No budget" : "Chats belong to no team"}</span>
+                <span className="w-90 text-xs text-muted-foreground max-md:hidden">{row.team ? "No budget" : "Chats belong to no teamspace"}</span>
               )}
               <span className="grow" />
               <span className="w-37.5 shrink-0 text-right text-sm tabular-nums">
@@ -647,7 +647,7 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
                     <span className="truncate">{run.team.name}</span>
                   </>
                 ) : (
-                  <span className="text-muted-foreground">No team</span>
+                  <span className="text-muted-foreground">No teamspace</span>
                 )}
               </span>
               <span role="cell" className="w-16 shrink-0 text-right text-sm font-medium tabular-nums">

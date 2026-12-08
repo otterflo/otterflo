@@ -44,7 +44,7 @@ export function DesignsPage() {
         <EmptyState
           icon={<HugeiconsIcon icon={ShapesIcon} strokeWidth={1.5} aria-hidden className="size-[18px]" />}
           title="No designs yet"
-          note="Designs you and your teams make show up here."
+          note="Designs you and your teamspaces make show up here."
           action={newDesign ? <Button size="sm" onClick={newDesign}>New design</Button> : undefined}
         />
       ) : (

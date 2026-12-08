@@ -238,7 +238,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
 
   function startRename(node: TreeNode) {
     if (node.parentId === null) {
-      toast("Rename team folders in Settings, under Teams.");
+      toast("Rename teamspaces in Settings, under Teamspaces.");
       return;
     }
     store.startEdit({ mode: "rename", nodeId: node.id });

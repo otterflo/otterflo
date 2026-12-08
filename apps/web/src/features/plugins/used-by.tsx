@@ -89,10 +89,10 @@ export function UsedByMenu({
     <DropdownMenu>
       <DropdownMenuTrigger render={trigger} />
       <DropdownMenuContent align={align} className="max-h-80 w-72">
-        {choices.length === 0 ? <div className="px-2 py-1.5 text-xs text-muted-foreground">No team folders yet</div> : null}
+        {choices.length === 0 ? <div className="px-2 py-1.5 text-xs text-muted-foreground">No teamspaces yet</div> : null}
         {teams.length ? (
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Teams</DropdownMenuLabel>
+            <DropdownMenuLabel>Teamspaces</DropdownMenuLabel>
             {teams.map(row)}
           </DropdownMenuGroup>
         ) : null}

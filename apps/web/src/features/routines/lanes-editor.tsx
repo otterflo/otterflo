@@ -136,7 +136,7 @@ function LaneRow({
           </SelectTrigger>
           <SelectContent className="min-w-56">
             <SelectGroup>
-              <SelectLabel>Team folders</SelectLabel>
+              <SelectLabel>Teamspaces</SelectLabel>
               {teams.map((entry) => (
                 <SelectItem key={entry.id} value={entry.id} disabled={entry.id !== lane.teamId && used.has(entry.id)}>
                   <TeamFolderSquare team={entry} size={16} />

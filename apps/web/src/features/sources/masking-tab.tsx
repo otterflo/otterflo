@@ -425,7 +425,7 @@ function RulesGrid({
                     <DropdownMenuItem disabled={index === rules.audiences.length - 1} onClick={() => saveOrder(moveAudience(rules.audiences, audience.id, 1))}>
                       Move down: less open
                     </DropdownMenuItem>
-                    <DropdownMenuItem onClick={() => onEdit(audience)}>Edit name and teams</DropdownMenuItem>
+                    <DropdownMenuItem onClick={() => onEdit(audience)}>Edit name and teamspaces</DropdownMenuItem>
                     <DropdownMenuSeparator />
                     <DropdownMenuItem variant="destructive" onClick={() => setRemoving(audience)}>
                       Remove audience

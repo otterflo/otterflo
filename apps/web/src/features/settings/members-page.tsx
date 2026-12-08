@@ -170,7 +170,7 @@ function MembersTable({
       <TableHeader>
         <TableRow className="hover:bg-transparent">
           <TableHead className={cn("pl-2 font-normal", showTeams && "w-[300px]")}>Name</TableHead>
-          {showTeams ? <TableHead className="px-0 font-normal">Teams</TableHead> : null}
+          {showTeams ? <TableHead className="px-0 font-normal">Teamspaces</TableHead> : null}
           <TableHead className="w-32 px-0 font-normal">Role</TableHead>
           {/* Kept, empty, until the API sends lastActiveAt: Role stays in line with the invitations below. */}
           <TableHead className="w-[120px] px-0 font-normal">{showLastActive ? "Last active" : null}</TableHead>

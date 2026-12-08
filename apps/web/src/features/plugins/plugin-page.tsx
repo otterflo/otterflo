@@ -467,9 +467,9 @@ export function StartRoutine({ starters, teamIds, accountId }: { starters: Start
         <span className="flex-1" />
         {choices.length ? (
           <Select value={teamId ?? undefined} onValueChange={(value) => setPicked(String(value))}>
-            <SelectTrigger size="sm" aria-label="Which team's routines" className="h-6 max-w-40 gap-1.5 text-xs">
+            <SelectTrigger size="sm" aria-label="Which teamspace's routines" className="h-6 max-w-40 gap-1.5 text-xs">
               <TaskTeamSquare team={team} size={14} />
-              <SelectValue>{team ? `${team.name}/routines` : "Pick a team"}</SelectValue>
+              <SelectValue>{team ? `${team.name}/routines` : "Pick a teamspace"}</SelectValue>
             </SelectTrigger>
             <SelectContent align="end">
               {choices.map((choice) => (

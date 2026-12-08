@@ -73,7 +73,7 @@ export const SETTINGS_NAV: readonly NavGroup[] = [
     items: [
       { page: "workspace", label: "General", icon: FilterHorizontalIcon },
       { page: "members", label: "Members", icon: UserMultipleIcon },
-      { page: "teams", label: "Teams", icon: Folder01Icon },
+      { page: "teams", label: "Teamspaces", icon: Folder01Icon },
     ],
   },
   {

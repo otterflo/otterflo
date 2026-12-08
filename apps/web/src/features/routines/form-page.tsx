@@ -648,7 +648,7 @@ function FolderPicker({
       </SelectTrigger>
       <SelectContent align="end" className="min-w-56">
         <SelectGroup>
-          <SelectLabel>Team folders</SelectLabel>
+          <SelectLabel>Teamspaces</SelectLabel>
           {teams.map((entry) => (
             <FolderItems key={entry.id} team={entry} projects={open.filter((item) => item.teamId === entry.id)} />
           ))}

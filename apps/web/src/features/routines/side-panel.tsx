@@ -81,7 +81,7 @@ export function RoutinesSidePanel() {
             </SidebarMenuItem>
           </SidebarMenu>
 
-          <SidebarGroupLabel>Team folders</SidebarGroupLabel>
+          <SidebarGroupLabel>Teamspaces</SidebarGroupLabel>
           <SidebarMenu>
             {loading
               ? Array.from({ length: 3 }, (_, index) => <SidebarMenuSkeleton key={index} showIcon />)

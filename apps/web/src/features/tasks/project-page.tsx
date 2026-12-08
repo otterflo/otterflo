@@ -77,7 +77,7 @@ export function ProjectPage() {
       <EmptyState
         icon={<ProjectIcon className="size-[18px]" />}
         title="This project isn't here"
-        note={projects.isError ? errorMessage(projects.error) : "It may have been renamed into another team, or you aren't in its team."}
+        note={projects.isError ? errorMessage(projects.error) : "It may have moved to another teamspace, or you aren't in its teamspace."}
       />
     );
   }

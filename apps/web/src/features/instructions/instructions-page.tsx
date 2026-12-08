@@ -47,7 +47,7 @@ export function InstructionsPage() {
           onSuggest={shared ? () => setSuggesting({ scope: "workspace", team: null, content: shared.content, version: shared.version }) : undefined}
         />
       </SettingsSection>
-      <SettingsSection title="Your teams' instructions" aside="Each team folder's AGENTS.md, changed in Files">
+      <SettingsSection title="Your teamspaces' notes" aside="Each teamspace's AGENTS.md, changed in Files">
         <TeamInstructionsSection workspaceId={workspace.id} />
       </SettingsSection>
       <SettingsSection title="Only for you" aside="Your own agents read these; nobody else's do">

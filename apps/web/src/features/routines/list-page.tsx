@@ -96,7 +96,7 @@ export function TeamRoutinesPage() {
   const team = byId.get(teamId);
   useCanonicalAddress(team ? at.teamRoutines(team) : null, team ? params.team === namedParam(team) : true);
   if (!team && !loading) {
-    return <EmptyState title="This team folder isn't here" note="It may have been removed, or you can't open it." />;
+    return <EmptyState title="This teamspace isn't here" note="It may have been removed, or you can't open it." />;
   }
   return <RoutinesList scope={{ kind: "team", team, teamId }} />;
 }

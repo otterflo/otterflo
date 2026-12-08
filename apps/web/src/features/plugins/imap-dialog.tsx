@@ -500,7 +500,7 @@ function UsedByInline({ draft, workspaceId, invalid, onChange }: { draft: ImapDr
             {draft.usedBy.length ? (
               draft.usedBy.map((entry) => <TeamChip key={`${entry.teamId}:${entry.folder ?? ""}`} entry={entry} team={teamOf(entry.teamId)} className="pr-2" />)
             ) : (
-              <span className="px-2 text-xs text-muted-foreground">Pick a team</span>
+              <span className="px-2 text-xs text-muted-foreground">Pick a teamspace</span>
             )}
           </button>
         }

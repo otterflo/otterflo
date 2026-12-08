@@ -146,7 +146,7 @@ export function TasksSidePanel() {
             </>
           ) : null}
 
-          <SidebarGroupLabel>Teams</SidebarGroupLabel>
+          <SidebarGroupLabel>Teamspaces</SidebarGroupLabel>
           <SidebarMenu>
             {teamsLoading
               ? Array.from({ length: 3 }, (_, index) => <SidebarMenuSkeleton key={index} showIcon />)

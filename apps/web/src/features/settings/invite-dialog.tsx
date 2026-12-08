@@ -216,7 +216,7 @@ export function InviteDialog({
               </Select>
             </div>
             <div className="flex min-w-0 flex-col gap-2">
-              <Label id="invite-teams-label">Teams</Label>
+              <Label id="invite-teams-label">Teamspaces</Label>
               <DropdownMenu>
                 <DropdownMenuTrigger
                   aria-labelledby="invite-teams-label"

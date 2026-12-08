@@ -73,7 +73,7 @@ export function TeamTasksPage() {
     return (
       <EmptyState
         icon={<HugeiconsIcon icon={UserGroupIcon} strokeWidth={1.5} className="size-[18px]" />}
-        title="This team isn't here"
+        title="This teamspace isn't here"
         note="It may have been removed, or you aren't in it."
       />
     );

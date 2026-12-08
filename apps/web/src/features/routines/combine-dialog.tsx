@@ -107,7 +107,7 @@ function CombineDialog({ group, onDone }: { group: CopyGroup; onDone: () => void
             </SelectTrigger>
             <SelectContent className="min-w-56">
               <SelectGroup>
-                <SelectLabel>Team folders</SelectLabel>
+                <SelectLabel>Teamspaces</SelectLabel>
                 {teams.map((team) => (
                   <SelectItem key={team.id} value={team.id}>
                     <TeamFolderSquare team={team} size={16} />

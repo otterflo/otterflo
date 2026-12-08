@@ -368,7 +368,7 @@ function Choose({
               setMissing(false);
             }}
           />
-          {missing && usedBy.length === 0 ? <FieldError>Pick at least one team or folder.</FieldError> : null}
+          {missing && usedBy.length === 0 ? <FieldError>Pick at least one teamspace or folder.</FieldError> : null}
         </div>
       ) : null}
       {keyed ? (

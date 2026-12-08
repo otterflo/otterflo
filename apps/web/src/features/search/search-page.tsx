@@ -394,12 +394,12 @@ function TeamPill({ team, teams, onChange }: { team: string | null; teams: reado
     <DropdownMenu>
       <DropdownMenuTrigger render={<PillButton />}>
         {current ? <TeamFolderSquare team={current} size={12} plain /> : <TeamStack teams={teams} />}
-        <span className="max-w-40 truncate">{current ? current.name : team ? "One team" : "All your teams"}</span>
+        <span className="max-w-40 truncate">{current ? current.name : team ? "One teamspace" : "All your teamspaces"}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className="size-3 text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent className="w-52">
         <DropdownMenuRadioGroup value={team ?? "all"} onValueChange={(value: string) => onChange(value === "all" ? null : value)}>
-          <DropdownMenuRadioItem value="all">All your teams</DropdownMenuRadioItem>
+          <DropdownMenuRadioItem value="all">All your teamspaces</DropdownMenuRadioItem>
           {teams.map((each) => (
             <DropdownMenuRadioItem key={each.id} value={each.id}>
               <TeamFolderSquare team={each} size={12} plain />

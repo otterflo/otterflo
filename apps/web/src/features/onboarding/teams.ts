@@ -80,28 +80,28 @@ export function teamsInput(rows: readonly TeamRow[]): TeamsInput {
 /** "Create 5 teams". */
 export function createLabel(rows: readonly TeamRow[]): string {
   const count = teamsOn(rows).length;
-  return count === 1 ? "Create 1 team" : `Create ${count} teams`;
+  return count === 1 ? "Create 1 teamspace" : `Create ${count} teamspaces`;
 }
 
-/** "Teams for a software company", from the business type. */
+/** "Teamspaces for a software company", from the business type. */
 export function teamsHeading(businessType: string): string {
   switch (businessType) {
     case "software":
-      return "Teams for a software company";
+      return "Teamspaces for a software company";
     case "agency":
-      return "Teams for an agency";
+      return "Teamspaces for an agency";
     case "ecommerce":
-      return "Teams for an online store";
+      return "Teamspaces for an online store";
     case "healthcare":
-      return "Teams for a healthcare company";
+      return "Teamspaces for a healthcare company";
     case "services":
-      return "Teams for a professional services firm";
+      return "Teamspaces for a professional services firm";
     case "nonprofit":
-      return "Teams for a nonprofit";
+      return "Teamspaces for a nonprofit";
     case "education":
-      return "Teams for an education company";
+      return "Teamspaces for an education company";
     default:
-      return "Teams to start with";
+      return "Teamspaces to start with";
   }
 }
 
