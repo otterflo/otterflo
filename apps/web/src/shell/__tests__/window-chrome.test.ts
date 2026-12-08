@@ -123,7 +123,7 @@ describe("the side panel's header", () => {
 
 describe("a panel's button", () => {
   it("says what it does", () => {
-    expect(panelToggleLabel({ label: "Side panel", open: true })).toBe("Hide the side panel");
-    expect(panelToggleLabel({ label: "File panel", open: false })).toBe("Show the file panel");
+    expect(panelToggleLabel({ label: "Side panel", open: true })).toBe("Hide side panel");
+    expect(panelToggleLabel({ label: "File panel", open: false })).toBe("Show file panel");
   });
 });

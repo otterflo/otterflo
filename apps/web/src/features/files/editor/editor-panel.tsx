@@ -159,7 +159,7 @@ export function EditorPanel({
               chatPanel ? (
                 <PanelToggle control={chatPanel} />
               ) : (
-                <PanelButton label="Show the chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
+                <PanelButton label="Show chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
               )
             ) : (
               <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />

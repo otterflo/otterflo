@@ -47,7 +47,7 @@ import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/w
  * creator; Pin, Archive, and Delete for whoever may), who shared it, the people in it, Share, the
  * chat history and a new chat. 32 high, like the editor's tab bar beside it. With no title bar
  * (2026-12-08) it is the window's top: it holds the layout's buttons for the chat (✕ beside a
- * file, ⌘J; Show the file panel while that's hidden, ⌥⌘B; the session on Chats, ⌘⇧S), and in the
+ * file, ⌘J; Show file panel while that's hidden, ⌥⌘B; the session on Chats, ⌘⇧S), and in the
  * Otterflo app it moves the window.
  */
 

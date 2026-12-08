@@ -17,21 +17,22 @@ import { hasTrafficLights, windowDragRegion } from "./window-chrome";
  * whose menu holds Settings, so bottom activities don't get a button of their own.
  *
  * The items start at the top (there's no title bar, and no otter). In the Mac app a 32 row comes
- * first, level with the panes' headers, for the traffic lights (it moves the window). While the
- * side panel is hidden, `showSidePanel` is its button (⌘B), in the top slot (under the lights).
+ * first, level with the panes' headers, for the traffic lights (it moves the window). The side
+ * panel's show and hide button (⌘B) has the top slot (under the lights), open or hidden alike, for
+ * every activity with a side panel.
  */
 export function ActivityBar({
   activities,
   activeId,
   onToggleSidePanel,
-  showSidePanel = null,
+  sidePanel = null,
   footer,
 }: {
   activities: readonly ActivityDefinition[];
   activeId: string | null;
   onToggleSidePanel: () => void;
-  /** The hidden side panel's button; null while it shows, or for an activity without one. */
-  showSidePanel?: PanelControl | null;
+  /** The side panel's show and hide button (⌘B); null for an activity without one. */
+  sidePanel?: PanelControl | null;
   footer?: ReactNode;
 }) {
   const lights = hasTrafficLights();
@@ -52,12 +53,12 @@ export function ActivityBar({
       <div className="flex w-full flex-col items-center">
         {/* The Mac app's traffic lights sit on this row, which moves the window; nothing is drawn on it. */}
         {lights ? <div {...windowDragRegion()} className="h-8 w-full shrink-0 select-none" /> : null}
-        {showSidePanel ? (
+        {sidePanel ? (
           <div className="flex h-8 shrink-0 items-center justify-center">
-            <PanelToggle control={showSidePanel} className="size-7" />
+            <PanelToggle control={sidePanel} className="size-7" />
           </div>
         ) : null}
-        <div className={cn("flex flex-col items-center gap-1", lights || showSidePanel ? "pt-0.5" : "pt-1")}>{top.map(item)}</div>
+        <div className={cn("flex flex-col items-center gap-1", lights || sidePanel ? "pt-0.5" : "pt-1")}>{top.map(item)}</div>
       </div>
       <div className="flex flex-col items-center gap-2">{footer}</div>
     </nav>

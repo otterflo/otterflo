@@ -16,8 +16,8 @@ import { useLayoutState, type LayoutPreset, type PanelControl, type PanelPlace }
 
 /*
  * The layout's buttons (W78), now that there is no title bar (2026-12-08): each panel's show and
- * hide button sits in a pane's own header (the side panel's at the right of its header, or at the
- * top of the activity bar while it's hidden; the chat's and the file panel's in the chat header
+ * hide button sits at the top of the activity bar for the side panel (always in the same place),
+ * and in a pane's own header for the others (the chat's and the file panel's in the chat header
  * and the tab bar; the session's in the chat header on Chats), and the layout menu is the Layout
  * submenu of the workspace menu (the footer row). A panel's part of the icon is filled
  * while it's showing.
@@ -74,9 +74,9 @@ function PanesDiagram({ panes }: { panes: LayoutPreset["panes"] }) {
   );
 }
 
-/** What a panel's button says: "Hide the chat", "Show the file panel". */
+/** What a panel's button says: "Hide side panel", "Show file panel". */
 export function panelToggleLabel(control: Pick<PanelControl, "label" | "open">): string {
-  return `${control.open ? "Hide" : "Show"} the ${control.label.toLowerCase()}`;
+  return `${control.open ? "Hide" : "Show"} ${control.label.toLowerCase()}`;
 }
 
 /** A panel's show and hide button, in a pane's header: its glyph, and its name and key in the tooltip. The name says which it does (Hide or Show), so it isn't drawn pressed. */

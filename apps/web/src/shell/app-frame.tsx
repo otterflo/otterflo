@@ -166,8 +166,7 @@ export function ShellLayout() {
   const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
   const sidePanelWidth = clampSidePanelWidth(storedWidth);
   const toggleSidePanel = useCallback(() => setSidePanelOpen((open) => !open), [setSidePanelOpen]);
-  // The side panel's button (W78), for activities with a side panel: at the right of its header,
-  // or at the top of the activity bar while it's hidden.
+  // The side panel's button (W78), for activities with a side panel: at the top of the activity bar.
   const sidePanelControl = useMemo<PanelControl | null>(
     () => (SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null),
     [Boolean(SidePanel), sidePanelOpen, toggleSidePanel],
@@ -185,7 +184,7 @@ export function ShellLayout() {
               activities={activities}
               activeId={activeId}
               onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
-              showSidePanel={sidePanelControl && !sidePanelControl.open ? sidePanelControl : null}
+              sidePanel={sidePanelControl}
               footer={
                 <>
                   {/* Every agent at work and every change waiting for Keep (features/runs). */}

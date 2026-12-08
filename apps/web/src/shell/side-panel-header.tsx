@@ -7,25 +7,22 @@ import { HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import { formatShortcut } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCommandPalette } from "./command-palette-state";
-import { PanelToggle } from "./layout-controls";
-import { useLayoutState } from "./layout-store";
 import { hasTrafficLights, TRAFFIC_LIGHTS_INSET, windowDragRegion } from "./window-chrome";
 
 /**
- * A side panel's header row (2026-12-08, in place of the title bar): the panel's title and its own
- * actions, then search (⌘K) and the button that hides the side panel (⌘B) at the right edge. In
+ * A side panel's header row (2026-12-08, in place of the title bar): the activity's name and its
+ * own actions, then search (⌘K). The button that hides the side panel (⌘B) is at the top of the
+ * activity bar. In
  * the Otterflo app the row moves the window; on the Mac it starts clear of the traffic lights.
  * `children` is what the header held before: the title, then the actions.
  */
 export function SidePanelHeader({ children, className }: { children: ReactNode; className?: string }) {
-  const { sidePanel } = useLayoutState();
   const lights = hasTrafficLights();
   return (
     <SidebarHeader {...windowDragRegion()} className={cn(lights && "select-none", className)} style={lights ? { paddingLeft: TRAFFIC_LIGHTS_INSET } : undefined}>
       <SidebarTitle className="gap-0.5">
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">{children}</div>
         <SearchButton />
-        {sidePanel ? <PanelToggle control={sidePanel} /> : null}
       </SidebarTitle>
     </SidebarHeader>
   );
