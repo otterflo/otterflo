@@ -6,7 +6,7 @@ import { childrenOf, findChild, pathOf, type TreeNode, type TreeState } from "@/
  * by what they are, with their own icon:
  *
  * - a page: `launch-plan.md`, the page editor;
- * - a task: `/Marketing/tasks/MKT-12 Draft launch emails.md`, with its status icon, the task view;
+ * - a task: `/Marketing/Tasks/MKT-12 Draft launch emails.md`, with its status icon, the task view;
  * - a project: `/Marketing/Spring launch/project.md`, with the project icon.
  *
  * The rules for task and project files mirror the API's (apps/api/src/tasks/lib/task-paths.ts).

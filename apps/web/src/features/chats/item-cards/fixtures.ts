@@ -60,20 +60,20 @@ const node = (nodeId: string, parentId: string | null, kind: "file" | "folder", 
   ...extra,
 });
 
-const TASK_PATH = "/Marketing/tasks/MKT-1 Find 10 social media videos for marketing inspiration.md";
-const SPRING = "/Marketing/projects/Spring launch";
+const TASK_PATH = "/Marketing/Tasks/MKT-1 Find 10 social media videos for marketing inspiration.md";
+const SPRING = "/Marketing/Projects/Spring launch";
 const SOCIAL = `${SPRING}/Social posts`;
 
 /** The Marketing folder: tasks, a campaign plan, the Spring launch project and its Social posts design. */
 export function itemsTree(): TreeState {
   const nodes: StorageNode[] = [
     node(IDS.marketing, null, "folder", "/Marketing"),
-    node(IDS.tasksFolder, IDS.marketing, "folder", "/Marketing/tasks"),
+    node(IDS.tasksFolder, IDS.marketing, "folder", "/Marketing/Tasks"),
     node(IDS.taskFile, IDS.tasksFolder, "file", TASK_PATH),
     node(IDS.campaigns, IDS.marketing, "folder", "/Marketing/campaigns"),
     node(IDS.launchPlan, IDS.campaigns, "file", "/Marketing/campaigns/Launch plan.md"),
     node(IDS.brand, IDS.campaigns, "file", "/Marketing/campaigns/brand.png", { mediaType: "image/png" }),
-    node(IDS.projectsFolder, IDS.marketing, "folder", "/Marketing/projects"),
+    node(IDS.projectsFolder, IDS.marketing, "folder", "/Marketing/Projects"),
     node(IDS.springLaunch, IDS.projectsFolder, "folder", SPRING),
     node(IDS.projectFile, IDS.springLaunch, "file", `${SPRING}/project.md`),
     node(IDS.socialPosts, IDS.springLaunch, "folder", SOCIAL),

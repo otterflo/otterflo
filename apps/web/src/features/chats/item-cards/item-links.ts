@@ -139,7 +139,7 @@ export function taskKeyOf(text: string, prefixes: ReadonlySet<string>): string |
 }
 
 /**
- * Inline code that may be a workspace path: `/Marketing/tasks/MKT-1 Find….md`, `/Marketing/campaigns`.
+ * Inline code that may be a workspace path: `/Marketing/Tasks/MKT-1 Find….md`, `/Marketing/campaigns`.
  * The path with no trailing slash, or null. Whether it is a node the person can see is the tree's call.
  */
 export function workspacePathOf(text: string): string | null {

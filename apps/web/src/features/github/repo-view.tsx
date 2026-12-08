@@ -346,7 +346,7 @@ function GettingFiles({ mount, branch }: { mount: RepoMount; branch: string }) {
     { label: "Folder made", state: "done" },
     { label: `Access set from ${team?.name ?? pathParts(mount.path)[0] ?? "the team"}`, state: "done" },
     { label: `Files on ${branch}`, state: "now" },
-    { label: "Added to the workspace map", state: "next" },
+    { label: "Added to what agents read", state: "next" },
   ];
   return (
     <section aria-label="Getting the files from GitHub" className="flex flex-col gap-3 rounded-xl border border-border px-5 py-4">

@@ -13,6 +13,6 @@ While you edit, ⌘↵ saves and Esc puts the text back as it was. If someone sa
 
 ## What agents read
 
-**What agents read**, at the top right, shows the same parts as the text itself, the way agents get it: How we work, each teamspace's `AGENTS.md`, what's just for you, and the map of the workspace (what's in each folder). The copy button copies the map.
+**What agents read**, at the top right, shows the same parts as the text itself, the way agents get it: How we work, each teamspace's `AGENTS.md`, what's just for you, and **The folders of** your workspace (what's in each folder). Its copy button copies that part.
 
-Each agent sees only the folders it may open, so the map an agent reads leaves out what its person can't open. Settings › Agent instructions has the same parts with their full version history.
+Each agent sees only the folders it may open, so the folders part an agent reads leaves out what its person can't open. Settings › Agent instructions has the same parts with their full version history.

@@ -494,9 +494,9 @@ function WhatAgentsRead({
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(map.data ?? (await workspaceMapMarkdown(workspaceId)));
-      toast.success("Copied the map agents read");
+      toast.success("Copied what agents read about the folders");
     } catch {
-      toast.error("Couldn't copy the map");
+      toast.error("Couldn't copy it");
     }
   };
   return (
@@ -510,16 +510,16 @@ function WhatAgentsRead({
       ))}
       <RawPart title="Just for you" source="Your agents only" text={layers?.personal.content ?? null} loading={!layers} />
       <RawPart
-        title={`The map of ${workspaceName}`}
+        title={`The folders of ${workspaceName}`}
         source="What's in each folder, for every agent"
-        text={map.isError ? "Can't load the map." : (map.data ?? null)}
+        text={map.isError ? "Can't load the folders." : (map.data ?? null)}
         loading={map.isPending}
         action={
           <Tooltip>
-            <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Copy the map agents read" onClick={() => void copy()} />}>
+            <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Copy what agents read about the folders" onClick={() => void copy()} />}>
               <HugeiconsIcon icon={Copy01Icon} strokeWidth={1.5} />
             </TooltipTrigger>
-            <TooltipContent>Copy the map agents read</TooltipContent>
+            <TooltipContent>Copy what agents read about the folders</TooltipContent>
           </Tooltip>
         }
       />

@@ -43,7 +43,7 @@ const ACTIVE: ActiveWorkspace = {
 };
 
 const id = (n: number) => `70000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
-const TASK_PATH = "/Marketing/tasks/MKT-1 Find 10 social media videos for marketing inspiration.md";
+const TASK_PATH = "/Marketing/Tasks/MKT-1 Find 10 social media videos for marketing inspiration.md";
 const BRAND = "/Marketing/brand.md";
 const TABLE = "/Marketing/campaigns/social-video-inspiration.md";
 
@@ -62,7 +62,7 @@ function galleryTree() {
   });
   const nodes = [
     node(id(1), null, "folder", "/Marketing"),
-    node(id(2), id(1), "folder", "/Marketing/tasks"),
+    node(id(2), id(1), "folder", "/Marketing/Tasks"),
     node(id(3), id(2), "file", TASK_PATH),
     node(id(4), id(1), "file", BRAND),
     node(id(5), id(1), "folder", "/Marketing/campaigns"),
