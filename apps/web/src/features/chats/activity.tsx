@@ -25,8 +25,9 @@ import {
 } from "@otterflo/ui/components/sidebar";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, FilterIcon, HugeiconsIcon, MessageCircleIcon, Message01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, FilterIcon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
+import { ChatsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import type { Chat } from "@/lib/api/types";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, chatParam, idFromSlug } from "@/lib/links";
@@ -246,7 +247,7 @@ function ChatsMain() {
 export const chatsActivity = defineActivity({
   id: "chats",
   label: "Chats",
-  icon: MessageCircleIcon,
+  icon: ChatsActivityIcon,
   path: "/chats",
   sidePanel: ChatsSidePanel,
   routes: (parent: AnyRoute) => {

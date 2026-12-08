@@ -78,7 +78,7 @@ function GroupCard({ card, viewerId, logoFor, deciding, onDecide }: Pick<AgentsG
   return (
     <li className="flex flex-col gap-2 rounded-lg border border-border bg-background p-3" data-approval-card={card.id}>
       <div className="flex min-w-0 items-center gap-2">
-        <AgentLogo agent={logoFor(agentId)} size={18} builtInMark="wand" />
+        <AgentLogo agent={logoFor(agentId)} size={18} builtInMark="sparkle" />
         {card.run?.taskId ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{card.run.taskId}</span> : null}
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{approvalLabel(card)}</span>
         <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(card.createdAt)}</span>
@@ -115,7 +115,7 @@ export function AgentsGroupView({ group, selected, viewerId, logoFor, deciding, 
       className={cn("flex shrink-0 cursor-default flex-col border-b border-border px-4 outline-none", selected ? "gap-3 bg-muted pt-3 pb-3.5" : "h-13.5 justify-center hover:bg-muted/60")}
     >
       <div className="flex min-w-0 items-center gap-3">
-        <AgentLogo agent={logoFor(group.lead.agent.id)} size={28} builtInMark="wand" />
+        <AgentLogo agent={logoFor(group.lead.agent.id)} size={28} builtInMark="sparkle" />
         <div className="flex min-w-0 flex-1 flex-col gap-0.75">
           <button type="button" onClick={onOpen} className="truncate text-left text-sm font-semibold text-foreground outline-none hover:underline focus-visible:underline">
             {title}

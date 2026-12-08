@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
-import { InboxIcon } from "@otterflo/ui/lib/icons";
+import { InboxActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { useRunsActivitySync } from "@/features/chats/use-runs";
 import { defineActivity } from "@/shell/activity";
 import { useRegisteredInboxCount } from "./row-registry";
@@ -23,7 +23,7 @@ function useInboxBadge(): number | null {
 export const inboxActivity = defineActivity({
   id: "inbox",
   label: "Inbox",
-  icon: InboxIcon,
+  icon: InboxActivityIcon,
   path: "/inbox",
   useBadge: useInboxBadge,
   sidePanel: InboxSidePanel,

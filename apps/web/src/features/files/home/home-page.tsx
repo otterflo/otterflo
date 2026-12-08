@@ -339,7 +339,7 @@ function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since:
   );
 }
 
-/** Who a card's reason is about: the agent's wand, or the person's initials. Nothing for the person's own edits. */
+/** Who a card's reason is about: the agent's sparkle, or the person's initials. Nothing for the person's own edits. */
 function ReasonMark({ card }: { card: HomeCard }) {
   if (card.reason === "edited" || !card.by) return null;
   if (card.by.agent) return <AgentTile size="xs" label={card.by.agent.name} />;
@@ -394,7 +394,6 @@ function ChangeRow({
 }) {
   const first = row.files[0]!;
   const single = row.files.length === 1;
-  const agent = row.actor.kind === "agent";
   const forPerson = forWhom(row.actor, me);
   const others = othersText(row.others);
   const team = byRoot.get(first.rootId);
@@ -409,7 +408,7 @@ function ChangeRow({
   // "Claude Code for you changed plan.md", "Jordan Carter and Sam Taylor edited brief", "Sam Taylor added 6 photos".
   const summary: ReactNode = (
     <>
-      <span className={cn("font-semibold", agent ? "text-agent-foreground" : "text-foreground")}>{actorName(row.actor, me)}</span>
+      <span className="font-semibold text-foreground">{actorName(row.actor, me)}</span>
       {lead ? <span className="text-muted-foreground">{`, started by ${lead.name}`}</span> : null}
       {forPerson ? <span className="text-muted-foreground">{` ${forPerson}${lead ? "," : ""}`}</span> : null}
       {others ? ` ${others}` : null}

@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
-import { ShapesIcon } from "@otterflo/ui/lib/icons";
+import { DesignActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 
 /**
@@ -10,7 +10,7 @@ import { defineActivity } from "@/shell/activity";
 export const designActivity = defineActivity({
   id: "design",
   label: "Design",
-  icon: ShapesIcon,
+  icon: DesignActivityIcon,
   path: "/design",
   routes: (parent: AnyRoute) => [
     createRoute({

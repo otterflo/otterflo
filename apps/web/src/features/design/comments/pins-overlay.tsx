@@ -1,4 +1,4 @@
-import { HugeiconsIcon, MagicWand01Icon, Tick02Icon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, AgentSparkleIcon, Tick02Icon } from "@otterflo/ui/lib/icons";
 import { initials } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { DesignApi } from "../extensions";
@@ -14,7 +14,7 @@ export function pinsVisible(api: Pick<DesignApi, "tool" | "rightPanel">): boolea
 
 /**
  * Comment pins on one artboard (W109): each thread's author as a speech bubble whose corner
- * points at the spot, the thread in focus in indigo, resolved ones as small checks. Drawn in
+ * points at the spot, the thread in focus in blue, resolved ones as small checks. Drawn in
  * artboard px and kept the same size on screen at every zoom.
  */
 export function PinsOverlay({ api, artboard }: { api: DesignApi; artboard: string }) {
@@ -57,18 +57,18 @@ export function PinsOverlay({ api, artboard }: { api: DesignApi; artboard: strin
               className={cn(
                 "pointer-events-auto absolute bottom-0 left-0 flex items-center justify-center rounded-full rounded-bl-[3px] font-bold outline-none transition-transform hover:scale-110",
                 resolved
-                  ? "size-5 border-[1.5px] border-[#E8E8EC] bg-white text-[#6B6B74] opacity-85"
+                  ? "size-5 border-[1.5px] border-[#E2E3E8] bg-white text-[#5B6478] opacity-85"
                   : active
-                    ? "size-7 border-2 border-white bg-primary text-[10px] text-primary-foreground shadow-[0_0_0_3px_color-mix(in_oklab,var(--primary)_25%,transparent),0_4px_10px_rgb(14_15_18/0.18)]"
+                    ? "size-7 border-2 border-white bg-primary text-[10px] text-primary-foreground shadow-[0_0_0_3px_color-mix(in_oklab,var(--primary)_25%,transparent),0_4px_10px_rgb(11_27_63/0.18)]"
                     : thread.root.agent
-                      ? "size-[26px] border-2 border-white bg-[#FFF3EA] text-[#EA580C] shadow-[0_4px_10px_rgb(14_15_18/0.18)]"
-                      : "size-[26px] border-2 border-white bg-[#F0ECFE] text-[10px] text-[#4A12E0] shadow-[0_4px_10px_rgb(14_15_18/0.18)]",
+                      ? "size-[26px] border-2 border-white bg-[#1559E8] text-white shadow-[0_4px_10px_rgb(11_27_63/0.18)]"
+                      : "size-[26px] border-2 border-white bg-[#EAF1FE] text-[10px] text-[#1559E8] shadow-[0_4px_10px_rgb(11_27_63/0.18)]",
               )}
             >
               {resolved ? (
                 <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-2.5" />
               ) : thread.root.agent && !active ? (
-                <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} className="size-3" />
+                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-3" />
               ) : (
                 initials(thread.root.agent?.name ?? thread.root.author.name)
               )}

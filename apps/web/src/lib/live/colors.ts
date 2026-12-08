@@ -7,7 +7,7 @@
  */
 
 export const PERSON_COLORS = [
-  { name: "Blue", hex: "#2563EB" },
+  { name: "Cocoa", hex: "#6F4E37" },
   { name: "Teal", hex: "#0F766E" },
   { name: "Plum", hex: "#86198F" },
   { name: "Olive", hex: "#3F6212" },
@@ -17,10 +17,10 @@ export const PERSON_COLORS = [
   { name: "Cyan", hex: "#0E7490" },
 ] as const;
 
-/** An agent's face, cursor and gutter bar. */
-export const AGENT_COLOR = "#EA580C";
-/** An agent's name flag: white text on it passes 4.5:1. */
-export const AGENT_FLAG_COLOR = "#C2410C";
+/** An agent's face, cursor and gutter bar: the primary blue (docs/design.md, "Agents"). */
+export const AGENT_COLOR = "#1559E8";
+/** An agent's name flag: white text on it passes 4.5:1 (5.8:1). */
+export const AGENT_FLAG_COLOR = "#1559E8";
 
 /** The hex for a server color index. Past 8 people present, indexes repeat. */
 export function personColor(index: number | null | undefined): string {

@@ -6,7 +6,7 @@ import { cn } from "cn"
 
 /*
  * Avatars (Paper board 02). People are gray circles with a 1px line and semibold initials,
- * at 40, 32, 24 and 20. Agents are wand tiles (`AgentTile`), so the two never get confused.
+ * at 40, 32, 24 and 20. Agents are sparkle tiles (`AgentTile`), so the two never get confused.
  */
 
 function Avatar({
@@ -59,7 +59,7 @@ function AvatarFallback({
   )
 }
 
-/** A presence dot at the bottom right: green when online, orange for an agent at work. */
+/** A presence dot at the bottom right: green when online, blue for an agent at work. */
 function AvatarBadge({
   className,
   variant = "online",

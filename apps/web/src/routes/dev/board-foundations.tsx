@@ -18,7 +18,7 @@ import {
   Home01Icon,
   HugeiconsIcon,
   InboxIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Megaphone01Icon,
   Plug01Icon,
   Search01Icon,
@@ -91,15 +91,14 @@ const TEAM_ICONS = {
 export function FoundationsBoard() {
   return (
     <BoardBody>
-      <Group title="Color" note="Indigo is the only brand color in the UI. Orange marks agent activity and nothing else.">
+      <Group title="Color" note="One blue for actions, selection and agents. Agents are the sparkle in the blue; their names stay in the text color.">
         <Caption>Brand and agent</Caption>
         <div className="flex flex-wrap gap-3">
           <Swatch token="--primary" text="--primary-foreground" name="Primary" use="Actions, selection" />
           <Swatch token="--tint" text="--tint-foreground" name="Tint" use="Selected rows" />
-          <Swatch token="--agent" name="Agent" use="Dots, spinners, wand" />
-          <Swatch token="--agent-tint" text="--agent-foreground" name="Agent tint" use="What an agent changed" />
-          <Swatch token="--agent-foreground" name="Agent text" use="Text about agents" />
-          <Swatch token="--link" name="Link" use="Links, indigo text" />
+          <Swatch token="--agent" name="Agent" use="The sparkle, dots, spinners (the primary)" />
+          <Swatch token="--important" name="Important" use="The Important callout" />
+          <Swatch token="--link" name="Link" use="Links, blue text" />
         </div>
         <Caption>Neutrals</Caption>
         <div className="flex flex-wrap gap-3">
@@ -189,9 +188,9 @@ export function FoundationsBoard() {
         </div>
       </Group>
 
-      <Group title="Icons" note="Hugeicons stroke rounded, 1.5 on a 24 grid. 16 in controls, 18 in the activity bar. Agents are a wand, never a robot.">
+      <Group title="Icons" note="Hugeicons stroke rounded, 1.5 on a 24 grid, 16 in controls. The left bar has our own nine icons at 24. Agents are the sparkle, never a robot.">
         <div className="flex flex-wrap items-center gap-5 text-foreground">
-          {[Files01Icon, Folder01Icon, BubbleChatIcon, Search01Icon, InboxIcon, AlarmClockIcon, Plug01Icon, MagicWand01Icon, ArrowTurnBackwardIcon, HistoryIcon, UserAdd01Icon, SquareLock02Icon].map(
+          {[Files01Icon, Folder01Icon, BubbleChatIcon, Search01Icon, InboxIcon, AlarmClockIcon, Plug01Icon, AgentSparkleIcon, ArrowTurnBackwardIcon, HistoryIcon, UserAdd01Icon, SquareLock02Icon].map(
             (icon, index) => (
               <HugeiconsIcon key={index} icon={icon} strokeWidth={1.5} className="size-4" />
             ),

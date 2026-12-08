@@ -15,7 +15,7 @@ import { FieldError } from "@otterflo/ui/components/field";
 import { Input } from "@otterflo/ui/components/input";
 import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
 import { toast } from "@otterflo/ui/components/sonner";
-import { AiMagicIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { AgentSparkleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { teamsQuery } from "@/lib/api/queries";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
@@ -190,8 +190,8 @@ export function AccessTab({ source }: { source: Source }) {
 
         <Section title="Agents">
           <p className="flex items-start gap-2 text-xs text-muted-foreground">
-            <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-agent-tint text-agent">
-              <HugeiconsIcon icon={AiMagicIcon} strokeWidth={1.75} className="size-3" />
+            <span className="flex size-[18px] shrink-0 items-center justify-center rounded-[5px] bg-agent text-primary-foreground">
+              <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} className="size-3" />
             </span>
             <span>
               Agents query as the person they work for, with the same masks. They ask before each query, since rows go to the agent's model provider.{" "}

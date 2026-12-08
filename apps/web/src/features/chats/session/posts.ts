@@ -155,7 +155,7 @@ export function statusLine(state: RunState, agentName: string, viewerId: string)
 }
 
 /**
- * How the live line looks: `queued` (a flat, gray sea), `working` (the moving sea, indigo words)
+ * How the live line looks: `queued` (a flat, gray sea), `working` (the moving sea, blue words)
  * or `waiting` for someone's approval (it keeps its sea; the words turn amber). Null once it ended.
  */
 export function statusTone(state: RunState): "queued" | "working" | "waiting" | null {

@@ -61,7 +61,7 @@ function ToolMark({ approval, agent }: { approval: Approval; agent: AgentLogoPro
       </span>
     );
   }
-  return <AgentLogo agent={agent} size={28} builtInMark="wand" />;
+  return <AgentLogo agent={agent} size={28} builtInMark="sparkle" />;
 }
 
 export function ApprovalCard({

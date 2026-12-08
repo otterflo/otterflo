@@ -32,7 +32,7 @@ import { BoardPair, Specimen } from "./gallery-kit";
 
 /*
  * Development only (`/dev/halftone`, registered only in dev builds): every place the halftone sea
- * says an agent is working, swapped in for the orange spinner, each working and waiting for the
+ * says an agent is working, swapped in for the agent spinner, each working and waiting for the
  * person (the sea stays, its words turn amber), light and dark, with made-up runs. The design
  * canvas's frame loader and build are at `/dev/design-build`; the Running item and its popover at
  * `/dev/running`.

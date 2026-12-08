@@ -6,3 +6,5 @@
 export { HugeiconsIcon } from "@hugeicons/react"
 export type { HugeiconsIconProps, IconSvgElement } from "@hugeicons/react"
 export * from "@hugeicons/core-free-icons"
+/** Otterflo's own marks in Hugeicons' shape: the agent sparkle (docs/design.md, "Agents"). */
+export { AgentSparkleIcon } from "./agent-sparkle"

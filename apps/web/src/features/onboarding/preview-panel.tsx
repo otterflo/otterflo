@@ -3,7 +3,7 @@ import { useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
-import { ArrowDown01Icon, Folder01Icon, HugeiconsIcon, MagicWand01Icon } from "@otterflo/ui/lib/icons";
+import { ArrowDown01Icon, Folder01Icon, HugeiconsIcon, AgentSparkleIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { openWorkspace } from "@/features/workspaces/open-workspace";
 import { initials } from "@/lib/api/use-workspace";
@@ -167,7 +167,7 @@ export function PreviewPanel({ model }: { model: PreviewModel }) {
           )}
         >
           <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-agent-tint text-agent">
-            {model.firstAnswer.ready ? <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-4" /> : <Spinner className="size-3.5" />}
+            {model.firstAnswer.ready ? <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-4" /> : <Spinner className="size-3.5" />}
           </span>
           <span className="flex min-w-0 flex-1 flex-col text-xs">
             <span className={cn("font-medium", model.firstAnswer.ready ? "" : "text-agent-foreground")}>
@@ -180,8 +180,8 @@ export function PreviewPanel({ model }: { model: PreviewModel }) {
       ) : null}
 
       <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-3 py-2.5">
-        <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-agent-tint text-agent">
-          <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-4" />
+        <span className="flex size-6 shrink-0 items-center justify-center rounded-[7px] bg-agent text-primary-foreground">
+          <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-4" />
         </span>
         <DashedArrow agent className="w-7 shrink-0" />
         <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.75} aria-hidden className="size-4 shrink-0" />

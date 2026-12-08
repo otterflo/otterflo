@@ -30,7 +30,7 @@ export function ScoreboardPage() {
   );
 }
 
-/** 7 · 30 · 90 days: the open one is indigo on the tint, its weight unchanged. */
+/** 7 · 30 · 90 days: the open one is blue on the tint, its weight unchanged. */
 function WindowSwitch({ days, onChange }: { days: number; onChange: (days: number) => void }) {
   return (
     <div role="group" aria-label="Window" className="flex h-7 items-center overflow-hidden rounded-md border border-border bg-background">

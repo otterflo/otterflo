@@ -1,5 +1,5 @@
 import { createRoute, lazyRouteComponent, type AnyRoute } from "@tanstack/react-router";
-import { ConnectIcon } from "@otterflo/ui/lib/icons";
+import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import { defineActivity } from "@/shell/activity";
 import { validateSourceSearch } from "@/features/sources/search";
 import { isCategory } from "./home";
@@ -31,7 +31,7 @@ export function validatePluginsHomeSearch(search: Record<string, unknown>): Plug
 export const pluginsActivity = defineActivity({
   id: "plugins",
   label: "Plugins",
-  icon: ConnectIcon,
+  icon: PluginsActivityIcon,
   path: "/plugins",
   sidePanel: PluginsSidePanel,
   routes: (parent: AnyRoute) => [

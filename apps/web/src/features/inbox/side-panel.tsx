@@ -113,7 +113,7 @@ export function InboxSidePanel() {
               {agents.map((agent) => (
                 <SidebarMenuItem key={agent.id}>
                   <SidebarMenuButton isActive={search.from === agent.id} render={<Link {...at.inbox()} search={{ from: agent.id }} />}>
-                    <AgentLogo agent={agent.agent} size={16} builtInMark="wand" />
+                    <AgentLogo agent={agent.agent} size={16} builtInMark="sparkle" />
                     <span className="min-w-0 flex-1 truncate">{agent.name}</span>
                     <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{agent.count}</span>
                   </SidebarMenuButton>

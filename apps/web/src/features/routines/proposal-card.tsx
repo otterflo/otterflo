@@ -53,8 +53,8 @@ export function RoutineProposalCard({ proposal, input, requestedFor }: { proposa
             {proposal.triggers.length > 1 ? <span className="text-muted-foreground">+{proposal.triggers.length - 1}</span> : null}
           </span>
           <HugeiconsIcon icon={ArrowRight02Icon} strokeWidth={1.5} aria-hidden className="size-4 text-border-focus" />
-          <span className="flex h-6.5 items-center gap-1.5 rounded-sm border border-agent/25 bg-agent-tint px-2 text-xs font-medium text-agent-foreground">
-            <AgentLogo agent={agent ?? (agentId ? { id: agentId } : null)} size={14} builtInMark="wand" />
+          <span className="flex h-6.5 items-center gap-1.5 rounded-sm border border-border bg-background px-2 text-xs font-medium text-foreground">
+            <AgentLogo agent={agent ?? (agentId ? { id: agentId } : null)} size={14} builtInMark="sparkle" />
             {agent?.name ?? agentId ?? "Default agent"}
             {model ? <span className="font-normal">· {modelLabel(model.id)}</span> : null}
           </span>

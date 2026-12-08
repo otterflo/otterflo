@@ -71,7 +71,7 @@ export function placeOf(rest: string): Omit<DesignOrigin, "href"> {
     case "files":
     case "tables":
     case "map":
-      return { kind: "files", label: "Files" };
+      return { kind: "files", label: "Home" };
     case "chats": {
       const id = idFromSlug(second);
       return id ? { kind: "chat", label: "Chat", id } : { kind: "chats", label: "Chats" };
@@ -81,7 +81,7 @@ export function placeOf(rest: string): Omit<DesignOrigin, "href"> {
     case "inbox":
       return { kind: "inbox", label: "Inbox" };
     case "tasks":
-      return second && TASK_ID.test(second) ? { kind: "task", label: second.toUpperCase() } : { kind: "work", label: "Work" };
+      return second && TASK_ID.test(second) ? { kind: "task", label: second.toUpperCase() } : { kind: "work", label: "Tasks" };
     case "projects":
       return { kind: "project", label: "Project" };
     case "design": {

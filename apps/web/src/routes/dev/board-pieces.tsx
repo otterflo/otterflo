@@ -36,7 +36,7 @@ import {
   HistoryIcon,
   HugeiconsIcon,
   LayoutTwoRowIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Megaphone01Icon,
   SourceCodeIcon,
 } from "@otterflo/ui/lib/icons";
@@ -216,7 +216,7 @@ function Palette() {
             </CommandItem>
           </CommandGroup>
           <CommandSeparator />
-          <CommandItem value="ask" icon={<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} />} shortcut="mod+enter" onSelect={() => {}}>
+          <CommandItem value="ask" icon={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.5} />} shortcut="mod+enter" onSelect={() => {}}>
             Ask an agent about “{query}”
           </CommandItem>
         </CommandList>
@@ -251,7 +251,7 @@ export function PiecesBoard() {
       <Group title="File tree rows" note="26 high, radius 6, 16 per level. Fixed slots: chevron, icon, name, one trailing signal.">
         <FileTree />
       </Group>
-      <Group title="File tabs" note="A 32 bar. The open tab is white with a 2px indigo top. An orange dot means an agent changed the file.">
+      <Group title="File tabs" note="A 32 bar. The open tab is white with a 2px blue top. A blue dot means an agent changed the file.">
         <Tabs />
       </Group>
       <Group title="Keep / Rewind bar" note="Floats over the bottom of the editor · 32 high, 24 buttons inset 4 (10 − 4 = 6).">
@@ -271,7 +271,7 @@ export function PiecesBoard() {
       <Group title="Version history" note="Every change is kept. Agents are named with whose access they used. Rewind shows on hover.">
         <History />
       </Group>
-      <Group title="Runner and sync chips" note="Bare in the status bar, outlined in headers. Orange only when an agent is running.">
+      <Group title="Runner and sync chips" note="Bare in the status bar, outlined in headers. Blue only when an agent is running.">
         <Chips />
       </Group>
       <Group title="Command palette" note="⌘K searches file names first, then chats. The last row hands the query to an agent.">

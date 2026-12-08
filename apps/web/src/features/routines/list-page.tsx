@@ -537,10 +537,10 @@ function HowItWorks({ ownerName }: { ownerName: string }) {
           <AgentTile size="xs" className="bg-transparent" />
         </span>
         <span className="flex flex-col">
-          <span className="text-xs font-semibold text-agent-foreground">Agent</span>
+          <span className="text-xs font-semibold text-foreground">Agent</span>
           <span className="flex items-center gap-1">
             <span className="flex size-3 items-center justify-center rounded-full border border-border bg-background text-[6px] leading-2 font-semibold text-foreground">{initials(ownerName)}</span>
-            <span className="text-2xs text-agent-foreground">as you</span>
+            <span className="text-2xs text-muted-foreground">as you</span>
           </span>
         </span>
       </div>

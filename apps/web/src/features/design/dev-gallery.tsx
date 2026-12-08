@@ -18,7 +18,7 @@ import type { DesignApi } from "./extensions";
  * Development only (`/dev/design-build`, registered only in dev builds): an agent at work in a
  * design. The "is designing" banner, the frame loader beside an artboard's name (working, flat,
  * fading), and the real canvas playing the halftone build from made-up `design.activity` events:
- * the layers the agent writes show as an indigo dot screen, then resolve through a growing dot
+ * the layers the agent writes show as a blue dot screen, then resolve through a growing dot
  * mask. Light and dark, for review and screenshots.
  *
  * For still screenshots of the build, the URL holds it in one phase:
@@ -300,7 +300,7 @@ function BuildBoard() {
   const hold = useMemo(holdFromUrl, []);
   const caption =
     hold?.phase === "writing"
-      ? "Held: the layers being written, as an indigo dot screen"
+      ? "Held: the layers being written, as a blue dot screen"
       : hold?.phase === "settling"
         ? `Held: resolving through the growing dot mask, ${Math.round(hold.at * 100)}% of the way`
         : "Playing from made-up design.activity events";

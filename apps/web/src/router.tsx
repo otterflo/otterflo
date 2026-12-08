@@ -284,6 +284,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-locations",
         component: lazyRouteComponent(() => import("@/features/run-locations/dev-gallery"), "RunLocationsGallery"),
       }),
+      // Every document block, light and dark, with an agent's change and its pill (features/files/editor/page/dev-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/documents",
+        component: lazyRouteComponent(() => import("@/features/files/editor/page/dev-gallery"), "DocumentsGallery"),
+      }),
       // The activity bar with each kind of item open, for review (shell/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,

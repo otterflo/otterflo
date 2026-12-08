@@ -103,7 +103,7 @@ export function RunnerStatus() {
 
 /**
  * Agents at work (W04, W24): the halftone sea and "Claude Code for Alex", or "2 agents for Alex",
- * in indigo. A run waiting for the person's answer comes first (W06): it keeps its sea, and
+ * in blue. A run waiting for the person's answer comes first (W06): it keeps its sea, and
  * "Claude Code is waiting for you" is amber, as in the Running list; it opens the Inbox.
  */
 export function AgentStatus() {

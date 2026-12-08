@@ -26,7 +26,7 @@ import {
   FlashIcon,
   HugeiconsIcon,
   LockIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Message01Icon,
   MoreHorizontalIcon,
   PencilEdit02Icon,
@@ -288,7 +288,7 @@ function LatelyLine({ text, tone }: { text: string; tone: string }) {
   }
   return (
     <>
-      <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-agent" />
+      <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-agent" />
       <span className="truncate text-xs text-muted-foreground">{text}</span>
     </>
   );
@@ -361,7 +361,7 @@ function AskedShelf({
   return (
     <section aria-label="Agents asked for" className="flex min-w-0 flex-col gap-2">
       <div className="flex h-5 items-center gap-1.5 pl-px">
-        <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
+        <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
         <h2 className="text-sm font-semibold text-foreground">Agents asked for</h2>
         <span className="text-xs text-muted-foreground">in the last 30 days</span>
       </div>
@@ -379,7 +379,7 @@ function AskedShelf({
                   <span className="truncate text-xs text-muted-foreground">{groupTitle(entry?.group ?? row.group)}</span>
                 </span>
                 <span className="flex h-5 shrink-0 items-center gap-1 rounded-[6px] bg-agent-tint px-1.75 text-xs font-semibold text-agent-foreground">
-                  <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="size-2.75" />
+                  <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-2.75" />
                   {askedCount(row.runs)}
                 </span>
               </div>

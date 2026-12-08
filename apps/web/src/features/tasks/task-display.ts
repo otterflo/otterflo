@@ -5,7 +5,7 @@ import type { ActivityItem, Run, TaskSummary } from "./types";
 
 /*
  * How a task reads on cards and rows: its assignee, the strip of a running agent (the halftone
- * sea; amber words while it waits for a person) and the indigo strip of a task waiting for
+ * sea; amber words while it waits for a person) and the blue strip of a task waiting for
  * review. Everything comes from the task list itself (`running`, `lastRun`), so a board makes one
  * request however many cards it shows.
  */

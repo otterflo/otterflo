@@ -12,7 +12,7 @@ import {
   CheckmarkCircle02Icon,
   Clock01Icon,
   HugeiconsIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Message01Icon,
   Tick02Icon,
   TickDouble02Icon,
@@ -379,7 +379,7 @@ function RoutineKeep({ routine, handled }: { routine: NonNullable<InboxReview["r
 function ItemMark({ item, dim }: { item: InboxItem; dim?: boolean }) {
   return (
     <span className={cn("shrink-0", dim && "opacity-60")}>
-      <AgentLogo agent={item.agent} size={28} builtInMark="wand" />
+      <AgentLogo agent={item.agent} size={28} builtInMark="sparkle" />
     </span>
   );
 }
@@ -424,7 +424,7 @@ function CollapsedRow({
             {item.review.kind === "chat" ? (
               <HugeiconsIcon icon={Message01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
             ) : item.review.kind === "fix" ? (
-              <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
+              <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="-mr-0.5 size-3.5 shrink-0 text-muted-foreground" />
             ) : null}
             {item.context?.id ? <span className="shrink-0 text-muted-foreground">{item.context.id}</span> : null}
             <button type="button" onClick={onOpen} className={cn("truncate text-left font-semibold outline-none hover:underline focus-visible:underline", handled && "font-medium text-muted-foreground")}>

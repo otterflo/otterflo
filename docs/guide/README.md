@@ -2,7 +2,7 @@
 
 Otterflo is a shared workspace for a team and its AI agents. Files, tasks and chats live in one workspace, and agents, Otterflo's own or yours such as Claude Code, work in it as the people they work for, under the same rules.
 
-- [Getting started](getting-started.md): make an account, set up your first workspace and find your way around Files Home.
+- [Getting started](getting-started.md): make an account, set up your first workspace, find your way around, and Home.
 - [Connect Claude Code](connect-claude-code.md): let Claude Code and other agents work in your workspace as you, with no key to paste.
 - [The Mac app and drive](mac-app.md): your workspaces in Finder, synced both ways, with your own agents on your Mac.
 - [The runner](runner.md): connect a database on a private network that Otterflo can't reach from the internet.

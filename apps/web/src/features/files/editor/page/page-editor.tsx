@@ -16,6 +16,7 @@ import { displayName } from "../../display-name";
 import { fileKind } from "../../file-kinds";
 import { useFileActions } from "../../use-file-actions";
 import type { FileBodyProps } from "../file-body";
+import { AgentChangePill } from "./agent-change-pill";
 import { AgentReview, reviewDecorations, reviewKey, reviewMarks } from "./agent-review";
 import { BlockHandle } from "./block-handle";
 import { createPageKit, pageExtensions } from "./extensions";
@@ -61,7 +62,19 @@ export default function PageEditor(props: PageEditorProps) {
   return <PageEditorView key={live ? `live:${live.room.node}:${live.snapshot.docKey}` : "versions"} {...props} />;
 }
 
-function PageEditorView({ node, value, onChange, onSaveNow, editable, review, reviewing, onOpenSource, live = null, followed = false }: PageEditorProps) {
+function PageEditorView({
+  node,
+  value,
+  onChange,
+  onSaveNow,
+  editable,
+  review,
+  reviewing,
+  reviewControls,
+  onOpenSource,
+  live = null,
+  followed = false,
+}: PageEditorProps) {
   const tree = useTreeState();
   const actions = useFileActions();
   const opener = useOpenItem();
@@ -251,7 +264,7 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
       <div ref={scroller} className="otterflo-page min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]">
         <div
           ref={surface}
-          className={cn("relative mx-auto flex w-full max-w-[880px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
+          className={cn("relative mx-auto flex w-full max-w-[816px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
             // A click below the last block puts the caret at the end, as in a page.
             if (event.target === event.currentTarget && editor && canEdit) {
@@ -281,6 +294,9 @@ function PageEditorView({ node, value, onChange, onSaveNow, editable, review, re
               <BlockHandle editor={editor} page={surface} />
               <TableControls editor={editor} page={surface} />
             </>
+          ) : null}
+          {editor && review && reviewing && reviewControls ? (
+            <AgentChangePill editor={editor} surface={surface} review={review} controls={reviewControls} />
           ) : null}
           {editor && room ? <LivePageLayer editor={editor} room={room} nodeId={node.id} scroller={scroller} surface={surface} /> : null}
         </div>

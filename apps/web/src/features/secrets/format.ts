@@ -133,7 +133,7 @@ export interface UseChip {
   label: string;
   /** A routine's chip leads with the routines mark. */
   routine?: boolean;
-  /** The orange "asks first" chip after Chats. */
+  /** The blue "asks first" chip after Chats. */
   asks?: boolean;
 }
 

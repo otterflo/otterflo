@@ -11,12 +11,12 @@ import { firstName, type FollowPlace } from "./follow";
 
 /** Shell activities by id: their label, and the path a follow opens when there's no file. */
 export const ACTIVITIES: Record<string, { label: string; path: string | null }> = {
-  files: { label: "Files", path: "/" },
+  files: { label: "Home", path: "/" },
   search: { label: "Search", path: "/search" },
   inbox: { label: "Inbox", path: "/inbox" },
   chats: { label: "Chats", path: "/chats" },
   design: { label: "Design", path: "/design" },
-  tasks: { label: "Work", path: "/tasks" },
+  tasks: { label: "Tasks", path: "/tasks" },
   routines: { label: "Routines", path: "/routines" },
   plugins: { label: "Plugins", path: "/plugins" },
   sources: { label: "Plugins", path: "/plugins" },
@@ -37,7 +37,7 @@ export function othersOn(people: readonly PersonPresence[], agents: readonly Age
   return [...agents.map(agentSubject), ...people.filter((person) => !person.isMe).map(personSubject)];
 }
 
-/** Where someone is, for who's here: "Viewing Pricing", "In Chats". */
+/** Where someone is, for who's here: "Viewing Pricing", "In Chats", "On Home". */
 export function whereLabel(person: Pick<PersonPresence, "sessions" | "state">, titleOf: (node: string) => string | null): string {
   if (person.state === "reconnecting") return "Reconnecting…";
   const session = person.sessions.find((each) => each.view.node) ?? person.sessions[0];
@@ -49,7 +49,8 @@ export function whereLabel(person: Pick<PersonPresence, "sessions" | "state">, t
     if (title) return `Viewing ${title}${away}`;
   }
   const activity = ACTIVITIES[view.activity]?.label;
-  return activity ? `In ${activity}${away}` : `Here${away}`;
+  if (!activity) return `Here${away}`;
+  return `${activity === "Home" ? "On" : "In"} ${activity}${away}`;
 }
 
 /** Where a person is, as a place a follow can open, from their liveliest session. */

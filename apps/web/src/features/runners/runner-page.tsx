@@ -405,7 +405,7 @@ function RunLine({ run, workspaceId, now }: { run: Run; workspaceId: string; now
     failed: "Failed",
     stopped: "Stopped",
   };
-  // Beside the halftone sea: indigo while it works, amber while it asks the person.
+  // Beside the halftone sea: blue while it works, amber while it asks the person.
   const tone =
     status === "failed"
       ? "text-destructive"

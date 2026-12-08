@@ -59,7 +59,7 @@ export function DocPresence({ nodeId, room }: { nodeId: string; room?: PageRoom 
   );
 }
 
-/** "Following Sam · Esc", filled with their color (agents: orange); a click or Esc stops. */
+/** "Following Sam · Esc", filled with their color (agents: blue); a click or Esc stops. */
 export function FollowChip({ target, onStop }: { target: FollowTarget; onStop: () => void }) {
   const color = target.kind === "person" ? target.color : AGENT_COLOR;
   return (

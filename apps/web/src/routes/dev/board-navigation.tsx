@@ -49,7 +49,7 @@ import {
   HugeiconsIcon,
   Link01Icon,
   Logout01Icon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Megaphone01Icon,
   PencilEdit02Icon,
   Settings01Icon,
@@ -178,7 +178,7 @@ function ContextMenu() {
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem>
-            <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} />
+            <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.5} />
             Ask an agent
             <DropdownMenuShortcut>⌘J</DropdownMenuShortcut>
           </DropdownMenuItem>
@@ -310,7 +310,7 @@ function TasksPanel() {
 export function NavigationBoard() {
   return (
     <BoardBody>
-      <Group title="Tabs" note="The selected tab is indigo. Segmented tabs (28) switch views of one thing; line tabs (32) sit on a panel edge.">
+      <Group title="Tabs" note="The selected tab is blue. Segmented tabs (28) switch views of one thing; line tabs (32) sit on a panel edge.">
         <TabsSpecimens />
       </Group>
       <Group title="Dropdown and context menu" note="Radius 10 with a 4px inset, so items are 6. Items are 26 at 13px. Icons muted, shortcuts right, destructive last.">

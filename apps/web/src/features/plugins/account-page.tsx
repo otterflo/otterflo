@@ -22,7 +22,7 @@ import {
   FlashIcon,
   HugeiconsIcon,
   LockIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   MoreHorizontalIcon,
   Unlink03Icon,
   UserIcon,
@@ -152,7 +152,7 @@ export function AccountView({ account }: { account: Account }) {
       icon: UserMultipleIcon,
       text: owned ? (mine ? "Only runs for you" : `Only runs for ${firstName(account.owner.kind === "person" ? account.owner.name : "")}`) : usedByLine(account.usedBy),
     },
-    { key: "agents", icon: MagicWand01Icon, text: "Every agent, same rules" },
+    { key: "agents", icon: AgentSparkleIcon, text: "Every agent, same rules" },
     ...(account.createdBy
       ? [{ key: "added", icon: Calendar03Icon as IconSvgElement, text: `Added by ${account.createdBy.userId === me.user.id ? "you" : account.createdBy.name} · ${new Date(account.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` }]
       : []),

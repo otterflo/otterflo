@@ -31,7 +31,7 @@ const DOT: Record<HelperState, string> = {
   stopped: "bg-muted-foreground",
 };
 
-/** A row's state as a dot: the sea while it works or waits for its person; indigo while it waits for review. */
+/** A row's state as a dot: the sea while it works or waits for its person; blue while it waits for review. */
 export function StateDot({ state, review = false }: { state: HelperState | null; review?: boolean }) {
   if (state === "working" || state === "needs_person") {
     return (

@@ -2,19 +2,19 @@ import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "cn"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { MagicWand01Icon } from "@hugeicons/core-free-icons"
+import { AgentSparkleIcon } from "@otterflo/ui/lib/agent-sparkle"
 
 /*
- * An agent's avatar (Paper boards 02 and 07): a rounded square with the wand, never a robot.
- * Orange on the agent tint while it is the agent of record; `muted` for a stopped or past run.
- * Sizes follow the radius rule: 16 → 4, 20 → 5, 24 → 6, 32 → 8.
+ * An agent's avatar (Paper "Agent color", option D): a rounded square in the primary with the white
+ * sparkle, never a robot. `muted` for a stopped or past run. Sizes follow the radius rule:
+ * 16 → 4, 20 → 5, 24 → 6, 32 → 8.
  */
 const agentTileVariants = cva(
   "relative inline-flex shrink-0 items-center justify-center select-none",
   {
     variants: {
       variant: {
-        default: "bg-agent-tint text-agent",
+        default: "bg-agent text-primary-foreground",
         muted: "border border-border bg-muted text-muted-foreground",
       },
       size: {
@@ -31,9 +31,9 @@ const agentTileVariants = cva(
   }
 )
 
-const strokeBySize = { xs: 1.75, sm: 1.5, default: 1.5, lg: 1.5 } as const
-/** Explicit classes, so rows and menus that style their own icons leave the wand alone. */
-const iconBySize = { xs: "size-2.5", sm: "size-3", default: "size-3.5", lg: "size-4.5" } as const
+const strokeBySize = { xs: 2.25, sm: 2.25, default: 2, lg: 2 } as const
+/** Explicit classes, so rows and menus that style their own icons leave the sparkle alone. */
+const iconBySize = { xs: "size-2.5", sm: "size-3", default: "size-3.5", lg: "size-4" } as const
 
 function AgentTile({
   className,
@@ -58,7 +58,7 @@ function AgentTile({
       {...props}
     >
       <HugeiconsIcon
-        icon={MagicWand01Icon}
+        icon={AgentSparkleIcon}
         strokeWidth={strokeBySize[size ?? "default"]}
         className={cn("shrink-0 text-current", iconBySize[size ?? "default"])}
       />
@@ -67,7 +67,7 @@ function AgentTile({
   )
 }
 
-/** The orange dot at the bottom right of an agent tile while it is working. */
+/** The blue dot at the bottom right of an agent tile while it is working. */
 function AgentTileBadge({ className, ...props }: React.ComponentProps<"span">) {
   return (
     <span

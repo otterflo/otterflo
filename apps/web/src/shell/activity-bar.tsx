@@ -1,14 +1,15 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
 
 /**
- * The activity bar (W04): 60 wide on the sidebar gray. Each item is its 24px icon over its name
- * (10px), 52 wide, 4px apart. The open activity is a tinted tile with an indigo icon and a bold
- * indigo name. Clicking the open activity again hides or shows its side panel. At the bottom,
+ * The activity bar (W04; Paper "Left bar icons · first pass"): 60 wide on the sidebar gray. Each
+ * item is its 24px icon over its name (10px), 52 wide, 4px apart. The icons are Otterflo's own
+ * (lib/activity-icons.ts), Regular weight. The open activity is a tinted tile; its icon takes the
+ * blue and fills with a light tint of it, its name the blue at the same weight. Clicking the open activity again hides or shows its side panel. At the bottom,
  * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
  * whose menu holds Settings, so bottom activities don't get a button of their own.
  */
@@ -71,7 +72,7 @@ function ActivityBarItem({
       className={activityItemClass}
     >
       <span className="relative flex">
-        <HugeiconsIcon icon={activity.icon} strokeWidth={1.5} aria-hidden className="size-6" />
+        <ActivityIcon icon={activity.icon} open={active} aria-hidden className="size-6" />
         {activity.useBadge ? <ActivityBadge useBadge={activity.useBadge} onTint={active} /> : null}
       </span>
       <span className={"max-w-full truncate text-[10px] leading-[13px] font-medium"}>{activity.label}</span>
@@ -79,7 +80,7 @@ function ActivityBarItem({
   );
 }
 
-/** The count on an item's icon: indigo with a 2px ring in the color behind it, 10px bold. */
+/** The count on an item's icon: blue with a 2px ring in the color behind it, 10px bold. */
 function ActivityBadge({ useBadge, onTint }: { useBadge: () => number | null | undefined; onTint: boolean }) {
   const count = useBadge();
   if (!count) return null;

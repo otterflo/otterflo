@@ -225,6 +225,7 @@ function TaskPage({
   editable,
   review,
   reviewing,
+  reviewControls,
   live,
   task,
   loading,
@@ -293,6 +294,7 @@ function TaskPage({
             editable={editable && !busy}
             review={shownReview}
             reviewing={reviewing}
+            reviewControls={reviewControls}
             live={live}
             followed={Boolean(activityOf)}
           />

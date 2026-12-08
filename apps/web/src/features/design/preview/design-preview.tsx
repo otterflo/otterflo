@@ -40,7 +40,7 @@ import { coverLayout, coverSize, lastDesignChange } from "./preview-model";
  * then its name, how many artboards it has, who changed it last, its open comments, and, on its
  * own, Open in Design (⌘↵, or a double click on the plate). While an agent works in it, the plate
  * shows it as the canvas does (W106): the banner with the halftone sea and Stop, the sea beside
- * the artboard it writes, its layers outlined in orange with its cursor, and the halftone build.
+ * the artboard it writes, its layers outlined in the agent blue with its cursor, and the halftone build.
  * Nothing is edited or saved here.
  */
 
@@ -201,7 +201,7 @@ export function DesignPreviewView({
   );
 }
 
-/** Who changed the design last, and when: an agent with its wand, a person with their initial. */
+/** Who changed the design last, and when: an agent with its sparkle, a person with their initial. */
 function LastChange({ by, at: when }: { by: Author; at: string }) {
   const label = authorLabel(by);
   return (

@@ -3,7 +3,7 @@ import { Button } from "@otterflo/ui/components/button";
 import { Card } from "@otterflo/ui/components/card";
 import { Input } from "@otterflo/ui/components/input";
 import { Textarea } from "@otterflo/ui/components/textarea";
-import { Alert02Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Image01Icon, MagicWand01Icon, Shield01Icon, Video01Icon } from "@otterflo/ui/lib/icons";
+import { Alert02Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, HugeiconsIcon, Image01Icon, AgentSparkleIcon, Shield01Icon, Video01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { env } from "@/env";
 import { useApiImage } from "@/features/desktop/api-image";
@@ -86,7 +86,7 @@ export function PluginApprovalCard({
           <span className="text-sm font-semibold text-foreground">{editing && plugin.preview.kind === "email" && left.length !== recipients(plugin).length ? titleFor(plugin, left.length) : approval.title}</span>
           <span className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
             <span className="flex size-4 shrink-0 items-center justify-center rounded-[4px] bg-agent-tint">
-              <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-2.5 text-agent" />
+              <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-2.5 text-agent" />
             </span>
             <span className="shrink-0">{agentName}</span>
             <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} aria-hidden className="size-3 shrink-0" />

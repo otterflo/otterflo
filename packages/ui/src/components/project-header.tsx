@@ -8,7 +8,7 @@ import { ArrowRight01Icon, Folder01Icon } from "@hugeicons/core-free-icons"
 import { PropertyPill, TaskAssigneePill, TaskDuePill } from "@otterflo/ui/components/property-pill"
 import { TeamSquare } from "@otterflo/ui/components/team-square"
 
-/** Done (green), in progress (indigo) and the rest (gray), in one 6px bar. */
+/** Done (green), in progress (blue) and the rest (gray), in one 6px bar. */
 function ProjectProgress({
   done,
   inProgress = 0,
@@ -65,7 +65,7 @@ type ProjectHeaderProps = Omit<React.ComponentProps<"header">, "title"> & {
 /*
  * Project header (Paper board 07): a project is a folder in its team folder. Breadcrumb, a
  * 20px title, one line of purpose, the lead and target as pills, then progress: done (green)
- * and in progress (indigo). Put the line tabs (Overview, Tasks, Files) in `children`.
+ * and in progress (blue). Put the line tabs (Overview, Tasks, Files) in `children`.
  */
 function ProjectHeader({
   team,

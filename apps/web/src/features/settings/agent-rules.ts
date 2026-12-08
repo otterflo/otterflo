@@ -334,7 +334,7 @@ export function alwaysAllowedBy(tool: string, overrides: readonly ToolRuleOverri
 export interface AgentRow {
   id: string;
   name: string;
-  /** The agents list's logo name (lib/agents draws it); null draws the wand. */
+  /** The agents list's logo name (lib/agents draws it); null draws the sparkle. */
   logo: string | null;
   kind: AgentKind;
   builtIn: boolean;

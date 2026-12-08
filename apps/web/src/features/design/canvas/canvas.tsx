@@ -17,7 +17,7 @@ import { drawnRect, frameHtml, insertOps, textHtml } from "./insert";
  * The canvas (W105, W106): artboards on an endless surface, zoomed and panned; their labels with
  * sizes; hover and selection outlines; handles to resize with a size label; dragging to move
  * (artboards and absolute layers) or reorder (layers in the flow); the drawing tools; double-click
- * into frames and text. Agents' cursors and outlines draw on top, in orange. While an agent writes
+ * into frames and text. Agents' cursors and outlines draw on top, in the agent blue. While an agent writes
  * an artboard, the halftone sea moves beside its name (the frame loader), then lies flat and
  * fades; the layers it writes build in as a dot screen (activity/build-state.ts).
  */
@@ -91,7 +91,7 @@ export interface CanvasProps {
   canvasClicks: readonly CanvasClick[];
   overlays: readonly ArtboardOverlay[];
   agents: readonly AgentMark[];
-  /** People in the design's presence room, in their colors (agents keep their orange cursors). */
+  /** People in the design's presence room, in their colors (agents keep their blue cursors). */
   people?: readonly PersonMark[];
   /** Where this person's pointer is, in canvas pixels, and the artboard under it; null when it leaves. */
   onPointer?: (point: Point | null, artboard: string | null) => void;
@@ -753,7 +753,7 @@ function PersonOutline({ person, view, boxOf }: { person: PersonMark; view: View
   );
 }
 
-/** An agent's outline and cursor (W106): orange, on the layers it is setting. */
+/** An agent's outline and cursor (W106): the agent blue, on the layers it is setting. */
 export function AgentOutline({
   mark,
   boxOf,

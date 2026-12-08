@@ -105,6 +105,6 @@ export function columnWidth(
     const length = newline === -1 ? text.length : newline;
     width = Math.max(width, length * (index === 0 ? 8.2 : 7.6));
   }
-  // The changed column's header also holds the 16px wand.
+  // The changed column's header also holds the 16px sparkle.
   return Math.round(Math.min(280, Math.max(60, width + 24 + (marked ? 22 : 0))));
 }

@@ -122,7 +122,7 @@ describe("the first result (W61)", () => {
     expect(rows.find((row) => row.key === "teams")?.state).toBe("open");
   });
 
-  it("lists what was set up, with the agent at work in orange", () => {
+  it("lists what was set up, with the agent at work in blue", () => {
     const state = fixtureState({
       step: "finished",
       steps: { company: "done", teams: "done", people: "done", tools: "done" },

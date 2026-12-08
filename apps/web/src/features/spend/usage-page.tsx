@@ -464,7 +464,7 @@ function AgentRows({ usage }: { usage: Usage }) {
         groups={usage.byAgent.map((group) => ({
           key: group.agent.id,
           costCents: group.costCents,
-          mark: <AgentLogo agent={entry(group.agent.id)} size={20} builtInMark="wand" />,
+          mark: <AgentLogo agent={entry(group.agent.id)} size={20} builtInMark="sparkle" />,
           label: agentDisplayName({ id: group.agent.id, name: group.agent.name }, { list: true }),
         }))}
       />
@@ -635,7 +635,7 @@ function TopRuns({ runs, month, teams, own }: { runs: UsageRun[]; month: string;
                 {treeCostLine(run) ? <span className="shrink-0 truncate text-xs text-muted-foreground tabular-nums">{treeCostLine(run)}</span> : null}
               </span>
               <span role="cell" className="flex w-47.5 min-w-0 shrink-0 items-center gap-1.5 text-xs max-md:hidden">
-                <AgentLogo agent={agents.data?.find((agent) => agent.id === run.agent.id) ?? { id: run.agent.id }} size={16} builtInMark="wand" />
+                <AgentLogo agent={agents.data?.find((agent) => agent.id === run.agent.id) ?? { id: run.agent.id }} size={16} builtInMark="sparkle" />
                 <span className="truncate">
                   {agentDisplayName({ id: run.agent.id, name: run.agent.name }, { list: true })}{" "}
                   <span className="text-muted-foreground">{forPerson(run.person.name)}</span>

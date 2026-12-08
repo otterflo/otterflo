@@ -237,7 +237,6 @@ export function ImageView({ node, selected }: NodeViewProps) {
       <img
         src={url}
         alt={alt}
-        title={node.attrs.title ? String(node.attrs.title) : undefined}
         draggable={false}
         referrerPolicy="no-referrer"
         className={cn("page-image-img", selected && "is-selected")}
@@ -260,9 +259,22 @@ export function ImageView({ node, selected }: NodeViewProps) {
       </span>
     );
   }
+  // The Markdown title (`![alt](photo.png "Caption")`) is the image's caption, under a picture
+  // that shows. The alt text stays for screen readers: it is often a file name, not a caption.
+  const caption = url ? imageCaption(node.attrs.title) : "";
   return (
     <NodeViewWrapper as="span" className="page-image" data-drag-handle="">
       {content}
+      {caption ? (
+        <span className="page-image-caption" contentEditable={false}>
+          {caption}
+        </span>
+      ) : null}
     </NodeViewWrapper>
   );
+}
+
+/** An image's caption: its Markdown title, trimmed; empty when it has none. */
+export function imageCaption(title: unknown): string {
+  return typeof title === "string" ? title.trim() : "";
 }

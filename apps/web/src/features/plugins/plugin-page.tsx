@@ -23,7 +23,7 @@ import {
   Comment01Icon,
   FlashIcon,
   HugeiconsIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   Mail01Icon,
   MailReply01Icon,
   PencilEdit02Icon,
@@ -358,7 +358,7 @@ const OUTCOME_CHIP: Record<LatelyTone, string> = {
 /** What happened, in the item's leading slot: the sea while its run works, else how it ended. */
 function ItemState({ item, tone }: { item: LatelyItem; tone: LatelyTone }) {
   if (tone === "working") return <HalftoneSea state="working" size="row" label="An agent is working" />;
-  const icon = tone === "waiting" ? Clock01Icon : tone === "off" ? UnavailableIcon : tone === "destructive" ? Alert02Icon : item.agent ? MagicWand01Icon : Tick02Icon;
+  const icon = tone === "waiting" ? Clock01Icon : tone === "off" ? UnavailableIcon : tone === "destructive" ? Alert02Icon : item.agent ? AgentSparkleIcon : Tick02Icon;
   return (
     <span
       className={cn(
@@ -497,8 +497,8 @@ export function StartRoutine({ starters, teamIds, accountId }: { starters: Start
                 <span className="truncate">{starter.when}</span>
               </span>
               <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />
-              <span className="flex shrink-0 items-center gap-1 text-agent-foreground">
-                <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.75} aria-hidden className="size-3.5" />
+              <span className="flex shrink-0 items-center gap-1 text-foreground">
+                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 text-agent" />
                 An agent
               </span>
               <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3 shrink-0" />

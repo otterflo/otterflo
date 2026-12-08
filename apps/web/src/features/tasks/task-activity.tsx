@@ -7,7 +7,7 @@ import {
   Calendar03Icon,
   HistoryIcon,
   HugeiconsIcon,
-  MagicWand01Icon,
+  AgentSparkleIcon,
   PencilEdit02Icon,
   Tag01Icon,
   Tick02Icon,
@@ -289,7 +289,7 @@ export function TaskActivity({
             return (
               <EventLine
                 key={`version-${item.version ?? index}-${index}`}
-                mark={<HugeiconsIcon icon={MagicWand01Icon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />}
+                mark={<HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2} aria-hidden className="size-3.5 text-success" />}
                 who={fixedByLine(item.by)}
                 text=""
                 at={timeAgo(item.at, now)}

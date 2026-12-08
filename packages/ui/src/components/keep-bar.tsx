@@ -7,8 +7,8 @@ import {
   ArrowDown01Icon,
   ArrowTurnBackwardIcon,
   ArrowUp01Icon,
-  MagicWand01Icon,
 } from "@hugeicons/core-free-icons"
+import { AgentSparkleIcon } from "@otterflo/ui/lib/agent-sparkle"
 
 import { Button } from "@otterflo/ui/components/button"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip"
@@ -59,8 +59,8 @@ function KeepBar({
       )}
       {...props}
     >
-      <span className="flex size-5 shrink-0 items-center justify-center rounded-[4px] bg-agent-tint text-agent-foreground">
-        <HugeiconsIcon icon={MagicWand01Icon} strokeWidth={1.5} aria-hidden className="size-3" />
+      <span className="flex size-5 shrink-0 items-center justify-center rounded-[5px] bg-agent text-primary-foreground">
+        <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={2.25} aria-hidden className="size-3" />
       </span>
       <span className="pr-0.5 text-sm font-medium whitespace-nowrap tabular-nums">
         {summary ?? (count === 1 ? "1 change" : `${count} changes`)}

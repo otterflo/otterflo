@@ -177,7 +177,7 @@ export function SessionPanelBody({
         {tree}
         <div className="flex flex-col gap-1 px-1">
           <div className="flex min-w-0 items-center gap-2">
-            <AgentLogo agent={agent} size={20} builtInMark="wand" />
+            <AgentLogo agent={agent} size={20} builtInMark="sparkle" />
             <span className="truncate text-sm font-semibold text-foreground">{agentName}</span>
             {person ? <ForChip name={person.name} mine={person.userId === viewerId} /> : null}
             <span

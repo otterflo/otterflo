@@ -17,7 +17,7 @@ import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 /*
  * File tree rows (Paper board 05, File tree rows; W04): 26 high, radius 6, 16px per level.
  * Fixed slots: chevron, icon, name, one trailing signal. Team folders are medium, files regular.
- * The selected row is the indigo tint with indigo text and icon, at the weight it has unselected
+ * The selected row is the blue tint with blue text and icon, at the weight it has unselected
  * (docs/design.md, "Type"); hover fills gray.
  */
 
@@ -163,7 +163,7 @@ function TreeRowInput({ className, ...props }: React.ComponentProps<"input">) {
   )
 }
 
-/** An agent changed the file and it waits for Keep or Rewind: a 6px orange dot. */
+/** An agent changed the file and it waits for Keep or Rewind: a 6px blue dot. */
 function TreeAgentDot({ className, label = "Changed by an agent", ...props }: React.ComponentProps<"span"> & { label?: string }) {
   return (
     <span

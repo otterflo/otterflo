@@ -60,7 +60,7 @@ function CardRow({ card, logoFor, onOpen }: { card: Approval; logoFor: LogoFor; 
   const where = card.run?.taskId ?? (card.lead?.title ? `for ${agentDisplayName(card.lead.agent)}` : null);
   return (
     <li className="flex h-11 items-center gap-3 border-b border-border px-4">
-      <AgentLogo agent={logoFor(agentId)} size={20} builtInMark="wand" />
+      <AgentLogo agent={logoFor(agentId)} size={20} builtInMark="sparkle" />
       <button type="button" onClick={() => onOpen(card)} className="min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none hover:underline focus-visible:underline">
         {approvalLabel(card)}
       </button>
@@ -158,7 +158,7 @@ function PlaceBlock({ group, logoFor, onOpenRun }: { group: PlaceGroup; logoFor:
       <ul className="flex flex-col pb-1.5">
         {group.runs.map((run) => (
           <li key={run.id} className="flex h-9 items-center gap-3 pr-4 pl-9.5">
-            <AgentLogo agent={logoFor(run.agent.id)} size={18} builtInMark="wand" />
+            <AgentLogo agent={logoFor(run.agent.id)} size={18} builtInMark="sparkle" />
             <button type="button" onClick={() => onOpenRun(run)} className="min-w-0 flex-1 truncate text-left text-sm text-foreground outline-none hover:underline focus-visible:underline">
               {run.target.taskId ? <span className="text-muted-foreground tabular-nums">{run.target.taskId} </span> : null}
               {run.title}

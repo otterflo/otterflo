@@ -55,7 +55,7 @@ function ChangesFromThisMac({ activeFile, openFile }: ChatPanelProps) {
         <div className="flex items-start gap-2.5 rounded-lg border border-agent/30 bg-agent-tint px-3 py-3">
           <ClaudeCodeMark size={28} />
           <div className="flex min-w-0 flex-col">
-            <span className="text-sm font-semibold text-agent-foreground">Claude Code on {device}</span>
+            <span className="text-sm font-semibold text-foreground">Claude Code on {device}</span>
             <span className="text-xs text-foreground">
               {person}’s own Claude Code, in the {drive?.name ?? workspace.name} drive
             </span>

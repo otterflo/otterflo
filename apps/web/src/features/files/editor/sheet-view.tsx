@@ -11,7 +11,7 @@ import { moveCell, tableCommand } from "./sheet-keys";
 /*
  * A sheet to read (W05, W69b): XLSX files, old versions, files too big to edit, and folders the
  * person can only read. The formula bar shows a lock. Cells an agent changed are on the agent
- * tint, and their column header carries the wand.
+ * tint, and their column header carries the sparkle.
  *
  * Keys: Tab reaches the grid, and the selection moves with the arrows, Home, End and Page Up or
  * Down (⌘ or Ctrl jumps to the edge; ⇧ stretches it). ⌘C copies the selected cells.
