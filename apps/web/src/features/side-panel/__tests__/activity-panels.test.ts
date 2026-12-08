@@ -148,6 +148,18 @@ describe("the Teamspaces rows", () => {
     expect(q4).toMatchObject({ parent: "team:b" });
     expect(open.has("project:p1")).toBe(true);
   });
+
+  it("lists a teamspace's items without a Not in a project label when it has no projects", () => {
+    const grouped = groupByTeamspace([team("s", "Sales")], [], [{ id: "t1", teamId: "s", projectId: null }], (item) => ({
+      teamId: item.teamId,
+      projectId: item.projectId,
+    }));
+    const nodes = teamspaceNodes(grouped.teams, render);
+    const text = visibleLines(nodes, new Set(["team:s"])).map((line) =>
+      line.type === "node" ? `${line.depth}:${line.node.label}` : `${line.depth}:${line.type === "heading" ? "—" : ""}${line.text}`,
+    );
+    expect(text).toEqual(["0:Sales", "1:t1"]);
+  });
 });
 
 describe("panel rows", () => {

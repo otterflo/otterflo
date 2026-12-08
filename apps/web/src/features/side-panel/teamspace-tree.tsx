@@ -50,7 +50,8 @@ export function teamspaceNodes<T extends TeamLike, P, I>(
     }
     const rest = [...group.items.map(render.item), ...(render.extra?.(group) ?? [])];
     if (rest.length > 0) {
-      children.push({ key: `heading:rest:${team.id}`, label: NOT_IN_A_PROJECT, icon: null, heading: true });
+      // Only beside projects: a teamspace without any just lists its items.
+      if (group.projects.length > 0) children.push({ key: `heading:rest:${team.id}`, label: NOT_IN_A_PROJECT, icon: null, heading: true });
       children.push(...rest);
     }
     const any = render.hasAny ? render.hasAny(group) : group.count > 0 || group.projects.length > 0;
