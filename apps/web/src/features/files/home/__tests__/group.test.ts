@@ -227,6 +227,15 @@ describe("filterRows", () => {
     // An agent's comment counts as the agent's.
     expect(filterRows(rows, "agents").map((row) => row.key)).toEqual(["comment:n-p1", "run:run-1"]);
   });
+
+  it("counts Otterflo's own services (an otterflo-… actor) as Otterflo, an agent", () => {
+    const moved = homeRows(
+      { changes: [change("n-plan", { at: at(12), by: { userId: "otterflo-projects-mover", name: "Otterflo", agent: null, runId: null, device: null } })], runs: [], comments: [] },
+      tree,
+    );
+    expect(filterRows(moved, "agents").map((row) => row.actor)).toEqual([{ kind: "agent", agent: { id: "otterflo", name: "Otterflo" }, userId: "otterflo-projects-mover", name: "Otterflo" }]);
+    expect(filterRows(moved, "people")).toEqual([]);
+  });
 });
 
 describe("homeCards", () => {

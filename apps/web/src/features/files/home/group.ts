@@ -1,3 +1,4 @@
+import { BUILT_IN_AGENT_ID } from "@/lib/agents/agents";
 import { designDisplayName } from "@otterflo/design";
 import type { AgentRef } from "@/lib/storage/types";
 import { ancestorsOf, getNode, nodeAtPath, pathOf, type TreeNode, type TreeState } from "@/lib/tree/tree-state";
@@ -130,10 +131,18 @@ function fileOf(state: TreeState, ref: NodeRef, deleted: ReadonlySet<string>): H
   return { nodeId: ref.nodeId, name: displayNameOfPath(ref.path) || ref.name, path: ref.path, rootId: ref.rootId, mediaType: ref.mediaType, kind: "file", gone: true };
 }
 
+/**
+ * Otterflo's own services write as `otterflo-…` actors (the projects mover, the tasks index), not
+ * people: their changes are Otterflo's, an agent's, with its sparkle.
+ */
+export const isOtterfloActor = (userId: string | null | undefined): boolean => typeof userId === "string" && userId.startsWith("otterflo-");
+
 const agentOf = (change: HomeChange): HomeActor =>
   change.by.agent
     ? { kind: "agent", agent: change.by.agent, userId: change.by.userId, name: change.by.name }
-    : { kind: "person", userId: change.by.userId, name: change.by.name };
+    : isOtterfloActor(change.by.userId)
+      ? { kind: "agent", agent: { id: BUILT_IN_AGENT_ID, name: "Otterflo" }, userId: change.by.userId, name: "Otterflo" }
+      : { kind: "person", userId: change.by.userId, name: change.by.name };
 
 interface AgentGroup {
   key: string;
@@ -174,8 +183,8 @@ export function homeRows(home: Pick<FilesHome, "changes" | "runs" | "comments">,
     const file = homeFileOf(state, change, deleted);
     if (!file) continue;
     const createdHere = change.kind === "create" && change.nodeId === file.nodeId;
-    if (change.by.agent) {
-      const key = change.by.runId ? `run:${change.by.runId}` : `agent:${change.by.agent.id}:${change.by.userId}`;
+    if (change.by.agent || isOtterfloActor(change.by.userId)) {
+      const key = change.by.runId ? `run:${change.by.runId}` : `agent:${change.by.agent?.id ?? BUILT_IN_AGENT_ID}:${change.by.userId}`;
       let group = agents.get(key);
       if (!group) {
         group = { key, actor: agentOf(change), runId: change.by.runId, at: change.at, files: new Map(), created: new Set() };

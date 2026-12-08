@@ -221,10 +221,13 @@ function HomeTop({
     return homeSuggestions({
       teams: scopes,
       comments: (home?.comments ?? []).filter((comment) => comment.author.userId !== me).map((comment) => ({ author: comment.author.name, title: nameOf(comment), rootId: comment.rootId })),
-      documents: (home?.suggestions ?? []).filter((suggestion) => !isHiddenPath(suggestion.path)).map((suggestion) => ({ title: nameOf(suggestion), rootId: suggestion.rootId })),
+      // Not a file that's gone since (a deleted design still in the API's suggestions).
+      documents: (home?.suggestions ?? [])
+        .filter((suggestion) => !isHiddenPath(suggestion.path) && (!state.loaded || state.nodes.has(suggestion.nodeId)))
+        .map((suggestion) => ({ title: nameOf(suggestion), rootId: suggestion.rootId })),
       projects: cards.flatMap((card) => (card.project ? [{ name: card.project.name, rootId: card.team.rootId }] : [])),
     });
-  }, [cards, home, me]);
+  }, [cards, home, me, state]);
 
   // "Otterflo finished the changes in Holiday drop": the newest run of theirs that ended since they were here.
   const finished = useMemo(() => {

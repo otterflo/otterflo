@@ -1,3 +1,4 @@
+import { isOtterfloActor } from "./group";
 import { firstName } from "@/lib/storage/authors";
 import { workingText } from "@/features/chats/working-words";
 import type { HomeRunState } from "./api";
@@ -86,6 +87,8 @@ export function actorName(actor: HomeActor, me: string): string {
 
 /** "for you", "for Jordan": whom an agent worked for. */
 export function forWhom(actor: HomeActor, me: string): string | null {
+  // Otterflo's own services (an otterflo-… actor) work for nobody in particular.
+  if (actor.kind === "agent" && isOtterfloActor(actor.userId)) return null;
   if (actor.kind !== "agent") return null;
   return actor.userId === me ? "for you" : `for ${firstName(actor.name)}`;
 }
