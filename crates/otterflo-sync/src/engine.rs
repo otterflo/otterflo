@@ -24,7 +24,7 @@ use crate::model::{
     WriteOutcome, parse_time_ms,
 };
 use crate::names::{conflict_copy_name, is_valid_name, media_type_for};
-use crate::never_synced::{is_never_synced, is_never_synced_name, join};
+use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name, join};
 use crate::state::{Held, State, StoredItem};
 use crate::token::{Credentials, Tokens, now_ms};
 
@@ -1516,8 +1516,13 @@ impl Engine {
     /// Whether a new item named `name` in the folder `parent_id` would never sync: on the
     /// "Never synced" list, or at a repo folder's path or in one (case-insensitive), such as the
     /// app's link to the repo's clone (contracts/desktop.md, "Repo folders on a drive"). In a
-    /// folder the engine hasn't seen, the name alone decides.
+    /// folder the engine hasn't seen, the name alone decides. The app's Favorites folder at the
+    /// top never syncs either: nothing new is made there from a drive (only team folders, and
+    /// those are made in Otterflo).
     pub fn never_syncs(&self, parent_id: &str, name: &str) -> bool {
+        if parent_id == ROOT_ITEM_ID && name.eq_ignore_ascii_case(FAVORITES_FOLDER) {
+            return true;
+        }
         let parent_path = if parent_id == ROOT_ITEM_ID {
             Some("/".to_string())
         } else {
@@ -1826,6 +1831,10 @@ mod tests {
         assert!(!engine.never_syncs("apps", "website"));
         assert!(!engine.never_syncs("dev", "web"));
         assert!(engine.never_syncs("apps", ".DS_Store"));
+        // The app's Favorites folder at the top, never one in a team folder.
+        assert!(engine.never_syncs(ROOT_ITEM_ID, "Favorites"));
+        assert!(engine.never_syncs(ROOT_ITEM_ID, "favorites"));
+        assert!(!engine.never_syncs("apps", "Favorites"));
 
         // Unmounted: it comes back on the next listing.
         assert!(engine.set_repo_folders(Vec::new()));

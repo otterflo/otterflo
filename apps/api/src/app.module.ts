@@ -54,6 +54,7 @@ import { SearchModule } from './search/search.module.js';
 import { SearchAnswersModule } from './search-answers/search-answers.module.js';
 import { SecretsModule } from './secrets/secrets.module.js';
 import { SharingModule } from './sharing/sharing.module.js';
+import { SidePanelModule } from './side-panel/side-panel.module.js';
 import { ScoreboardModule } from './scoreboard/scoreboard.module.js';
 import { SignupsModule } from './signups/signups.module.js';
 import { SourcesModule } from './sources/sources.module.js';
@@ -99,6 +100,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FileReviewsModule,
     // Files Home: Jump back in and Since you were here, and each person's visits (contracts/product-api.md, "Files Home").
     FilesHomeModule,
+    // Each person's UI settings and favorites in a workspace: the side panel (contracts/side-panel.md).
+    SidePanelModule,
     // Chats, and who they are shared with (contracts/chat-sharing.md).
     SharingModule,
     ChatsModule,

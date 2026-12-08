@@ -15,6 +15,7 @@ pub mod config;
 pub mod deep_link;
 pub mod drive_host;
 pub mod drives;
+pub mod favorites;
 pub mod files;
 pub mod folders;
 /// What the app and the `otterflo-hook` helper agree on (apps/desktop/hook).

@@ -19,6 +19,7 @@
 //!   generated AGENTS.md and CLAUDE.md, and each clone Claude Code's entry while its switch is on
 //!   (`agent_files`, "a drive's clones"); the folders between the root and a repo get a copy of
 //!   their own AGENTS.md and CLAUDE.md from the drive, a team's instructions (`folder_files`).
+//! - The drive's Favorites folder (`crate::favorites`) is kept here too, on the same ticks.
 //! - Pausing sync pauses all of it.
 
 use std::collections::HashMap;
@@ -34,6 +35,7 @@ use tokio::sync::{Notify, watch};
 use super::folder_files;
 use crate::api::RepoMount;
 use crate::drive_host::DomainState;
+use crate::favorites::FavoritesKeeper;
 use crate::folders::RowView;
 use crate::folders::Shared;
 use crate::folders::git::Git;
@@ -182,6 +184,8 @@ pub struct DriveKeeper {
     poke: Notify,
     stop: watch::Sender<bool>,
     paused: Arc<AtomicBool>,
+    /// The drive's Favorites folder: links to what the person starred (`crate::favorites`).
+    favorites: FavoritesKeeper,
 }
 
 impl DriveKeeper {
@@ -203,6 +207,7 @@ impl DriveKeeper {
             poke: Notify::new(),
             stop,
             paused,
+            favorites: FavoritesKeeper::default(),
         })
     }
 
@@ -231,6 +236,7 @@ impl DriveKeeper {
 
     /// Read the mounts and check every repo and link now (the drive's page opened).
     pub fn refresh(&self) {
+        self.favorites.refresh();
         self.asked.lock().unwrap().refresh = true;
         self.poke.notify_one();
     }
@@ -284,9 +290,11 @@ impl DriveKeeper {
         changed
     }
 
-    /// Removes every link of ours in the drive (it is being removed): the clones stay.
+    /// Removes every link of ours in the drive (it is being removed): the clones stay, and so
+    /// does everything the Favorites folder's links point at.
     pub fn remove_links(&self) {
         let folder = self.current.lock().unwrap().folder.clone();
+        self.favorites.clear(&folder);
         for mount in self.set.mounts() {
             if let Some(link) = repos::local_path(&folder, &mount.path) {
                 remove_link(&link, &self.repos_root);
@@ -466,6 +474,10 @@ impl DriveKeeper {
                 }
                 let git = self.shared.git().await;
                 self.pass(git.as_ref(), asked.refresh, &asked.retry, full).await;
+                let folder = self.current.lock().unwrap().folder.clone();
+                let token = self.shared.token(&self.user_id);
+                // Every file and folder has a place on a drive: nothing is skipped.
+                self.favorites.check(&self.shared.api, token.as_deref(), &self.workspace_id, &folder, asked.refresh, &|_| false).await;
             }
             tokio::select! {
                 _ = stopped.changed() => {}

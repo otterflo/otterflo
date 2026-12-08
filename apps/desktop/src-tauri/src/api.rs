@@ -68,6 +68,34 @@ pub struct RepoMount {
     pub status: String,
 }
 
+/// A starred item (contracts/side-panel.md, "Favorites"), as the app needs it: only files and
+/// folders have a place on this Mac, so only `node` favorites are read. Other fields are ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Favorite {
+    pub kind: String,
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub node: Option<FavoriteNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FavoriteNode {
+    /// The workspace path, `/Marketing/plan.md`.
+    pub path: String,
+    /// `file` or `folder`.
+    #[serde(default)]
+    pub node_kind: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct FavoriteList {
+    items: Vec<Favorite>,
+}
+
 #[derive(Clone)]
 pub struct Api {
     base: Url,
@@ -148,6 +176,23 @@ impl Api {
         match self.send(self.http.get(url).bearer_auth(token)).await {
             Err(ApiError::Status { status: 503, .. }) => Ok(Vec::new()),
             other => other,
+        }
+    }
+
+    /// `GET /v1/workspaces/:id/favorites`: the person's favorites in their order, without the
+    /// ones they can no longer open (contracts/side-panel.md, "Favorites").
+    pub async fn favorites(&self, token: &str, workspace_id: &str) -> Result<Vec<Favorite>, ApiError> {
+        let url = self.url_parts(&["v1", "workspaces", workspace_id, "favorites"]);
+        self.send::<FavoriteList>(self.http.get(url).bearer_auth(token)).await.map(|list| list.items)
+    }
+
+    /// `DELETE /v1/workspaces/:id/favorites/node/:nodeId`: unstars a file or folder. One that
+    /// wasn't starred counts as unstarred.
+    pub async fn unstar_node(&self, token: &str, workspace_id: &str, node_id: &str) -> Result<(), ApiError> {
+        let url = self.url_parts(&["v1", "workspaces", workspace_id, "favorites", "node", node_id]);
+        match self.send::<serde_json::Value>(self.http.delete(url).bearer_auth(token)).await {
+            Ok(_) | Err(ApiError::Status { status: 404, .. }) => Ok(()),
+            Err(error) => Err(error),
         }
     }
 
@@ -238,6 +283,17 @@ mod tests {
         assert_eq!(mounts[0].path, "/Development/web");
         assert_eq!(mounts[0].repo, "acme/web");
         assert_eq!(mounts[0].default_branch, "main");
+    }
+
+    #[test]
+    fn reads_favorites_as_the_api_lists_them() {
+        let list: FavoriteList = serde_json::from_str(
+            r#"{"items":[{"kind":"node","id":"n1","name":"plan.md","node":{"rootId":"r1","path":"/Marketing/plan.md","nodeKind":"file","mediaType":"text/markdown"},"teamspace":{"teamId":"t1","name":"Marketing","color":"red","icon":"megaphone"},"private":false,"starredAt":"2026-12-08T09:30:00.000Z"},{"kind":"chat","id":"c1","name":"Spring launch","node":null,"teamspace":null,"private":false,"starredAt":"2026-12-08T09:31:00.000Z"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(list.items.len(), 2);
+        assert_eq!(list.items[0].node.as_ref().unwrap().path, "/Marketing/plan.md");
+        assert_eq!(list.items[1].node, None);
     }
 
     #[test]

@@ -2,10 +2,22 @@ import { childrenOf, shareRoots, type TreeNode, type TreeState } from "@/lib/tre
 import { isDesignNode } from "./display-name";
 import type { EditIntent } from "./files-store";
 
-/** One line of the explorer: a node, or the field for naming a new one. */
+/**
+ * One line of the explorer: a node, the field for naming a new one, or a teamspace's Plugins row
+ * (contracts/side-panel.md), the one row that is no file: a link to the teamspace's plugins.
+ */
 export type ExplorerRow =
   | { type: "node"; node: TreeNode; depth: number }
-  | { type: "create"; parentId: string; kind: "file" | "folder"; depth: number };
+  | { type: "create"; parentId: string; kind: "file" | "folder"; depth: number }
+  | { type: "plugins"; root: TreeNode; depth: number };
+
+/** What the explorer shows besides the folders' own contents. */
+export interface ExplorerRowOptions {
+  /** Show the roots' contents at the top level, without the root rows (Private, whose section names it). */
+  flatten?: boolean;
+  /** Roots that end, when open, with their teamspace's Plugins row. */
+  pluginsFor?: (root: TreeNode) => boolean;
+}
 
 /**
  * Team folders in the order of the workspace's teams (General first), then any others by name.
@@ -32,20 +44,28 @@ export function explorerRows(
   roots: readonly TreeNode[],
   expanded: ReadonlySet<string>,
   edit: EditIntent | null,
+  options: ExplorerRowOptions = {},
 ): ExplorerRow[] {
   const rows: ExplorerRow[] = [];
   const creating = edit?.mode === "create" ? edit : null;
 
+  const contents = (node: TreeNode, depth: number) => {
+    if (creating && creating.parentId === node.id) {
+      rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth });
+    }
+    for (const child of childrenOf(state, node.id)) visit(child, depth);
+  };
   const visit = (node: TreeNode, depth: number) => {
     rows.push({ type: "node", node, depth });
     if (node.kind !== "folder" || isDesignNode(node, state) || !expanded.has(node.id)) return;
-    if (creating && creating.parentId === node.id) {
-      rows.push({ type: "create", parentId: node.id, kind: creating.kind, depth: depth + 1 });
-    }
-    for (const child of childrenOf(state, node.id)) visit(child, depth + 1);
+    contents(node, depth + 1);
+    if (node.parentId === null && options.pluginsFor?.(node)) rows.push({ type: "plugins", root: node, depth: depth + 1 });
   };
 
-  for (const root of roots) visit(root, 0);
+  for (const root of roots) {
+    if (options.flatten) contents(root, 0);
+    else visit(root, 0);
+  }
   return rows;
 }
 

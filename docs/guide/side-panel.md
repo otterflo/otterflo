@@ -1,0 +1,41 @@
+# The side panel
+
+The side panel beside **Home** holds everything in your workspace that you open often. At the top are your workspace's name and two rows that always stay put:
+
+- **+ New** goes to Home with the ask box ready to type in.
+- **Guide** opens your workspace's guide.
+
+Below them are the sections. Each is yours to arrange: the order you choose and which sections are folded follow you to every computer you sign in on.
+
+| Section | What's in it |
+|---|---|
+| **Favorites** | What you starred, in your own order, each with its teamspace in small gray text. It shows only once you've starred something |
+| **Teamspaces** | Your teams' folders, with their projects, tasks, designs and documents |
+| **Shared with you** | What people shared with you. It shows only when something is shared |
+| **Private**, with a lock | Your own files. Only you can see them |
+| **Chats** | Your five latest chats, then **All chats** |
+
+## Arranging the sections
+
+- **Fold a section:** click its name. A folded section keeps its place. When something new arrives inside it, such as a new chat message or a change in a teamspace, a small blue dot shows at its right.
+- **Move a section:** drag it by its name. A blue line shows where it will land.
+- **The ··· menu:** point at a section's name for its ··· menu: **Collapse** (or **Expand**), **Move up** and **Move down**, and the section's own new item, such as **New teamspace** for owners and admins, **New page** in Private or **New chat** in Chats. The **+** beside it does the same.
+
+## In a teamspace
+
+A teamspace shows its folders and files exactly as they are, the same as in Finder. Its **Projects** folder comes first, then its **Tasks** folder, then everything else. A project shows its **Tasks** folder first too. Designs show with a palette.
+
+At the end of an open teamspace, **Plugins** opens the teamspace's page at its plugins: the tools and accounts its people and agents can use there.
+
+## Favorites
+
+- **Star something:** point at a file, folder, project, task or design in the side panel, click its **···** (or right-click it) and choose **Add to Favorites**. The star beside an open file's name does the same.
+- **Reorder:** drag a favorite up or down, or use **Move up** and **Move down** in its menu. With the keyboard, ⌥↑ and ⌥↓ move the favorite you're on.
+- **Remove:** **Remove from Favorites** in its menu, or click the filled star beside the open file's name.
+- Something you can no longer open, because it was deleted or you left its team, leaves your Favorites on its own.
+
+On the Mac, your favorites also show in Finder ([The Mac app and drive](mac-app.md)).
+
+## Keys
+
+In the side panel's lists, the arrow keys move between rows, → opens a folder and ← closes it, Enter opens what you're on, and the menu key (or ⇧F10) opens the row's menu.

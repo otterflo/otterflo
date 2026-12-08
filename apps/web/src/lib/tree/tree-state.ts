@@ -96,18 +96,18 @@ export function getNode(state: TreeState, id: string): TreeNode | undefined {
 }
 
 /**
- * Where Work's folders sit, as Work lists them: a `tasks` folder (a team's or a project's) first,
- * then a team's `projects` folder, then other folders, then files.
+ * Where Work's folders sit (contracts/side-panel.md): a team's Projects folder first, then a
+ * Tasks folder (a team's or a project's), then other folders, then files. Either case on disk.
  */
 function rankOf(node: TreeNode): number {
   if (node.kind !== "folder") return 3;
   const name = node.name.toLowerCase();
-  if (node.parentId !== null && name === "tasks") return 0;
-  if (node.parentId !== null && node.parentId === node.rootId && name === "projects") return 1;
+  if (node.parentId !== null && node.parentId === node.rootId && name === "projects") return 0;
+  if (node.parentId !== null && name === "tasks") return 1;
   return 2;
 }
 
-/** Work's folders first (Tasks, then Projects), other folders, then files; each by name as people sort (numbers in order, case-insensitive). */
+/** Work's folders first (Projects, then Tasks), other folders, then files; each by name as people sort (numbers in order, case-insensitive). */
 export function compareNodes(a: TreeNode, b: TreeNode): number {
   const byRank = rankOf(a) - rankOf(b);
   if (byRank !== 0) return byRank;

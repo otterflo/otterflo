@@ -303,7 +303,7 @@ describe("sample data sanity", () => {
 });
 
 describe("Work's folders in a folder's contents", () => {
-  it("lists Tasks, then a team's Projects, then other folders, then files; a projects folder deeper down is ordinary", () => {
+  it("lists a team's Projects, then Tasks, then other folders, then files; a projects folder deeper down is ordinary", () => {
     const state = loadTree(
       emptyTree,
       fullTree([
@@ -320,7 +320,7 @@ describe("Work's folders in a folder's contents", () => {
         node({ id: "da", name: "Alpha", kind: "folder", parentId: "a", rootId: "g" }),
       ]),
     );
-    expect(childrenOf(state, "g").map((n) => n.name)).toEqual(["tasks", "projects", "Archive", "Untitled.md"]);
+    expect(childrenOf(state, "g").map((n) => n.name)).toEqual(["projects", "tasks", "Archive", "Untitled.md"]);
     expect(childrenOf(state, "x").map((n) => n.name)).toEqual(["tasks", "Assets", "project.md"]);
     expect(childrenOf(state, "a").map((n) => n.name)).toEqual(["Alpha", "projects"]);
   });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUDGETS, type CompileInput, compileAgentFiles, cut, FILE_CHARS, folderNote, MAP_PATH, MARKER, teamSections } from '../compile.js';
+import { BUDGETS, type CompileInput, compileAgentFiles, cut, FAVORITES_NOTE, FILE_CHARS, folderNote, MAP_PATH, MARKER, teamSections } from '../compile.js';
 import { NO_INSTRUCTIONS } from '../instructions.js';
 
 const MAP = '# Workspace map\n\nAcme, as Alex Morgan can open it, at 2026-11-28 10:04 UTC. Paths are workspace paths.\n\n- /General/ · team General (GEN) · 2 files\n';
@@ -112,6 +112,15 @@ describe('folderNote', () => {
     for (const place of [...places, task]) expect(folderNote('Acme Software', place).length).toBeLessThanOrEqual(BUDGETS.note);
     expect(folderNote('Acme', places[1]!)).toContain('This drive is the Acme workspace in Otterflo, kept by the Otterflo app on this computer.');
     expect(folderNote('Acme', places[2]!)).toContain("change workspace files with Otterflo's tools (write_file)");
+  });
+
+  it("tells local agents to skip the Favorites folder's links, and runs nothing about it", () => {
+    const folder = { kind: 'device' as const, personName: 'Alex Morgan', device: "Alex's Mac", target: 'folder' as const };
+    const drive = { kind: 'device' as const, personName: 'Alex Morgan', device: null, target: 'drive' as const };
+    const run = { kind: 'run' as const, personName: 'Alex Morgan', agentName: 'Codex', run: 'chat' as const, folder: null };
+    expect(folderNote('Acme', folder)).toContain(FAVORITES_NOTE);
+    expect(folderNote('Acme', drive)).toContain(FAVORITES_NOTE);
+    expect(folderNote('Acme', run)).not.toContain('Favorites');
   });
 
   it('tells agents how designs are laid out, everywhere (contracts/design.md, "Marked by design.json")', () => {
