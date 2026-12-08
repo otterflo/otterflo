@@ -1,4 +1,5 @@
-//! The "Never synced" list (`contracts/desktop.md`): files that stay on the Mac and never upload.
+//! The "Never synced" list (`contracts/desktop.md`): files that stay on the computer and never
+//! upload.
 //! This is the only place the list lives; uploads, enumeration and the mirror all ask here.
 //!
 //! Names compare without regard to ASCII case, as on a default (case-insensitive) APFS volume,
@@ -15,10 +16,20 @@ pub const NEVER_SYNCED: &[&str] = &[
     "*.swp",
     "*~",
     ".#*",
+    "desktop.ini",
+    "Thumbs.db",
 ];
 
-/// Names that never sync wherever they are.
-const EXACT: &[&str] = &[".DS_Store", "Icon\r", ".localized", ".Trashes"];
+/// Names that never sync wherever they are. `desktop.ini` and `Thumbs.db` are what Windows'
+/// Explorer writes into folders (their look and thumbnails), as `.DS_Store` is the Finder's.
+const EXACT: &[&str] = &[
+    ".DS_Store",
+    "Icon\r",
+    ".localized",
+    ".Trashes",
+    "desktop.ini",
+    "Thumbs.db",
+];
 
 /// Whether one file or folder name is on the list by itself. `settings.local.json` is only on it
 /// inside a `.claude` folder, so it needs the path: see [`is_never_synced`].
@@ -79,6 +90,10 @@ mod tests {
             "plan.md~",
             "~",
             ".#plan.md",
+            "desktop.ini",
+            "Desktop.ini",
+            "Thumbs.db",
+            "thumbs.db",
         ] {
             assert!(is_never_synced_name(name), "{name:?} should never sync");
             assert!(is_never_synced(&format!("/Marketing/{name}")), "{name:?}");
@@ -104,6 +119,8 @@ mod tests {
             ".DS_Store.txt",
             "a._b",
             "DS_Store",
+            "desktop.ini.md",
+            "Thumbs.db.bak",
         ] {
             assert!(!is_never_synced_name(name), "{name:?} should sync");
             assert!(!is_never_synced(&format!("/Marketing/{name}")), "{name:?}");
@@ -157,8 +174,14 @@ mod tests {
 
     #[test]
     fn the_display_list_covers_every_rule() {
-        assert_eq!(NEVER_SYNCED.len(), 9);
-        for shown in [".DS_Store", ".localized", ".Trashes"] {
+        assert_eq!(NEVER_SYNCED.len(), 11);
+        for shown in [
+            ".DS_Store",
+            ".localized",
+            ".Trashes",
+            "desktop.ini",
+            "Thumbs.db",
+        ] {
             assert!(is_never_synced_name(shown));
         }
         assert!(is_never_synced(NEVER_SYNCED[5]));

@@ -15,8 +15,10 @@ use crate::names::MAX_NAME_BYTES;
 use super::WORK_DIR;
 
 /// The write bits taken away from a read-only team folder's files and folders.
+#[cfg(unix)]
 const WRITE: u32 = 0o222;
 /// The owner's write bit, given back.
+#[cfg(unix)]
 const OWNER_WRITE: u32 = 0o200;
 
 /// The read-only team a path is in, by its name (`read_only` is keyed by the team's path in lower

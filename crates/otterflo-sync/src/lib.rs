@@ -31,6 +31,7 @@ mod feed;
 mod ffi;
 pub mod folder_rules;
 mod labels;
+pub mod local_names;
 pub mod lock;
 pub mod marks;
 pub mod mirror;
@@ -49,6 +50,7 @@ pub use feed::{ChangeListener, FeedHandle, FeedStatus, start_feed};
 pub use ffi::DriveEngine;
 pub use folder_rules::{FolderRules, Skip};
 pub use labels::{LABEL_SECS, LABELS_FILE};
+pub use local_names::NameRules;
 pub use marks::{FolderMark, ItemLock};
 pub use mirror::{Mirror, MirrorListener, MirrorReport};
 pub use model::{

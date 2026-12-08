@@ -44,6 +44,11 @@
 //! are `0444` and `uchg`, unlocked only while the mirror writes them, and put back from Otterflo
 //! when changed or deleted here; a team's `tasks` or `projects` folder renamed or deleted here is
 //! put back.
+//!
+//! Names here can differ from Otterflo's (`local_names.rs`): on Windows, what it can't hold is
+//! swapped for a look-alike ([`NameRules`]), and on a disk that ignores case, something that
+//! differs from its neighbor here only in letter case gets ` (2)` ([`MirrorReport::renamed_here`]).
+//! Every path here goes through [`Mirror::local_path`] and [`Mirror::storage_path_of`].
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -57,6 +62,7 @@ use crate::engine::Engine;
 use crate::error::{Result, SyncError};
 use crate::feed::{ChangeListener, FeedStatus, start_feed};
 use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
+use crate::local_names::{LOCAL_NAMES_FILE, LocalNames, NameRules, numbered_name};
 use crate::marks;
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
 use crate::never_synced::{is_never_synced, is_never_synced_name};
@@ -98,6 +104,13 @@ pub struct MirrorReport {
     pub read_only: Vec<String>,
     /// The team folders read only for this person in this pass (`/Finance`).
     pub read_only_teams: Vec<String>,
+    /// Things this pass named differently here than in Otterflo, because another one in that
+    /// folder differs from it only in letter case and the disk ignores case: (storage path, path
+    /// relative to the folder), such as `("/Marketing/plan.md", "Marketing/plan (2).md")`. Both
+    /// files stay, and the renamed one still syncs with its own file in Otterflo. Tell the person:
+    /// "plan.md is “plan (2).md” on this computer: another file in that folder differs only in
+    /// capital letters."
+    pub renamed_here: Vec<(String, String)>,
 }
 
 impl MirrorReport {
@@ -113,6 +126,7 @@ impl MirrorReport {
             && self.conflicts.is_empty()
             && self.errors.is_empty()
             && self.left_out.is_empty()
+            && self.renamed_here.is_empty()
     }
 }
 
@@ -154,7 +168,13 @@ impl MirrorListener for Quiet {}
 
 pub struct Mirror {
     engine: Arc<Engine>,
+    /// Absolute, never a `\\?\` path: Rust adds that itself for long paths on Windows, and the
+    /// watcher reports paths under the root as given.
     root: PathBuf,
+    /// The root with links resolved, as some watchers report it (`/private/var` for `/var`).
+    real_root: PathBuf,
+    /// The rules for names here and the aliases of names that clash only in case.
+    names: std::sync::Mutex<LocalNames>,
     /// Serializes passes.
     pass: tokio::sync::Mutex<()>,
     /// A workspace folder's rules, or none for a plain mirror.
@@ -171,17 +191,84 @@ pub struct Mirror {
 
 impl Mirror {
     /// Mirrors the engine's drive into `root` (created if missing).
+    /// Names follow this computer's rules ([`NameRules::for_this_os`]).
     pub fn new(engine: Arc<Engine>, root: &Path) -> Result<Self> {
-        std::fs::create_dir_all(root.join(WORK_DIR).join("tmp"))?;
+        let root = std::path::absolute(without_verbatim(root))?;
+        let work = root.join(WORK_DIR);
+        std::fs::create_dir_all(work.join("tmp"))?;
+        let names = LocalNames::load(
+            &work.join(LOCAL_NAMES_FILE),
+            NameRules::for_this_os(),
+            disk_ignores_case(&work),
+        )?;
+        let real_root = std::fs::canonicalize(&root)
+            .map(|real| without_verbatim(&real))
+            .unwrap_or_else(|_| root.clone());
         Ok(Self {
             engine,
-            root: root.to_path_buf(),
+            root,
+            real_root,
+            names: std::sync::Mutex::new(names),
             pass: tokio::sync::Mutex::new(()),
             rules: std::sync::Mutex::new(None),
             nudge: std::sync::Mutex::new(None),
             closed: std::sync::Mutex::new(HashSet::new()),
             locked: std::sync::Mutex::new(HashSet::new()),
         })
+    }
+
+    /// The same mirror with other rules for names: [`NameRules::Windows`] to try Windows' on
+    /// any computer.
+    pub fn with_name_rules(self, rules: NameRules) -> Self {
+        self.names().set_rules(rules);
+        self
+    }
+
+    pub fn name_rules(&self) -> NameRules {
+        self.names().rules()
+    }
+
+    /// Whether this folder's disk ignores letter case (Windows, and most Macs), found once when
+    /// the mirror starts. Only then do things that differ only in case get aliases.
+    pub fn ignores_case(&self) -> bool {
+        self.names().ignores_case()
+    }
+
+    fn names(&self) -> std::sync::MutexGuard<'_, LocalNames> {
+        self.names
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Where a storage path (`/Marketing/a:b.md`) is in this folder: its name here by the rules
+    /// (`Marketing\a꞉b.md` on Windows) and any alias (`plan (2).md`). For repo folders, links
+    /// to files and labels of Claude Code's edits.
+    pub fn local_path(&self, storage_path: &str) -> PathBuf {
+        self.local(storage_path)
+    }
+
+    /// The storage path of a file or folder in this folder, [`Mirror::local_path`] read back.
+    /// `None` outside the folder, for the folder itself, or for a name that isn't UTF-8.
+    pub fn storage_path_of(&self, local: &Path) -> Option<String> {
+        let inside = self.inside(local)?;
+        let parts: Vec<&str> = inside
+            .components()
+            .map(|part| match part {
+                std::path::Component::Normal(name) => name.to_str(),
+                _ => None,
+            })
+            .collect::<Option<_>>()?;
+        self.names().storage_path(&parts)
+    }
+
+    /// `local` relative to the folder, whichever way the root is spelled.
+    fn inside(&self, local: &Path) -> Option<PathBuf> {
+        let local = without_verbatim(local);
+        local
+            .strip_prefix(&self.root)
+            .or_else(|_| local.strip_prefix(&self.real_root))
+            .ok()
+            .map(Path::to_path_buf)
     }
 
     /// A workspace folder: a mirror with [`FolderRules`] (`contracts/desktop.md`, "What never
@@ -248,8 +335,97 @@ impl Mirror {
         &self.engine
     }
 
+    /// Where a storage path is in this folder ([`Mirror::local_path`]).
     fn local(&self, path: &str) -> PathBuf {
-        self.root.join(path.trim_start_matches('/'))
+        let relative = self.names().local_relative(path);
+        self.at(&relative)
+    }
+
+    /// The folder's root joined with a `/` separated relative path, one name at a time.
+    fn at(&self, relative: &str) -> PathBuf {
+        let mut local = self.root.clone();
+        local.extend(relative.split('/').filter(|part| !part.is_empty()));
+        local
+    }
+
+    /// Where the mirror creates or moves `path` here (a download, a new folder, a move, a "Keep
+    /// both" copy). On a disk that ignores case, a different entry already answering to that name
+    /// (`Plan.md` for `plan.md`), or another item's alias, is a clash: `path` gets the first
+    /// `<name> (<n>).<ext>` that clashes with nothing here or in Otterflo's folder, kept as its
+    /// alias and listed in [`MirrorReport::renamed_here`]. What is already here keeps its name, and
+    /// nothing is overwritten. `moving` is the entry being moved there, which is no clash with
+    /// itself (a rename only in case).
+    fn place(
+        &self,
+        path: &str,
+        moving: Option<&Path>,
+        remote: &HashMap<String, Remote>,
+        report: &mut MirrorReport,
+    ) -> PathBuf {
+        let target = self.local(path);
+        let mut names = self.names();
+        if !names.ignores_case() || names.alias_of(path).is_some() {
+            return target;
+        }
+        let relative = names.local_relative(path);
+        let other_alias = names
+            .aliased_to(&relative)
+            .is_some_and(|owner| owner != path);
+        if !other_alias && !clashes_on_disk(&target, moving, &names) {
+            return target;
+        }
+        let (parent, name) = match relative.rsplit_once('/') {
+            Some((parent, name)) => (parent.to_string(), name.to_string()),
+            None => (String::new(), relative.clone()),
+        };
+        // What Otterflo's other items in that folder are called here, so none of them is taken.
+        let storage_parent = split(path).0;
+        let siblings: HashSet<String> = remote
+            .values()
+            .filter(|item| item.path != path && split(&item.path).0 == storage_parent)
+            .map(|item| names.fold(&names.local_relative(&item.path)))
+            .collect();
+        for n in 2.. {
+            let numbered = numbered_name(&name, n, names.rules());
+            let candidate = match parent.as_str() {
+                "" => numbered,
+                parent => format!("{parent}/{numbered}"),
+            };
+            let local = self.at(&candidate);
+            if local.symlink_metadata().is_ok()
+                || names.aliased_to(&candidate).is_some()
+                || siblings.contains(&names.fold(&candidate))
+            {
+                continue;
+            }
+            names.set_alias(path, &candidate);
+            self.save_names(&names);
+            tracing::info!(%path, here = %candidate, "named differently here: another differs only in case");
+            report.renamed_here.push((path.to_string(), candidate));
+            return local;
+        }
+        target
+    }
+
+    fn save_names(&self, names: &LocalNames) {
+        if let Err(error) = names.save(&self.root.join(WORK_DIR).join(LOCAL_NAMES_FILE)) {
+            tracing::warn!(%error, "couldn't keep the names here");
+        }
+    }
+
+    /// The end of a pass: aliases whose item is gone from Otterflo go (one deleted here was
+    /// deleted there by the pass).
+    fn drop_stale_aliases(&self) -> Result<()> {
+        if self.names().aliases().is_empty() {
+            return Ok(());
+        }
+        let items = self.engine.state().all_items()?;
+        let paths: HashSet<String> = paths_of(&items).into_values().collect();
+        let mut names = self.names();
+        if names.retain(|path| paths.contains(path)) {
+            self.save_names(&names);
+        }
+        Ok(())
     }
 
     fn stat(&self, path: &str) -> Option<Local> {
@@ -375,9 +551,23 @@ impl Mirror {
             let skip = |path: &str, is_folder: bool| {
                 is_never_synced(path) || checker.skip(path, is_folder).is_some()
             };
-            modes::apply(&self.root, &teams, &skip);
+            // Modes work on the folder as it is here: team folders by their names here, and
+            // what the rules leave out read back to storage paths.
+            let names = self.names().clone();
+            let teams: Vec<(String, modes::Want)> = teams
+                .into_iter()
+                .map(|(team, want)| (format!("/{}", names.local_relative(&team)), want))
+                .collect();
+            let skip_here = |local: &str, is_folder: bool| {
+                let parts: Vec<&str> = local.split('/').filter(|p| !p.is_empty()).collect();
+                names
+                    .storage_path(&parts)
+                    .is_some_and(|path| skip(&path, is_folder))
+            };
+            modes::apply(&self.root, &teams, &skip_here);
             self.keep_owned(&owned, &held);
         }
+        self.drop_stale_aliases()?;
         Ok(report)
     }
 
@@ -597,15 +787,11 @@ impl Mirror {
         skipped: &[String],
     ) -> Result<usize> {
         let team = team.trim_end_matches('/');
-        let by_path: HashMap<String, &Held> = held
-            .values()
-            .filter_map(|row| Some((row.local_path.as_deref()?.to_lowercase(), row)))
-            .collect();
+        let names = self.names().clone();
+        let by_path = ByPath::new(held.values(), &names);
         let mut ignored = Vec::new();
-        let skip = |path: &str, is_folder: bool| {
-            checker.skip(&format!("{team}{path}"), is_folder).is_some()
-        };
-        let found = scan_with(&self.local(team), &mut ignored, &skip)?;
+        let skip = |path: &str, is_folder: bool| checker.skip(path, is_folder).is_some();
+        let found = scan_with(&self.root, team, &names, &mut ignored, &skip)?;
         let left_alone = |path: &str| {
             let lower = path.to_lowercase();
             skipped
@@ -614,26 +800,23 @@ impl Mirror {
         };
         let mut waiting = 0;
         for (path, local) in &found {
-            let path = format!("{team}{path}");
-            if left_alone(&path) {
+            if left_alone(path) {
                 continue;
             }
-            match by_path.get(&path.to_lowercase()) {
+            match by_path.get(path) {
                 None => waiting += 1,
                 Some(row) if row.kind == ItemKind::File && changed(row, local) => waiting += 1,
                 Some(_) => {}
             }
         }
-        let found: HashSet<String> = found
-            .keys()
-            .map(|path| format!("{team}{path}").to_lowercase())
-            .collect();
-        waiting += by_path
-            .iter()
-            .filter(|(path, _)| {
+        let found: HashSet<String> = found.keys().map(|path| by_path.here(path)).collect();
+        waiting += held
+            .values()
+            .filter_map(|row| row.local_path.as_deref())
+            .filter(|path| {
                 inside(path, team)
                     && !path.eq_ignore_ascii_case(team)
-                    && !found.contains(path.as_str())
+                    && !found.contains(&by_path.here(path))
                     && !left_alone(path)
             })
             .count();
@@ -654,7 +837,7 @@ impl Mirror {
     ) -> Result<Checker<'r, FolderLook>> {
         let known: HashSet<String> = remote.values().map(|r| r.path.to_lowercase()).collect();
         let mut gitignores: Vec<Remote> = {
-            let checker = Checker::new(rules, FolderLook::new(&self.root, known.clone()));
+            let checker = Checker::new(rules, self.folder_look(known.clone()));
             remote
                 .values()
                 .filter(|r| {
@@ -675,7 +858,7 @@ impl Mirror {
             }
         }
 
-        let checker = Checker::new(rules, FolderLook::new(&self.root, known));
+        let checker = Checker::new(rules, self.folder_look(known));
         remote.retain(|_, r| checker.skip(&r.path, r.kind == ItemKind::Folder).is_none());
 
         let mut rows: Vec<Held> = held.values().cloned().collect();
@@ -744,7 +927,7 @@ impl Mirror {
             let held_path = row.local_path.clone().unwrap_or_default();
             if item.path != held_path {
                 let from = self.local(&held_path);
-                let to = self.local(&item.path);
+                let to = self.place(&item.path, Some(&from), remote, report);
                 if from.symlink_metadata().is_ok() && to.symlink_metadata().is_err() {
                     modes::open_for_writes(&self.root, &from);
                     modes::open_for_writes(&self.root, &to);
@@ -760,6 +943,7 @@ impl Mirror {
                     let mut row = row.clone();
                     row.local_path = Some(item.path.clone());
                     self.keep(held, row)?;
+                    self.rebase_names(&held_path, &item.path);
                 } else {
                     report.skipped.push(format!(
                         "{}: can't move to {}, something is there",
@@ -799,7 +983,7 @@ impl Mirror {
                 (true, _) => match modes::team_of(read_only, &path) {
                     Some(team) => self.keep_aside(item, &path, team, held, report).await,
                     None => {
-                        self.upload_edit(item, &row, &path, local, held, report)
+                        self.upload_edit(item, &row, &path, local, held, remote, report)
                             .await
                     }
                 },
@@ -922,6 +1106,8 @@ impl Mirror {
             .collect();
         new.sort_by(|a, b| (depth(&a.path), &a.path).cmp(&(depth(&b.path), &b.path)));
         for item in new {
+            // In byte order, so of two that differ only in case, the first keeps its name.
+            self.place(&item.path, None, remote, report);
             let result = match (item.kind, self.stat(&item.path)) {
                 (ItemKind::Folder, None) => {
                     modes::open_for_writes(&self.root, &self.local(&item.path));
@@ -988,10 +1174,8 @@ impl Mirror {
         checker: Option<&Checker<'_, FolderLook>>,
         read_only: &HashMap<String, String>,
     ) -> Result<()> {
-        let mut by_path: HashMap<String, Held> = held
-            .values()
-            .filter_map(|row| Some((row.local_path.as_deref()?.to_lowercase(), row.clone())))
-            .collect();
+        let names = self.names().clone();
+        let mut by_path = ByPath::new(held.values(), &names);
         let skip = |path: &str, is_folder: bool| match checker {
             Some(checker) => {
                 (!is_folder && split(path).0 == "/")
@@ -1000,15 +1184,15 @@ impl Mirror {
             }
             None => false,
         };
-        let found = scan_with(&self.root, &mut report.skipped, &skip)?;
+        let found = scan_with(&self.root, "", &names, &mut report.skipped, &skip)?;
         let mut local: Vec<(String, Local)> = found
             .into_iter()
-            .filter(|(path, _)| !by_path.contains_key(&path.to_lowercase()))
+            .filter(|(path, _)| by_path.get(path).is_none())
             .collect();
         local.sort_by(|a, b| (depth(&a.0), &a.0).cmp(&(depth(&b.0), &b.0)));
         let mut done: HashSet<String> = HashSet::new();
         for (path, entry) in local {
-            if done.contains(&path.to_lowercase()) {
+            if done.contains(&by_path.here(&path)) {
                 continue;
             }
             let (parent_path, name) = split(&path);
@@ -1033,7 +1217,7 @@ impl Mirror {
                 continue;
             }
             let Some(parent) = by_path
-                .get(&parent_path.to_lowercase())
+                .get(parent_path)
                 .filter(|row| row.kind == ItemKind::Folder)
                 .map(|row| row.item_id.clone())
             else {
@@ -1048,7 +1232,7 @@ impl Mirror {
                     Ok(outcome) => {
                         report.created_remote_folders.push(path.clone());
                         let row = folder_row(&outcome.item.id, &path);
-                        by_path.insert(path.to_lowercase(), row.clone());
+                        by_path.insert(&path, row.clone());
                         self.keep(held, row)
                     }
                     Err(err) => Err(err),
@@ -1067,7 +1251,7 @@ impl Mirror {
                 .await
                 .map(|copy| {
                     if let Some(copy) = copy {
-                        done.insert(copy.to_lowercase());
+                        done.insert(by_path.here(&copy));
                     }
                 })
             };
@@ -1090,7 +1274,7 @@ impl Mirror {
         before: Local,
         remote: &HashMap<String, Remote>,
         held: &mut HashMap<String, Held>,
-        by_path: &mut HashMap<String, Held>,
+        by_path: &mut ByPath,
         report: &mut MirrorReport,
     ) -> Result<Option<String>> {
         let file = self.local(path);
@@ -1100,7 +1284,7 @@ impl Mirror {
             .await?;
         let Some(conflict) = outcome.conflict else {
             let row = file_row(&outcome.item.id, path, &outcome.item, before);
-            by_path.insert(path.to_lowercase(), row.clone());
+            by_path.insert(path, row.clone());
             self.keep(held, row)?;
             report.uploaded.push(path.to_string());
             return Ok(None);
@@ -1108,10 +1292,10 @@ impl Mirror {
         // This content became the copy: move the file to the copy's name, then bring down
         // Otterflo's file at the path.
         let copy_path = outcome.item.path.clone();
-        std::fs::rename(&file, self.local(&copy_path))?;
+        std::fs::rename(&file, self.place(&copy_path, None, remote, report))?;
         let after = self.stat(&copy_path).unwrap_or(before);
         let row = file_row(&outcome.item.id, &copy_path, &outcome.item, after);
-        by_path.insert(copy_path.to_lowercase(), row.clone());
+        by_path.insert(&copy_path, row.clone());
         self.keep(held, row)?;
         report.uploaded.push(copy_path.clone());
         if let Some(existing) = remote
@@ -1121,7 +1305,7 @@ impl Mirror {
         {
             self.download(&existing, path, held).await?;
             if let Some(row) = held.get(&existing.id) {
-                by_path.insert(path.to_lowercase(), row.clone());
+                by_path.insert(path, row.clone());
             }
             report.downloaded.push(path.to_string());
         }
@@ -1130,6 +1314,7 @@ impl Mirror {
     }
 
     /// A file changed here: commit it against the version this folder had.
+    #[allow(clippy::too_many_arguments)]
     async fn upload_edit(
         &self,
         item: &Remote,
@@ -1137,6 +1322,7 @@ impl Mirror {
         path: &str,
         before: Local,
         held: &mut HashMap<String, Held>,
+        remote: &HashMap<String, Remote>,
         report: &mut MirrorReport,
     ) -> Result<()> {
         let file = self.local(path);
@@ -1159,7 +1345,7 @@ impl Mirror {
         };
         // Keep both: this content is the copy now; Otterflo's version comes down to the path.
         let copy_path = conflict.copy_path.clone();
-        std::fs::rename(&file, self.local(&copy_path))?;
+        std::fs::rename(&file, self.place(&copy_path, None, remote, report))?;
         let after = self.stat(&copy_path).unwrap_or(before);
         if let Some(copy) = self.remote_from_state(&conflict.copy_id) {
             self.keep(
@@ -1259,7 +1445,24 @@ impl Mirror {
             row.local_path = Some(format!("{to}{}", &old[from.len()..]));
             self.keep(held, row)?;
         }
+        self.rebase_names(from, to);
         Ok(())
+    }
+
+    /// After something moved from `from` to `to`: the aliases in it move along, its own goes.
+    fn rebase_names(&self, from: &str, to: &str) {
+        let mut names = self.names();
+        if names.rebase(from, to) {
+            self.save_names(&names);
+        }
+    }
+
+    fn folder_look(&self, known: HashSet<String>) -> FolderLook {
+        FolderLook {
+            root: self.root.clone(),
+            names: self.names().clone(),
+            known,
+        }
     }
 
     fn keep(&self, held: &mut HashMap<String, Held>, row: Held) -> Result<()> {
@@ -1291,29 +1494,29 @@ impl Mirror {
             .nudge
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(tx.clone());
-        let work = self.root.join(WORK_DIR);
-        let root = self.root.clone();
         let watch_tx = tx.clone();
         let watch_listener = listener.clone();
         let mirror = self.clone();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                let in_work = |path: &PathBuf| {
+                    mirror
+                        .inside(path)
+                        .is_some_and(|inside| inside.starts_with(WORK_DIR))
+                };
                 if let Ok(event) = event
-                    && event.paths.iter().any(|path| !path.starts_with(&work))
+                    && event.paths.iter().any(|path| !in_work(path))
                 {
-                    let outside: Vec<&PathBuf> = event
-                        .paths
-                        .iter()
-                        .filter(|path| !path.starts_with(&work))
-                        .collect();
+                    let outside: Vec<&PathBuf> =
+                        event.paths.iter().filter(|path| !in_work(path)).collect();
                     // A workspace folder skips changes no pass would sync (a build in a repo).
                     let rules = mirror.rules();
                     let unnamed = outside
                         .iter()
-                        .any(|path| storage_path(&root, path).is_none());
+                        .any(|path| mirror.storage_path_of(path).is_none());
                     let paths: Vec<String> = outside
                         .iter()
-                        .filter_map(|path| storage_path(&root, path))
+                        .filter_map(|path| mirror.storage_path_of(path))
                         .filter(|path| {
                             rules
                                 .as_ref()
@@ -1389,34 +1592,32 @@ const GITIGNORE: &str = ".gitignore";
 /// What the folder rules see: this folder, plus the paths Otterflo has that aren't here yet.
 pub(crate) struct FolderLook {
     root: PathBuf,
+    /// The names here, to find a storage path in this folder.
+    names: LocalNames,
     /// Otterflo's paths, in lower case.
     known: HashSet<String>,
 }
 
 impl FolderLook {
-    fn new(root: &Path, known: HashSet<String>) -> Self {
-        Self {
-            root: root.to_path_buf(),
-            known,
-        }
+    fn local(&self, path: &str) -> PathBuf {
+        let mut local = self.root.clone();
+        local.extend(
+            self.names
+                .local_relative(path)
+                .split('/')
+                .filter(|part| !part.is_empty()),
+        );
+        local
     }
 }
 
 impl Look for FolderLook {
     fn exists(&self, path: &str) -> bool {
-        self.known.contains(&path.to_lowercase())
-            || self
-                .root
-                .join(path.trim_start_matches('/'))
-                .symlink_metadata()
-                .is_ok()
+        self.known.contains(&path.to_lowercase()) || self.local(path).symlink_metadata().is_ok()
     }
 
     fn gitignore(&self, folder: &str) -> Option<String> {
-        let file = self
-            .root
-            .join(folder.trim_start_matches('/'))
-            .join(GITIGNORE);
+        let file = self.local(folder).join(GITIGNORE);
         let meta = file.metadata().ok()?;
         if !meta.is_file() || meta.len() > 1024 * 1024 {
             return None;
@@ -1425,14 +1626,101 @@ impl Look for FolderLook {
     }
 }
 
-/// `/Marketing/plan.md` for `<root>/Marketing/plan.md`; none outside the root or not UTF-8.
-fn storage_path(root: &Path, path: &Path) -> Option<String> {
-    let inside = path.strip_prefix(root).ok()?;
-    let parts: Vec<&str> = inside
-        .components()
-        .map(|part| part.as_os_str().to_str())
-        .collect::<Option<_>>()?;
-    (!parts.is_empty()).then(|| format!("/{}", parts.join("/")))
+/// Held rows by their path: exactly first, then by where they are here, compared as the disk
+/// compares names (a rename here only in case is the same item, while a file beside an aliased
+/// one, `plan.md` beside `Plan (2).md`, is not).
+struct ByPath {
+    exact: HashMap<String, Held>,
+    folded: HashMap<String, Held>,
+    names: LocalNames,
+}
+
+impl ByPath {
+    fn new<'h>(rows: impl Iterator<Item = &'h Held>, names: &LocalNames) -> Self {
+        let mut by_path = Self {
+            exact: HashMap::new(),
+            folded: HashMap::new(),
+            names: names.clone(),
+        };
+        for row in rows {
+            if let Some(path) = row.local_path.clone() {
+                by_path.insert(&path, row.clone());
+            }
+        }
+        by_path
+    }
+
+    fn insert(&mut self, path: &str, row: Held) {
+        self.folded.insert(self.here(path), row.clone());
+        self.exact.insert(path.to_string(), row);
+    }
+
+    fn get(&self, path: &str) -> Option<&Held> {
+        self.exact
+            .get(path)
+            .or_else(|| self.folded.get(&self.here(path)))
+    }
+
+    /// Where a storage path is here, as the disk compares names.
+    fn here(&self, path: &str) -> String {
+        self.names.fold(&self.names.local_relative(path))
+    }
+}
+
+/// `C:\a` for `\\?\C:\a`, and `\\server\share` for `\\?\UNC\server\share`: the paths
+/// Windows' canonical forms give, as the folder's root and the watcher spell them.
+fn without_verbatim(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_path_buf();
+    };
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
+/// Whether the disk holding `work` (the mirror's own folder) ignores letter case: a probe made
+/// there answers to its name in other letters. When that can't be told, it does, so names that
+/// differ only in case are kept apart either way.
+fn disk_ignores_case(work: &Path) -> bool {
+    let name = format!("Case-Probe-{}", uuid::Uuid::new_v4().simple());
+    let probe = work.join(&name);
+    if std::fs::write(&probe, b"").is_err() {
+        return true;
+    }
+    let ignores = work.join(name.to_lowercase()).symlink_metadata().is_ok();
+    let _ = std::fs::remove_file(&probe);
+    ignores
+}
+
+/// Whether making `target` here would meet a different entry: on a disk that ignores case,
+/// something answers to its name, and no entry in its folder has exactly that name (so it is
+/// `Plan.md` answering for `plan.md`). The folder's listing decides, not `exists()`. `moving`
+/// answering for itself (a rename only in case) is no clash.
+fn clashes_on_disk(target: &Path, moving: Option<&Path>, names: &LocalNames) -> bool {
+    if target.symlink_metadata().is_err() {
+        return false;
+    }
+    let (Some(parent), Some(name)) = (target.parent(), target.file_name()) else {
+        return false;
+    };
+    let Ok(entries) = std::fs::read_dir(parent) else {
+        return true;
+    };
+    if entries.flatten().any(|entry| entry.file_name() == name) {
+        return false;
+    }
+    let itself = moving.is_some_and(|from| {
+        from.parent() == Some(parent)
+            && match (from.file_name().and_then(|n| n.to_str()), name.to_str()) {
+                (Some(from), Some(to)) => names.fold(from) == names.fold(to),
+                _ => false,
+            }
+    });
+    !itself
 }
 
 fn folder_row(id: &str, path: &str) -> Held {
@@ -1487,6 +1775,8 @@ fn split(path: &str) -> (&str, &str) {
     }
 }
 
+/// A file or a folder here, never followed through a link: symbolic links, and on Windows
+/// junctions too (Rust reports both as links, neither a file nor a folder), are left alone.
 fn stat(path: &Path) -> Option<Local> {
     let meta = path.symlink_metadata().ok()?;
     let kind = if meta.is_dir() {
@@ -1517,18 +1807,28 @@ fn stat(path: &Path) -> Option<Local> {
 /// symbolic links and anything on the "Never synced" list.
 #[cfg(test)]
 fn scan(root: &Path, skipped: &mut Vec<String>) -> Result<HashMap<String, Local>> {
-    scan_with(root, skipped, &|_, _| false)
+    let names = LocalNames::new(NameRules::Plain, false);
+    scan_with(root, "", &names, skipped, &|_, _| false)
 }
 
-/// [`scan`], also leaving out what `skip` says (a folder's whole contents with it).
+/// [`scan`] from the folder at storage path `from` (`""` for all of it), with the names here
+/// read back through `names`, also leaving out what `skip` says (a folder's whole contents with
+/// it).
 fn scan_with(
     root: &Path,
+    from: &str,
+    names: &LocalNames,
     skipped: &mut Vec<String>,
     skip: &dyn Fn(&str, bool) -> bool,
 ) -> Result<HashMap<String, Local>> {
     let mut found = HashMap::new();
-    let mut pending = vec![(root.to_path_buf(), String::new())];
-    while let Some((dir, prefix)) = pending.pop() {
+    let from = from.trim_end_matches('/').to_string();
+    let local_from = names.local_relative(&from);
+    let mut start = root.to_path_buf();
+    start.extend(local_from.split('/').filter(|part| !part.is_empty()));
+    // (folder here, its storage path, its path here relative to the root)
+    let mut pending = vec![(start, from, local_from)];
+    while let Some((dir, prefix, local_prefix)) = pending.pop() {
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => continue,
@@ -1540,10 +1840,15 @@ fn scan_with(
                 skipped.push(format!("{prefix}/{:?}: not UTF-8", entry.file_name()));
                 continue;
             };
-            if prefix.is_empty() && name == WORK_DIR {
+            if local_prefix.is_empty() && name == WORK_DIR {
                 continue;
             }
-            let path = format!("{prefix}/{name}");
+            let local_path = match local_prefix.as_str() {
+                "" => name.clone(),
+                parent => format!("{parent}/{name}"),
+            };
+            // Never-synced names compare as they are here (`desktop.ini`, `.DS_Store`).
+            let path = names.storage_child(&prefix, &local_path, &name);
             if is_never_synced_name(&name) || is_never_synced(&path) {
                 continue;
             }
@@ -1555,7 +1860,7 @@ fn scan_with(
                 continue;
             }
             if local.kind == ItemKind::Folder {
-                pending.push((entry.path(), path.clone()));
+                pending.push((entry.path(), path.clone(), local_path));
             }
             found.insert(path, local);
         }
@@ -1566,6 +1871,356 @@ fn scan_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::engine::EngineConfig;
+    use crate::model::{Node, NodeKind};
+    use crate::token::{Credentials, CredentialsError, StorageToken, TokenRequest};
+
+    struct Offline;
+
+    #[async_trait::async_trait]
+    impl Credentials for Offline {
+        async fn storage_token(
+            &self,
+            _: TokenRequest,
+        ) -> std::result::Result<StorageToken, CredentialsError> {
+            Err(CredentialsError::Failed {
+                message: "offline".into(),
+            })
+        }
+
+        async fn move_ticket(
+            &self,
+            _: String,
+            _: String,
+        ) -> std::result::Result<String, CredentialsError> {
+            Err(CredentialsError::Failed {
+                message: "offline".into(),
+            })
+        }
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        crate::test_dir().join(format!("{name}-{}", uuid::Uuid::new_v4().simple()))
+    }
+
+    /// A mirror of a drive that never reaches a server, holding `nodes`.
+    fn offline_mirror(root: &Path, nodes: &[Node]) -> Mirror {
+        let engine = Engine::open(
+            EngineConfig {
+                workspace_id: "ws-1".into(),
+                state_dir: Mirror::state_dir_for(root).to_string_lossy().into_owned(),
+                temp_dir: None,
+                device_name: Some("Alex's Mac".into()),
+                cache_max_bytes: None,
+                display_name: Some("Acme".into()),
+            },
+            Arc::new(Offline),
+        )
+        .unwrap();
+        engine.state().replace_all(nodes).unwrap();
+        Mirror::new(engine, root).unwrap()
+    }
+
+    fn node(id: &str, parent: Option<&str>, kind: NodeKind, path: &str) -> Node {
+        Node {
+            id: id.into(),
+            parent_id: parent.map(str::to_string),
+            root_id: "team".into(),
+            kind,
+            name: path.rsplit('/').next().unwrap_or_default().into(),
+            path: path.into(),
+            size: (kind == NodeKind::File).then_some(1),
+            version: (kind == NodeKind::File).then_some(1),
+            media_type: None,
+            content_hash: None,
+            created_at: None,
+            updated_at: None,
+            updated_by: None,
+        }
+    }
+
+    fn remote(nodes: &[Node]) -> HashMap<String, Remote> {
+        nodes
+            .iter()
+            .map(|node| {
+                let kind = match node.kind {
+                    NodeKind::Folder => ItemKind::Folder,
+                    _ => ItemKind::File,
+                };
+                let item = Remote {
+                    id: node.id.clone(),
+                    parent_id: node.parent_id.clone(),
+                    path: node.path.clone(),
+                    kind,
+                    version: node.version,
+                    hash: None,
+                };
+                (node.id.clone(), item)
+            })
+            .collect()
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn windows_names_read_back_to_storage_paths() {
+        let root = temp_root("windows-names");
+        let mirror = offline_mirror(&root, &[]).with_name_rules(NameRules::Windows);
+        assert_eq!(mirror.name_rules(), NameRules::Windows);
+        assert_eq!(
+            mirror.local_path("/Team/a:b.md"),
+            root.join("Team").join("a\u{A789}b.md")
+        );
+        assert_eq!(
+            mirror.local_path("/Team/Q3?/CON.txt"),
+            root.join("Team").join("Q3\u{FE56}").join("\u{FF23}ON.txt")
+        );
+        std::fs::create_dir_all(root.join("Team").join("Q3\u{FE56}")).unwrap();
+        std::fs::write(root.join("Team").join("a\u{A789}b.md"), b"x").unwrap();
+        std::fs::write(root.join("Team/Q3\u{FE56}/\u{FF23}ON.txt"), b"x").unwrap();
+        std::fs::write(root.join("Team").join("notes\u{2024}"), b"x").unwrap();
+
+        let names = mirror.names().clone();
+        let mut skipped = Vec::new();
+        let found = scan_with(&root, "", &names, &mut skipped, &|_, _| false).unwrap();
+        let mut paths: Vec<&str> = found.keys().map(String::as_str).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "/Team",
+                "/Team/Q3?",
+                "/Team/Q3?/CON.txt",
+                "/Team/a:b.md",
+                "/Team/notes."
+            ]
+        );
+        assert!(skipped.is_empty(), "{skipped:?}");
+        // From one team folder, as a team folder that is leaving is scanned.
+        let team = scan_with(&root, "/Team/Q3?", &names, &mut skipped, &|_, _| false).unwrap();
+        assert_eq!(team.keys().collect::<Vec<_>>(), ["/Team/Q3?/CON.txt"]);
+
+        assert_eq!(
+            mirror
+                .storage_path_of(&root.join("Team").join("a\u{A789}b.md"))
+                .as_deref(),
+            Some("/Team/a:b.md")
+        );
+        assert_eq!(
+            mirror
+                .storage_path_of(&root.join("Team/Q3\u{FE56}/\u{FF23}ON.txt"))
+                .as_deref(),
+            Some("/Team/Q3?/CON.txt")
+        );
+        assert_eq!(mirror.storage_path_of(&root), None);
+        assert_eq!(mirror.storage_path_of(Path::new("/elsewhere/a.md")), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_clash_only_in_case_keeps_both_files() {
+        let root = temp_root("case-clash");
+        let nodes = [
+            node("team", None, NodeKind::Folder, "/Team"),
+            node("upper", Some("team"), NodeKind::File, "/Team/Plan.md"),
+            node("lower", Some("team"), NodeKind::File, "/Team/plan.md"),
+            node("two", Some("team"), NodeKind::File, "/Team/plan (2).md"),
+            node("docs", Some("team"), NodeKind::Folder, "/Team/docs"),
+            node("Docs", Some("team"), NodeKind::Folder, "/Team/Docs"),
+            node("inner", Some("docs"), NodeKind::File, "/Team/docs/a.md"),
+        ];
+        let mirror = offline_mirror(&root, &nodes);
+        if !mirror.ignores_case() {
+            println!("this disk tells case apart: nothing clashes here, so nothing to test");
+            std::fs::remove_dir_all(root).unwrap();
+            return;
+        }
+        let remote = remote(&nodes);
+        let mut report = MirrorReport::default();
+        std::fs::create_dir_all(root.join("Team")).unwrap();
+
+        // As a pass brings them down, in byte order: the first keeps its name.
+        let upper = mirror.place("/Team/Plan.md", None, &remote, &mut report);
+        assert_eq!(upper, root.join("Team/Plan.md"));
+        std::fs::write(&upper, b"upper").unwrap();
+        let lower = mirror.place("/Team/plan.md", None, &remote, &mut report);
+        // `plan (2).md` is another file's name in Otterflo, so not that one.
+        assert_eq!(lower, root.join("Team/plan (3).md"));
+        std::fs::write(&lower, b"lower").unwrap();
+        let two = mirror.place("/Team/plan (2).md", None, &remote, &mut report);
+        assert_eq!(two, root.join("Team/plan (2).md"));
+        std::fs::write(&two, b"two").unwrap();
+        // Placing again changes nothing.
+        assert_eq!(
+            mirror.place("/Team/plan.md", None, &remote, &mut report),
+            lower
+        );
+
+        let big = mirror.place("/Team/Docs", None, &remote, &mut report);
+        std::fs::create_dir_all(&big).unwrap();
+        let small = mirror.place("/Team/docs", None, &remote, &mut report);
+        assert_eq!(small, root.join("Team/docs (2)"));
+        std::fs::create_dir_all(&small).unwrap();
+        std::fs::write(mirror.local_path("/Team/docs/a.md"), b"inner").unwrap();
+
+        assert_eq!(
+            report.renamed_here,
+            [
+                ("/Team/plan.md".to_string(), "Team/plan (3).md".to_string()),
+                ("/Team/docs".to_string(), "Team/docs (2)".to_string()),
+            ]
+        );
+        assert_eq!(
+            names_in(&root.join("Team")),
+            ["Docs", "Plan.md", "docs (2)", "plan (2).md", "plan (3).md"]
+        );
+        assert_eq!(std::fs::read(root.join("Team/Plan.md")).unwrap(), b"upper");
+        assert_eq!(
+            std::fs::read(root.join("Team/plan (3).md")).unwrap(),
+            b"lower"
+        );
+        assert_eq!(
+            std::fs::read(root.join("Team/docs (2)/a.md")).unwrap(),
+            b"inner"
+        );
+
+        // Each reads back to its own item.
+        let names = mirror.names().clone();
+        let mut skipped = Vec::new();
+        let found = scan_with(&root, "", &names, &mut skipped, &|_, _| false).unwrap();
+        let mut paths: Vec<&str> = found.keys().map(String::as_str).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "/Team",
+                "/Team/Docs",
+                "/Team/Plan.md",
+                "/Team/docs",
+                "/Team/docs/a.md",
+                "/Team/plan (2).md",
+                "/Team/plan.md"
+            ]
+        );
+        assert_eq!(
+            mirror
+                .storage_path_of(&root.join("Team/plan (3).md"))
+                .as_deref(),
+            Some("/Team/plan.md")
+        );
+        assert_eq!(
+            mirror
+                .storage_path_of(&root.join("Team/docs (2)/a.md"))
+                .as_deref(),
+            Some("/Team/docs/a.md")
+        );
+
+        // A rename only in case is no clash with itself.
+        let from = root.join("Team/Plan.md");
+        assert_eq!(
+            mirror.place("/Team/PLAN.md", Some(&from), &remote, &mut report),
+            root.join("Team/PLAN.md")
+        );
+
+        // The aliases are kept for the next start, and go with their items.
+        drop(mirror);
+        let again = offline_mirror(&root, &nodes);
+        assert_eq!(
+            again.local_path("/Team/plan.md"),
+            root.join("Team/plan (3).md")
+        );
+        let left: Vec<Node> = nodes
+            .iter()
+            .filter(|node| node.id != "lower")
+            .cloned()
+            .collect();
+        again.engine.state().replace_all(&left).unwrap();
+        again.drop_stale_aliases().unwrap();
+        assert_eq!(again.local_path("/Team/plan.md"), root.join("Team/plan.md"));
+        assert_eq!(
+            again.local_path("/Team/docs/a.md"),
+            root.join("Team/docs (2)/a.md")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_move_takes_its_aliases_along() {
+        let root = temp_root("case-move");
+        let mirror = offline_mirror(&root, &[]);
+        {
+            let mut names = mirror.names();
+            names.set_alias("/Team/docs", "Team/docs (2)");
+            names.set_alias("/Team/docs/x.md", "Team/docs (2)/x (2).md");
+        }
+        mirror.rebase_names("/Team/docs", "/Sales/docs");
+        assert_eq!(
+            mirror.local_path("/Sales/docs/x.md"),
+            root.join("Sales/docs/x (2).md")
+        );
+        assert_eq!(mirror.local_path("/Team/docs"), root.join("Team/docs"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn paths_over_260_characters_make_and_scan() {
+        let root = temp_root("long");
+        let mirror = offline_mirror(&root, &[]).with_name_rules(NameRules::Windows);
+        let deep = format!(
+            "/Team/{}/{}/{}: notes.md",
+            "a".repeat(100),
+            "b".repeat(100),
+            "c".repeat(60)
+        );
+        let local = mirror.local_path(&deep);
+        assert!(local.as_os_str().len() > 260, "{}", local.display());
+        std::fs::create_dir_all(local.parent().unwrap()).unwrap();
+        std::fs::write(&local, b"x").unwrap();
+        let names = mirror.names().clone();
+        let mut skipped = Vec::new();
+        let found = scan_with(&root, "", &names, &mut skipped, &|_, _| false).unwrap();
+        assert!(found.contains_key(&deep), "{:?}", found.keys());
+        assert_eq!(
+            mirror.storage_path_of(&local).as_deref(),
+            Some(deep.as_str())
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_root_is_absolute_and_plain() {
+        assert_eq!(
+            without_verbatim(Path::new(r"\\?\C:\Users\alex\Acme")),
+            PathBuf::from(r"C:\Users\alex\Acme")
+        );
+        assert_eq!(
+            without_verbatim(Path::new(r"\\?\UNC\server\share\Acme")),
+            PathBuf::from(r"\\server\share\Acme")
+        );
+        assert_eq!(
+            without_verbatim(Path::new("/Users/alex/Acme")),
+            PathBuf::from("/Users/alex/Acme")
+        );
+        let root = temp_root("absolute");
+        let mirror = offline_mirror(&root, &[]);
+        assert!(mirror.root().is_absolute());
+        // The watcher may report the root with its links resolved.
+        let real = std::fs::canonicalize(&root).unwrap();
+        assert_eq!(
+            mirror
+                .storage_path_of(&without_verbatim(&real).join("Team/plan.md"))
+                .as_deref(),
+            Some("/Team/plan.md")
+        );
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn paths() {
