@@ -72,7 +72,7 @@ The halftone sea (`HalftoneSea` in `packages/ui`) is Otterflo's mark for "an age
 
 - One meaning only: never a texture, a divider, a background or a loader for data.
 - Small and contained, never behind text: `glyph` (16×12) in an icon's slot, `row` (22×12) beside 13px text, `icon` (22×16) on the activity bar, `header` (34×18) in a header or banner, `frame` (64×28) beside an artboard's name on the design canvas.
-- The agent blue while working (`--sea`: the primary in light, the lighter link blue in dark, so the dots read on navy; in another color theme, that theme's). Flat and gray when done. Words that sit with a working sea in a strip, chip or status line are ink, like agents' names (shared components: `TaskCard`, `TaskList`, `RunRow`, the status bar); a few feature screens still use the tint foreground there and move over as they are touched.
+- The agent blue while working (`--sea`: the primary in light, the lighter link blue in dark, so the dots read on navy; in another color theme, that theme's). Flat and gray when done. Words that sit with a working sea in a strip, chip or status line are ink, like agents' names (shared components: `TaskCard`, `TaskList`, `RunRow`); a few feature screens still use the tint foreground there and move over as they are touched.
 - A run at work with nothing more exact to say shows its otter word instead of "Working" ("Paddling", "Paddling for 42s · $0.04"): one of 32, picked from the run's id, so everyone watching sees the same word (`apps/web/src/features/chats/working-words.ts`). Labels that say more stay: "Thinking", a step's name, "Waiting for you", "Worked for 1m 12s". Screen readers hear "Working".
 - A run waiting for the person keeps its sea, and its words turn amber (the warning color). The Running item's one badge is amber then.
 - The tide rises with progress only where the steps are known.
@@ -207,7 +207,7 @@ The product UI follows Notion's proportions: 14px body text, 13px for what's sec
 | Table and list row | 34–36px | 14px | |
 | Top row (side panel header, chat header; no title bar) | 32px | | |
 | Tab bar | 32px | | |
-| Status bar | 22px | 13px | |
+| Side panel footer (workspace menu, statuses, help; no status bar) | 44px | 13px | |
 | Activity bar | 60px wide, 52px items, 24px icons over 10px names | | 10px |
 
 ### Mobile (iOS)

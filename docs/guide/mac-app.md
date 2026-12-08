@@ -4,7 +4,7 @@ The Otterflo app for Mac puts each workspace in Finder as a drive, keeps its fil
 
 ## Download
 
-- In Otterflo, in a browser: the Help menu (the **?** at the bottom of the activity bar) › **Get the Mac app**. It is also in Settings › Account › Devices, and on Home while a workspace has no files. It downloads the latest DMG, https://releases.otterflo.com/desktop/Otterflo.dmg.
+- In Otterflo, in a browser: the Help menu (the **?** at the bottom right of the side panel, or at the bottom of the bar on the left while the side panel is hidden) › **Get the Mac app**. It is also in Settings › Account › Devices, and on Home while a workspace has no files. It downloads the latest DMG, https://releases.otterflo.com/desktop/Otterflo.dmg.
 - Each release's DMG is also on its GitHub release, https://github.com/otterflo/otterflo/releases/latest: the file `Otterflo_<version>_aarch64.dmg`.
 
 The app needs a Mac with Apple silicon (M1 or later) and macOS 13 or later. There is no build for Intel Macs, Windows or Linux yet.

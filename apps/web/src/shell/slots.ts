@@ -47,6 +47,11 @@ export interface ShellSlots {
    * row (./window-chrome.tsx, `WindowControlsSlot`). Left out, the system's title bar has them.
    */
   windowControls?: ComponentType;
+  /**
+   * The workspace's own items in the workspace menu (the side panel's footer, or the activity
+   * bar's square), after its settings: Refresh files, Close all folders, Layout.
+   */
+  workspaceMenuItems?: ComponentType;
 }
 
 export const ShellSlotsContext = createContext<ShellSlots | null>(null);

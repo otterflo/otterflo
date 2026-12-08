@@ -1,8 +1,16 @@
 # The side panel
 
-The side panel beside **Home** holds everything in your workspace that you open often. At the top are your workspace's name with its **···** menu, the search button (it opens search across files, chats and people, as ⌘K does) and the button that hides the side panel (⌘B). While the side panel is hidden, the same button sits at the top of the bar on the left. The **···** menu has **Refresh files**, **Close all folders**, **Layout** (while a file is open: the chat and the file side by side, either one alone, swapped, or back to how they started) and **Workspace settings**.
+The side panel beside **Home** holds everything in your workspace that you open often. Its top row says **Home**, then has the search button (it opens search across files, chats and people, as ⌘K does) and the button that hides the side panel (⌘B). While the side panel is hidden, the same button sits at the top of the bar on the left.
 
-Under the name are two rows that always stay put:
+Its bottom row has your workspace and help:
+
+- **Your workspace's square and name** (with ⌄) open the workspace menu: switch workspace, **New workspace**, **Workspace settings**, **Invite people**, **Refresh files**, **Close all folders**, **Layout** (while a file is open: the chat and the file side by side, either one alone, swapped, or back to how they started), your account, **Settings**, light or dark, and **Sign out**.
+- **?** opens help: keyboard shortcuts, the docs, what's new, feedback.
+- Between them, small icons show up only when there's something to know: files syncing, files that didn't sync (click to try again), Otterflo offline, a conflict or Claude Code's changes in the Mac app, and the faces of whoever else is in the workspace now. When every file is synced, there's nothing there.
+
+While the side panel is hidden, the workspace's square, those icons and **?** sit at the bottom of the bar on the left instead.
+
+Under the top row are two rows that always stay put:
 
 - **+ New** goes to Home with the ask box ready to type in.
 - **Guide** opens your workspace's guide.
