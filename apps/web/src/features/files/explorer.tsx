@@ -78,6 +78,7 @@ import { FilesChatsSection } from "./chats-section";
 import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
+import { ItemIcon, iconNodeId } from "@/features/icons";
 import { showsAgentEdit } from "./review";
 import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
 import { checkMove, freeName, targetFolderId } from "./tree-ops";
@@ -770,9 +771,9 @@ function ExplorerNodeRow({
   ) : isRoot ? (
     <TeamFolderSquare team={team ?? { color: "indigo" }} size={16} />
   ) : node.kind === "folder" && role === "folder" ? (
-    <FolderIcon />
+    <ItemIcon nodeId={node.id} fallback={<FolderIcon />} />
   ) : (
-    <NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />
+    <ItemIcon nodeId={iconNodeId(node, role)} fallback={<NodeIcon name={node.name} mediaType={node.mediaType} role={role} status={taskStatus} />} />
   );
   // Renaming a page edits its name before ".md" (W74); a project.md row renames its project.
   const rename = role === "project" ? { value: label, suffix: null } : renameParts(node.name);

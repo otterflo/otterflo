@@ -60,6 +60,10 @@ export class ProjectIndexRow {
   @Column({ type: 'text', nullable: true })
   error: string | null;
 
+  /** project.md's `icon` (contracts/icons-and-design-links.md). */
+  @Column({ type: 'text', nullable: true })
+  icon: string | null;
+
   @Column({ type: 'timestamptz' })
   updatedAt: Date;
 

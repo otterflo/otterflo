@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { ItemIcon } from "@/features/icons";
 import { Fragment, useCallback, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { TaskList, TaskListGroupHeader, TaskListRow, type TaskListRowProject } from "@otterflo/ui/components/task-list";
@@ -225,6 +226,7 @@ export function ListRow({
       onKeyDown={onKeyDown}
       className="px-4 last:border-b"
       title={task.title}
+      icon={task.icon ? <ItemIcon icon={task.icon} size="xs" fallback={null} /> : undefined}
       taskId={task.id!}
       status={task.status!}
       priority={task.priority ?? undefined}

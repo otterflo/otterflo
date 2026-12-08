@@ -6,6 +6,7 @@ import { type Actor, displayName } from '../../auth/lib/actor.js';
 import type { WorkspaceLinksSource } from '../../common/lib/app-links.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
 import type { ActingAgent } from '../../tokens/lib/access-token.js';
+import { linkedTasks } from '../../design-links/lib/linked-tasks.js';
 import { DesignFiles } from '../lib/design-files.js';
 import type { DesignToolContext } from '../lib/design-toolset.js';
 import { DesignEventsService } from './design-events.service.js';
@@ -52,6 +53,10 @@ export class DesignToolsService {
           if (event.type === 'design.changed') this.index.schedule(options.workspaceId, designNodeId, options.actor.userId);
           return this.events.publish(options.workspaceId, designNodeId, event);
         },
+        linkedTasks: async (designNodeId, designPath) =>
+          (await linkedTasks((sql, params) => this.dataSource.query(sql, params), options.workspaceId, options.actor.userId, designNodeId, designPath)).map(
+            (row) => ({ id: row.task_id, title: row.title, status: row.status }),
+          ),
         sourceName: async (sourceId) => {
           if (!/^[0-9a-f-]{36}$/i.test(sourceId)) return null;
           const rows: Array<{ name: string }> = await this.dataSource.query(`SELECT "name" FROM "sources" WHERE "id" = $1 AND "workspace_id" = $2`, [

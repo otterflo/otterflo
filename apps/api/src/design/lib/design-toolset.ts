@@ -24,6 +24,7 @@ import {
   serializeNode,
 } from '@otterflo/design';
 import { linksFrom, type WorkspaceLinksSource } from '../../common/lib/app-links.js';
+import { readIcon } from '../../item-icons/lib/icon-value.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { DesignEvent, Who } from './design-events.js';
 import { type BrandKitRead, cleanPath, DesignError, type DesignFiles, type DesignListing, type DesignRef, type LoadedArtboard } from './design-files.js';
@@ -44,6 +45,8 @@ export interface DesignToolContext {
   sourceName?(sourceId: string): Promise<string | null>;
   /** The design's page in the app (`url` in design_create and design_get_info), so an agent can link it. */
   links?: WorkspaceLinksSource;
+  /** The tasks linked to a design that the person can see (contracts/icons-and-design-links.md), for design_get_info. */
+  linkedTasks?(designNodeId: string, designPath: string): Promise<Array<{ id: string; title: string; status: string | null }>>;
 }
 
 /** Properties a bare number means as it is; for every other property a number is px. */
@@ -232,11 +235,16 @@ export class DesignToolset {
         refresh: binding.refresh,
       })),
     );
+    const tasks = (await this.context.linkedTasks?.(design.node.id, design.path).catch(() => [])) ?? [];
+    const icon = readIcon(manifest.icon);
     return {
       design,
       result: {
         path: design.path,
         ...(await this.urlOf(design)),
+        // Set by people only (contracts/icons-and-design-links.md).
+        ...(icon ? { icon } : {}),
+        ...(tasks.length ? { tasks } : {}),
         template: manifest.template ?? null,
         artboards: artboards.map(artboardInfo),
         brandKit: kitInfo(kit),

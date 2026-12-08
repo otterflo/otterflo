@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { ItemIcon } from "@/features/icons";
 import { Button } from "@otterflo/ui/components/button";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Kbd } from "@otterflo/ui/components/kbd";
@@ -26,7 +27,8 @@ const isTaskStatus = (value: string | null): value is TaskStatus => value !== nu
 export function SourceIcon({ source, className }: { source: AnswerSource; className?: string }) {
   if (source.kind === "task" && isTaskStatus(source.status)) return <TaskStatusIcon status={source.status} className={cn("size-3.5", className)} />;
   if (source.kind === "file") {
-    return <NodeIcon name={source.title} role={fileRoleAt(source.title, source.path)} className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
+    const fallback = <NodeIcon name={source.title} role={fileRoleAt(source.title, source.path)} className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />;
+    return <ItemIcon nodeId={source.nodeId} size="xs" className={className} fallback={fallback} />;
   }
   return (
     <HugeiconsIcon icon={source.kind === "person" ? UserIcon : MessageCircleIcon} strokeWidth={1.75} aria-hidden className={cn("size-3.5 shrink-0 text-muted-foreground", className)} />

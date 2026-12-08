@@ -76,6 +76,27 @@ Folders and files look different at a glance, as in a code editor. A folder is b
 | `--file-code` | `#0D9488` | `#2DD4BF` |
 | `--file-design` | `#7C3AED` | `#A78BFA` |
 
+### Item icons
+
+Any file, folder, project, task, design or teamspace can carry its own icon in place of its type icon (contracts: icons and design links). One picker sets it, with the tabs **Emoji**, **Icons** and **Upload**, and **Remove** at the right; it is 320 px wide, with 34 px cells and 20 px glyphs.
+
+- **Icons** are a curated set of 36 outline Hugeicons (`features/icons/icon-set.ts`), drawn in one of eight icon colors. Navy draws as the foreground, so it reads on the dark navy ground too.
+- **Upload** takes a PNG, JPG or GIF up to 5 MB and crops it to a centered square in the browser (at most 256 px). A GIF that is already square keeps moving. Never SVG.
+- **Where it shows:** tree rows, Favorites, tabs, breadcrumbs, search results, Files Home cards and page headers (large, with **Change icon** on hover). In task lists and boards the status circle stays first and the icon follows it.
+- **Teamspaces:** with no icon, a teamspace is its team color square with its first letter; an emoji or upload fills the square, and a curated icon draws white on the team color.
+- Draw every item's mark with `ItemIcon` (`features/icons`), passing the type icon as its fallback; teamspaces with `TeamFolderSquare`. Agents never set an icon.
+
+| Key | Color |
+|---|---|
+| `navy` | `#0B1B3F` (the foreground in dark mode) |
+| `blue` | `#1559E8` |
+| `teal` | `#0F766E` |
+| `red` | `#E5484D` |
+| `orange` | `#F76B15` |
+| `pink` | `#E93D82` |
+| `amber` | `#D99A1E` |
+| `gray` | `#8A93A6` |
+
 ### Themes
 
 A person picks a color theme in Settings › Account › Appearance (or "Use the … theme" in the command palette), apart from Light, Dark or System. Both choices are per device. Every theme has a light and a dark side; Otterflo's own indigo look is the default.

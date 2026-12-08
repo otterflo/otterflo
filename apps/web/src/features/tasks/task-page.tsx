@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { PAGE_HEADER_GROUP, PageHeaderIcon } from "@/features/icons";
 import { useParams } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -44,6 +45,7 @@ import { AgentTile, Breadcrumb, EmptyState, PageHeader, useNow, useTaskTeams } f
 import { TaskActivity, useActivityFeed } from "./task-activity";
 import { PROPERTIES_COLUMN, TASK_COLUMN } from "./task-layout";
 import { TaskDescription, type SaveResult } from "./task-description";
+import { TaskDesigns } from "./task-designs";
 import { TaskProblemBanner } from "./task-problem";
 import { TaskPropertiesPanel } from "./task-properties-panel";
 import { DesignReview, DesignReviewFooter } from "@/features/design/review/design-review";
@@ -207,7 +209,10 @@ function TaskView({ task }: { task: Task }) {
         <div ref={scroller} className="flex min-w-0 flex-1 flex-col overflow-y-auto">
           <div className={cn(TASK_COLUMN, "flex flex-col gap-4 pt-7 pb-10")}>
             {task.error ? <TaskProblemBanner task={task} updatedBy={task.updatedBy} onOpenFile={() => openFile(task.nodeId)} /> : null}
-            <TaskTitle title={task.title} onSave={(title) => change({ title })} />
+            <div className={cn("flex flex-col gap-1", PAGE_HEADER_GROUP)}>
+              <PageHeaderIcon nodeId={task.nodeId} icon={task.icon} canEdit={Boolean(task.id)} />
+              <TaskTitle title={task.title} onSave={(title) => change({ title })} />
+            </div>
 
             {reviewRun ? (
               <>
@@ -243,6 +248,9 @@ function TaskView({ task }: { task: Task }) {
 
             {/* A design request (W109): its design and "Before you approve". */}
             <DesignReview task={task} />
+
+            {/* The designs the task points at (board 3RXY-0): they stay where they are, never inside the task. */}
+            <TaskDesigns task={task} folderPath={folderPath} canEdit={Boolean(task.id)} />
 
             {!reviewRun && folderPath ? <WritesTo path={folderPath} onOpen={() => openFolder(folderPath)} /> : null}
 

@@ -232,5 +232,6 @@ export function toProjectDto(row: ProjectRow, refs: RefResolver): ProjectDto {
     nodeId: row.folder_node_id,
     progress: { done: Number(row.done), total: Number(row.total) },
     error: row.error,
+    icon: row.icon ?? null,
   };
 }

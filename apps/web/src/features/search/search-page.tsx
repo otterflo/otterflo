@@ -1,4 +1,5 @@
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button } from "@otterflo/ui/components/button";
@@ -11,7 +12,6 @@ import {
 } from "@otterflo/ui/components/dropdown-menu";
 import { Kbd, ShortcutScope } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { ArrowDown01Icon, Clock01Icon, HugeiconsIcon, Search01Icon, UserIcon } from "@otterflo/ui/lib/icons";
 import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -392,7 +392,7 @@ function TeamPill({ team, teams, onChange }: { team: string | null; teams: reado
   return (
     <DropdownMenu>
       <DropdownMenuTrigger render={<PillButton />}>
-        {current ? <TeamSquare color={current.color} size={12} /> : <TeamStack teams={teams} />}
+        {current ? <TeamFolderSquare team={current} size={12} plain /> : <TeamStack teams={teams} />}
         <span className="max-w-40 truncate">{current ? current.name : team ? "One team" : "All your teams"}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={2} aria-hidden className="size-3 text-muted-foreground" />
       </DropdownMenuTrigger>
@@ -401,7 +401,7 @@ function TeamPill({ team, teams, onChange }: { team: string | null; teams: reado
           <DropdownMenuRadioItem value="all">All your teams</DropdownMenuRadioItem>
           {teams.map((each) => (
             <DropdownMenuRadioItem key={each.id} value={each.id}>
-              <TeamSquare color={each.color} size={12} />
+              <TeamFolderSquare team={each} size={12} plain />
               <span className="truncate">{each.name}</span>
             </DropdownMenuRadioItem>
           ))}
@@ -516,7 +516,7 @@ function ResultRow({
             {result.kind === "task" && result.taskId ? <span className="mr-1.5 font-normal text-muted-foreground">{result.taskId}</span> : null}
             <Parts parts={title} />
           </span>
-          {team ? <TeamSquare color={team.color} size={12} /> : null}
+          {team ? <TeamFolderSquare team={team} size={12} plain /> : null}
           {place ? <span className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">{place}</span> : null}
         </div>
         {showsSnippet(result) ? (

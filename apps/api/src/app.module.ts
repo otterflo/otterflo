@@ -3,6 +3,8 @@ import { ActivityModule } from './activity/activity.module.js';
 import { AgentConnectionsModule } from './agent-connections/agent-connections.module.js';
 import { AgentFilesModule } from './agent-files/agent-files.module.js';
 import { AgentSettingsModule } from './agent-settings/agent-settings.module.js';
+import { DesignLinksModule } from './design-links/design-links.module.js';
+import { ItemIconsModule } from './item-icons/item-icons.module.js';
 import { ApiKeysModule } from './api-keys/api-keys.module.js';
 import { ApprovalsModule } from './approvals/approvals.module.js';
 import { RoutinesModule } from './routines/routines.module.js';
@@ -121,6 +123,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     WorkspaceMapModule,
     ActivityModule,
     TasksModule,
+    ItemIconsModule,
+    DesignLinksModule,
     // Agent runs: runs and their events, approvals, tool rules, model providers, agent settings.
     RunsModule,
     // Runs that start runs: a lead's helpers, supervised from the database (contracts/agent-swarms.md).

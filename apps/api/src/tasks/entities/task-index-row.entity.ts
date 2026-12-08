@@ -88,6 +88,10 @@ export class TaskIndexRow {
   @Column({ type: 'text', nullable: true })
   design: string | null;
 
+  /** The front matter's `icon` (contracts/icons-and-design-links.md). */
+  @Column({ type: 'text', nullable: true })
+  icon: string | null;
+
   /** The task whose run started this one's agent ("DEV-12", contracts/agent-swarms.md, "Task"), from the front matter's `parent`. */
   @Column({ type: 'text', nullable: true })
   parent: string | null;

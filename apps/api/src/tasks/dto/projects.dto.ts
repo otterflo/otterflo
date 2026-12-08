@@ -105,4 +105,7 @@ export class ProjectDto {
 
   @ApiProperty({ type: String, nullable: true, description: 'Why project.md could not be read.' })
   error: string | null;
+
+  @ApiProperty({ type: String, nullable: true, example: '🌱', description: "The project's icon from project.md (contracts/icons-and-design-links.md), or null." })
+  icon: string | null;
 }

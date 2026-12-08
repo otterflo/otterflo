@@ -1,17 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useState } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@otterflo/ui/components/input-group";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@otterflo/ui/components/select";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Textarea } from "@otterflo/ui/components/textarea";
 import { Add01Icon, ArrowDown01Icon, ArrowRight01Icon, Cancel01Icon, Clock01Icon, HugeiconsIcon, InboxIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { membersQuery } from "@/lib/api/queries";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import type { TaskTeam } from "@/features/tasks/task-bits";
 import type { DraftProblem } from "./form";
 import { LANE_LIMITS, newLane, newLaneInput, WEEKDAY_NAMES, WEEKDAYS, type KeeperDraft, type LaneDraft } from "./lanes";
@@ -110,7 +109,7 @@ function LaneRow({
   return (
     <div className="border-b border-border last:border-b-0">
       <div className="flex min-h-10 items-center gap-2 px-2.5 py-1.5">
-        <TeamSquare color={team?.color} icon={team ? teamIconFor(team) : undefined} size={16} />
+        <TeamFolderSquare team={team} size={16} />
         <Input
           aria-label="Lane name"
           value={lane.name}
@@ -140,7 +139,7 @@ function LaneRow({
               <SelectLabel>Team folders</SelectLabel>
               {teams.map((entry) => (
                 <SelectItem key={entry.id} value={entry.id} disabled={entry.id !== lane.teamId && used.has(entry.id)}>
-                  <TeamSquare color={entry.color} icon={teamIconFor(entry)} size={16} />
+                  <TeamFolderSquare team={entry} size={16} />
                   {entry.name}
                 </SelectItem>
               ))}

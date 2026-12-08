@@ -452,6 +452,9 @@ export class TaskSummaryDto {
   @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: 'The design the task tracks.' })
   design: string | null;
 
+  @ApiProperty({ type: String, nullable: true, example: '📣', description: "The task's icon from its front matter (contracts/icons-and-design-links.md), or null. Set only by people." })
+  icon: string | null;
+
   @ApiProperty({
     type: TaskParentDto,
     nullable: true,

@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button, buttonVariants } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { Switch } from "@otterflo/ui/components/switch";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Alert02Icon,
@@ -26,7 +26,6 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { shareRoots } from "@/lib/tree/tree-state";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useTeamsByRoot } from "@/features/files/use-teams";
@@ -273,7 +272,7 @@ function SyncCard({
                     </TooltipTrigger>
                     <TooltipContent>Every team folder syncs</TooltipContent>
                   </Tooltip>
-                  {isMyFilesRoot(root) ? <MyFilesSquare /> : <TeamSquare color={team?.color} icon={teamIconFor(team)} size={16} />}
+                  {isMyFilesRoot(root) ? <MyFilesSquare /> : <TeamFolderSquare team={team} size={16} />}
                   <span className="truncate text-sm">{root.name}</span>
                 </span>
                 <span role="cell" className="w-[110px] shrink-0">
@@ -351,7 +350,7 @@ function FolderCard({
             <span className="flex items-center gap-1">
               {strip.teams.map((row) => {
                 const team = teamOf(row.name);
-                return <TeamSquare key={row.path} color={team?.color} icon={teamIconFor(team)} size={16} className={cn(row.state === "leftOut" && "opacity-45")} />;
+                return <TeamFolderSquare key={row.path} team={team} size={16} className={cn(row.state === "leftOut" && "opacity-45")} />;
               })}
             </span>
             <span className="text-xs text-muted-foreground">{strip.teamsText}</span>
