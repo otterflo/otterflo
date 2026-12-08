@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { api } from "@/lib/api";
@@ -41,6 +42,10 @@ export function useFileActions() {
   const { syncActivity } = useWorkspaceRuntime();
   const queryClient = useQueryClient();
   const opener = useOpenItem();
+  // Whether the workbench (the tabs and the editor) is on screen. Home's other pages (the Guide,
+  // a teamspace's page) are in the same activity but show no tabs, so a file opened from them has
+  // to go to its address rather than only become the active tab.
+  const onWorkbench = useRouterState({ select: (router) => router.matches.some((match) => match.routeId.endsWith("/workbench")) });
 
   return useMemo(() => {
     const store = filesStore(workspace.id);
@@ -71,9 +76,12 @@ export function useFileActions() {
     function open(nodeId: string, options: { background?: boolean } = {}) {
       const state = tree();
       const opening = opener.opening({ kind: "node", node: (state ? getNode(state, nodeId) : undefined) ?? { id: nodeId } });
-      // A tab in Files, from Files: the address follows the tab.
-      if (opener.from === "files" && opening.how === "go" && opening.file) show(opening.file, options);
-      else opener.perform(opening);
+      // A tab in Files, from Files' workbench: the address follows the tab. From the Guide or a
+      // teamspace's page, the workbench isn't there to follow it, so go to the file's address too.
+      if (opener.from === "files" && opening.how === "go" && opening.file) {
+        show(opening.file, options);
+        if (!onWorkbench && !options.background) opener.perform(opening);
+      } else opener.perform(opening);
     }
 
     async function create(parentId: string, name: string, kind: "file" | "folder"): Promise<StorageNode | null> {
@@ -288,7 +296,7 @@ export function useFileActions() {
     }
 
     return { open, show, create, rename, move, remove, upload, save, restore, download };
-  }, [session, workspace.id, syncActivity, queryClient, opener]);
+  }, [session, workspace.id, syncActivity, queryClient, opener, onWorkbench]);
 }
 
 export type FileActions = ReturnType<typeof useFileActions>;

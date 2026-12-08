@@ -56,6 +56,20 @@ function caretElement(person: { name?: string; color?: string; userId?: string }
   return caret;
 }
 
+/**
+ * The DOM node of the top-level block at `offset`, or null while the editor isn't mounted (or is
+ * gone). Tiptap throws on `editor.view` before its view exists, which happens when a page opens
+ * and the live layer measures in the same commit.
+ */
+function blockDom(editor: Editor, offset: number): Node | null {
+  if (editor.isDestroyed) return null;
+  try {
+    return blockDom(editor, offset);
+  } catch {
+    return null;
+  }
+}
+
 const typingKey = new PluginKey("liveTyping");
 
 /** Says "typing" in awareness for 3 s after each of your edits, and shows who else is typing on their carets. */
@@ -208,7 +222,7 @@ function measureBars(editor: Editor, room: PageRoom, people: readonly RoomPerson
   editor.state.doc.forEach((_node, offset, index) => {
     const colors = byBlock.get(index);
     if (!colors) return;
-    const dom = editor.view.nodeDOM(offset);
+    const dom = blockDom(editor, offset);
     if (!(dom instanceof HTMLElement)) return;
     const box = dom.getBoundingClientRect();
     bars.push({ key: `${index}`, top: box.top - base.top + 1, height: Math.max(18, box.height - 2), colors });
@@ -250,7 +264,7 @@ function useViewport(editor: Editor, room: PageRoom, scroller: RefObject<HTMLDiv
       let found: { index: number; offset: number } | null = null;
       editor.state.doc.forEach((_node, offset, index) => {
         if (found) return;
-        const dom = editor.view.nodeDOM(offset);
+        const dom = blockDom(editor, offset);
         if (!(dom instanceof HTMLElement)) return;
         const box = dom.getBoundingClientRect();
         if (box.bottom > top) found = { index, offset: Math.round(top - box.top) };
@@ -293,7 +307,7 @@ function useViewport(editor: Editor, room: PageRoom, scroller: RefObject<HTMLDiv
         if (!position) continue;
         let target: HTMLElement | null = null;
         editor.state.doc.forEach((_node, offset, index) => {
-          if (index === position.index) target = editor.view.nodeDOM(offset) as HTMLElement | null;
+          if (index === position.index) target = blockDom(editor, offset) as HTMLElement | null;
         });
         if (!target) continue;
         const box = (target as HTMLElement).getBoundingClientRect();
