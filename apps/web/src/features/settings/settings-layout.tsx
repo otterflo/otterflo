@@ -175,13 +175,17 @@ export function SettingsLayout() {
   );
 }
 
+/** A navigation row's look; the open page (`data-status="active"`) is blue on the tint. */
+export const SETTINGS_NAV_ROW =
+  "group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover";
+
 /** A 26 row: a 16px muted icon and 13px text; the open page is blue on the tint. */
 function NavLink({ item, count }: { item: NavItem; count?: number }) {
   return (
     <Link
       {...at.settings(item.page)}
       activeOptions={item.exact ? { exact: true } : undefined}
-      className="group/nav flex h-[26px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover"
+      className={SETTINGS_NAV_ROW}
     >
       {item.logo ?? (
         <HugeiconsIcon

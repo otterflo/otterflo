@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { Team } from "@/lib/api/types";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { StorageClient } from "@/lib/storage/client";
@@ -168,7 +168,8 @@ const STORAGE = {
   },
 } as unknown as StorageClient;
 
-function Board({
+/** One Home with the gallery's fixtures (also the shell gallery's Home, routes/dev/shell-gallery.tsx). */
+export function Board({
   home = HOME,
   state = TREE,
   loading = false,
@@ -237,6 +238,18 @@ const NothingNew = () => <Board home={{ ...HOME, changes: [], runs: [], comments
 const Loading = () => <Board loading home={null} />;
 const Failed = () => <Board error home={null} />;
 const NewWorkspace = () => <Board home={{ since: null, suggestions: [], changes: [], runs: [], comments: [], more: false }} state={NEW_WORKSPACE} />;
+
+/** The workspace, queries and runtime the boards need, with nothing behind them. */
+export function HomeGalleryProviders({ children }: { children: ReactNode }) {
+  const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } }));
+  return (
+    <QueryClientProvider client={queryClient}>
+      <ActiveWorkspaceContext value={ACTIVE}>
+        <WorkspaceRuntimeProvider workspaceId="ws-gallery">{children}</WorkspaceRuntimeProvider>
+      </ActiveWorkspaceContext>
+    </QueryClientProvider>
+  );
+}
 
 export function FilesHomeGallery() {
   const [queryClient] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } }));

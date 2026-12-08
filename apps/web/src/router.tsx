@@ -284,6 +284,12 @@ const devRoutes = import.meta.env.DEV
         path: "/dev/run-locations",
         component: lazyRouteComponent(() => import("@/features/run-locations/dev-gallery"), "RunLocationsGallery"),
       }),
+      // The shell at 1280×800 on fixtures: Home, a doc, the file panel at 500, Settings (routes/dev/shell-gallery.tsx).
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: "/dev/shell",
+        component: lazyRouteComponent(() => import("./routes/dev/shell-gallery"), "ShellGallery"),
+      }),
       // Every document block, light and dark, with an agent's change and its pill (features/files/editor/page/dev-gallery.tsx).
       createRoute({
         getParentRoute: () => rootRoute,
