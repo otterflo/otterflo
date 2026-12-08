@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import { PRESETS, TEMPLATES, type BrandKit, type Preset, type Template } from "@otterflo/design";
 import { Button } from "@otterflo/ui/components/button";
 import { Checkbox } from "@otterflo/ui/components/checkbox";
@@ -63,6 +63,35 @@ import { TemplateCard } from "./template-card";
 
 /** Mounted once by the Files side panel: the dialog, and ⌥⌘D for the selected folder. */
 export function NewDesignHost() {
+  // Several screens keep a host (Home's and Design's side panels, the Designs page): the first one mounted draws the dialog.
+  return useFirstHost() ? <NewDesignDialogHost /> : null;
+}
+
+const hosts: object[] = [];
+const hostListeners = new Set<() => void>();
+const notifyHosts = () => hostListeners.forEach((listener) => listener());
+
+function useFirstHost(): boolean {
+  const [me] = useState(() => ({}));
+  useEffect(() => {
+    hosts.push(me);
+    notifyHosts();
+    return () => {
+      hosts.splice(hosts.indexOf(me), 1);
+      notifyHosts();
+    };
+  }, [me]);
+  return useSyncExternalStore(
+    (listener) => {
+      hostListeners.add(listener);
+      return () => hostListeners.delete(listener);
+    },
+    () => hosts[0] === me,
+    () => hosts[0] === me,
+  );
+}
+
+function NewDesignDialogHost() {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const files = useFilesState(workspace.id);
