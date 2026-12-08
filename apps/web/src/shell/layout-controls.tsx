@@ -89,7 +89,7 @@ export function PanelToggle({ control, className }: { control: PanelControl; cla
         render={
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label={label}
             aria-keyshortcuts={control.shortcut ? formatShortcut(control.shortcut, platform) : undefined}
             onClick={control.toggle}

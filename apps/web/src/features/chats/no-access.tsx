@@ -30,6 +30,7 @@ import type { ChatAccess } from "./api";
 import { clockTime, isToday } from "./format";
 import { noAccessView } from "./no-access-view";
 import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { FileTabs } from "@otterflo/ui/components/file-tabs";
 
 /*
  * A chat the person can't open (W35), and asking for access to it (W46): whose chat it is, a
@@ -39,8 +40,16 @@ import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/w
  */
 
 /** The header over a chat the person can't open. */
-export function NoAccessHeader({ notFound }: { notFound: boolean }) {
+export function NoAccessHeader({ notFound, tabs }: { notFound: boolean; tabs?: ReactNode }) {
   const inset = useLeadingInset();
+  // Beside the files the open chats' tabs stay, so the others are a click away.
+  if (tabs) {
+    return (
+      <FileTabs {...windowDragRegion()} leadingInset={inset} actions={<WindowControlsSlot />}>
+        {tabs}
+      </FileTabs>
+    );
+  }
   return (
     <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
       <HugeiconsIcon icon={notFound ? MessageMultiple01Icon : LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />

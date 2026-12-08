@@ -74,6 +74,14 @@ export function moveTab(state: TabsState, id: string, toIndex: number): TabsStat
   return { ...state, tabs };
 }
 
+/** Moves the active tab by one, wrapping (⌃Tab, ⌃⇧Tab, for file and chat tabs). */
+export function cycleTab(state: TabsState, step: 1 | -1): TabsState {
+  if (state.tabs.length < 2 || state.active === null) return state;
+  const index = state.tabs.indexOf(state.active);
+  const next = state.tabs[(index + step + state.tabs.length) % state.tabs.length]!;
+  return activateTab(state, next);
+}
+
 /** Reads stored tabs back, dropping anything malformed. */
 export function parseTabs(value: unknown): TabsState {
   if (!value || typeof value !== "object") return emptyTabs;

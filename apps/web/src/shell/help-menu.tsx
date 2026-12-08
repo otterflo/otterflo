@@ -179,6 +179,8 @@ const SECTIONS: ReadonlyArray<{ title: string; keys: ReadonlyArray<readonly [str
       ["Search files, chats and people", "mod+k"],
       ["Settings", "mod+,"],
       ["Show or hide the side panel", "mod+b"],
+      ["Close the tab (chat or file)", "mod+w"],
+      ["Next tab, previous tab", "ctrl+tab"],
       ["Keyboard shortcuts", SHORTCUTS_KEY],
     ],
   },

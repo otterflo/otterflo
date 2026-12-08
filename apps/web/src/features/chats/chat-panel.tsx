@@ -92,6 +92,7 @@ export function ChatPanel({
   chatId,
   setChatId,
   where = "files",
+  tabs,
 }: ChatPanelProps & {
   /** Beside the files (the workbench's column) or on the Chats page, wider and with a page scope. */
   where?: "files" | "chats";
@@ -411,7 +412,7 @@ export function ChatPanel({
   const content = (
     <>
       {refusal ? (
-        <NoAccessHeader notFound={isApiError(refusal.error, "not_found")} />
+        <NoAccessHeader notFound={isApiError(refusal.error, "not_found")} tabs={where === "files" ? tabs : undefined} />
       ) : (
         <ChatHeader
           workspaceId={workspaceId}
@@ -430,6 +431,7 @@ export function ChatPanel({
           working={running}
           chat={chat.data ?? null}
           onDeleted={() => setChatId(null)}
+          tabs={where === "files" ? tabs : undefined}
         />
       )}
 
@@ -622,7 +624,7 @@ export function ChatPanel({
       {split}
     </ShortcutScope>
   ) : (
-    <section aria-label="Chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
+    <section aria-label="Chat" data-pane="chat" tabIndex={-1} onKeyDown={onKeyDown} className={className}>
       {split}
     </section>
   );

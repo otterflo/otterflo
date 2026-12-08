@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { createContext, useContext, useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useCallback, useContext, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -22,6 +22,7 @@ import {
   Edit02Icon,
   HistoryIcon,
   HugeiconsIcon,
+  MoreHorizontalIcon,
   Link01Icon,
   MessageMultiple01Icon,
   SidebarLeftIcon,
@@ -38,7 +39,9 @@ import { byActivity } from "./chat-actions";
 import { ChatMenuItems, useChatActions } from "./chat-menu";
 import { firstName, timeAgo } from "./format";
 import { copyChatLink } from "./share-dialog";
+import { FileTabs } from "@otterflo/ui/components/file-tabs";
 import { Kbd } from "@otterflo/ui/components/kbd";
+import { useChatRenameRequests } from "./chat-tab-strip";
 import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
 import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
@@ -73,6 +76,7 @@ export function ChatHeader({
   working = false,
   chat,
   onDeleted,
+  tabs,
 }: {
   workspaceId: string;
   chatId: string | null;
@@ -99,6 +103,8 @@ export function ChatHeader({
   chat?: Chat | null;
   /** The chat was deleted: show a new chat. */
   onDeleted?: () => void;
+  /** Beside the files: the open chats' tabs (./chat-tab-strip.tsx), in place of the title. */
+  tabs?: ReactNode;
 }) {
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
@@ -109,6 +115,9 @@ export function ChatHeader({
   const [startingFresh, setStartingFresh] = useState(false);
   const actions = useChatActions(workspaceId, { onDeleted: () => onDeleted?.() });
   const close = useContext(ChatCloseContext);
+  // A tab's Rename (./chat-tab-strip.tsx) asks for the field here.
+  const startEditing = useCallback(() => setEditing(true), []);
+  useChatRenameRequests(rename ? chatId : null, startEditing);
   // The file panel's button while it's hidden beside this chat, and the session's on Chats.
   const filePanel = usePanelControl("file");
   const sessionPanel = usePanelControl("session:");
@@ -135,54 +144,114 @@ export function ChatHeader({
       </header>
     );
   }
+  // The chat's menu (Open in Chats, Rename, Copy link, Start fresh, Pin, Archive, Delete): from
+  // its title, or from ··· beside the tabs.
+  const chatMenu = chatId ? (
+    <DropdownMenu>
+      {tabs ? (
+        <Tooltip>
+          <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Chat options" />} />}>
+            <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>Chat options</TooltipContent>
+        </Tooltip>
+      ) : (
+        <DropdownMenuTrigger className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none focus-visible:bg-accent">
+          <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+          <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
+        </DropdownMenuTrigger>
+      )}
+      {/* As wide as Start fresh's second line needs (W118). */}
+      <DropdownMenuContent className={session ? "w-auto min-w-66" : "w-56"}>
+        {where === "files" ? (
+          <DropdownMenuItem onClick={() => void navigate(at.chat({ id: chatId, title: storedTitle }))}>
+            <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
+            Open in Chats
+          </DropdownMenuItem>
+        ) : (
+          <DropdownMenuItem onClick={() => void navigate({ ...at.home(), search: { chat: chatId } })}>
+            <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={1.5} />
+            Open beside the files
+          </DropdownMenuItem>
+        )}
+        {rename ? (
+          <DropdownMenuItem onClick={() => setEditing(true)}>
+            <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.5} />
+            Rename
+          </DropdownMenuItem>
+        ) : null}
+        <DropdownMenuItem onClick={() => copyChatLink(workspaceSlug, { id: chatId, title: storedTitle })}>
+          <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
+          Copy link
+        </DropdownMenuItem>
+        {session ? (
+          <>
+            <DropdownMenuSeparator />
+            <StartFreshMenuItem kind="chat" onSelect={() => setStartingFresh(true)} />
+          </>
+        ) : null}
+        {chat && chat.id === chatId ? (
+          <>
+            <DropdownMenuSeparator />
+            <ChatMenuItems chat={chat} onAction={actions.run} />
+          </>
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null;
+  if (tabs) {
+    // Beside the files: the open chats as tabs (./chat-tab-strip.tsx), this chat's buttons at the right.
+    return (
+      <FileTabs
+        {...drag}
+        leadingInset={inset}
+        actions={
+          <>
+            {chatId && sharedBy ? (
+              <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-0.75">
+                <Avatar className="size-3.5 after:hidden" aria-hidden>
+                  <AvatarFallback className="text-[7px] leading-2">{initials(sharedBy)}</AvatarFallback>
+                </Avatar>
+                <span className="text-2xs font-medium text-foreground">Shared by {firstName(sharedBy)}</span>
+              </span>
+            ) : null}
+            {chatMenu}
+            {chatId ? <ChatMembersStack chatId={chatId} onOpen={onPeople} /> : null}
+            {chatId && canShare ? (
+              <Tooltip>
+                <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Share" onClick={onShare} />}>
+                  <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent>Share</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <SessionMarkerView session={session} working={working} compact />
+            <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
+            {close && where === "files" ? (
+              <Tooltip>
+                <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Close the chat" onClick={close} />}>
+                  <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
+                </TooltipTrigger>
+                <TooltipContent className="flex items-center gap-2">
+                  Close the chat
+                  <Kbd keys="mod+j" size="xs" variant="quiet" />
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
+            {panelToggle ? <PanelToggle control={panelToggle} /> : null}
+            <WindowControlsSlot />
+            {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
+            {actions.dialog}
+          </>
+        }
+      >
+        {tabs}
+      </FileTabs>
+    );
+  }
   return (
     <header {...drag} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
-      {chatId ? (
-        <DropdownMenu>
-          <DropdownMenuTrigger className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none focus-visible:bg-accent">
-            <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
-            <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-          </DropdownMenuTrigger>
-          {/* As wide as Start fresh's second line needs (W118). */}
-          <DropdownMenuContent className={session ? "w-auto min-w-66" : "w-56"}>
-            {where === "files" ? (
-              <DropdownMenuItem onClick={() => void navigate(at.chat({ id: chatId, title: storedTitle }))}>
-                <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
-                Open in Chats
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem onClick={() => void navigate({ ...at.home(), search: { chat: chatId } })}>
-                <HugeiconsIcon icon={SidebarLeftIcon} strokeWidth={1.5} />
-                Open beside the files
-              </DropdownMenuItem>
-            )}
-            {rename ? (
-              <DropdownMenuItem onClick={() => setEditing(true)}>
-                <HugeiconsIcon icon={Edit02Icon} strokeWidth={1.5} />
-                Rename
-              </DropdownMenuItem>
-            ) : null}
-            <DropdownMenuItem onClick={() => copyChatLink(workspaceSlug, { id: chatId, title: storedTitle })}>
-              <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
-              Copy link
-            </DropdownMenuItem>
-            {session ? (
-              <>
-                <DropdownMenuSeparator />
-                <StartFreshMenuItem kind="chat" onSelect={() => setStartingFresh(true)} />
-              </>
-            ) : null}
-            {chat && chat.id === chatId ? (
-              <>
-                <DropdownMenuSeparator />
-                <ChatMenuItems chat={chat} onAction={actions.run} />
-              </>
-            ) : null}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      ) : (
-        <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
-      )}
+      {chatMenu ?? <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>}
       {chatId && sharedBy ? (
         <span className="flex h-5 shrink-0 items-center gap-1 rounded-sm border border-border pr-1.5 pl-0.75">
           <Avatar className="size-3.5 after:hidden" aria-hidden>
@@ -194,22 +263,24 @@ export function ChatHeader({
       <span className="flex-1" />
       {chatId ? <ChatMembersStack chatId={chatId} onOpen={onPeople} /> : null}
       {chatId && canShare ? (
-        <Button variant="ghost" size="sm" onClick={onShare} className="pl-1.5">
-          <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} data-icon="inline-start" />
-          Share
-        </Button>
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Share" onClick={onShare} />}>
+            <HugeiconsIcon icon={UserAdd01Icon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>Share</TooltipContent>
+        </Tooltip>
       ) : null}
-      <SessionMarkerView session={session} working={working} />
+      <SessionMarkerView session={session} working={working} compact />
       <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
       <Tooltip>
-        <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={onNewChat} />}>
+        <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="New chat" onClick={onNewChat} />}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
         </TooltipTrigger>
         <TooltipContent>New chat</TooltipContent>
       </Tooltip>
       {close && where === "files" ? (
         <Tooltip>
-          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close the chat" onClick={close} />}>
+          <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Close the chat" onClick={close} />}>
             <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
           </TooltipTrigger>
           <TooltipContent className="flex items-center gap-2">
@@ -307,7 +378,7 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
             aria-label={`${people.length} people: ${people.map((person) => person.name).join(", ")}`}
             onClick={onOpen}
             disabled={!onOpen}
-            className="gap-1.5 pr-2 pl-1"
+            className="h-7 gap-1.5 px-1"
           />
         }
       >
@@ -319,9 +390,10 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
             </Avatar>
           ))}
         </AvatarGroup>
-        {people.length} people
       </TooltipTrigger>
-      <TooltipContent>{people.map((person) => person.name).join(", ")}</TooltipContent>
+      <TooltipContent>
+        {people.length} people: {people.map((person) => person.name).join(", ")}
+      </TooltipContent>
     </Tooltip>
   );
 }
@@ -337,7 +409,7 @@ function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: str
   return (
     <DropdownMenu>
       <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Chat history" />} />}>
+        <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Chat history" />} />}>
           <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
         </TooltipTrigger>
         <TooltipContent>Chat history</TooltipContent>

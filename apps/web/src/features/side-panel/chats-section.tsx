@@ -9,6 +9,7 @@ import { at, pathIn } from "@/lib/links";
 import { filesStore } from "@/features/files/files-store";
 import { useLayoutState } from "@/shell/layout-store";
 import { ChatRow } from "./chat-row";
+import { chatTabsStore } from "@/features/chats/chat-tabs";
 
 /*
  * The Chats section (contracts/side-panel.md): the latest chats, pinned ones first as the API
@@ -56,10 +57,12 @@ export function useOpenChat(): (chatId: string | undefined) => void {
 }
 
 export function ChatsSectionRows() {
-  const { workspace } = useActiveWorkspace();
+  const { me, workspace } = useActiveWorkspace();
   const navigate = useNavigate();
   const search = useSearch({ strict: false }) as { chat?: string };
   const openChat = useOpenChat();
+  // ⌘-click or a middle click: a tab beside the others in the chat column, the one in view kept.
+  const openBehind = (chatId: string) => chatTabsStore(me.user.id, workspace.id).open(chatId, { background: true });
   const chats = useQuery(chatsListQuery(workspace.id));
   // Deleting the chat open beside the files leaves a new chat there.
   const actions = useChatActions(workspace.id, {
@@ -71,7 +74,7 @@ export function ChatsSectionRows() {
     <>
     <ul aria-label="Latest chats" className="flex flex-col gap-px px-2">
       {shown.map((chat) => (
-        <ChatRow key={chat.id} chat={chat} selected={search.chat === chat.id} onOpen={() => openChat(chat.id)} onAction={actions.run} />
+        <ChatRow key={chat.id} chat={chat} selected={search.chat === chat.id} onOpen={() => openChat(chat.id)} onOpenBehind={() => openBehind(chat.id)} onAction={actions.run} />
       ))}
       {chats.isPending ? null : (
         <li>

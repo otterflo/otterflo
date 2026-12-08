@@ -78,6 +78,8 @@ import { Breadcrumb, SaveStatus } from "./file-bar";
 import { ViewingVersion } from "./viewing-version";
 import { PanelToggle, usePanelControl } from "@/shell/layout-controls";
 import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
+import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
+import { cycleTab } from "../tabs";
 
 // Autosave's timing lives in ./autosave, which the design canvas shares.
 export { retryDelay } from "./autosave";
@@ -141,8 +143,32 @@ export function EditorPanel({
     else for (const id of ids) store.closeFile(id);
   }
 
+  // ⌘W closes the active tab and ⌃Tab / ⌃⇧Tab move between tabs, while the file panel has focus
+  // (the chat column does the same for its tabs, ../workbench.tsx).
+  const closeActive = useRef(requestClose);
+  closeActive.current = requestClose;
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const inFiles = document.activeElement instanceof Element && document.activeElement.closest("[data-pane=file]");
+      if (!inFiles) return;
+      const tabs = store.getSnapshot().tabs;
+      if (matchesShortcut(event, "mod+w")) {
+        if (!tabs.active) return;
+        event.preventDefault();
+        closeActive.current([tabs.active]);
+      } else if (matchesShortcut(event, "ctrl+tab") || matchesShortcut(event, "ctrl+shift+tab")) {
+        event.preventDefault();
+        const next = cycleTab(tabs, event.shiftKey ? -1 : 1).active;
+        if (next && next !== tabs.active) store.activate(next);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [store]);
+
   return (
-    <section aria-label="Editor" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+    <section aria-label="Editor" data-pane="file" className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <FileTabs
         {...windowDragRegion()}
         leadingInset={inset}
@@ -296,7 +322,7 @@ function PanelButton({
 }) {
   return (
     <Tooltip>
-      <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label={label} aria-pressed={pressed} onClick={onClick} />}>
+      <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label={label} aria-pressed={pressed} onClick={onClick} />}>
         <HugeiconsIcon icon={icon} strokeWidth={1.5} />
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
