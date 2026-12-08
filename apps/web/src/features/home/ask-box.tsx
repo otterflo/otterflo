@@ -20,15 +20,6 @@ export interface AskScopeOption {
   mark?: ReactNode;
 }
 
-/** The agent's mark: a four-point sparkle in the primary color. */
-export function Sparkle({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden className={cn("size-3.5 shrink-0", className)}>
-      <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
 export function AskBox({
   value,
   onChange,

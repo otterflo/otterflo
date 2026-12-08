@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
+import { AgentTile } from "@otterflo/ui/components/agent-tile";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import { toast } from "@otterflo/ui/components/sonner";
@@ -13,7 +14,6 @@ import { useInboxItems } from "@/features/inbox/use-inbox";
 import { instructionKeys, instructionsApi, instructionsInboxQuery } from "@/features/instructions/api";
 import { openRunSheet } from "@/features/runs/run-sheet-store";
 import { agoText } from "@/features/files/home/reasons";
-import { Sparkle } from "./ask-box";
 import { waitingCards, type WaitingAction, type WaitingCard } from "./waiting";
 
 /*
@@ -115,9 +115,7 @@ export function WaitingSection({ cards, total, now }: { cards: readonly WaitingC
             <li key={card.key} className="flex min-w-0 flex-col gap-3 rounded-xl border border-border p-4">
               <span className="flex items-center gap-2">
                 {card.from.kind === "agent" ? (
-                  <span className="flex size-5.5 shrink-0 items-center justify-center rounded-sm bg-primary text-primary-foreground">
-                    <Sparkle className="size-3" />
-                  </span>
+                  <AgentTile size="sm" />
                 ) : (
                   <Avatar size="xs" aria-hidden>
                     <AvatarFallback>{initials(card.from.name)}</AvatarFallback>

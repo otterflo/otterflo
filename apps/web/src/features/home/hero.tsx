@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { TeamSquare } from "@otterflo/ui/components/team-square";
+import { AgentSparkleIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
 import { teamIconFor } from "@/lib/teams/team-icons";
-import { AskBox, Sparkle, type AskScopeOption } from "./ask-box";
+import { AskBox, type AskScopeOption } from "./ask-box";
 import { StartLinks } from "./start-links";
 import type { AskSuggestion } from "./suggestions";
 import { useAsk } from "./use-ask";
@@ -95,7 +96,7 @@ export function AskHero({
                 }}
                 className="flex h-8 items-center gap-1.5 rounded-full border border-border px-3 text-[13px] leading-[18px] font-medium text-foreground outline-none hover:bg-accent focus-visible:border-border-focus"
               >
-                <Sparkle className="text-primary" />
+                <HugeiconsIcon icon={AgentSparkleIcon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-primary" />
                 {suggestion.text}
               </button>
             </li>
