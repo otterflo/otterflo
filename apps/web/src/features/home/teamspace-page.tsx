@@ -10,6 +10,8 @@ import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { idFromSlug } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenItem } from "@/shell/use-open-item";
+import { childrenOf } from "@/lib/tree/tree-state";
+import { useFileActions } from "@/features/files/use-file-actions";
 import { filesHomeQuery } from "@/features/files/home/api";
 import { isHiddenPath } from "@/features/files/home/group";
 import { teamPluginsQuery } from "@/features/plugins/api";
@@ -65,6 +67,7 @@ export function TeamspacePage() {
 function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Team; workspaceId: string; workspaceName: string; me: string; ask: boolean }) {
   const state = useTreeState();
   const opener = useOpenItem();
+  const actions = useFileActions();
   const hash = useRouterState({ select: (router) => router.location.hash });
   const members = useQuery(membersQuery(workspaceId));
   const projects = useQuery({ ...projectsQuery(workspaceId), retry: false, staleTime: 60_000 });
@@ -175,11 +178,14 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
                   <ProjectCard
                     key={folder.nodeId}
                     folder={folder}
-                    onOpen={() =>
-                      folder.project
-                        ? opener.open({ kind: "project", project: { id: folder.project.id, name: folder.project.name }, folder: { id: folder.nodeId, name: folder.name } })
-                        : opener.open({ kind: "node", node: { id: folder.nodeId, name: folder.name, kind: "folder" } })
-                    }
+                    onOpen={() => {
+                      // The project's page (its project.md) in a tab here, shown in the tree too;
+                      // a folder without one shows in the tree.
+                      const page = childrenOf(state, folder.nodeId).find((child) => child.kind === "file" && child.name.toLowerCase() === "project.md");
+                      if (page) actions.open(page.id);
+                      else if (folder.project) opener.open({ kind: "project", project: { id: folder.project.id, name: folder.project.name }, folder: { id: folder.nodeId, name: folder.name } });
+                      else opener.open({ kind: "node", node: { id: folder.nodeId, name: folder.name, kind: "folder" } });
+                    }}
                   />
                 ))}
               </ul>
