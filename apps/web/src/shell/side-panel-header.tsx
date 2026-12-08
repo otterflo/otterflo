@@ -20,7 +20,7 @@ export function SidePanelHeader({ children, className }: { children: ReactNode; 
   const lights = hasTrafficLights();
   return (
     <SidebarHeader {...windowDragRegion()} className={cn(lights && "select-none", className)} style={lights ? { paddingLeft: TRAFFIC_LIGHTS_INSET } : undefined}>
-      <SidebarTitle className="gap-0.5">
+      <SidebarTitle className="h-10 gap-0.5">
         <div className="flex min-w-0 flex-1 items-center justify-between gap-2">{children}</div>
         <SearchButton />
       </SidebarTitle>

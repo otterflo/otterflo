@@ -144,7 +144,7 @@ export function EditRoutinePage() {
 function FormSkeleton() {
   return (
     <div className="flex min-h-0 flex-1 flex-col" aria-busy="true" aria-label="Loading">
-      <div className="flex h-11 items-center border-b border-border px-4">
+      <div className="flex h-10 items-center border-b border-border px-4">
         <Skeleton className="h-4 w-56" />
       </div>
       <div className="flex flex-col gap-4 px-10 pt-6">

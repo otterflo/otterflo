@@ -17,7 +17,7 @@ import { hasTrafficLights, windowDragRegion } from "./window-chrome";
  * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
  * whose menu holds Settings, so bottom activities don't get a button of their own.
  *
- * The items start at the top (there's no title bar, and no otter). In the Mac app a 32 row comes
+ * The items start at the top (there's no title bar, and no otter). In the Mac app a 40 row comes
  * first, level with the panes' headers, for the traffic lights (it moves the window). The side
  * panel's show and hide button (⌘B) has the top slot (under the lights) on every screen, open or
  * hidden alike, so the items never move: muted, saying "No side panel here", where the activity
@@ -54,8 +54,8 @@ export function ActivityBar({
     >
       <div className="flex w-full flex-col items-center">
         {/* The Mac app's traffic lights sit on this row, which moves the window; nothing is drawn on it. */}
-        {lights ? <div {...windowDragRegion()} className="h-8 w-full shrink-0 select-none" /> : null}
-        <div data-slot="side-panel-toggle" className="flex h-8 shrink-0 items-center justify-center">
+        {lights ? <div {...windowDragRegion()} className="h-10 w-full shrink-0 select-none" /> : null}
+        <div data-slot="side-panel-toggle" className="flex h-10 shrink-0 items-center justify-center">
           {sidePanel ? <PanelToggle control={sidePanel} className="size-7" /> : <NoSidePanel />}
         </div>
         <div className="flex flex-col items-center gap-1 pt-0.5">{top.map(item)}</div>

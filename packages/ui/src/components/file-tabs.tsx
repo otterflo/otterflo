@@ -8,8 +8,8 @@ import { Cancel01Icon } from "@hugeicons/core-free-icons"
 import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
- * File tabs (Paper board 05, File tabs; W04 and W05; browser-style since 2026-12-08): a 32 bar on
- * the sidebar gray with a hairline at its bottom. Tabs sit 6px below its top and 8px in from its
+ * File tabs (Paper board 05, File tabs; W04 and W05; browser-style since 2026-12-08): a 40 bar on
+ * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top and 8px in from its
  * left, 2px apart, with rounded tops (8) and square bottoms. The open tab is a card in the
  * content's color with a hairline on its top and sides, and no line under it, so it runs into the
  * page below; the others are gray text with no fill, a muted fill on hover. Every tab keeps its
@@ -37,7 +37,7 @@ function FileTabs({
       data-slot="file-tabs"
       className={cn(
         // The hairline along the bar's bottom, which the open tab covers.
-        "relative flex h-8 shrink-0 bg-sidebar after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border",
+        "relative flex h-10 shrink-0 bg-sidebar after:pointer-events-none after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-border",
         className
       )}
       {...props}
@@ -139,7 +139,7 @@ function FileTab({
         }
       }}
       className={cn(
-        "group/file-tab relative flex h-[26px] max-w-60 shrink-0 cursor-default items-center gap-2 rounded-t-lg border border-b-0 text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
+        "group/file-tab relative flex h-[34px] max-w-60 shrink-0 cursor-default items-center gap-2 rounded-t-lg border border-b-0 text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
         active
           ? // Above the bar's hairline, which it hides: the card runs into the page below.
             "z-[1] border-border bg-background pr-2 pl-3 text-foreground focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"

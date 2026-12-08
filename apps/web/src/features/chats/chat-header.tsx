@@ -45,7 +45,7 @@ import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/w
 /*
  * The chat header (W04 to W07, W28 to W36): the chat's title with its menu (Rename, for its
  * creator; Pin, Archive, and Delete for whoever may), who shared it, the people in it, Share, the
- * chat history and a new chat. 32 high, like the editor's tab bar beside it. With no title bar
+ * chat history and a new chat. 40 high, like the editor's tab bar beside it. With no title bar
  * (2026-12-08) it is the window's top: it holds the layout's buttons for the chat (✕ beside a
  * file, ⌘J; Show file panel while that's hidden, ⌥⌘B; the session on Chats, ⌘⇧S), and in the
  * Otterflo app it moves the window.
@@ -117,7 +117,7 @@ export function ChatHeader({
   const drag = windowDragRegion();
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
-      <header {...drag} className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5" style={inset ? { paddingLeft: inset } : undefined}>
+      <header {...drag} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5" style={inset ? { paddingLeft: inset } : undefined}>
         <RenameField
           initial={rename.saving ?? storedTitle ?? ""}
           saving={rename.saving !== null}
@@ -136,7 +136,7 @@ export function ChatHeader({
     );
   }
   return (
-    <header {...drag} className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
+    <header {...drag} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
       {chatId ? (
         <DropdownMenu>
           <DropdownMenuTrigger className="flex min-w-0 items-center gap-1.5 rounded-sm outline-none focus-visible:bg-accent">

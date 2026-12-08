@@ -142,7 +142,7 @@ export function SettingsLayout() {
         className="flex w-60 shrink-0 flex-col gap-px overflow-y-auto border-r border-border bg-sidebar px-2 pt-2.5 pb-4 text-sidebar-foreground"
       >
         {/* In the Mac app the traffic lights sit at the top left, on a row that moves the window. */}
-        {hasTrafficLights() ? <div {...windowDragRegion()} aria-hidden className="-mx-2 -mt-2.5 mb-1 h-8 shrink-0" /> : null}
+        {hasTrafficLights() ? <div {...windowDragRegion()} aria-hidden className="-mx-2 -mt-2.5 mb-1 h-10 shrink-0" /> : null}
         <Link
           {...at.home()}
           className="flex h-[26px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
