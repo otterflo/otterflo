@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
-import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { cn } from "@otterflo/ui/lib/utils";
 import { at } from "@/lib/links";
 import { activityBarOrder, type ActivityDefinition } from "./activity";
@@ -17,9 +16,9 @@ import { hasTrafficLights, windowDragRegion } from "./window-chrome";
  * `footer`: Running (every agent at work, features/runs), help and the workspace square (W75),
  * whose menu holds Settings, so bottom activities don't get a button of their own.
  *
- * At the top, a 32 row level with the panes' headers (there's no title bar): the otter, centered,
- * or in the Mac app the traffic lights, which take its place (the row moves the window there).
- * While the side panel is hidden, `showSidePanel` is its button (⌘B), under that row.
+ * The items start at the top (there's no title bar, and no otter). In the Mac app a 32 row comes
+ * first, level with the panes' headers, for the traffic lights (it moves the window). While the
+ * side panel is hidden, `showSidePanel` is its button (⌘B), in the top slot (under the lights).
  */
 export function ActivityBar({
   activities,
@@ -51,15 +50,14 @@ export function ActivityBar({
       className="flex w-[60px] shrink-0 flex-col items-center justify-between border-r border-border bg-sidebar pb-2"
     >
       <div className="flex w-full flex-col items-center">
-        <div {...windowDragRegion()} className={cn("flex h-8 w-full shrink-0 items-center justify-center", lights && "select-none")}>
-          {lights ? null : <OtterMark size={20} title="Otterflo" />}
-        </div>
+        {/* The Mac app's traffic lights sit on this row, which moves the window; nothing is drawn on it. */}
+        {lights ? <div {...windowDragRegion()} className="h-8 w-full shrink-0 select-none" /> : null}
         {showSidePanel ? (
           <div className="flex h-8 shrink-0 items-center justify-center">
             <PanelToggle control={showSidePanel} className="size-7" />
           </div>
         ) : null}
-        <div className="flex flex-col items-center gap-1 pt-0.5">{top.map(item)}</div>
+        <div className={cn("flex flex-col items-center gap-1", lights || showSidePanel ? "pt-0.5" : "pt-1")}>{top.map(item)}</div>
       </div>
       <div className="flex flex-col items-center gap-2">{footer}</div>
     </nav>

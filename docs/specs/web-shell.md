@@ -6,9 +6,9 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 
 ```
 ┌──────────┬─ Side panel header ─┬─ Pane headers (chat, tab bar, page) ──────┐
-│ Otter    │ Title · ··· 🔍 ▯    │                                           │
-│ Activity │ Side panel          │ Main view                                 │
-│ bar (60) │ (260)               │                                           │
+│ Activity │ Title · 🔍 ▯        │                                           │
+│ bar (60) │ Side panel (260)    │ Main view                                 │
+│          │                     │                                           │
 │ Running  │                     │                                           │
 ├──────────┴─────────────────────┤                                           │
 │  ⓐ  Workspace ⌄          ⟳  ? │                                           │

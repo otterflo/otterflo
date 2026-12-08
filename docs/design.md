@@ -157,7 +157,7 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 | Where | Drawing |
 |---|---|
 | 24px wide and up | The whole mark |
-| Activity bar, 17–23px | Whole-pixel cut, no mouth |
+| 17–23px | Whole-pixel cut, no mouth |
 | 16px and below | Whole-pixel cut, no mouth, no whiskers |
 | App icon tile | White mark on the brand blend: 70% of the tile, 80% below 48px, 86% without whiskers below 24px (the favicon) |
 | macOS menu bar | Template image, 16pt tall |
