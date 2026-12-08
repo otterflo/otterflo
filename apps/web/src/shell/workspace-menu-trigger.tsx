@@ -26,9 +26,9 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
     return (
       <DropdownMenuTrigger
         aria-label={label}
-        // 6 around the 20px square (top, bottom and left) and 10 after ⌄; the footer row keeps it 8 from
-        // the window's left edge and its own top and bottom, as the side panel's rows are inset.
-        className="flex h-8 min-w-0 items-center gap-2 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+        // 32 high: 6 around the 20px square (top, bottom and left), 8 to the name and 8 after ⌄; the
+        // footer row keeps it 8 from the window's left edge, centered on the row.
+        className="flex h-8 min-w-0 items-center gap-2 rounded-lg pr-2 pl-1.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
       >
         <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />
         <span className="min-w-0 truncate">{workspace.name}</span>
@@ -42,12 +42,12 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
         render={
           <DropdownMenuTrigger
             aria-label={label}
-            // 6 around the 24px square on every side.
-            className="flex size-9 items-center justify-center rounded-lg transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+            // 32 square: 6 around the 20px square on every side.
+            className="flex size-8 items-center justify-center rounded-lg transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
           />
         }
       >
-        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
+        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />
       </TooltipTrigger>
       <TooltipContent side="right">{workspace.name}</TooltipContent>
     </Tooltip>
