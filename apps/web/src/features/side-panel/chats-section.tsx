@@ -1,5 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
+import { ArrowDown01Icon, ArrowUp01Icon, HugeiconsIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
+import { isNumber, useStoredState } from "@/lib/local-storage";
+import { personKey } from "@/lib/person-storage";
 import { useCallback } from "react";
 import { chatsListQuery } from "@/features/chats/api";
 import { useChatActions } from "@/features/chats/chat-menu";
@@ -14,17 +17,36 @@ import { usePreviewTabs } from "@/features/files/preview-tabs";
 import { useCurrentActivity } from "@/shell/open-item";
 
 /*
- * The Chats section (contracts/side-panel.md): the latest chats, pinned ones first as the API
- * lists them, then "All chats", which opens the Chats activity. A chat opens beside what's open,
- * as before; each row keeps the chat's menu (Pin, Archive, Delete).
+ * The Chats section (contracts/side-panel.md): every pinned chat first, in pin order (as the API
+ * lists them), each with a pin before its time, then the latest unpinned ones by recency. "Show
+ * more" adds 10 more at a time, inline, until there are none; "Show less" goes back. How many show
+ * is kept for the person on this device. The Chats page is the section's ··· › Open Chats page.
+ * A chat opens beside what's open, as before; each row keeps the chat's menu (Pin, Archive, Delete).
  */
 
-/** How many chats the section shows before "All chats". */
+/** How many unpinned chats the section shows before Show more. */
 export const LATEST_CHATS = 5;
+/** How many more each Show more adds. */
+export const MORE_CHATS = 10;
 
-/** The chats the section shows: the first few, in the API's order (pinned first, then newest). */
-export function latestChats(chats: readonly Chat[], limit = LATEST_CHATS): Chat[] {
-  return chats.slice(0, limit);
+/**
+ * The chats the section shows: every pinned one, in the API's order, then `LATEST_CHATS` plus
+ * `extra` unpinned ones, newest first; and whether there are more to show.
+ */
+export function sectionChats(chats: readonly Chat[], extra = 0): { shown: Chat[]; more: boolean } {
+  const pinned = chats.filter((chat) => chat.pinned);
+  const rest = chats.filter((chat) => !chat.pinned).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  const count = LATEST_CHATS + Math.max(0, extra);
+  return { shown: [...pinned, ...rest.slice(0, count)], more: rest.length > count };
+}
+
+/** How many extra chats a Show more adds to `extra`, and what Show less goes back to. */
+export const showMore = (extra: number) => extra + MORE_CHATS;
+export const showLess = () => 0;
+
+/** The section's shown-more count, per person and workspace on this device. */
+export function chatsMoreKey(workspaceId: string): string {
+  return personKey(`otterflo.side-panel.${workspaceId}.chats-more`);
 }
 
 /**
@@ -58,6 +80,22 @@ export function useOpenChat(): (chatId: string | undefined) => void {
   );
 }
 
+/** Show more or Show less: muted, its chevron in the icon slot, its words where the chats' titles start. */
+function MoreRow({ label, icon, onClick }: { label: string; icon: IconSvgElement; onClick: () => void }) {
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={onClick}
+        className="flex h-[30px] w-full items-center gap-1.5 rounded-sm pl-[26px] text-left text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent"
+      >
+        <HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0" />
+        {label}
+      </button>
+    </li>
+  );
+}
+
 export function ChatsSectionRows() {
   const { me, workspace } = useActiveWorkspace();
   const navigate = useNavigate();
@@ -80,23 +118,16 @@ export function ChatsSectionRows() {
     onDeleted: (chatId) =>
       chatId === search.chat ? navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: undefined }) }) : undefined,
   });
-  const shown = latestChats(chats.data ?? []);
+  const [extra, setExtra] = useStoredState(chatsMoreKey(workspace.id), 0, isNumber);
+  const { shown, more } = sectionChats(chats.data ?? [], extra);
   return (
     <>
     <ul aria-label="Latest chats" className="flex flex-col gap-px px-2">
       {shown.map((chat) => (
         <ChatRow key={chat.id} chat={chat} selected={search.chat === chat.id} onOpen={() => openPreview(chat.id)} onOpenBehind={() => openBehind(chat.id)} onKeep={() => keep(chat.id)} onAction={actions.run} />
       ))}
-      {chats.isPending ? null : (
-        <li>
-          <Link
-            {...at.chats()}
-            className="flex h-[30px] items-center rounded-sm pl-[48px] text-sm text-muted-foreground outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent"
-          >
-            All chats
-          </Link>
-        </li>
-      )}
+      {!chats.isPending && more ? <MoreRow label="Show more" icon={ArrowDown01Icon} onClick={() => setExtra(showMore)} /> : null}
+      {!chats.isPending && extra > 0 ? <MoreRow label="Show less" icon={ArrowUp01Icon} onClick={() => setExtra(showLess)} /> : null}
     </ul>
     {actions.dialog}
     </>

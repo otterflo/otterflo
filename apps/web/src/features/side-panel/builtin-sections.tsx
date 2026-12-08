@@ -1,3 +1,4 @@
+import { useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
@@ -13,6 +14,7 @@ import { isMyFilesRoot } from "@/features/files/my-files";
 import { SharedWithYouBody, useHasSharedItems, useNewestShared } from "@/features/files/shared-with-you";
 import { freeName } from "@/features/files/tree-ops";
 import { useFileActions } from "@/features/files/use-file-actions";
+import { at } from "@/lib/links";
 import { ChatsSectionRows, useOpenChat } from "./chats-section";
 import { FavoritesRows } from "./favorites-section";
 import { useFavorites } from "./favorites";
@@ -124,5 +126,10 @@ registerSidePanelSection({
   useNewItem: () => {
     const openChat = useOpenChat();
     return { label: "New chat", icon: <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} />, onSelect: () => openChat(undefined) };
+  },
+  // The section shows more inline (Show more); every chat is the Chats page, from here or the left bar.
+  useMenuItems: () => {
+    const navigate = useNavigate();
+    return [{ label: "Open Chats page", onSelect: () => void navigate(at.chats()) }];
   },
 });

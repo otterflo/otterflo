@@ -33,7 +33,7 @@ Below them are the sections. Each is yours to arrange: the order you choose and 
 | **Teamspaces** | Your teams' folders, with their projects, tasks, designs and documents |
 | **Shared with you** | What people shared with you. It shows only when something is shared |
 | **Private**, with a lock | Your own files. Only you can see them |
-| **Chats** | Your five latest chats, then **All chats** |
+| **Chats** | Your pinned chats first (a small pin on the chat's icon), then your five latest. **Show more** adds ten more at a time, **Show less** goes back, and the section remembers how many on this device. Its **···** has **Open Chats page** |
 
 ## Arranging the sections
 

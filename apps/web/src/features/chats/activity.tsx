@@ -22,6 +22,7 @@ import {
   SidebarMenuSkeleton,
 } from "@otterflo/ui/components/sidebar";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { IconBadge, PinBadgeGlyph } from "@otterflo/ui/components/icon-badge";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, FilterIcon, HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -167,7 +168,11 @@ export function ChatRow({
   const covered = onAction ? cn("group-hover/menu-item:invisible group-focus-within/menu-item:invisible", menuOpen && "invisible") : undefined;
   const row = (
     <>
-      <SidebarMenuButton isActive={active} render={<Link {...at.chat(chat)} />}>
+      <SidebarMenuButton
+        isActive={active}
+        render={<Link {...at.chat(chat)} />}
+        className="[--icon-badge-ring:var(--sidebar)] hover:[--icon-badge-ring:var(--sidebar-accent)] data-active:[--icon-badge-ring:var(--tint)]"
+      >
         {run ? (
           // An agent at work: the sea, also while it waits for the person ("Waiting", in amber, then
           // takes the time's place). Queued, it lies flat until the agent starts, as in the Running list.
@@ -180,6 +185,11 @@ export function ChatRow({
           <Avatar size="2xs" className="mx-px" aria-label={sharedBy ? `Shared by ${sharedBy}` : "Shared with you"}>
             <AvatarFallback>{sharedBy ? initials(sharedBy) : "?"}</AvatarFallback>
           </Avatar>
+        ) : chat.pinned ? (
+          // Pinned: a small pin on the chat icon's corner, its ring in the row's color.
+          <IconBadge label="Pinned" badge={<PinBadgeGlyph className={cn("text-muted-foreground", active && "dark:text-foreground")} />}>
+            <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 text-muted-foreground" />
+          </IconBadge>
         ) : (
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden />
         )}

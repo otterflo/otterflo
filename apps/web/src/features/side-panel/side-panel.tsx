@@ -182,6 +182,7 @@ function SectionHost({
   const shown = (section.useVisible ?? alwaysShown)();
   const latest = (section.useLatest ?? noLatest)();
   const newItem = (section.useNewItem ?? noNewItem)();
+  const menuItems = (section.useMenuItems ?? noMenuItems)();
   const dot = useNewDot(workspaceId, section.id, collapsed, latest);
   const report = useRef(onVisible);
   report.current = onVisible;
@@ -199,6 +200,7 @@ function SectionHost({
       last={last}
       dropLine={dropLine}
       newItem={newItem}
+      menuItems={menuItems}
       onToggle={onToggle}
       onMove={onMove}
       onDragStart={onDragStart}
@@ -212,6 +214,7 @@ function SectionHost({
 const alwaysShown = () => true;
 const noLatest = () => null;
 const noNewItem = () => null;
+const noMenuItems = () => [];
 
 /**
  * + New and Guide, pinned above the sections. + New opens Home with its ask box focused

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { IconBadge, PinBadgeGlyph } from "@otterflo/ui/components/icon-badge";
 import { HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { ChatAction } from "@/features/chats/chat-actions";
@@ -50,8 +51,11 @@ export function ChatRow({
         aria-current={selected ? "true" : undefined}
         className={cn(
           "flex h-[30px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          // The pin badge's ring takes the row's color as it changes.
+          "[--icon-badge-ring:var(--sidebar)] hover:[--icon-badge-ring:var(--sidebar-accent)] focus-visible:[--icon-badge-ring:var(--sidebar-accent)]",
           // Selected keeps its weight (docs/design.md, "Type"): the tint and color say it.
-          selected && "bg-tint text-selected-foreground hover:bg-tint focus-visible:bg-tint-hover",
+          selected &&
+            "bg-tint text-selected-foreground [--icon-badge-ring:var(--tint)] hover:bg-tint hover:[--icon-badge-ring:var(--tint)] focus-visible:bg-tint-hover focus-visible:[--icon-badge-ring:var(--tint-hover)]",
         )}
       >
         {run ? (
@@ -60,6 +64,11 @@ export function ChatRow({
             size="glyph"
             label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
           />
+        ) : chat.pinned ? (
+          // Pinned: a small pin on the chat icon's corner.
+          <IconBadge label="Pinned" badge={<PinBadgeGlyph className={cn("text-muted-foreground", selected && "dark:text-foreground")} />}>
+            <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+          </IconBadge>
         ) : (
           <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         )}

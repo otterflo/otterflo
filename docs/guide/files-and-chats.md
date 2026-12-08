@@ -20,7 +20,7 @@ A single click on a file in the side panel (Teamspaces, Private, Shared with you
 
 The preview tab stays (its name goes upright) when you double-click the tab or the file, start editing it, or choose **Keep open** from the tab's right-click menu. A file opened any other way stays from the start: from search or ⌘K, Favorites, Home, a link in a document or a chat, a chip in a chat, **New**, an upload or Version history. A file already open in a tab that stays just comes forward.
 
-Chats work the same way: a single click on a chat in the side panel's Chats opens it in the chat's preview tab, its title in italic, and the next single click replaces it. It stays when you double-click the tab or the chat, write in it, or choose **Keep open**; a chat opened any other way (**All chats**, the Chats page, search or ⌘K, a link, Home's ask box, **+**, a notification, the Inbox) stays from the start. A new chat is never a preview.
+Chats work the same way: a single click on a chat in the side panel's Chats opens it in the chat's preview tab, its title in italic, and the next single click replaces it. It stays when you double-click the tab or the chat, write in it, or choose **Keep open**; a chat opened any other way (the Chats page, search or ⌘K, a link, Home's ask box, **+**, a notification, the Inbox) stays from the start. A new chat is never a preview.
 
 Turn this off in **Settings › Account › Appearance › Open in preview tabs**; then every file and chat you open stays. The setting is for this device.
 
@@ -28,7 +28,7 @@ Turn this off in **Settings › Account › Appearance › Open in preview tabs*
 
 The chat beside your files has tabs, like the files do. Each open chat is a tab; **+** after the last one starts a new chat.
 
-- **A chat opens in a tab** from the side panel's Chats, **All chats**, search or a link. If it's open already, its tab comes forward. A new chat you haven't written in yet is the only tab a chat takes the place of.
+- **A chat opens in a tab** from the side panel's Chats, the Chats page, search or a link. If it's open already, its tab comes forward. A new chat you haven't written in yet is the only tab a chat takes the place of.
 - **⌘-click** a chat in the side panel (or middle-click it) to open it in a tab behind the one you're reading.
 - **A tab with the moving dots** has an agent at work. **A blue dot** means something happened there since you last looked, such as an agent finishing.
 - **Closing a tab** doesn't stop an agent working in that chat; the chat stays in Chats. Close the last chat tab and the chat closes; with no file open either, Home shows its New screen (the greeting and the ask box), also after a reload.
@@ -36,7 +36,7 @@ The chat beside your files has tabs, like the files do. Each open chat is a tab;
 - **⌘W** closes the tab in view of the chat or the file panel, whichever you're in, and **⌃Tab** and **⌃⇧Tab** move between its tabs. In a browser, the browser may keep these keys for its own tabs; in the Mac app they always work.
 - Your open chats come back when you return, on this device.
 
-The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), and close or show the file panel. Earlier chats are in the side panel's Chats and **All chats**, the Chats page (its **Show** filter has **Archived**), and ⌘K.
+The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), and close or show the file panel. Earlier chats are in the side panel's Chats (**Show more**), the Chats page (its **Show** filter has **Archived**), and ⌘K.
 
 ## Closing and resizing
 

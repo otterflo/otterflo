@@ -32,6 +32,8 @@ export interface SidePanelSection {
   useLatest?: () => number | null;
   /** Its own new item, as + on the header and last in its ··· menu ("New teamspace", "New chat"). A hook. */
   useNewItem?: () => SectionMenuItem | null;
+  /** More items for the section's ··· menu, after its own (Chats: Open Chats page). A hook. */
+  useMenuItems?: () => readonly SectionMenuItem[];
 }
 
 const sections = new Map<SectionId, SidePanelSection>();

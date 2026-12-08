@@ -31,6 +31,7 @@ export function SectionFrame({
   last,
   dropLine,
   newItem,
+  menuItems = [],
   onToggle,
   onMove,
   onDragStart,
@@ -47,6 +48,8 @@ export function SectionFrame({
   /** A dragged section would land right before this one: the primary line shows at its top. */
   dropLine: boolean;
   newItem: SectionMenuItem | null;
+  /** The section's own items in its ··· menu, after the rest. */
+  menuItems?: readonly SectionMenuItem[];
   onToggle: () => void;
   onMove: (delta: -1 | 1) => void;
   onDragStart: (event: DragEvent) => void;
@@ -124,6 +127,12 @@ export function SectionFrame({
                   </DropdownMenuItem>
                 </>
               ) : null}
+              {menuItems.length ? <DropdownMenuSeparator /> : null}
+              {menuItems.map((item) => (
+                <DropdownMenuItem key={item.label} disabled={item.disabled} onClick={item.onSelect}>
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
             </DropdownMenuContent>
           </DropdownMenu>
         </span>
