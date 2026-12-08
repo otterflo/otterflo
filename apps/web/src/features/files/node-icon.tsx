@@ -2,7 +2,7 @@ import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { NodeRole } from "./display-name";
-import { ProjectIcon, TasksIcon } from "@/features/tasks/work-icons";
+import { ProjectIcon, TasksFolderIcon } from "@/features/tasks/work-icons";
 import { DesignIcon, FOLDER_MARK_COLOR, FileIcon, FolderIcon } from "./file-icon";
 
 /*
@@ -28,7 +28,7 @@ export function NodeIcon({
   strokeWidth?: number;
 }) {
   if (role === "folder") return <FolderIcon strokeWidth={strokeWidth} className={className} />;
-  if (role === "tasks") return <TasksIcon strokeWidth={strokeWidth} className={cn(className, "text-folder")} />;
+  if (role === "tasks") return <TasksFolderIcon strokeWidth={strokeWidth} className={cn(className, FOLDER_MARK_COLOR)} />;
   if (role === "projectFolder" || role === "projects") return <ProjectIcon strokeWidth={strokeWidth} className={cn(className, FOLDER_MARK_COLOR)} />;
   if (role === "design") return <DesignIcon strokeWidth={strokeWidth} className={className} />;
   if (role === "task" && status) return <TaskStatusIcon status={status} className={cn("size-4", className)} />;

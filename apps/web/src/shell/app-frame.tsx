@@ -121,7 +121,8 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
             <CurrentActivityContext value={activity}>
               <AppLinksProvider>
                 <CommandPaletteContext value={controls}>
-                  <div className="flex h-svh flex-col overflow-hidden bg-background text-foreground">
+                  {/* Clipped, not hidden: nothing (a tab scrolled into view, a wide pane for a moment) can scroll the frame sideways. */}
+                  <div className="flex h-svh flex-col overflow-clip bg-background text-foreground">
                     {workspace.suspended ? <SuspendedBanner name={workspace.name} /> : null}
                     <div className="flex min-h-0 flex-1 flex-col">
                       {/* A page in place of the shell (Settings) touches the window's right edge. */}
@@ -176,7 +177,7 @@ export function ShellLayout() {
 
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 overflow-clip">
         {/* The left column: the activity bar and the side panel, over one footer row across both. */}
         <div className="flex min-h-0 shrink-0 flex-col bg-sidebar">
           <div className="flex min-h-0 flex-1">
