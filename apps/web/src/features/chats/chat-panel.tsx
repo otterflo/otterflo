@@ -426,7 +426,6 @@ export function ChatPanel({
           onPeople={(chat.data?.access ?? "owner") === "owner" ? () => setSharing(true) : () => setPeople(true)}
           rename={chatSharing.rename}
           onNewChat={() => setChatId(null)}
-          onOpenChat={(id) => setChatId(id)}
           runActivity={`${latest ?? ""}:${running ? "on" : "off"}`}
           working={running}
           chat={chat.data ?? null}

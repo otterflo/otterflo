@@ -25,7 +25,7 @@ The chat beside your files has tabs, like the files do. Each open chat is a tab;
 - **⌘W** closes the tab in view of the chat or the file panel, whichever you're in, and **⌃Tab** and **⌃⇧Tab** move between its tabs. In a browser, the browser may keep these keys for its own tabs; in the Mac app they always work.
 - Your open chats come back when you return, on this device.
 
-The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), history, and close or show the file panel.
+The chat's buttons sit at the right of its tabs: **···** (open in Chats, rename, start fresh and more), share, the agent's session (ready, paused or resuming: point at it to see), and close or show the file panel. Earlier chats are in the side panel's Chats and **All chats**, the Chats page (its **Show** filter has **Archived**), and ⌘K.
 
 ## Closing and resizing
 

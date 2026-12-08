@@ -6,13 +6,10 @@ import { Button } from "@otterflo/ui/components/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
-  DropdownMenuGroup,
   DropdownMenuItem,
-  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
@@ -20,13 +17,11 @@ import {
   ArrowDown01Icon,
   Cancel01Icon,
   Edit02Icon,
-  HistoryIcon,
   HugeiconsIcon,
   MoreHorizontalIcon,
   Link01Icon,
   MessageMultiple01Icon,
   SidebarLeftIcon,
-  Tick02Icon,
   UserAdd01Icon,
 } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
@@ -34,10 +29,9 @@ import { SessionMarkerView, useSession } from "@/features/sessions/session-marke
 import { StartFreshDialog, StartFreshMenuItem } from "@/features/sessions/start-fresh";
 import { initials, useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { chatMembersQuery, chatsListQuery, renameChange } from "./api";
-import { byActivity } from "./chat-actions";
+import { chatMembersQuery, renameChange } from "./api";
 import { ChatMenuItems, useChatActions } from "./chat-menu";
-import { firstName, timeAgo } from "./format";
+import { firstName } from "./format";
 import { copyChatLink } from "./share-dialog";
 import { FileTabs } from "@otterflo/ui/components/file-tabs";
 import { Kbd } from "@otterflo/ui/components/kbd";
@@ -71,7 +65,6 @@ export function ChatHeader({
   onPeople,
   rename,
   onNewChat,
-  onOpenChat,
   runActivity,
   working = false,
   chat,
@@ -94,7 +87,6 @@ export function ChatHeader({
   /** Renaming, for the chat's creator (W33, W36). */
   rename?: ChatRename | null;
   onNewChat: () => void;
-  onOpenChat: (chatId: string) => void;
   /** Changes when a run starts or ends in the chat, so the session's marker asks again (W118). */
   runActivity?: string | null;
   /** A run is working in the chat: the session marker doesn't say Ready. */
@@ -226,7 +218,6 @@ export function ChatHeader({
               </Tooltip>
             ) : null}
             <SessionMarkerView session={session} working={working} compact />
-            <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
             {close && where === "files" ? (
               <Tooltip>
                 <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="Close the chat" onClick={close} />}>
@@ -271,7 +262,6 @@ export function ChatHeader({
         </Tooltip>
       ) : null}
       <SessionMarkerView session={session} working={working} compact />
-      <ChatHistoryMenu workspaceId={workspaceId} chatId={chatId} onOpenChat={onOpenChat} />
       <Tooltip>
         <TooltipTrigger render={<Button variant="ghost" size="icon" aria-label="New chat" onClick={onNewChat} />}>
           <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
@@ -395,67 +385,5 @@ function ChatMembersStack({ chatId, onOpen }: { chatId: string; onOpen?: () => v
         {people.length} people: {people.map((person) => person.name).join(", ")}
       </TooltipContent>
     </Tooltip>
-  );
-}
-
-/**
- * Recent chats, most recently active first (pinned or not); the halftone sea where an agent is at
- * work, "Waiting" in amber where one waits for the person.
- */
-function ChatHistoryMenu({ workspaceId, chatId, onOpenChat }: { workspaceId: string; chatId: string | null; onOpenChat: (chatId: string) => void }) {
-  const navigate = useNavigate();
-  const chats = useQuery(chatsListQuery(workspaceId));
-  const recent = byActivity(chats.data ?? []).slice(0, 12);
-  return (
-    <DropdownMenu>
-      <Tooltip>
-        <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label="Chat history" />} />}>
-          <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
-        </TooltipTrigger>
-        <TooltipContent>Chat history</TooltipContent>
-      </Tooltip>
-      <DropdownMenuContent align="end" className="w-72">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
-          {recent.length === 0 ? (
-            <DropdownMenuItem disabled>{chats.isLoading ? "Loading" : "No chats yet"}</DropdownMenuItem>
-          ) : (
-            recent.map((chat) => <HistoryItem key={chat.id} chat={chat} current={chat.id === chatId} onOpen={() => onOpenChat(chat.id)} />)
-          )}
-        </DropdownMenuGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuItem onClick={() => void navigate(at.chats())}>
-          <HugeiconsIcon icon={MessageMultiple01Icon} strokeWidth={1.5} />
-          All chats
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
-export function HistoryItem({ chat, current, onOpen }: { chat: Chat; current: boolean; onOpen: () => void }) {
-  const run = chat.activeRun;
-  const waiting = run?.status === "waiting_approval";
-  return (
-    <DropdownMenuItem onClick={onOpen} className="gap-2">
-      <span className="flex w-4 shrink-0 justify-center">
-        {current ? (
-          <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} className="text-foreground" />
-        ) : run ? (
-          // An agent at work keeps its sea while it waits for the person; "Waiting" in amber says so. Queued: flat.
-          <HalftoneSea
-            state={run.status === "queued" ? "done" : "working"}
-            size="glyph"
-            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
-          />
-        ) : null}
-      </span>
-      <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
-      {waiting ? (
-        <span className="shrink-0 text-xs font-medium text-warning">Waiting</span>
-      ) : (
-        <span className="shrink-0 text-xs text-muted-foreground">{timeAgo(chat.updatedAt)}</span>
-      )}
-    </DropdownMenuItem>
   );
 }
