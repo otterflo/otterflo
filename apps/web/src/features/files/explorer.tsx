@@ -172,12 +172,12 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
     store.expand([general.id]);
   }, [scope, state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
 
-  // Back from another activity (Design, say), the selected row is in view again: Files is as the
-  // person left it (contracts/design.md, "Where a design opens").
-  const scrolledToSelection = useRef(false);
+  // The selected row is in view: back from another activity (Design, say), Files is as the person
+  // left it (contracts/design.md, "Where a design opens"), and a row selected from elsewhere (a
+  // project card or a favorite folder, shown in the tree) scrolls into view. A row clicked is in
+  // view already, so it doesn't move.
   useEffect(() => {
-    if (scrolledToSelection.current || !state.loaded || !files.selectedId || typeof CSS === "undefined") return;
-    scrolledToSelection.current = true;
+    if (!state.loaded || !files.selectedId || typeof CSS === "undefined") return;
     const id = files.selectedId;
     requestAnimationFrame(() => treeRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: "nearest" }));
   }, [state.loaded, files.selectedId]);
