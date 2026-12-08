@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { DropdownMenuCheckboxItem, DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
 import {
@@ -7,8 +8,6 @@ import {
   FolderOpenIcon,
   HugeiconsIcon,
   Location01Icon,
-  UnfoldLessIcon,
-  UnfoldMoreIcon,
   ViewIcon,
   ViewOffIcon,
 } from "@otterflo/ui/lib/icons";
@@ -25,7 +24,7 @@ import { openNewTeamspace } from "./new-teamspace-dialog";
  * show the open file, expand or collapse every folder or every section, show hidden files,
  * refresh, and a new teamspace.
  */
-export function HomeViewMenuItems({ onSections }: { onSections: (open: boolean) => void }) {
+export function HomeViewMenuItems({ sectionItems }: { sectionItems: ReactNode }) {
   const { workspace } = useActiveWorkspace();
   const state = useTreeState();
   const files = useFilesState(workspace.id);
@@ -72,14 +71,7 @@ export function HomeViewMenuItems({ onSections }: { onSections: (open: boolean) 
         <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
         Collapse all folders
       </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => onSections(true)}>
-        <HugeiconsIcon icon={UnfoldMoreIcon} strokeWidth={1.5} />
-        Expand all sections
-      </DropdownMenuItem>
-      <DropdownMenuItem onClick={() => onSections(false)}>
-        <HugeiconsIcon icon={UnfoldLessIcon} strokeWidth={1.5} />
-        Collapse all sections
-      </DropdownMenuItem>
+      {sectionItems}
       <DropdownMenuSeparator />
       {/* The eye in the leading slot like the other icons; on, its ✓ at the trailing edge. */}
       <DropdownMenuCheckboxItem checked={showHidden} onCheckedChange={(checked) => setShowHiddenFiles(Boolean(checked))}>

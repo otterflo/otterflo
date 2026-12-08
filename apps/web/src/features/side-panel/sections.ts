@@ -13,6 +13,48 @@ export const DEFAULT_SECTION_ORDER: readonly SectionId[] = ["favorites", "teamsp
 /** At most this many ids in `order` and in `collapsed` (the API refuses more). */
 export const MAX_SECTION_IDS = 24;
 
+/** Home's side panel: its activity id. Its sections keep their bare ids in UI settings. */
+export const HOME_PANEL = "files";
+
+/**
+ * Every activity's side panel sections, in their default order (2026-12-08: the same frame on
+ * every activity). Home's own list is DEFAULT_SECTION_ORDER, which other streams add to through the
+ * registry. Every id here, scoped by its activity, fits UI settings' one order list together.
+ */
+export const ACTIVITY_SECTION_ORDER: Readonly<Record<string, readonly SectionId[]>> = {
+  design: ["favorites", "teamspaces", "shared", "private"],
+  tasks: ["yours", "favorites", "teamspaces"],
+  routines: ["views", "favorites", "teamspaces"],
+  inbox: ["views", "from", "teamspaces", "personal"],
+  plugins: ["teamspaces", "workspace", "yours", "browse"],
+};
+
+/**
+ * A section's id in UI settings (one `order` and one `collapsed` list per person per workspace):
+ * Home's sections by their own id, as before; another activity's prefixed with it, so each
+ * activity's order and collapsed sections are its own ("design-teamspaces").
+ */
+export function panelSectionId(activity: string, id: SectionId): SectionId {
+  return activity === HOME_PANEL ? id : `${activity}-${id}`;
+}
+
+/**
+ * The saved order after an activity's sections move: the activity's ids in their new order, unless
+ * that is its default order (then none, so the shared list stays short), then every other
+ * activity's ids as they were.
+ */
+export function savedOrder(saved: readonly SectionId[], known: readonly SectionId[], next: readonly SectionId[]): SectionId[] {
+  const others = saved.filter((id) => !known.includes(id));
+  const isDefault = next.length === known.length && next.every((id, index) => id === known[index]);
+  return [...(isDefault ? [] : next), ...others];
+}
+
+/** The collapsed list with every one of `known` collapsed (`open` false) or open, others' kept. */
+export function setAllCollapsed(collapsed: readonly SectionId[], known: readonly SectionId[], open: boolean): SectionId[] {
+  const others = collapsed.filter((id) => !known.includes(id));
+  return open ? others : [...others, ...known].slice(-MAX_SECTION_IDS);
+}
+
 export const isSectionId = (value: unknown): value is SectionId => typeof value === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(value);
 
 /**

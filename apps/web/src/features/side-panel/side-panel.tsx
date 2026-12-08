@@ -1,10 +1,6 @@
-import { NewTeamspaceHost } from "./new-teamspace-dialog";
 import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { SidebarContent } from "@otterflo/ui/components/sidebar";
-import { TreeRow } from "@otterflo/ui/components/tree";
-import { Add01Icon, BookOpen01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { useEffect } from "react";
+import { Add01Icon, BookOpen01Icon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at, pathIn, workspaceRelativePath } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -15,33 +11,24 @@ import { RepoDropHost } from "@/features/github/repo-drop-dialog";
 import { filesStore, useFilesState } from "@/features/files/files-store";
 import { isHome, workbenchView } from "@/features/files/home/home-tab";
 import "./builtin-sections";
-import { useNewDot } from "./new-dot";
-import { useSidePanelSections, type SidePanelSection } from "./registry";
-import { DropLine, SECTION_DRAG_TYPE, SectionFrame } from "./section-frame";
-import { dropBefore, moveBefore, moveBy, resolveOrder, setCollapsed, type SectionId } from "./sections";
-import { useSidePanelSettings } from "./ui-settings";
-import { SidePanelHeader } from "@/shell/side-panel-header";
+import { ActivitySidePanel, PinnedRow, PinnedRows } from "./activity-side-panel";
 import { HomeViewMenuItems } from "./home-view-menu";
+import { NewTeamspaceHost } from "./new-teamspace-dialog";
+import { useSidePanelSections } from "./registry";
+import { HOME_PANEL } from "./sections";
 
 /**
  * The Home side panel (Paper "Home · For everyone", "Side panel · section states";
  * contracts/side-panel.md): its name, the pinned + New and Guide, then the sections in
  * the person's order (Favorites, Teamspaces, Shared with you, Private, Chats), each collapsible
- * and movable from its ··· menu or by dragging its name. Order and collapsed sections are the
- * person's UI settings, so they follow them to every device.
+ * and movable from its ··· menu or by dragging its name. The frame is every activity's
+ * (./activity-side-panel.tsx); order and collapsed sections are the person's UI settings, so they
+ * follow them to every device.
  */
 export function HomeSidePanel() {
   const { workspace } = useActiveWorkspace();
   const store = filesStore(workspace.id);
   const sections = useSidePanelSections();
-  const [settings, change] = useSidePanelSettings(workspace.id);
-  // Which sections show is each section's own call (a hook), reported by its host as it renders.
-  const [hidden, setHidden] = useState<ReadonlySet<SectionId>>(new Set());
-
-  const known = useMemo(() => sections.map((section) => section.id), [sections]);
-  const order = useMemo(() => resolveOrder(settings.order, known), [settings.order, known]);
-  const byId = useMemo(() => new Map(sections.map((section) => [section.id, section])), [sections]);
-  const visible = order.filter((id) => !hidden.has(id));
 
   // Files that were deleted or moved out of reach leave their tabs and selection, whichever
   // sections are open. A database table's tab (W39) and Home (W139) aren't nodes: they stay. The
@@ -50,177 +37,28 @@ export function HomeSidePanel() {
   useEffect(() => {
     if (tree.loaded) store.prune((id) => tree.nodes.has(id) || isTableTab(id) || isCodeTab(id) || isHome(id));
   }, [tree, store]);
-  const collapsed = new Set(settings.collapsed);
-
-  /** The saved order, keeping ids this app doesn't know (a newer one's sections) at the end. */
-  const saveOrder = (next: SectionId[]) => change({ order: [...next, ...settings.order.filter((id) => !known.includes(id))] });
-  const toggle = (id: SectionId) => change({ collapsed: setCollapsed(settings.collapsed, id, !collapsed.has(id)) });
-
-  // Dragging a section by its name: the primary line shows where it lands.
-  const [dragging, setDragging] = useState<SectionId | null>(null);
-  const [landing, setLanding] = useState<SectionId | null | undefined>(undefined);
-  const list = useRef<HTMLDivElement>(null);
-  const landingOf = (event: DragEvent): SectionId | null => {
-    const rects = [...(list.current?.querySelectorAll<HTMLElement>(":scope > [data-section-id]") ?? [])].map((element) => {
-      const rect = element.getBoundingClientRect();
-      return { id: element.dataset.sectionId!, top: rect.top, height: rect.height };
-    });
-    return dropBefore(rects, event.clientY);
-  };
-  const endDrag = () => {
-    setDragging(null);
-    setLanding(undefined);
-  };
-  /** Whether a drop at `before` would move the dragged section at all. */
-  const moves = (before: SectionId | null) => {
-    if (!dragging) return false;
-    const at = visible.indexOf(dragging);
-    return before !== dragging && (before === null ? at !== visible.length - 1 : visible[at + 1] !== before);
-  };
 
   return (
-    <>
+    <ActivitySidePanel
+      activity={HOME_PANEL}
+      title={<span className="truncate">Home</span>}
+      menu={(sectionItems) => <HomeViewMenuItems sectionItems={sectionItems} />}
+      pinned={<HomePinnedRows />}
+      sections={sections}
+    >
       <NewTeamspaceHost />
-      {/* The activity's name; the workspace's name and menu are in the footer (shell/side-panel-footer.tsx). */}
-      <SidePanelHeader
-        menu={<HomeViewMenuItems onSections={(open) => change({ collapsed: open ? [] : [...new Set([...known, ...settings.collapsed])] })} />}
-      >
-        <span className="truncate">Home</span>
-      </SidePanelHeader>
-      <SidebarContent className="pb-3">
-        <PinnedRows />
-        <div
-          ref={list}
-          className="relative flex flex-col"
-          onDragOver={(event) => {
-            if (!dragging || !event.dataTransfer.types.includes(SECTION_DRAG_TYPE)) return;
-            event.preventDefault();
-            event.dataTransfer.dropEffect = "move";
-            const before = landingOf(event);
-            setLanding(moves(before) ? before : undefined);
-          }}
-          onDragLeave={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setLanding(undefined);
-          }}
-          onDrop={(event) => {
-            if (!dragging || !event.dataTransfer.types.includes(SECTION_DRAG_TYPE)) return;
-            event.preventDefault();
-            const before = landingOf(event);
-            if (moves(before)) saveOrder(moveBefore(order, dragging, before));
-            endDrag();
-          }}
-        >
-          {order.map((id) => {
-            const section = byId.get(id);
-            if (!section) return null;
-            const index = visible.indexOf(id);
-            return (
-              <SectionHost
-                key={id}
-                section={section}
-                workspaceId={workspace.id}
-                collapsed={collapsed.has(id)}
-                first={index === 0}
-                last={index === visible.length - 1}
-                dropLine={landing === id}
-                onVisible={(shown) =>
-                  setHidden((previous) => {
-                    if (previous.has(id) !== shown) return previous;
-                    const next = new Set(previous);
-                    if (shown) next.delete(id);
-                    else next.add(id);
-                    return next;
-                  })
-                }
-                onToggle={() => toggle(id)}
-                onMove={(delta) => saveOrder(moveBy(order, visible, id, delta))}
-                onDragStart={(event) => {
-                  event.dataTransfer.setData(SECTION_DRAG_TYPE, id);
-                  event.dataTransfer.effectAllowed = "move";
-                  setDragging(id);
-                }}
-                onDragEnd={endDrag}
-              />
-            );
-          })}
-          {landing === null ? <DropLine className="bottom-0" /> : null}
-        </div>
-      </SidebarContent>
       {/* New › Design (W111, ⌥⌘D) and a drop on a repo folder (W114c): one host for every tree. */}
       <NewDesignHost />
       <RepoDropHost />
-    </>
+    </ActivitySidePanel>
   );
 }
-
-/** One section: asks it whether it shows, and what's newest in it for the dot. */
-function SectionHost({
-  section,
-  workspaceId,
-  collapsed,
-  first,
-  last,
-  dropLine,
-  onVisible,
-  onToggle,
-  onMove,
-  onDragStart,
-  onDragEnd,
-}: {
-  section: SidePanelSection;
-  workspaceId: string;
-  collapsed: boolean;
-  first: boolean;
-  last: boolean;
-  dropLine: boolean;
-  onVisible: (shown: boolean) => void;
-  onToggle: () => void;
-  onMove: (delta: -1 | 1) => void;
-  onDragStart: (event: DragEvent) => void;
-  onDragEnd: () => void;
-}) {
-  const shown = (section.useVisible ?? alwaysShown)();
-  const latest = (section.useLatest ?? noLatest)();
-  const newItem = (section.useNewItem ?? noNewItem)();
-  const menuItems = (section.useMenuItems ?? noMenuItems)();
-  const dot = useNewDot(workspaceId, section.id, collapsed, latest);
-  const report = useRef(onVisible);
-  report.current = onVisible;
-  useEffect(() => report.current(shown), [shown]);
-  if (!shown) return null;
-  const Body = section.Body;
-  return (
-    <SectionFrame
-      id={section.id}
-      label={section.label}
-      labelIcon={section.labelIcon}
-      collapsed={collapsed}
-      dot={dot}
-      first={first}
-      last={last}
-      dropLine={dropLine}
-      newItem={newItem}
-      menuItems={menuItems}
-      onToggle={onToggle}
-      onMove={onMove}
-      onDragStart={onDragStart}
-      onDragEnd={onDragEnd}
-    >
-      <Body />
-    </SectionFrame>
-  );
-}
-
-const alwaysShown = () => true;
-const noLatest = () => null;
-const noNewItem = () => null;
-const noMenuItems = () => [];
 
 /**
  * + New and Guide, pinned above the sections. + New opens Home with its ask box focused
  * (`?ask=1`, read by Home); Guide opens the Guide page (`/guide`, 3R5Y-0).
  */
-function PinnedRows() {
+function HomePinnedRows() {
   const navigate = useNavigate();
   const { workspace } = useActiveWorkspace();
   const files = useFilesState(workspace.id);
@@ -236,42 +74,10 @@ function PinnedRows() {
   };
   const goGuide = () => void navigate(at.guide());
   return (
-    <div role="list" aria-label="Pinned" className="flex flex-col gap-px px-2 pt-0.5">
+    <PinnedRows>
       <PinnedRow label="New" icon={Add01Icon} selected={onHome} onOpen={goHome} strong />
       <PinnedRow label="Guide" icon={BookOpen01Icon} selected={onGuide} onOpen={goGuide} />
-    </div>
+    </PinnedRows>
   );
 }
 
-function PinnedRow({
-  label,
-  icon,
-  selected,
-  strong,
-  onOpen,
-}: {
-  label: string;
-  icon: typeof Add01Icon;
-  selected: boolean;
-  strong?: boolean;
-  onOpen: () => void;
-}) {
-  return (
-    <TreeRow
-      role="listitem"
-      aria-current={selected ? "page" : undefined}
-      selected={selected}
-      tabIndex={0}
-      className={cn(strong && !selected && "text-primary dark:text-foreground [&_[data-slot=tree-icon]>svg]:text-primary dark:[&_[data-slot=tree-icon]>svg]:text-foreground")}
-      icon={<HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden />}
-      onClick={onOpen}
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" && event.key !== " ") return;
-        event.preventDefault();
-        onOpen();
-      }}
-    >
-      {label}
-    </TreeRow>
-  );
-}

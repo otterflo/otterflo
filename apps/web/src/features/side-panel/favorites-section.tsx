@@ -49,15 +49,27 @@ export function favoritePlace(item: Favorite, node: TreeNode | undefined, teamNa
 }
 
 /**
+ * Another activity's Favorites (2026-12-08): only what is of its kind (Design: designs), opened its
+ * way (a design in Design), selected by its own address.
+ */
+export interface FavoritesFilter {
+  only?: (item: Favorite, node: TreeNode | undefined, state: TreeState) => boolean;
+  /** Opens it the activity's way; false leaves it to the usual (Home's). */
+  openItem?: (item: Favorite, node: TreeNode | undefined) => boolean;
+  isSelected?: (item: Favorite) => boolean;
+}
+
+/**
  * Favorites (Paper "Home · For everyone"): what the person starred, in their order, each with its
  * teamspace in small gray text. Click opens it (a folder opens in its teamspace's tree); drag a row
  * to reorder; ··· or a right click has Move up, Move down and Remove from Favorites.
  */
-export function FavoritesRows() {
+export function FavoritesRows({ only, openItem, isSelected }: FavoritesFilter = {}) {
   const { workspace } = useActiveWorkspace();
-  const { items } = useFavorites(workspace.id);
-  const favorites = useFavoriteActions(workspace.id);
+  const { items: all } = useFavorites(workspace.id);
   const state = useTreeState();
+  const items = only ? all.filter((item) => only(item, item.kind === "node" ? getNode(state, item.id) : undefined, state)) : all;
+  const favorites = useFavoriteActions(workspace.id);
   const files = useFilesState(workspace.id);
   const fileActions = useFileActions();
   const taskFiles = useTaskFiles();
@@ -81,6 +93,7 @@ export function FavoritesRows() {
 
   function open(item: Favorite) {
     setFocusKey(refKey(item));
+    if (openItem?.(item, item.kind === "node" ? getNode(state, item.id) : undefined)) return;
     if (item.kind === "chat") {
       void navigate(at.chat({ id: item.id, title: item.name }));
       return;
@@ -187,7 +200,11 @@ export function FavoritesRows() {
           const node = item.kind === "node" ? getNode(state, item.id) : undefined;
           const role = node ? fileRole(node, state) : null;
           const place = favoritePlace(item, node, (rootId) => byRoot.get(rootId)?.name);
-          const selected = item.kind === "chat" ? search.chat === item.id : item.kind === "node" && files.selectedId === item.id;
+          const selected = isSelected
+            ? isSelected(item)
+            : item.kind === "chat"
+              ? search.chat === item.id
+              : item.kind === "node" && files.selectedId === item.id;
           return (
             <div key={key} className="relative" onDragOver={(event) => onDragOver(event, item)} onDrop={onDrop}>
               {landing === key ? <DropLine className="-top-px" /> : null}
