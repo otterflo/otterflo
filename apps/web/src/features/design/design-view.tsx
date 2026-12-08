@@ -15,7 +15,8 @@ import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { HugeiconsIcon, MoreHorizontalIcon, ShapesIcon } from "@otterflo/ui/lib/icons";
+import { HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
+import { DesignIcon } from "@/features/files/file-icon";
 import { detectPlatform } from "@otterflo/ui/lib/shortcuts";
 import { cn } from "@otterflo/ui/lib/utils";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -520,7 +521,7 @@ export function DesignView({
             </KeyTooltip>
             {onOpenInDesign ? (
               <Button variant="ghost" size="sm" onClick={onOpenInDesign}>
-                <HugeiconsIcon icon={ShapesIcon} strokeWidth={1.75} data-icon="inline-start" />
+                <DesignIcon tone="plain" data-icon="inline-start" />
                 Open in Design
               </Button>
             ) : null}

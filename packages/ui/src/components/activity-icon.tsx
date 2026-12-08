@@ -23,6 +23,7 @@ function ActivityIcon({
   weight = "regular",
   open = false,
   size = 24,
+  strokeScale = 1,
   className,
   ...props
 }: Omit<React.ComponentProps<"svg">, "children"> & {
@@ -32,9 +33,14 @@ function ActivityIcon({
   /** The open activity: the tint fill. */
   open?: boolean
   size?: number
+  /**
+   * Thickens strokes and dots alike, for an icon drawn small as an item's mark (a design's palette
+   * at 16px beside Hugeicons rows): the weight's lines would read thin there.
+   */
+  strokeScale?: number
 }) {
   const shape = typeof icon === "string" ? ACTIVITY_ICONS[icon] : icon
-  const stroke = ACTIVITY_ICON_STROKE[weight]
+  const stroke = ACTIVITY_ICON_STROKE[weight] * strokeScale
   return (
     <svg
       xmlns="http://www.w3.org/2000/svg"
@@ -49,7 +55,7 @@ function ActivityIcon({
     >
       {shape.map(([tag, attrs]) => {
         const { key, "data-body": body, "data-dot": dot, ...rest } = attrs
-        const width = dot !== undefined ? Math.round(Number(dot) * ACTIVITY_ICON_DOT_SCALE[weight] * 100) / 100 : stroke
+        const width = dot !== undefined ? Math.round(Number(dot) * ACTIVITY_ICON_DOT_SCALE[weight] * strokeScale * 100) / 100 : stroke
         return React.createElement(tag, {
           ...rest,
           key: String(key),

@@ -2,7 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Input } from "@otterflo/ui/components/input";
-import { Add01Icon, HugeiconsIcon, Search01Icon, ShapesIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { DesignIcon } from "@/features/files/file-icon";
 import { at } from "@/lib/links";
 import { useTreeState } from "@/lib/storage/workspace-storage";
 import { childrenOf } from "@/lib/tree/tree-state";
@@ -42,7 +43,7 @@ export function DesignsPage() {
       </PageHeader>
       {!state.loaded ? null : designs.length === 0 ? (
         <EmptyState
-          icon={<HugeiconsIcon icon={ShapesIcon} strokeWidth={1.5} aria-hidden className="size-[18px]" />}
+          icon={<DesignIcon tone="plain" className="size-[18px]" />}
           title="No designs yet"
           note="Designs you and your teamspaces make show up here."
           action={newDesign ? <Button size="sm" onClick={newDesign}>New design</Button> : undefined}
@@ -78,7 +79,7 @@ function DesignCard({ design }: { design: DesignEntry }) {
       className="group flex flex-col overflow-hidden rounded-lg border border-border bg-card outline-none transition-colors hover:border-ring/40 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
     >
       <span className="flex aspect-[16/10] items-center justify-center bg-tint/60 text-tint-foreground transition-colors group-hover:bg-tint">
-        <HugeiconsIcon icon={ShapesIcon} strokeWidth={1.25} aria-hidden className="size-9" />
+        <DesignIcon tone="plain" strokeScale={1} className="size-9" />
       </span>
       <span className="flex flex-col gap-0.5 px-3 py-2.5">
         <span className="truncate text-sm font-medium text-foreground">{design.stem}</span>

@@ -1,4 +1,6 @@
+import { ActivityIcon } from "@otterflo/ui/components/activity-icon";
 import { TeamSquare, type TeamSquareSize } from "@otterflo/ui/components/team-square";
+import { DesignActivityIcon } from "@otterflo/ui/lib/activity-icons";
 import {
   File02Icon,
   FileCodeIcon,
@@ -11,7 +13,6 @@ import {
   Image01Icon,
   MusicNote01Icon,
   Pdf01Icon,
-  ShapesIcon,
   type IconSvgElement,
 } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -105,9 +106,40 @@ export function FileIcon({
   );
 }
 
-/** A design (contracts/design.md, "In Files"): a folder holding design.json, shown as one item. */
-export function DesignIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
-  return <HugeiconsIcon icon={ShapesIcon} strokeWidth={strokeWidth} aria-hidden className={cn(className, "text-file-design")} />;
+/** How much a design's palette thickens at item size (16px), to read beside Hugeicons' item marks. */
+export const DESIGN_ICON_STROKE_SCALE = 1.2;
+
+/**
+ * A design's mark (contracts/design.md, "In Files": a folder holding design.json, shown as one item;
+ * 2026-12-08): Design's palette, the activity's own icon (`@otterflo/ui/lib/activity-icons`),
+ * in the design color, at item size. `tone="plain"` leaves the color to the caller (the Designs
+ * grid's placeholders, empty states). `strokeWidth` is ignored: the palette's weight is its own.
+ */
+export function DesignIcon({
+  className,
+  tone = "design",
+  strokeScale = DESIGN_ICON_STROKE_SCALE,
+  ...props
+}: {
+  className?: string;
+  strokeWidth?: number;
+  tone?: "design" | "plain";
+  /** Large uses (a 36px placeholder) draw at the palette's own weight: 1. */
+  strokeScale?: number;
+  "data-icon"?: string;
+}) {
+  const { strokeWidth: _ignored, ...rest } = props as typeof props & { strokeWidth?: number };
+  return (
+    <ActivityIcon
+      {...rest}
+      icon={DesignActivityIcon}
+      size={16}
+      strokeScale={strokeScale}
+      aria-hidden
+      data-design-icon=""
+      className={cn("size-4", className, tone === "design" && "text-file-design")}
+    />
+  );
 }
 
 export function FolderIcon({ className, strokeWidth = 1.5 }: { className?: string; strokeWidth?: number }) {
