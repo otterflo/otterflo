@@ -46,6 +46,7 @@ import {
   Link01Icon,
   MoreHorizontalIcon,
   StarIcon,
+  SmileIcon,
   StarOffIcon,
   PencilEdit02Icon,
   Upload01Icon,
@@ -80,7 +81,7 @@ import { favoriteTarget } from "@/features/side-panel/favorite-target";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
-import { ItemIcon, iconNodeId } from "@/features/icons";
+import { FolderIconDialog, ItemIcon, iconNodeId } from "@/features/icons";
 import { showsAgentEdit } from "./review";
 import { DOWNLOAD_URL_TYPE, downloadUrlValue, HOVER_DELAY_MS, pageDownloadsBase, useDownloadLinks, type DownloadLinks } from "./drag-out";
 import { checkMove, freeName, targetFolderId } from "./tree-ops";
@@ -166,6 +167,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const [focusId, setFocusId] = useState<string | null>(null);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<TreeNode | null>(null);
+  const [iconFolder, setIconFolder] = useState<{ id: string; name: string } | null>(null);
   const [confirmMove, setConfirmMove] = useState<{ nodeId: string; folderId: string; name: string; people: number; team: string } | null>(null);
   const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const uploadInput = useRef<HTMLInputElement>(null);
@@ -690,6 +692,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}
                 onDelete={(node) => setConfirmDelete(node)}
+                onChangeIcon={(node) => setIconFolder({ id: node.id, name: displayName(node, state) })}
                 onShare={myFilesRootId ? (node) => (node.rootId === myFilesRootId && node.id !== myFilesRootId ? () => setSharing(node) : null) : undefined}
               />
             </ContextMenuContent>
@@ -712,6 +715,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
         }}
       />
 
+      <FolderIconDialog folder={iconFolder} onClose={() => setIconFolder(null)} />
       <AlertDialog open={confirmMove !== null} onOpenChange={(open) => !open && setConfirmMove(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1019,6 +1023,7 @@ function ExplorerMenu({
   onCopyLink,
   onDelete,
   onShare,
+  onChangeIcon,
 }: {
   node: TreeNode | null;
   writable: boolean;
@@ -1037,6 +1042,8 @@ function ExplorerMenu({
   onDownload: (node: TreeNode) => void;
   onCopyLink: (node: TreeNode) => void;
   onDelete: (node: TreeNode) => void;
+  /** A plain folder's icon (files, designs and projects change theirs in their header). */
+  onChangeIcon?: (node: TreeNode) => void;
 }) {
   // A design opens like a file, here, or full width in Design; its files are downloaded and dated one by one, inside it.
   const state = useTreeState();
@@ -1111,6 +1118,12 @@ function ExplorerMenu({
           <ShareMenuItem share={onShare?.(node) ?? null} />
           <DropdownMenuSeparator />
           <FavoriteMenuItem favorite={favorite} />
+          {onChangeIcon ? (
+            <DropdownMenuItem disabled={!writable} onClick={() => onChangeIcon(node)}>
+              <HugeiconsIcon icon={SmileIcon} strokeWidth={1.5} />
+              Change icon…
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
             <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
             Rename

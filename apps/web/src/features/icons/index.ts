@@ -12,6 +12,7 @@
 export { ItemIcon, IconGlyph, type ItemIconSize } from "./item-icon";
 export { ChangeIconButton, PageHeaderIcon, PAGE_HEADER_GROUP } from "./page-header-icon";
 export { IconPicker, IconPickerPanel } from "./icon-picker";
+export { FolderIconDialog } from "./folder-icon-dialog";
 export { iconNodeId } from "./icon-node";
 export { parseIcon, formatIcon, type ItemIconValue } from "./icon-value";
 export { TeamIconPicker, TeamspaceHeaderIcon } from "./team-icon";
