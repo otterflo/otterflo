@@ -1,4 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
+import { PAGE_HEADER_GROUP, PageHeaderIcon } from "@/features/icons";
+import { cn } from "@otterflo/ui/lib/utils";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -198,8 +200,9 @@ function ProjectView({ project }: { project: Project }) {
         />
       </PageHeader>
 
-      <div className="flex shrink-0 flex-col gap-3 border-b border-border px-6 pt-5">
+      <div className={cn("flex shrink-0 flex-col gap-3 border-b border-border px-6 pt-5", PAGE_HEADER_GROUP)}>
         <div className="flex flex-col gap-1">
+          <PageHeaderIcon nodeId={project.nodeId} icon={project.icon} />
           <h1 className="text-xl leading-7 font-semibold tracking-[-0.01em] text-foreground">{project.name}</h1>
           {blurb ? <p className="text-sm text-muted-foreground">{blurb}</p> : null}
         </div>

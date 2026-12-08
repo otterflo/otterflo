@@ -84,6 +84,8 @@ export interface TaskRow {
   /** The front matter's `parent`: the task whose run started this one's agent. */
   parent: string | null;
   rank: string | null;
+  /** The front matter's `icon` (contracts/icons-and-design-links.md), or null. */
+  icon: string | null;
   error: string | null;
   /** The file read only by recovering a slip. */
   recovered: boolean;
@@ -149,6 +151,7 @@ export interface ProjectRow {
   lead: string | null;
   target_date: string | null;
   error: string | null;
+  icon: string | null;
   updated_at: Date;
   team_id: string | null;
   done: number;
@@ -193,7 +196,7 @@ const PRIORITY_ORDER = `array_position(ARRAY[${TASK_PRIORITIES.map((p) => `'${p}
 
 // Lists leave the description out: it can be long, and no list shows it (`q` still searches it).
 const TASK_COLUMNS = `t.node_id, t.workspace_id, t.root_id, t.parent_id, t.path, t.version, t.task_id, t.task_number,
-  t.title, t.status, t.priority, t.assignee, t.reviewer, t.started_by, t.labels, t.due, t.design, t.parent, t.rank, t.error,
+  t.title, t.status, t.priority, t.assignee, t.reviewer, t.started_by, t.labels, t.due, t.design, t.parent, t.rank, t.error, t.icon,
   t.recovered, t.last_good_version, t.unread_fields, t.created_at, t.created_by, t.updated_at, t.updated_by, tm.id AS team_id, p.id AS project_id,
   COALESCE(own.node_id = t.node_id, false) AS owns_id,
   CASE WHEN own.node_id IS DISTINCT FROM t.node_id AND ti.root_id = t.root_id THEN own.path END AS duplicate_of,
@@ -346,9 +349,9 @@ export class TaskIndexService {
          INSERT INTO task_index (node_id, workspace_id, root_id, parent_id, path, project_key, version, task_id, task_number,
            title, status, priority, assignee, started_by, labels, due, rank, description, error,
            created_at, created_by, updated_at, updated_by, indexed_at, id_claimed_at, event_seq,
-           recovered, last_good, last_good_version, unread_fields, reviewer, design, parent)
+           recovered, last_good, last_good_version, unread_fields, reviewer, design, parent, icon)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, now(),
-           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[], $32::text, $33::text, $34::text)
+           CASE WHEN $8::text IS NULL THEN NULL ELSE now() END, $25::bigint, $26, $27::jsonb, $28::int, $29::text[], $32::text, $33::text, $34::text, $35::text)
          ON CONFLICT (node_id) DO UPDATE SET
            root_id = EXCLUDED.root_id, parent_id = EXCLUDED.parent_id, path = EXCLUDED.path,
            project_key = EXCLUDED.project_key, version = EXCLUDED.version, task_id = EXCLUDED.task_id,
@@ -362,7 +365,7 @@ export class TaskIndexService {
              THEN COALESCE(task_index.id_claimed_at, EXCLUDED.id_claimed_at) ELSE EXCLUDED.id_claimed_at END,
            event_seq = GREATEST(task_index.event_seq, EXCLUDED.event_seq),
            recovered = EXCLUDED.recovered, last_good = EXCLUDED.last_good, last_good_version = EXCLUDED.last_good_version,
-           unread_fields = EXCLUDED.unread_fields, reviewer = EXCLUDED.reviewer, design = EXCLUDED.design, parent = EXCLUDED.parent
+           unread_fields = EXCLUDED.unread_fields, reviewer = EXCLUDED.reviewer, design = EXCLUDED.design, parent = EXCLUDED.parent, icon = EXCLUDED.icon
          WHERE task_index.version <= EXCLUDED.version
            AND (NOT $31::boolean OR task_index.last_good_version IS NOT DISTINCT FROM $30::int)
          RETURNING version`,
@@ -401,6 +404,7 @@ export class TaskIndexService {
           clean(view.reviewer),
           clean(view.design),
           clean(view.parent),
+          parsed.icon,
         ],
       );
       if (!(Array.isArray(stored) && stored.length)) {
@@ -447,12 +451,12 @@ export class TaskIndexService {
     const folder = dirname(file.path);
     const rows: Array<{ id: string }> = await this.dataSource.query(
       `INSERT INTO project_index (workspace_id, root_id, file_node_id, folder_node_id, path, folder_key, version, name,
-         status, lead, target_date, error, updated_at, updated_by, indexed_at, event_seq)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15::bigint)
+         status, lead, target_date, error, updated_at, updated_by, indexed_at, event_seq, icon)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, now(), $15::bigint, $16::text)
        ON CONFLICT (file_node_id) DO UPDATE SET
          root_id = EXCLUDED.root_id, folder_node_id = EXCLUDED.folder_node_id, path = EXCLUDED.path,
          folder_key = EXCLUDED.folder_key, version = EXCLUDED.version, name = EXCLUDED.name, status = EXCLUDED.status,
-         lead = EXCLUDED.lead, target_date = EXCLUDED.target_date, error = EXCLUDED.error,
+         lead = EXCLUDED.lead, target_date = EXCLUDED.target_date, error = EXCLUDED.error, icon = EXCLUDED.icon,
          updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by, indexed_at = now(),
          event_seq = GREATEST(project_index.event_seq, EXCLUDED.event_seq)
        WHERE project_index.version <= EXCLUDED.version
@@ -473,6 +477,7 @@ export class TaskIndexService {
         file.updatedAt,
         authorJson(file.updatedBy),
         seq,
+        parsed.icon,
       ],
     );
     if (rows[0]) return rows[0].id;
@@ -981,7 +986,7 @@ export class TaskIndexService {
 }
 
 const PROJECT_SELECT = `SELECT p.id, p.workspace_id, p.root_id, p.file_node_id, p.folder_node_id, p.path, p.folder_key, p.version,
-    p.name, p.status, p.lead, p.target_date, p.error, p.updated_at, tm.id AS team_id,
+    p.name, p.status, p.lead, p.target_date, p.error, p.icon, p.updated_at, tm.id AS team_id,
     COALESCE(pr.done, 0)::int AS done, COALESCE(pr.total, 0)::int AS total
   FROM project_index p
   LEFT JOIN teams tm ON tm.root_id = p.root_id AND tm.workspace_id = p.workspace_id
@@ -992,5 +997,5 @@ const PROJECT_SELECT = `SELECT p.id, p.workspace_id, p.root_id, p.file_node_id, 
   ) pr ON true`;
 
 function binaryProject(): ParsedProjectFile {
-  return { name: null, status: null, lead: null, targetDate: null, error: "project.md isn't a text file, so Otterflo can't read it. Make it Markdown text." };
+  return { name: null, icon: null, status: null, lead: null, targetDate: null, error: "project.md isn't a text file, so Otterflo can't read it. Make it Markdown text." };
 }

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "@otterflo/ui/components/button";
@@ -35,7 +36,6 @@ import { AgentLogo } from "@/lib/agents";
 import type { WorkspaceRole } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import {
   agentSettingsQuery,
   modelProvidersQuery,
@@ -335,7 +335,7 @@ function TeamsSection({ budgets, month, manager }: { budgets: readonly Budget[];
           {shown.map(({ id, name, team, budget }) => (
             <div key={id} role="row" className="flex min-h-11 shrink-0 items-center gap-4 border-b border-border px-3.5 py-1.5 last:border-b-0">
               <span role="cell" className="flex min-w-0 grow items-center gap-2.5">
-                <TeamSquare color={team?.color} icon={teamIconFor(team)} size={20} />
+                <TeamFolderSquare team={team} size={20} />
                 <span className="truncate text-sm font-medium">{name}</span>
               </span>
               <span role="cell" className="w-37.5 shrink-0">

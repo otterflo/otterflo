@@ -1,12 +1,11 @@
 import { QueryClientContext } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Fragment, useContext } from "react";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { ConnectIcon, DatabaseIcon, Folder01Icon, HugeiconsIcon, LockKeyIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { queryKeys } from "@/lib/api/queries";
 import type { Team } from "@/lib/api/types";
 import { ActiveWorkspaceContext } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { hiddenPlaces, hiddenReason, type HiddenPlace } from "./hidden-text";
 
 /*
@@ -56,7 +55,7 @@ export function PlaceMark({ place, size = 12 }: { place: HiddenPlace; size?: 12 
       </span>
     );
   }
-  return <TeamSquare color={team.color} icon={teamIconFor(team)} size={size} />;
+  return <TeamFolderSquare team={team} size={size} />;
 }
 
 /**

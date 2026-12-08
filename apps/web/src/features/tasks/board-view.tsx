@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { ItemIcon } from "@/features/icons";
 import { useCallback, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
@@ -295,6 +296,7 @@ function BoardCard({
       onKeyDown={onKeyDown}
       render={<Link {...at.task({ id: task.id!, title: task.title })} draggable onDragStart={onDragStart} onDragEnd={onDragEnd} />}
       title={task.title}
+      icon={task.icon ? <ItemIcon icon={task.icon} size="xs" fallback={null} /> : undefined}
       taskId={task.id!}
       status={task.status ?? undefined}
       priority={task.priority ?? undefined}

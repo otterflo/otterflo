@@ -113,6 +113,8 @@ pub struct SaveResult {
     pub conflicts: Vec<(String, String)>,
     /// Files that could not be saved, with the reason.
     pub skipped: Vec<(String, String)>,
+    /// What the run's summary says about the save, such as an icon line kept (icon_line.rs).
+    pub notes: Vec<String>,
 }
 
 pub fn sha256(bytes: &[u8]) -> String {
@@ -920,6 +922,8 @@ pub async fn save_back(
     };
     let mut fatal: Option<String> = None;
     let mut renamed: HashSet<String> = HashSet::new();
+    // Task files and project.md whose `icon:` line the agent changed: put back (icon_line.rs).
+    let mut icons_kept: Vec<String> = Vec::new();
 
     for change in to_change {
         if fatal.is_some() {
@@ -931,10 +935,22 @@ pub async fn save_back(
         };
         if change.content {
             let saved = async {
-                let data = match unpointed.remove(&change.relative) {
+                let mut data = match unpointed.remove(&change.relative) {
                     Some(data) => data,
                     None => read(&change.relative).await.map_err(sandbox_failure)?,
                 };
+                // The sandbox's copy, as the snapshot remembers it: a kept icon line isn't saved again next run.
+                let written = sha256(&data);
+                let mut icon_kept = false;
+                if crate::icon_line::holds_icon_line(&path) {
+                    let previous = with_retries(retry, || storage.read(&before.node_id))
+                        .await
+                        .map_err(storage_failure)?;
+                    if let Some(fixed) = crate::icon_line::keep_icon(Some(&previous.bytes), &data) {
+                        data = fixed;
+                        icon_kept = true;
+                    }
+                }
                 match with_retries(retry, || {
                     storage.save(
                         &before.node_id,
@@ -951,11 +967,11 @@ pub async fn save_back(
                             change.key.clone(),
                             SnapshotFile {
                                 version: committed.version.unwrap_or(0),
-                                sha256: sha256(&data),
+                                sha256: written,
                                 ..before.clone()
                             },
                         );
-                        Ok(())
+                        Ok(icon_kept)
                     }
                     Err(error) if error.status == 409 => {
                         Err(Failure::Conflict(match error.current {
@@ -973,7 +989,11 @@ pub async fn save_back(
             }
             .await;
             match saved {
-                Ok(()) => {}
+                Ok(kept) => {
+                    if kept {
+                        icons_kept.push(path.clone());
+                    }
+                }
                 Err(Failure::Conflict(reason)) => {
                     result.conflicts.push((path, reason));
                     continue;
@@ -1038,7 +1058,16 @@ pub async fn save_back(
         let name = basename(&relative).to_string();
         let outcome = async {
             let parent_id = ensure_folder(storage, snapshot, &parent, retry).await?;
-            let data = read(&relative).await.map_err(sandbox_failure)?;
+            let mut data = read(&relative).await.map_err(sandbox_failure)?;
+            let written = sha256(&data);
+            // A new task file or project.md never brings an icon line (icon_line.rs).
+            let mut icon_kept = false;
+            if crate::icon_line::holds_icon_line(&path)
+                && let Some(fixed) = crate::icon_line::keep_icon(None, &data)
+            {
+                data = fixed;
+                icon_kept = true;
+            }
             let media = media_type_for(&name, &data);
             match with_retries(retry, || {
                 storage.create_file(&parent_id, &name, data.clone(), &media)
@@ -1051,11 +1080,11 @@ pub async fn save_back(
                         SnapshotFile {
                             node_id: committed.node_id.unwrap_or_default(),
                             version: committed.version.unwrap_or(0),
-                            sha256: sha256(&data),
+                            sha256: written,
                             media_type: Some(media),
                         },
                     );
-                    Ok(())
+                    Ok(icon_kept)
                 }
                 Err(error) if error.status == 409 => Err(Failure::Conflict(
                     "Someone created a file with this name during the run.".into(),
@@ -1065,13 +1094,21 @@ pub async fn save_back(
         }
         .await;
         match outcome {
-            Ok(()) => result.created.push(path),
+            Ok(kept) => {
+                if kept {
+                    icons_kept.push(path.clone());
+                }
+                result.created.push(path)
+            }
             Err(Failure::Conflict(reason)) => result.conflicts.push((path, reason)),
             Err(Failure::Skipped(reason)) => result.skipped.push((path, reason)),
             Err(Failure::Fatal(reason)) => fatal = Some(reason),
         }
     }
 
+    if !icons_kept.is_empty() {
+        result.notes.push(crate::icon_line::kept_note(&icons_kept));
+    }
     let mut deleted: Vec<String> = removed.iter().map(|relative| path_of(relative)).collect();
     deleted.sort();
     result.deleted = deleted;
@@ -1549,6 +1586,94 @@ mod tests {
                     .any(|r| r.0 == "PUT" && r.1.ends_with("/content?baseVersion=1"))
             );
         });
+    }
+
+    /// contracts/icons-and-design-links.md, "Agents": a run's save-back keeps a task file's and a
+    /// project.md's icon line as people set it, saves the rest, and says so in the summary's notes.
+    #[tokio::test]
+    async fn save_back_keeps_icon_lines_as_people_set_them() {
+        let (storage, client, sandbox) = setup().await;
+        storage.with(|s| {
+            s.add_file(
+                "/Marketing/Spring launch/tasks/MKT-1 Draft.md",
+                "---\nid: MKT-1\ntitle: Draft\nicon: 🎄\nstatus: todo\n---\n",
+            );
+            s.add_file(
+                "/Marketing/Spring launch/project.md",
+                "---\nname: Spring launch\n---\n",
+            );
+        });
+        let mut snapshot = copied(&client, &sandbox).await;
+        sandbox.put(
+            "tasks/MKT-1 Draft.md",
+            "---\nid: MKT-1\ntitle: Draft\nicon: 🔥\nstatus: done\n---\n",
+        );
+        sandbox.put(
+            "project.md",
+            "---\nname: Spring launch\nicon: 🚀\nstatus: paused\n---\n",
+        );
+        sandbox.put(
+            "tasks/MKT-2 New.md",
+            "---\nid: MKT-2\ntitle: New\nicon: icon:star:red\n---\n",
+        );
+        sandbox.put("brief.md", "---\nicon: 🔥\n---\n# Brief");
+        let result = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        storage.with(|s| {
+            assert_eq!(
+                s.text("/Marketing/Spring launch/tasks/MKT-1 Draft.md")
+                    .as_deref(),
+                Some("---\nid: MKT-1\ntitle: Draft\nicon: 🎄\nstatus: done\n---\n")
+            );
+            assert_eq!(
+                s.text("/Marketing/Spring launch/project.md").as_deref(),
+                Some("---\nname: Spring launch\nstatus: paused\n---\n")
+            );
+            assert_eq!(
+                s.text("/Marketing/Spring launch/tasks/MKT-2 New.md")
+                    .as_deref(),
+                Some("---\nid: MKT-2\ntitle: New\n---\n")
+            );
+            // Other files keep what the agent wrote.
+            assert_eq!(
+                s.text("/Marketing/Spring launch/brief.md").as_deref(),
+                Some("---\nicon: 🔥\n---\n# Brief")
+            );
+        });
+        assert_eq!(result.notes.len(), 1);
+        let note = &result.notes[0];
+        assert!(
+            note.starts_with("Icons are set by people in Otterflo"),
+            "{note}"
+        );
+        for path in ["tasks/MKT-1 Draft.md", "project.md", "tasks/MKT-2 New.md"] {
+            assert!(
+                note.contains(&format!("/Marketing/Spring launch/{path}")),
+                "{note}"
+            );
+        }
+        assert!(!note.contains("brief.md"), "{note}");
+        // The sandbox's copy is what the snapshot remembers: nothing is saved again next time.
+        let again = save_back(
+            &client,
+            sandbox.as_ref(),
+            &mut snapshot,
+            DEFAULT_LIMITS,
+            FAST,
+        )
+        .await
+        .unwrap();
+        assert!(
+            again.saved.is_empty() && again.created.is_empty() && again.notes.is_empty(),
+            "{again:?}"
+        );
     }
 
     /// contracts/agent-swarms.md, "Scope": a helper's copy saves only what is in its `write`

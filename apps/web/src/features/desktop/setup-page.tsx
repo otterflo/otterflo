@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Button } from "@otterflo/ui/components/button";
@@ -7,7 +8,6 @@ import { OtterLockup } from "@otterflo/ui/components/otter-lockup";
 import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { Spinner } from "@otterflo/ui/components/spinner";
 import { Switch } from "@otterflo/ui/components/switch";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   Add01Icon,
   CloudIcon,
@@ -21,7 +21,6 @@ import {
 import { cn } from "@otterflo/ui/lib/utils";
 import { teamsQuery } from "@/lib/api/queries";
 import { roleLabel } from "@/lib/api/use-workspace";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { WorkspaceAvatar } from "@/shell/workspace-avatar";
 import { accountInitials } from "./accounts";
 import { bridgeErrorMessage, type DesktopAccount, type DesktopWorkspace } from "./bridge";
@@ -290,7 +289,7 @@ function KeepStep({ account, chosen, onBack }: { account: DesktopAccount; chosen
                 <span aria-hidden className="flex size-4 items-center justify-center rounded-[4px] bg-primary text-primary-foreground">
                   <HugeiconsIcon icon={Tick02Icon} strokeWidth={3} className="size-2.5" />
                 </span>
-                <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} className="size-[18px] rounded-[5px]" />
+                <TeamFolderSquare team={team} size={16} className="size-[18px] rounded-[5px]" />
                 {team.name}
               </span>
             ))}

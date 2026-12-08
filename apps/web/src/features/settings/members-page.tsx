@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useEffect, useRef, useState } from "react";
 import {
   AlertDialog,
@@ -23,7 +24,6 @@ import {
 } from "@otterflo/ui/components/dropdown-menu";
 import { toast } from "@otterflo/ui/components/sonner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@otterflo/ui/components/table";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import {
   ArrowDown01Icon,
   Cancel01Icon,
@@ -261,7 +261,7 @@ function MemberRow({
           <div className="flex min-w-0 items-center gap-3">
             {teams.slice(0, shown).map((team) => (
               <span key={team.id} className="flex min-w-0 items-center gap-1.5">
-                <TeamSquare color={team.color} size={12} />
+                <TeamFolderSquare team={team} size={12} plain />
                 <span className="truncate">{team.name}</span>
               </span>
             ))}

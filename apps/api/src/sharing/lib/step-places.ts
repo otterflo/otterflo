@@ -115,7 +115,8 @@ export const OTTERFLO_TOOL_LOCATIONS: Readonly<Record<string, ToolLocations>> = 
   update_task: {
     rule: { kind: 'task', arg: 'id' },
     within: [],
-    other: ['status', 'assignee', 'priority', 'title', 'description', 'labels', 'due', 'reviewer', 'design', 'comment', 'baseVersion'],
+    // `linkDesigns` and `unlinkDesigns` are paths the task's links record, like `design` (contracts/icons-and-design-links.md).
+    other: ['status', 'assignee', 'priority', 'title', 'description', 'labels', 'due', 'reviewer', 'design', 'linkDesigns', 'unlinkDesigns', 'comment', 'baseVersion'],
   },
   next_task: { rule: { kind: 'team', arg: 'team' }, within: ['project'], other: [] },
 };

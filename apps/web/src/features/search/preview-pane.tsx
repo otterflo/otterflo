@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { useEffect, useMemo, useRef } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { Kbd } from "@otterflo/ui/components/kbd";
 import { Skeleton } from "@otterflo/ui/components/skeleton";
-import { TeamSquare } from "@otterflo/ui/components/team-square";
 import { taskStatusLabels, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
 import type { Team } from "@/lib/api/types";
@@ -194,7 +194,7 @@ export function PreviewPane({
           {item.kind === "task" && item.taskId ? <span className="mr-1.5 font-normal text-muted-foreground">{item.taskId}</span> : null}
           {item.kind === "file" && target.kind === "result" ? resultTitle(target.result) : item.title}
         </span>
-        {team ? <TeamSquare color={team.color} size={12} /> : null}
+        {team ? <TeamFolderSquare team={team} size={12} plain /> : null}
         {place ? <span className="min-w-0 shrink-[2] truncate text-xs text-muted-foreground">{place}</span> : null}
         <span className="flex-1" />
         {canOpen ? (

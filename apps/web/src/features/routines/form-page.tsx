@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
@@ -35,7 +36,6 @@ import { cn } from "@otterflo/ui/lib/utils";
 import { AgentLogo } from "@/lib/agents";
 import { useActiveWorkspace, initials } from "@/lib/api/use-workspace";
 import { isApiError } from "@/lib/http/errors";
-import { teamIconFor } from "@/lib/teams/team-icons";
 import { at, idFromSlug } from "@/lib/links";
 import type { AgentSettings } from "@/features/settings/api";
 import { budgetsQuery } from "@/features/spend/api";
@@ -637,7 +637,7 @@ function FolderPicker({
           {(key: string | null) =>
             key ? (
               <span className="flex min-w-0 items-center gap-2">
-                <TeamSquare color={team?.color} icon={teamIconOf(team)} size={16} />
+                <TeamFolderSquare team={team} size={16} />
                 <span className="truncate">{items[key]}</span>
               </span>
             ) : (
@@ -658,13 +658,12 @@ function FolderPicker({
   );
 }
 
-const teamIconOf = (team: TaskTeam | undefined) => (team ? teamIconFor(team) : undefined);
 
 function FolderItems({ team, projects }: { team: TaskTeam; projects: ReadonlyArray<{ id: string; name: string }> }) {
   return (
     <>
       <SelectItem value={team.id}>
-        <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} />
+        <TeamFolderSquare team={team} size={16} />
         {team.name}
       </SelectItem>
       {projects.map((project) => (
@@ -1007,7 +1006,7 @@ function Summary({
       ),
       name: me.user.name,
     },
-    ...(draft.action === "task" && team ? [{ key: "team", mark: <TeamSquare color={team.color} icon={teamIconFor(team)} size={16} />, name: team.name }] : []),
+    ...(draft.action === "task" && team ? [{ key: "team", mark: <TeamFolderSquare team={team} size={16} />, name: team.name }] : []),
     { key: "workspace", mark: <TeamSquare color="indigo" icon={Wallet01Icon} size={16} />, name: workspace.name },
   ];
   return (

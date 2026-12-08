@@ -658,6 +658,7 @@ pub fn save_result(answer: &serde_json::Value) -> Result<SaveResult, SaveBackErr
         deleted: parsed.deleted,
         conflicts: parsed.conflicts,
         skipped: parsed.skipped,
+        notes: Vec::new(),
     };
     match parsed.error.filter(|e| !e.trim().is_empty()) {
         Some(error) => Err(SaveBackError {

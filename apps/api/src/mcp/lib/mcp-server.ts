@@ -329,6 +329,10 @@ const design = z
   .string()
   .refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/projects/Spring launch/Social posts')
   .describe('The design the task tracks: the path of its folder (it holds design.json)');
+const designPaths = z
+  .array(z.string().refine((value) => readDesignPath(value) !== null, 'Use the path of a design folder, such as /Marketing/projects/Spring launch/Social posts'))
+  .min(1)
+  .max(20);
 
 function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: Record<string, RegisteredTool>): void {
   tools.list_tasks = server.registerTool(
@@ -358,7 +362,8 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     'get_task',
     {
       title: 'Get a task',
-      description: "One task with its description, properties and recent activity. Its version is update_task's baseVersion.",
+      description:
+        "One task with its description, properties, linked designs (`designs`, their folders' paths) and recent activity. Its version is update_task's baseVersion.",
       inputSchema: { id: taskId },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
@@ -394,7 +399,7 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
     {
       title: 'Update a task',
       description:
-        'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design) and can add a comment. ' +
+        'Changes a task (status, assignee, priority, title, description, labels, due date, reviewer, design), links or unlinks designs, and can add a comment. ' +
         'Pass baseVersion, the version from get_task: if someone changed the task after it, nothing is saved and the error says so.',
       inputSchema: {
         id: taskId,
@@ -407,6 +412,8 @@ function registerTaskTools(server: McpServer, tasks: () => TaskToolset, tools: R
         due: date.nullable().optional().describe('YYYY-MM-DD; null clears it.'),
         reviewer: reviewer.nullable().optional().describe('"user:<id>": who approves; null clears it.'),
         design: design.nullable().optional().describe('The path of a design folder; null clears it.'),
+        linkDesigns: designPaths.optional().describe("Designs to link to the task: their folders' paths. A design can be linked to many tasks."),
+        unlinkDesigns: designPaths.optional().describe("Linked designs to unlink: their folders' paths."),
         comment: z.string().trim().min(1).max(20_000).optional().describe('A comment to add, such as what you did.'),
         baseVersion: version.optional().describe('The version you based the change on.'),
       },

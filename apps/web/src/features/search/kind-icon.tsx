@@ -1,4 +1,5 @@
 import { TaskStatusIcon } from "@otterflo/ui/components/task-icons";
+import { ItemIcon } from "@/features/icons";
 import { CheckmarkSquare02Icon, File02Icon, GridViewIcon, HugeiconsIcon, MessageCircleIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { TASK_STATUSES, type TaskStatus } from "@otterflo/ui/lib/tasks";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -22,7 +23,8 @@ export function ResultIcon({ result, className }: { result: SearchResult; classN
   if (result.kind === "file") {
     const name = result.title ?? result.path?.split("/").pop() ?? "";
     // A project.md shows the project's mark, like the files tree (W74).
-    return <NodeIcon name={name} role={fileRoleAt(name, result.path)} className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+    const fallback = <NodeIcon name={name} role={fileRoleAt(name, result.path)} className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
+    return <ItemIcon nodeId={result.nodeId} className={className} fallback={fallback} />;
   }
   return <HugeiconsIcon icon={KIND_ICONS[result.kind]} strokeWidth={1.5} aria-hidden className={cn("size-4 shrink-0 text-muted-foreground", className)} />;
 }

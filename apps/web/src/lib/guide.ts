@@ -7,7 +7,7 @@
 const GUIDE = "https://github.com/otterflo/otterflo/blob/main/docs/guide";
 
 /** The guide's pages, by their file names in `docs/guide` (a test checks each one is there). */
-export const GUIDE_PAGES = ["getting-started", "connect-claude-code", "mac-app", "runner"] as const;
+export const GUIDE_PAGES = ["getting-started", "icons-and-designs", "connect-claude-code", "mac-app", "runner"] as const;
 
 export type GuidePage = (typeof GUIDE_PAGES)[number];
 

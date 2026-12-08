@@ -3,6 +3,7 @@
 // side. Otterflo does it after every change it makes or hears of (DesignIndexService), at most once
 // every 2 seconds per design. Framework-free.
 import { ARTBOARDS_FOLDER, ASSETS_FOLDER, brandCss, designDisplayName, designIndexHtml, INDEX_FILE, isIndexName, isLegacyDesignName, isManifestName } from '@otterflo/design';
+import { readIcon } from '../../item-icons/lib/icon-value.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
 import type { StorageNode } from '../../storage/lib/storage.types.js';
 import type { StorageSession } from '../../storage/services/storage-public.client.js';
@@ -122,6 +123,8 @@ export interface Refreshed {
   manifest: StorageNode | null;
   /** index.html, when it was written. */
   index: StorageNode | null;
+  /** design.json's `icon` (contracts/icons-and-design-links.md), or null. */
+  icon: string | null;
 }
 
 export interface RefreshOptions {
@@ -145,7 +148,7 @@ export async function refreshDesign(files: DesignFiles, ref: string, options: Re
   const artboards = await files.readArtboards(listing, listing.manifest!);
   const named = await files.nameArtboardFiles(listing, artboards, { renamer: options.renamer, renameLegacy: options.renameLegacy });
   const index = await writeIndex(files, listing, await indexPage(files, listing, artboards, options.kitReader));
-  return { design, renamed: named.renamed, manifest: named.manifestNode, index };
+  return { design, renamed: named.renamed, manifest: named.manifestNode, index, icon: readIcon(listing.manifest?.icon) };
 }
 
 /** Grants Otterflo's own tokens, one team folder each (SystemStorageService). */

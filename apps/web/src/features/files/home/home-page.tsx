@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { ItemIcon } from "@/features/icons";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { AgentTile } from "@otterflo/ui/components/agent-tile";
@@ -326,7 +327,7 @@ function FileCard({ card, since, now, source, onOpen }: { card: HomeCard; since:
       <span className="flex min-w-0 flex-col gap-0.5 px-0.5">
         <span className="flex h-[18px] min-w-0 items-center gap-1.5">
           <span className="flex size-3.5 shrink-0 items-center justify-center [&>svg]:size-3.5">
-            {card.file.kind === "design" ? <DesignIcon /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} />}
+            <ItemIcon nodeId={card.file.nodeId} size="xs" fallback={card.file.kind === "design" ? <DesignIcon /> : <FileIcon name={card.file.name} mediaType={card.file.mediaType} />} />
           </span>
           <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{card.file.name}</span>
         </span>

@@ -19,13 +19,15 @@ export type TaskRemovalListener = (removed: RemovedTasks) => Promise<void>;
  */
 @Injectable()
 export class TaskRemovals {
-  private listener: TaskRemovalListener | null = null;
+  private readonly listeners = new Set<TaskRemovalListener>();
 
+  /** Adds a listener: the runs module's, and the design links' (contracts/icons-and-design-links.md). */
   set(listener: TaskRemovalListener): void {
-    this.listener = listener;
+    this.listeners.add(listener);
   }
 
   async removed(removed: RemovedTasks): Promise<void> {
-    if (this.listener && removed.taskIds.length) await this.listener(removed);
+    if (!removed.taskIds.length) return;
+    for (const listener of this.listeners) await listener(removed);
   }
 }

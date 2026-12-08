@@ -19,6 +19,7 @@ import { TaskAccessService } from './services/task-access.service.js';
 import { TaskChangeHooks } from './services/task-change-hooks.js';
 import { TaskIndexConsumer } from './services/task-index.consumer.js';
 import { TaskIndexService } from './services/task-index.service.js';
+import { TaskDesignLinks } from './services/task-design-links.js';
 import { TaskRemovals } from './services/task-removals.js';
 import { TaskStorageService } from './services/task-storage.js';
 import { TaskToolsFactory } from './services/task-tools.js';
@@ -49,10 +50,12 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskToolsFactory,
     TaskChangeHooks,
     TaskRemovals,
+    TaskDesignLinks,
   ],
   // TaskChangeHooks: the index's writes, for routines' task triggers (contracts/routines.md).
   // TaskAccessService, ProjectsService: the swarms module puts a lead's helper tasks in a team and project it names (contracts/agent-swarms.md).
+  // TaskIndexService, TaskStorageService: icons and design links write task files and project.md and keep the index current (contracts/icons-and-design-links.md).
   // TaskRemovals: the runs module stops the runs going on a task whose file was deleted (contracts/agent-swarms.md, "Stopping").
-  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService, TaskRemovals],
+  exports: [TasksService, TaskToolsFactory, TaskChangeHooks, TaskAccessService, ProjectsService, TaskRemovals, TaskIndexService, TaskStorageService, TaskDesignLinks],
 })
 export class TasksModule {}
