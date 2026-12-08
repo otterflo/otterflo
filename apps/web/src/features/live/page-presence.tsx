@@ -64,7 +64,7 @@ function caretElement(person: { name?: string; color?: string; userId?: string }
 function blockDom(editor: Editor, offset: number): Node | null {
   if (editor.isDestroyed) return null;
   try {
-    return blockDom(editor, offset);
+    return editor.view.nodeDOM(offset);
   } catch {
     return null;
   }
