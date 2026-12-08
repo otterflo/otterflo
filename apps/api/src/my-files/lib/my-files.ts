@@ -1,17 +1,27 @@
 /*
- * My files and From chats (contracts/product-api.md, "My files and From chats"): each person's own
- * private root in a workspace, named "My files" for everyone, and the view of the chats' files they
- * can read. Framework-free.
+ * Private (was My files) and From chats (contracts/product-api.md, "Private and From chats"): each
+ * person's own private root in a workspace, named "Private" for everyone, and the view of the
+ * chats' files they can read. Framework-free.
  */
 
-/** Every person root's name, so its paths are `/My files/…` for its person, their clients and their runs. */
-export const MY_FILES = 'My files';
+/**
+ * Every person root's name since 2026-12-08, so its paths are `/Private/…` for its person, their
+ * clients and their runs. A workspace with a team folder of that name from before keeps the old
+ * name for everyone's own (`personRootName`).
+ */
+export const MY_FILES = 'Private';
 
-/** The view inside My files of the chats' files a person can read. */
+/** The person roots' name before 2026-12-08. Paths with it (`/My files/plan.md`) still find them: the storage service answers to both. */
+export const OLD_MY_FILES = 'My files';
+
+/** The view inside Private of the chats' files a person can read. */
 export const FROM_CHATS = 'From chats';
 
 /** Names a team folder can't take (any case): they are everyone's own. */
-export const RESERVED_ROOT_NAMES = [MY_FILES, FROM_CHATS] as const;
+export const RESERVED_ROOT_NAMES = [MY_FILES, OLD_MY_FILES, FROM_CHATS] as const;
+
+/** A person root's name in a workspace: "Private", or "My files" where a team folder took "Private" before it was kept. */
+export const personRootName = (teamTookPrivate: boolean): string => (teamTookPrivate ? OLD_MY_FILES : MY_FILES);
 
 /** Whether a team name is kept for everyone's own files. */
 export const isReservedRootName = (name: string): boolean =>
@@ -31,11 +41,14 @@ export const KEEP_MY_FILES_OF_PEOPLE_WHO_LEAVE = false;
 /** How other readers of a shared chat see a person's My files: "Alex Morgan's files". */
 export const filesOf = (personName: string): string => `${personName.trim() || 'Someone'}'s files`;
 
-/** Whether a workspace path is in My files (`/My files` or below), any case. */
-export const isMyFilesPath = (path: string): boolean => {
-  const first = path.replace(/^\/+/, '').split('/')[0] ?? '';
-  return first.normalize('NFC').toLowerCase() === MY_FILES.toLowerCase();
+/** Whether a path's first name is a person root's, by either of its names, any case. */
+export const isMyFilesName = (name: string): boolean => {
+  const key = name.normalize('NFC').toLowerCase();
+  return key === MY_FILES.toLowerCase() || key === OLD_MY_FILES.toLowerCase();
 };
+
+/** Whether a workspace path is in the person's own files (`/Private` or below, or `/My files` from before), any case. */
+export const isMyFilesPath = (path: string): boolean => isMyFilesName(path.replace(/^\/+/, '').split('/')[0] ?? '');
 
 /** What a chat run's agent is told when its person let it reach their own files. */
 export const MY_FILES_NOTE = `The person's own files are at /${MY_FILES} (only they can see them). Read them when the request needs them.`;

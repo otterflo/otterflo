@@ -90,7 +90,7 @@ import { RepoFileToolsService, type RepoToolContext, withRepoGrep, withRepoReads
 import { HelperToolsService, WAIT_HOLD_SECONDS } from '../../swarms/services/helper-tools.service.js';
 import { StandingLeadsService } from '../../swarms/services/standing-leads.service.js';
 import { localCaller, runCaller } from '../../swarms/lib/helper-caller.js';
-import { isPlanPath } from '../../swarms/lib/plan-file.js';
+import { isPlanPath, mayBePlanPath } from '../../swarms/lib/plan-file.js';
 import { HELPER_TOOL_NAMES, type HelperToolset } from '../../swarms/lib/helper-tools.js';
 import { DecisionCardsService } from '../../decision-cards/services/decision-cards.service.js';
 
@@ -121,12 +121,8 @@ function listsOrCalls(body: unknown, names: readonly string[]): boolean {
   return message?.method === 'tools/call' && typeof message.params?.name === 'string' && names.includes(message.params.name);
 }
 
-/** Whether a path may be a standing lead's plan file (`/My files/plans/…`), before its chat's title is read. */
-const mayBePlan = (path: unknown) =>
-  typeof path === 'string' &&
-  `/${path.split('/').filter(Boolean).join('/')}`
-    .toLowerCase()
-    .startsWith('/my files/plans/');
+/** Whether a path may be a standing lead's plan file (`/Private/plans/…`, or `/My files/plans/…` from before), before its chat's title is read. */
+const mayBePlan = (path: unknown) => typeof path === 'string' && mayBePlanPath(path);
 
 /** The tool a single `tools/call` request names. */
 function calledTool(body: unknown): { id: unknown; name: string } | null {
@@ -823,7 +819,7 @@ export class McpController {
       own.links = files.links;
       return own;
     });
-    // The plan's path, when this path is it; the chat's title is read only for a path under /My files/plans/.
+    // The plan's path, when this path is it; the chat's title is read only for a path under /Private/plans/.
     const planAt = async (path: string) => {
       if (!mayBePlan(path)) return null;
       const planned = await plan();

@@ -3,12 +3,21 @@ import type { StorageNode } from "@/lib/storage/types";
 import type { TreeNode } from "@/lib/tree/tree-state";
 
 /*
- * My files and From chats on the web (contracts/product-api.md, "My files and From chats"): the
- * person's own private root, shown beside the team folders, and inside it a view of the files of
- * the chats they read. Plain functions here; ./from-chats.tsx draws them.
+ * Private (was My files) and From chats on the web (contracts/product-api.md, "Private and From
+ * chats"): the person's own private root, shown beside the team folders, and inside it a view of
+ * the files of the chats they read. Plain functions here; ./from-chats.tsx draws them.
  */
 
-export const MY_FILES = "My files";
+/** The person's own root's name, since 2026-12-08. */
+export const MY_FILES = "Private";
+/** Its name before: paths written then (`/My files/plan.md`) still find it. */
+export const OLD_MY_FILES = "My files";
+
+/** Whether a path's first name is the person's own root's, by either name, in any case. */
+export const isMyFilesName = (name: string): boolean => {
+  const key = name.normalize("NFC").toLowerCase();
+  return key === MY_FILES.toLowerCase() || key === OLD_MY_FILES.toLowerCase();
+};
 export const FROM_CHATS = "From chats";
 
 /** Whether a share root id is a private root's (a version-8 UUID: contracts/access-token.md, "Private roots"). */

@@ -122,6 +122,6 @@ describe("rows in words", () => {
   it("says where a file is: its team folder, then its folder", () => {
     expect(whereText("/Marketing/Spring launch/brief.md", "Marketing")).toBe("Marketing › Spring launch");
     expect(whereText("/Marketing/plan.md", "Marketing")).toBe("Marketing");
-    expect(whereText("/My files/notes.md", null)).toBe("My files");
+    expect(whereText("/Private/notes.md", null)).toBe("Private");
   });
 });

@@ -30,7 +30,7 @@ export class ChatPlan {
   @JoinColumn({ name: 'workspace_id' })
   workspace?: Relation<Workspace>;
 
-  /** `/My files/plans/<chat title> (<chat id>).md`, as it was when the lead last wrote it. */
+  /** `/Private/plans/<chat title> (<chat id>).md`, as it was when the lead last wrote it. */
   @Column({ type: 'text' })
   path: string;
 

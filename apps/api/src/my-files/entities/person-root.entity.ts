@@ -25,6 +25,10 @@ export class PersonRoot {
   @Column({ type: 'uuid' })
   rootId: string;
 
+  /** When the root was named "Private": made so, or renamed from "My files" once (null until then). */
+  @Column({ type: 'timestamptz', nullable: true })
+  namedPrivateAt: Date | null;
+
   @CreateDateColumn({ type: 'timestamptz' })
   createdAt: Date;
 }

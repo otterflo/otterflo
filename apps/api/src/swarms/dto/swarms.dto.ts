@@ -38,7 +38,7 @@ class HelperTaskDto {
   @ApiProperty({ example: 'Pricing table component' })
   title: string;
 
-  @ApiProperty({ example: '/Engineering/tasks/DEV-13 Pricing table component.md' })
+  @ApiProperty({ example: '/Engineering/Tasks/DEV-13 Pricing table component.md' })
   path: string;
 
   @ApiProperty({ example: 'Engineering' })

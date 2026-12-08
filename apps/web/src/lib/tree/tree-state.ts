@@ -214,13 +214,27 @@ export function findChild(state: TreeState, parentId: string | null, name: strin
   return undefined;
 }
 
-/** The node at a path such as `/Marketing/plan.md`. */
+/** A private root's id: a version-8 UUID (contracts/access-token.md, "Private roots"). */
+const PRIVATE_ROOT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-8[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/**
+ * The person's own root by its other name, for a path's first name: "Private" since 2026-12-08,
+ * "My files" before. Paths written with either find it, as the storage service's do.
+ */
+function privateRootByAlias(state: TreeState, name: string): TreeNode | undefined {
+  const alias = sameName(name, "My files") ? "Private" : sameName(name, "Private") ? "My files" : null;
+  if (!alias) return undefined;
+  const root = findChild(state, null, alias);
+  return root && PRIVATE_ROOT_ID.test(root.id) ? root : undefined;
+}
+
+/** The node at a path such as `/Marketing/plan.md` (`/My files/…` finds the person's own root, now "Private"). */
 export function nodeAtPath(state: TreeState, path: string): TreeNode | undefined {
   const names = path.split("/").filter(Boolean);
   let parentId: string | null = null;
   let node: TreeNode | undefined;
   for (const name of names) {
-    node = findChild(state, parentId, name);
+    node = findChild(state, parentId, name) ?? (parentId === null ? privateRootByAlias(state, name) : undefined);
     if (!node) return undefined;
     parentId = node.id;
   }

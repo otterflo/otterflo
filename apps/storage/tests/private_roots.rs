@@ -325,11 +325,55 @@ async fn everyone_has_a_root_named_my_files_and_a_path_finds_their_own() {
 }
 
 #[tokio::test]
+async fn a_path_finds_a_persons_own_root_by_either_of_its_names() {
+    let app = TestApp::new().await;
+    let alex = my_files(&app).await;
+    let sam = my_files(&app).await;
+    let alex_token = app.token_for(alex, &["list", "read", "write"]);
+    let sam_token = app.token_for(sam, &["list", "read", "write"]);
+    for (token, root) in [(&alex_token, alex), (&sam_token, sam)] {
+        app.upload(token, root, "notes.md", Some("text/markdown"), b"mine\n")
+            .await;
+    }
+    // Alex's is renamed "Private" (the one-time rename); Sam's is still "My files".
+    let renamed = app
+        .internal(
+            Method::PATCH,
+            &format!("/internal/v1/workspaces/{}/roots/{alex}", app.workspace_id),
+            json!({ "name": "Private" }),
+        )
+        .await;
+    assert_eq!(renamed.status, StatusCode::OK, "{}", renamed.text());
+
+    for (token, root, name) in [
+        (&alex_token, alex, "Private"),
+        (&sam_token, sam, "My files"),
+    ] {
+        for path in [
+            "/My%20files/notes.md",
+            "/Private/notes.md",
+            "/private/notes.md",
+        ] {
+            let found = app.get(&format!("/v1/resolve?path={path}"), token).await;
+            assert_eq!(found.status, StatusCode::OK, "{path}: {}", found.text());
+            assert_eq!(found.json()["rootId"], root.to_string());
+            assert_eq!(found.json()["path"], format!("/{name}/notes.md"));
+        }
+    }
+    // The alias never reaches a team folder, nor someone else's root.
+    let every = app.token();
+    for path in ["/My%20files/notes.md", "/Private/notes.md"] {
+        let none = app.get(&format!("/v1/resolve?path={path}"), &every).await;
+        assert_eq!(none.status, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
 async fn a_team_folder_cant_take_a_name_kept_for_everyones_own_files() {
     let app = TestApp::new().await;
     my_files(&app).await;
     let uri = format!("/internal/v1/workspaces/{}/roots", app.workspace_id);
-    for name in ["My files", "my FILES", "From chats"] {
+    for name in ["My files", "my FILES", "Private", "PRIVATE", "From chats"] {
         let made = app
             .internal(Method::POST, &uri, json!({ "name": name }))
             .await;

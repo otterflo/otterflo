@@ -23,7 +23,7 @@ import { useToReview } from "@/features/runs/use-review";
 import { DesignIcon, FileIcon, TeamFolderSquare } from "../file-icon";
 import { FirstRun } from "../first-run";
 import { MyFilesSquare } from "../from-chats";
-import { isMyFilesRoot } from "../my-files";
+import { isMyFilesRoot, MY_FILES } from "../my-files";
 import { useTeamsByRoot } from "../use-teams";
 import { filesHomeQuery, markHomeSeen, type FilesHome as FilesHomeData, type HomeSuggestion } from "./api";
 import { CardPreview, type PreviewSource } from "./home-previews";
@@ -398,7 +398,7 @@ function ChangeRow({
   const forPerson = forWhom(row.actor, me);
   const others = othersText(row.others);
   const team = byRoot.get(first.rootId);
-  const where = whereText(first.path, team?.name ?? (isMyFilesRoot({ id: first.rootId, parentId: null }) ? "My files" : null));
+  const where = whereText(first.path, team?.name ?? (isMyFilesRoot({ id: first.rootId, parentId: null }) ? MY_FILES : null));
   const state = runStateView(row.run, me, reviewWaits);
   // The whole row opens its file with a click; the keyboard has the summary's button.
   const onRowClick = (event: MouseEvent) => {

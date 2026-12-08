@@ -484,7 +484,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
     const answer = await json(agent, 'start_helpers', { helpers: [{ title: 'Launch emails', instructions: 'Write them.', team: 'Engineering', scope: { write: ['/Engineering/emails'] } }] });
     await forget(alex, 'start_helpers');
     // The chat's own file, by its id: no other chat has it, whatever their titles.
-    const plan = `/My files/plans/Spring launch (${standing.chatId}).md`;
+    const plan = `/Private/plans/Spring launch (${standing.chatId}).md`;
     expect(answer.plan).toBe(plan);
     expect(answer.note).toContain(`Keep your plan in ${plan}`);
 
@@ -498,8 +498,8 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
       const read = (await call(agent, 'read_file', { path: plan })) as ToolResult;
       expect(read.content[1]?.text).toBe('# Spring launch\n\n- Emails: DEV agent\n');
       // Only that file of My files: the run reaches no other, the old title-only name included.
-      expect((await call(agent, 'read_file', { path: '/My files/notes.md' })).isError).toBe(true);
-      expect((await call(agent, 'read_file', { path: '/My files/plans/Spring launch.md' })).isError).toBe(true);
+      expect((await call(agent, 'read_file', { path: '/Private/notes.md' })).isError).toBe(true);
+      expect((await call(agent, 'read_file', { path: '/Private/plans/Spring launch.md' })).isError).toBe(true);
     } finally {
       await allow(alex, 'write_file');
     }
@@ -510,13 +510,13 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
 
   it("keeps a plan file to its own chat: a chat of the same title reads none of it, and its run that leads no agents, or a shared chat's lead, asks to write it", async () => {
     const first = (await alex.agent.get(`/v1/workspaces/${ws}/chats`).expect(200)).body.find((chat: Json) => chat.title === 'Spring launch' && chat.lead) as Json;
-    const firstPlan = `/My files/plans/Spring launch (${first.id}).md`;
+    const firstPlan = `/Private/plans/Spring launch (${first.id}).md`;
     // Another chat with the same title: its run reaches its own plan file, never the first chat's.
     const same = await startChatLead('Spring launch', 'What did the other chat plan?');
     const sameAgent = await agentOf(same.runId);
     expect((await call(sameAgent, 'read_file', { path: firstPlan })).isError).toBe(true);
     expect((await call(sameAgent, 'write_file', { path: firstPlan, content: 'Mine now.' })).isError).toBe(true);
-    const ownPlan = `/My files/plans/Spring launch (${same.chatId}).md`;
+    const ownPlan = `/Private/plans/Spring launch (${same.chatId}).md`;
     expect(ownPlan).not.toBe(firstPlan);
 
     await forget(alex, 'write_file');
@@ -535,7 +535,7 @@ describe("the agents' tools, decision cards and In flight (e2e)", () => {
       await allow(alex, 'start_helpers');
       await json(lead, 'start_helpers', { helpers: [{ title: 'Retro notes', instructions: 'Collect them.', team: 'Engineering', scope: { write: ['/Engineering/retro'] } }] });
       await forget(alex, 'start_helpers');
-      const sharedPlan = `/My files/plans/Launch retro (${shared.chatId}).md`;
+      const sharedPlan = `/Private/plans/Launch retro (${shared.chatId}).md`;
       const sharedWrite = call(lead, 'write_file', { path: sharedPlan, content: '# Retro\n' });
       const sharedCard = await eventually(async () => (await pending()).find((approval) => approval.runId === shared.runId && approval.tool === 'write_file'), 15_000);
       expect(sharedCard.input).toMatchObject({ path: sharedPlan });
