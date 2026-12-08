@@ -87,7 +87,7 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
     ));
 
   return (
-    <div role="tree" aria-label="Shared with you" className="flex flex-col">
+    <div role="tree" aria-label="Shared with you" className="flex flex-col px-2">
       {items.map((item) => {
         const node = getNode(state, item.nodeId);
         const role = node ? fileRole(node, state) : item.kind === "folder" ? "folder" : "file";
@@ -103,22 +103,25 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
               trailing={
                 <span className="flex items-center gap-0.5">
                   <SharerAvatar item={item} />
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${item.as}`} className="hidden group-hover/tree-row:inline-flex" />}
-                    >
-                      <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => opener.openNode(item.nodeId, { name: item.name })}>Open</DropdownMenuItem>
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => changes.remove.mutate(item.shareId, { onError: () => toast.error("Couldn't remove it. Try again.") })}
+                  {/* The ··· and its menu (portaled, but a React child here) don't open the row too. */}
+                  <span className="contents" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${item.as}`} className="hidden group-hover/tree-row:inline-flex" />}
                       >
-                        Remove from Shared with you
-                      </DropdownMenuItem>
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                        <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={() => opener.openNode(item.nodeId, { name: item.name })}>Open</DropdownMenuItem>
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => changes.remove.mutate(item.shareId, { onError: () => toast.error("Couldn't remove it. Try again.") })}
+                        >
+                          Remove from Shared with you
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  </span>
                 </span>
               }
             >
