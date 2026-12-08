@@ -182,7 +182,7 @@ describe('search (e2e)', () => {
 
     // Everything above is in the index.
     await finds(alex, 'zephyr', 'chat:Q4 review');
-    await finds(alex, 'approved', `task:/Finance/tasks/${financeTask} Close the books.md`);
+    await finds(alex, 'approved', `task:/Finance/Tasks/${financeTask} Close the books.md`);
     await finds(alex, 'campaign', 'file:/Marketing/brief.md');
   });
   afterAll(async () => {
@@ -196,26 +196,26 @@ describe('search (e2e)', () => {
       'file:/Finance/q4.md',
       'file:/General/budget-logo.png',
       'file:/Marketing/brief.md',
-      `task:/Finance/tasks/${financeTask} Close the books.md`,
-      `task:/Marketing/tasks/${marketingTask} Budget review.md`,
+      `task:/Finance/Tasks/${financeTask} Close the books.md`,
+      `task:/Marketing/Tasks/${marketingTask} Budget review.md`,
     ]);
     // Sam: General, Marketing, and the chat shared with him (his part of it).
     expect(found(await search(sam, 'budget'))).toEqual([
       'chat:Q4 review',
       'file:/General/budget-logo.png',
       'file:/Marketing/brief.md',
-      `task:/Marketing/tasks/${marketingTask} Budget review.md`,
+      `task:/Marketing/Tasks/${marketingTask} Budget review.md`,
     ]);
     // Reese: General and Finance; the comment finds its task. No chat is shared with her.
     const forReese = await search(reese, 'budget');
-    expect(found(forReese)).toEqual(['file:/Finance/q4.md', 'file:/General/budget-logo.png', `task:/Finance/tasks/${financeTask} Close the books.md`]);
+    expect(found(forReese)).toEqual(['file:/Finance/q4.md', 'file:/General/budget-logo.png', `task:/Finance/Tasks/${financeTask} Close the books.md`]);
     // Dana opens every folder, but chats aren't folders: none is shared with her.
     expect(found(await search(dana, 'budget')).filter((what) => what.startsWith('chat:'))).toEqual([]);
 
     // Words match as you type them, in any case, with punctuation tying pieces.
     expect(found(await search(reese, 'BUD'))).toEqual(found(forReese));
     expect(found(await search(alex, 'q4.md'))).toEqual(['file:/Finance/q4.md']);
-    expect(found(await search(alex, `${financeTask.toLowerCase()}`))).toEqual([`task:/Finance/tasks/${financeTask} Close the books.md`]);
+    expect(found(await search(alex, `${financeTask.toLowerCase()}`))).toEqual([`task:/Finance/Tasks/${financeTask} Close the books.md`]);
     // Every word must match.
     expect(found(await search(alex, 'budget campaign'))).toEqual(['file:/Marketing/brief.md']);
 
@@ -234,10 +234,10 @@ describe('search (e2e)', () => {
     // Kinds and teams.
     expect(found(await search(alex, 'budget', '&kind=task,chat'))).toEqual([
       'chat:Q4 review',
-      `task:/Finance/tasks/${financeTask} Close the books.md`,
-      `task:/Marketing/tasks/${marketingTask} Budget review.md`,
+      `task:/Finance/Tasks/${financeTask} Close the books.md`,
+      `task:/Marketing/Tasks/${marketingTask} Budget review.md`,
     ]);
-    expect(found(await search(sam, 'budget', `&team=${marketing.id}`))).toEqual(['file:/Marketing/brief.md', `task:/Marketing/tasks/${marketingTask} Budget review.md`]);
+    expect(found(await search(sam, 'budget', `&team=${marketing.id}`))).toEqual(['file:/Marketing/brief.md', `task:/Marketing/Tasks/${marketingTask} Budget review.md`]);
     expect((await search(sam, 'budget', `&team=${finance.id}`, 403)).error.code).toBe('forbidden');
     await search(sam, 'budget', '&team=00000000-0000-4000-8000-000000000000', 404);
     await search(sam, '!!!', '', 400);
@@ -332,13 +332,13 @@ describe('search (e2e)', () => {
     const tools = (await agent.listTools()).tools.map((tool) => tool.name);
     expect(tools).toEqual(expect.arrayContaining(['search', 'grep_files']));
     const result = json(await call(agent, 'search', { query: 'budget' }));
-    expect(result.results.map((r: Json) => r.path ?? r.kind).sort()).toEqual(['/Marketing/brief.md', `/Marketing/tasks/${marketingTask} Budget review.md`]);
+    expect(result.results.map((r: Json) => r.path ?? r.kind).sort()).toEqual([`/Marketing/Tasks/${marketingTask} Budget review.md`, '/Marketing/brief.md']);
     expect(result.results[0]).toMatchObject({ team: 'Marketing', snippet: expect.any(String) });
     expect(errorOf(await call(agent, 'search', { query: 'budget', team: 'Finance' }))).toMatch(/Marketing team only/);
     expect(json(await call(agent, 'search', { query: 'zephyr', kind: ['chat'] })).results).toEqual([]);
     // grep_files reads through the run's storage token: Marketing's folder alone.
     const grep = json(await call(agent, 'grep_files', { pattern: 'budget|forecast', ignoreCase: true }));
-    expect([...new Set(grep.matches.map((m: Json) => m.path))]).toEqual(['/Marketing/brief.md', `/Marketing/tasks/${marketingTask} Budget review.md`]);
+    expect([...new Set(grep.matches.map((m: Json) => m.path))]).toEqual(['/Marketing/brief.md', `/Marketing/Tasks/${marketingTask} Budget review.md`]);
     expect(t.storage.seenAccess.filter((access) => access.author.agent?.id === 'otterflo').at(-1)!.roots).toEqual({
       [marketing.rootId]: ['list', 'read', 'write'],
     });
@@ -354,8 +354,8 @@ describe('search (e2e)', () => {
     expect(chats.map((r: Json) => r.chatId)).toEqual([own]);
     expect(seen.results.map((r: Json) => r.path).filter(Boolean).sort()).toEqual([
       '/General/budget-logo.png',
+      `/Marketing/Tasks/${marketingTask} Budget review.md`,
       '/Marketing/brief.md',
-      `/Marketing/tasks/${marketingTask} Budget review.md`,
     ]);
     expect(JSON.stringify(seen)).not.toMatch(/Q4 review|Zephyr/);
     const grepAll = json(await call(helper, 'grep_files', { pattern: 'Revenue' }));

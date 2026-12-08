@@ -37,7 +37,7 @@ export class ProjectsController {
   @ApiOperation({
     summary: 'Create a project',
     description:
-      "Creates the folder /<Team>/projects/<Project>/ with project.md and an empty tasks/ folder, as the caller, and the team's projects/ folder when it isn't there yet. An existing folder in projects/ without a project.md becomes the project. `tasks` and `projects`, in any case, are the team's own folders, not project names (400).",
+      "Creates the folder /<Team>/Projects/<Project>/ with project.md and an empty Tasks/ folder, as the caller, and the team's Projects/ folder when it isn't there yet. An existing folder in Projects/ without a project.md becomes the project. `Tasks` and `Projects`, in any case, are the team's own folders, not project names (400).",
   })
   @ApiCreatedResponse({ type: ProjectDto })
   @ApiBadRequestResponse({ type: ErrorResponse })
@@ -58,7 +58,7 @@ export class ProjectsController {
   @Patch('projects/:projectId')
   @ApiOperation({
     summary: 'Change a project',
-    description: 'Renaming renames its folder, where it is; not to `tasks` or `projects` (400). The rest is saved in project.md.',
+    description: 'Renaming renames its folder, where it is; not to `Tasks` or `Projects` (400). The rest is saved in project.md.',
   })
   @ApiOkResponse({ type: ProjectDto })
   @ApiBadRequestResponse({ type: ErrorResponse })

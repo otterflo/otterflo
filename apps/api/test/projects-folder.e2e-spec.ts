@@ -2,6 +2,7 @@
 // projects/ folder, and projects made before move there once per workspace.
 import { Logger } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { FolderCaseRenameService } from '../src/tasks/services/folder-case-rename.service.js';
 import { ProjectsFolderMoveService } from '../src/tasks/services/projects-folder-move.service.js';
 import { PROJECTS_MOVER } from '../src/tasks/services/task-storage.js';
 import { linkWithKey, resetCloud, serverAdminEmail, signUpWith } from './setup/cloud.js';
@@ -87,7 +88,7 @@ describe('the projects folder (e2e)', () => {
     const made = await createProject(alex, ws, marketing.id, 'Brief');
     expect(made).toMatchObject({ path: '/Marketing/Projects/Brief', nodeId: brief });
     expect(nodeAt(ws, '/Marketing/Projects/Brief/notes.md')).toBeDefined();
-    expect(nodeAt(ws, '/Marketing/Projects/Brief/tasks')?.kind).toBe('folder');
+    expect(nodeAt(ws, '/Marketing/Projects/Brief/Tasks')?.kind).toBe('folder');
 
     // A file named projects leaves no room for the folder.
     await writeFile(alex, ws, sales.rootId, 'projects', 'Not a folder.\n');
@@ -131,19 +132,19 @@ describe('the projects folder (e2e)', () => {
       // Brief, whose name is taken in projects/ by a folder made since.
       brief = await createProject(alex, ws, marketing.id, 'Brief');
       await old(brief, marketing.rootId, '/Marketing/Brief');
-      await folder(alex, ws, nodeAt(ws, '/Marketing/projects')!.id, 'Brief');
+      await folder(alex, ws, nodeAt(ws, '/Marketing/Projects')!.id, 'Brief');
       // A folder without a project.md is no project: it stays.
       await folder(alex, ws, marketing.rootId, 'notes');
 
       // General: Ops, and no projects folder yet.
       ops = await createProject(alex, ws, general.id, 'Ops');
       await old(ops, general.rootId, '/General/Ops');
-      await storage(alex, ws, 'DELETE', `/v1/nodes/${nodeAt(ws, '/General/projects')!.id}`);
+      await storage(alex, ws, 'DELETE', `/v1/nodes/${nodeAt(ws, '/General/Projects')!.id}`);
 
       // Sales: Q3, and a file where its projects folder would go.
       q3 = await createProject(alex, ws, sales.id, 'Q3');
       await old(q3, sales.rootId, '/Sales/Q3');
-      await storage(alex, ws, 'DELETE', `/v1/nodes/${nodeAt(ws, '/Sales/projects')!.id}`);
+      await storage(alex, ws, 'DELETE', `/v1/nodes/${nodeAt(ws, '/Sales/Projects')!.id}`);
       await writeFile(alex, ws, sales.rootId, 'projects', 'Not a folder.\n');
 
       // Design: a project named Projects from before (it is the projects folder now), and Logo.
@@ -169,13 +170,13 @@ describe('the projects folder (e2e)', () => {
 
       expect(result).toMatchObject({ done: true, waiting: [] });
       expect(result!.moved.map(({ from, to }) => ({ from, to }))).toEqual([
-        { from: '/General/Ops', to: '/General/projects/Ops' },
+        { from: '/General/Ops', to: '/General/Projects/Ops' },
         { from: '/Design/Logo', to: '/Design/Projects/Logo' },
-        { from: '/Marketing/Spring launch', to: '/Marketing/projects/Spring launch' },
+        { from: '/Marketing/Spring launch', to: '/Marketing/Projects/Spring launch' },
       ]);
       expect(result!.kept).toEqual([
-        { path: '/Design/Projects', reason: "it is the team's projects folder itself" },
-        { path: '/Marketing/Brief', reason: '/Marketing/projects/Brief is taken' },
+        { path: '/Design/Projects', reason: "it is the team's Projects folder itself" },
+        { path: '/Marketing/Brief', reason: '/Marketing/Projects/Brief is taken' },
         {
           path: '/Sales/Q3',
           reason: '/Sales/projects is a file, so the team has no projects folder to hold its projects. Rename or move that file, then try again.',
@@ -183,30 +184,30 @@ describe('the projects folder (e2e)', () => {
       ]);
 
       // The same folder and files, by id, in projects/ (made for General); moved as Otterflo.
-      const moved = nodeAt(ws, '/Marketing/projects/Spring launch')!;
+      const moved = nodeAt(ws, '/Marketing/Projects/Spring launch')!;
       expect(moved.id).toBe(spring.nodeId);
-      expect(nodeAt(ws, '/Marketing/projects/Spring launch/project.md')!.id).toBe(before.file);
+      expect(nodeAt(ws, '/Marketing/Projects/Spring launch/project.md')!.id).toBe(before.file);
       expect(moved.updatedBy).toMatchObject({ userId: PROJECTS_MOVER.userId, name: 'Otterflo', agent: null });
       expect(nodeAt(ws, '/Marketing/Spring launch')).toBeUndefined();
-      expect(nodeAt(ws, '/General/projects')?.kind).toBe('folder');
-      expect(nodeAt(ws, '/General/projects/Ops')!.id).toBe(ops.nodeId);
+      expect(nodeAt(ws, '/General/Projects')?.kind).toBe('folder');
+      expect(nodeAt(ws, '/General/Projects/Ops')!.id).toBe(ops.nodeId);
 
       // The index followed at once: same project id, new path; same task IDs, new paths, same project.
-      expect(await projectOf(alex, spring.id)).toEqual({ ...before.spring, path: '/Marketing/projects/Spring launch' });
-      expect((await projectOf(alex, ops.id)).path).toBe('/General/projects/Ops');
+      expect(await projectOf(alex, spring.id)).toEqual({ ...before.spring, path: '/Marketing/Projects/Spring launch' });
+      expect((await projectOf(alex, ops.id)).path).toBe('/General/Projects/Ops');
       const after = await tasksOf(`?projectId=${spring.id}`);
       expect(after.map((task) => task.id)).toEqual(before.tasks.map((task) => task.id));
       for (const task of after) {
         expect(task.projectId).toBe(spring.id);
-        expect(task.path).toMatch(/^\/Marketing\/projects\/Spring launch\/tasks\//);
+        expect(task.path).toMatch(/^\/Marketing\/Projects\/Spring launch\/Tasks\//);
       }
       const first = (await alex.agent.get(`/v1/tasks/${taskIds[0]}?workspaceId=${ws}`).expect(200)).body;
-      expect(first).toMatchObject({ id: taskIds[0], projectId: spring.id, path: `/Marketing/projects/Spring launch/tasks/${taskIds[0]} Draft launch emails.md` });
+      expect(first).toMatchObject({ id: taskIds[0], projectId: spring.id, path: `/Marketing/Projects/Spring launch/Tasks/${taskIds[0]} Draft launch emails.md` });
       const activity = (await alex.agent.get(`/v1/tasks/${taskIds[0]}/activity?workspaceId=${ws}`).expect(200)).body as Json[];
       expect(activity.some((item) => item.type === 'comment' && item.comment.content === 'Thursday works best.')).toBe(true);
       // A new task in the project goes to its new folder.
       const next = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, projectId: spring.id, title: 'Book the venue' }).expect(201)).body;
-      expect(next.path).toBe(`/Marketing/projects/Spring launch/tasks/${next.id} Book the venue.md`);
+      expect(next.path).toBe(`/Marketing/Projects/Spring launch/Tasks/${next.id} Book the venue.md`);
 
       // What stayed, stayed, and still counts; the log says which, by workspace and path.
       expect((await projectOf(alex, brief.id)).path).toBe('/Marketing/Brief');
@@ -234,7 +235,7 @@ describe('the projects folder (e2e)', () => {
     it('runs once: a second run, or a pass over every workspace, changes nothing', async () => {
       const service = t.app.get(ProjectsFolderMoveService);
       // Even with the folder that took Brief's name out of the way, Brief stays: the move ran.
-      await storage(alex, ws, 'DELETE', `/v1/nodes/${nodeAt(ws, '/Marketing/projects/Brief')!.id}`);
+      await storage(alex, ws, 'DELETE', `/v1/nodes/${nodeAt(ws, '/Marketing/Projects/Brief')!.id}`);
       const nodes = snapshot(ws);
       const events = t.storage.workspaces.get(ws)!.seq;
 
@@ -357,31 +358,31 @@ describe('the projects folder (e2e)', () => {
       expect(result!.moved).toEqual([
         {
           from: '/Marketing/Spring launch',
-          to: '/Marketing/projects/Spring launch',
+          to: '/Marketing/Projects/Spring launch',
           followed: { secrets: 2, pluginAccess: 1, connectFlows: 0, routines: 1, taskFiles: 1, kept: [] },
         },
       ]);
 
       // Secrets in the folder and below it follow, in their own spelling below it; the others stay.
       expect(await secretPaths()).toEqual({
-        LAUNCH_TOKEN: '/Marketing/projects/Spring launch',
-        ASSETS_TOKEN: '/Marketing/projects/Spring launch/assets',
+        LAUNCH_TOKEN: '/Marketing/Projects/Spring launch',
+        ASSETS_TOKEN: '/Marketing/Projects/Spring launch/assets',
         SPRING_TOKEN: '/Marketing/Spring',
         TEAM_TOKEN: '/Marketing',
       });
       // The plugin account's folder entry follows.
       expect((await alex.agent.get(`/v1/plugins/accounts/${account.id}`).expect(200)).body.usedBy).toEqual([
-        { teamId: marketing.id, name: 'Marketing', folder: '/Marketing/projects/Spring launch' },
+        { teamId: marketing.id, name: 'Marketing', folder: '/Marketing/Projects/Spring launch' },
         { teamId: sales.id, name: 'Sales', folder: null },
       ]);
       // The routine's glob into Spring launch follows; the one that names no folder stays.
       expect((await alex.agent.get(`/v1/routines/${routine.id}`).expect(200)).body.triggers.map((trigger: Json) => trigger.path)).toEqual([
-        'projects/Spring launch/**/*.md',
+        'Projects/Spring launch/**/*.md',
         '**/*.csv',
       ]);
 
       // The task file's design line, and only it, changed: saved as Otterflo, and on the board at once.
-      const design = '/Marketing/projects/Spring launch/social-posts.design';
+      const design = '/Marketing/Projects/Spring launch/social-posts.design';
       expect(textAt(ws, designTask.path)).toBe(designBefore.replace('design: /Marketing/Spring launch/social-posts.design', `design: ${design}`));
       expect(nodeAt(ws, designTask.path)!.versions.at(-1)!.createdBy).toMatchObject({ userId: PROJECTS_MOVER.userId, name: 'Otterflo', agent: null });
       expect(await taskOf(designTask.id)).toMatchObject({ design, error: null });
@@ -390,7 +391,7 @@ describe('the projects folder (e2e)', () => {
 
       // Q4 stays until its run ends.
       expect((await projectOf(alex, q4.id)).path).toBe('/Sales/Q4');
-      expect(nodeAt(ws, '/Sales/projects/Q4')).toBeUndefined();
+      expect(nodeAt(ws, '/Sales/Projects/Q4')).toBeUndefined();
       const row = (await t.db.query(`SELECT done_at, lease_until, moved, following FROM project_folder_moves WHERE workspace_id = $1`, [ws])).rows[0];
       expect(row).toMatchObject({ done_at: null, lease_until: null, moved: 1, following: [] });
 
@@ -412,11 +413,11 @@ describe('the projects folder (e2e)', () => {
 
       const result = await service().moveWorkspace(ws);
       expect(result).toMatchObject({ done: true, waiting: [], kept: [] });
-      expect(result!.moved.map(({ from, to }) => ({ from, to }))).toEqual([{ from: '/Sales/Q4', to: '/Sales/projects/Q4' }]);
-      expect((await projectOf(alex, q4.id)).path).toBe('/Sales/projects/Q4');
-      expect(await taskOf(q4Task)).toMatchObject({ projectId: q4.id, path: expect.stringMatching(/^\/Sales\/projects\/Q4\/tasks\//) });
+      expect(result!.moved.map(({ from, to }) => ({ from, to }))).toEqual([{ from: '/Sales/Q4', to: '/Sales/Projects/Q4' }]);
+      expect((await projectOf(alex, q4.id)).path).toBe('/Sales/Projects/Q4');
+      expect(await taskOf(q4Task)).toMatchObject({ projectId: q4.id, path: expect.stringMatching(/^\/Sales\/Projects\/Q4\/Tasks\//) });
       // Marketing was moved already: nothing of it moved twice.
-      expect((await projectOf(alex, spring.id)).path).toBe('/Marketing/projects/Spring launch');
+      expect((await projectOf(alex, spring.id)).path).toBe('/Marketing/Projects/Spring launch');
       const row = (await t.db.query(`SELECT done_at, moved FROM project_folder_moves WHERE workspace_id = $1`, [ws])).rows[0];
       expect(row).toMatchObject({ done_at: expect.any(Date), moved: 2 });
       expect(await service().moveWorkspace(ws)).toBeNull();
@@ -435,21 +436,83 @@ describe('the projects folder (e2e)', () => {
       const winter = await createProject(alex, other, team2.id, 'Winter');
       await makeOld(alex, other, winter, team2.rootId, '/Marketing/Winter');
       const following = [
-        { nodeId: summer.nodeId, rootId: team2.rootId, from: '/Marketing/Summer', to: '/Marketing/projects/Summer' },
-        { nodeId: winter.nodeId, rootId: team2.rootId, from: '/Marketing/Winter', to: '/Marketing/projects/Winter' },
+        { nodeId: summer.nodeId, rootId: team2.rootId, from: '/Marketing/Summer', to: '/Marketing/Projects/Summer' },
+        { nodeId: winter.nodeId, rootId: team2.rootId, from: '/Marketing/Winter', to: '/Marketing/Projects/Winter' },
       ];
       await t.db.query(`INSERT INTO project_folder_moves (workspace_id, following) VALUES ($1, $2::jsonb)`, [other, JSON.stringify(following)]);
 
       const result = await service().moveWorkspace(other);
       expect(result).toMatchObject({ done: true, kept: [], waiting: [] });
       expect(result!.moved.map(({ from, to, followed }) => ({ from, to, secrets: followed.secrets }))).toEqual([
-        { from: '/Marketing/Summer', to: '/Marketing/projects/Summer', secrets: 1 },
-        { from: '/Marketing/Winter', to: '/Marketing/projects/Winter', secrets: 0 },
+        { from: '/Marketing/Summer', to: '/Marketing/Projects/Summer', secrets: 1 },
+        { from: '/Marketing/Winter', to: '/Marketing/Projects/Winter', secrets: 0 },
       ]);
       const secrets = (await alex.agent.get(`/v1/workspaces/${other}/secrets`).expect(200)).body as Json[];
-      expect(secrets.map((secret) => secret.scope.path)).toEqual(['/Marketing/projects/Summer']);
-      expect((await projectOf(alex, winter.id)).path).toBe('/Marketing/projects/Winter');
+      expect(secrets.map((secret) => secret.scope.path)).toEqual(['/Marketing/Projects/Summer']);
+      expect((await projectOf(alex, winter.id)).path).toBe('/Marketing/Projects/Winter');
       expect((await t.db.query(`SELECT following FROM project_folder_moves WHERE workspace_id = $1`, [other])).rows[0].following).toEqual([]);
+    });
+  });
+
+  describe('the one-time rename of tasks and projects folders to Tasks and Projects', () => {
+    const renamer = () => t.app.get(FolderCaseRenameService);
+
+    it("capitalizes a team's folders and its projects' tasks folders once, after the projects' move, keeping ids, tasks and the index", async () => {
+      const alex = await t.signUp('Alex Morgan');
+      const ws = (await t.createWorkspace(alex.agent, 'Acme lower')).id;
+      const marketing = await team(alex, ws, 'Marketing');
+      const spring = await createProject(alex, ws, marketing.id, 'Spring launch');
+      const taskId = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, projectId: spring.id, title: 'Draft launch emails' }).expect(201))
+        .body.id as string;
+      const own = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Plan the quarter' }).expect(201)).body.id as string;
+      // As folders were named before 2026-12-08.
+      for (const [path, name] of [
+        ['/Marketing/Projects/Spring launch/Tasks', 'tasks'],
+        ['/Marketing/Projects', 'projects'],
+        ['/Marketing/Tasks', 'tasks'],
+      ] as const) {
+        await storage(alex, ws, 'PATCH', `/v1/nodes/${nodeAt(ws, path)!.id}`, { json: { name } });
+      }
+      // A plain folder named tasks elsewhere is no team's nor project's: it keeps its name.
+      const notes = await folder(alex, ws, marketing.rootId, 'Notes');
+      const elsewhere = await folder(alex, ws, notes, 'tasks');
+      const pathOfTask = async (id: string) => (await alex.agent.get(`/v1/tasks/${id}?workspaceId=${ws}`).expect(200)).body.path as string;
+      await eventually(async () => ((await pathOfTask(taskId)).startsWith('/Marketing/projects/Spring launch/tasks/') ? true : undefined));
+
+      // Waits while its projects' move hasn't run.
+      await t.db.query(`INSERT INTO project_folder_moves (workspace_id) VALUES ($1)`, [ws]);
+      await t.db.query(`INSERT INTO folder_case_renames (workspace_id) VALUES ($1)`, [ws]);
+      expect(await renamer().renameWorkspace(ws)).toBeNull();
+      await t.db.query(`UPDATE project_folder_moves SET done_at = now() WHERE workspace_id = $1`, [ws]);
+
+      const result = await renamer().renameWorkspace(ws);
+      expect(result).toMatchObject({ done: true, kept: [], waiting: [] });
+      expect(result!.renamed.map((each) => each.to)).toEqual(['/Marketing/projects/Spring launch/Tasks', '/Marketing/Projects', '/Marketing/Tasks']);
+      expect(nodeAt(ws, '/Marketing/Projects/Spring launch/Tasks')).toBeDefined();
+      expect(nodeAt(ws, '/Marketing/Tasks')).toBeDefined();
+      expect(nodeAt(ws, '/Marketing/Notes/tasks')!.id).toBe(elsewhere);
+      // Every renamed by Otterflo, ids kept.
+      expect(nodeAt(ws, '/Marketing/Projects')!.updatedBy).toMatchObject({ userId: PROJECTS_MOVER.userId });
+      // The index has the new spelling, and both tasks are where they were.
+      expect((await pathOfTask(taskId)).startsWith('/Marketing/Projects/Spring launch/Tasks/')).toBe(true);
+      expect((await pathOfTask(own)).startsWith('/Marketing/Tasks/')).toBe(true);
+      expect((await projectOf(alex, spring.id)).path).toBe('/Marketing/Projects/Spring launch');
+
+      // Once: done, and a second run finds nothing to do.
+      expect((await t.db.query(`SELECT done_at, renamed FROM folder_case_renames WHERE workspace_id = $1`, [ws])).rows[0]).toMatchObject({ renamed: 3 });
+      expect(await renamer().renameWorkspace(ws)).toBeNull();
+    });
+
+    it('creates the folders capitalized in a new workspace, and never renames one made after the release', async () => {
+      const alex = await t.signUp('Alex Morgan');
+      const ws = (await t.createWorkspace(alex.agent, 'Acme new')).id;
+      const marketing = await team(alex, ws, 'Marketing');
+      const spring = await createProject(alex, ws, marketing.id, 'Spring launch');
+      expect(spring.path).toBe('/Marketing/Projects/Spring launch');
+      expect(nodeAt(ws, '/Marketing/Projects/Spring launch/Tasks')).toBeDefined();
+      await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Plan the quarter' }).expect(201);
+      expect(nodeAt(ws, '/Marketing/Tasks')).toBeDefined();
+      expect(await renamer().renameWorkspace(ws)).toBeNull();
     });
   });
 });

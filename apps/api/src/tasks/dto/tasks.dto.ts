@@ -42,13 +42,13 @@ const IsRank = () =>
     },
   });
 
-/** A design's workspace path, such as /Marketing/projects/Spring launch/Social posts. */
+/** A design's workspace path, such as /Marketing/Projects/Spring launch/Social posts. */
 const IsDesignPath = () =>
   ValidateBy({
     name: 'isDesignPath',
     validator: {
       validate: (value) => isDesignPath(value),
-      defaultMessage: buildMessage((each) => `${each}$property must be the path of a design's folder, such as /Marketing/projects/Spring launch/Social posts`),
+      defaultMessage: buildMessage((each) => `${each}$property must be the path of a design's folder, such as /Marketing/Projects/Spring launch/Social posts`),
     },
   });
 
@@ -114,7 +114,7 @@ export class CreateTaskDto {
   @Matches(new RegExp(REVIEWER_PATTERN), { message: REVIEWER_MESSAGE })
   reviewer?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: 'The design the task tracks: its folder\'s path.' })
+  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/Projects/Spring launch/Social posts', description: 'The design the task tracks: its folder\'s path.' })
   @IsOptional()
   @IsDesignPath()
   design?: string | null;
@@ -172,7 +172,7 @@ export class UpdateTaskDto {
   @Matches(new RegExp(REVIEWER_PATTERN), { message: REVIEWER_MESSAGE })
   reviewer?: string | null;
 
-  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: "A design folder's path; null clears it." })
+  @ApiPropertyOptional({ type: String, nullable: true, example: '/Marketing/Projects/Spring launch/Social posts', description: "A design folder's path; null clears it." })
   @IsOptional()
   @IsDesignPath()
   design?: string | null;
@@ -274,7 +274,7 @@ export class RepairTaskDto {
 }
 
 export class CheckTaskDto {
-  @ApiProperty({ example: '/Marketing/tasks/MKT-12 Draft launch emails.md', maxLength: 4096, description: 'Where the file would be.' })
+  @ApiProperty({ example: '/Marketing/Tasks/MKT-12 Draft launch emails.md', maxLength: 4096, description: 'Where the file would be.' })
   @IsString()
   @Length(1, 4096)
   path: string;
@@ -449,7 +449,7 @@ export class TaskSummaryDto {
   @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
   due: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts', description: 'The design the task tracks.' })
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Projects/Spring launch/Social posts', description: 'The design the task tracks.' })
   design: string | null;
 
   @ApiProperty({
@@ -475,7 +475,7 @@ export class TaskSummaryDto {
   @ApiProperty({ type: String, format: 'uuid', nullable: true })
   projectId: string | null;
 
-  @ApiProperty({ example: '/Marketing/projects/Spring launch/tasks/MKT-12 Draft launch emails.md' })
+  @ApiProperty({ example: '/Marketing/Projects/Spring launch/Tasks/MKT-12 Draft launch emails.md' })
   path: string;
 
   @ApiProperty({ format: 'uuid', description: 'The task file in the storage service.' })
@@ -636,7 +636,7 @@ export class CheckedFieldsDto {
   @ApiProperty({ type: String, nullable: true, example: '2026-12-04' })
   due: string | null;
 
-  @ApiProperty({ type: String, nullable: true, example: '/Marketing/projects/Spring launch/Social posts' })
+  @ApiProperty({ type: String, nullable: true, example: '/Marketing/Projects/Spring launch/Social posts' })
   design: string | null;
 
   @ApiProperty({ type: String, nullable: true, example: 'DEV-12', description: 'The parent task: the task whose run started this one\'s agent.' })

@@ -12,7 +12,14 @@ describe('the projects folder (contracts/tasks-api.md, "The projects folder")', 
   it('keeps tasks and projects, in any case, out of project names', () => {
     for (const name of ['tasks', 'Tasks', 'projects', 'PROJECTS', ' Projects ']) expect(isReservedProjectName(name)).toBe(true);
     for (const name of ['Spring launch', 'project', 'my projects', 'tasks list']) expect(isReservedProjectName(name)).toBe(false);
-    expect(reservedProjectNameMessage(' Projects ')).toBe(`"Projects" isn't a project name: tasks and projects are the team's own folders. Pick another name.`);
+    expect(reservedProjectNameMessage(' Projects ')).toBe(`"Projects" isn't a project name: Tasks and Projects are the team's own folders. Pick another name.`);
+  });
+
+  it('reads Tasks and Projects in either case: folders from before 2026-12-08 are lower case until renamed', () => {
+    expect(isTaskPath('/Marketing/Tasks/MKT-1 Plan.md')).toBe(true);
+    expect(isTaskPath('/Marketing/tasks/MKT-1 Plan.md')).toBe(true);
+    expect(isTaskPath('/Marketing/Projects/Spring launch/Tasks/MKT-2 Draft.md')).toBe(true);
+    expect(isProjectFilePath('/Marketing/Projects/Spring launch/project.md')).toBe(true);
   });
 
   it('reads a project.md anywhere in a team folder, in projects/ or not', () => {

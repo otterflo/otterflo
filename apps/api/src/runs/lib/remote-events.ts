@@ -40,7 +40,7 @@ export function eventFingerprint(event: Pick<RemoteEvent, 'type' | 'data'>): str
 /** The run the events are for: a task run's folder keeps its changed files. */
 export interface RemoteRun {
   kind: 'chat' | 'task';
-  /** The task run's folder, such as "/Marketing/projects/Spring launch"; null for chat runs, or when unknown. */
+  /** The task run's folder, such as "/Marketing/Projects/Spring launch"; null for chat runs, or when unknown. */
   folder: string | null;
   /** A run on its person's own Mac: their Claude plan, so its usage costs the workspace nothing. */
   mac?: boolean;

@@ -170,7 +170,7 @@ export class TaskStorageService {
 
 /**
  * A storage failure as a contract error for REST. `what` names the thing, as in
- * "/Marketing/projects/Spring launch".
+ * "/Marketing/Projects/Spring launch".
  */
 export function storageProblem(error: unknown, what: string): unknown {
   if (!(error instanceof StorageError)) return error;

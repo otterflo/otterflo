@@ -745,13 +745,17 @@ impl Mirror {
             if item.path != held_path {
                 let from = self.local(&held_path);
                 let to = self.local(&item.path);
-                if from.symlink_metadata().is_ok() && to.symlink_metadata().is_err() {
+                // A rename that only changes letter case (`tasks` to `Tasks`): on a disk that
+                // ignores case, `to` is `from` itself, and the rename still goes ahead.
+                if from.symlink_metadata().is_ok()
+                    && (to.symlink_metadata().is_err() || same_entry(&from, &to))
+                {
                     modes::open_for_writes(&self.root, &from);
                     modes::open_for_writes(&self.root, &to);
                     if let Some(parent) = to.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
-                    std::fs::rename(&from, &to)?;
+                    rename_entry(&from, &to)?;
                     report
                         .moved_local
                         .push((held_path.clone(), item.path.clone()));
@@ -1426,6 +1430,47 @@ impl Look for FolderLook {
 }
 
 /// `/Marketing/plan.md` for `<root>/Marketing/plan.md`; none outside the root or not UTF-8.
+/// Whether `from` and `to` differ only in letter case and open the same entry: a disk that
+/// ignores case (APFS, as most Macs have it) sees one name where Otterflo renamed it.
+fn same_entry(from: &Path, to: &Path) -> bool {
+    let (Some(a), Some(b)) = (from.to_str(), to.to_str()) else {
+        return false;
+    };
+    if a == b || a.to_lowercase() != b.to_lowercase() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (from.symlink_metadata(), to.symlink_metadata()) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Renames `from` to `to`. A rename only in letter case on a disk that ignores case goes in two
+/// steps, through a hidden name beside it, so the new spelling is what the folder shows; a
+/// second step that fails puts the old name back.
+fn rename_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !same_entry(from, to) {
+        return std::fs::rename(from, to);
+    }
+    let name = to
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = from.with_file_name(format!(".{name}.otterflo-case-{}", std::process::id()));
+    std::fs::rename(from, &temp)?;
+    std::fs::rename(&temp, to).inspect_err(|_| {
+        let _ = std::fs::rename(&temp, from);
+    })
+}
+
 fn storage_path(root: &Path, path: &Path) -> Option<String> {
     let inside = path.strip_prefix(root).ok()?;
     let parts: Vec<&str> = inside
@@ -1566,6 +1611,30 @@ fn scan_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rename_only_in_letter_case_takes_on_any_disk() {
+        let root = crate::test_dir().join(format!(
+            "otterflo-sync-case-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("Marketing/tasks")).unwrap();
+        std::fs::write(root.join("Marketing/tasks/MKT-1 Plan.md"), b"x").unwrap();
+        let (from, to) = (root.join("Marketing/tasks"), root.join("Marketing/Tasks"));
+        rename_entry(&from, &to).unwrap();
+        let names: Vec<String> = std::fs::read_dir(root.join("Marketing"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Tasks"]);
+        assert!(root.join("Marketing/Tasks/MKT-1 Plan.md").is_file());
+        // Two different names are never the same entry.
+        assert!(!same_entry(
+            &root.join("Marketing/Tasks"),
+            &root.join("Marketing/Todo")
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn paths() {

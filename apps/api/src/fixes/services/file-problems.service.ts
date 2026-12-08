@@ -62,9 +62,9 @@ export class FileProblemsService {
     try {
       path = normalizePath(rawPath);
     } catch (error) {
-      throw invalid(error instanceof ToolError ? error.message : 'path must be a workspace path, such as /Marketing/tasks/MKT-12.md.');
+      throw invalid(error instanceof ToolError ? error.message : 'path must be a workspace path, such as /Marketing/Tasks/MKT-12.md.');
     }
-    if (path === '/') throw invalid('path must be a file, such as /Marketing/tasks/MKT-12.md.');
+    if (path === '/') throw invalid('path must be a file, such as /Marketing/Tasks/MKT-12.md.');
     const { token, roots } = await this.storageAccess.issue(actor, workspaceId);
     const session = this.storage.withToken(token);
     try {
