@@ -42,7 +42,7 @@ import { useLeadingInset, WindowControlsSlot, windowDragRegion } from "@/shell/w
 export function NoAccessHeader({ notFound }: { notFound: boolean }) {
   const inset = useLeadingInset();
   return (
-    <header {...windowDragRegion()} className="flex h-8 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
+    <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-1.5 border-b border-border pr-1.5 pl-4" style={inset ? { paddingLeft: inset } : undefined}>
       <HugeiconsIcon icon={notFound ? MessageMultiple01Icon : LockKeyIcon} strokeWidth={2} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       <h2 className="truncate text-sm font-medium text-muted-foreground">{notFound ? "A chat that isn't here" : "A chat you can't open"}</h2>
       <span className="flex-1" />

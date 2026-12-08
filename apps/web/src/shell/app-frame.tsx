@@ -15,17 +15,14 @@ import { authClient } from "@/lib/auth/auth-client";
 import { at } from "@/lib/links";
 import { isBoolean, isNumber, useStoredState } from "@/lib/local-storage";
 import { WorkspaceStorageProvider } from "@/lib/storage/workspace-storage";
-import { DesktopAccountMenu } from "@/features/desktop/account-menu";
-import { isDesktop } from "@/features/desktop/bridge";
 import { RunningActivityItem } from "@/features/runs/running-popover";
-import { AccountMenu } from "./account-menu";
 import { activeActivityId } from "./activity";
 import { AppLinksProvider } from "./app-links";
 import { ActivityBar } from "./activity-bar";
 import { CommandPalette } from "./command-palette";
 import { CommandPaletteContext, type CommandPaletteControls } from "./command-palette-state";
 import { HelpMenu } from "./help-menu";
-import { SidePanelFooter } from "./side-panel-footer";
+import { ShellFooter } from "./side-panel-footer";
 import { useRegisterSidePanel, type PanelControl } from "./layout-store";
 import { CurrentActivityContext } from "./open-item";
 import { activities, commandSources, slots, statusItems } from "./registry";
@@ -157,9 +154,9 @@ function WorkspaceFrame({ me, workspace }: { me: Me; workspace: WorkspaceSummary
 }
 
 /**
- * The shell (W04): the activity bar, the open activity's side panel with its footer (the
- * workspace menu, statuses and help), and its main view, from the window's top to its bottom
- * (there's no title bar or status bar). ⌘B, or clicking the open activity
+ * The shell (W04): the activity bar and the open activity's side panel over one footer row
+ * across both (the workspace menu, statuses and help), and the main view, from the window's top
+ * to its bottom (there's no title bar or status bar). ⌘B, or clicking the open activity
  * again, hides and shows the side panel. Its right edge drags to resize it (one width for every
  * activity, kept on this device); a double-click puts it back to 280px (wide enough for file names
  * at 14px).
@@ -173,8 +170,7 @@ export function ShellLayout() {
   const [storedWidth, setStoredWidth] = useStoredState("otterflo.shell.side-panel-width", SIDE_PANEL_WIDTH.default, isNumber);
   const sidePanelWidth = clampSidePanelWidth(storedWidth);
   const toggleSidePanel = useCallback(() => setSidePanelOpen((open) => !open), [setSidePanelOpen]);
-  // The side panel's button (W78), for activities with a side panel: at the right of its header,
-  // or at the top of the activity bar while it's hidden.
+  // The side panel's button (W78), for activities with a side panel: at the top of the activity bar.
   const sidePanelControl = useMemo<PanelControl | null>(
     () => (SidePanel ? { id: "side", label: "Side panel", place: "side", open: sidePanelOpen, toggle: toggleSidePanel, shortcut: "mod+b" } : null),
     [Boolean(SidePanel), sidePanelOpen, toggleSidePanel],
@@ -185,48 +181,51 @@ export function ShellLayout() {
   return (
     <SidebarProvider open={sidePanelOpen} onOpenChange={setSidePanelOpen} className="min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1">
-        <ActivityBar
-          activities={activities}
-          activeId={activeId}
-          onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
-          showSidePanel={sidePanelControl && !sidePanelControl.open ? sidePanelControl : null}
-          footer={
-            <>
-              {/* Every agent at work and every change waiting for Keep (features/runs). */}
-              <RunningActivityItem />
-              {/* The side panel's footer has these while it shows; with it hidden, they're here. */}
-              {sidePanelShown ? null : (
+        {/* The left column: the activity bar and the side panel, over one footer row across both. */}
+        <div className="flex min-h-0 shrink-0 flex-col bg-sidebar">
+          <div className="flex min-h-0 flex-1">
+            <ActivityBar
+              activities={activities}
+              activeId={activeId}
+              onToggleSidePanel={() => setSidePanelOpen((open) => !open)}
+              sidePanel={sidePanelControl}
+              footer={
                 <>
-                  {statusItems.map((Item, index) => (
-                    <Item key={index} />
-                  ))}
-                  <HelpMenu />
-                  {/* In the Otterflo app: every signed-in account (D11). */}
-                  {isDesktop() ? <DesktopAccountMenu /> : <AccountMenu />}
+                  {/* Every agent at work and every change waiting for Keep (features/runs). */}
+                  <RunningActivityItem />
+                  {/* The footer row has these at its right while the side panel shows; with it hidden, they're here. */}
+                  {sidePanelShown ? null : (
+                    <>
+                      {statusItems.map((Item, index) => (
+                        <Item key={index} />
+                      ))}
+                      <HelpMenu />
+                    </>
+                  )}
                 </>
-              )}
-            </>
-          }
-        />
-        {SidePanel && sidePanelOpen ? (
-          <>
-            <aside
-              aria-label={active.label}
-              className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
-              style={{ width: sidePanelWidth }}
-            >
-              <SidePanel />
-              <SidePanelFooter statusItems={statusItems} />
-            </aside>
-            <ResizeHandle
-              label="Resize the side panel"
-              value={sidePanelWidth}
-              min={SIDE_PANEL_WIDTH.min}
-              max={SIDE_PANEL_WIDTH.max}
-              onResize={(delta) => setStoredWidth((previous) => clampSidePanelWidth(clampSidePanelWidth(previous) + delta))}
-              onReset={() => setStoredWidth(SIDE_PANEL_WIDTH.default)}
+              }
             />
-          </>
+            {SidePanel && sidePanelOpen ? (
+              <aside
+                aria-label={active.label}
+                className="flex shrink-0 flex-col bg-sidebar text-sidebar-foreground"
+                style={{ width: sidePanelWidth }}
+              >
+                <SidePanel />
+              </aside>
+            ) : null}
+          </div>
+          <ShellFooter expanded={sidePanelShown} statusItems={statusItems} />
+        </div>
+        {sidePanelShown ? (
+          <ResizeHandle
+            label="Resize the side panel"
+            value={sidePanelWidth}
+            min={SIDE_PANEL_WIDTH.min}
+            max={SIDE_PANEL_WIDTH.max}
+            onResize={(delta) => setStoredWidth((previous) => clampSidePanelWidth(clampSidePanelWidth(previous) + delta))}
+            onReset={() => setStoredWidth(SIDE_PANEL_WIDTH.default)}
+          />
         ) : null}
         <main className="flex min-w-0 flex-1 flex-col">
           {/* With the side panel hidden, the page's top row is beside the activity bar (and the Mac's traffic lights). */}

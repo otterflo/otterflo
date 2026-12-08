@@ -35,7 +35,7 @@ import type { FeedbackKind } from "@/features/feedback/api";
 import { FeedbackDialog } from "@/features/feedback/feedback-dialog";
 
 /*
- * The ? (Paper "Web app · Account and help", W76), at the right of the side panel's footer, or at
+ * The ? (Paper "Web app · Account and help", W76), at the right of the footer row, or at
  * the bottom of the activity bar while the side panel is hidden: keyboard shortcuts, links out
  * (the user guide, and the Mac app in a browser), and the app's version. No dot on it: the app
  * has no "something new for you" signal yet.

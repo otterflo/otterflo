@@ -5,7 +5,7 @@ import { useSyncActivity } from "./runtime/workspace-runtime";
 import { StatusIcon } from "./status-icon";
 
 /*
- * The status items (W04), now in the side panel's footer, left of help, or at the bottom of the
+ * The status items (W04), now in the footer row, left of help, or at the bottom of the
  * activity bar while the side panel is hidden (2026-12-08: there's no status bar). Each is a
  * small icon with its words in the tooltip, and renders nothing when it has nothing to say: all
  * files synced shows nothing at all.

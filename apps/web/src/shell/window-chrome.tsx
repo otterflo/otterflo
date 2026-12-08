@@ -49,10 +49,10 @@ export function hasTrafficLights(): boolean {
 
 /**
  * The Mac's traffic lights (apps/desktop/src-tauri/src/windows.rs): three 12 px buttons 8 apart,
- * 14 px from the window's left edge, centered on the 32 px top row. They end 66 px in; a header
+ * 14 px from the window's left edge, centered on the 40 px top row. They end 66 px in; a header
  * keeps 12 px clear of them, so its text starts 78 px in.
  */
-export const TRAFFIC_LIGHTS = { left: 14, end: 66, clear: 78, centerY: 16 } as const;
+export const TRAFFIC_LIGHTS = { left: 14, end: 66, clear: 78, centerY: 20 } as const;
 
 /** The activity bar's width (./activity-bar.tsx). */
 export const ACTIVITY_BAR_WIDTH = 60;
@@ -116,13 +116,13 @@ export function WindowControlsSlot() {
 
 /**
  * The top row of a page that has no header of its own (Home, the Guide, a teamspace): nothing in
- * a browser, where the page starts at the top; a 32 px drag region in the Otterflo app, holding
+ * a browser, where the page starts at the top; a 40 px drag region in the Otterflo app, holding
  * the window's buttons at the right on Windows and Linux.
  */
 export function WindowDragRow({ className }: { className?: string }) {
   if (windowChrome() === "browser") return null;
   return (
-    <div {...windowDragRegion()} className={cn("flex h-8 shrink-0 items-center justify-end bg-background pr-1.5 select-none", className)}>
+    <div {...windowDragRegion()} className={cn("flex h-10 shrink-0 items-center justify-end bg-background pr-1.5 select-none", className)}>
       <WindowControlsSlot />
     </div>
   );

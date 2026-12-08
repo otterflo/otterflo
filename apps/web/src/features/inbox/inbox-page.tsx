@@ -253,7 +253,7 @@ export function InboxPage() {
 
   return (
     <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header {...windowDragRegion()} className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <h1 className="text-sm font-semibold">Inbox</h1>
         <span className="flex-1 truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
         <WindowControlsSlot />

@@ -53,7 +53,7 @@ If someone at your company already has a workspace that people on your email dom
 
 ## Finding your way around
 
-The bar on the left has eight places, in this order. The one you're in is tinted blue, and clicking it again hides or shows its side panel, as ⌘B and the button at the right of the side panel's header do. There's no bar across the top or the bottom: the search button at the top of the side panel, or ⌘K, searches files, chats and people from anywhere, and your workspace's name at the bottom of the side panel opens the workspace menu (switch workspace, settings, your account).
+The bar on the left has eight places, in this order. The one you're in is tinted blue, and clicking it again hides or shows its side panel, as ⌘B and the panel button at the top of the bar do. There's no bar across the top or the bottom: the search button at the top of the side panel, or ⌘K, searches files, chats and people from anywhere, and your workspace's name at the bottom left opens the workspace menu (switch workspace, settings, your account).
 
 | Place | What's there |
 |---|---|

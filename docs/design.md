@@ -16,7 +16,7 @@ One blue runs the product: buttons, links, selection and agents. Navy ink on whi
 | Muted text | `--muted-foreground` | `#5B6478` | Secondary text and metadata (5.9:1 on white) |
 | Primary | `--primary` | `#1559E8` | Buttons, links (`--link`), the selected tab, selection outlines, agents. White text on it is 5.8:1 |
 | Primary hover | `--primary-hover` | `#0F4BCB` | Hover and keyboard focus on filled controls |
-| Tint | `--tint` | `#EAF1FE` with `--tint-foreground` `#1559E8` | Selected rows and the open activity |
+| Tint | `--tint` | `#EAF1FE` with `--tint-foreground` `#1559E8` (`--selected-foreground` on selected rows) | Selected rows and the open activity |
 | Electric blue | `--otterflo-blue` | `#1F6BFF` | Brand moments only, never a control |
 
 Status colors stay as they were: destructive `#C10007`, success `#15803D`, warning `#A16207` (always with a warning-triangle icon) and the Important violet `--important` `#6D28D9`.
@@ -44,7 +44,7 @@ Dark mode is a navy ground with the same roles:
 | Primary | `#1F6BFF` with white text | Filled buttons and controls |
 | Primary hover and focus | `#3D80FF` | One shade lighter |
 | Link | `#7FA6FF` | Links, blue text, and the halftone sea's dots |
-| Tint | `#15306A` with `#A9C4FF` text | Selected rows |
+| Tint | `#15306A` with the foreground `#F2F4F8` on it (`--selected-foreground`; no blue text in dark) | Selected and current rows, the open activity, the side panel's New |
 | Important | `#C4B5FD` | The Important callout's label and icon |
 | Destructive | `#FA695C` | Warm red for text and icons |
 
@@ -157,7 +157,7 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 | Where | Drawing |
 |---|---|
 | 24px wide and up | The whole mark |
-| Activity bar, 17–23px | Whole-pixel cut, no mouth |
+| 17–23px | Whole-pixel cut, no mouth |
 | 16px and below | Whole-pixel cut, no mouth, no whiskers |
 | App icon tile | White mark on the brand blend: 70% of the tile, 80% below 48px, 86% without whiskers below 24px (the favicon) |
 | macOS menu bar | Template image, 16pt tall |
@@ -172,7 +172,7 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 
 Labels are sentence case in Inter. No uppercase, letter-spaced or monospace labels.
 
-Selection never changes weight. A selected row, tab, menu item or activity shows it with color and its background (blue text on the tint, or a check); its text keeps the weight it has when not selected, so nothing shifts when the selection moves.
+Selection never changes weight. A selected row, tab, menu item or activity shows it with color and its background (blue text on the tint in light, the foreground on the tint in dark, or a check); its text keeps the weight it has when not selected, so nothing shifts when the selection moves.
 
 ## Sizes and density
 
@@ -205,9 +205,9 @@ The product UI follows Notion's proportions: 14px body text, 13px for what's sec
 | Menu and select item | 30px | 14px | 6px |
 | Side panel | 280px by default (people resize it, 200–480) | | |
 | Table and list row | 34–36px | 14px | |
-| Top row (side panel header, chat header; no title bar) | 32px | | |
-| Tab bar | 32px | | |
-| Side panel footer (workspace menu, statuses, help; no status bar) | 44px | 13px | |
+| Top row (side panel header, chat header, tab bar, page headers; no title bar) | 40px | | |
+| Tab bar (tabs 34px, 6px below its top, 8px in, 2px apart, rounded tops 8; the open tab a card in the content's color with a hairline on its top and sides) | 40px | | 8px top |
+| Footer row across the activity bar and side panel (workspace menu, statuses, help; no status bar) | 44px | 13px | |
 | Activity bar | 60px wide, 52px items, 24px icons over 10px names | | 10px |
 
 ### Mobile (iOS)

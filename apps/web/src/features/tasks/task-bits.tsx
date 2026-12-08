@@ -49,10 +49,10 @@ export function TaskTeamSquare({
   return <TeamFolderSquare team={team} size={size} className={className} />;
 }
 
-/** The page header (W13–W20): 44 high, breadcrumb or title at the left, actions at the right. It moves the window in the Otterflo app. */
+/** The page header (W13–W20): 40 high, as every pane's top row, breadcrumb or title at the left, actions at the right. It moves the window in the Otterflo app. */
 export function PageHeader({ children, actions, className }: { children: ReactNode; actions?: ReactNode; className?: string }) {
   return (
-    <header {...windowDragRegion()} className={cn("flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
+    <header {...windowDragRegion()} className={cn("flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4", className)}>
       <div className="flex min-w-0 flex-1 items-center gap-1.5">{children}</div>
       {actions}
       <WindowControlsSlot />

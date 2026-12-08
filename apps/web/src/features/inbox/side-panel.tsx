@@ -69,7 +69,7 @@ export function InboxSidePanel() {
       >
         <HugeiconsIcon icon={icon} strokeWidth={1.5} />
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {count !== null ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-active/menu-button:text-tint-foreground">{count}</span> : null}
+        {count !== null ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-active/menu-button:text-selected-foreground">{count}</span> : null}
       </SidebarMenuButton>
     </SidebarMenuItem>
   );

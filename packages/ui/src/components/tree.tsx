@@ -16,9 +16,11 @@ import { HalftoneSea } from "@otterflo/ui/components/halftone-sea"
 
 /*
  * File tree rows (Paper board 05, File tree rows; W04): 30 high, radius 6, 16px per level.
- * Fixed slots: chevron, icon, name, one trailing signal. Team folders are medium, files regular.
- * The selected row is the blue tint with blue text and icon, at the weight it has unselected
- * (docs/design.md, "Type"); hover fills gray.
+ * Fixed slots: chevron, icon, name, then the trailing signal or meta at the right edge (the same
+ * edge on every row, with hover actions laid over it). Team folders are medium, files regular.
+ * The selected row is the blue tint with blue text and icon in light, the foreground in dark
+ * (`selected-foreground`: no blue text in dark), at the weight it has unselected (docs/design.md,
+ * "Type"); hover fills gray.
  */
 
 /** The tree: rows stacked 1px apart. */
@@ -48,8 +50,17 @@ type TreeRowProps = useRender.ComponentProps<"div"> & {
   strong?: boolean
   /** The 16px icon: a team square, a tool tile or a file icon. */
   icon?: React.ReactNode
-  /** One signal at the right: `TreeAgentDot`, `TreeAgentWorking`, `TreeSyncing` or `TreeReadOnly`. */
+  /**
+   * What the row says at its right end: one signal (`TreeAgentDot`, `TreeAgentWorking`,
+   * `TreeSyncing`, `TreeReadOnly`) or a short meta (a teamspace's name, a sharer's avatar). Every
+   * row's trailing ends at the same right edge, and takes no room when there's none.
+   */
   trailing?: React.ReactNode
+  /**
+   * Buttons that show on hover or keyboard focus (···, open): laid over the trailing slot at the
+   * right edge, which fades out under them, so they take no room and nothing moves.
+   */
+  actions?: React.ReactNode
   /** Who else has the file open (the live view's tiny faces), before the trailing signal. */
   presence?: React.ReactNode
   /** Called when the chevron is clicked. Without it, the chevron is only drawn. */
@@ -65,6 +76,7 @@ function TreeRow({
   strong = false,
   icon,
   trailing,
+  actions,
   presence,
   onToggle,
   children,
@@ -94,7 +106,7 @@ function TreeRow({
           "group/tree-row flex h-[30px] min-w-0 shrink-0 cursor-default items-center gap-1.5 rounded-sm pr-1.5 text-sm text-sidebar-foreground outline-none select-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
           strong && "font-medium",
           selected &&
-            "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover [--folder-fill:var(--tint-hover)] [&_[data-slot=tree-icon]>svg]:text-tint-foreground",
+            "bg-tint text-selected-foreground hover:bg-tint focus-visible:bg-tint-hover [--folder-fill:var(--tint-hover)] [&_[data-slot=tree-icon]>svg:not([class*='text-'])]:text-selected-foreground",
           dropTarget && "bg-tint hover:bg-tint",
           className
         ),
@@ -131,9 +143,34 @@ function TreeRow({
                 {presence}
               </span>
             ) : null}
-            <span data-slot="tree-trailing" className="flex w-4 shrink-0 items-center justify-center">
-              {trailing}
-            </span>
+            {trailing || actions ? (
+              <span data-slot="tree-end" className="relative flex shrink-0 items-center justify-end">
+                {trailing ? (
+                  <span
+                    data-slot="tree-trailing"
+                    className={cn(
+                      "flex min-w-0 items-center justify-end",
+                      actions &&
+                        "group-focus-within/tree-row:opacity-0 group-hover/tree-row:opacity-0 group-has-[[data-slot=tree-actions]_[aria-expanded=true]]/tree-row:opacity-0"
+                    )}
+                  >
+                    {trailing}
+                  </span>
+                ) : null}
+                {actions ? (
+                  <span
+                    data-slot="tree-actions"
+                    className={cn(
+                      "pointer-events-none absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-[4px] pl-1 opacity-0 group-focus-within/tree-row:pointer-events-auto group-focus-within/tree-row:opacity-100 group-hover/tree-row:pointer-events-auto group-hover/tree-row:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100",
+                      // Over the end of a long name: in the row's own hover or selected color.
+                      selected ? "bg-tint" : "bg-sidebar-accent"
+                    )}
+                  >
+                    {actions}
+                  </span>
+                ) : null}
+              </span>
+            ) : null}
           </>
         ),
       },

@@ -7,15 +7,15 @@ import { ShellSlotsContext } from "./slots";
 import { WorkspaceAvatar } from "./workspace-avatar";
 
 /*
- * Where the workspace menu opens from (2026-12-08): the side panel's footer while the side panel
- * shows (the workspace's square, its name and ⌄), else the square alone at the bottom of the
- * activity bar. Both open the same menu: switch workspace, settings, account, sign out, and the
+ * Where the workspace menu opens from (2026-12-08): the shell's footer row. While the side panel
+ * shows, one button with the workspace's square (centered under the activity bar's icons), its
+ * name and ⌄; else the square alone in the activity bar's 60 px column. Both open the same menu: switch workspace, settings, account, sign out, and the
  * workspace's own items (`slots.workspaceMenuItems`: Refresh files, Layout).
  */
 
 export type WorkspaceMenuPlace = "footer" | "bar";
 
-/** Where the menu opens: upward from the footer, to the right of the activity bar's square. */
+/** Where the menu opens: upward from the wide button, to the right of the square alone. */
 export function workspaceMenuPosition(place: WorkspaceMenuPlace) {
   return place === "footer" ? ({ side: "top", align: "start", sideOffset: 6 } as const) : ({ side: "right", align: "end", sideOffset: 8 } as const);
 }
@@ -26,9 +26,11 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
     return (
       <DropdownMenuTrigger
         aria-label={label}
-        className="flex h-7 min-w-0 items-center gap-1.5 rounded-md pr-1 pl-1 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+        // 6 around the 24px square (top, bottom and left) and 10 after ⌄; the row is 12 in, so the
+        // square's center is 30 in, under the activity bar's icons.
+        className="flex h-9 min-w-0 items-center gap-2.5 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
       >
-        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />
+        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
         <span className="min-w-0 truncate">{workspace.name}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
@@ -40,11 +42,11 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
         render={
           <DropdownMenuTrigger
             aria-label={label}
-            className="flex size-8 items-center justify-center rounded-md transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+            // 6 around the 24px square on every side.
+            className="flex size-9 items-center justify-center rounded-lg transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
           />
         }
       >
-        {/* 24px in the bar's 32px slot, beside its 22px icons, with the same gray on hover. */}
         <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
       </TooltipTrigger>
       <TooltipContent side="right">{workspace.name}</TooltipContent>

@@ -256,7 +256,7 @@ function PinnedRow({
       aria-current={selected ? "page" : undefined}
       selected={selected}
       tabIndex={0}
-      className={cn(strong && !selected && "text-primary [&_[data-slot=tree-icon]>svg]:text-primary")}
+      className={cn(strong && !selected && "text-primary dark:text-foreground [&_[data-slot=tree-icon]>svg]:text-primary dark:[&_[data-slot=tree-icon]>svg]:text-foreground")}
       icon={<HugeiconsIcon icon={icon} strokeWidth={1.5} aria-hidden />}
       onClick={onOpen}
       onKeyDown={(event) => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentType } from "react";
+import type { ComponentType } from "react";
 import { cn } from "@otterflo/ui/lib/utils";
 import { DesktopAccountMenu } from "@/features/desktop/account-menu";
 import { isDesktop } from "@/features/desktop/bridge";
@@ -6,62 +6,34 @@ import { AccountMenu } from "./account-menu";
 import { HelpMenu } from "./help-menu";
 
 /**
- * The side panel's footer (2026-12-08, in place of the status bar): a 44 row with the workspace
- * menu at the left (the workspace's square, its name and ⌄), then the statuses that have something
- * to say (sync while it isn't all synced, the app's conflicts and Claude Code's changes, who's
- * here) and help at the right. A hairline on top only while the panel's list runs on under it.
+ * The shell's footer (2026-12-08, in place of the status bar): one 44 row across the bottom of
+ * the activity bar and the side panel, under one hairline, as wide as they are (it follows the
+ * side panel's width as it's dragged).
+ *
+ * - With the side panel shown: the workspace menu's button at the left, its square centered in
+ *   the activity bar's 60 px column, the name and ⌄ running on into the side panel; then the
+ *   statuses that have something to say (sync while it isn't all synced, the app's conflicts and
+ *   Claude Code's changes, who's here) and help at the side panel's right edge.
+ * - With it hidden (or an activity without one): only the 60 px column with the workspace's
+ *   square; the statuses and help stack above it in the activity bar.
+ *
  * It isn't a drag region in the Otterflo app.
  */
-export function SidePanelFooter({ statusItems }: { statusItems: readonly ComponentType[] }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const underneath = useScrolledUnder(ref);
+export function ShellFooter({ expanded, statusItems }: { expanded: boolean; statusItems: readonly ComponentType[] }) {
+  const place = expanded ? "footer" : "bar";
   return (
-    <div ref={ref} className={cn("mt-auto flex h-11 shrink-0 items-center gap-0.5 border-t px-2", underneath ? "border-border" : "border-transparent")}>
-      <div className="flex min-w-0 flex-1">{isDesktop() ? <DesktopAccountMenu place="footer" /> : <AccountMenu place="footer" />}</div>
-      <div className="flex shrink-0 items-center gap-0.5">
-        {statusItems.map((Item, index) => (
-          <Item key={index} />
-        ))}
-      </div>
-      <HelpMenu place="footer" />
+    <div className={cn("flex h-11 shrink-0 items-center border-t border-border bg-sidebar", expanded ? "gap-0.5 pr-2 pl-3" : "w-[60px] justify-center border-r")}>
+      <div className={cn("flex min-w-0", expanded && "flex-1")}>{isDesktop() ? <DesktopAccountMenu place={place} /> : <AccountMenu place={place} />}</div>
+      {expanded ? (
+        <>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {statusItems.map((Item, index) => (
+              <Item key={index} />
+            ))}
+          </div>
+          <HelpMenu place="footer" />
+        </>
+      ) : null}
     </div>
   );
-}
-
-/** Whether the side panel's scrolling list (the footer's sibling) has more under the footer. */
-function useScrolledUnder(ref: React.RefObject<HTMLElement | null>): boolean {
-  const [under, setUnder] = useState(false);
-  useEffect(() => {
-    const panel = ref.current?.parentElement;
-    if (!panel) return;
-    let list: HTMLElement | null = null;
-    const check = () => setUnder(list ? list.scrollTop + list.clientHeight < list.scrollHeight - 1 : false);
-    const resize = new ResizeObserver(check);
-    const watch = () => {
-      const next = panel.querySelector<HTMLElement>("[data-sidebar=content]");
-      if (next === list) return;
-      list?.removeEventListener("scroll", check);
-      if (list) resize.unobserve(list);
-      list = next;
-      list?.addEventListener("scroll", check, { passive: true });
-      if (list) {
-        resize.observe(list);
-        if (list.firstElementChild) resize.observe(list.firstElementChild);
-      }
-      check();
-    };
-    // The panel's content changes with the activity, and its rows load later.
-    const mutations = new MutationObserver(() => {
-      watch();
-      check();
-    });
-    mutations.observe(panel, { childList: true, subtree: true });
-    watch();
-    return () => {
-      mutations.disconnect();
-      resize.disconnect();
-      list?.removeEventListener("scroll", check);
-    };
-  }, [ref]);
-  return under;
 }

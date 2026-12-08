@@ -8,7 +8,7 @@ import { agentSubject, personSubject } from "./presence-model";
 import { WhosHere } from "./whos-here";
 
 /*
- * "3 here" (W143), in the side panel's footer (or the activity bar's bottom while the side panel
+ * "3 here" (W143), in the footer row (or the activity bar's bottom while the side panel
  * is hidden): everyone else in the workspace now, people and agents, as tiny faces, with the count
  * in the tooltip; it opens who's here. Nothing while you're alone, or while live is off. While
  * live reconnects: a plain spinner, never the sea.

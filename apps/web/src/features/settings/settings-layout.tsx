@@ -142,7 +142,7 @@ export function SettingsLayout() {
         className="flex w-60 shrink-0 flex-col gap-px overflow-y-auto border-r border-border bg-sidebar px-2 pt-2.5 pb-4 text-sidebar-foreground"
       >
         {/* In the Mac app the traffic lights sit at the top left, on a row that moves the window. */}
-        {hasTrafficLights() ? <div {...windowDragRegion()} aria-hidden className="-mx-2 -mt-2.5 mb-1 h-8 shrink-0" /> : null}
+        {hasTrafficLights() ? <div {...windowDragRegion()} aria-hidden className="-mx-2 -mt-2.5 mb-1 h-10 shrink-0" /> : null}
         <Link
           {...at.home()}
           className="flex h-[30px] shrink-0 items-center gap-2 rounded-sm pr-2 pl-1.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-sidebar-accent hover:text-foreground focus-visible:bg-sidebar-accent focus-visible:text-foreground"
@@ -180,7 +180,7 @@ export function SettingsLayout() {
 
 /** A navigation row's look; the open page (`data-status="active"`) is blue on the tint. */
 export const SETTINGS_NAV_ROW =
-  "group/nav flex h-[30px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-tint-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover";
+  "group/nav flex h-[30px] shrink-0 items-center gap-2.5 rounded-sm px-2 text-sm text-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent data-[status=active]:bg-tint data-[status=active]:text-selected-foreground data-[status=active]:hover:bg-tint data-[status=active]:focus-visible:bg-tint-hover";
 
 /** A 30 row: a 16px muted icon and 14px text; the open page is blue on the tint. */
 function NavLink({ item, count }: { item: NavItem; count?: number }) {
@@ -195,11 +195,11 @@ function NavLink({ item, count }: { item: NavItem; count?: number }) {
           icon={item.icon}
           strokeWidth={1.5}
           aria-hidden
-          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-tint-foreground"
+          className="size-4 shrink-0 text-muted-foreground group-data-[status=active]/nav:text-selected-foreground"
         />
       )}
       <span className="min-w-0 flex-1 truncate">{item.label}</span>
-      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-tint-foreground">{count}</span> : null}
+      {count ? <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-data-[status=active]/nav:text-selected-foreground">{count}</span> : null}
     </Link>
   );
 }

@@ -35,9 +35,9 @@ import { WorkspaceMenuItems, WorkspaceMenuTrigger, workspaceMenuPosition, type W
 /*
  * The workspace menu (Paper "Web app · Account and help", W75, W77b): one menu for switching
  * workspaces, the workspace's own settings and items (Refresh files, Layout), and the person's
- * account, settings, theme and sign out. It opens from the side panel's footer (the square, the
- * name and ⌄), or from the square at the bottom of the activity bar while the side panel is
- * hidden (./workspace-menu-trigger.tsx).
+ * account, settings, theme and sign out. It opens from the footer row under the activity bar and
+ * the side panel: the square, the name and ⌄, or the square alone while the side panel is hidden
+ * (./workspace-menu-trigger.tsx).
  */
 
 const MODES = [

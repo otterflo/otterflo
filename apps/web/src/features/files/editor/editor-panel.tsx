@@ -90,7 +90,7 @@ function defaultMode(kind: FileKind, reviewing: boolean): "preview" | "edit" {
 }
 
 /**
- * The editor panel (W04, W05): file tabs on a 32px bar (the window's top, which moves the window
+ * The editor panel (W04, W05): file tabs on a 40px bar (the window's top, which moves the window
  * in the Otterflo app, with the panel's show and hide buttons), the file's place in its team folder,
  * then the file itself. History opens as a drawer at the right. While an agent's changes wait
  * for review, the Keep / Rewind bar floats over the bottom; its keys work anywhere in the panel.
@@ -172,7 +172,7 @@ export function EditorPanel({
               chatPanel ? (
                 <PanelToggle control={chatPanel} />
               ) : (
-                <PanelButton label="Show the chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
+                <PanelButton label="Show chat" icon={ArrowShrink02Icon} onClick={onToggleMaximize} />
               )
             ) : (
               <PanelButton label="Swap sides" icon={ArrowDataTransferHorizontalIcon} pressed={swapped} onClick={onSwap} />

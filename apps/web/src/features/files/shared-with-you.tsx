@@ -100,14 +100,13 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
               expanded={folder ? expanded.has(item.nodeId) : undefined}
               onToggle={() => toggle(item.nodeId)}
               onClick={() => (folder ? toggle(item.nodeId) : opener.openNode(item.nodeId, { name: item.name }))}
-              trailing={
-                <span className="flex items-center gap-0.5">
-                  <SharerAvatar item={item} />
-                  {/* The ··· and its menu (portaled, but a React child here) don't open the row too. */}
-                  <span className="contents" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
+              trailing={<SharerAvatar item={item} />}
+              actions={
+                // The ··· and its menu (portaled, but a React child here) don't open the row too.
+                <span className="contents" onClick={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                     <DropdownMenu>
                       <DropdownMenuTrigger
-                        render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${item.as}`} className="hidden group-hover/tree-row:inline-flex" />}
+                        render={<Button variant="ghost" size="icon-sm" aria-label={`More for ${item.as}`} className="size-5" />}
                       >
                         <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} />
                       </DropdownMenuTrigger>
@@ -121,7 +120,6 @@ export function SharedWithYouRows({ items }: { items: readonly SharedWithMe[] })
                         </DropdownMenuItem>
                       </DropdownMenuContent>
                     </DropdownMenu>
-                  </span>
                 </span>
               }
             >
