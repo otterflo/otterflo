@@ -14,6 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
 import { RadioGroup, RadioGroupItem } from "@otterflo/ui/components/radio-group";
+import { Skeleton } from "@otterflo/ui/components/skeleton";
 import { toast } from "@otterflo/ui/components/sonner";
 import { CheckmarkCircle02Icon, DashedLineCircleIcon, HugeiconsIcon, MoreHorizontalIcon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -30,8 +31,9 @@ import type { CatalogEntry, TeamPlugin, TeamPluginMode, TeamPluginNudge } from "
  * A teamspace's Plugins (contracts/plugins.md, "Teamspace plugins"; Paper "Teamspace plugins ·
  * Sales"): each provider the team uses, `shared` (one workspace account) or `each_person` (every
  * member's own), with the caller's own status, who connected, and the rules; a nudge for each
- * each-person provider the caller hasn't connected. The teamspace page (the pages stream's) mounts
- * `TeamspacePlugins` at its `#plugins`; it is self-contained.
+ * each-person provider the caller hasn't connected. The teamspace page (features/home) mounts
+ * `TeamspacePlugins` where its `#plugins` is: the nudges, then the Plugins section. Sizes follow the
+ * page's (17px section titles, 15px card names), as on the board.
  */
 
 export function TeamspacePlugins({ teamId, teamName }: { teamId: string; teamName: string }) {
@@ -56,54 +58,70 @@ export function TeamspacePlugins({ teamId, teamName }: { teamId: string; teamNam
   const change = (provider: string, mode: TeamPluginMode) =>
     setMode.mutate({ provider, mode }, { onError: () => toast.error(`Couldn't change how ${teamName} uses it. Try again.`) });
 
+  const plugins = data?.plugins ?? [];
+  const nudges = (data?.nudges ?? []).filter((nudge) => !isSnoozed(workspace.id, nudge));
+
   return (
-    <section id="plugins" aria-label="Plugins" className="flex min-w-0 flex-col gap-3">
-      {(data?.nudges ?? [])
-        .filter((nudge) => !isSnoozed(workspace.id, nudge))
-        .map((nudge) => (
-          <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => connectOwn(nudge.provider)} />
-        ))}
-      <header className="flex items-baseline gap-2">
-        <h2 className="text-base font-semibold text-foreground">Plugins</h2>
-        <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">Only {teamName} can use these. Agents in other teamspaces can't.</p>
-        {data?.canManage ? (
-          <Button variant="link" size="sm" className="h-auto p-0" onClick={() => setAdding(true)}>
-            Add a plugin
-          </Button>
-        ) : null}
-      </header>
-      {data && !data.plugins.length ? <p className="text-xs text-muted-foreground">{teamName} uses no plugins yet.</p> : null}
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(260px,1fr))] gap-3">
-        {(data?.plugins ?? []).map((plugin) => (
-          <TeamPluginCard
-            key={plugin.provider}
-            plugin={plugin}
-            teamName={teamName}
-            canManage={!!data?.canManage}
-            onConnect={() => (plugin.mode === "each_person" ? connectOwn(plugin.provider) : connectShared(plugin.provider))}
-            onMode={(mode) => change(plugin.provider, mode)}
-            onRemove={() => remove.mutate(plugin.provider, { onError: () => toast.error(`Couldn't remove it from ${teamName}. Try again.`) })}
-          />
-        ))}
-      </div>
-      <AddPluginDialog
-        open={adding}
-        teamName={teamName}
-        entries={(catalog.data?.entries ?? []).filter((entry) => entry.kind === "account" && !data?.plugins.some((plugin) => plugin.provider === entry.provider))}
-        onClose={() => setAdding(false)}
-        onAdd={(provider, mode) => {
-          setAdding(false);
-          setMode.mutate(
-            { provider, mode },
-            {
-              onSuccess: () => (mode === "shared" ? connectShared(provider) : undefined),
-              onError: () => toast.error(`Couldn't add it to ${teamName}. Try again.`),
-            },
-          );
-        }}
-      />
-      {dialogs}
-    </section>
+    <>
+      {nudges.length ? (
+        <div className="flex flex-col gap-3">
+          {nudges.map((nudge) => (
+            <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => connectOwn(nudge.provider)} />
+          ))}
+        </div>
+      ) : null}
+      <section id="plugins" aria-labelledby="teamspace-plugins" className="flex min-w-0 scroll-mt-6 flex-col gap-3.5">
+        <header className="flex min-h-6 items-center gap-2.5">
+          <h2 id="teamspace-plugins" className="text-[17px] leading-6 font-semibold text-foreground">
+            Plugins
+          </h2>
+          <p className="min-w-0 flex-1 truncate text-[13px] text-muted-foreground">Only {teamName} can use these. Agents in other teamspaces can't.</p>
+          {data?.canManage ? (
+            <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={() => setAdding(true)}>
+              Add a plugin
+            </Button>
+          ) : null}
+        </header>
+        {team.isPending ? (
+          <Skeleton className="h-[148px] rounded-xl" />
+        ) : !plugins.length ? (
+          <p className="rounded-xl border border-dashed border-border px-4 py-5 text-[13px] text-muted-foreground">
+            {data?.canManage ? `No plugins in ${teamName} yet. Add one so its agents can use it.` : `No plugins in ${teamName} yet. An owner or admin adds them.`}
+          </p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
+            {plugins.map((plugin) => (
+              <TeamPluginCard
+                key={plugin.provider}
+                plugin={plugin}
+                teamName={teamName}
+                canManage={!!data?.canManage}
+                onConnect={() => (plugin.mode === "each_person" ? connectOwn(plugin.provider) : connectShared(plugin.provider))}
+                onMode={(mode) => change(plugin.provider, mode)}
+                onRemove={() => remove.mutate(plugin.provider, { onError: () => toast.error(`Couldn't remove it from ${teamName}. Try again.`) })}
+              />
+            ))}
+          </ul>
+        )}
+        <AddPluginDialog
+          open={adding}
+          teamName={teamName}
+          entries={(catalog.data?.entries ?? []).filter((entry) => entry.kind === "account" && !plugins.some((plugin) => plugin.provider === entry.provider))}
+          onClose={() => setAdding(false)}
+          onAdd={(provider, mode) => {
+            setAdding(false);
+            setMode.mutate(
+              { provider, mode },
+              {
+                onSuccess: () => (mode === "shared" ? connectShared(provider) : undefined),
+                onError: () => toast.error(`Couldn't add it to ${teamName}. Try again.`),
+              },
+            );
+          }}
+        />
+        {dialogs}
+      </section>
+    </>
   );
 }
 
@@ -114,17 +132,14 @@ export function PluginNudge({ nudge, onConnect }: { nudge: TeamPluginNudge; onCo
   if (hidden) return null;
   const words = nudgeWords(nudge);
   return (
-    <div role="status" className="flex items-center gap-3 rounded-lg border border-border bg-sidebar px-4 py-3">
-      <ProviderTile provider={nudge.provider} name={nudge.providerName} size={28} />
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-foreground">{words.title}</p>
-        <p className="text-xs text-muted-foreground">{words.body}</p>
+    <div role="status" className="flex items-center gap-3.5 rounded-xl border border-border bg-sidebar px-4 py-3">
+      <ProviderTile provider={nudge.provider} name={nudge.providerName} size={32} />
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p className="truncate text-sm font-semibold text-foreground">{words.title}</p>
+        <p className="text-[13px] leading-[19px] text-muted-foreground">{words.body}</p>
       </div>
-      <Button size="sm" onClick={onConnect}>
-        Connect {nudge.providerName}
-      </Button>
+      <Button onClick={onConnect}>Connect {nudge.providerName}</Button>
       <Button
-        size="sm"
         variant="ghost"
         onClick={() => {
           snoozeNudge(workspace.id, nudge);
@@ -156,10 +171,10 @@ function TeamPluginCard({
   const you = plugin.yourStatus;
   const shared = plugin.accounts[0] ?? null;
   return (
-    <article className={cn("flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-background p-4", !plugin.available && "opacity-60")}>
+    <li className={cn("flex min-w-0 flex-col gap-3 rounded-xl border border-border bg-background p-4", !plugin.available && "opacity-60")}>
       <div className="flex items-center gap-2.5">
         <ProviderTile provider={plugin.provider} name={plugin.providerName} size={28} />
-        <h3 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{plugin.providerName}</h3>
+        <h3 className="min-w-0 flex-1 truncate text-[15px] leading-5 font-semibold text-foreground">{plugin.providerName}</h3>
         <Badge variant={each ? "secondary" : "tint"}>{MODE_LABEL[plugin.mode]}</Badge>
         {canManage ? (
           <DropdownMenu>
@@ -180,37 +195,38 @@ function TeamPluginCard({
         ) : null}
       </div>
       {each ? (
-        <p className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
+        <p className="flex min-w-0 items-center gap-1.5 text-[13px] leading-[19px] text-foreground">
           {you?.status === "connected" ? (
             <>
-              <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-3 shrink-0 text-success" />
+              <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-3.5 shrink-0 text-success" />
               <span className="truncate">You: {you.handle}</span>
             </>
           ) : (
             <>
-              <HugeiconsIcon icon={DashedLineCircleIcon} strokeWidth={2} className="size-3 shrink-0 text-muted-foreground" />
+              <HugeiconsIcon icon={DashedLineCircleIcon} strokeWidth={2} className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="truncate text-muted-foreground">You: {you?.status === "needs_reconnect" ? `${you.handle} needs reconnecting` : "not connected"}</span>
               <span aria-hidden className="text-muted-foreground">·</span>
-              <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onConnect} disabled={!plugin.available}>
+              <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={onConnect} disabled={!plugin.available}>
                 {you?.status === "needs_reconnect" ? "Reconnect" : "Connect"}
               </Button>
             </>
           )}
         </p>
       ) : shared ? (
-        <p className="flex min-w-0 items-center gap-1.5 text-xs text-foreground">
-          <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-3 shrink-0 text-success" />
+        <p className="flex min-w-0 items-center gap-1.5 text-[13px] leading-[19px] text-foreground">
+          <HugeiconsIcon icon={CheckmarkCircle02Icon} strokeWidth={2} className="size-3.5 shrink-0 text-success" />
           <span className="truncate">
             {shared.handle} · {placeLine(teamName, shared.folder)}
+            {plugin.accounts.length > 1 ? ` and ${plugin.accounts.length - 1} more` : ""}
           </span>
         </p>
       ) : (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <p className="flex items-center gap-1.5 text-[13px] leading-[19px] text-muted-foreground">
           No account yet
           {canManage ? (
             <>
               <span aria-hidden>·</span>
-              <Button variant="link" size="sm" className="h-auto p-0 text-xs" onClick={onConnect} disabled={!plugin.available}>
+              <Button variant="link" size="sm" className="h-auto p-0 text-[13px]" onClick={onConnect} disabled={!plugin.available}>
                 Connect one for {teamName}
               </Button>
             </>
@@ -237,9 +253,11 @@ function TeamPluginCard({
           </Avatar>
           <span className="truncate">Connected by {plugin.connectedBy.name}</span>
         </div>
-      ) : null}
+      ) : (
+        <p className="truncate text-xs text-muted-foreground">Shared with everyone in {teamName}</p>
+      )}
       <p className="text-xs text-muted-foreground">{plugin.available ? ruleSummary(plugin.rules) : "Not available on this server now"}</p>
-    </article>
+    </li>
   );
 }
 

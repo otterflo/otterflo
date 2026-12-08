@@ -1,8 +1,12 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import type { Team } from "@/lib/api/types";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
+import { teamPluginsQuery } from "@/features/plugins/api";
+import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
+import type { TeamPlugins } from "@/features/plugins/types";
 import type { InboxItem } from "@/features/inbox/use-inbox";
 import { AskHero } from "./hero";
-import { PluginCards, PluginNudges } from "./plugin-cards";
-import { parseTeamPlugins } from "./team-plugins";
 import { TeamspacesSection } from "./teamspaces-section";
 import { WaitingSection } from "./waiting-section";
 import { waitingCards } from "./waiting";
@@ -91,26 +95,65 @@ export function HomeTopSample() {
   );
 }
 
-const SALES_PLUGINS = parseTeamPlugins(
-  {
-    teamId: "t-sales",
-    memberCount: 5,
-    canManage: true,
-    plugins: [
-      { provider: "hubspot", providerName: "HubSpot", mode: "each_person", yourStatus: { status: "connected", accountId: "a", handle: "alex@acme.example" }, connectedCount: 4, memberCount: 5, connectedMembers: [{ userId: "1", name: "Alex Morgan" }, { userId: "2", name: "Sam Taylor" }, { userId: "3", name: "Dana Brooks" }, { userId: "4", name: "Jordan Carter" }], rules: { reads: "allowed", changes: { ability: "change", label: "changes", rule: "ask" }, readOnly: false } },
-      { provider: "gmail", providerName: "Gmail", mode: "each_person", yourStatus: { status: "not_connected", accountId: null, handle: null }, connectedCount: 3, memberCount: 5, connectedMembers: [{ userId: "2", name: "Sam Taylor" }, { userId: "3", name: "Dana Brooks" }, { userId: "5", name: "Casey Foster" }], rules: { reads: "allowed", changes: { ability: "send", label: "sending", rule: "ask" }, readOnly: false } },
-      { provider: "google-analytics", providerName: "Google Analytics", mode: "shared", accounts: [{ id: "g", handle: "acme.example", status: "connected", folder: null, connectedBy: { userId: "3", name: "Dana Brooks" } }], connectedBy: { userId: "3", name: "Dana Brooks" }, rules: { reads: "allowed", changes: null, readOnly: true } },
-    ],
-    nudges: [{ provider: "gmail", providerName: "Gmail", teamId: "t-sales", teamName: "Sales" }],
-  },
-  "t-sales",
-);
+const person = (userId: string, name: string) => ({ userId, name });
+const ALEX = person("1", "Alex Morgan");
+const SAM = person("2", "Sam Taylor");
+const DANA = person("3", "Dana Brooks");
+const JORDAN = person("4", "Jordan Carter");
+const CASEY = person("5", "Casey Foster");
+const eachPerson = { group: "email" as const, accounts: [], connectedBy: null, setBy: DANA, setAt: null, available: true, memberCount: 5 };
 
+const SALES_PLUGINS: TeamPlugins = {
+  teamId: "t-sales",
+  memberCount: 5,
+  canManage: true,
+  plugins: [
+    {
+      ...eachPerson,
+      provider: "hubspot",
+      providerName: "HubSpot",
+      group: "more",
+      mode: "each_person",
+      yourStatus: { status: "connected", accountId: "a", handle: "alex@acme.example" },
+      connectedCount: 4,
+      connectedMembers: [ALEX, SAM, DANA, JORDAN],
+      rules: { reads: "allowed", changes: { ability: "change", label: "changes", rule: "ask" }, readOnly: false },
+    },
+    {
+      ...eachPerson,
+      provider: "gmail",
+      providerName: "Gmail",
+      mode: "each_person",
+      yourStatus: { status: "not_connected", accountId: null, handle: null },
+      connectedCount: 3,
+      connectedMembers: [SAM, DANA, CASEY],
+      rules: { reads: "allowed", changes: { ability: "send", label: "sending", rule: "ask" }, readOnly: false },
+    },
+    {
+      ...eachPerson,
+      provider: "google-analytics",
+      providerName: "Google Analytics",
+      group: "analytics",
+      mode: "shared",
+      yourStatus: null,
+      connectedCount: null,
+      connectedMembers: [],
+      accounts: [{ id: "g", handle: "acme.example", status: "connected", folder: null, connectedBy: DANA }],
+      connectedBy: DANA,
+      rules: { reads: "allowed", changes: null, readOnly: true },
+    },
+  ],
+  nudges: [{ provider: "gmail", providerName: "Gmail", teamId: "t-sales", teamName: "Sales" }],
+};
+
+/** The Sales plugins on the board, read from the query cache the section reads. */
 export function TeamspacePluginsSample() {
+  const { workspace } = useActiveWorkspace();
+  const queryClient = useQueryClient();
+  useState(() => queryClient.setQueryData(teamPluginsQuery(workspace.id, "t-sales").queryKey, SALES_PLUGINS));
   return (
     <div className="@container flex flex-col gap-11 p-10">
-      <PluginNudges workspaceId="ws-gallery" nudges={SALES_PLUGINS.nudges} teamName="Sales" />
-      <PluginCards workspaceId="ws-gallery" teamId="t-sales" teamName="Sales" data={SALES_PLUGINS} teamMembers={5} loading={false} />
+      <TeamspacePlugins teamId="t-sales" teamName="Sales" />
     </div>
   );
 }

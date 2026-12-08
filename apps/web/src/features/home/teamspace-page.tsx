@@ -13,16 +13,16 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { useOpenItem } from "@/shell/use-open-item";
 import { filesHomeQuery } from "@/features/files/home/api";
 import { isHiddenPath } from "@/features/files/home/group";
-import { pluginsQuery } from "@/features/plugins/api";
+import { teamPluginsQuery } from "@/features/plugins/api";
+import { canUseLine } from "@/features/plugins/teamspace";
+import { TeamspacePlugins } from "@/features/plugins/teamspace-plugins";
 import { projectsQuery } from "@/features/tasks/queries";
 import { tasksUi } from "@/features/tasks/tasks-ui";
 import { teamIconFor } from "@/lib/teams/team-icons";
 import { Placeholder } from "@/routes/placeholder";
 import type { AskSearch } from "./ask";
 import { AskHero } from "./hero";
-import { PluginCards, PluginNudges } from "./plugin-cards";
 import { teamSuggestions } from "./suggestions";
-import { canUseLine, derivedTeamPlugins, teamPluginsQuery } from "./team-plugins";
 import { progressLine, progressShare, teamProjects, type TeamProject } from "./teamspaces";
 import { documentTitle } from "./words";
 
@@ -67,10 +67,8 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
   const members = useQuery(membersQuery(workspaceId));
   const projects = useQuery({ ...projectsQuery(workspaceId), retry: false, staleTime: 60_000 });
   const home = useQuery({ ...filesHomeQuery(workspaceId), refetchInterval: false });
-  const teamPlugins = useQuery(teamPluginsQuery(workspaceId, team.id));
-  // A server without teamspace plugins: the shared accounts the plugin list says the team may use.
-  const fallback = useQuery({ ...pluginsQuery(workspaceId), enabled: teamPlugins.isSuccess && teamPlugins.data === null });
-  const plugins = teamPlugins.data ?? (fallback.data ? derivedTeamPlugins(fallback.data, team.id) : null);
+  // The same read as the Plugins section below (features/plugins/teamspace-plugins), for the counts and "Can use".
+  const plugins = useQuery(teamPluginsQuery(workspaceId, team.id)).data ?? null;
 
   const people = useMemo(() => teamMembers(team, (members.data ?? []) as Array<Member & { teamIds?: string[] }>), [team, members.data]);
   const folders = useMemo(() => teamProjects(state, team, projects.data ?? []), [state, team, projects.data]);
@@ -131,9 +129,8 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
           focusKey={ask ? "ask" : null}
         />
 
-        {plugins?.nudges.length ? <PluginNudges workspaceId={workspaceId} nudges={plugins.nudges} teamName={team.name} /> : null}
-
-        <PluginCards workspaceId={workspaceId} teamId={team.id} teamName={team.name} data={plugins} teamMembers={memberCount} loading={teamPlugins.isPending} />
+        {/* The nudges to connect your own, then the plugins (`#plugins`). */}
+        <TeamspacePlugins teamId={team.id} teamName={team.name} />
 
         <section aria-labelledby="teamspace-projects" className="flex flex-col gap-3.5">
           <div className="flex h-6 items-center justify-between">

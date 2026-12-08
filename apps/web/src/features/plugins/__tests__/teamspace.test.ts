@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPluginsApi } from "../api";
 import { isSnoozed, NUDGE_SNOOZE_MS, snoozeNudge } from "../nudges";
-import { connectedLine, MODE_LABEL, nudgeWords, placeLine } from "../teamspace";
+import { canUseLine, connectedLine, MODE_LABEL, nudgeWords, placeLine } from "../teamspace";
 import { validatePluginsHomeSearch } from "../activity";
 
 describe("a teamspace's Plugins (contracts/plugins.md, \"Teamspace plugins\")", () => {
@@ -16,6 +16,15 @@ describe("a teamspace's Plugins (contracts/plugins.md, \"Teamspace plugins\")", 
       title: "Sales uses Gmail. Connect yours?",
       body: "Each person uses their own here, so agents can work as you. Only you see what they read.",
     });
+  });
+
+  it("says what the teamspace's agents can use, under its ask box", () => {
+    const plugin = (providerName: string, available = true) => ({ providerName, available });
+    expect(canUseLine([plugin("HubSpot"), plugin("Gmail"), plugin("Google Analytics")])).toBe("Can use HubSpot, Gmail and Google Analytics");
+    expect(canUseLine([plugin("Gmail"), plugin("Google Analytics")])).toBe("Can use Gmail and Google Analytics");
+    expect(canUseLine([plugin("Gmail"), plugin("Slack", false)])).toBe("Can use Gmail");
+    expect(canUseLine([plugin("A"), plugin("B"), plugin("C"), plugin("D"), plugin("E")])).toBe("Can use A, B, C and 2 more");
+    expect(canUseLine([])).toBeNull();
   });
 
   it("calls the team's routes and the home's nudges", async () => {
