@@ -21,6 +21,7 @@ import { useShellSlot } from "@/shell/slots";
 import { SplitView } from "@/shell/split-view";
 import { ChatCloseContext } from "@/features/chats/chat-header";
 import { DEFAULT_CHAT_SIDE, otherSide, swappedOf, useChatSide, type ChatSide } from "./chat-side";
+import { clampFilePanelWidth, useLayoutSettings } from "@/features/side-panel/ui-settings";
 import { EditorPanel } from "./editor/editor-panel";
 import { filesStore, useFilesState } from "./files-store";
 import { FirstRun } from "./first-run";
@@ -165,6 +166,8 @@ export function FilesWorkbench() {
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
   // Which side the chat sits on is the person's own, on every device (./chat-side.ts).
   const [chatSide, setChatSide] = useChatSide(workspace.id);
+  // So is the file panel's width (`layout.filePanelWidth`, contracts/side-panel.md).
+  const [layoutSettings, changeLayoutSettings] = useLayoutSettings(workspace.id);
   const swapSides = () => {
     setChatSide(otherSide);
     setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false }));
@@ -345,6 +348,8 @@ export function FilesWorkbench() {
         minPrimaryWidth={360}
         extraWidth={files.historyOpen ? 280 : 0}
         label="Resize the file panel"
+        syncedWidth={layoutSettings?.filePanelWidth ?? null}
+        onWidthChange={(width) => changeLayoutSettings({ filePanelWidth: width === null ? null : clampFilePanelWidth(width) })}
       />
     );
   }

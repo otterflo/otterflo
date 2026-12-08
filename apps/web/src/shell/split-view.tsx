@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { isNumber, useStoredState } from "@/lib/local-storage";
 
@@ -19,7 +19,9 @@ export function clampSplitWidth(width: number, container: number, min: number, m
  * The main area's split (W04): the primary view takes the remaining width and the secondary
  * panel sits at the right (or the left, `secondarySide`) with a width the person drags. The width
  * is remembered on this device under `storageKey`, whichever side the panel is on. `extraWidth` widens the panel while something inside it is open,
- * such as the 280px history drawer (W05).
+ * such as the 280px history drawer (W05). `syncedWidth` and `onWidthChange` keep the width
+ * somewhere else too (the person's UI settings): a width from there replaces this device's, and
+ * every drag (or a reset, as null) is reported.
  */
 export function SplitView({
   primary,
@@ -31,6 +33,8 @@ export function SplitView({
   extraWidth = 0,
   label = "Resize panels",
   secondarySide = "right",
+  syncedWidth,
+  onWidthChange,
 }: {
   primary: ReactNode;
   /** Leave out to give the primary view the whole width. */
@@ -43,10 +47,19 @@ export function SplitView({
   label?: string;
   /** Where the secondary panel sits: at the right (default) or the left. */
   secondarySide?: "left" | "right";
+  /** The width kept elsewhere; null or left out: this device's. */
+  syncedWidth?: number | null;
+  /** Each new width the person drags to, or null when they reset it. */
+  onWidthChange?: (width: number | null) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
   const [stored, setStored] = useStoredState(`otterflo.split.${storageKey}`, defaultWidth, isNumber);
+  useEffect(() => {
+    if (syncedWidth != null) setStored(syncedWidth);
+  }, [syncedWidth, setStored]);
+  const report = useRef(onWidthChange);
+  report.current = onWidthChange;
 
   useLayoutEffect(() => {
     const element = containerRef.current;
@@ -71,11 +84,15 @@ export function SplitView({
       onResize={(delta) =>
         setStored((previous) => {
           // Dragging toward the primary view widens the panel: left for a panel at the right.
-          const next = clampSplitWidth(previous + extraWidth + (left ? delta : -delta), containerWidth, minWidth + extraWidth, minPrimaryWidth);
-          return next - extraWidth;
+          const next = clampSplitWidth(previous + extraWidth + (left ? delta : -delta), containerWidth, minWidth + extraWidth, minPrimaryWidth) - extraWidth;
+          report.current?.(next);
+          return next;
         })
       }
-      onReset={() => setStored(defaultWidth)}
+      onReset={() => {
+        setStored(defaultWidth);
+        report.current?.(null);
+      }}
     />
   ) : null;
   const panel = secondary ? (

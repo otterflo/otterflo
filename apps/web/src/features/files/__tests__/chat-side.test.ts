@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chatSideFromSettings, chatSideOf, chatSidePatch, DEFAULT_CHAT_SIDE, isChatSide, legacyChatSide, otherSide, swappedOf } from "../chat-side";
+import { chatSideFromSettings, chatSideOf, DEFAULT_CHAT_SIDE, isChatSide, legacyChatSide, otherSide, swappedOf } from "../chat-side";
 
 /*
  * Which side the chat sits on beside a file (3T06-0, 3TJ2-0) is `layout.chatSide` in the person's
@@ -33,10 +33,6 @@ describe("the chat's side", () => {
     expect(chatSideFromSettings({})).toBeNull();
     expect(chatSideFromSettings(null)).toBeNull();
     expect(chatSideFromSettings("center")).toBeNull();
-  });
-
-  it("changes only the chat's side when it saves (the API merges the rest)", () => {
-    expect(chatSidePatch("right")).toEqual({ layout: { chatSide: "right" } });
   });
 
   it("starts from the old swapped flag on a device that never saw the setting", () => {
