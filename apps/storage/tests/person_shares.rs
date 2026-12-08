@@ -29,8 +29,8 @@ struct World {
     pitch: Uuid,
     notes: Uuid,
     deck: Uuid,
-    /// `/My files/Clients/secret.md`, beside it (never shared).
-    secret: Uuid,
+    /// `/My files/Clients/beside.md`, beside it (never shared).
+    beside: Uuid,
     /// `/My files/Rate card.md` (shared on its own).
     rate: Uuid,
     team: Uuid,
@@ -85,13 +85,13 @@ async fn world() -> World {
     let deck = id(&app
         .upload(&owner, drafts, "deck.md", Some("text/markdown"), b"deck\n")
         .await["node"]["id"]);
-    let secret = id(&app
+    let beside = id(&app
         .upload(
             &owner,
             clients,
-            "secret.md",
+            "beside.md",
             Some("text/markdown"),
-            b"secret\n",
+            b"not shared\n",
         )
         .await["node"]["id"]);
     let rate = id(&app
@@ -111,7 +111,7 @@ async fn world() -> World {
         pitch,
         notes,
         deck,
-        secret,
+        beside,
         rate,
         team,
     }
@@ -151,7 +151,7 @@ async fn view_reads_inside_the_item_and_nothing_else() {
     assert_eq!(versions.status, StatusCode::OK, "{}", versions.text());
 
     // Nothing beside it, above it, or anywhere else in the root: as if it didn't exist.
-    for node in [w.secret, w.rate, w.mine] {
+    for node in [w.beside, w.rate, w.mine] {
         for uri in [
             format!("/v1/nodes/{node}"),
             format!("/v1/nodes/{node}/content"),
@@ -175,7 +175,7 @@ async fn view_reads_inside_the_item_and_nothing_else() {
         ]
     );
     assert!(!tree.text().contains("Clients"), "{}", tree.text());
-    assert!(!tree.text().contains("secret"), "{}", tree.text());
+    assert!(!tree.text().contains("beside.md"), "{}", tree.text());
 
     // A listing under it.
     let listed = app
@@ -208,7 +208,7 @@ async fn view_reads_inside_the_item_and_nothing_else() {
     );
     let outside = app
         .get(
-            &format!("/v1/resolve?path={}", encode("/My files/Clients/secret.md")),
+            &format!("/v1/resolve?path={}", encode("/My files/Clients/beside.md")),
             &token,
         )
         .await;
