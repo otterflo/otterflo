@@ -266,10 +266,15 @@ function PageEditorView({
           ref={surface}
           className={cn("relative mx-auto flex w-full max-w-[856px] flex-col pt-9 pr-16 pl-18", followed ? "pb-10" : "pb-32", !canEdit && "is-readonly")}
           onMouseDown={(event) => {
-            // A click below the last block puts the caret at the end, as in a page.
+            // A click below the last block puts the caret at the end, as in a page. Below a table
+            // (or a divider, an image), whose end isn't a place to type on, it's on a new line.
             if (event.target === event.currentTarget && editor && canEdit) {
               event.preventDefault();
-              editor.commands.focus("end");
+              const last = editor.state.doc.lastChild;
+              if (last && (last.type.name === "table" || last.isAtom) && event.clientY > editor.view.dom.getBoundingClientRect().bottom) {
+                const end = editor.state.doc.content.size;
+                editor.chain().insertContentAt(end, { type: "paragraph" }).focus("end").run();
+              } else editor.commands.focus("end");
             }
           }}
         >
