@@ -1,3 +1,4 @@
+import { cn } from "@otterflo/ui/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { useParams, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo } from "react";
@@ -24,7 +25,7 @@ import { TeamFolderSquare } from "@/features/files/file-icon";
 import { Button } from "@otterflo/ui/components/button";
 import { Placeholder } from "@/routes/placeholder";
 import type { AskSearch } from "./ask";
-import { AskHero } from "./hero";
+import { AskHero, HERO_HEIGHT } from "./hero";
 import { teamSuggestions } from "./suggestions";
 import { progressLine, progressShare, teamProjects, type TeamProject } from "./teamspaces";
 import { itemTitle } from "./words";
@@ -104,7 +105,8 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
       {/* The window's top in the Otterflo app: it moves the window. */}
       <WindowDragRow />
       <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pt-12 pb-16">
+        {/* The header, then the ask box in three quarters of the pane's height (as on Home), then the sections, in a 1120 column. */}
+        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col px-10 pt-12">
           <header className={`${PAGE_HEADER_GROUP} relative flex items-center gap-4`}>
             {/* The team's square, its own icon when set (features/icons). Clicking it, or "Change icon"
                 above it on hover, opens the picker; the title keeps its place. */}
@@ -145,9 +147,10 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
               </AvatarGroup>
             ) : null}
           </header>
+        </div>
 
+        <div className={cn("mx-auto flex w-full max-w-[1120px] flex-col px-10", HERO_HEIGHT)}>
           <AskHero
-            className="pt-12 pb-16"
             placeholder={`What should ${team.name} get done?`}
             workspaceName={workspaceName}
             fixedTeam={team}
@@ -157,7 +160,9 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
             uploadFolderId={team.rootId}
             focusKey={ask ? "ask" : null}
           />
+        </div>
 
+        <div className="mx-auto flex w-full max-w-[1120px] shrink-0 flex-col gap-11 px-10 pb-16">
           {/* The nudges to connect your own, then the plugins (`#plugins`). */}
           <TeamspacePlugins teamId={team.id} teamName={team.name} />
 

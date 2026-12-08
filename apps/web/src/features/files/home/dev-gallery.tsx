@@ -189,7 +189,7 @@ export function Board({
   width?: number;
   /** Home's top half (the ask box, Waiting on you, Your teamspaces). */
   top?: boolean;
-  height?: number;
+  height?: number | string;
 }) {
   const [current, setWho] = useState<HomeWho>(who);
   const props: FilesHomeViewProps = {
@@ -237,6 +237,7 @@ function NarrowPanel({ theme }: { theme: GalleryTheme }) {
 
 const Loaded = () => <Board />;
 const WithTop = () => <Board top height={1900} />;
+const WithTopSolo = () => <Board top height="calc(100vh - 60px)" />;
 const People = () => <Board who="people" />;
 const Agents = () => <Board who="agents" />;
 const NothingNew = () => <Board home={{ ...HOME, changes: [], runs: [], comments: [] }} />;
@@ -265,6 +266,13 @@ export function FilesHomeGallery() {
           <div className="min-h-svh bg-muted/40 px-8 py-8">
             <div className="mx-auto flex max-w-[2400px] flex-col gap-10">
               <h1 className="text-lg font-semibold">Files Home: every state</h1>
+              {/* Home as the window shows it: 320 for the activity bar and side panel, 60 for the title and status bars. */}
+              <div data-shot="home-solo" className="-mx-8 flex w-screen bg-background light">
+                <div aria-hidden className="w-[320px] shrink-0 border-r border-border bg-sidebar" />
+                <div className="min-w-0 flex-1">
+                  <WithTopSolo />
+                </div>
+              </div>
               <div data-shot="home">
                 <BoardPair id="home" number="00" title="Home: the ask box, Waiting on you, Your teamspaces" board={WithTop} />
               </div>
