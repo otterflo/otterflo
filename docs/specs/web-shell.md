@@ -18,7 +18,7 @@ How a screen joins the web app (`apps/web`). The shell draws the frame from the 
 | Part | Where it comes from |
 |---|---|
 | ⌘K palette, workspace storage session | `shell/app-frame.tsx` (`AppFrame`): every signed-in page |
-| A side panel's header: the activity's name and actions, then search (⌘K); the side panel's hide and show button (⌘B) is the activity bar's top slot | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
+| A side panel's header: the activity's name and actions, then search (⌘K); the side panel's hide and show button (⌘B) is the activity bar's top slot, on every screen (muted, "No side panel here", for an activity without one), so the items never move | `shell/side-panel-header.tsx` (`SidePanelHeader`): every side panel uses it |
 | Show and hide buttons for panels, the Layout submenu | `shell/layout-controls.tsx`, from what pages register in `shell/layout-store.ts` |
 | Window chrome in the Otterflo app: drag regions, room for the Mac's traffic lights, Windows and Linux window buttons (`slots.windowControls`) | `shell/window-chrome.tsx` |
 | Activity bar, side panel and the footer row under both | `shell/app-frame.tsx` (`ShellLayout`), `shell/side-panel-footer.tsx` (`ShellFooter`): activities with `placement: "shell"` |

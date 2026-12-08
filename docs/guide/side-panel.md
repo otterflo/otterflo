@@ -1,6 +1,6 @@
 # The side panel
 
-The side panel beside **Home** holds everything in your workspace that you open often. Its top row says **Home**, then has the search button (it opens search across files, chats and people, as ⌘K does). The panel button at the top of the bar on the left hides and shows the side panel (⌘B); it stays in that place either way.
+The side panel beside **Home** holds everything in your workspace that you open often. Its top row says **Home**, then has the search button (it opens search across files, chats and people, as ⌘K does). The panel button at the top of the bar on the left hides and shows the side panel (⌘B). It stays in that place on every screen: where there's no side panel (Search, Design) it's grayed out.
 
 The bottom row, across the bar on the left and the side panel, has your workspace and help:
 
