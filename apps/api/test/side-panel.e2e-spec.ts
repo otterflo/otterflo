@@ -170,11 +170,11 @@ describe('UI settings and favorites (e2e)', () => {
       expect(items[1]).toMatchObject({ name: 'Design', node: { path: '/Design', nodeKind: 'folder' }, teamspace: { teamId: design.id, name: 'Design' } });
     });
 
-    it('stars an item in My files as private', async () => {
+    it('stars an item in Private as private', async () => {
       const { myFilesRootId } = await tokenOf(alex);
       const note = await upload(alex, myFilesRootId, 'Notes to self.md');
       const added = (await star(alex, 'node', note.id).expect(201)).body;
-      expect(added).toMatchObject({ name: 'Notes to self.md', teamspace: null, private: true, node: { rootId: myFilesRootId, path: '/My files/Notes to self.md' } });
+      expect(added).toMatchObject({ name: 'Notes to self.md', teamspace: null, private: true, node: { rootId: myFilesRootId, path: '/Private/Notes to self.md' } });
       // Sam can't star Alex's own files, nor what's in a team folder Sam isn't in.
       expect((await star(sam, 'node', note.id).expect(404)).body.error.code).toBe('not_found');
       await star(sam, 'node', secret.id).expect(404);

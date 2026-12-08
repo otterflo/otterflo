@@ -185,8 +185,8 @@ describe('icons and design links (e2e)', () => {
       expect(saved.note).toMatch(/Icons are set by people/);
       expect(textAt(task.path)).toContain('icon: 🎄\n');
       expect(textAt(task.path)).toContain('status: in_progress\n');
-      // A new task file written by an agent doesn't bring one.
-      const path = '/Marketing/tasks/MKT-900 By an agent.md';
+      // A new task file written by an agent doesn't bring one (in the team's Tasks folder, where the task above is).
+      const path = `${task.path.slice(0, task.path.lastIndexOf('/'))}/MKT-900 By an agent.md`;
       json(await call('write_file', { path, content: '---\nid: MKT-900\ntitle: By an agent\nicon: icon:star:red\n---\n' }));
       expect(textAt(path)).toBe('---\nid: MKT-900\ntitle: By an agent\n---\n');
     });
