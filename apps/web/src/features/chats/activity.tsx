@@ -16,12 +16,10 @@ import {
 import {
   SidebarContent,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarTitle,
 } from "@otterflo/ui/components/sidebar";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
@@ -40,6 +38,7 @@ import { chatGroups, type ChatAction } from "./chat-actions";
 import { ChatMenuItems, ChatRowMenu, useChatActions } from "./chat-menu";
 import { ChatPanel } from "./chat-panel";
 import { shortTimeAgo } from "./format";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /*
  * Chats (W04's chat on a page of its own): the person's chats in the side panel, pinned ones
@@ -72,42 +71,40 @@ function ChatsSidePanel() {
   const creatorName = (chat: Chat) => members.data?.find((member) => member.userId === chat.createdBy)?.name ?? "";
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          {archivedView ? "Archived chats" : "Chats"}
-          <span className="flex items-center">
+      <SidePanelHeader>
+        {archivedView ? "Archived chats" : "Chats"}
+        <span className="flex items-center">
+          <Tooltip>
+            <TooltipTrigger
+              render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={() => void navigate(at.chats())} />}
+            >
+              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
+            </TooltipTrigger>
+            <TooltipContent>New chat</TooltipContent>
+          </Tooltip>
+          <DropdownMenu>
             <Tooltip>
-              <TooltipTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="New chat" onClick={() => void navigate(at.chats())} />}
-              >
-                <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} />
+              <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Show chats" />} />}>
+                <HugeiconsIcon icon={FilterIcon} strokeWidth={1.5} />
               </TooltipTrigger>
-              <TooltipContent>New chat</TooltipContent>
+              <TooltipContent>Show</TooltipContent>
             </Tooltip>
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Show chats" />} />}>
-                  <HugeiconsIcon icon={FilterIcon} strokeWidth={1.5} />
-                </TooltipTrigger>
-                <TooltipContent>Show</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="end" className="w-44">
-                <DropdownMenuGroup>
-                  <DropdownMenuLabel>Show</DropdownMenuLabel>
-                  <DropdownMenuRadioGroup value={filter} onValueChange={(value) => setFilter(value as ChatsListFilter)}>
-                    <DropdownMenuRadioItem value="all" closeOnClick>
-                      All chats
-                    </DropdownMenuRadioItem>
-                    <DropdownMenuRadioItem value="archived" closeOnClick>
-                      Archived
-                    </DropdownMenuRadioItem>
-                  </DropdownMenuRadioGroup>
-                </DropdownMenuGroup>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </span>
-        </SidebarTitle>
-      </SidebarHeader>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuGroup>
+                <DropdownMenuLabel>Show</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={filter} onValueChange={(value) => setFilter(value as ChatsListFilter)}>
+                  <DropdownMenuRadioItem value="all" closeOnClick>
+                    All chats
+                  </DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="archived" closeOnClick>
+                    Archived
+                  </DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </SidePanelHeader>
       <SidebarContent className="px-2 pb-2">
         {chats.isLoading ? (
           <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading chats">

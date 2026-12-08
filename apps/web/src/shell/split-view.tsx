@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ResizeHandle } from "@otterflo/ui/components/resize-handle";
 import { isNumber, useStoredState } from "@/lib/local-storage";
+import { PaneSide } from "./window-chrome";
 
 /** The side panel's width (W04): 260px by default, dragged between 200 and 480, kept on this device. */
 export const SIDE_PANEL_WIDTH = { default: 260, min: 200, max: 480 } as const;
@@ -97,14 +98,15 @@ export function SplitView({
   ) : null;
   const panel = secondary ? (
     <div key="secondary" className="flex min-w-0 shrink-0 flex-col" style={{ width }}>
-      {secondary}
+      <PaneSide side={left ? "left" : "right"}>{secondary}</PaneSide>
     </div>
   ) : null;
 
   // Keyed, so moving the panel to the other side keeps both views mounted.
   const main = (
     <div key="primary" className="flex min-w-0 flex-1 flex-col">
-      {primary}
+      {/* Which window edges each side touches, for its top row (./window-chrome.tsx). */}
+      <PaneSide side={!secondary ? "both" : left ? "right" : "left"}>{primary}</PaneSide>
     </div>
   );
   return (

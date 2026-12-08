@@ -224,7 +224,7 @@ export function FilesWorkbench() {
     [active, state, focus?.label],
   );
 
-  // The title bar's layout buttons and menu (W78–W79), while a file is open beside the chat.
+  // The layout's buttons (the chat header, the tab bar) and the Layout submenu (W78–W79), while a file is open beside the chat.
   const hasFile = files.tabs.active !== null;
   // A file opened while the chat was alone (from the chat, the tree, a link) shows in its panel.
   const lastActive = useRef(files.tabs.active);

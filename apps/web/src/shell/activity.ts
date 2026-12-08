@@ -20,7 +20,7 @@ export interface ActivityDefinition {
   position?: "top" | "bottom";
   /**
    * `shell` (default): the main view sits between the activity bar, the side panel and the
-   * status bar. `page`: the main view fills the window under the title bar, as Settings does.
+   * status bar. `page`: the main view fills the window, as Settings does.
    */
   placement?: "shell" | "page";
   /** A count on the activity bar item, such as the Inbox's pending approvals. */

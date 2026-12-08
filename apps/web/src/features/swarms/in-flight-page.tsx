@@ -29,6 +29,7 @@ import { inFlightSections, runsByPlace, type InFlightSections, type PlaceGroup }
 import { leadsProgress, liveLeads, liveRuns } from "./in-flight-live";
 import { isHiddenHelper, type Helper, type InFlightLead, type InFlightPullRequest } from "./types";
 import { goingCount, needsYouCount, needsYouText, placesLine, poolLine, waitingLine } from "./words";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * In flight ("In flight"): one page per person, beside the Inbox, with everything their agents
@@ -301,10 +302,11 @@ export function InFlightPage() {
   };
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <HugeiconsIcon icon={AirplaneTakeOff01Icon} strokeWidth={1.75} aria-hidden className="size-4 text-muted-foreground" />
         <h1 className="text-sm font-semibold">In flight</h1>
-        <span className="truncate text-xs text-muted-foreground">Everything your agents are carrying, across chats, tasks and places</span>
+        <span className="flex-1 truncate text-xs text-muted-foreground">Everything your agents are carrying, across chats, tasks and places</span>
+        <WindowControlsSlot />
       </header>
       {inFlight.isError ? (
         <p className="px-4 py-3 text-xs text-muted-foreground">Can't load what's in flight.</p>

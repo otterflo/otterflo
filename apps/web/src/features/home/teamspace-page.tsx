@@ -26,6 +26,7 @@ import { AskHero } from "./hero";
 import { teamSuggestions } from "./suggestions";
 import { progressLine, progressShare, teamProjects, type TeamProject } from "./teamspaces";
 import { itemTitle } from "./words";
+import { WindowDragRow } from "@/shell/window-chrome";
 
 /*
  * A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0), `/w/{ws}/teamspaces/{name}-{id}`:
@@ -96,91 +97,95 @@ function TeamspaceView({ team, workspaceId, workspaceName, me, ask }: { team: Te
   const canUse = canUseLine(plugins?.plugins ?? []);
 
   return (
-    <section aria-label={team.name} className="@container flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-background">
-      <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pt-12 pb-16">
-        <header className={`${PAGE_HEADER_GROUP} relative flex items-center gap-4`}>
-          {/* The team's square, its own icon when set (features/icons). Clicking it, or "Change icon"
-              above it on hover, opens the picker; the title keeps its place. */}
-          <TeamIconPicker
-            team={team}
-            trigger={
-              <button type="button" aria-label="Change icon" className="shrink-0 rounded-[10px] outline-none hover:opacity-90">
-                <TeamFolderSquare team={team} size={48} />
+    <section aria-label={team.name} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {/* The window's top in the Otterflo app: it moves the window. */}
+      <WindowDragRow />
+      <div className="@container flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-11 px-10 pt-12 pb-16">
+          <header className={`${PAGE_HEADER_GROUP} relative flex items-center gap-4`}>
+            {/* The team's square, its own icon when set (features/icons). Clicking it, or "Change icon"
+                above it on hover, opens the picker; the title keeps its place. */}
+            <TeamIconPicker
+              team={team}
+              trigger={
+                <button type="button" aria-label="Change icon" className="shrink-0 rounded-[10px] outline-none hover:opacity-90">
+                  <TeamFolderSquare team={team} size={48} />
+                </button>
+              }
+            />
+            <TeamIconPicker
+              team={team}
+              trigger={
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="absolute -top-8 left-0 text-muted-foreground opacity-0 transition-opacity group-hover/page-header:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
+                >
+                  Change icon
+                </Button>
+              }
+            />
+            <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+              <h1 className="truncate text-[28px] leading-[34px] font-bold tracking-[-0.015em] text-foreground">{team.name}</h1>
+              <p className="truncate text-[15px] leading-[22px] text-muted-foreground">
+                {teamCountsLine({ members: memberCount, projects: folders.length, plugins: plugins ? plugins.plugins.length : null })}
+              </p>
+            </div>
+            {people.length ? (
+              <AvatarGroup aria-label={`${team.name}'s people`}>
+                {people.slice(0, 5).map((person) => (
+                  <Avatar key={person.userId} size="sm" aria-label={person.name}>
+                    <AvatarFallback>{initials(person.name)}</AvatarFallback>
+                  </Avatar>
+                ))}
+                {people.length > 5 ? <AvatarGroupCount>+{people.length - 5}</AvatarGroupCount> : null}
+              </AvatarGroup>
+            ) : null}
+          </header>
+
+          <AskHero
+            className="pt-12 pb-16"
+            placeholder={`What should ${team.name} get done?`}
+            workspaceName={workspaceName}
+            fixedTeam={team}
+            suggestions={suggestions}
+            canUse={() => canUse}
+            start={{ lead: `Or start in ${team.name}`, folderId: team.rootId, teamId: team.id }}
+            uploadFolderId={team.rootId}
+            focusKey={ask ? "ask" : null}
+          />
+
+          {/* The nudges to connect your own, then the plugins (`#plugins`). */}
+          <TeamspacePlugins teamId={team.id} teamName={team.name} />
+
+          <section aria-labelledby="teamspace-projects" className="flex flex-col gap-3.5">
+            <div className="flex h-6 items-center justify-between">
+              <h2 id="teamspace-projects" className="text-[17px] leading-6 font-semibold text-foreground">
+                Projects
+              </h2>
+              <button type="button" onClick={() => tasksUi.openCreateProject({ teamId: team.id })} className="text-[13px] font-medium text-primary outline-none hover:underline focus-visible:underline">
+                New project
               </button>
-            }
-          />
-          <TeamIconPicker
-            team={team}
-            trigger={
-              <Button
-                variant="ghost"
-                size="sm"
-                className="absolute -top-8 left-0 text-muted-foreground opacity-0 transition-opacity group-hover/page-header:opacity-100 focus-visible:opacity-100 data-popup-open:opacity-100"
-              >
-                Change icon
-              </Button>
-            }
-          />
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <h1 className="truncate text-[28px] leading-[34px] font-bold tracking-[-0.015em] text-foreground">{team.name}</h1>
-            <p className="truncate text-[15px] leading-[22px] text-muted-foreground">
-              {teamCountsLine({ members: memberCount, projects: folders.length, plugins: plugins ? plugins.plugins.length : null })}
-            </p>
-          </div>
-          {people.length ? (
-            <AvatarGroup aria-label={`${team.name}'s people`}>
-              {people.slice(0, 5).map((person) => (
-                <Avatar key={person.userId} size="sm" aria-label={person.name}>
-                  <AvatarFallback>{initials(person.name)}</AvatarFallback>
-                </Avatar>
-              ))}
-              {people.length > 5 ? <AvatarGroupCount>+{people.length - 5}</AvatarGroupCount> : null}
-            </AvatarGroup>
-          ) : null}
-        </header>
-
-        <AskHero
-          className="pt-12 pb-16"
-          placeholder={`What should ${team.name} get done?`}
-          workspaceName={workspaceName}
-          fixedTeam={team}
-          suggestions={suggestions}
-          canUse={() => canUse}
-          start={{ lead: `Or start in ${team.name}`, folderId: team.rootId, teamId: team.id }}
-          uploadFolderId={team.rootId}
-          focusKey={ask ? "ask" : null}
-        />
-
-        {/* The nudges to connect your own, then the plugins (`#plugins`). */}
-        <TeamspacePlugins teamId={team.id} teamName={team.name} />
-
-        <section aria-labelledby="teamspace-projects" className="flex flex-col gap-3.5">
-          <div className="flex h-6 items-center justify-between">
-            <h2 id="teamspace-projects" className="text-[17px] leading-6 font-semibold text-foreground">
-              Projects
-            </h2>
-            <button type="button" onClick={() => tasksUi.openCreateProject({ teamId: team.id })} className="text-[13px] font-medium text-primary outline-none hover:underline focus-visible:underline">
-              New project
-            </button>
-          </div>
-          {folders.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-border px-4 py-5 text-[13px] text-muted-foreground">No projects in {team.name} yet. A project is a folder in its Projects folder.</p>
-          ) : (
-            <ul className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
-              {folders.map((folder) => (
-                <ProjectCard
-                  key={folder.nodeId}
-                  folder={folder}
-                  onOpen={() =>
-                    folder.project
-                      ? opener.open({ kind: "project", project: { id: folder.project.id, name: folder.project.name }, folder: { id: folder.nodeId, name: folder.name } })
-                      : opener.open({ kind: "node", node: { id: folder.nodeId, name: folder.name, kind: "folder" } })
-                  }
-                />
-              ))}
-            </ul>
-          )}
-        </section>
+            </div>
+            {folders.length === 0 ? (
+              <p className="rounded-xl border border-dashed border-border px-4 py-5 text-[13px] text-muted-foreground">No projects in {team.name} yet. A project is a folder in its Projects folder.</p>
+            ) : (
+              <ul className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
+                {folders.map((folder) => (
+                  <ProjectCard
+                    key={folder.nodeId}
+                    folder={folder}
+                    onOpen={() =>
+                      folder.project
+                        ? opener.open({ kind: "project", project: { id: folder.project.id, name: folder.project.name }, folder: { id: folder.nodeId, name: folder.name } })
+                        : opener.open({ kind: "node", node: { id: folder.nodeId, name: folder.name, kind: "folder" } })
+                    }
+                  />
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
       </div>
     </section>
   );

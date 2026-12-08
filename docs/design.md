@@ -157,7 +157,7 @@ The mark is one solid shape with the eyes, nose and mouth cut out (Paper, "Logo 
 | Where | Drawing |
 |---|---|
 | 24px wide and up | The whole mark |
-| Title bar, 17–23px | Whole-pixel cut, no mouth |
+| Activity bar, 17–23px | Whole-pixel cut, no mouth |
 | 16px and below | Whole-pixel cut, no mouth, no whiskers |
 | App icon tile | White mark on the brand blend: 70% of the tile, 80% below 48px, 86% without whiskers below 24px (the favicon) |
 | macOS menu bar | Template image, 16pt tall |
@@ -203,7 +203,7 @@ The product UI is dense, like a code editor, so the space goes to content. Marke
 | Input in forms (settings, sign-in) | 32px | 13px | 10px |
 | File tree row | 26px, 14–16px icons | 13px | 6px |
 | Table and list row | 34–36px | 13px | |
-| Title bar | 38px | | |
+| Top row (side panel header, chat header; no title bar) | 32px | | |
 | Tab bar | 32px | | |
 | Status bar | 22px | 12px | |
 | Activity bar | 60px wide, 52px items, 24px icons over 10px names | | 10px |

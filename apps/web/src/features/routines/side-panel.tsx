@@ -5,12 +5,10 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarTitle,
 } from "@otterflo/ui/components/sidebar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import { Add01Icon, HugeiconsIcon, PauseCircleIcon, UserIcon } from "@otterflo/ui/lib/icons";
@@ -21,6 +19,7 @@ import { TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
 import { routineCounts } from "./display";
 import { parseRoutinesPath } from "./paths";
 import { useRoutines } from "./use-routines";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /**
  * The Routines side panel (W48): the person's own across teams and every paused one, then each
@@ -45,26 +44,24 @@ export function RoutinesSidePanel() {
 
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Routines
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="New routine"
-                  onClick={() => void navigate({ ...at.newRoutine(), search: viewedTeam ? { team: viewedTeam.id } : {} })}
-                />
-              }
-            >
-              <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-            </TooltipTrigger>
-            <TooltipContent>New routine · C</TooltipContent>
-          </Tooltip>
-        </SidebarTitle>
-      </SidebarHeader>
+      <SidePanelHeader>
+        Routines
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="New routine"
+                onClick={() => void navigate({ ...at.newRoutine(), search: viewedTeam ? { team: viewedTeam.id } : {} })}
+              />
+            }
+          >
+            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
+          </TooltipTrigger>
+          <TooltipContent>New routine · C</TooltipContent>
+        </Tooltip>
+      </SidePanelHeader>
       <SidebarContent>
         <SidebarGroup>
           <SidebarMenu>

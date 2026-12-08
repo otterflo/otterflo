@@ -2,7 +2,7 @@
 
 ## Home
 
-Home is where your workspace opens. It has no title bar: it starts with a greeting, such as "Good morning, Alex", and a line about what needs you.
+Home is where your workspace opens. It has no header: it starts with a greeting, such as "Good morning, Alex", and a line about what needs you.
 
 ### The ask box
 

@@ -7,12 +7,10 @@ import {
   SidebarContent,
   SidebarGroup,
   SidebarGroupLabel,
-  SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarMenuSkeleton,
-  SidebarTitle,
 } from "@otterflo/ui/components/sidebar";
 import { Tree, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
 import {
@@ -46,6 +44,7 @@ import { canOpen, rowTitle, statusNote } from "./format";
 import { categoryCounts, pluginTarget } from "./home";
 import { ProviderTile } from "./provider-tile";
 import type { Plugin, PluginGroup } from "./types";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /** Each group's icon on Browse's rows. */
 export const GROUP_ICONS: Record<PluginGroup, IconSvgElement> = {
@@ -107,32 +106,30 @@ export function PluginsSidePanel() {
 
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Plugins
-          <span className="flex items-center gap-0.5">
-            <AddPluginMenu onConnect={start} />
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
-                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-48">
-                <DropdownMenuItem
-                  onClick={() => {
-                    void plugins.refetch();
-                    void catalog.refetch();
-                    void activity.refetch();
-                  }}
-                >
-                  <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
-                  Refresh
-                </DropdownMenuItem>
-                {manage ? <DropdownMenuItem onClick={() => void navigate(at.settings("plugins"))}>Plugin settings</DropdownMenuItem> : null}
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </span>
-        </SidebarTitle>
-      </SidebarHeader>
+      <SidePanelHeader>
+        Plugins
+        <span className="flex items-center gap-0.5">
+          <AddPluginMenu onConnect={start} />
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
+              <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-48">
+              <DropdownMenuItem
+                onClick={() => {
+                  void plugins.refetch();
+                  void catalog.refetch();
+                  void activity.refetch();
+                }}
+              >
+                <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
+                Refresh
+              </DropdownMenuItem>
+              {manage ? <DropdownMenuItem onClick={() => void navigate(at.settings("plugins"))}>Plugin settings</DropdownMenuItem> : null}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </SidePanelHeader>
       <SidebarContent>
         <SidebarGroup>
           <SidebarMenu>

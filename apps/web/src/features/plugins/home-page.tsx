@@ -52,6 +52,7 @@ import { latelyLine } from "./lately";
 import { WeekBars } from "./plugin-page";
 import { ProviderTile } from "./provider-tile";
 import type { AbilityCounts, AskedProvider, CatalogEntry, Plugin, PluginLately } from "./types";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The Plugins home (W142; contracts/plugins.md, "The home"): what is connected, with its health,
@@ -101,7 +102,7 @@ export function PluginsHomePage() {
 
   return (
     <ShortcutScope page className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-3 border-b border-border pr-3 pl-6">
+      <div {...windowDragRegion()} className="flex h-11 shrink-0 items-center gap-3 border-b border-border pr-3 pl-6">
         <h1 className="shrink-0 text-sm font-semibold text-foreground">{title}</h1>
         <InputGroup className="ml-2 h-7 w-85 max-w-full">
           <InputGroupAddon>
@@ -114,6 +115,7 @@ export function PluginsHomePage() {
           <HugeiconsIcon icon={SecurityCheckIcon} strokeWidth={1.75} data-icon="inline-start" />
           Agent rules
         </Link>
+        <WindowControlsSlot />
       </div>
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-w-0 flex-col gap-8 px-6 pt-5 pb-16">

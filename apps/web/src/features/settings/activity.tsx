@@ -18,7 +18,7 @@ function validateTeamsSearch(search: Record<string, unknown>): { team?: string }
 }
 
 /**
- * Settings (W09–W12, W22, W23, W99) fill the window under the title bar, with their own navigation. Each page
+ * Settings (W09–W12, W22, W23, W99) fill the window, with their own navigation. Each page
  * loads when it's first opened.
  */
 export const settingsActivity = defineActivity({

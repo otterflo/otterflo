@@ -2,7 +2,7 @@ import { useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Button } from "@otterflo/ui/components/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { SidebarContent, SidebarHeader, SidebarTitle } from "@otterflo/ui/components/sidebar";
+import { SidebarContent } from "@otterflo/ui/components/sidebar";
 import { TreeRow } from "@otterflo/ui/components/tree";
 import { Add01Icon, ArrowReloadHorizontalIcon, BookOpen01Icon, HugeiconsIcon, MoreHorizontalIcon, Settings01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
@@ -21,6 +21,8 @@ import { useSidePanelSections, type SidePanelSection } from "./registry";
 import { DropLine, SECTION_DRAG_TYPE, SectionFrame } from "./section-frame";
 import { dropBefore, moveBefore, moveBy, resolveOrder, setCollapsed, type SectionId } from "./sections";
 import { useSidePanelSettings } from "./ui-settings";
+import { LayoutSubmenu } from "@/shell/layout-controls";
+import { SidePanelHeader } from "@/shell/side-panel-header";
 
 /**
  * The Home side panel (Paper "Home · For everyone", "Side panel · section states";
@@ -81,17 +83,15 @@ export function HomeSidePanel() {
 
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          <span className="truncate">{workspace.name}</span>
-          <WorkspaceMenu
-            onRefresh={() => void session?.sync.refresh().catch(() => {})}
-            onCloseFolders={() => {
-              for (const id of files.expanded) store.setExpanded(id, false);
-            }}
-          />
-        </SidebarTitle>
-      </SidebarHeader>
+      <SidePanelHeader>
+        <span className="truncate">{workspace.name}</span>
+        <WorkspaceMenu
+          onRefresh={() => void session?.sync.refresh().catch(() => {})}
+          onCloseFolders={() => {
+            for (const id of files.expanded) store.setExpanded(id, false);
+          }}
+        />
+      </SidePanelHeader>
       <SidebarContent className="pb-3">
         <PinnedRows />
         <div
@@ -291,6 +291,8 @@ function WorkspaceMenu({ onRefresh, onCloseFolders }: { onRefresh: () => void; o
           Refresh files
         </DropdownMenuItem>
         <DropdownMenuItem onClick={onCloseFolders}>Close all folders</DropdownMenuItem>
+        {/* The layout menu (W79), while a file is open beside the chat. */}
+        <LayoutSubmenu />
         <DropdownMenuSeparator />
         <DropdownMenuItem onClick={() => void navigate(at.settings("workspace"))}>
           <HugeiconsIcon icon={Settings01Icon} strokeWidth={1.5} />

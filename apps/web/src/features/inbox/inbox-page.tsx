@@ -42,6 +42,7 @@ import { inLeadGroup } from "@/features/swarms/group";
 import { isReadableDecision } from "@/features/swarms/decision-card";
 import { InboxDecisionItem } from "@/features/swarms/inbox-rows";
 import { InboxReviewAll } from "@/features/swarms/review-all";
+import { WindowControlsSlot, windowDragRegion } from "@/shell/window-chrome";
 
 /*
  * The Inbox (W24): what agents need from the person, newest first. "Needs you" holds pending
@@ -252,9 +253,10 @@ export function InboxPage() {
 
   return (
     <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
+      <header {...windowDragRegion()} className="flex h-11 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <h1 className="text-sm font-semibold">Inbox</h1>
-        <span className="truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
+        <span className="flex-1 truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
+        <WindowControlsSlot />
       </header>
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto" role="list" aria-label="Inbox">
         {filter !== "done" ? (
