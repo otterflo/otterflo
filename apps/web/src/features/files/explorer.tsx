@@ -56,7 +56,6 @@ import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/stor
 import { childrenOf, findChild, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
-import { isMapTab } from "@/features/workspace-map/map-tab";
 import { MapTreeRow } from "@/features/workspace-map/map-tree-row";
 import { HomeTreeRow } from "./home/home-tree-row";
 import { isHome } from "./home/home-tab";
@@ -155,7 +154,7 @@ export function FilesSidePanel() {
   // Files that were deleted or moved out of reach leave their tabs and selection.
   useEffect(() => {
     // A database table's tab (W39), the map's (W116) and Home's row (W139) aren't nodes: they stay.
-    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id) || isHome(id));
+    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isCodeTab(id) || isHome(id));
   }, [state, store]);
 
   const busyFolders = useMemo(() => {
@@ -550,7 +549,7 @@ export function FilesSidePanel() {
                 />
               }
             >
-              {/* W139: Files Home, first in the tree; then the workspace map (W116). */}
+              {/* W139: Home, first in the tree; then the Guide (3R5Y-0), which replaced the workspace map. */}
               <HomeTreeRow />
               <MapTreeRow />
               {rows.map((row) =>

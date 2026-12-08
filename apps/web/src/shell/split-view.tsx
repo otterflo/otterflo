@@ -17,8 +17,8 @@ export function clampSplitWidth(width: number, container: number, min: number, m
 
 /**
  * The main area's split (W04): the primary view takes the remaining width and the secondary
- * panel sits at the right with a width the person drags. The width is remembered on this
- * device under `storageKey`. `extraWidth` widens the panel while something inside it is open,
+ * panel sits at the right (or the left, `secondarySide`) with a width the person drags. The width
+ * is remembered on this device under `storageKey`, whichever side the panel is on. `extraWidth` widens the panel while something inside it is open,
  * such as the 280px history drawer (W05).
  */
 export function SplitView({
@@ -30,6 +30,7 @@ export function SplitView({
   minPrimaryWidth = 320,
   extraWidth = 0,
   label = "Resize panels",
+  secondarySide = "right",
 }: {
   primary: ReactNode;
   /** Leave out to give the primary view the whole width. */
@@ -40,6 +41,8 @@ export function SplitView({
   minPrimaryWidth?: number;
   extraWidth?: number;
   label?: string;
+  /** Where the secondary panel sits: at the right (default) or the left. */
+  secondarySide?: "left" | "right";
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -58,28 +61,38 @@ export function SplitView({
     ? clampSplitWidth(stored + extraWidth, containerWidth, minWidth + extraWidth, minPrimaryWidth)
     : stored + extraWidth;
 
+  const left = secondarySide === "left";
+  const handle = secondary ? (
+    <ResizeHandle
+      key="handle"
+      label={label}
+      value={width}
+      min={minWidth}
+      onResize={(delta) =>
+        setStored((previous) => {
+          // Dragging toward the primary view widens the panel: left for a panel at the right.
+          const next = clampSplitWidth(previous + extraWidth + (left ? delta : -delta), containerWidth, minWidth + extraWidth, minPrimaryWidth);
+          return next - extraWidth;
+        })
+      }
+      onReset={() => setStored(defaultWidth)}
+    />
+  ) : null;
+  const panel = secondary ? (
+    <div key="secondary" className="flex min-w-0 shrink-0 flex-col" style={{ width }}>
+      {secondary}
+    </div>
+  ) : null;
+
+  // Keyed, so moving the panel to the other side keeps both views mounted.
+  const main = (
+    <div key="primary" className="flex min-w-0 flex-1 flex-col">
+      {primary}
+    </div>
+  );
   return (
     <div ref={containerRef} className="flex min-h-0 min-w-0 flex-1">
-      <div className="flex min-w-0 flex-1 flex-col">{primary}</div>
-      {secondary ? (
-        <>
-          <ResizeHandle
-            label={label}
-            value={width}
-            min={minWidth}
-            onResize={(delta) =>
-              setStored((previous) => {
-                const next = clampSplitWidth(previous + extraWidth - delta, containerWidth, minWidth + extraWidth, minPrimaryWidth);
-                return next - extraWidth;
-              })
-            }
-            onReset={() => setStored(defaultWidth)}
-          />
-          <div className="flex min-w-0 shrink-0 flex-col" style={{ width }}>
-            {secondary}
-          </div>
-        </>
-      ) : null}
+      {left ? [panel, handle, main] : [main, handle, panel]}
     </div>
   );
 }

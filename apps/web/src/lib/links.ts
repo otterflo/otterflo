@@ -154,8 +154,15 @@ export const at = {
   file: (file: FileRef) => page("/files/$file", { file: fileParam(file) }),
   /** A data source's table, open in Files (`tableId`: `public.contacts`). */
   table: (source: NamedRef, tableId: string) => page("/tables/$source/$table", { source: namedParam(source), table: tableId }),
-  /** The workspace map, open in Files (W116, contracts/workspace-map.md). */
+  /** The workspace map's old address (W116): it goes to the Guide now. */
   map: () => page("/map"),
+  /**
+   * The Guide (Paper "Guide to Acme Studio", 3R5Y-0): what Otterflo reads before every task, the
+   * workspace's, each teamspace's and the person's own instructions. It replaced the map.
+   */
+  guide: () => page("/guide"),
+  /** A teamspace's page (Paper "Teamspace plugins · Sales", 3SGX-0): `/teamspaces/sales-4f0e…`. */
+  teamspace: (team: NamedRef) => page("/teamspaces/$teamspace", { teamspace: namedParam(team) }),
   /** Design: every design the person can open. */
   designs: () => page("/design"),
   /**
@@ -256,7 +263,7 @@ export function onRoutinesPage(pathname: string): boolean {
 /** Whether a path shows the Files workbench: the workspace's home, a file, a table or the map. */
 export function onFilesPage(pathname: string): boolean {
   const rest = workspaceRelativePath(pathname);
-  return pathname.startsWith("/w/") && (rest === "/" || rest === "/map" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
+  return pathname.startsWith("/w/") && (rest === "/" || rest.startsWith("/files/") || rest.startsWith("/tables/"));
 }
 
 // Old links -----------------------------------------------------------------------------------

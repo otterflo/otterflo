@@ -10,7 +10,7 @@ import { useTreeState } from "@/lib/storage/workspace-storage";
 import { sourcesQuery } from "@/features/sources/api";
 import { isTableTab, parseTableTab, tableTabId } from "@/features/sources/table-tab";
 import { at, idFromSlug, type Target, workspaceRelativePath } from "@/lib/links";
-import { isMapTab, MAP_TAB_ID } from "@/features/workspace-map/map-tab";
+import { isMapTab } from "@/features/workspace-map/map-tab";
 import { isCodeTab } from "@/features/github/format";
 import { childrenOf, getNode, pathOf } from "@/lib/tree/tree-state";
 import { useDesignFocus } from "@/features/design/design-focus";
@@ -19,21 +19,27 @@ import type { ChatPanelFile } from "@/shell/slots";
 import { useRegisterLayout, type LayoutPreset, type PanelControl } from "@/shell/layout-store";
 import { useShellSlot } from "@/shell/slots";
 import { SplitView } from "@/shell/split-view";
+import { ChatCloseContext } from "@/features/chats/chat-header";
+import { DEFAULT_CHAT_SIDE, otherSide, swappedOf, useChatSide, type ChatSide } from "./chat-side";
 import { EditorPanel } from "./editor/editor-panel";
 import { filesStore, useFilesState } from "./files-store";
 import { FirstRun } from "./first-run";
+import { validateAskSearch, type AskSearch } from "@/features/home/ask";
 import { FilesHome } from "./home/home-page";
 import { workbenchView } from "./home/home-tab";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
 
-/** The files routes' search: `?chat=` is the chat beside the file. The file is in the path. */
-export interface FilesSearch {
+/**
+ * The files routes' search: `?chat=` is the chat beside the file. The file is in the path. On Home,
+ * `?ask=1` focuses the ask box (features/home/ask.ts).
+ */
+export interface FilesSearch extends AskSearch {
   chat?: string;
 }
 
 export function validateFilesSearch(search: Record<string, unknown>): FilesSearch {
-  return { chat: typeof search.chat === "string" && search.chat ? search.chat : undefined };
+  return { chat: typeof search.chat === "string" && search.chat ? search.chat : undefined, ...validateAskSearch(search) };
 }
 
 /** The files routes' params: a file (`{name}-{id}`), or a table (`{source}-{id}` and `schema.table`). */
@@ -41,8 +47,6 @@ export interface FilesParams {
   file?: string;
   source?: string;
   table?: string;
-  /** The address is the workspace map's, `/w/{ws}/map` (W116): no router param, read from the path. */
-  map?: boolean;
   /**
    * The address is a design's old preview address, `/w/{ws}/files/{name}-{id}/preview` (read from
    * the path): it opens the design here, and the address becomes the design's own.
@@ -52,7 +56,6 @@ export interface FilesParams {
 
 /** The tab an address opens: the file's node id, or the table's tab id. */
 export function linkedTab(params: FilesParams): string | undefined {
-  if (params.map) return MAP_TAB_ID;
   if (params.file) return idFromSlug(params.file) ?? undefined;
   const sourceId = idFromSlug(params.source);
   return sourceId && params.table ? tableTabId(sourceId, params.table) : undefined;
@@ -61,9 +64,9 @@ export function linkedTab(params: FilesParams): string | undefined {
 /** Where a tab lives: its file, its table, or the workspace's home with no tab open. */
 export function tabTarget(tabId: string | null | undefined, names: { file: (id: string) => string | undefined; source: (id: string) => string | undefined }): Target {
   if (!tabId) return at.home();
-  if (isMapTab(tabId)) return at.map();
-  // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home.
-  if (isCodeTab(tabId)) return at.home();
+  // A repo's file at a branch (W114b) has no address of its own yet: the workspace's home. So has
+  // a map tab kept from before the map became the Guide (it is pruned once the tree loads).
+  if (isCodeTab(tabId) || isMapTab(tabId)) return at.home();
   const table = parseTableTab(tabId);
   if (table) return at.table({ id: table.sourceId, name: names.source(table.sourceId) }, table.tableId);
   return at.file({ id: tabId, name: names.file(tabId) });
@@ -76,8 +79,7 @@ export function showsTarget(params: FilesParams, target: Target): boolean {
   const want = target.params ?? {};
   if (want.file) return params.file === want.file && !params.preview;
   if (want.source) return params.source === want.source && params.table === want.table;
-  if (target.to === at.map().to) return Boolean(params.map);
-  return !params.file && !params.source && !params.map;
+  return !params.file && !params.source;
 }
 
 /**
@@ -110,6 +112,34 @@ export function toggleFile(layout: Layout): Layout {
   return { ...layout, fileHidden: true, maximized: false };
 }
 
+/** The chat header's ✕ beside a file (3T06-0): the chat goes, the file takes the whole width. */
+export function closeChat(layout: Layout): Layout {
+  return { ...layout, maximized: true, fileHidden: false };
+}
+
+/** A file opened (from a chat, the tree, a link) shows in its panel, even while the chat was alone. */
+export function showFile(layout: Layout): Layout {
+  return layout.fileHidden ? { ...layout, fileHidden: false } : layout;
+}
+
+/** The panes on screen, left to right: the chat and the file side by side, or one alone. */
+export type Panes = readonly ["chat"] | readonly ["file"] | readonly ["chat", "file"] | readonly ["file", "chat"];
+
+/**
+ * What the workbench shows (3T06-0, 3TJ2-0): with no file open, the chat alone; the file alone
+ * while the chat is closed; the chat alone while the file panel is; else both, the chat in the
+ * center with the file at the right, or swapped (`chatSide: "right"`).
+ */
+export function panesOf(layout: Pick<Layout, "maximized" | "fileHidden">, chatSide: ChatSide, hasFile: boolean): Panes {
+  if (!hasFile) return ["chat"];
+  if (layout.maximized) return ["file"];
+  if (layout.fileHidden) return ["chat"];
+  return swappedOf(chatSide) ? ["file", "chat"] : ["chat", "file"];
+}
+
+/** The file panel's width beside the chat in the center (3T06-0). */
+export const FILE_PANEL_WIDTH = 500;
+
 const CHAT_KEY = "mod+j";
 const FILE_KEY = "alt+mod+b";
 
@@ -129,10 +159,16 @@ export function FilesWorkbench() {
   const routeParams = useParams({ strict: false }) as FilesParams;
   const pathname = useRouterState({ select: (router) => router.location.pathname });
   const rest = workspaceRelativePath(pathname);
-  const params: FilesParams = rest === "/map" ? { ...routeParams, map: true } : PREVIEW_PATH.test(rest) ? { ...routeParams, preview: true } : routeParams;
+  const params: FilesParams = PREVIEW_PATH.test(rest) ? { ...routeParams, preview: true } : routeParams;
   const linked = linkedTab(params);
   const navigate = useNavigate();
   const [layout, setLayout] = useStoredState<Layout>("otterflo.files.layout", { swapped: false, maximized: false }, isLayout);
+  // Which side the chat sits on is the person's own, on every device (./chat-side.ts).
+  const [chatSide, setChatSide] = useChatSide(workspace.id);
+  const swapSides = () => {
+    setChatSide(otherSide);
+    setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false }));
+  };
 
   // A link to a file opens it once the tree has loaded; then the URL follows the open tab. The
   // workspace's own address is Files Home (W139): arriving there takes the tab out of view, its tabs
@@ -155,7 +191,7 @@ export function FilesWorkbench() {
     if (!first && linked === files.tabs.active) return;
     // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
     if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.show(linked);
-    else if (isTableTab(linked) || isMapTab(linked)) filesStore(workspace.id).openFile(linked);
+    else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
     // Only a new URL opens a file here; tab changes update the URL below.
   }, [state.loaded, linked]);
 
@@ -187,13 +223,21 @@ export function FilesWorkbench() {
 
   // The title bar's layout buttons and menu (W78–W79), while a file is open beside the chat.
   const hasFile = files.tabs.active !== null;
+  // A file opened while the chat was alone (from the chat, the tree, a link) shows in its panel.
+  const lastActive = useRef(files.tabs.active);
+  useEffect(() => {
+    const opened = files.tabs.active !== null && files.tabs.active !== lastActive.current;
+    lastActive.current = files.tabs.active;
+    if (opened) setLayout(showFile);
+  }, [files.tabs.active, setLayout]);
   const panels: PanelControl[] = hasFile
     ? [
         { id: "chat", label: "Chat", place: "middle", open: !layout.maximized, toggle: () => setLayout(toggleChat), shortcut: CHAT_KEY },
         { id: "file", label: "File panel", place: "right", open: !layout.fileHidden, toggle: () => setLayout(toggleFile), shortcut: FILE_KEY },
       ]
     : [];
-  const side = layout.swapped ? (["file", "chat"] as const) : (["chat", "file"] as const);
+  const swapped = swappedOf(chatSide);
+  const side = swapped ? (["file", "chat"] as const) : (["chat", "file"] as const);
   const presets: LayoutPreset[] = hasFile
     ? [
         {
@@ -208,11 +252,20 @@ export function FilesWorkbench() {
         {
           id: "swap",
           label: "Swap sides",
-          panes: layout.swapped ? ["chat", "file"] : ["file", "chat"],
+          panes: swapped ? ["chat", "file"] : ["file", "chat"],
           active: false,
-          select: () => setLayout((previous) => ({ ...previous, swapped: !previous.swapped, maximized: false, fileHidden: false })),
+          select: swapSides,
         },
-        { id: "reset", label: "Reset layout", panes: ["chat", "file"], active: false, select: () => setLayout(DEFAULT_LAYOUT) },
+        {
+          id: "reset",
+          label: "Reset layout",
+          panes: ["chat", "file"],
+          active: false,
+          select: () => {
+            setLayout(DEFAULT_LAYOUT);
+            setChatSide(DEFAULT_CHAT_SIDE);
+          },
+        },
       ]
     : [];
   useRegisterLayout(panels, presets);
@@ -259,12 +312,16 @@ export function FilesWorkbench() {
       <EditorPanel
         maximized={layout.maximized}
         onToggleMaximize={() => setLayout((previous) => ({ ...previous, maximized: !previous.maximized }))}
-        onSwap={() => setLayout((previous) => ({ ...previous, swapped: !previous.swapped, maximized: false }))}
+        swapped={swapped}
+        onSwap={swapSides}
       />
     ) : null;
 
+  // The chat's ✕ beside a file closes it: the file takes the whole width (3T06-0).
+  const closableChat = editor ? <ChatCloseContext.Provider value={() => setLayout(closeChat)}>{chat}</ChatCloseContext.Provider> : chat;
+  const panes = panesOf(layout, chatSide, editor !== null);
   let content: ReactNode;
-  if (editor && layout.maximized) {
+  if (panes.length === 1 && panes[0] === "file") {
     // The chat column isn't mounted here, so this keeps ⌘. stopping the chat's run.
     content = (
       <>
@@ -272,28 +329,22 @@ export function FilesWorkbench() {
         <ChatStopKey chatId={search.chat ?? null} />
       </>
     );
-  } else if (editor && layout.fileHidden) {
+  } else if (panes.length === 1) {
     content = chat;
-  } else if (editor && layout.swapped) {
-    content = (
-      <SplitView
-        storageKey="files-swapped"
-        primary={editor}
-        secondary={chat}
-        defaultWidth={420}
-        minWidth={320}
-        minPrimaryWidth={360}
-        label="Resize the chat"
-      />
-    );
   } else {
+    // The chat in the center and the file in a panel at the right (3T06-0), or the file at the
+    // left with the chat at the right (3TJ2-0); one width for the file panel either way.
     content = (
       <SplitView
-        storageKey="files"
-        primary={chat}
+        storageKey="files-panel"
+        primary={closableChat}
         secondary={editor ?? undefined}
+        secondarySide={panes[0] === "file" ? "left" : "right"}
+        defaultWidth={FILE_PANEL_WIDTH}
+        minWidth={360}
+        minPrimaryWidth={360}
         extraWidth={files.historyOpen ? 280 : 0}
-        label="Resize the editor"
+        label="Resize the file panel"
       />
     );
   }

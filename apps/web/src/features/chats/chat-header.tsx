@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useRef, useState, type KeyboardEvent } from "react";
+import { createContext, useContext, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar, AvatarFallback, AvatarGroup, AvatarImage } from "@otterflo/ui/components/avatar";
 import { Button } from "@otterflo/ui/components/button";
 import {
@@ -18,6 +18,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components
 import {
   Add01Icon,
   ArrowDown01Icon,
+  Cancel01Icon,
   Edit02Icon,
   HistoryIcon,
   HugeiconsIcon,
@@ -43,6 +44,12 @@ import { copyChatLink } from "./share-dialog";
  * creator; Pin, Archive, and Delete for whoever may), who shared it, the people in it, Share, the
  * chat history and a new chat. 32 high, like the editor's tab bar beside it.
  */
+
+/**
+ * Closes the chat beside an open file (3T06-0): the workbench provides it, and the header shows ✕
+ * after New chat. Elsewhere (Chats, the chat alone) there is nothing to close it into.
+ */
+export const ChatCloseContext = createContext<(() => void) | null>(null);
 export function ChatHeader({
   workspaceId,
   chatId,
@@ -95,6 +102,7 @@ export function ChatHeader({
   const session = useSession(chatId ? { kind: "chat", chatId } : null, runActivity);
   const [startingFresh, setStartingFresh] = useState(false);
   const actions = useChatActions(workspaceId, { onDeleted: () => onDeleted?.() });
+  const close = useContext(ChatCloseContext);
   if (chatId && rename && (editing || rename.saving !== null)) {
     return (
       <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border pr-1.5 pl-2.5">
@@ -186,6 +194,14 @@ export function ChatHeader({
         </TooltipTrigger>
         <TooltipContent>New chat</TooltipContent>
       </Tooltip>
+      {close && where === "files" ? (
+        <Tooltip>
+          <TooltipTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Close the chat" onClick={close} />}>
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
+          </TooltipTrigger>
+          <TooltipContent>Close the chat</TooltipContent>
+        </Tooltip>
+      ) : null}
       {chatId ? <StartFreshDialog target={{ kind: "chat", chatId }} open={startingFresh} onOpenChange={setStartingFresh} /> : null}
       {actions.dialog}
     </header>

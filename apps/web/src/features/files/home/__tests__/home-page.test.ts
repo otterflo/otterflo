@@ -58,7 +58,6 @@ function render(home: FilesHome): string {
         now: NOW,
         who: "everyone",
         onWho: () => undefined,
-        onNewChat: () => undefined,
         onSeen: () => undefined,
         onOpen: () => undefined,
         onReview: () => undefined,

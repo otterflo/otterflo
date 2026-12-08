@@ -1,32 +1,31 @@
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { TreeRow } from "@otterflo/ui/components/tree";
-import { HugeiconsIcon, MapIcon } from "@otterflo/ui/lib/icons";
-import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { filesStore, useFilesState } from "@/features/files/files-store";
-import { isMapTab, MAP_TAB_ID } from "./map-tab";
+import { BookOpen01Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { at, workspaceRelativePath } from "@/lib/links";
 
 /**
- * "Map of Acme", the first row of the Files tree (W116): opens the workspace map as a tab, and is
- * selected as a file's row is, until another row is. It is no file, so it never takes part in
- * moves, renames or drops.
+ * "Guide", the second row of the side panel's tree (3R5Y-0): opens the Guide page, what Otterflo
+ * reads before every task. It replaced "Map of Acme" (W116), whose address goes there too. It is
+ * no file, so it never takes part in moves, renames or drops.
  */
 export function MapTreeRow() {
-  const { workspace } = useActiveWorkspace();
-  const files = useFilesState(workspace.id);
-  const selected = isMapTab(files.selectedId);
+  const navigate = useNavigate();
+  const selected = useRouterState({ select: (router) => workspaceRelativePath(router.location.pathname) === "/guide" });
+  const open = () => void navigate(at.guide());
   return (
     <TreeRow
       depth={0}
       selected={selected}
-      icon={<HugeiconsIcon icon={MapIcon} strokeWidth={1.5} aria-hidden />}
+      icon={<HugeiconsIcon icon={BookOpen01Icon} strokeWidth={1.5} aria-hidden />}
       tabIndex={-1}
-      onClick={() => filesStore(workspace.id).openFile(MAP_TAB_ID)}
+      onClick={open}
       onKeyDown={(event) => {
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
-        filesStore(workspace.id).openFile(MAP_TAB_ID);
+        open();
       }}
     >
-      Map of {workspace.name}
+      Guide
     </TreeRow>
   );
 }

@@ -75,6 +75,8 @@ describe("rows in words", () => {
 
   it("says what happened", () => {
     expect(rowAction(row({ verb: "changed", files: [file("a.md"), file("b.csv")] }))).toBe("changed 2 files");
+    const inFolder = (name: string): HomeFile => ({ ...file(name), path: `/Hearth/Holiday drop/${name}` });
+    expect(rowAction(row({ verb: "changed", files: [inFolder("a.md"), inFolder("b.md")] }))).toBe("changed 2 files in Holiday drop");
     expect(rowAction(row({ verb: "changed" }))).toBe("changed");
     expect(rowAction(row({ verb: "changed", files: [file("a.md"), file("b.md")], run: run("working") }))).toBe("is changing 2 files");
     expect(rowAction(row({ verb: "added", files: [file("1.png", "image/png"), file("2.png", "image/png"), file("3.png", "image/png")] }))).toBe("added 3 photos");
@@ -102,21 +104,21 @@ describe("rows in words", () => {
     expect(runStateView(run("open", { userId: "u-me", name: "Alex Morgan" }), "u-me")).toEqual({ kind: "review" });
     expect(runStateView(run("open"), "u-me")).toEqual({ kind: "waiting", text: "Waiting for Sam", working: false });
     expect(runStateView(run("kept"), "u-me")).toEqual({ kind: "done", text: "Kept by Sam" });
-    expect(runStateView(run("rewound", { userId: "u-me", name: "Alex Morgan" }), "u-me")).toEqual({ kind: "done", text: "Rewound by you" });
+    expect(runStateView(run("rewound", { userId: "u-me", name: "Alex Morgan" }), "u-me")).toEqual({ kind: "done", text: "You rewound" });
     expect(runStateView(run("reviewed"), "u-me")).toEqual({ kind: "done", text: "Reviewed by Sam" });
   });
 
   it("offers Review only while something of the run still waits, as To review has it", () => {
     const mine = run("open", { userId: "u-me", name: "Alex Morgan" });
     // Kept or rewound here (or changed since): the API's open review has nothing left to open.
-    expect(runStateView(mine, "u-me", () => false)).toEqual({ kind: "done", text: "Reviewed by you" });
+    expect(runStateView(mine, "u-me", () => false)).toEqual({ kind: "done", text: "You reviewed" });
     expect(runStateView(mine, "u-me", () => true)).toEqual({ kind: "review" });
     // Not known yet (the tree or the file reviews still loading): the API's word stands.
     expect(runStateView(mine, "u-me", () => null)).toEqual({ kind: "review" });
     expect(runStateView(mine, "u-me", null)).toEqual({ kind: "review" });
     // Someone else's run waits for them, whatever this device knows.
     expect(runStateView(run("open"), "u-me", () => false)).toEqual({ kind: "waiting", text: "Waiting for Sam", working: false });
-    expect(runStateView(run("kept", { userId: "u-me", name: "Alex Morgan" }), "u-me", () => true)).toEqual({ kind: "done", text: "Kept by you" });
+    expect(runStateView(run("kept", { userId: "u-me", name: "Alex Morgan" }), "u-me", () => true)).toEqual({ kind: "done", text: "You kept" });
   });
 
   it("says where a file is: its team folder, then its folder", () => {

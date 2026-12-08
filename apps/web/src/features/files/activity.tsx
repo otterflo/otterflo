@@ -1,16 +1,18 @@
-import { createRoute, redirect, type AnyRoute } from "@tanstack/react-router";
+import { createRoute, lazyRouteComponent, redirect, type AnyRoute } from "@tanstack/react-router";
 import { Files01Icon } from "@otterflo/ui/lib/icons";
 import { at } from "@/lib/links";
 import { defineActivity } from "@/shell/activity";
 import { FilesSidePanel } from "./explorer";
+import { validateAskSearch } from "@/features/home/ask";
 import { FilesWorkbench, validateFilesSearch } from "./workbench";
 
 /**
- * Files (W03, W04, W05): the explorer and the workbench, the workspace's home (`/w/{ws}`). A file
- * or a design is `/w/{ws}/files/{name}-{id}`, a database table `/w/{ws}/tables/{source}-{id}/{table}`
- * and the workspace map `/w/{ws}/map` (contracts/web-addresses.md). The workbench is their parent,
- * so moving between them keeps it (and the chat beside the file) mounted; the addresses have no
- * view of their own.
+ * Home (formerly Files; W03, W04, W05, 3QSS-0): the side panel and the workbench, the workspace's
+ * home (`/w/{ws}`). A file or a design is `/w/{ws}/files/{name}-{id}` and a database table
+ * `/w/{ws}/tables/{source}-{id}/{table}` (contracts/web-addresses.md). The workbench is their
+ * parent, so moving between them keeps it (and the chat beside the file) mounted; the addresses
+ * have no view of their own. The Guide (`/guide`) and a teamspace's page (`/teamspaces/…`) are
+ * pages of their own beside it.
  */
 export const filesActivity = defineActivity({
   id: "files",
@@ -34,9 +36,24 @@ export const filesActivity = defineActivity({
         // A design's preview address, from before designs opened in Files again (2026-12-06): it opens the design here.
         createRoute({ getParentRoute: () => workbench, path: "/files/$file/preview" }),
         createRoute({ getParentRoute: () => workbench, path: "/tables/$source/$table" }),
-        // The workspace map (W116, features/workspace-map).
-        createRoute({ getParentRoute: () => workbench, path: "/map" }),
       ]),
+      // The Guide (3R5Y-0, features/guide): what Otterflo reads before every task. The workspace
+      // map's old address goes there.
+      createRoute({ getParentRoute: () => parent, path: "/guide", component: lazyRouteComponent(() => import("@/features/guide/guide-page"), "GuidePage") }),
+      createRoute({
+        getParentRoute: () => parent,
+        path: "/map",
+        beforeLoad: ({ params }) => {
+          throw redirect({ ...at.guide(), params: { workspace: (params as { workspace: string }).workspace }, replace: true });
+        },
+      }),
+      // A teamspace's page (3SGX-0, features/home): `/teamspaces/{name}-{id}`.
+      createRoute({
+        getParentRoute: () => parent,
+        path: "/teamspaces/$teamspace",
+        validateSearch: validateAskSearch,
+        component: lazyRouteComponent(() => import("@/features/home/teamspace-page"), "TeamspacePage"),
+      }),
     ];
   },
 });
