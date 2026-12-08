@@ -41,7 +41,7 @@ function ChangesFromThisMac({ activeFile, openFile }: ChatPanelProps) {
 
   return (
     <section aria-label="Changes from this Mac" className="flex h-full min-h-0 flex-col">
-      <header className="flex h-8 shrink-0 items-center gap-2 border-b border-border px-4">
+      <header className="flex h-10 shrink-0 items-center gap-2 border-b border-border px-4">
         <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">Changes from this Mac</h2>
         <span className="text-xs text-muted-foreground">Today</span>
         <Tooltip>

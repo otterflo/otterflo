@@ -1,6 +1,4 @@
 import type { ReactNode } from "react";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from "@otterflo/ui/components/dropdown-menu";
-import { Button } from "@otterflo/ui/components/button";
 import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { RunList, RunRow } from "@otterflo/ui/components/run-row";
@@ -8,11 +6,10 @@ import { SidebarMenu, SidebarProvider } from "@otterflo/ui/components/sidebar";
 import { TaskCard } from "@otterflo/ui/components/task-card";
 import { TaskList, TaskListRow } from "@otterflo/ui/components/task-list";
 import { Tree, TreeAgentDot, TreeAgentWorking, TreeRow } from "@otterflo/ui/components/tree";
-import { File02Icon, HistoryIcon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
+import { File02Icon, HugeiconsIcon } from "@otterflo/ui/lib/icons";
 import { ActiveWorkspaceContext, type ActiveWorkspace } from "@/lib/api/use-workspace";
 import type { Chat } from "@/lib/api/types";
 import { ChatRow } from "@/features/chats/activity";
-import { HistoryItem } from "@/features/chats/chat-header";
 import { applyRunEvents, emptyRunState, type RunState } from "@/features/chats/run-state";
 import { parseRunEvent, type Run as ChatRun, type RunEvent } from "@/features/chats/run-types";
 import { RunView } from "@/features/chats/run-view";
@@ -232,23 +229,6 @@ function ListsBoard() {
             <FilesChatRow key={each.id} chat={each} selected={false} onOpen={noop} />
           ))}
         </ul>
-      </Specimen>
-      <Specimen label="The chat header's history">
-        <div className="h-[230px] w-[300px]">
-          <DropdownMenu open modal={false}>
-            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="Chat history" />}>
-              <HugeiconsIcon icon={HistoryIcon} strokeWidth={1.5} />
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-72">
-              <DropdownMenuGroup>
-                <DropdownMenuLabel>Recent chats</DropdownMenuLabel>
-                {CHATS.map((each) => (
-                  <HistoryItem key={each.id} chat={each} current={false} onOpen={noop} />
-                ))}
-              </DropdownMenuGroup>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
       </Specimen>
     </div>
   );

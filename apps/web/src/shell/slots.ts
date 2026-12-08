@@ -1,4 +1,4 @@
-import { createContext, useContext, type ComponentType } from "react";
+import { createContext, useContext, type ComponentType, type ReactNode } from "react";
 
 /** The file open in the editor, as the chat panel sees it. */
 export interface ChatPanelFile {
@@ -25,6 +25,8 @@ export interface ChatPanelProps {
   chatId: string | null;
   /** Shows another chat, or a new one with null, and updates the URL. */
   setChatId: (chatId: string | null) => void;
+  /** The open chats' tabs, in place of the chat's title in its header (features/chats/chat-tab-strip.tsx). */
+  tabs?: ReactNode;
 }
 
 /** Parts of a screen that another feature fills in. The registry (`shell/registry.ts`) sets them. */

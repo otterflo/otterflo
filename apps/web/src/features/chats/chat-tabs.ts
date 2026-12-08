@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { readStored, writeStored } from "@/lib/local-storage";
-import { activateTab, closeOtherTabs, closeTab, moveTab, openTab, parseTabs, type TabsState } from "@/features/files/tabs";
+import { activateTab, closeOtherTabs, closeTab, cycleTab, moveTab, openTab, parseTabs, type TabsState } from "@/features/files/tabs";
 
 /*
  * Chat tabs in the chat column beside the files (2026-12-08): one tab per open chat, like the file
@@ -9,7 +9,8 @@ import { activateTab, closeOtherTabs, closeTab, moveTab, openTab, parseTabs, typ
  * only when that is an untouched New chat. There's always a tab: closing the last leaves a New chat.
  *
  * Remembered on this device per person and workspace, with when each chat was last seen in its
- * tab, so a tab shows a dot when the chat changed since.
+ * tab and which have news since (an agent's run ended there while another tab was in view), so a
+ * tab shows a dot until it's opened.
  */
 
 /** The tab of a chat not started yet. */
@@ -19,6 +20,8 @@ export interface ChatTabsState {
   tabs: TabsState;
   /** Per chat: its `updatedAt` when it was last on screen in its tab. */
   seen: Readonly<Record<string, string>>;
+  /** Chats with news not seen yet: an agent's run ended there while its tab was in the background. */
+  unread: readonly string[];
 }
 
 const START: TabsState = { tabs: [NEW_CHAT], active: NEW_CHAT };
@@ -52,19 +55,12 @@ export function closeChatTabs(state: TabsState, ids: readonly string[]): TabsSta
   return atLeastNew(next);
 }
 
-/** Moves the active tab by one, wrapping (⌃Tab, ⌃⇧Tab). */
-export function cycleTab(state: TabsState, step: 1 | -1): TabsState {
-  if (state.tabs.length < 2 || state.active === null) return state;
-  const index = state.tabs.indexOf(state.active);
-  const next = state.tabs[(index + step + state.tabs.length) % state.tabs.length]!;
-  return activateTab(state, next);
-}
-
 /** Whether a chat changed since it was last on screen in its tab. Never for the tab in view. */
 export function isUnread(state: ChatTabsState, chatId: string, updatedAt: string | null | undefined): boolean {
-  if (chatId === NEW_CHAT || state.tabs.active === chatId || !updatedAt) return false;
+  if (chatId === NEW_CHAT || state.tabs.active === chatId) return false;
+  if (state.unread.includes(chatId)) return true;
   const seen = state.seen[chatId];
-  return seen !== undefined && updatedAt > seen;
+  return Boolean(updatedAt) && seen !== undefined && updatedAt! > seen;
 }
 
 /** The storage key: per person and workspace, so two people on one device keep their own tabs. */
@@ -77,9 +73,10 @@ const isRecord = (value: unknown): value is Record<string, string> =>
 
 /** Reads stored chat tabs back, dropping anything malformed. */
 export function parseChatTabs(value: unknown): ChatTabsState {
-  const raw = (value && typeof value === "object" ? value : {}) as { tabs?: unknown; seen?: unknown };
+  const raw = (value && typeof value === "object" ? value : {}) as { tabs?: unknown; seen?: unknown; unread?: unknown };
   const tabs = atLeastNew(parseTabs(raw.tabs));
-  return { tabs, seen: isRecord(raw.seen) ? raw.seen : {} };
+  const unread = Array.isArray(raw.unread) ? raw.unread.filter((id): id is string => typeof id === "string" && tabs.tabs.includes(id)) : [];
+  return { tabs, seen: isRecord(raw.seen) ? raw.seen : {}, unread };
 }
 
 export class ChatTabsStore {
@@ -101,11 +98,12 @@ export class ChatTabsStore {
 
   #set(patch: Partial<ChatTabsState>): void {
     const next = { ...this.#state, ...patch };
-    if (next.tabs === this.#state.tabs && next.seen === this.#state.seen) return;
-    this.#state = next;
-    // Seen marks of closed chats go with them.
+    if (next.tabs === this.#state.tabs && next.seen === this.#state.seen && next.unread === this.#state.unread) return;
+    // What's in view has no news; closed chats take their marks with them.
+    const unread = next.unread.filter((id) => id !== next.tabs.active && next.tabs.tabs.includes(id));
+    this.#state = { ...next, unread: unread.length === next.unread.length ? next.unread : unread };
     const seen = Object.fromEntries(Object.entries(next.seen).filter(([id]) => next.tabs.tabs.includes(id)));
-    writeStored(this.#key, { tabs: next.tabs, seen });
+    writeStored(this.#key, { tabs: next.tabs, seen, unread });
     for (const listener of this.#listeners) listener();
   }
 
@@ -135,6 +133,12 @@ export class ChatTabsStore {
 
   cycle(step: 1 | -1): void {
     this.#set({ tabs: cycleTab(this.#state.tabs, step) });
+  }
+
+  /** News in a chat whose tab isn't in view (an agent's run there ended). */
+  markUnread(chatId: string): void {
+    if (chatId === this.#state.tabs.active || this.#state.unread.includes(chatId) || !this.#state.tabs.tabs.includes(chatId)) return;
+    this.#set({ unread: [...this.#state.unread, chatId] });
   }
 
   /** The chat in view was seen as of `updatedAt`. */

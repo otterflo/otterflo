@@ -17,11 +17,14 @@ export function ChatRow({
   chat,
   selected,
   onOpen,
+  onOpenBehind,
   onAction,
 }: {
   chat: Chat;
   selected: boolean;
   onOpen: () => void;
+  /** ⌘-click or a middle click: open it in a chat tab behind the one in view. */
+  onOpenBehind?: () => void;
   onAction?: (action: ChatAction, chat: Chat) => void;
 }) {
   const run = chat.activeRun;
@@ -31,7 +34,15 @@ export function ChatRow({
     <>
       <button
         type="button"
-        onClick={onOpen}
+        onClick={(event) => {
+          if (onOpenBehind && (event.metaKey || event.ctrlKey)) onOpenBehind();
+          else onOpen();
+        }}
+        onAuxClick={(event) => {
+          if (event.button !== 1 || !onOpenBehind) return;
+          event.preventDefault();
+          onOpenBehind();
+        }}
         aria-current={selected ? "true" : undefined}
         className={cn(
           "flex h-[30px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",

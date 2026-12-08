@@ -4,6 +4,8 @@ import { useNavigate, useParams, useRouterState, useSearch } from "@tanstack/rea
 import { type ReactNode, useEffect, useMemo, useRef } from "react";
 import { matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import { ChatStopKey } from "@/features/chats/chat-stop-key";
+import { ChatTabStrip } from "@/features/chats/chat-tab-strip";
+import { chatTabsStore, NEW_CHAT, useChatTabs } from "@/features/chats/chat-tabs";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useStoredState } from "@/lib/local-storage";
 import { useTreeState } from "@/lib/storage/workspace-storage";
@@ -150,7 +152,7 @@ const FILE_KEY = "alt+mod+b";
  * in view (`/w/{ws}/files/{name}-{id}`, its name kept up to date), so links to it open it.
  */
 export function FilesWorkbench() {
-  const { workspace } = useActiveWorkspace();
+  const { me, workspace } = useActiveWorkspace();
   const state = useTreeState();
   const files = useFilesState(workspace.id);
   const actions = useFileActions();
@@ -290,6 +292,60 @@ export function FilesWorkbench() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [hasFile, setLayout]);
 
+  // The chat column's tabs (features/chats/chat-tabs.ts): the address's `?chat=` opens its chat
+  // in a tab (`?chat=new` the New chat tab), and the tab in view is what the column shows.
+  const chatTabs = useChatTabs(me.user.id, workspace.id);
+  const chatTabStore = chatTabsStore(me.user.id, workspace.id);
+  const urlChat = search.chat;
+  useEffect(() => {
+    if (!urlChat) return;
+    if (urlChat === NEW_CHAT) {
+      if (chatTabs.tabs.active !== NEW_CHAT) chatTabStore.openNew();
+    } else if (urlChat !== chatTabs.tabs.active) chatTabStore.open(urlChat);
+  }, [urlChat]);
+  const activeChat = chatTabs.tabs.active === NEW_CHAT ? null : chatTabs.tabs.active;
+  const shownChat = urlChat === NEW_CHAT ? null : urlChat && urlChat !== chatTabs.tabs.active ? urlChat : activeChat;
+  /** Puts the tab in view (a chat, or `NEW_CHAT`) in the address. */
+  const showChatTab = (id: string | null) =>
+    void navigate({ to: ".", search: (previous: FilesSearch) => ({ ...previous, chat: id ?? undefined }) });
+  const chatTabActions = {
+    onActivate: (id: string) => {
+      chatTabStore.activate(id);
+      showChatTab(id);
+    },
+    onClose: (ids: string[]) => {
+      chatTabStore.close(ids);
+      // A run in a closed chat goes on; the chat is in Chats and its tab can open again.
+      showChatTab(chatTabStore.getSnapshot().tabs.active);
+    },
+    onNew: () => {
+      chatTabStore.openNew();
+      showChatTab(NEW_CHAT);
+    },
+  };
+
+  // ⌘W closes the active chat tab and ⌃Tab / ⌃⇧Tab move between them, while the chat has focus
+  // (the editor does the same for files, ./editor/editor-panel.tsx).
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const inChat = document.activeElement instanceof Element && document.activeElement.closest("[data-pane=chat]");
+      if (!inChat) return;
+      const current = chatTabStore.getSnapshot().tabs;
+      if (matchesShortcut(event, "mod+w")) {
+        if (!current.active) return;
+        event.preventDefault();
+        chatTabActions.onClose([current.active]);
+      } else if (matchesShortcut(event, "ctrl+tab") || matchesShortcut(event, "ctrl+shift+tab")) {
+        event.preventDefault();
+        chatTabStore.cycle(event.shiftKey ? -1 : 1);
+        showChatTab(chatTabStore.getSnapshot().tabs.active);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   const selected = files.selectedId ? getNode(state, files.selectedId) : undefined;
   const emptyFolder =
     state.loaded && files.tabs.active === null && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
@@ -304,10 +360,14 @@ export function FilesWorkbench() {
       workspaceId={workspace.id}
       activeFile={activeFile}
       openFile={(nodeId) => actions.open(nodeId)}
-      chatId={search.chat ?? null}
-      setChatId={(chatId) =>
-        void navigate({ to: ".", search: (previous: FilesSearch) => ({ ...previous, chat: chatId ?? undefined }) })
-      }
+      chatId={shownChat}
+      setChatId={(chatId) => {
+        // A chat opens in a tab (or takes the place of an untouched New chat); null is a New chat.
+        if (chatId) chatTabStore.open(chatId);
+        else chatTabStore.openNew();
+        showChatTab(chatId ?? NEW_CHAT);
+      }}
+      tabs={<ChatTabStrip {...chatTabActions} />}
     />
   );
   const editor =
@@ -329,7 +389,7 @@ export function FilesWorkbench() {
     content = (
       <>
         {editor}
-        <ChatStopKey chatId={search.chat ?? null} />
+        <ChatStopKey chatId={shownChat} />
       </>
     );
   } else if (panes.length === 1) {
