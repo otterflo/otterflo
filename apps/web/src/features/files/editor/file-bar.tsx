@@ -9,6 +9,7 @@ import { ancestorsOf, type TreeNode } from "@/lib/tree/tree-state";
 import { displayName, fileRole } from "../display-name";
 import { TeamFolderSquare } from "../file-icon";
 import { useTeamsByRoot } from "../use-teams";
+import { FavoriteStar } from "@/features/side-panel/favorite-star";
 
 /*
  * The bar above an open file (W04, W64): where the file is, and at the right its save state and
@@ -88,6 +89,7 @@ export function Breadcrumb({
         ))}
         <ItemIcon nodeId={iconNodeId(node, fileRole(node, state))} size="xs" fallback={null} />
         <span className="truncate text-xs font-medium text-foreground">{displayName(node, state)}</span>
+        <FavoriteStar node={node} className="-ml-0.5" />
       </nav>
       <div className="flex shrink-0 items-center gap-2">{trailing}</div>
     </div>

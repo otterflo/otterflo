@@ -21,9 +21,8 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@otterflo/ui/components/dropdown-menu";
-import { SidebarContent, SidebarHeader, SidebarMenuSkeleton, SidebarTitle } from "@otterflo/ui/components/sidebar";
+import { SidebarMenuSkeleton } from "@otterflo/ui/components/sidebar";
 import { toast } from "@otterflo/ui/components/sonner";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
 import {
   Tree,
   TreeAgentDot,
@@ -45,6 +44,8 @@ import {
   HugeiconsIcon,
   Link01Icon,
   MoreHorizontalIcon,
+  StarIcon,
+  StarOffIcon,
   PencilEdit02Icon,
   Upload01Icon,
 } from "@otterflo/ui/lib/icons";
@@ -55,27 +56,26 @@ import { at, urlIn, type FileRef } from "@/lib/links";
 import { useTreeState, useTreeSyncStatus, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
 import { childrenOf, findChild, getNode, pathOf, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity, useSyncActivity } from "@/shell/runtime/workspace-runtime";
-import { isTableTab } from "@/features/sources/table-tab";
-import { isMapTab } from "@/features/workspace-map/map-tab";
-import { MapTreeRow } from "@/features/workspace-map/map-tree-row";
-import { HomeTreeRow } from "./home/home-tree-row";
 import { isHome } from "./home/home-tab";
 import { TeamSourceRows } from "@/features/sources/tree-rows";
 import { useProjectProgress, useTaskFiles } from "@/features/tasks/task-files";
 import { isBrandKitFolder } from "@/features/design/brand-kit/kit-folder";
-import { NewDesignHost } from "@/features/design/new-design/new-design-dialog";
-import { isCodeTab, taskIdFromBranch } from "@/features/github/format";
+import { taskIdFromBranch } from "@/features/github/format";
 import type { RepoMount } from "@/features/github/types";
 import { RepoBadge, RepoFolderIcon } from "@/features/github/github-bits";
-import { askRepoDrop, dropLabel, RepoDropHost } from "@/features/github/repo-drop-dialog";
+import { askRepoDrop, dropLabel } from "@/features/github/repo-drop-dialog";
 import { useRepoFolders, viewedRef } from "@/features/github/repo-folders";
 import { RepoTreeRows } from "@/features/github/repo-view";
 import { NodeFaces } from "@/features/live/node-faces";
-import { NEW_DESIGN_SHORTCUT, openNewDesign } from "@/features/design/new-design/store";
+import { openNewDesign } from "@/features/design/new-design/store";
 import { displayName, fileRole, isDesignNode, NEW_PAGE_NAME, renamedName, renameParts } from "./display-name";
 import { explorerRows, orderedRoots, type ExplorerRow } from "./explorer-rows";
-import { FilesChatsSection } from "./chats-section";
-import { DesignIcon, FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
+import { PluginsActivityIcon } from "@otterflo/ui/lib/activity-icons";
+import { compactId, readableSlug } from "@/lib/links";
+import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
+import { openRowMenu } from "@/features/side-panel/row-menu";
+import { favoriteTarget } from "@/features/side-panel/favorite-target";
+import { FileIcon, FolderIcon, TeamFolderSquare } from "./file-icon";
 import { filesStore, useFilesState } from "./files-store";
 import { NodeIcon } from "./node-icon";
 import { ItemIcon, iconNodeId } from "@/features/icons";
@@ -98,14 +98,20 @@ export function fileLink(workspaceSlug: string, node: FileRef): string {
   return urlIn(workspaceSlug, at.file(node));
 }
 
+/** Which of the side panel's file sections a tree draws (contracts/side-panel.md). */
+export type FilesTreeScope = "teams" | "private";
+
 /**
- * The Files side panel (W04): team folders and their files. Click a file or a design to open it
- * here (⌘↵ on a design opens it full width in Design), a folder to open or close it. Drag to move
- * within a team folder, drop files from the computer to upload, drag a file out of the browser to
- * save a copy on the computer (Chromium, ./drag-out), right-click for more. Keys: arrows move,
- * Enter opens, F2 renames, ⌫ deletes.
+ * A file tree in the Home side panel (W04; contracts/side-panel.md): the team folders, for the
+ * Teamspaces section, or the person's Private files, for Private. The rows are the folders and
+ * files as they are on disk; in a teamspace and a project, its Projects and Tasks folders come
+ * first, and each open teamspace ends with its Plugins row. Click a file or a design to open it
+ * (⌘↵ on a design opens it full width in Design), a folder to open or close it. Drag to move,
+ * drop files from the computer to upload, drag a file out of the browser to save a copy on the
+ * computer (Chromium, ./drag-out), right-click or ··· for more. Keys: arrows move, Enter opens,
+ * F2 renames, ⌫ deletes, the menu key (or ⇧F10) opens the row's menu.
  */
-export function FilesSidePanel() {
+export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const { workspace } = useActiveWorkspace();
   const session = useWorkspaceStorage();
   const downloadLinks = useDownloadLinks(session?.storage);
@@ -124,9 +130,22 @@ export function FilesSidePanel() {
   // Folders where a GitHub repo is mounted (W113d, W114a-c, features/github).
   const repos = useRepoFolders(workspace.id, state);
 
-  const roots = useMemo(() => orderedRoots(state, order), [state, order]);
-  const rows = useMemo(() => explorerRows(state, roots, files.expanded, files.edit), [state, roots, files.expanded, files.edit]);
-  const general = roots.find((root) => byRoot.get(root.id)?.isGeneral) ?? roots[0] ?? null;
+  const favorites = useFavorites(workspace.id);
+  const favoriteActions = useFavoriteActions(workspace.id);
+
+  const allRoots = useMemo(() => orderedRoots(state, order), [state, order]);
+  const roots = useMemo(() => allRoots.filter((root) => isMyFilesRoot(root) === (scope === "private")), [allRoots, scope]);
+  const rows = useMemo(
+    () =>
+      explorerRows(state, roots, files.expanded, files.edit, {
+        flatten: scope === "private",
+        pluginsFor: (root) => byRoot.has(root.id),
+      }),
+    [state, roots, files.expanded, files.edit, scope, byRoot],
+  );
+  const general = allRoots.find((root) => byRoot.get(root.id)?.isGeneral) ?? allRoots.find((root) => !isMyFilesRoot(root)) ?? null;
+  /** Where a new item or a drop with no folder goes: General for teamspaces, Private itself for Private. */
+  const home = scope === "private" ? (roots[0] ?? null) : general;
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
@@ -139,9 +158,9 @@ export function FilesSidePanel() {
 
   // A first visit opens General in the tree, as on the first-run board (W03); Files Home shows beside it (W139).
   useEffect(() => {
-    if (!state.loaded || !general || (files.selectedId !== null && !isHome(files.selectedId)) || files.tabs.tabs.length > 0) return;
+    if (scope !== "teams" || !state.loaded || !general || (files.selectedId !== null && !isHome(files.selectedId)) || files.tabs.tabs.length > 0) return;
     store.expand([general.id]);
-  }, [state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
+  }, [scope, state.loaded, general, files.selectedId, files.tabs.tabs.length, store]);
 
   // Back from another activity (Design, say), the selected row is in view again: Files is as the
   // person left it (contracts/design.md, "Where a design opens").
@@ -153,19 +172,13 @@ export function FilesSidePanel() {
     requestAnimationFrame(() => treeRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.scrollIntoView?.({ block: "nearest" }));
   }, [state.loaded, files.selectedId]);
 
-  // Files that were deleted or moved out of reach leave their tabs and selection.
-  useEffect(() => {
-    // A database table's tab (W39), the map's (W116) and Home's row (W139) aren't nodes: they stay.
-    if (state.loaded) store.prune((id) => state.nodes.has(id) || isTableTab(id) || isMapTab(id) || isCodeTab(id) || isHome(id));
-  }, [state, store]);
-
   const busyFolders = useMemo(() => {
     const folders = new Set<string>();
     for (const task of syncing.tasks) if (task.status === "running" && task.parentId) folders.add(task.parentId);
     return folders;
   }, [syncing.tasks]);
 
-  const folderFor = (nodeId: string | null) => targetFolderId(state, nodeId) ?? general?.id ?? null;
+  const folderFor = (nodeId: string | null) => targetFolderId(state, nodeId) ?? home?.id ?? null;
   const writable = (nodeId: string | null) => {
     const node = nodeId ? getNode(state, nodeId) : null;
     return node ? canWrite(node.rootId) : true;
@@ -249,49 +262,90 @@ export function FilesSidePanel() {
     }
   }
 
-  // Keyboard: a roving focus over the visible rows.
-  const nodeRows = rows.filter((row): row is Extract<ExplorerRow, { type: "node" }> => row.type === "node");
-  // Home's row (W139) isn't a node: with it selected, Tab reaches the tree at its first row.
+  // Keyboard: a roving focus over the visible rows, the Plugins rows included (keyed `plugins:<root>`).
+  const keyedRows = rows.flatMap((row): Array<{ key: string; row: Exclude<ExplorerRow, { type: "create" }> }> =>
+    row.type === "node" ? [{ key: row.node.id, row }] : row.type === "plugins" ? [{ key: pluginsRowKey(row.root.id), row }] : [],
+  );
+  // Home (W139) isn't a row: with it selected, Tab reaches the tree at its first row.
   const selectedNode = isHome(files.selectedId) ? null : files.selectedId;
-  const currentFocus = focusId && nodeRows.some((row) => row.node.id === focusId) ? focusId : (selectedNode ?? nodeRows[0]?.node.id ?? null);
+  const currentFocus =
+    focusId && keyedRows.some((entry) => entry.key === focusId)
+      ? focusId
+      : selectedNode && keyedRows.some((entry) => entry.key === selectedNode)
+        ? selectedNode
+        : (keyedRows[0]?.key ?? null);
 
   function focusRow(id: string | null | undefined) {
     if (!id) return;
     setFocusId(id);
     requestAnimationFrame(() => {
-      treeRef.current?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus();
+      treeRef.current?.querySelector<HTMLElement>(`[data-row-key="${CSS.escape(id)}"]`)?.focus();
     });
+  }
+
+  /** Teamspace plugins (contracts/side-panel.md): the teamspace's page, at its plugins. */
+  function openPlugins(root: TreeNode) {
+    const team = byRoot.get(root.id);
+    if (!team) return;
+    const part = readableSlug(team.name);
+    const id = compactId(team.id);
+    void navigate({ href: `/w/${workspace.slug}/teamspaces/${part ? `${part}-${id}` : id}#plugins` });
   }
 
   function onTreeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.target instanceof HTMLInputElement) return;
-    const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
-    const index = nodeRows.findIndex((row) => row.node.id === id);
-    const row = nodeRows[index];
-    if (!row) return;
-    const node = row.node;
+    const target = (event.target as HTMLElement).closest<HTMLElement>("[data-row-key]");
+    const index = keyedRows.findIndex((entry) => entry.key === target?.dataset.rowKey);
+    const entry = keyedRows[index];
+    if (!entry || !target) return;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
-        focusRow(nodeRows[index + 1]?.node.id);
+        focusRow(keyedRows[index + 1]?.key);
         return;
       case "ArrowUp":
         event.preventDefault();
-        focusRow(nodeRows[index - 1]?.node.id);
+        focusRow(keyedRows[index - 1]?.key);
         return;
       case "Home":
         event.preventDefault();
-        focusRow(nodeRows[0]?.node.id);
+        focusRow(keyedRows[0]?.key);
         return;
       case "End":
         event.preventDefault();
-        focusRow(nodeRows[nodeRows.length - 1]?.node.id);
+        focusRow(keyedRows[keyedRows.length - 1]?.key);
         return;
+      case "ContextMenu":
+        event.preventDefault();
+        openRowMenu(target);
+        return;
+      case "F10":
+        if (!event.shiftKey) break;
+        event.preventDefault();
+        openRowMenu(target);
+        return;
+    }
+    if (entry.row.type === "plugins") {
+      const root = entry.row.root;
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        openPlugins(root);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        focusRow(root.id);
+      }
+      return;
+    }
+    const node = entry.row.node;
+    switch (event.key) {
       case "ArrowRight":
         if (node.kind !== "folder" || isDesignNode(node, state)) return;
         event.preventDefault();
         if (!files.expanded.has(node.id)) store.setExpanded(node.id, true);
-        else focusRow(childrenOf(state, node.id)[0]?.id);
+        else {
+          const next = keyedRows[index + 1]?.row;
+          if (next?.type === "node" && next.node.parentId === node.id) focusRow(next.node.id);
+        }
         return;
       case "ArrowLeft":
         event.preventDefault();
@@ -428,110 +482,51 @@ export function FilesSidePanel() {
   const menuNode = menuNodeId ? getNode(state, menuNodeId) ?? null : null;
   const loading = !state.loaded && (sync.status === "loading" || sync.status === "idle");
 
+  const menuFavorite = favoriteTarget(menuNode, state);
+  const favoriteOfMenu = menuFavorite
+    ? {
+        starred: favorites.isFavorite({ kind: "node", id: menuFavorite.id }),
+        toggle: (starred: boolean) => favoriteActions.toggle({ kind: "node", id: menuFavorite.id, name: displayName(menuFavorite, state) }, starred),
+      }
+    : null;
+
+  if (scope === "private" && state.loaded && !home) return null;
   return (
     <>
-      <SidebarHeader>
-        <SidebarTitle>
-          Home
-          <div className="flex items-center gap-0.5">
-            <DropdownMenu>
-              <Tooltip>
-                <TooltipTrigger render={<DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="New" />} />}>
-                  <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-                </TooltipTrigger>
-                <TooltipContent>New</TooltipContent>
-              </Tooltip>
-              <DropdownMenuContent align="start" className="w-48">
-                <DropdownMenuItem onClick={() => void newPage()}>
-                  <HugeiconsIcon icon={File02Icon} strokeWidth={1.5} />
-                  New page
-                  <DropdownMenuShortcut className="text-2xs text-muted-foreground/70">.md</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => startCreate("file")}>
-                  <HugeiconsIcon icon={FileAddIcon} strokeWidth={1.5} />
-                  New file
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => startCreate("folder")}>
-                  <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
-                  New folder
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => startDesign()}>
-                  <DesignIcon />
-                  Design
-                  <DropdownMenuShortcut>{formatShortcut(NEW_DESIGN_SHORTCUT)}</DropdownMenuShortcut>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={() => startUpload()}>
-                  <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} />
-                  Upload
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-            <Tooltip>
-              <TooltipTrigger
-                render={<Button variant="ghost" size="icon-sm" aria-label="Upload files" onClick={() => startUpload()} />}
-              >
-                <HugeiconsIcon icon={Upload01Icon} strokeWidth={1.5} className="size-4" />
-              </TooltipTrigger>
-              <TooltipContent>Upload files</TooltipContent>
-            </Tooltip>
-            <DropdownMenu>
-              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label="More" />}>
-                <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.5} className="size-4" />
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem onClick={() => startCreate("folder")}>
-                  <HugeiconsIcon icon={FolderAddIcon} strokeWidth={1.5} />
-                  New folder
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => void session?.sync.refresh().catch(() => {})}>
-                  <HugeiconsIcon icon={ArrowReloadHorizontalIcon} strokeWidth={1.5} />
-                  Refresh
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem
-                  onClick={() => {
-                    for (const id of files.expanded) store.setExpanded(id, false);
-                  }}
-                >
-                  Close all folders
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-        </SidebarTitle>
-      </SidebarHeader>
-
-      <SidebarContent
-        className="px-2 pb-2"
+      <div
+        className="px-2"
         onDragOver={(event) => {
-          if (dragKind(event) !== "files" || !general) return;
+          if (dragKind(event) !== "files" || !home) return;
           event.preventDefault();
-          setDropTargetId(general.id);
+          setDropTargetId(home.id);
         }}
         onDragLeave={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget as Node | null)) endDrag();
         }}
         onDrop={(event) => {
           endDrag();
-          if (!general || event.dataTransfer.files.length === 0) return;
+          if (!home || event.dataTransfer.files.length === 0) return;
           event.preventDefault();
-          void actions.upload(general.id, Array.from(event.dataTransfer.files));
+          void actions.upload(home.id, Array.from(event.dataTransfer.files));
         }}
       >
         {loading ? (
-          <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading files">
-            {Array.from({ length: 6 }, (_, index) => (
-              <SidebarMenuSkeleton key={index} showIcon />
-            ))}
-          </div>
+          scope === "teams" ? (
+            <div className="flex flex-col gap-px" aria-busy="true" aria-label="Loading files">
+              {Array.from({ length: 6 }, (_, index) => (
+                <SidebarMenuSkeleton key={index} showIcon />
+              ))}
+            </div>
+          ) : null
         ) : sync.status === "error" && !state.loaded ? (
-          <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
-            Can't load the files.
-            <Button size="sm" variant="outline" onClick={() => session?.sync.reconnectNow()}>
-              Try again
-            </Button>
-          </div>
+          scope === "teams" ? (
+            <div className="flex flex-col items-start gap-2 px-1.5 pt-2 text-xs text-muted-foreground">
+              Can't load the files.
+              <Button size="sm" variant="outline" onClick={() => session?.sync.reconnectNow()}>
+                Try again
+              </Button>
+            </div>
+          ) : null
         ) : (
           <ContextMenu
             onOpenChange={(open) => {
@@ -542,18 +537,17 @@ export function FilesSidePanel() {
               render={
                 <Tree
                   ref={treeRef}
-                  aria-label="Files"
+                  aria-label={scope === "private" ? "Private" : "Teamspaces"}
                   onKeyDown={onTreeKeyDown}
                   onContextMenu={(event) => {
                     const id = (event.target as HTMLElement).closest<HTMLElement>("[data-node-id]")?.dataset.nodeId;
-                    setMenuNodeId(id ?? null);
+                    setMenuNodeId(id ?? (scope === "private" ? (home?.id ?? null) : null));
                   }}
                 />
               }
             >
-              {/* W139: Files Home, first in the tree; then the workspace map (W116). */}
-              <HomeTreeRow />
-              <MapTreeRow />
+              {/* Private opens with From chats first in it (contracts/product-api.md, "From chats"). */}
+              {scope === "private" && home ? <FromChatsRows workspaceId={workspace.id} depth={0} /> : null}
               {rows.map((row) =>
                 row.type === "create" ? (
                   <TreeRow
@@ -571,6 +565,17 @@ export function FilesSidePanel() {
                       onCancel={() => store.startEdit(null)}
                     />
                   </TreeRow>
+                ) : row.type === "plugins" ? (
+                  <PluginsRow
+                    key={pluginsRowKey(row.root.id)}
+                    rowKey={pluginsRowKey(row.root.id)}
+                    depth={row.depth}
+                    focusable={currentFocus === pluginsRowKey(row.root.id)}
+                    onOpen={() => {
+                      setFocusId(pluginsRowKey(row.root.id));
+                      openPlugins(row.root);
+                    }}
+                  />
                 ) : (
                   <Fragment key={row.node.id}>
                     <ExplorerNodeRow
@@ -627,8 +632,6 @@ export function FilesSidePanel() {
                       <RepoTreeRows mount={repos.mountOf(row.node)!} depth={row.depth + 1} refName={viewedRef(files.tabs.active, repos.mountOf(row.node)!)} />
                     ) : null}
                     {/* Databases mounted in an open team folder come first in it (W39, features/sources). */}
-                    {/* My files opens with From chats first in it (contracts/product-api.md, "From chats"). */}
-                    {isMyFilesRoot(row.node) && files.expanded.has(row.node.id) ? <FromChatsRows workspaceId={workspace.id} depth={1} /> : null}
                     {row.node.parentId === null && !isMyFilesRoot(row.node) && files.expanded.has(row.node.id) ? <TeamSourceRows rootId={row.node.id} depth={1} /> : null}
                   </Fragment>
                 ),
@@ -637,7 +640,8 @@ export function FilesSidePanel() {
             <ContextMenuContent className="w-56">
               <ExplorerMenu
                 node={menuNode}
-                writable={writable(menuNode?.id ?? general?.id ?? null)}
+                writable={writable(menuNode?.id ?? home?.id ?? null)}
+                favorite={favoriteOfMenu}
                 onOpen={(node) => actions.open(node.id)}
                 onOpenInDesign={openInDesign}
                 onNewPage={(node) => void newPage(node?.id ?? null)}
@@ -661,10 +665,7 @@ export function FilesSidePanel() {
             </ContextMenuContent>
           </ContextMenu>
         )}
-      </SidebarContent>
-
-      {/* W92: the workspace's chats under the tree, like VS Code's Timeline. */}
-      <FilesChatsSection />
+      </div>
 
       <input
         ref={uploadInput}
@@ -674,7 +675,7 @@ export function FilesSidePanel() {
         onChange={(event) => {
           const chosen = Array.from(event.target.files ?? []);
           event.target.value = "";
-          const target = uploadTarget.current ?? general?.id;
+          const target = uploadTarget.current ?? home?.id;
           if (target && chosen.length > 0) void actions.upload(target, chosen);
         }}
       />
@@ -689,12 +690,29 @@ export function FilesSidePanel() {
           if (ok) setConfirmDelete(null);
         }}
       />
-
-      {/* New › Design (W111, ⌥⌘D): features/design/new-design. */}
-      <NewDesignHost />
-      {/* A drop on a repo folder: beside it, or into it (W114c). */}
-      <RepoDropHost />
     </>
+  );
+}
+
+/** The Plugins row's key in the roving focus: it is no node. */
+const pluginsRowKey = (rootId: string) => `plugins:${rootId}`;
+
+/**
+ * A teamspace's Plugins row (contracts/side-panel.md): the one row in a teamspace that is no file,
+ * a link to the teamspace's page at its plugins. No chevron, set a little apart from the files.
+ */
+function PluginsRow({ rowKey, depth, focusable, onOpen }: { rowKey: string; depth: number; focusable: boolean; onOpen: () => void }) {
+  return (
+    <TreeRow
+      data-row-key={rowKey}
+      tabIndex={focusable ? 0 : -1}
+      depth={depth}
+      className="mt-1"
+      icon={<HugeiconsIcon icon={PluginsActivityIcon} strokeWidth={1.5} aria-hidden />}
+      onClick={onOpen}
+    >
+      Plugins
+    </TreeRow>
   );
 }
 
@@ -781,6 +799,7 @@ function ExplorerNodeRow({
   return (
     <TreeRow
       data-node-id={node.id}
+      data-row-key={node.id}
       tabIndex={focusable ? 0 : -1}
       depth={depth}
       expanded={expanded}
@@ -834,9 +853,29 @@ function ExplorerNodeRow({
         <>
           <span className="truncate">{label}</span>
           {repo ? <RepoBadge branch={repoBranch ? (taskIdFromBranch(repoBranch) ?? repoBranch) : (repo.defaultBranch ?? null)} pulls={repo.openPullRequests} /> : null}
+          <RowMoreButton />
         </>
       )}
     </TreeRow>
+  );
+}
+
+/** A row's ··· on hover: the row's menu, the one a right click opens (Add to Favorites and the rest). */
+function RowMoreButton() {
+  return (
+    <button
+      type="button"
+      tabIndex={-1}
+      aria-label="More"
+      className="ml-auto hidden size-5 shrink-0 items-center justify-center rounded-[4px] text-muted-foreground outline-none group-hover/tree-row:flex hover:bg-sidebar-border hover:text-foreground"
+      onClick={(event) => {
+        event.stopPropagation();
+        openRowMenu(event.currentTarget);
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <HugeiconsIcon icon={MoreHorizontalIcon} strokeWidth={1.75} className="size-3.5" aria-hidden />
+    </button>
   );
 }
 
@@ -913,6 +952,7 @@ function ProjectProgress({ progress }: { progress: { done: number; total: number
 function ExplorerMenu({
   node,
   writable,
+  favorite,
   onOpen,
   onOpenInDesign,
   onNewPage,
@@ -927,6 +967,8 @@ function ExplorerMenu({
 }: {
   node: TreeNode | null;
   writable: boolean;
+  /** "Add to Favorites" or "Remove from Favorites"; null where nothing is starred (team folders). */
+  favorite: { starred: boolean; toggle: (starred: boolean) => void } | null;
   onOpen: (node: TreeNode) => void;
   onOpenInDesign: (node: TreeNode) => void;
   onNewPage: (node: TreeNode | null) => void;
@@ -965,6 +1007,7 @@ function ExplorerMenu({
           <HugeiconsIcon icon={Link01Icon} strokeWidth={1.5} />
           Copy link
         </DropdownMenuItem>
+        <FavoriteMenuItem favorite={favorite} />
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
           <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
@@ -1008,6 +1051,7 @@ function ExplorerMenu({
       {node && !isRoot ? (
         <>
           <DropdownMenuSeparator />
+          <FavoriteMenuItem favorite={favorite} />
           <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
             <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
             Rename
@@ -1022,6 +1066,16 @@ function ExplorerMenu({
         </>
       ) : null}
     </>
+  );
+}
+
+function FavoriteMenuItem({ favorite }: { favorite: { starred: boolean; toggle: (starred: boolean) => void } | null }) {
+  if (!favorite) return null;
+  return (
+    <DropdownMenuItem onClick={() => favorite.toggle(favorite.starred)}>
+      <HugeiconsIcon icon={favorite.starred ? StarOffIcon : StarIcon} strokeWidth={1.5} />
+      {favorite.starred ? "Remove from Favorites" : "Add to Favorites"}
+    </DropdownMenuItem>
   );
 }
 

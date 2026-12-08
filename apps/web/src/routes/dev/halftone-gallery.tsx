@@ -21,7 +21,7 @@ import { runSteps } from "@/features/chats/session/posts";
 import { PostsRunBody } from "@/features/chats/session/posts-run";
 import { SessionPanelBody } from "@/features/chats/session/session-panel";
 import { ToolSteps } from "@/features/chats/tool-steps";
-import { ChatRow as FilesChatRow } from "@/features/files/chats-section";
+import { ChatRow as FilesChatRow } from "@/features/side-panel/chat-row";
 import { runningSummary } from "@/features/runs/running";
 import { RunningItemView } from "@/features/runs/running-popover";
 import { RunCard } from "@/features/tasks/run-card";

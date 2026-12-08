@@ -1,0 +1,85 @@
+import { useState } from "react";
+import { ContextMenu, ContextMenuContent, ContextMenuTrigger } from "@otterflo/ui/components/context-menu";
+import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
+import { HugeiconsIcon, Message01Icon } from "@otterflo/ui/lib/icons";
+import { cn } from "@otterflo/ui/lib/utils";
+import type { ChatAction } from "@/features/chats/chat-actions";
+import { ChatMenuItems, ChatRowMenu } from "@/features/chats/chat-menu";
+import { shortTimeAgo } from "@/features/chats/format";
+import type { Chat } from "@/lib/api/types";
+
+/**
+ * A chat in the side panel's Chats section, as in the Chats side panel: the halftone sea while an agent works, and
+ * still while it waits for someone, with "Waiting" in amber. With `onAction`, the chat's menu is on
+ * a … button that shows on hover, and on a right click.
+ */
+export function ChatRow({
+  chat,
+  selected,
+  onOpen,
+  onAction,
+}: {
+  chat: Chat;
+  selected: boolean;
+  onOpen: () => void;
+  onAction?: (action: ChatAction, chat: Chat) => void;
+}) {
+  const run = chat.activeRun;
+  const waiting = run?.status === "waiting_approval";
+  const [menuOpen, setMenuOpen] = useState(false);
+  const row = (
+    <>
+      <button
+        type="button"
+        onClick={onOpen}
+        aria-current={selected ? "true" : undefined}
+        className={cn(
+          "flex h-[26px] w-full min-w-0 items-center gap-1.5 rounded-sm pr-1.5 pl-[26px] text-left text-sm text-sidebar-foreground outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent",
+          // Selected keeps its weight (docs/design.md, "Type"): the tint and color say it.
+          selected && "bg-tint text-tint-foreground hover:bg-tint focus-visible:bg-tint-hover",
+        )}
+      >
+        {run ? (
+          <HalftoneSea
+            state={run.status === "queued" ? "done" : "working"}
+            size="glyph"
+            label={waiting ? "An agent is waiting for you" : run.status === "queued" ? "Queued" : "An agent is working"}
+          />
+        ) : (
+          <HugeiconsIcon icon={Message01Icon} strokeWidth={1.5} aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{chat.title ?? "New chat"}</span>
+        <span
+          className={cn(
+            "shrink-0 text-xs tabular-nums",
+            waiting ? "font-medium text-warning" : run ? "text-tint-foreground" : "text-muted-foreground",
+            // The … button sits where the time is: the time steps aside while it shows.
+            onAction && "group-hover/chat-row:invisible group-focus-within/chat-row:invisible",
+            onAction && menuOpen && "invisible",
+          )}
+        >
+          {waiting ? "Waiting" : run ? "now" : shortTimeAgo(chat.updatedAt)}
+        </span>
+      </button>
+      {onAction ? (
+        <ChatRowMenu
+          chat={chat}
+          onAction={onAction}
+          onOpenChange={setMenuOpen}
+          className="absolute top-[3px] right-1 opacity-0 group-hover/chat-row:opacity-100 group-focus-within/chat-row:opacity-100 aria-expanded:opacity-100"
+        />
+      ) : null}
+    </>
+  );
+  if (!onAction) return <li>{row}</li>;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger className="group/chat-row relative" render={<li />}>
+        {row}
+      </ContextMenuTrigger>
+      <ContextMenuContent className="w-44">
+        <ChatMenuItems chat={chat} onAction={onAction} />
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
