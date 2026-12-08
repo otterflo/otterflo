@@ -1,11 +1,12 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearch } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState, useSearch } from "@tanstack/react-router";
 import { useCallback } from "react";
 import { chatsListQuery } from "@/features/chats/api";
 import { useChatActions } from "@/features/chats/chat-menu";
 import type { Chat } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
-import { at } from "@/lib/links";
+import { at, pathIn } from "@/lib/links";
+import { filesStore } from "@/features/files/files-store";
 import { useLayoutState } from "@/shell/layout-store";
 import { ChatRow } from "./chat-row";
 
@@ -23,17 +24,34 @@ export function latestChats(chats: readonly Chat[], limit = LATEST_CHATS): Chat[
   return chats.slice(0, limit);
 }
 
-/** Opens a chat in the chat column (a new one for `undefined`), showing the column if it was hidden. */
+/**
+ * Opens a chat in the chat column (a new one for `undefined`), showing the column if it was hidden.
+ * The column is the workbench's: from the Guide or a teamspace's page (no workbench), a chat goes
+ * to Home's address, where it shows. A new chat with no file in view would only show Home, so it
+ * goes to Home's ask box (`?ask=1`), where a new chat starts.
+ */
 export function useOpenChat(): (chatId: string | undefined) => void {
   const navigate = useNavigate();
+  const { workspace } = useActiveWorkspace();
   const { panels } = useLayoutState();
+  const onWorkbench = useRouterState({ select: (router) => router.matches.some((match) => match.routeId.endsWith("/workbench")) });
   const chatPanel = panels.find((panel) => panel.id === "chat");
   return useCallback(
     (chatId: string | undefined) => {
+      const fileInView = onWorkbench && filesStore(workspace.id).getSnapshot().tabs.active !== null;
+      if (!chatId && !fileInView) {
+        filesStore(workspace.id).goHome();
+        void navigate({ href: `${pathIn(workspace.slug, at.home())}?ask=1` });
+        return;
+      }
       if (chatPanel && !chatPanel.open) chatPanel.toggle();
+      if (!onWorkbench) {
+        void navigate({ ...at.home(), search: { chat: chatId } });
+        return;
+      }
       void navigate({ to: ".", search: (previous: Record<string, unknown>) => ({ ...previous, chat: chatId }) });
     },
-    [navigate, chatPanel],
+    [navigate, chatPanel, onWorkbench, workspace.id, workspace.slug],
   );
 }
 
