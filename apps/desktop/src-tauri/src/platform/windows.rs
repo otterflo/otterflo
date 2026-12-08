@@ -135,10 +135,8 @@ impl SecretStore for CredentialStore {
             }
             // Windows owns what it answered until CredFree: the token is copied out first, and a
             // missing answer or an empty blob is no token.
-            if found.is_null() {
-                return Ok(None);
-            }
-            let (blob, size) = ((*found).CredentialBlob, (*found).CredentialBlobSize as usize);
+            let Some(credential) = found.as_ref() else { return Ok(None) };
+            let (blob, size) = (credential.CredentialBlob, credential.CredentialBlobSize as usize);
             let bytes = if blob.is_null() || size == 0 { Vec::new() } else { std::slice::from_raw_parts(blob, size).to_vec() };
             CredFree(found.cast());
             if bytes.is_empty() {
