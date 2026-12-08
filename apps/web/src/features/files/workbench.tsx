@@ -413,6 +413,7 @@ export function FilesWorkbench() {
       }}
       // A deleted chat (or one gone from reach) closes its tab rather than leaving a New chat.
       onChatGone={(chatId) => chatTabActions.onClose([chatId])}
+      onSent={(chatId) => chatTabStore.keep(chatId)}
       tabs={<ChatTabStrip {...chatTabActions} />}
     />
   );

@@ -95,6 +95,7 @@ export function ChatPanel({
   where = "files",
   tabs,
   onChatGone,
+  onSent,
 }: ChatPanelProps & {
   /** Beside the files (the workbench's column) or on the Chats page, wider and with a page scope. */
   where?: "files" | "chats";
@@ -232,6 +233,8 @@ export function ChatPanel({
   useEffect(() => setDenyingId(null), [chatId]);
 
   const send = async ({ content, attachments }: ComposerSubmit) => {
+    // Writing in a chat makes its preview tab stick (./chat-tabs.ts).
+    if (chatId) onSent?.(chatId);
     if (!agent) {
       toast.error("No agent can answer here yet", { description: "An owner or admin can set one up in Settings." });
       throw new Error("No agent");

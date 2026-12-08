@@ -6,7 +6,7 @@ import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components
 import { FileTab, FileTabDot } from "@otterflo/ui/components/file-tabs";
 import { HalftoneSea } from "@otterflo/ui/components/halftone-sea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, Cancel01Icon, Edit02Icon, HugeiconsIcon, Link01Icon, Message01Icon, StarIcon, StarOffIcon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, Cancel01Icon, Edit02Icon, HugeiconsIcon, Link01Icon, Message01Icon, PinIcon, StarIcon, StarOffIcon } from "@otterflo/ui/lib/icons";
 import type { Chat } from "@/lib/api/types";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { useFavoriteActions, useFavorites } from "@/features/side-panel/favorites";
@@ -149,6 +149,9 @@ function ChatTab({
   const title = isNew ? "New chat" : (chat?.title ?? (single.isError ? "Chat" : "New chat"));
   return (
     <FileTab
+      // The preview tab (a single click in the side panel's Chats): its title in italic; a double click keeps it.
+      preview={state.tabs.preview === id}
+      onDoubleClick={() => store.keep(id)}
       // Tabs give way in a narrow column, down to about a word of their name, then the strip scrolls.
       className="min-w-28 shrink"
       active={active}
@@ -198,6 +201,15 @@ function ChatTabMenuItems({
 
   return (
     <>
+      {state.tabs.preview === id ? (
+        <>
+          <DropdownMenuItem onClick={() => chatTabsStore(me.user.id, workspace.id).keep(id)}>
+            <HugeiconsIcon icon={PinIcon} strokeWidth={1.5} />
+            Keep open
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      ) : null}
       <DropdownMenuItem onClick={() => onClose([id])}>
         <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
         Close

@@ -10,6 +10,8 @@ import { filesStore } from "@/features/files/files-store";
 import { useLayoutState } from "@/shell/layout-store";
 import { ChatRow } from "./chat-row";
 import { chatTabsStore } from "@/features/chats/chat-tabs";
+import { usePreviewTabs } from "@/features/files/preview-tabs";
+import { useCurrentActivity } from "@/shell/open-item";
 
 /*
  * The Chats section (contracts/side-panel.md): the latest chats, pinned ones first as the API
@@ -63,6 +65,15 @@ export function ChatsSectionRows() {
   const openChat = useOpenChat();
   // ⌘-click or a middle click: a tab beside the others in the chat column, the one in view kept.
   const openBehind = (chatId: string) => chatTabsStore(me.user.id, workspace.id).open(chatId, { background: true });
+  // A single click opens the chat in the preview tab (italic; the next click replaces it), on Home
+  // where the chat column is; a double click keeps it. Elsewhere it opens as always.
+  const [previewTabs] = usePreviewTabs();
+  const onHome = useCurrentActivity() === "files";
+  const openPreview = (chatId: string) => {
+    if (previewTabs && onHome) chatTabsStore(me.user.id, workspace.id).open(chatId, { preview: true });
+    openChat(chatId);
+  };
+  const keep = (chatId: string) => chatTabsStore(me.user.id, workspace.id).keep(chatId);
   const chats = useQuery(chatsListQuery(workspace.id));
   // Deleting the chat open beside the files leaves a new chat there.
   const actions = useChatActions(workspace.id, {
@@ -74,7 +85,7 @@ export function ChatsSectionRows() {
     <>
     <ul aria-label="Latest chats" className="flex flex-col gap-px px-2">
       {shown.map((chat) => (
-        <ChatRow key={chat.id} chat={chat} selected={search.chat === chat.id} onOpen={() => openChat(chat.id)} onOpenBehind={() => openBehind(chat.id)} onAction={actions.run} />
+        <ChatRow key={chat.id} chat={chat} selected={search.chat === chat.id} onOpen={() => openPreview(chat.id)} onOpenBehind={() => openBehind(chat.id)} onKeep={() => keep(chat.id)} onAction={actions.run} />
       ))}
       {chats.isPending ? null : (
         <li>

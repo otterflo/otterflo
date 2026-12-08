@@ -18,6 +18,7 @@ export function ChatRow({
   selected,
   onOpen,
   onOpenBehind,
+  onKeep,
   onAction,
 }: {
   chat: Chat;
@@ -25,6 +26,8 @@ export function ChatRow({
   onOpen: () => void;
   /** ⌘-click or a middle click: open it in a chat tab behind the one in view. */
   onOpenBehind?: () => void;
+  /** Double click: its tab sticks (no longer the preview). */
+  onKeep?: () => void;
   onAction?: (action: ChatAction, chat: Chat) => void;
 }) {
   const run = chat.activeRun;
@@ -38,6 +41,7 @@ export function ChatRow({
           if (onOpenBehind && (event.metaKey || event.ctrlKey)) onOpenBehind();
           else onOpen();
         }}
+        onDoubleClick={onKeep}
         onAuxClick={(event) => {
           if (event.button !== 1 || !onOpenBehind) return;
           event.preventDefault();

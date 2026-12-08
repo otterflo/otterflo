@@ -29,6 +29,8 @@ export interface ChatPanelProps {
   tabs?: ReactNode;
   /** The chat was deleted: close it (its tab), instead of showing a New chat. */
   onChatGone?: (chatId: string) => void;
+  /** A message was sent in the chat: its preview tab sticks. */
+  onSent?: (chatId: string) => void;
 }
 
 /** Parts of a screen that another feature fills in. The registry (`shell/registry.ts`) sets them. */

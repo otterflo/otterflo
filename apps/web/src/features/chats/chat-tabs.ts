@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { readStored, writeStored } from "@/lib/local-storage";
-import { activateTab, closeOtherTabs, closeTab, cycleTab, moveTab, openTab, parseTabs, type TabsState } from "@/features/files/tabs";
+import { activateTab, closeOtherTabs, closeTab, cycleTab, keepTab, moveTab, openTab, parseTabs, type TabsState } from "@/features/files/tabs";
 
 /*
  * Chat tabs in the chat column beside the files (2026-12-08): one tab per open chat, like the file
@@ -28,11 +28,19 @@ export interface ChatTabsState {
 /**
  * Opens a chat: focuses its tab when it's open; else replaces the active tab when that's an
  * untouched New chat, or opens a tab after the active one. `background` keeps the active tab.
+ * `preview` (a single click in the side panel's Chats) opens it in the one preview tab, its title
+ * in italic, replacing the preview tab there is, as file tabs do (features/files/tabs.ts); any
+ * other open makes the chat's tab stick. A New chat is never a preview.
  */
-export function openChatTab(state: TabsState, chatId: string, options: { background?: boolean } = {}): TabsState {
-  if (state.tabs.includes(chatId)) return options.background ? state : activateTab(state, chatId);
+export function openChatTab(state: TabsState, chatId: string, options: { background?: boolean; preview?: boolean } = {}): TabsState {
+  // Open already: it comes forward, and opened any way but a single click it sticks.
+  if (state.tabs.includes(chatId)) return openTab(state, chatId, options);
+  // A single click in the side panel's Chats replaces the preview tab in place, if there's one.
+  if (options.preview && state.preview && state.tabs.includes(state.preview)) return openTab(state, chatId, options);
   if (!options.background && state.active === NEW_CHAT) {
-    return { tabs: state.tabs.map((tab) => (tab === NEW_CHAT ? chatId : tab)), active: chatId };
+    const tabs = state.tabs.map((tab) => (tab === NEW_CHAT ? chatId : tab));
+    const preview = options.preview ? chatId : state.preview;
+    return { tabs, active: chatId, ...(preview ? { preview } : {}) };
   }
   return openTab(state, chatId, options);
 }
@@ -101,7 +109,7 @@ export class ChatTabsStore {
     for (const listener of this.#listeners) listener();
   }
 
-  open(chatId: string, options: { background?: boolean } = {}): void {
+  open(chatId: string, options: { background?: boolean; preview?: boolean } = {}): void {
     this.#set({ tabs: openChatTab(this.#state.tabs, chatId, options) });
   }
 
@@ -119,6 +127,11 @@ export class ChatTabsStore {
 
   closeOthers(id: string): void {
     this.#set({ tabs: closeOtherTabs(this.#state.tabs, id) });
+  }
+
+  /** The preview tab sticks: double-clicked, kept from its menu, or a message sent in it. */
+  keep(id: string): void {
+    this.#set({ tabs: keepTab(this.#state.tabs, id) });
   }
 
   move(id: string, toIndex: number): void {

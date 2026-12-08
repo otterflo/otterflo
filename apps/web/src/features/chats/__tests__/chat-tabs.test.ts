@@ -106,3 +106,57 @@ describe("the chat tabs store", () => {
     expect(parseChatTabs(null)).toEqual({ tabs: emptyTabs, seen: {}, unread: [] });
   });
 });
+
+describe("chat preview tabs", () => {
+  const sticky = { tabs: ["c-1", "c-2"], active: "c-2" };
+
+  it("open a single-clicked chat in the one preview tab, after the active tab", () => {
+    expect(openChatTab(sticky, "p", { preview: true })).toEqual({ tabs: ["c-1", "c-2", "p"], active: "p", preview: "p" });
+  });
+
+  it("replace the preview tab in place with the next single click", () => {
+    expect(openChatTab({ tabs: ["p", "c-1"], active: "c-1", preview: "p" }, "q", { preview: true })).toEqual({ tabs: ["q", "c-1"], active: "q", preview: "q" });
+  });
+
+  it("take an untouched New chat's place, as a preview", () => {
+    expect(openChatTab(start, "p", { preview: true })).toEqual({ tabs: ["p"], active: "p", preview: "p" });
+  });
+
+  it("focus a chat open in a sticky tab, and leave it sticky", () => {
+    expect(openChatTab({ tabs: ["c-1", "p"], active: "p", preview: "p" }, "c-1", { preview: true })).toEqual({ tabs: ["c-1", "p"], active: "c-1", preview: "p" });
+  });
+
+  it("stick when the chat is opened any other way (All chats, ⌘K, a link)", () => {
+    expect(openChatTab({ tabs: ["c-1", "p"], active: "c-1", preview: "p" }, "p")).toEqual({ tabs: ["c-1", "p"], active: "p" });
+  });
+
+  it("stick on a double click, Keep open or a message sent, and leave another tab alone", () => {
+    const store = new ChatTabsStore("u-alex", "ws-1");
+    store.open("c-1");
+    store.open("p", { preview: true });
+    store.keep("c-1");
+    expect(store.getSnapshot().tabs.preview).toBe("p");
+    store.keep("p");
+    expect(store.getSnapshot().tabs).toEqual({ tabs: ["c-1", "p"], active: "p" });
+  });
+
+  it("stick when dragged", () => {
+    const store = new ChatTabsStore("u-alex", "ws-1");
+    store.open("c-1");
+    store.open("p", { preview: true });
+    store.move("p", 0);
+    expect(store.getSnapshot().tabs).toEqual({ tabs: ["p", "c-1"], active: "p" });
+  });
+
+  it("never make a New chat a preview", () => {
+    expect(openNewChatTab({ tabs: ["p"], active: "p", preview: "p" })).toEqual({ tabs: ["p", NEW_CHAT], active: NEW_CHAT, preview: "p" });
+  });
+
+  it("are remembered with the person's chat tabs across a reload", () => {
+    const store = new ChatTabsStore("u-alex", "ws-1");
+    store.open("c-1");
+    store.open("p", { preview: true });
+    expect(new ChatTabsStore("u-alex", "ws-1").getSnapshot().tabs).toEqual({ tabs: ["c-1", "p"], active: "p", preview: "p" });
+    expect(new ChatTabsStore("u-sam", "ws-1").getSnapshot().tabs).toEqual(emptyTabs);
+  });
+});

@@ -224,13 +224,13 @@ function GoogleRow({ email, accountId }: { email: string; accountId: string | nu
 }
 
 /** Light, dark or system: the same per-device choice as the user menu's Mode. Each theme has both. */
-/** "Open files in preview tabs" (on this device): a single click in a tree opens the one preview tab. */
+/** "Open in preview tabs" (on this device): a single click in the side panel opens a file or a chat in its pane's one preview tab. */
 function PreviewTabsRow() {
   const [on, setOn] = usePreviewTabs();
   return (
     <SettingsRow
-      label="Open files in preview tabs"
-      description="A single click in the side panel opens a file in one italic tab that the next click replaces. Double-click or edit it to keep it."
+      label="Open in preview tabs"
+      description="A single click on a file or a chat in the side panel opens it in one italic tab that the next click replaces. Double-click it, edit the file or write in the chat to keep it."
       labelId="preview-tabs-label"
       height={52}
       controlWidth="auto"

@@ -20,7 +20,9 @@ A single click on a file in the side panel (Teamspaces, Private, Shared with you
 
 The preview tab stays (its name goes upright) when you double-click the tab or the file, start editing it, or choose **Keep open** from the tab's right-click menu. A file opened any other way stays from the start: from search or ⌘K, Favorites, Home, a link in a document or a chat, a chip in a chat, **New**, an upload or Version history. A file already open in a tab that stays just comes forward.
 
-Turn this off in **Settings › Account › Appearance › Open files in preview tabs**; then every file you open stays. The setting is for this device.
+Chats work the same way: a single click on a chat in the side panel's Chats opens it in the chat's preview tab, its title in italic, and the next single click replaces it. It stays when you double-click the tab or the chat, write in it, or choose **Keep open**; a chat opened any other way (**All chats**, the Chats page, search or ⌘K, a link, Home's ask box, **+**, a notification, the Inbox) stays from the start. A new chat is never a preview.
+
+Turn this off in **Settings › Account › Appearance › Open in preview tabs**; then every file and chat you open stays. The setting is for this device.
 
 ## Chat tabs
 
