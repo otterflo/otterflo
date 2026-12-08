@@ -2021,7 +2021,7 @@ mod tests {
         );
         assert_eq!(mirror.storage_path_of(&root), None);
         assert_eq!(mirror.storage_path_of(Path::new("/elsewhere/a.md")), None);
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2039,7 +2039,7 @@ mod tests {
         let mirror = offline_mirror(&root, &nodes);
         if !mirror.ignores_case() {
             println!("this disk tells case apart: nothing clashes here, so nothing to test");
-            std::fs::remove_dir_all(root).unwrap();
+            let _ = std::fs::remove_dir_all(root);
             return;
         }
         let remote = remote(&nodes);
@@ -2148,7 +2148,7 @@ mod tests {
             again.local_path("/Team/docs/a.md"),
             root.join("Team/docs (2)/a.md")
         );
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2166,7 +2166,7 @@ mod tests {
             root.join("Sales/docs/x (2).md")
         );
         assert_eq!(mirror.local_path("/Team/docs"), root.join("Team/docs"));
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2191,7 +2191,7 @@ mod tests {
             mirror.storage_path_of(&local).as_deref(),
             Some(deep.as_str())
         );
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2219,7 +2219,7 @@ mod tests {
                 .as_deref(),
             Some("/Team/plan.md")
         );
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2265,6 +2265,6 @@ mod tests {
             ]
         );
         assert!(skipped.is_empty());
-        std::fs::remove_dir_all(root).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 }

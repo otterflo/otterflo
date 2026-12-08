@@ -143,6 +143,6 @@ mod tests {
         std::fs::remove_file(cache.path(&a)).unwrap();
         assert!(cache.get(&state, &a).await.unwrap().is_none());
         assert_eq!(cache.bytes(&state).unwrap(), 100);
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -864,7 +864,7 @@ mod tests {
         // A file that can't be read stops the mirror rather than mixing files up.
         std::fs::write(&file, "{").unwrap();
         assert!(LocalNames::load(&file, NameRules::Plain, true).is_err());
-        std::fs::remove_dir_all(dir).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// xorshift64*: the same names on every run, so a failure can be repeated.

@@ -366,6 +366,6 @@ mod tests {
             0,
             "the team folder had no write bit"
         );
-        std::fs::remove_dir_all(&root).unwrap();
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

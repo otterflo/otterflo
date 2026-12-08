@@ -64,5 +64,11 @@ pub use token::{Credentials, CredentialsError, StorageToken, TokenRequest};
 /// Unit tests' scratch folders, in the workspace's `target/tmp`.
 #[cfg(test)]
 pub(crate) fn test_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/otterflo-sync-unit")
+    // Without `..`, so paths the mirror makes plain compare equal on Windows too.
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let workspace = manifest.ancestors().nth(2).unwrap_or(manifest);
+    workspace
+        .join("target")
+        .join("tmp")
+        .join("otterflo-sync-unit")
 }
