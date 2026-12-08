@@ -79,6 +79,33 @@ objc2-user-notifications = { version = "=0.3.2", default-features = false, featu
     "UNUserNotificationCenter",
 ] }
 
+# Windows (src/platform/windows.rs): Credential Manager, toasts, keeping the PC awake, the folder
+# picker, File Explorer, junctions and the Recycle Bin, through the `windows` version Tauri locks;
+# start at login through the registry crate the deep-link plugin locks. No new crates.
+[target.'cfg(windows)'.dependencies]
+windows = { version = "=0.62.2", features = [
+    "Data_Xml_Dom",
+    "Foundation",
+    "UI_Notifications",
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Credentials",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_IO",
+    "Win32_System_Power",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+] }
+windows-registry = "=0.6.1"
+
+# Linux (src/platform/linux.rs): the Secret Service, notifications, logind and the file manager over
+# D-Bus, the tray's AppIndicator probe and GTK's folder chooser: the versions Tauri locks there.
+[target.'cfg(target_os = "linux")'.dependencies]
+dbus = "=0.9.12"
+libloading = "=0.7.4"
+gtk = "=0.18.2"
+
 [dev-dependencies]
 tempfile = "=3.27.0"
 # The mock runtime, for the updater against a local feed (tests/updates_feed.rs).

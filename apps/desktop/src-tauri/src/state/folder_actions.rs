@@ -123,7 +123,7 @@ impl AppState {
         Ok(expanded)
     }
 
-    /// Other workspaces' folders and drives on this Mac.
+    /// Other workspaces' folders and drives on this computer.
     async fn other_places(&self, except: &str) -> Vec<Place> {
         let names = drive_host::display_names(&self.accounts.lock().unwrap().accounts);
         let name = |id: &str| names.get(id).cloned().unwrap_or_else(|| "another workspace".into());
@@ -208,7 +208,8 @@ impl AppState {
             return (record.path, result);
         }
         let base = drive_host::folder_name(&self.workspace_slug(user_id, workspace_id));
-        let paths: Vec<PathBuf> = (1..10).map(|n| self.config.home.join("Code").join(if n == 1 { base.clone() } else { format!("{base} {n}") })).collect();
+        let parent = suggested_parent(&self.config.home);
+        let paths: Vec<PathBuf> = (1..10).map(|n| parent.join(if n == 1 { base.clone() } else { format!("{base} {n}") })).collect();
         let results = self.check_folders(&paths, user_id, workspace_id, map).await;
         let pick = results.iter().position(Result::is_ok).unwrap_or(0);
         (paths[pick].clone(), results[pick].clone())
@@ -239,7 +240,7 @@ impl AppState {
             if !replace_drive {
                 return Err(BridgeError::new(
                     "mode_taken",
-                    format!("{} is a drive in Finder on this Mac. Use the folder instead of the drive, or keep the drive.", spec.display_name),
+                    format!("{} is a drive in Finder on this computer. Use the folder instead of the drive, or keep the drive.", spec.display_name),
                 ));
             }
             self.set_drive(workspace_id, false, Some(&spec.user_id)).await?;
@@ -273,7 +274,7 @@ impl AppState {
 
     fn folder_of(&self, workspace_id: &str, user_id: Option<&str>) -> BridgeResult<FolderRecord> {
         let spec = self.spec_for(workspace_id, user_id)?;
-        self.folders.record(&spec.id).ok_or_else(|| BridgeError::new("not_a_folder", "This workspace isn't a folder on this Mac."))
+        self.folders.record(&spec.id).ok_or_else(|| BridgeError::new("not_a_folder", "This workspace isn't a folder on this computer."))
     }
 
     /// D18b.
@@ -288,7 +289,7 @@ impl AppState {
         if self.folders.shared().git().await.is_none() {
             for row in rows.iter_mut().filter(|row| row.is_copying()) {
                 row.state = "failed".into();
-                row.message = Some("Git isn't installed on this Mac. Install it, then try again.".into());
+                row.message = Some(crate::folders::git::missing_message().into());
             }
         }
         let space_used = match &running {
@@ -349,7 +350,7 @@ impl AppState {
     /// D18b's Try again: clone a repo that was blocked or failed.
     pub async fn clone_repo(&self, workspace_id: &str, path: &str, user_id: Option<&str>) -> BridgeResult<()> {
         if self.folders.shared().git().await.is_none() {
-            return Err(BridgeError::new("git_not_found", "Git isn't installed on this Mac."));
+            return Err(BridgeError::new("git_not_found", crate::folders::git::missing_message()));
         }
         if self.folders.record(&self.spec_for(workspace_id, user_id)?.id).is_none()
             && let Some((keeper, id)) = self.drive_repo(workspace_id, path, user_id)?
@@ -386,7 +387,7 @@ impl AppState {
             let repo_inside = mounts.iter().any(|mount| crate::folders::tree::inside(&mount.path, team) || mount.path.eq_ignore_ascii_case(team));
             let checkout_inside = crate::folders::repos::local_path(&record.path, team).is_some_and(|dir| crate::folders::sync::holds_git(&dir));
             if repo_inside || checkout_inside {
-                return Err(BridgeError::new("repo_inside", format!("{name} has a repo inside, so its files stay on this Mac.")));
+                return Err(BridgeError::new("repo_inside", format!("{name} has a repo inside, so its files stay on this computer.")));
             }
         }
         self.folders.set_left_out(&record.id, team, left_out, trash).map_err(|error| BridgeError::new("failed", error.to_string()))?;
@@ -428,4 +429,15 @@ pub(super) fn conflict_views(conflicts: &[otterflo_sync::SyncConflict]) -> Vec<C
             at: (conflict.at_ms > 0).then(|| crate::claude_code::rfc3339((conflict.at_ms / 1000) as u64)),
         })
         .collect()
+}
+
+/// Where a new workspace folder is suggested: `~/Code` on a Mac (beside the person's other code);
+/// `%USERPROFILE%\Otterflo` on Windows and `~/Otterflo` on Linux, where there are no drives to
+/// share `~/Otterflo` with. Never in a synced folder: the check refuses those, and the suggestion is
+/// checked like any folder.
+pub fn suggested_parent(home: &Path) -> PathBuf {
+    match crate::platform::OS {
+        crate::platform::Os::Macos => home.join("Code"),
+        _ => home.join("Otterflo"),
+    }
 }

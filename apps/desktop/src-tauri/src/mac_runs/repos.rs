@@ -562,7 +562,7 @@ pub async fn make_worktree(git: &Git, clone: &Path, worktree: &Path, branch: &st
     } else {
         Err(match fetched {
             Err(error) => error,
-            Ok(_) => format!("origin/{base} isn't in this Mac's clone."),
+            Ok(_) => format!("origin/{base} isn't in this computer's clone."),
         })
     };
     made.map(|_| Made { reused: false, on_branch: wants_branch })
@@ -757,12 +757,12 @@ pub async fn prepare(setup: RepoSetup, conversation: &str, repos: &[RunRepo], no
             continue;
         };
         let Some(git) = &setup.git else {
-            skipped.push(skip("git isn't installed on this Mac"));
+            skipped.push(skip("git isn't installed on this computer"));
             continue;
         };
         let cloned = clone.join(".git").exists() && git.origin(&clone).await.is_some_and(|origin| git::same_repo(&origin, &repo.repo));
         if !cloned {
-            skipped.push(skip("it isn't cloned on this Mac yet"));
+            skipped.push(skip("it isn't cloned on this computer yet"));
             continue;
         }
         let made = match make_worktree(git, &clone, &worktree, &repo.branch, &repo.base_branch, repo.branch_made).await {
@@ -822,7 +822,7 @@ impl RunRepos {
         let mut lines = Vec::new();
         if !self.worktrees.is_empty() {
             lines.push(
-                "Repos on this Mac: each one has a git worktree of its own for this conversation. Make every edit and run every command for a repo in its worktree, never in the repo's own folder: Otterflo keeps that folder as the person left it. Don't make or switch branches in a worktree: Otterflo does that.".to_string(),
+                "Repos on this computer: each one has a git worktree of its own for this conversation. Make every edit and run every command for a repo in its worktree, never in the repo's own folder: Otterflo keeps that folder as the person left it. Don't make or switch branches in a worktree: Otterflo does that.".to_string(),
             );
             for worktree in &self.worktrees {
                 let branch = &worktree.repo.branch;
@@ -1042,7 +1042,7 @@ impl RunRepos {
     /// Returns whether there was anything to commit; an error when there is, and the worktree
     /// isn't on the conversation's branch.
     pub async fn commit(&self, worktree: &Worktree, author: &str, message: &str, context_message: bool) -> Result<bool, String> {
-        let git = self.git.as_ref().ok_or("Git isn't installed on this Mac.")?;
+        let git = self.git.as_ref().ok_or(crate::folders::git::missing_message())?;
         let status = git.run(&worktree.path, &["status", "--porcelain"], LOCAL_TIMEOUT).await?;
         if status.trim().is_empty() {
             return Ok(false);
@@ -1072,7 +1072,7 @@ impl RunRepos {
     /// What one worktree has committed and not on GitHub: None when GitHub has it all already, or
     /// the worktree has no branch. An error when GitHub couldn't be asked.
     pub async fn pending_in(&self, worktree: &Worktree) -> Result<Option<Pending>, String> {
-        let git = self.git.as_ref().ok_or("Git isn't installed on this Mac.")?;
+        let git = self.git.as_ref().ok_or(crate::folders::git::missing_message())?;
         if !self.on_branch(&worktree.repo.mount_id) {
             return Ok(None);
         }
@@ -1116,7 +1116,7 @@ impl RunRepos {
     /// Pushes one pending branch with the person's git: `git push origin <branch>`, with a lease on
     /// what GitHub had when it rewrites the branch.
     pub async fn push(&self, pending: &Pending) -> Result<(), String> {
-        let git = self.git.as_ref().ok_or("Git isn't installed on this Mac.")?;
+        let git = self.git.as_ref().ok_or(crate::folders::git::missing_message())?;
         let worktree = self.worktrees.iter().find(|worktree| worktree.repo.mount_id == pending.mount_id).ok_or("That repo has no worktree.")?;
         let refspec = format!("refs/heads/{0}:refs/heads/{0}", pending.branch);
         let lease = pending.remote.as_ref().map(|remote| format!("--force-with-lease=refs/heads/{}:{remote}", pending.branch));
@@ -1293,6 +1293,7 @@ mod tests {
         assert_eq!((folder.clones.as_path(), folder.worktrees.as_path()), (Path::new("/Users/alex/Code/acme"), Path::new("/Users/alex/Code/acme/.otterflo/worktrees")));
     }
 
+    #[cfg(unix)]
     #[test]
     fn resolves_paths_through_links_as_far_as_they_go() {
         let dir = tempfile::tempdir().unwrap();

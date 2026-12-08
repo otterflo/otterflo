@@ -1,5 +1,6 @@
 //! The app's notifications (contracts/desktop.md, "The bridge", `notify`): a page asks the app to
-//! show one, macOS shows it from Otterflo (UNUserNotificationCenter), and a click brings the
+//! show one, the OS shows it from Otterflo (UNUserNotificationCenter on a Mac, a toast on Windows,
+//! a freedesktop notification on Linux: `platform`), and a click brings the
 //! workbench forward and tells the page which one it was (`notification`, with its id). The page
 //! decides when to ask and what a click opens: the app keeps no addresses.
 
@@ -82,10 +83,12 @@ pub fn in_app_bundle(exe: &Path) -> bool {
         .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn unavailable() -> BridgeError {
     BridgeError::new("unavailable", "Notifications need the Otterflo app, running from its bundle.")
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn not_allowed() -> BridgeError {
     BridgeError::new("not_allowed", "Notifications are turned off for Otterflo. Turn them on in System Settings › Notifications.")
 }
@@ -95,8 +98,10 @@ fn not_allowed() -> BridgeError {
 pub fn start(on_click: impl Fn(String) + Send + Sync + 'static) {
     #[cfg(target_os = "macos")]
     mac::start(Box::new(on_click));
-    #[cfg(not(target_os = "macos"))]
-    let _ = on_click;
+    #[cfg(windows)]
+    crate::platform::windows::Toasts::start(Box::new(on_click));
+    #[cfg(target_os = "linux")]
+    crate::platform::linux::start_notifications(Box::new(on_click));
 }
 
 /// Shows `notice`, asking the person to allow Otterflo's notifications the first time. Resolves
@@ -107,10 +112,15 @@ pub async fn show(notice: &Notice) -> BridgeResult<()> {
     {
         mac::show(notice).await
     }
-    #[cfg(not(target_os = "macos"))]
+    // A toast on Windows: it replaces the one with the same id still showing.
+    #[cfg(windows)]
     {
-        let _ = notice;
-        Err(unavailable())
+        crate::platform::windows::Toasts::show(notice)
+    }
+    // A freedesktop notification on Linux, from the thread that hears its clicks.
+    #[cfg(target_os = "linux")]
+    {
+        crate::platform::linux::show_notification(notice).await
     }
 }
 

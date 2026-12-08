@@ -18,7 +18,6 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::Command;
 
 use crate::claude_code::detect::executable;
 use crate::mac_runs::agents::{CODEX_TAKEN_OUT, Harness};
@@ -115,13 +114,8 @@ pub fn find_adapter(path_var: Option<&str>, codex: Option<&Path>, installed: Opt
 }
 
 pub fn find_adapter_in(path_var: Option<&str>, codex: Option<&Path>, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    path_var
-        .into_iter()
-        .flat_map(|path| path.split(':'))
-        .filter(|dir| !dir.is_empty() && dir.starts_with('/'))
-        .map(|dir| Path::new(dir).join(ADAPTER))
-        .chain(codex.and_then(Path::parent).map(|dir| dir.join(ADAPTER)))
-        .find(|candidate| is_executable(candidate))
+    let beside: Vec<PathBuf> = codex.and_then(Path::parent).map(|dir| dir.join(ADAPTER)).into_iter().collect();
+    crate::platform::find_program(path_var, ADAPTER, &beside, is_executable)
 }
 
 /// The account probe: the person's own `codex app-server` in `folder` (empty, the app's own),
@@ -133,15 +127,14 @@ pub async fn probe(codex: &Path, path_var: &str, folder: &Path, env: &[(String, 
 
 async fn probe_within(codex: &Path, path_var: &str, folder: &Path, env: &[(String, String)], limit: Duration) -> Option<Probe> {
     let _ = std::fs::create_dir_all(folder);
-    let mut command = Command::new(codex);
-    command
+    let mut command = crate::platform::command(codex);
+    crate::platform::own_group(&mut command)
         .arg("app-server")
         .current_dir(folder)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
     for name in CODEX_TAKEN_OUT {
         command.env_remove(name);
     }
@@ -247,6 +240,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     /// A scripted `codex app-server` as a real process: it answers the probe, writes what it was
     /// asked and its environment, and leaves a child running in its process group, as Codex's
     /// start-up work does.
@@ -273,20 +267,22 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 });
 "#;
 
+    #[cfg(unix)]
     fn node() -> bool {
         std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
     }
 
+    #[cfg(unix)]
     fn alive(pid: &str) -> bool {
         std::process::Command::new("/bin/kill").args(["-0", pid]).stderr(Stdio::null()).status().is_ok_and(|status| status.success())
     }
 
+    #[cfg(unix)]
     async fn scripted(account: Value, limits: Option<Value>, hang: bool) -> (Option<Probe>, Value, String, Duration) {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let codex = dir.path().join("codex");
         std::fs::write(&codex, SCRIPTED_APP_SERVER).unwrap();
-        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&codex, 0o755).unwrap();
         let (saw, pid) = (dir.path().join("saw.json"), dir.path().join("pid"));
         let home = dir.path().join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -313,6 +309,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         (found, saw, pid, took)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_probe_asks_codex_itself_keeps_what_it_may_and_ends_its_process_group() {
         if !node() {
@@ -347,6 +344,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert!(!alive(pid.trim()), "the app-server's process group was ended");
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_probe_says_signed_out_and_gives_up_after_its_limit() {
         if !node() {

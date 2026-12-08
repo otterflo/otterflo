@@ -76,7 +76,7 @@ const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// What the app says when the API refuses a Mac's token.
 pub const REFUSED_MESSAGE: &str =
-    "Otterflo turned down this Mac's token: it was turned off somewhere else, or you left the workspace. Turn it on again to use it.";
+    "Otterflo turned down this computer's token: it was turned off somewhere else, or you left the workspace. Turn it on again to use it.";
 
 /// What the manager needs from the rest of the app (AppState, or a test's stand-in).
 #[async_trait]
@@ -865,7 +865,7 @@ impl MacRuns {
         }
         let host = self.host().cloned().ok_or_else(|| BridgeError::new("failed", "The app is still starting. Try again in a moment."))?;
         if host.root(owner, workspace_id).await.is_none() {
-            return Err(BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder on this Mac first."));
+            return Err(BridgeError::new("not_a_drive", "Turn this workspace on as a drive or a folder on this computer first."));
         }
         // At least one agent ready: its CLI and its adapter both found (and Antigravity turned on
         // and signed in for this account).
@@ -879,12 +879,12 @@ impl MacRuns {
                 Some(harness) => {
                     BridgeError::new("adapter_not_found", format!("{}'s ACP adapter isn't installed. Install it, then turn this on.", harness.name()))
                 }
-                None => BridgeError::new("agent_not_found", "Neither Claude Code nor Codex is installed on this Mac."),
+                None => BridgeError::new("agent_not_found", "Neither Claude Code nor Codex is installed on this computer."),
             });
         }
         let session = host.session(owner).ok_or_else(|| BridgeError::new("signed_out", "This account is signed out. Sign in again."))?;
         let created = self.client.create_mac(&session, workspace_id, &self.device).await.map_err(bridge_error)?;
-        self.tokens.set(key, "Otterflo: Run my tasks on this Mac", &created.token)?;
+        self.tokens.set(key, "Otterflo: Run my tasks on this computer", &created.token)?;
         let record = MacRecord {
             user_id: owner.to_string(),
             workspace_id: workspace_id.to_string(),
@@ -916,7 +916,7 @@ impl MacRuns {
             Some(session) => match self.client.delete_mac(&session, &record.runner_id).await {
                 Ok(()) => true,
                 Err(error) => {
-                    tracing::warn!("Otterflo didn't hear this Mac was turned off: {}", error.message);
+                    tracing::warn!("Otterflo didn't hear this computer was turned off: {}", error.message);
                     false
                 }
             },
@@ -931,10 +931,10 @@ impl MacRuns {
 
     /// `setWhenAway(workspaceId, whenAway)`.
     pub async fn set_when_away(&self, workspace_id: &str, when_away: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
-        let when_away = WhenAway::parse(when_away).ok_or_else(|| BridgeError::new("invalid", "If this Mac sleeps is ask or wait."))?;
+        let when_away = WhenAway::parse(when_away).ok_or_else(|| BridgeError::new("invalid", "If this computer sleeps is ask or wait."))?;
         let (key, owner) = self.key_for(workspace_id, user_id)?;
         let record =
-            self.store.lock().unwrap().get(&key).cloned().ok_or_else(|| BridgeError::new("invalid", "Turn on Run my tasks on this Mac first."))?;
+            self.store.lock().unwrap().get(&key).cloned().ok_or_else(|| BridgeError::new("invalid", "Turn on Run my tasks on this computer first."))?;
         let session = self
             .host()
             .and_then(|host| host.session(&owner))
@@ -953,17 +953,17 @@ impl MacRuns {
     /// keep it yet (a `400` for the field) leaves it set here all the same.
     pub async fn set_keep_awake(&self, workspace_id: &str, keep_awake: &str, user_id: Option<&str>) -> BridgeResult<MacRunsView> {
         let keep_awake = KeepAwake::parse(keep_awake)
-            .ok_or_else(|| BridgeError::new("invalid", "Keep this Mac awake is running_on_power, running, on_power or never."))?;
+            .ok_or_else(|| BridgeError::new("invalid", "Keep this computer awake is running_on_power, running, on_power or never."))?;
         let (key, owner) = self.key_for(workspace_id, user_id)?;
         let record =
-            self.store.lock().unwrap().get(&key).cloned().ok_or_else(|| BridgeError::new("invalid", "Turn on Run my tasks on this Mac first."))?;
+            self.store.lock().unwrap().get(&key).cloned().ok_or_else(|| BridgeError::new("invalid", "Turn on Run my tasks on this computer first."))?;
         let session = self
             .host()
             .and_then(|host| host.session(&owner))
             .ok_or_else(|| BridgeError::new("signed_out", "This account is signed out. Sign in again."))?;
         match self.client.update_mac(&session, &record.runner_id, json!({ "keepAwake": keep_awake.as_str() })).await {
             Ok(_) => {}
-            Err(error) if error.status == 400 => tracing::info!("Otterflo doesn't keep keepAwake on this Mac's row yet: {}", error.message),
+            Err(error) if error.status == 400 => tracing::info!("Otterflo doesn't keep keepAwake on this computer's row yet: {}", error.message),
             Err(error) => return Err(bridge_error(error)),
         }
         if let Some(record) = self.store.lock().unwrap().get_mut(&key) {
@@ -1144,7 +1144,7 @@ impl MacRuns {
                 Ok(_) => self.set_link(&channel, Link::Online),
                 Err(error) if error.status == 401 => return self.refused(&channel.key),
                 Err(error) if error.transient() => self.set_link(&channel, Link::Offline),
-                Err(error) => tracing::warn!("This Mac's heartbeat was refused: {}", error.message),
+                Err(error) => tracing::warn!("This computer's heartbeat was refused: {}", error.message),
             }
             tokio::select! {
                 _ = tokio::time::sleep(HEARTBEAT) => {}
@@ -1176,7 +1176,7 @@ impl MacRuns {
                     if error.transient() {
                         self.set_link(&channel, Link::Offline);
                     }
-                    tracing::debug!("This Mac's work poll failed ({}); trying again in {} s", error.message, backoff.as_secs());
+                    tracing::debug!("This computer's work poll failed ({}); trying again in {} s", error.message, backoff.as_secs());
                     tokio::select! {
                         _ = tokio::time::sleep(backoff) => {}
                         _ = channel.stop.wait() => return,
@@ -1748,8 +1748,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ready = claude(Some("/usr/local/bin/claude"), Some("/usr/local/bin/claude-agent-acp"));
         let cases: [(Option<PathBuf>, Vec<AgentInfo>, &str, &str); 5] = [
-            (None, vec![ready.clone()], "not_a_drive", "Turn this workspace on as a drive or a folder on this Mac first."),
-            (Some(dir.path().to_path_buf()), vec![], "agent_not_found", "Neither Claude Code nor Codex is installed on this Mac."),
+            (None, vec![ready.clone()], "not_a_drive", "Turn this workspace on as a drive or a folder on this computer first."),
+            (Some(dir.path().to_path_buf()), vec![], "agent_not_found", "Neither Claude Code nor Codex is installed on this computer."),
             (
                 Some(dir.path().to_path_buf()),
                 vec![claude(Some("/usr/local/bin/claude"), None)],

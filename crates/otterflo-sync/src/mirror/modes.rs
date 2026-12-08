@@ -46,7 +46,7 @@ pub(super) fn aside_path(path: &str, device: &str, exists: impl Fn(&str) -> bool
         .map(|c| if c == '/' || c == '\0' { '-' } else { c })
         .collect();
     let device = match device.trim() {
-        "" => "this Mac",
+        "" => "this computer",
         device => device,
     };
     let (stem, ext) = match name.rfind('.') {
@@ -263,7 +263,7 @@ mod tests {
         );
         assert_eq!(
             aside_path("/Finance/Makefile", "", none),
-            "/Finance/Makefile (changed on this Mac)"
+            "/Finance/Makefile (changed on this computer)"
         );
         assert_eq!(
             aside_path("/Finance/.env.example", "Mac/Studio", none),

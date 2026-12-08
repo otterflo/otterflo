@@ -217,7 +217,7 @@ impl Harness {
             Harness::ClaudeCode => format!("Claude Code on {device} isn't signed in. Run claude there and sign in, then start the run again."),
             Harness::Codex => format!("Codex on {device} isn't signed in. Run codex login there, then start the run again."),
             Harness::Antigravity => {
-                format!("Antigravity on {device} isn't signed in. Sign in to it in the Otterflo app there (Settings › This Mac), then start the run again.")
+                format!("Antigravity on {device} isn't signed in. Sign in to it in the Otterflo app there (Settings › This computer), then start the run again.")
             }
         }
     }
@@ -225,10 +225,10 @@ impl Harness {
     /// The `run.failed` reason when the adapter isn't on this Mac.
     pub fn no_adapter(self, device: &str) -> String {
         if self == Harness::Antigravity {
-            return format!("Antigravity (agy) isn't set up on {device}. Install it and sign in in the Otterflo app there (Settings › This Mac), then start the run again.");
+            return format!("Antigravity (agy) isn't set up on {device}. Install it and sign in in the Otterflo app there (Settings › This computer), then start the run again.");
         }
         format!(
-            "{}'s ACP adapter ({}) isn't installed on {device}. Install it in the Otterflo app there (Settings › This Mac), then start the run again.",
+            "{}'s ACP adapter ({}) isn't installed on {device}. Install it in the Otterflo app there (Settings › This computer), then start the run again.",
             self.name(),
             self.adapter()
         )

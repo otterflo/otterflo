@@ -1,5 +1,6 @@
-//! Otterflo for macOS (contracts/desktop.md): the workbench in a Mac window, several accounts,
-//! the menu bar extra, the bridge to the web UI and the person's own Claude Code.
+//! Otterflo for macOS, Windows and Linux (contracts/desktop.md): the workbench in a window,
+//! several accounts, the menu bar extra (the tray off the Mac), the bridge to the web UI and the
+//! person's own Claude Code. What differs by OS is in `platform`.
 //!
 //! Hard rules, from the contract: no Claude sign-in anywhere, never touch Claude credentials,
 //! never start work in the person's Claude Code.
@@ -23,6 +24,7 @@ pub mod hook_socket;
 pub mod mac_runs;
 pub mod mcp_socket;
 pub mod notifications;
+pub mod platform;
 pub mod power;
 pub mod random;
 pub mod state;
@@ -80,18 +82,47 @@ fn handle_deep_link(app: &tauri::AppHandle, raw: &str) {
     });
 }
 
+/// Whether the tray shows the app (`platform::tray_available`): without one, closing the
+/// workbench minimizes it instead of hiding it, so it can be found again.
+struct TrayShown(bool);
+
+/// The arguments a second start handed over (Windows, Linux): its links, or a plain start, which
+/// brings the workbench forward.
+fn handle_args(app: &tauri::AppHandle, args: &[String]) {
+    let links: Vec<&String> = args.iter().filter(|arg| arg.starts_with("otterflo:")).collect();
+    for link in &links {
+        handle_deep_link(app, link);
+    }
+    if links.is_empty() && !platform::login::started_in_background(args) {
+        windows::focus_main(app);
+    }
+}
+
 pub fn run() {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_env("OTTERFLO_LOG").unwrap_or_else(|_| "info".into()))
         .init();
 
     let mut config = Config::load().expect("the app's settings");
-    tracing::info!(web = %config.web_url, api = %config.api_url, "starting");
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // One app at a time off the Mac: a second start hands its links to the first and quits.
+    let instance = if platform::OS == platform::Os::Macos {
+        None
+    } else {
+        match tauri::async_runtime::block_on(platform::instance::claim(&hook_protocol::helper_dir(&config.home), args.clone())) {
+            Some(platform::instance::Claim::HandedOver) => return,
+            Some(platform::instance::Claim::First(listener)) => Some(listener),
+            None => None,
+        }
+    };
+    let background = platform::login::started_in_background(&args);
+    tracing::info!(web = %config.web_url, api = %config.api_url, os = platform::OS.name(), "starting");
 
     // Drives in Finder (src/drives), when the app runs from a bundle with the drive extension in
     // it; otherwise (`tauri dev`, a build without the extension) plain folders stand in.
     // Debug builds: `OTTERFLO_DRIVES=folders` uses plain folders even in a bundle with the extension.
-    let folders_only = cfg!(debug_assertions) && std::env::var("OTTERFLO_DRIVES").is_ok_and(|value| value == "folders");
+    // Windows and Linux have no drives: workspace folders only.
+    let folders_only = !platform::OS.drives() || (cfg!(debug_assertions) && std::env::var("OTTERFLO_DRIVES").is_ok_and(|value| value == "folders"));
     let real = if folders_only { Err(anyhow::anyhow!("OTTERFLO_DRIVES=folders")) } else { drives::FileProviderDrives::new(&config) };
     let drives: Arc<dyn DriveHost> = match real {
         Ok(real) => {
@@ -100,21 +131,28 @@ pub fn run() {
             Arc::new(real)
         }
         Err(error) => {
-            tracing::warn!("drives as plain folders under ~/Otterflo: {error}");
+            if platform::OS.drives() {
+                tracing::warn!("drives as plain folders under ~/Otterflo: {error}");
+            }
             Arc::new(StubDrives::new(&config.home, &config.data_dir))
         }
     };
 
+    // Saved sign-ins: the Keychain, Windows Credential Manager, or the Secret Service (platform).
     #[cfg(target_os = "macos")]
     let secrets: Arc<dyn SecretStore> = Arc::new(accounts::keychain::Keychain::new(config.app_group.clone()));
-    #[cfg(not(target_os = "macos"))]
-    let secrets: Arc<dyn SecretStore> = Arc::new(accounts::keychain::MemoryStore::default());
+    #[cfg(windows)]
+    let secrets: Arc<dyn SecretStore> = Arc::new(platform::windows::CredentialStore::new(accounts::keychain::SESSION_SERVICE));
+    #[cfg(target_os = "linux")]
+    let secrets: Arc<dyn SecretStore> = Arc::new(platform::linux::SecretService::new(accounts::keychain::SESSION_SERVICE, |line| platform::linux::tell("Otterflo can't save your sign-in", line)));
     let state = AppState::new(config.clone(), secrets, drives).expect("the app's data folder");
-    // Run my tasks on this Mac (src/mac_runs): each Mac's runner token, in a Keychain service of its own.
+    // Run my tasks on this computer (src/mac_runs): each runner token, in a service of its own.
     #[cfg(target_os = "macos")]
     let runner_tokens: Arc<dyn SecretStore> = Arc::new(accounts::keychain::Keychain::for_runners(config.app_group.clone()));
-    #[cfg(not(target_os = "macos"))]
-    let runner_tokens: Arc<dyn SecretStore> = Arc::new(accounts::keychain::MemoryStore::default());
+    #[cfg(windows)]
+    let runner_tokens: Arc<dyn SecretStore> = Arc::new(platform::windows::CredentialStore::new(accounts::keychain::RUNNER_SERVICE));
+    #[cfg(target_os = "linux")]
+    let runner_tokens: Arc<dyn SecretStore> = Arc::new(platform::linux::SecretService::new(accounts::keychain::RUNNER_SERVICE, |_| {}));
     let mac_runs = mac_runs::MacRuns::new(config.api_url.clone(), &config.user_agent(), &config.device_name, &config.data_dir, runner_tokens)
         .expect("the app's data folder");
 
@@ -154,8 +192,32 @@ pub fn run() {
                 }
             });
 
-            windows::create_main(app.handle(), &config, if state.has_accounts() { "/" } else { "/desktop/setup" })?;
+            // Started at login (Windows, Linux): the workbench waits, hidden, until the tray opens it.
+            let tray_shown = platform::tray_available();
+            app.manage(TrayShown(tray_shown));
+            windows::create_main_shown(app.handle(), &config, if state.has_accounts() { "/" } else { "/desktop/setup" }, !(background && tray_shown))?;
             windows::create_menu_bar(app.handle(), &config)?;
+            if platform::OS != platform::Os::Macos {
+                // The helpers' place and the app's path for them; start at login, once decided.
+                platform::helpers::settle();
+                if let (Some(login), Some(app_path)) = (platform::login::for_this_os(&config.home), platform::login::app_path()) {
+                    platform::login::settle(login.as_ref(), &config.data_dir, &app_path);
+                }
+                // `otterflo://` links: the installers register them; an AppImage (and a build run
+                // from a folder) registers itself, for this user.
+                if (std::env::var_os("APPIMAGE").is_some() || cfg!(debug_assertions) || cfg!(windows))
+                    && let Err(error) = app.deep_link().register_all()
+                {
+                    tracing::warn!("otterflo:// links: {error}");
+                }
+                if let Some(listener) = instance {
+                    let handoffs = app.handle().clone();
+                    tauri::async_runtime::spawn(platform::instance::serve(listener, move |args| {
+                        let app = handoffs.clone();
+                        let _ = handoffs.run_on_main_thread(move || handle_args(&app, &args));
+                    }));
+                }
+            }
             // Updates (src/updates.rs): before the menu, which shows where they are.
             let key = updates::configured_key(app.handle());
             app.manage(updates::Updates::new(updates::source(cfg!(debug_assertions), &key, |name| std::env::var(name).ok())));
@@ -165,7 +227,11 @@ pub fn run() {
                     state.notify(Change::Updates);
                 }
             });
-            tray::create(app)?;
+            if tray_shown {
+                tray::create(app)?;
+            } else {
+                tracing::info!("no tray on this desktop: the workbench stays in the taskbar");
+            }
             updates::start(app.handle());
             #[cfg(debug_assertions)]
             tray::open_at_start(app.handle());
@@ -218,10 +284,15 @@ pub fn run() {
             WindowEvent::Focused(false) if window.label() == windows::MENU_BAR => {
                 let _ = window.hide();
             }
-            // Closing the workbench keeps the app (and its drives) running in the menu bar.
+            // Closing the workbench keeps the app (and its drives) running in the menu bar, or the
+            // tray. Without a tray, it minimizes, so the taskbar still has it.
             WindowEvent::CloseRequested { api, .. } if window.label() == windows::MAIN => {
                 api.prevent_close();
-                let _ = window.hide();
+                if window.try_state::<TrayShown>().is_none_or(|shown| shown.0) {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.minimize();
+                }
             }
             _ => {}
         })
@@ -229,9 +300,12 @@ pub fn run() {
         .expect("the Otterflo app");
 
     app.run(move |app, event| match event {
+        #[cfg(target_os = "macos")]
         RunEvent::Reopen { .. } => windows::focus_main(app),
         // Runs on this Mac end before the app does, saying so (contracts/desktop.md, "The app quit").
         RunEvent::Exit => tauri::async_runtime::block_on(mac_runs.shutdown()),
-        _ => {}
+        _ => {
+            let _ = app;
+        }
     });
 }

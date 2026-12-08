@@ -155,6 +155,177 @@ jobs:
       - name: Tests
         run: cargo test --workspace --locked
 
+  # The desktop app's crates (apps/desktop: the app, otterflo-hook, otterflo-mcp) and the sync engine they use
+  # (crates/otterflo-sync), built, linted and tested on Windows and Linux, x64 and Arm. The Mac's are tested on a Mac
+  # (AGENTS.md, "Checks"). Each OS's own parts run here: Credential Manager, toasts' words, junctions, the Recycle Bin,
+  # named pipes; the Secret Service's fallback, the trash, power supplies, autostart; Windows' file names in the sync
+  # engine. Tests that need a Unix shell, symbolic links or the dev stack skip themselves.
+  desktop:
+    name: Desktop on ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+          - name: Windows Arm
+            runner: windows-11-arm
+          - name: Linux x64
+            runner: ubuntu-24.04
+          - name: Linux Arm
+            runner: ubuntu-24.04-arm
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # aws-lc's assembly, prebuilt, where NASM isn't installed (Windows x64).
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+      # The sync engine's and the app's live tests need the dev stack: nothing answers here, so they skip.
+      OTTERFLO_API_URL: http://127.0.0.1:9
+      OTTERFLO_WEB_URL: http://127.0.0.1:9
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # WebKitGTK and GTK for the window, D-Bus for the platform services, OpenSSL for native-tls.
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libdbus-1-dev pkg-config
+
+      # The version rust-toolchain.toml names, with clippy. Windows on Arm's image has no rustup: it is installed first.
+      - name: Toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl -sSfL -o "$RUNNER_TEMP/rustup-init.exe" https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain none
+            echo "$USERPROFILE/.cargo/bin" >>"$GITHUB_PATH"
+            export PATH="$USERPROFILE/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy
+          rustc -vV
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+            target
+          key: desktop-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', 'apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: desktop-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked --manifest-path apps/desktop/src-tauri/Cargo.toml
+
+      - name: Sync engine
+        run: |
+          cargo clippy -p otterflo-sync --all-targets --locked -- -D warnings
+          cargo test -p otterflo-sync --locked
+
+  # The installers, unsigned, from every pull request: download them from the run's summary (Artifacts) to try them.
+  # Linux's are built on Ubuntu 22.04, so they run on 22.04 and 24.04, Debian 12 and Fedora 40 and later (glibc 2.35).
+  desktop-installers:
+    name: Installers for ${{ matrix.name }}
+    if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+            artifact: otterflo-windows-x64
+          - name: Windows Arm
+            runner: windows-11-arm
+            artifact: otterflo-windows-arm64
+          - name: Linux x64
+            runner: ubuntu-22.04
+            artifact: otterflo-linux-x64
+          - name: Linux Arm
+            runner: ubuntu-22.04-arm
+            artifact: otterflo-linux-arm64
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      AWS_LC_SYS_PREBUILT_NASM: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev \
+            libssl-dev libdbus-1-dev pkg-config patchelf file xdg-utils
+
+      - name: Toolchain
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl -sSfL -o "$RUNNER_TEMP/rustup-init.exe" https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal --default-toolchain none
+            echo "$USERPROFILE/.cargo/bin" >>"$GITHUB_PATH"
+            export PATH="$USERPROFILE/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
+          rustc -vV
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - name: pnpm and the Tauri CLI
+        run: |
+          npm install --global --allow-scripts=pnpm --no-fund --no-audit --no-update-notifier \
+            "pnpm@$(node -p "require('./package.json').packageManager.split('@')[1].split('+')[0]")"
+          pnpm install --frozen-lockfile --filter '@otterflo/desktop...'
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            apps/desktop/src-tauri/target
+            !apps/desktop/src-tauri/target/release/bundle
+          key: installers-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'apps/desktop/src-tauri/Cargo.lock') }}
+          restore-keys: installers-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build
+        run: apps/desktop/scripts/build-installers.sh "$RUNNER_TEMP/installers"
+
+      # The .deb holds the app and its helpers side by side, where the app finds them.
+      - name: Check the packages
+        if: runner.os == 'Linux'
+        run: |
+          dpkg-deb --contents "$RUNNER_TEMP"/installers/*.deb | grep -E '/usr/bin/(otterflo-desktop|otterflo-hook|otterflo-mcp)$'
+          dpkg-deb --field "$RUNNER_TEMP"/installers/*.deb Package Version Depends
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ runner.temp }}/installers/Otterflo_*
+          if-no-files-found: error
+          retention-days: 14
+
   api-e2e:
     name: API end-to-end tests
     if: github.event_name != 'pull_request' || !startsWith(github.head_ref, 'release-please--')

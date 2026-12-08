@@ -59,7 +59,7 @@ pub fn quit_message_for(device: &str, harness: Harness) -> String {
 
 /// What the app says when the run's Mac was turned off and the API couldn't be told.
 pub fn turned_off_message(device: &str) -> String {
-    format!("Run my tasks on this Mac was turned off on {device}, so this run ended.")
+    format!("Run my tasks on this computer was turned off on {device}, so this run ended.")
 }
 
 /// Claude Code's words when nobody is signed in (each agent's: `Harness::not_signed_in`).
@@ -271,9 +271,9 @@ pub struct AgentCommand {
 /// The adapter's process: in the run's folder, with the app's environment less `remove`, plus
 /// `env`, in its own process group (ended with it), and its stdio piped.
 pub fn adapter_command(agent: &AgentCommand, folder: &Path) -> tokio::process::Command {
-    let mut command = tokio::process::Command::new(&agent.program);
-    command.args(&agent.args);
-    command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true).process_group(0);
+    let mut command = crate::platform::command(&agent.program);
+    crate::platform::own_group(&mut command).args(&agent.args);
+    command.current_dir(folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     if let Some(parent) = &agent.inherit {
         command.env_clear().envs(parent.iter().map(|(name, value)| (name.as_str(), value.as_str())));
     }
@@ -2207,26 +2207,7 @@ fn keep_stderr(mut stderr: impl AsyncRead + Unpin + Send + 'static, session: Opt
 /// Ends the adapter and everything it started (its process group): TERM, then KILL. Codex's
 /// account probe ends its app-server this way too (src/codex/account.rs).
 pub(crate) async fn end_process(child: &mut tokio::process::Child) {
-    let Some(pid) = child.id() else { return };
-    let group = format!("-{pid}");
-    let signal = |name: &'static str| {
-        let group = group.clone();
-        async move {
-            let _ = tokio::process::Command::new("/bin/kill")
-                .args([name, "--", &group])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .await;
-        }
-    };
-    signal("-TERM").await;
-    if tokio::time::timeout(Duration::from_secs(3), child.wait()).await.is_err() {
-        signal("-KILL").await;
-        let _ = child.start_kill();
-        let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
-    }
+    crate::platform::end_process(child).await;
 }
 
 // Small helpers ------------------------------------------------------------------------------------
@@ -2621,6 +2602,7 @@ pub mod tests {
         assert_eq!(*h.io.signed_out.lock().unwrap(), 1);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn starts_agy_in_the_accounts_profile_with_a_clean_environment_and_nothing_else() {
         let dir = tempfile::tempdir().unwrap();
@@ -3444,6 +3426,7 @@ pub mod tests {
         assert_eq!(error_text(&AcpError::internal("gone.")), "gone.");
     }
 
+    #[cfg(unix)]
     #[test]
     fn finds_the_runs_folder_inside_the_workspace_only() {
         let root = tempfile::tempdir().unwrap();
@@ -3495,6 +3478,7 @@ pub mod tests {
         assert_eq!(handle.reason(), Some(StopReason::Quit));
     }
 
+    #[cfg(unix)]
     /// A scripted adapter as a real process: it writes what it was given, edits a file, and ends
     /// its turn, or, with `HANG`, waits until it is ended.
     const PROCESS_ADAPTER: &str = r#"#!/usr/bin/env node
@@ -3531,10 +3515,12 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 });
 "#;
 
+    #[cfg(unix)]
     fn node() -> bool {
         std::process::Command::new("node").arg("--version").output().is_ok_and(|output| output.status.success())
     }
 
+    #[cfg(unix)]
     async fn process_run(hang: bool, end: Option<StopReason>, limit: Option<i64>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
@@ -3542,8 +3528,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         std::fs::create_dir_all(root.join("Development")).unwrap();
         let program = dir.join("adapter");
         std::fs::write(&program, PROCESS_ADAPTER).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
         let saw = dir.join("saw.json");
         // The command a run really starts (mac_runs::AgentInfo::command), plus the script's own settings.
         let claude = crate::mac_runs::AgentInfo {
@@ -3587,6 +3572,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         (events(&recorded), saw, io, tmp)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn starts_the_adapter_in_the_runs_folder_with_the_persons_claude_and_nothing_else_added() {
         if !node() {
@@ -3610,6 +3596,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(*io.edits.lock().unwrap(), vec![folder.join("made.md")]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_with_no_repos_stops_saying_nothing_was_pushed() {
         if !node() {
@@ -3622,6 +3609,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!((last["status"].as_str(), &last["pushed"], &last["unpushed"]), (Some("stopped"), &json!([]), &json!([])));
     }
 
+    #[cfg(unix)]
     /// A task run on `/Development` of a workspace folder whose `/Development/app` is the person's
     /// checkout of acme/app, through the scripted adapter, moved once the agent is working (after
     /// it leaves work uncommitted in its worktree). Its rules are `rules`.
@@ -3639,8 +3627,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         git.clone(&dir, "git@github.com:acme/app.git", &root.join("Development/app"), |_| {}).await.unwrap();
         let program = dir.join("adapter");
         std::fs::write(&program, PROCESS_ADAPTER).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
         let saw = dir.join("saw.json");
         let claude = crate::mac_runs::AgentInfo {
             cli: Some("/Users/alex/.local/bin/claude".into()),
@@ -3701,6 +3688,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         Some((events(&recorded), io, git, worktree, tmp))
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_commits_its_work_pushes_it_and_says_what_went() {
         let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), None).await else { return };
@@ -3716,6 +3704,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!((pushes[0]["after"].as_str(), pushes[0]["before"].as_str()), (Some(sha.as_str()), Some(repo_work::NO_COMMIT)));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_with_no_branch_yet_makes_it_for_its_work_and_pushes_it() {
         let Some((events, io, git, worktree, _tmp)) = moved_run(json!({}), Some(false)).await else { return };
@@ -3729,6 +3718,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(branches_told(&io, 1).await, vec![json!({ "mountId": "7c9e6679-7425-40de-944b-e07fc1f90ae7", "branch": "otterflo/DEV-12-fix-the-login-page" })]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_moved_run_with_pushes_off_keeps_its_work_here_and_says_so() {
         let Some((events, io, git, worktree, _tmp)) = moved_run(json!({ "git_push": "off" }), None).await else { return };
@@ -3803,6 +3793,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(StopReason::of_stop(&json!({ "reason": "workspace_suspended" })), StopReason::Stop);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_quitting_app_ends_the_run_saying_so_and_ends_the_adapter() {
         if !node() {
@@ -3818,6 +3809,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(events.iter().map(|(kind, _)| kind.as_str()).collect::<Vec<_>>(), ["run.started"]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_scripted_adapter_that_hits_the_plans_limit_fails_the_run_with_the_window_and_its_reset() {
         if !node() {
@@ -3835,6 +3827,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(io.limits.lock().unwrap().last().map(|l| l.resets_at), Some(Some(resets)));
     }
 
+    #[cfg(unix)]
     /// A scripted codex-acp as a real process: it writes what reached it, edits a file as Codex
     /// reports a file change, and ends its turn; or, with `LIMIT`, fails it at the plan's limit.
     const CODEX_PROCESS_ADAPTER: &str = r#"#!/usr/bin/env node
@@ -3870,10 +3863,12 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
 });
 "#;
 
+    #[cfg(unix)]
     async fn codex_process_run(limit: bool) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         codex_process_run_from(limit, None).await
     }
 
+    #[cfg(unix)]
     async fn codex_process_run_from(limit: bool, parent: Option<Vec<(String, String)>>) -> (Vec<(String, Value)>, Value, Arc<FakeIo>, tempfile::TempDir) {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path().to_path_buf();
@@ -3881,8 +3876,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         std::fs::create_dir_all(root.join("Development")).unwrap();
         let program = dir.join("codex-acp");
         std::fs::write(&program, CODEX_PROCESS_ADAPTER).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&program, 0o755).unwrap();
         let saw = dir.join("saw.json");
         let home = dir.join("codex-home");
         std::fs::create_dir_all(&home).unwrap();
@@ -3911,6 +3905,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         (events(&recorded), saw, io, tmp)
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn starts_codexs_adapter_with_the_persons_codex_and_nothing_else_added() {
         if !node() {
@@ -3934,6 +3929,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(*io.edits.lock().unwrap(), vec![folder.join("made.md")]);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn takes_a_parent_claude_code_or_codex_sessions_variables_and_keys_out_of_codexs_adapter() {
         if !node() {
@@ -3952,6 +3948,7 @@ require("readline").createInterface({ input: process.stdin }).on("line", (line) 
         assert_eq!(saw["parent"], json!([]));
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_scripted_codex_adapter_that_hits_the_plans_limit_fails_the_run_saying_so() {
         if !node() {

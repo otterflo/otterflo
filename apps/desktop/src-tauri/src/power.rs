@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 /// The assertion's name, as `pmset -g assertions` and Activity Monitor show it.
 pub const ASSERTION_NAME: &str = "Otterflo is running a task for you";
 /// Its reason, beside the name.
-pub const ASSERTION_REASON: &str = "A task or chat is running on this Mac.";
+pub const ASSERTION_REASON: &str = "A task or chat is running on this computer.";
 /// Added to a run's `maxMinutes` for the backstop.
 const BACKSTOP_EXTRA: Duration = Duration::from_secs(5 * 60);
 /// A run's `maxMinutes` when its context doesn't say (the default budget, contracts/agent-runs.md).
@@ -198,12 +198,15 @@ impl Awake {
         })
     }
 
-    /// The app's own: IOKit on a Mac, nothing elsewhere.
+    /// The app's own: IOKit on a Mac, `SetThreadExecutionState` on Windows, logind's inhibitor
+    /// on Linux (`platform`).
     pub fn mac() -> Arc<Awake> {
         #[cfg(target_os = "macos")]
         let power: Arc<dyn Power> = Arc::new(iokit::IoKit);
-        #[cfg(not(target_os = "macos"))]
-        let power: Arc<dyn Power> = Arc::new(NoPower);
+        #[cfg(windows)]
+        let power: Arc<dyn Power> = Arc::new(crate::platform::windows::ExecutionState::default());
+        #[cfg(target_os = "linux")]
+        let power: Arc<dyn Power> = Arc::new(crate::platform::linux::Logind::default());
         Awake::new(power, Arc::new(SystemClock))
     }
 
@@ -348,7 +351,7 @@ impl Awake {
                     self.power.release(old.id);
                 }
             }
-            Err(error) => tracing::warn!("This Mac couldn't be kept awake: {error}"),
+            Err(error) => tracing::warn!("This computer couldn't be kept awake: {error}"),
         }
     }
 }
@@ -359,7 +362,8 @@ impl Drop for Awake {
     }
 }
 
-/// Not a Mac: nothing to hold.
+/// Nothing to hold (tests).
+#[allow(dead_code)]
 pub struct NoPower;
 
 impl Power for NoPower {
@@ -371,7 +375,7 @@ impl Power for NoPower {
     }
 
     fn hold(&self, _name: &str, _reason: &str, _timeout: Duration) -> Result<u32, String> {
-        Err("keeping awake works on a Mac only".into())
+        Err("nothing keeps this computer awake here".into())
     }
 
     fn release(&self, _id: u32) {}

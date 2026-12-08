@@ -34,7 +34,7 @@ pub fn log_of(app_data: &Path, session_id: &str) -> Option<PathBuf> {
 }
 
 async fn query(log: &Path, sql: &str) -> Option<String> {
-    let run = tokio::process::Command::new(SQLITE)
+    let run = crate::platform::command(SQLITE)
         .args(["-readonly", "-batch", "-noheader", "-list", "-cmd", ".timeout 100"])
         .arg(log)
         .arg(sql)
@@ -151,7 +151,7 @@ pub fn error_message(device: &str, said: &str) -> String {
     format!("Antigravity on {device} stopped this turn because of an error: {}", crate::mac_runs::rules::clip(said, 300))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use chrono::FixedOffset;
 

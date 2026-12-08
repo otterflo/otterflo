@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::process::Command;
 
 /// The adapter's program name.
 pub const ADAPTER: &str = "claude-agent-acp";
@@ -61,7 +60,7 @@ pub fn plan_name(raw: &str) -> Option<String> {
 
 /// `claude auth status`, at most 10 seconds. None: it failed, or printed nothing readable.
 pub async fn auth_status(claude: &Path, path_var: &str) -> Option<AuthStatus> {
-    let mut command = Command::new(claude);
+    let mut command = crate::platform::command(claude);
     command.args(["auth", "status"]).env("PATH", path_var).stdin(std::process::Stdio::null()).kill_on_drop(true);
     let output = tokio::time::timeout(Duration::from_secs(10), command.output()).await.ok()?.ok()?;
     // Exit code 1 means signed out; its JSON still says so.
@@ -69,8 +68,7 @@ pub async fn auth_status(claude: &Path, path_var: &str) -> Option<AuthStatus> {
 }
 
 fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0).unwrap_or(false)
+    crate::platform::is_executable(path)
 }
 
 /// The debug builds' stand-in for the adapter, when `OTTERFLO_CLAUDE_ACP` names a program.
@@ -89,13 +87,8 @@ pub fn find_adapter(path_var: Option<&str>, claude: Option<&Path>, installed: Op
 }
 
 pub fn find_adapter_in(path_var: Option<&str>, claude: Option<&Path>, is_executable: impl Fn(&Path) -> bool) -> Option<PathBuf> {
-    path_var
-        .into_iter()
-        .flat_map(|path| path.split(':'))
-        .filter(|dir| !dir.is_empty() && dir.starts_with('/'))
-        .map(|dir| Path::new(dir).join(ADAPTER))
-        .chain(claude.and_then(Path::parent).map(|dir| dir.join(ADAPTER)))
-        .find(|candidate| is_executable(candidate))
+    let beside: Vec<PathBuf> = claude.and_then(Path::parent).map(|dir| dir.join(ADAPTER)).into_iter().collect();
+    crate::platform::find_program(path_var, ADAPTER, &beside, is_executable)
 }
 
 #[cfg(test)]

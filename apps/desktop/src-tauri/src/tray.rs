@@ -1,18 +1,27 @@
 //! The menu bar extra (D12): the otter in the menu bar. A click shows the panel (src/windows.rs,
 //! the web app's `/desktop/menu-bar`); a right-click shows a short native menu, which works even
 //! when the panel's page can't load.
+//!
+//! On Windows the otter is in the taskbar's notification area, and the same. On Linux it is an
+//! AppIndicator, which shows only the menu (indicators get no clicks), so the menu is the way in;
+//! without one (`platform::tray_available`) there is no tray, and the workbench stays in the
+//! taskbar. Windows and Linux add "Open at login" (`platform::login`).
 
 use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{App, AppHandle, Manager};
 
 use crate::drive_host::SyncState;
 use crate::windows;
 
+/// "Open at login"'s id (Windows, Linux).
+const LOGIN_ID: &str = "open-at-login";
+
 pub fn create(app: &App) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open Otterflo", true, Some("CmdOrCtrl+O"))?;
-    let settings = MenuItem::with_id(app, "settings", "Drives and settings…", true, Some("CmdOrCtrl+,"))?;
+    let settings_label = if crate::platform::OS.drives() { "Drives and settings…" } else { "Folders and settings…" };
+    let settings = MenuItem::with_id(app, "settings", settings_label, true, Some("CmdOrCtrl+,"))?;
     let quit = MenuItem::with_id(app, "quit", "Quit Otterflo", true, Some("CmdOrCtrl+Q"))?;
     let separator = PredefinedMenuItem::separator(app)?;
     // Where updates are (src/updates.rs), in builds that look for them.
@@ -25,23 +34,36 @@ pub fn create(app: &App) -> tauri::Result<()> {
         }
         _ => None,
     };
+    // Windows and Linux: start at login, as a check item.
+    let home = app.try_state::<crate::state::AppState>().map(|state| state.config.home.clone()).unwrap_or_default();
+    let at_login = match crate::platform::login::for_this_os(&home) {
+        Some(login) => Some(CheckMenuItem::with_id(app, LOGIN_ID, "Open at login", true, login.enabled(), None::<&str>)?),
+        None => None,
+    };
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&open, &settings];
     if let Some(update) = &update {
         items.push(update);
+    }
+    if let Some(at_login) = &at_login {
+        items.push(at_login);
     }
     items.extend([&separator as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quit]);
     let menu = Menu::with_items(app, &items)?;
     // A template image (L-IO-10's menu bar template): black, the shape in alpha, so macOS tints it
     // for light, dark and highlighted menu bars. The mark is 16 pt tall with 1 pt above and below,
     // since the menu bar draws the image 18 pt tall; the @2x file, which macOS scales for 1x screens.
-    let icon = Image::from_bytes(include_bytes!("../icons/tray@2x.png"))?;
+    // Windows' and Linux's trays show the app's own icon, in color: a template would be black on a
+    // dark taskbar.
+    let icon = if cfg!(target_os = "macos") { Image::from_bytes(include_bytes!("../icons/tray@2x.png"))? } else { Image::from_bytes(include_bytes!("../icons/32x32.png"))? };
+    let login_item = at_login.clone();
     TrayIconBuilder::with_id("otterflo")
         .icon(icon)
-        .icon_as_template(true)
+        .icon_as_template(cfg!(target_os = "macos"))
         .tooltip("Otterflo")
         .menu(&menu)
-        .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| match event.id().as_ref() {
+        // Linux's indicators show only the menu, on any click.
+        .show_menu_on_left_click(cfg!(target_os = "linux"))
+        .on_menu_event(move |app, event| match event.id().as_ref() {
             "open" => windows::focus_main(app),
             "settings" => {
                 windows::focus_main(app);
@@ -50,6 +72,18 @@ pub fn create(app: &App) -> tauri::Result<()> {
                 }
             }
             crate::updates::MENU_ID => crate::updates::chosen(app),
+            LOGIN_ID => {
+                let home = app.try_state::<crate::state::AppState>().map(|state| state.config.home.clone()).unwrap_or_default();
+                if let (Some(login), Some(app_path)) = (crate::platform::login::for_this_os(&home), crate::platform::login::app_path()) {
+                    let on = !login.enabled();
+                    if let Err(error) = login.set(on, &app_path) {
+                        tracing::warn!("start at login: {error}");
+                    }
+                    if let Some(item) = &login_item {
+                        let _ = item.set_checked(login.enabled());
+                    }
+                }
+            }
             // A downloaded update goes in place first.
             "quit" => crate::updates::quit(app),
             _ => {}

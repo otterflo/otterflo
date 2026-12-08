@@ -9,8 +9,21 @@
 //! the app's own temporary folder (`$TMPDIR/otterflo-agy`, the person's own, 0700), with each
 //! `agy` process's temporary folder beside it (`agy` unpacks about 1 GB there on every start).
 
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+
+/// The user id a file belongs to (macOS, Linux); none on Windows, where Antigravity doesn't run.
+fn owner(meta: &std::fs::Metadata) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(meta.uid())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
 
 /// What the helper writes before the link.
 pub const MARKER: &str = "__OTTERFLO_AGY_SIGN_IN__";
@@ -26,7 +39,7 @@ pub fn base_dir() -> PathBuf {
     if usable(&temp) {
         return temp.join("otterflo-agy");
     }
-    let uid = std::fs::metadata(&temp).map(|meta| meta.uid()).unwrap_or(0);
+    let uid = std::fs::metadata(&temp).ok().and_then(|meta| owner(&meta)).unwrap_or(0);
     PathBuf::from(format!("/tmp/otterflo-agy-{uid}"))
 }
 
@@ -40,11 +53,11 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
         Err(_) => std::fs::create_dir_all(dir)?,
     }
     let meta = std::fs::metadata(dir)?;
-    let mine = std::fs::metadata(std::env::temp_dir()).map(|temp| temp.uid()).unwrap_or(meta.uid());
-    if meta.uid() != mine {
+    let mine = std::fs::metadata(std::env::temp_dir()).ok().and_then(|temp| owner(&temp)).or(owner(&meta));
+    if owner(&meta) != mine {
         return Err(std::io::Error::other(format!("{} belongs to another user.", dir.display())));
     }
-    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
+    crate::platform::set_mode(dir, 0o700)
 }
 
 /// Writes the helper in `base` (each time, so it is always this app's), and returns its path.
@@ -54,7 +67,7 @@ pub fn helper(base: &Path) -> std::io::Result<PathBuf> {
     if std::fs::read_to_string(&path).ok().as_deref() != Some(SCRIPT) {
         let staged = base.join(format!("browser.{}", std::process::id()));
         std::fs::write(&staged, SCRIPT)?;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o700))?;
+        crate::platform::set_mode(&staged, 0o700)?;
         std::fs::rename(&staged, &path)?;
     }
     Ok(path)
@@ -65,7 +78,7 @@ pub fn run_dir(base: &Path) -> std::io::Result<PathBuf> {
     private_dir(base)?;
     let dir = base.join(format!("run-{}", crate::mac_runs::run::uuid()));
     std::fs::create_dir(&dir)?;
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    crate::platform::set_mode(&dir, 0o700)?;
     Ok(dir)
 }
 
@@ -93,8 +106,10 @@ pub fn google_url(text: &str) -> bool {
         && url::Url::parse(text).is_ok_and(|url| url.scheme() == "https" && url.host_str() == Some("accounts.google.com") && url.path().starts_with("/o/oauth2/"))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
     use super::*;
 
     #[test]

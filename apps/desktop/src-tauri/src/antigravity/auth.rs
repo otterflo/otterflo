@@ -313,9 +313,8 @@ pub async fn sign_out(launch: &Launch) -> Result<(), AuthError> {
     result.map(|_| ()).map_err(|error| AuthError::new("sign_in_failed", format!("Antigravity didn't sign out: {}", crate::mac_runs::rules::clip(&error.message, 300))))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::path::Path;
 
     use super::*;
@@ -365,7 +364,7 @@ done
 "#
         .replace("VERSION", version);
         std::fs::write(&path, script).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&path, 0o755).unwrap();
         path
     }
 

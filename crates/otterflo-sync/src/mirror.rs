@@ -717,7 +717,7 @@ impl Mirror {
         report.downloaded.push(path.to_string());
         let name = |path: &str| path.rsplit('/').next().unwrap_or_default().to_string();
         report.read_only.push(format!(
-            "{copy}: {team} is read only for you, so your change to {} stayed on this Mac as {}.",
+            "{copy}: {team} is read only for you, so your change to {} stayed on this computer as {}.",
             name(path),
             name(&copy)
         ));

@@ -506,11 +506,11 @@ struct DiskLook(PathBuf);
 
 impl otterflo_sync::folder_rules::Look for DiskLook {
     fn exists(&self, path: &str) -> bool {
-        self.0.join(path.trim_start_matches('/')).symlink_metadata().is_ok()
+        self.0.join(otterflo_sync::NameRules::for_this_os().local_relative(path)).symlink_metadata().is_ok()
     }
 
     fn gitignore(&self, folder: &str) -> Option<String> {
-        let file = self.0.join(folder.trim_start_matches('/')).join(".gitignore");
+        let file = self.0.join(otterflo_sync::NameRules::for_this_os().local_relative(folder)).join(".gitignore");
         let meta = file.metadata().ok()?;
         (meta.is_file() && meta.len() <= 1024 * 1024).then(|| std::fs::read_to_string(file).ok()).flatten()
     }
@@ -664,6 +664,7 @@ pub fn copying(state: RepoState) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn records_round_trip_without_a_token() {
         let dir = tempfile::tempdir().unwrap();
@@ -689,7 +690,7 @@ mod tests {
     fn cant_sync_rows_are_the_read_only_lines_in_their_team_folder() {
         let lines = [
             "/Finance/q3.md: Finance is read only for you".to_string(),
-            "/Finance/budget (changed on Alex’s Mac).xlsx: Finance is read only for you, so your change to budget.xlsx stayed on this Mac as budget (changed on Alex’s Mac).xlsx.".to_string(),
+            "/Finance/budget (changed on Alex’s Mac).xlsx: Finance is read only for you, so your change to budget.xlsx stayed on this computer as budget (changed on Alex’s Mac).xlsx.".to_string(),
             "/Finances/other.md: Finances is read only for you".to_string(),
         ];
         let rows = cant_sync_in(&lines, "/finance");

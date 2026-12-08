@@ -23,6 +23,7 @@
 
   const bridge = Object.freeze({
     // Accounts
+    platform: () => call("platform"),
     accounts: () => call("accounts"),
     activeAccount: () => call("activeAccount"),
     switchAccount: (userId) => call("switchAccount", userId),

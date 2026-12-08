@@ -88,8 +88,14 @@ pub fn state_of(status: &Status) -> RepoState {
 }
 
 /// Where a mount's folder is inside the workspace folder, or none for a path that could leave it.
+/// On Windows, names Windows can't hold are their look-alikes, as the sync engine has them
+/// (`otterflo_sync::NameRules`).
 pub fn local_path(root: &Path, mount_path: &str) -> Option<PathBuf> {
-    let relative = Path::new(mount_path.trim_start_matches('/'));
+    if mount_path.split('/').any(|part| part == ".." || part == ".") {
+        return None;
+    }
+    let local = otterflo_sync::NameRules::for_this_os().local_relative(mount_path);
+    let relative = Path::new(&local);
     let mut parts = relative.components().peekable();
     parts.peek()?;
     if !relative.components().all(|part| matches!(part, Component::Normal(_))) {

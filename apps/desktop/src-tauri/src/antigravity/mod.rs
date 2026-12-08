@@ -95,10 +95,9 @@ impl Profile {
     /// Code writes it, so a session uses the profile's sign-in and a sign-out clears only it.
     /// Nothing else in the profile is written or read here.
     pub fn prepare(&self) -> std::io::Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         for dir in [&self.dir, &self.app_data()] {
             std::fs::create_dir_all(dir)?;
-            std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+            crate::platform::set_mode(dir, 0o700)?;
         }
         std::fs::write(self.app_data().join("settings.json"), format!("{{\"auth\":{{\"type\":\"{SIGN_IN_METHOD}\"}}}}\n"))
     }
@@ -239,7 +238,7 @@ pub fn own_agy(path: &str) -> Result<PathBuf, String> {
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
@@ -347,8 +346,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let agy = dir.path().join("agy");
         std::fs::write(&agy, "#!/bin/sh\n").unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&agy, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::platform::set_mode(&agy, 0o755).unwrap();
         assert_eq!(own_agy(&agy.display().to_string()).unwrap(), agy);
         assert!(own_agy("agy").is_err());
         assert!(own_agy("/usr/bin/python3").is_err());

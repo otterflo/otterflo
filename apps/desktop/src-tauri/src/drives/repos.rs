@@ -109,7 +109,7 @@ pub fn keep_link(link: &Path, clone: &Path, repos_root: &Path) -> Link {
             if !link.parent().is_some_and(Path::is_dir) {
                 return Link::Waiting;
             }
-            match std::os::unix::fs::symlink(clone, link) {
+            match crate::platform::link_folder(clone, link) {
                 Ok(()) => Link::Linked,
                 Err(_) => Link::Waiting,
             }
@@ -122,7 +122,7 @@ pub fn keep_link(link: &Path, clone: &Path, repos_root: &Path) -> Link {
                 if std::fs::remove_file(link).is_err() {
                     return Link::Waiting;
                 }
-                match std::os::unix::fs::symlink(clone, link) {
+                match crate::platform::link_folder(clone, link) {
                     Ok(()) => Link::Linked,
                     Err(_) => Link::Waiting,
                 }
@@ -261,7 +261,7 @@ impl DriveKeeper {
 
     /// `git pull --ff-only` in a repo's clone, then its state again.
     pub async fn pull(&self, mount_id: &str) -> Result<(), String> {
-        let git = self.shared.git().await.ok_or_else(|| "Git isn't installed on this Mac.".to_string())?;
+        let git = self.shared.git().await.ok_or_else(|| "Git isn't installed on this computer.".to_string())?;
         let layout = self.layout(&self.current.lock().unwrap().clone());
         let shared = self.shared.clone();
         self.set.pull(&git, &layout, mount_id, &move || shared.changed()).await
@@ -595,6 +595,7 @@ mod tests {
         assert!(!drive.join("Design").exists());
     }
 
+    #[cfg(unix)]
     #[test]
     fn waits_on_an_empty_folder_and_never_touches_someone_elses() {
         let dir = tempfile::tempdir().unwrap();
@@ -648,6 +649,7 @@ mod tests {
         assert!(clone.join(".git").is_dir(), "only the link went");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_drive_is_known_by_its_link() {
         let dir = tempfile::tempdir().unwrap();

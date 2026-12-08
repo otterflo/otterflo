@@ -79,6 +79,8 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
         tracing::debug!(%method, "bridge call");
     }
     match method.as_str() {
+        // The computer the app runs on: what the desktop pages adapt to (`platform`).
+        "platform" => json(crate::platform::info()),
         // Accounts
         "accounts" => {
             let refresh = app.clone();
@@ -147,7 +149,7 @@ pub async fn bridge(app: AppHandle, state: State<'_, AppState>, method: String, 
                 Some(rest) => state.config.home.join(rest),
                 None => std::path::PathBuf::from(path),
             });
-            let picked = crate::folders::picker::choose(&app, start.or_else(|| Some(state.config.home.join("Code"))))
+            let picked = crate::folders::picker::choose(&app, start.or_else(|| Some(crate::state::folder_actions::suggested_parent(&state.config.home))))
                 .await
                 .map_err(|error| BridgeError::new("failed", error.to_string()))?;
             json(picked.map(|path| path.display().to_string()))

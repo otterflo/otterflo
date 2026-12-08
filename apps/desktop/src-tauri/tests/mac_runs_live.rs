@@ -10,6 +10,8 @@
 //!
 //! Without the stack it says so and passes; so it does while the API has no personal runners.
 //! It needs `node` on `PATH` for the scripted adapter.
+// The Mac only: it reads power assertions with pmset and IOKit.
+#![cfg(target_os = "macos")]
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};

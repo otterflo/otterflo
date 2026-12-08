@@ -67,7 +67,7 @@ fn open_with(app: &str, folder: &Path) -> (String, Vec<String>) {
 /// Opens it. Returns once the system has the request; the app opens on its own time.
 pub async fn open(app: OpenApp, folder: &Path) -> anyhow::Result<()> {
     let (program, args) = command(app, folder);
-    let output = tokio::process::Command::new(program).args(args).stdin(std::process::Stdio::null()).output().await?;
+    let output = crate::platform::command(program).args(args).stdin(std::process::Stdio::null()).output().await?;
     if output.status.success() {
         return Ok(());
     }
