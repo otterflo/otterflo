@@ -356,8 +356,10 @@ public final class DevEngine: SyncEngine, @unchecked Sendable {
         }
     }
 
-    /// On the list, or at a repo folder's path or in one (contracts/desktop.md, "Repo folders on a drive").
+    /// On the list, or at a repo folder's path or in one (contracts/desktop.md, "Repo folders on a drive"),
+    /// or the app's Favorites folder at the top (contracts/side-panel.md, "Favorites"), as the real engine.
     public func isNeverSynced(parentId: String, name: String) async -> Bool {
+        if parentId == rootId, name.caseInsensitiveCompare("Favorites") == .orderedSame { return true }
         let parentPath = try? withIndex { index in try path(of: parentId, in: index) }
         if let parentPath, leftOut(parentPath.isEmpty ? name : "\(parentPath)/\(name)") { return true }
         return Self.neverSynced(parentName: ((parentPath ?? "") as NSString).lastPathComponent, name: name)

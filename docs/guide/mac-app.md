@@ -46,6 +46,16 @@ Right-click a file or folder for:
 
 A team's `tasks` and `projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
 
+## Favorites in Finder
+
+While you have starred something in Otterflo, the drive and the workspace folder show a **Favorites** folder at the top. It holds a link to each file and folder you starred, at its real place: opening `Favorites/plan.md` opens `Marketing/plan.md` itself, and a change there is a change to that file. Chats and routines stay in the app.
+
+- Finder lists the links by name. Two starred items with the same name show as `plan.md` and `plan 2.md`, in your favorites order.
+- Delete a link to unstar the item. The file itself stays where it is. Deleting the whole folder unstars nothing: it comes back.
+- Star things in Otterflo. Putting a file in Favorites doesn't star it: the file stays on this Mac only, and a file moved there leaves its folder in Otterflo (restore it from its history).
+- Something you can no longer open leaves Favorites within a minute. The folder goes when nothing is starred.
+- Favorites never syncs: it is this Mac's view of your stars, and agents on this Mac are told to skip it.
+
 ## A workspace folder instead
 
 For developers, a workspace can be a real folder instead of a drive: every file downloaded, documents syncing both ways, and each GitHub repo folder a clone made by your own git.
@@ -66,7 +76,8 @@ A workspace folder also never syncs:
 - `node_modules` and other generated folders, such as `.next`, `.venv` and `__pycache__`;
 - build output beside its project file, such as `target`, `dist` and `build`, and virtual environments;
 - anything a `.gitignore` covers;
-- team folders you leave out on this Mac, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents.
+- team folders you leave out on this Mac, and the files at the folder's root, such as the `AGENTS.md` and `CLAUDE.md` Otterflo writes there for agents;
+- the **Favorites** folder (on a drive too).
 
 **Pause syncing** is in the menu bar's otter.
 

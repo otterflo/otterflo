@@ -166,6 +166,11 @@ final class GeneratedItemsTests: XCTestCase {
         let plan = await engine.isNeverSynced(parentId: development, name: "plan.md")
         XCTAssertTrue(linkAtWeb && linkAtApi)
         XCTAssertFalse(website || plan)
+        // The app's Favorites folder at the top stays on this Mac too; one in a team folder syncs.
+        let favorites = await engine.isNeverSynced(parentId: h.engine.rootId, name: "Favorites")
+        let teamFavorites = await engine.isNeverSynced(parentId: development, name: "Favorites")
+        XCTAssertTrue(favorites)
+        XCTAssertFalse(teamFavorites)
 
         // Changes in a repo folder report it gone, never updated.
         let fresh = try await engine.currentCursor()

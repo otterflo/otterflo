@@ -59,7 +59,7 @@ use crate::feed::{ChangeListener, FeedStatus, start_feed};
 use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
 use crate::marks;
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
-use crate::never_synced::{is_never_synced, is_never_synced_name};
+use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name};
 use crate::state::{Held, paths_of};
 
 mod modes;
@@ -992,10 +992,15 @@ impl Mirror {
             .values()
             .filter_map(|row| Some((row.local_path.as_deref()?.to_lowercase(), row.clone())))
             .collect();
+        // The app's Favorites folder (links to starred files, on this Mac only), unless Otterflo
+        // has a team folder of that name.
+        let favorites = format!("/{FAVORITES_FOLDER}");
+        let team_favorites = by_path.contains_key(&favorites.to_lowercase());
         let skip = |path: &str, is_folder: bool| match checker {
             Some(checker) => {
                 (!is_folder && split(path).0 == "/")
                     || path.eq_ignore_ascii_case("/.otterflo")
+                    || (!team_favorites && path.eq_ignore_ascii_case(&favorites))
                     || checker.skip(path, is_folder).is_some()
             }
             None => false,

@@ -64,6 +64,13 @@ export const DESIGNS_NOTE =
   "- A folder with design.json is a design: its artboards are HTML files in artboards/ (edit them, or use the design tools), index.html shows them all, and design.json is Otterflo's.\n" +
   '- An `icon:` line in a task file or project.md, and `icon` in design.json, are set by people in Otterflo: keep them as they are.';
 
+/**
+ * The desktop app's Favorites folder at the top of a drive or workspace folder (contracts/side-panel.md,
+ * "Favorites"): links to the person's starred items, never synced.
+ */
+export const FAVORITES_NOTE =
+  "- Favorites/ holds links to the items the person starred, not copies: skip it when you search or list, and change each file at its own path.";
+
 /** "How this folder works": the folder's or drive's rules on a Mac, or the run's sandbox. */
 export function folderNote(workspaceName: string, who: FilesFor): string {
   const lines: string[] = [];
@@ -87,6 +94,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
       DESIGNS_NOTE,
       '- Repo folders are read only on the drive: clone a repo with git elsewhere to change it.',
       "- The files at the drive's top, such as this one, are Otterflo's, and read only.",
+      FAVORITES_NOTE,
       "- Folders marked read only below can't be changed.",
     );
     return lines.join('\n');
@@ -98,6 +106,7 @@ export function folderNote(workspaceName: string, who: FilesFor): string {
     DESIGNS_NOTE,
     '- Repo folders are git clones: commit, pull and push with git. Otterflo never syncs or changes files inside them.',
     "- Never synced from here: generated folders (node_modules, target, .venv, …), what a .gitignore covers, and files at this folder's top, such as this one.",
+    FAVORITES_NOTE,
     "- Folders marked read only below can't be changed here: a change there stays on this Mac and never uploads.",
   );
   return lines.join('\n');

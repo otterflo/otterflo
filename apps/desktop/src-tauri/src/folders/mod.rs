@@ -7,6 +7,7 @@
 //! - `sync`: one running folder: the mirror, the repos, the map.
 //! - `git`, `repos`: the person's git, and each repo folder's state.
 //! - The root's generated `AGENTS.md`, `CLAUDE.md` and pointer files: `crate::agent_files`.
+//! - The root's Favorites folder, links to what the person starred: `crate::favorites`.
 //! - `tree`: D18a's preview and D18b's rows.
 //! - `picker`: the macOS folder picker.
 //!
@@ -297,6 +298,7 @@ impl Folders {
             }
             self.shared.agent_files.forget(&old.id);
             let _ = crate::agent_files::generated::remove_all(&old.path);
+            crate::favorites::remove_folder(&old.path);
             release_locks(old.path.clone());
         }
         self.store.update(|list| {
@@ -318,6 +320,8 @@ impl Folders {
             // Its generated files go, its switches turn off and the app's clients for it are deleted.
             self.shared.agent_files.forget(&record.id);
             let _ = crate::agent_files::generated::remove_all(&record.path);
+            // The Favorites folder's links go; what they point at stays.
+            crate::favorites::remove_folder(&record.path);
             release_locks(record.path.clone());
         }
         Ok(record)
