@@ -1,6 +1,6 @@
 # The side panel
 
-The side panel beside **Home** holds everything in your workspace that you open often. Its top row says **Home**, then has the search button (it opens search across files, chats and people, as ⌘K does). The panel button at the top of the bar on the left hides and shows the side panel (⌘B). It stays in that place on every screen: where there's no side panel (Search, Design) it's grayed out.
+The side panel beside **Home** holds everything in your workspace that you open often. Its top row says **Home**, then has the search button (it opens search across files, chats and people, as ⌘K does). The panel button at the top of the bar on the left hides and shows the side panel (⌘B). It stays in that place on every screen: where there's no side panel (Search) it's grayed out.
 
 **···** beside the search button holds the panel's view actions:
 
@@ -10,7 +10,7 @@ The side panel beside **Home** holds everything in your workspace that you open 
 - **Show hidden files** shows files and folders whose name starts with a dot (like `.otterflo-demo`), dimmed. It's off unless you turn it on, and it's kept for you on this device.
 - **Refresh files** and **New teamspace…**.
 
-Other places' side panels have their own: Tasks can expand or collapse every team, and Tasks, Chats, Inbox and Routines have **Refresh**.
+Every other place's side panel has **Expand all sections** and **Collapse all sections** too, and its own: Tasks and Routines can expand or collapse every teamspace, and every place has **Refresh**.
 
 The bottom row, across the bar on the left and the side panel, has your workspace and help:
 
@@ -56,6 +56,20 @@ At the end of an open teamspace, **Plugins** opens the teamspace's page at its p
 
 On the Mac, your favorites also show in Finder ([The Mac app and drive](mac-app.md)).
 
+## The other places' side panels
+
+Design, Tasks, Routines, Inbox and Plugins have the same side panel as Home: the place's name and its **···** at the top, a few rows pinned under it, then sections you fold, move and drag exactly as on Home. Each place keeps its own order and folded sections, and they follow you to every computer too.
+
+Their **Teamspaces** section has the same shape everywhere: each teamspace, then its **Projects** with each project, then what the teamspace has outside its projects, only of that place's kind. A teamspace with nothing of that kind still shows, grayed out, with a 0, and **Nothing yet** inside when you open it, so every place looks the same. Favorites, Shared with you and Private show only what's of that kind, and only when there's something.
+
+| Place | Pinned at the top | Sections |
+|---|---|---|
+| **Design** | **+ New design**, **All designs** | **Favorites** (starred designs), **Teamspaces** (designs under their project, or under the teamspace), **Shared with you**, **Private**. Click a design to open it in Design. A project without a design doesn't show |
+| **Tasks** | **My tasks**, **All tasks** and **All projects**, with their counts | **Your projects** (the ones you lead, with how many tasks are done), **Favorites** (starred projects and tasks), **Teamspaces**: each teamspace's **Projects** (click one for its board; click **Projects** for the teamspace's project list) and its own **Tasks** board, with how many tasks are open |
+| **Routines** | **+ New routine** | **Views** (**Your routines** and **Paused**, with their counts), **Favorites** (starred routines), **Teamspaces** (each routine under its project or its teamspace; a paused one shows a pause mark). Click a teamspace's name for all its routines |
+| **Inbox** | **All**, with how many things need you | **Views** (**Approvals**, **To review**, **Done**, **In flight**), **From** (the agents things came from), **Teamspaces** (click one to see only what's about it: its tasks, its routines, its files), **Private** › **Just you** (what's only yours, like a card from your own chat or someone asking to join your chat) |
+| **Plugins** | **Home** | **Teamspaces** (each teamspace's plugins, **Shared** or **Each person**, as on its page; click one for its account, or to connect your own), **Workspace** (the workspace's own accounts, GitHub and databases; a database opens to its tables), **Yours** (your own accounts), **Browse** (the catalog by group) |
+
 ## Keys
 
-In the side panel's lists, the arrow keys move between rows, → opens a folder and ← closes it, Enter opens what you're on, and the menu key (or ⇧F10) opens the row's menu.
+In every side panel's lists, the arrow keys move between rows, → opens a folder (or a teamspace) and ← closes it, Enter opens what you're on, and on Home the menu key (or ⇧F10) opens the row's menu.
