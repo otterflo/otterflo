@@ -44,9 +44,14 @@ export interface PageLine {
 export function pageLines(text: string, max = 12): PageLine[] {
   const lines: PageLine[] = [];
   let fenced = false;
+  // Whether the line before was a paragraph's text: a line that goes on with it (Markdown's soft
+  // wrap) joins it, so a wrapped paragraph reads as one, as the page shows it.
+  let paragraph = false;
   for (const raw of withoutFrontMatter(text).split(/\r?\n/)) {
-    if (lines.length >= max) break;
     const line = raw.trim();
+    const continues = paragraph && line !== "" && !/^(#{1,6}\s|[-*+]\s|\d+[.)]\s|>|\||```|~~~|<)/.test(line);
+    paragraph = false;
+    if (!continues && lines.length >= max) break;
     if (/^(```|~~~)/.test(line)) {
       fenced = !fenced;
       continue;
@@ -67,10 +72,17 @@ export function pageLines(text: string, max = 12): PageLine[] {
       .replace(/\s+/g, " ")
       .trim();
     if (!plain) continue;
-    lines.push({ kind: heading ? "heading" : "text", text: plain });
+    const last = lines[lines.length - 1];
+    if (continues && last && last.text.length < MAX_GLANCE_PARAGRAPH) last.text = `${last.text} ${plain}`;
+    else if (lines.length >= max) break;
+    else lines.push({ kind: heading ? "heading" : "text", text: plain });
+    paragraph = !heading && !/^([-*+]\s|\d+[.)]\s|>|\|)/.test(line);
   }
   return lines;
 }
+
+/** A wrapped paragraph joins up to about this long: a glance shows a few lines of it at most. */
+const MAX_GLANCE_PARAGRAPH = 600;
 
 /** A table's delimiter row: `| --- | :-: |`. */
 const TABLE_DELIMITER = /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/;

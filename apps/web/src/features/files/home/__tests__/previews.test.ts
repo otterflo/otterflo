@@ -52,7 +52,8 @@ describe("pageLines", () => {
   });
 
   it("stops at the most lines a glance shows", () => {
-    expect(pageLines(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join("\n"), 5)).toHaveLength(5);
+    expect(pageLines(Array.from({ length: 40 }, (_, index) => `Line ${index}`).join("\n\n"), 5)).toHaveLength(5);
+    expect(pageLines(Array.from({ length: 40 }, (_, index) => `- Item ${index}`).join("\n"), 5)).toHaveLength(5);
   });
 });
 
@@ -94,6 +95,20 @@ describe("pageLines on tables and HTML", () => {
       { kind: "text", text: "Goal · Owner" },
       { kind: "text", text: "Callout - bullet one · Sam" },
       { kind: "text", text: "Useful bold note." },
+    ]);
+  });
+});
+
+describe("pageLines on wrapped paragraphs", () => {
+  it("joins a paragraph's soft-wrapped lines, and keeps list items, headings and new paragraphs apart", () => {
+    const text = "Fernway's public launch. On launch day we\nannounce it.\n\n## Goal\n\n25,000 signups\nwithin 30 days.\n- one\n- two\nafter the list\n";
+    expect(pageLines(text)).toEqual([
+      { kind: "text", text: "Fernway's public launch. On launch day we announce it." },
+      { kind: "heading", text: "Goal" },
+      { kind: "text", text: "25,000 signups within 30 days." },
+      { kind: "text", text: "one" },
+      { kind: "text", text: "two" },
+      { kind: "text", text: "after the list" },
     ]);
   });
 });
