@@ -8,6 +8,7 @@ import {
   Idea01Icon,
   LockKeyIcon,
   MinusSignCircleIcon,
+  Cancel01Icon,
   Tick02Icon,
   UnavailableIcon,
 } from "@otterflo/ui/lib/icons";
@@ -108,6 +109,8 @@ export function WorkLineView({
   const label = live ? live.parts : lineSummary(line, viewerId, run.decidedBy);
   const count = stepCountLabel(line.stepCount);
   const stopped = !line.live && line.items.some((item) => item.kind === "step" && item.step.status === "interrupted");
+  // A failed step never reads as done: the line takes the failed state's mark.
+  const failed = !line.live && line.items.some((item) => item.kind === "step" && item.step.status === "error");
   const canOpen = line.items.length > 0;
   return (
     <div
@@ -124,6 +127,8 @@ export function WorkLineView({
             <HalftoneSea state="working" size="row" label={live?.tone === "waiting" ? "Waiting" : "Working"} />
           ) : stopped ? (
             <span aria-label="Stopped" className="size-2.5 rounded-[2px] bg-muted-foreground/70" />
+          ) : failed ? (
+            <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} aria-label="A step failed" className="size-4 text-destructive" />
           ) : (
             <HugeiconsIcon icon={Tick02Icon} strokeWidth={2} aria-label="Done" className="size-4 text-success" />
           )}
@@ -308,7 +313,15 @@ function GroupRow({ steps, run, viewerId }: { steps: StepView[]; run: RunState; 
   const failed = steps.filter((step) => step.status === "error").length;
   return (
     <Row
-      icon={running ? <HalftoneSea state="working" size="glyph" label="Running" /> : <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Done" className="size-4 text-success" />}
+      icon={
+        running ? (
+          <HalftoneSea state="working" size="glyph" label="Running" />
+        ) : failed ? (
+          <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} aria-label="A step failed" className="size-4 text-destructive" />
+        ) : (
+          <HugeiconsIcon icon={Tick02Icon} strokeWidth={1.75} aria-label="Done" className="size-4 text-success" />
+        )
+      }
       meta={failed ? `${failed} failed` : null}
       metaTone="text-destructive"
       open={open}
