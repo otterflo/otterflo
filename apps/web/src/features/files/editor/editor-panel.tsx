@@ -627,7 +627,22 @@ function FileEditor({
   } else if (kind === "image" || kind === "pdf") {
     if (blob.isError) body = <LoadError onRetry={() => void blob.refetch()} />;
     else if (!preview) body = <ContentSkeleton />;
-    else if (preview.kind === "image") body = <ImagePreview blob={preview.blob} name={node.name} />;
+    else if (preview.kind === "image")
+      body = (
+        <ImagePreview
+          blob={preview.blob}
+          name={node.name}
+          fallback={
+            <FileCard
+              name={node.name}
+              mediaType={preview.blob.type || mediaType || node.mediaType}
+              size={size}
+              note="This image can't be shown here"
+              onDownload={() => void actions.download(node.id, viewing ?? undefined)}
+            />
+          }
+        />
+      );
     else if (preview.kind === "pdf") body = <PdfPreview blob={preview.blob} name={node.name} />;
     else
       body = (

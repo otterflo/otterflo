@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fileKind } from "../file-kinds";
-import { blobPreview, PDF_MEDIA_TYPE, viewedMediaType } from "../preview";
+import { blobPreview, PDF_MEDIA_TYPE, SVG_MEDIA_TYPE, viewedMediaType } from "../preview";
 
 const PAGE = '<!doctype html><script>parent.document.title = "pwned"</script>';
 const html = (type = "text/html") => new Blob([PAGE], { type });
@@ -36,6 +36,27 @@ describe("blobPreview", () => {
     const blob = new Blob(["<svg/>"], { type: "image/svg+xml" });
     expect(blobPreview("plan.pdf", { blob, mediaType: "image/svg+xml" })).toEqual({ kind: "image", blob });
     expect(blobPreview("chart.png", { blob: html(), mediaType: "text/html" }).kind).toBe("none");
+  });
+});
+
+describe("blobPreview for an SVG", () => {
+  const SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"/>';
+
+  it("types an SVG stored untyped as one, so an <img> draws it", async () => {
+    for (const mediaType of ["application/octet-stream", null]) {
+      const preview = blobPreview("mark.svg", { blob: new Blob([SVG], { type: mediaType ?? "" }), mediaType });
+      expect(preview.kind).toBe("image");
+      if (preview.kind !== "image") return;
+      expect(preview.blob.type).toBe(SVG_MEDIA_TYPE);
+      expect(await preview.blob.text()).toBe(SVG);
+    }
+  });
+
+  it("keeps a typed SVG's blob, and a PNG version of a .svg file a PNG", () => {
+    const blob = new Blob([SVG], { type: SVG_MEDIA_TYPE });
+    expect(blobPreview("mark.svg", { blob, mediaType: SVG_MEDIA_TYPE })).toEqual({ kind: "image", blob });
+    const png = new Blob(["png"], { type: "image/png" });
+    expect(blobPreview("mark.svg", { blob: png, mediaType: "image/png" })).toEqual({ kind: "image", blob: png });
   });
 });
 

@@ -1,7 +1,8 @@
-import { previewKind } from "@/lib/files/media-types";
+import { extensionOf, OCTET_STREAM, previewKind } from "@/lib/files/media-types";
 import type { Version } from "@/lib/storage/types";
 
 export const PDF_MEDIA_TYPE = "application/pdf";
+export const SVG_MEDIA_TYPE = "image/svg+xml";
 
 /** A blob typed `application/pdf`: the only kind the PDF frame takes. */
 export type PdfBlob = Blob & { readonly type: typeof PDF_MEDIA_TYPE };
@@ -25,7 +26,14 @@ export function blobPreview(name: string, content: { blob: Blob; mediaType: stri
     const blob = content.blob.type === PDF_MEDIA_TYPE ? content.blob : new Blob([content.blob], { type: PDF_MEDIA_TYPE });
     return { kind, blob: blob as PdfBlob };
   }
-  if (kind === "image") return { kind, blob: content.blob };
+  if (kind === "image") {
+    // An <img> draws an SVG only from a blob typed as one; one stored untyped (application/octet-stream)
+    // would show nothing. Retyped here, it is still only ever drawn by an <img>, where its scripts never run.
+    const stored = (content.mediaType || content.blob.type).split(";")[0]!.trim().toLowerCase();
+    const svg = stored === SVG_MEDIA_TYPE || ((stored === "" || stored === OCTET_STREAM) && extensionOf(name) === "svg");
+    if (svg && content.blob.type !== SVG_MEDIA_TYPE) return { kind, blob: new Blob([content.blob], { type: SVG_MEDIA_TYPE }) };
+    return { kind, blob: content.blob };
+  }
   return { kind: "none", mediaType: content.mediaType };
 }
 
