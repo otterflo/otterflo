@@ -9,11 +9,12 @@ import { moveRovingFocus } from "@otterflo/ui/lib/roving"
 
 /*
  * File tabs (Paper board 05, File tabs; W04 and W05; browser-style since 2026-12-08): a 40 bar on
- * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top and 8px in from its
- * left, 2px apart, with rounded tops (8) and square bottoms. The open tab is a card in the
+ * the sidebar gray with a hairline at its bottom. Tabs, 34 high, sit 6px below its top and 8px in
+ * from its left, 2px apart, with rounded tops (8) and square bottoms. The open tab is a card in the
  * content's color with a hairline on its top and sides, and no line under it, so it runs into the
- * page below; the others are gray text with no fill, a muted fill on hover. Every tab keeps its
- * weight. A blue dot means an agent changed the file, the blue spinner that one is writing it
+ * page below; the others are gray text with no fill, a muted fill on hover. Every tab has the same
+ * box (border, padding, weight, room for ✕), so opening one moves nothing; only colors change. A
+ * blue dot means an agent changed the file, the blue spinner that one is writing it
  * now. Panel actions sit at the right end of the bar, centered on it.
  *
  * Keys: Tab reaches the open tab; the left and right arrows, Home and End move between tabs;
@@ -139,11 +140,13 @@ function FileTab({
         }
       }}
       className={cn(
-        "group/file-tab relative flex h-[34px] max-w-60 shrink-0 cursor-default items-center gap-2 rounded-t-lg border border-b-0 text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
+                // One box for every tab, open or not (no layout shift on selecting one): the same border,
+        // padding and weight, and room kept for ✕. Only colors change.
+        "group/file-tab relative flex h-[34px] max-w-60 shrink-0 cursor-default items-center gap-2 rounded-t-lg border border-b-0 pr-2 pl-3 text-sm font-medium whitespace-nowrap outline-none select-none [&_[data-slot=file-tab-icon]>svg]:size-3.5",
         active
           ? // Above the bar's hairline, which it hides: the card runs into the page below.
-            "z-[1] border-border bg-background pr-2 pl-3 text-foreground focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
-          : "border-transparent px-3 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-muted-foreground",
+            "z-[1] border-border bg-background text-foreground focus-visible:bg-accent [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-foreground"
+          : "border-transparent text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:bg-muted focus-visible:text-foreground [&_[data-slot=file-tab-icon]>svg:not([class*='text-'])]:text-muted-foreground",
         className
       )}
       {...props}
@@ -171,9 +174,8 @@ function FileTab({
           }}
           className={cn(
             "flex size-[18px] shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground",
-            // Other tabs show their close button on hover, over the end of the name, so tabs keep their width.
-            !active &&
-              "absolute right-1.5 bg-muted opacity-0 group-hover/file-tab:opacity-100 group-focus-visible/file-tab:opacity-100"
+            // Other tabs keep its room and show it on hover or focus, so no tab changes size when it opens.
+            !active && "opacity-0 group-hover/file-tab:opacity-100 group-focus-visible/file-tab:opacity-100"
           )}
         >
           <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.75} className="size-3.5" />
