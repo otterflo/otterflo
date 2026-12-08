@@ -84,7 +84,7 @@ describe('workspaces and teams (e2e)', () => {
     const teams = await agent.get(`/v1/workspaces/${workspaceId}/teams`).expect(200);
     expect(teams.body).toEqual([
       // General starts saffron, with the house.
-      { id: expect.any(String), name: 'General', key: 'GEN', color: 'saffron', icon: 'home', rootId: roots[0]!.id, isGeneral: true, memberCount: 1, isMember: true },
+      { id: expect.any(String), name: 'General', key: 'GEN', color: 'saffron', icon: 'home', customIcon: null, rootId: roots[0]!.id, isGeneral: true, memberCount: 1, isMember: true },
     ]);
 
     const members = await agent.get(`/v1/workspaces/${workspaceId}/members`).expect(200);
@@ -129,6 +129,7 @@ describe('workspaces and teams (e2e)', () => {
       key: 'MKT',
       color: 'violet',
       icon: 'megaphone',
+      customIcon: null,
       rootId: expect.any(String),
       isGeneral: false,
       memberCount: 1,

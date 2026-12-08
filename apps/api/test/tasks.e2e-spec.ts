@@ -126,6 +126,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         nodeId: nodeAt(workspaceId, '/Marketing/projects/Spring launch')!.id,
         progress: { done: 0, total: 0 },
         error: null,
+        icon: null,
       });
       project = res.body;
 
@@ -169,6 +170,7 @@ describe('team keys, projects and tasks (e2e)', () => {
         labels: ['email', 'launch'],
         due: '2026-12-04',
         design: null,
+        icon: null,
         rank: 'a0',
         teamId: marketing.id,
         projectId: project.id,
@@ -235,7 +237,7 @@ describe('team keys, projects and tasks (e2e)', () => {
       expect(board[3]!.assignee).toEqual({ type: 'user', id: owner.userId, name: 'Alex Morgan' });
       expect(Object.keys(board[0]!).sort()).toEqual(
         [
-          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'helperOf', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'parent', 'path', 'priority',
+          'assignee', 'createdAt', 'createdBy', 'design', 'due', 'error', 'helperOf', 'icon', 'id', 'labels', 'lastGoodVersion', 'lastRun', 'nodeId', 'parent', 'path', 'priority',
           'projectId', 'rank', 'recovered', 'reviewer', 'running', 'status', 'teamId', 'title', 'unreadFields', 'updatedAt',
         ].sort(),
       );
