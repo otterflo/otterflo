@@ -157,12 +157,8 @@ async fn view_reads_inside_the_item_and_nothing_else() {
             format!("/v1/nodes/{node}/content"),
         ] {
             let answer = app.get(&uri, &token).await;
-            assert_eq!(
-                answer.status,
-                StatusCode::NOT_FOUND,
-                "{uri}: {}",
-                answer.text()
-            );
+            // The status alone: the body of a refused read is never printed.
+            assert_eq!(answer.status, StatusCode::NOT_FOUND, "{uri}");
         }
     }
 
