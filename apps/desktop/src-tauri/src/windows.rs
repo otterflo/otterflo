@@ -57,7 +57,8 @@ fn guarded<'a, R: Runtime>(builder: WebviewWindowBuilder<'a, R, AppHandle<R>>, c
         })
 }
 
-/// The workbench: the web app with the Mac's traffic lights over its 38 px title bar (D11).
+/// The workbench: the web app with the Mac's traffic lights over the top of its activity bar, on the
+/// 32 px row of the panes' headers (D11; the web app has no title bar since 2026-12-08).
 pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) -> tauri::Result<WebviewWindow<R>> {
     let url = config.web_page(path);
     let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::External(url))
@@ -67,10 +68,11 @@ pub fn create_main<R: Runtime>(app: &AppHandle<R>, config: &Config, path: &str) 
         .center()
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
-        // Centered on the 38 px title bar, on the otter's line, 14 px from the left edge (D11). The
-        // inset's y is where AppKit's title bar container ends below the buttons, not their center:
-        // 21 put the lights 4.5 px below the otter (measured 2026-12-04), so 16.5.
-        .traffic_light_position(LogicalPosition::new(14.0, 16.5));
+        // Centered on the 32 px top row (the side panel's header, the chat header, the tab bar), 14 px
+        // from the left edge (D11; apps/web/src/shell/window-chrome.tsx, TRAFFIC_LIGHTS). The inset's
+        // y is where AppKit's title bar container ends below the buttons, not their center: 16.5
+        // centered them on the old 38 px title bar (measured 2026-12-04), so 3 px up for 32.
+        .traffic_light_position(LogicalPosition::new(14.0, 13.5));
     guarded(builder, config).build()
 }
 
