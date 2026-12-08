@@ -1,103 +1,184 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
-import { Button } from "@otterflo/ui/components/button";
-import {
-  SidebarContent,
-  SidebarGroup,
-  SidebarGroupLabel,
-  SidebarMenu,
-  SidebarMenuButton,
-  SidebarMenuItem,
-  SidebarMenuSkeleton,
-} from "@otterflo/ui/components/sidebar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@otterflo/ui/components/tooltip";
-import { Add01Icon, HugeiconsIcon, PauseCircleIcon, UserIcon } from "@otterflo/ui/lib/icons";
-import { cn } from "@otterflo/ui/lib/utils";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@otterflo/ui/components/dropdown-menu";
+import { Add01Icon, Folder01Icon, FolderOpenIcon, HugeiconsIcon, PauseCircleIcon, RepeatIcon, UserIcon } from "@otterflo/ui/lib/icons";
 import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
-import { TaskTeamSquare, useTaskTeams } from "@/features/tasks/task-bits";
-import { routineCounts } from "./display";
-import { parseRoutinesPath } from "./paths";
-import { useRoutines } from "./use-routines";
-import { SidePanelHeader } from "@/shell/side-panel-header";
+import { useTaskTeams } from "@/features/tasks/task-bits";
+import { ProjectIcon } from "@/features/tasks/work-icons";
+import { ActivitySidePanel, MetaCount, PinnedRow, PinnedRows } from "@/features/side-panel/activity-side-panel";
+import { FavoritesRows } from "@/features/side-panel/favorites-section";
+import { useFavorites } from "@/features/side-panel/favorites";
+import { expandableKeys, PanelTree, usePanelOpen, type PanelNode } from "@/features/side-panel/panel-tree";
+import type { SidePanelSection } from "@/features/side-panel/registry";
+import { defaultOpenKeys, projectKey, teamspaceNodes } from "@/features/side-panel/teamspace-tree";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
+import { routineCounts } from "./display";
+import { routinesPanelGroups } from "./panel-groups";
+import { parseRoutinesPath, type RoutinesLocation } from "./paths";
+import type { Routine } from "./types";
+import { useRoutines } from "./use-routines";
 
 /**
- * The Routines side panel (W48): the person's own across teams and every paused one, then each
- * team folder with how many it holds. The founder's answer to "where are routines listed" was
- * both: "Yours" across teams, and each team folder its own.
+ * Routines' side panel (W48; 2026-12-08 the frame every activity has): + New routine pinned, then
+ * Views (the person's own across teams, and every paused one, with counts), Favorites (starred
+ * routines) and Teamspaces: each teamspace's routines, those for a project under it. A teamspace's
+ * name opens its routines; a routine opens its page.
  */
 export function RoutinesSidePanel() {
-  const { me } = useActiveWorkspace();
-  const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const location = parseRoutinesPath(pathname);
+  const { workspace } = useActiveWorkspace();
   const navigate = useNavigate();
+  const location = useRoutinesLocation();
   const routines = useRoutines();
-  const { teams, byId, loading } = useTaskTeams();
-  const counts = useMemo(() => routineCounts(routines.data ?? [], me.user.id), [routines.data, me.user.id]);
-  const loaded = routines.isSuccess;
-  const viewedTeam = location.view === "team" ? byId.get(location.teamId) : undefined;
-
-  const count = (value: number, warn = false) =>
-    loaded ? (
-      <span className={cn("shrink-0 text-xs tabular-nums", warn && value > 0 ? "text-warning" : "text-muted-foreground group-data-active/menu-button:text-selected-foreground")}>{value}</span>
-    ) : null;
+  const nodes = useTeamspaceNodes();
+  const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
+  const [, , setOpen] = usePanelOpen("routines", workspace.id, defaults);
+  const viewedTeam =
+    location.view === "team" ? location.teamId : location.view === "routine" ? routines.data?.find((routine) => routine.id === location.routineId)?.folder.teamId : undefined;
 
   return (
-    <>
-      <SidePanelHeader menu={<RefreshMenuItem />}>
-        Routines
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="New routine"
-                onClick={() => void navigate({ ...at.newRoutine(), search: viewedTeam ? { team: viewedTeam.id } : {} })}
-              />
-            }
-          >
-            <HugeiconsIcon icon={Add01Icon} strokeWidth={1.5} className="size-4" />
-          </TooltipTrigger>
-          <TooltipContent>New routine · C</TooltipContent>
-        </Tooltip>
-      </SidePanelHeader>
-      <SidebarContent>
-        <SidebarGroup>
-          <SidebarMenu>
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={location.view === "yours"} render={<Link {...at.routines()} />}>
-                <HugeiconsIcon icon={UserIcon} strokeWidth={1.5} />
-                <span className="min-w-0 flex-1 truncate">Yours</span>
-                {count(counts.yours)}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-            <SidebarMenuItem>
-              <SidebarMenuButton isActive={location.view === "paused"} render={<Link {...at.pausedRoutines()} />}>
-                <HugeiconsIcon icon={PauseCircleIcon} strokeWidth={1.5} />
-                <span className="min-w-0 flex-1 truncate">Paused</span>
-                {count(counts.paused, true)}
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          </SidebarMenu>
-
-          <SidebarGroupLabel>Teamspaces</SidebarGroupLabel>
-          <SidebarMenu>
-            {loading
-              ? Array.from({ length: 3 }, (_, index) => <SidebarMenuSkeleton key={index} showIcon />)
-              : teams.map((team) => (
-                  <SidebarMenuItem key={team.id}>
-                    <SidebarMenuButton isActive={location.view === "team" && location.teamId === team.id} render={<Link {...at.teamRoutines(team)} />}>
-                      <TaskTeamSquare team={team} size={16} />
-                      <span className="min-w-0 flex-1 truncate">{team.name}</span>
-                      {count(counts.byTeam.get(team.id) ?? 0)}
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                ))}
-          </SidebarMenu>
-        </SidebarGroup>
-      </SidebarContent>
-    </>
+    <ActivitySidePanel
+      activity="routines"
+      title={<span className="truncate">Routines</span>}
+      menu={(sectionItems) => (
+        <>
+          <DropdownMenuItem onClick={() => setOpen(expandableKeys(nodes))}>
+            <HugeiconsIcon icon={FolderOpenIcon} strokeWidth={1.5} />
+            Expand all teamspaces
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={() => setOpen([])}>
+            <HugeiconsIcon icon={Folder01Icon} strokeWidth={1.5} />
+            Collapse all teamspaces
+          </DropdownMenuItem>
+          {sectionItems}
+          <DropdownMenuSeparator />
+          <RefreshMenuItem />
+        </>
+      )}
+      pinned={
+        <PinnedRows>
+          {/* C on Routines pages does the same (./activity.tsx). */}
+          <PinnedRow
+            label="New routine"
+            icon={Add01Icon}
+            strong
+            selected={location.view === "new"}
+            onOpen={() => void navigate({ ...at.newRoutine(), search: viewedTeam ? { team: viewedTeam } : {} })}
+          />
+        </PinnedRows>
+      }
+      sections={ROUTINES_SECTIONS}
+    />
   );
 }
+
+function useRoutinesLocation(): RoutinesLocation {
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  return parseRoutinesPath(pathname);
+}
+
+function routineRow(routine: Routine, location: RoutinesLocation, open: () => void): PanelNode {
+  return {
+    key: `routine:${routine.id}`,
+    label: routine.name,
+    icon: <HugeiconsIcon icon={RepeatIcon} strokeWidth={1.5} aria-hidden />,
+    meta: routine.state === "paused" ? <HugeiconsIcon icon={PauseCircleIcon} strokeWidth={1.75} role="img" aria-label="Paused" className="size-3.5 text-warning" /> : null,
+    selected: (location.view === "routine" || location.view === "edit") && location.routineId === routine.id,
+    onOpen: open,
+  };
+}
+
+function useTeamspaceNodes(): PanelNode[] {
+  const navigate = useNavigate();
+  const location = useRoutinesLocation();
+  const routines = useRoutines();
+  const { teams } = useTaskTeams();
+  const groups = useMemo(() => routinesPanelGroups(teams, routines.data ?? []), [teams, routines.data]);
+  return useMemo(
+    () =>
+      teamspaceNodes(groups.teams, {
+        item: (routine) => routineRow(routine, location, () => void navigate(at.routine(routine))),
+        project: ({ project, items }) => ({
+          key: projectKey(project.id),
+          label: project.name,
+          icon: <ProjectIcon />,
+          meta: <MetaCount value={items.length} />,
+          children: items.map((routine) => routineRow(routine, location, () => void navigate(at.routine(routine)))),
+        }),
+        teamMeta: (group) => (routines.isSuccess ? <MetaCount value={group.count} /> : null),
+        teamOpen: (team) => () => void navigate(at.teamRoutines(team)),
+        teamSelected: (team) => location.view === "team" && location.teamId === team.id,
+      }),
+    [groups, location, routines.isSuccess],
+  );
+}
+
+function TeamspacesRows() {
+  const { workspace } = useActiveWorkspace();
+  const { loading } = useTaskTeams();
+  const nodes = useTeamspaceNodes();
+  const defaults = useMemo(() => defaultOpenKeys(nodes), [nodes]);
+  const [open, toggle] = usePanelOpen("routines", workspace.id, defaults);
+  return <PanelTree label="Teamspaces" nodes={nodes} open={open} onToggle={toggle} loading={loading} />;
+}
+
+/** Your routines and Paused, each with how many: the lists the Routines page shows. */
+function ViewsRows() {
+  const { me, workspace } = useActiveWorkspace();
+  const navigate = useNavigate();
+  const location = useRoutinesLocation();
+  const routines = useRoutines();
+  const counts = useMemo(() => routineCounts(routines.data ?? [], me.user.id), [routines.data, me.user.id]);
+  const loaded = routines.isSuccess;
+  const nodes: PanelNode[] = [
+    {
+      key: "yours",
+      label: "Your routines",
+      icon: <HugeiconsIcon icon={UserIcon} strokeWidth={1.5} aria-hidden />,
+      meta: loaded ? <MetaCount value={counts.yours} /> : null,
+      selected: location.view === "yours",
+      onOpen: () => void navigate(at.routines()),
+    },
+    {
+      key: "paused",
+      label: "Paused",
+      icon: <HugeiconsIcon icon={PauseCircleIcon} strokeWidth={1.5} aria-hidden />,
+      meta: loaded ? <MetaCount value={counts.paused} tone="warning" /> : null,
+      selected: location.view === "paused",
+      onOpen: () => void navigate(at.pausedRoutines()),
+    },
+  ];
+  const [open, toggle] = usePanelOpen("routines-views", workspace.id, NONE);
+  return <PanelTree label="Views" nodes={nodes} open={open} onToggle={toggle} />;
+}
+
+const NONE: readonly string[] = [];
+
+function RoutineFavorites() {
+  const location = useRoutinesLocation();
+  return (
+    <FavoritesRows
+      only={(item) => item.kind === "routine"}
+      isSelected={(item) => item.kind === "routine" && (location.view === "routine" || location.view === "edit") && location.routineId === item.id}
+    />
+  );
+}
+
+const ROUTINES_SECTIONS: readonly SidePanelSection[] = [
+  { id: "views", label: "Views", Body: ViewsRows },
+  {
+    id: "favorites",
+    label: "Favorites",
+    Body: RoutineFavorites,
+    useVisible: () => {
+      const { workspace } = useActiveWorkspace();
+      return useFavorites(workspace.id).items.some((item) => item.kind === "routine");
+    },
+  },
+  {
+    id: "teamspaces",
+    label: "Teamspaces",
+    Body: TeamspacesRows,
+    useLatest: () => (useRoutines().data ?? []).reduce<number | null>((latest, routine) => Math.max(latest ?? 0, Date.parse(routine.updatedAt) || 0), null),
+  },
+];
