@@ -56,6 +56,17 @@ While you have starred something in Otterflo, the drive and the workspace folder
 - Something you can no longer open leaves Favorites within a minute. The folder goes when nothing is starred.
 - Favorites never syncs: it is this Mac's view of your stars, and agents on this Mac are told to skip it.
 
+### Shared with you
+
+While someone has shared something from their Private with you ([Share a private file with people](sharing.md)), the drive has a **Shared with you** folder at its top, beside the team folders. Each item in it is the shared item itself, not a copy, under the name you see in the app (`Offsite plan (Sam Taylor).md` when two have the same name).
+
+- **Can edit:** your changes sync to its owner like any change. Inside a shared folder you can add, rename, move and delete.
+- **Can view:** it is read only, and a change made anyway is put back.
+- The items themselves can't be renamed, moved or deleted from Finder, and nothing can be added at the top of **Shared with you**.
+- When sharing ends, the item leaves the folder, and the folder goes with the last one. Changes from others arrive within a couple of minutes.
+
+A workspace folder shows **Shared with you** the same way.
+
 ## A workspace folder instead
 
 For developers, a workspace can be a real folder instead of a drive: every file downloaded, documents syncing both ways, and each GitHub repo folder a clone made by your own git.

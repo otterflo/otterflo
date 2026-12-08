@@ -4,6 +4,7 @@
 // workspace account, the readers a whole-team entry reaches (General everyone, owners and admins
 // every team). Worked out at every read. Framework-free.
 import { isAtOrInside } from '../../github/lib/mount-paths.js';
+import { type EachPerson, eachPersonAllows } from '../../plugins/lib/team-plugins.js';
 import { OTTERFLO_SERVER } from './step-places.js';
 
 /**
@@ -86,6 +87,8 @@ export interface TaskAccountFacts {
   id: string;
   ownerKind: 'workspace' | 'person';
   ownerUserId: string | null;
+  /** The account's provider: a team may use it `each_person` (contracts/plugins.md, "Teamspace plugins"). */
+  provider?: string;
   /** Each entry's team folder root, and for a folder entry its workspace path (`/Sales/Leads`); `folder` null: the whole team folder. */
   entries: ReadonlyArray<{ rootId: string; folder: string | null }>;
 }
@@ -96,15 +99,24 @@ export interface TaskAccountFacts {
  * person is every member (a one-person team, the run's person counting whether or not they are in
  * it). A workspace account: when an entry reaches the task's folder, which is the same for every
  * member, as entries reach a task run by its folder, never by its person. `members` holds the
- * run's person and the team's members; none (no team) uses nothing.
+ * run's person and the team's members; none (no team) uses nothing. `eachPerson`: the providers the
+ * task's team uses `each_person`, whose own accounts of the run's person join the set whatever the
+ * team's size (contracts/plugins.md, "Teamspace plugins").
  */
-export function taskRunAccounts(accounts: readonly TaskAccountFacts[], folder: { rootId: string; path: string }, members: readonly string[]): string[] {
+export function taskRunAccounts(
+  accounts: readonly TaskAccountFacts[],
+  folder: { rootId: string; path: string },
+  members: readonly string[],
+  eachPerson: EachPerson | null = null,
+): string[] {
   const people = new Set(members);
   if (!people.size) return [];
   return accounts
     .filter((account) =>
       account.ownerKind === 'person'
-        ? !!account.ownerUserId && people.size === 1 && people.has(account.ownerUserId)
+        ? (!!account.ownerUserId && people.size === 1 && people.has(account.ownerUserId)) ||
+          // The task's team uses this provider `each_person`: the run's person's own account of it, and nobody else's.
+          eachPersonAllows({ ownerKind: account.ownerKind, ownerUserId: account.ownerUserId, provider: account.provider ?? '' }, eachPerson)
         : account.entries.some((entry) => entry.rootId === folder.rootId && (entry.folder === null || isAtOrInside(folder.path, entry.folder))),
     )
     .map((account) => account.id);

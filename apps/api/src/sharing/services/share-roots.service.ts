@@ -6,6 +6,7 @@ import { TasksService } from '../../tasks/services/tasks.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import { chatFilesRootName } from '../../chats/lib/chat-files.js';
 import { MY_FILES, OLD_MY_FILES } from '../../my-files/lib/my-files.js';
+import { SHARED_WITH_YOU } from '../../person-shares/lib/person-shares.js';
 import {
   type ChatFilesRoot,
   folderKey,
@@ -148,12 +149,27 @@ export class ShareRootsService {
   }
 
   /**
+   * The My files that items shared with a run's person live in, when the run may reach their files
+   * (contracts/person-shares.md, "Agents"): a step under `/Shared with you` counts them as its
+   * folders, which no reader but their owners can open, so it is hidden from the chat's others.
+   */
+  async sharedRootsOfRun(run: RunRef): Promise<string[]> {
+    if (!run.myFiles || !isUuid(run.workspaceId) || !isUuid(run.startedBy)) return [];
+    const rows: Array<{ root_id: string }> = await this.dataSource.query(
+      `SELECT DISTINCT "root_id" FROM "person_shares" WHERE "workspace_id" = $1 AND "user_id" = $2 ORDER BY "root_id"`,
+      [run.workspaceId, run.startedBy],
+    );
+    return rows.map((row) => row.root_id);
+  }
+
+  /**
    * Every share root a run could reach, for a step that counts as all of them (fail closed): what
-   * its person can open, and their My files when the run may reach it.
+   * its person can open, and their My files (and the My files of what others shared with them)
+   * when the run may reach it.
    */
   async runRootsOf(run: RunRef, teams?: readonly TeamRoot[]): Promise<string[]> {
-    const [roots, mine] = await Promise.all([this.rootsOf(run.workspaceId, run.startedBy, teams), this.myFilesOfRun(run)]);
-    return mine ? [...roots, mine] : roots;
+    const [roots, mine, shared] = await Promise.all([this.rootsOf(run.workspaceId, run.startedBy, teams), this.myFilesOfRun(run), this.sharedRootsOfRun(run)]);
+    return [...roots, ...(mine ? [mine] : []), ...shared];
   }
 
   /** A chat's own files' root, when it has files (contracts/product-api.md, "Pasting and dropping files into a message"). */
@@ -225,6 +241,7 @@ export class ShareRootsService {
     // person's own files when they let the run reach it (`/Private/…`, or `/My files/…` from before).
     const files = !places.everywhere && places.paths.length ? await this.chatFiles(run.chatId) : null;
     const mine = await this.myFilesOfRun(run);
+    const shared = await this.sharedRootsOfRun(run);
     const ownTeams: readonly TeamRoot[] = await this.teams(run.workspaceId);
     const teams: readonly TeamRoot[] = [
       ...ownTeams,
@@ -235,10 +252,12 @@ export class ShareRootsService {
             { id: mine, name: OLD_MY_FILES, key: '', rootId: mine },
           ]
         : []),
+      // `/Shared with you/…`: every item's owner's own files could be the one meant, so all of them count.
+      ...shared.map((rootId) => ({ id: rootId, name: SHARED_WITH_YOU, key: '', rootId })),
     ];
     const everywhere = async (unplaced: boolean): Promise<StepRoots> => {
       const roots = await this.rootsOf(run.workspaceId, run.startedBy, ownTeams);
-      return { roots: mine ? [...roots, mine] : roots, unplaced };
+      return { roots: [...roots, ...(mine ? [mine] : []), ...shared], unplaced };
     };
     if (places.everywhere) return everywhere(places.unplaced);
     const roots = new Set<string>();

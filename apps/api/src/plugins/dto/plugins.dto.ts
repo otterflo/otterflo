@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsInt, IsISO8601, IsObject, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { TEAM_PLUGIN_MODES, type TeamPluginMode } from '../lib/team-plugins.js';
 
 /** One entry of who can use a workspace account: a team, whole (`folder` null) or one folder in it. */
 export class UsedByEntryDto {
@@ -190,4 +191,10 @@ export class MarkPluginRequestsDoneDto {
   @IsOptional()
   @IsBoolean()
   all?: boolean;
+}
+
+export class SetTeamPluginDto {
+  @ApiProperty({ enum: TEAM_PLUGIN_MODES, description: '`shared`: a workspace account the team uses. `each_person`: every member connects their own (contracts/plugins.md, "Teamspace plugins").' })
+  @IsIn([...TEAM_PLUGIN_MODES])
+  mode: TeamPluginMode;
 }

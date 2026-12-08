@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import type { DataSource } from 'typeorm';
 import type { Actor } from '../../auth/lib/actor.js';
 import { forbidden, invalid, notFound, storageUnavailable } from '../../common/lib/errors.js';
 import { StorageError } from '../../storage/lib/storage-http.js';
@@ -23,6 +25,7 @@ export class MoveTicketsService {
     private readonly storageAccess: StorageAccessService,
     private readonly storage: StoragePublicClient,
     private readonly keys: SigningKeysService,
+    @InjectDataSource() private readonly dataSource: DataSource,
   ) {}
 
   async issue(actor: Actor, workspaceId: string, input: { nodeId: string; parentId: string }): Promise<{ ticket: string; expiresAt: Date }> {
@@ -42,6 +45,10 @@ export class MoveTicketsService {
     if (!canWrite(access.roots, node.rootId) || !canWrite(access.roots, parent.rootId)) {
       throw forbidden('You can only move between team folders you can change.');
     }
+    // Out of someone's My files (into a teamspace): it follows that folder's access from now on, so
+    // its shares with people end (contracts/person-shares.md, "Ending"). Shares of items inside it end
+    // at their next check, when the storage service no longer finds them there.
+    await this.dataSource.query(`DELETE FROM "person_shares" WHERE "node_id" = $1 AND "root_id" = $2`, [node.id, node.rootId]);
     const claims = moveTicketClaims({
       userId: actor.userId,
       workspaceId,

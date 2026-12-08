@@ -42,7 +42,16 @@ import type { Account, CatalogEntry, ConnectFlow, OwnerChoice, UsedByEntry } fro
  */
 
 /** A Reconnect brings the tab its click opened (`openBlankTab`): one opened later would be blocked. */
-export type ConnectStart = { kind: "connect"; entry: CatalogEntry } | { kind: "reconnect"; account: Account; tab: Window | null };
+export type ConnectStart =
+  | {
+      kind: "connect";
+      entry: CatalogEntry;
+      /** Whose it is, picked ahead: "me" from a team's each-person nudge (contracts/plugins.md, "Teamspace plugins"). */
+      owner?: OwnerChoice;
+      /** Who can use a workspace account, picked ahead: a team's Plugins. */
+      usedBy?: UsedByEntry[];
+    }
+  | { kind: "reconnect"; account: Account; tab: Window | null };
 
 export function ConnectDialog({
   start,
@@ -208,6 +217,7 @@ function ConnectContent({ start, onClose, onConnected }: { start: ConnectStart; 
   return (
     <Choose
       entry={start.entry}
+      preset={{ owner: start.owner, usedBy: start.usedBy }}
       workspace={workspace}
       me={me.user}
       busy={busy}
@@ -246,6 +256,7 @@ function endedFlow(provider: string, error: unknown): ConnectFlow {
 
 function Choose({
   entry,
+  preset,
   workspace,
   me,
   busy,
@@ -254,6 +265,7 @@ function Choose({
   onConnectKey,
 }: {
   entry: CatalogEntry;
+  preset?: { owner?: OwnerChoice; usedBy?: UsedByEntry[] };
   workspace: ReturnType<typeof useActiveWorkspace>["workspace"];
   me: { id: string; name: string };
   busy: boolean;
@@ -263,8 +275,8 @@ function Choose({
   onConnectKey: (owner: OwnerChoice, usedBy: UsedByEntry[], apiKey: string) => Promise<{ field: "apiKey" | null; message: string } | null>;
 }) {
   const admin = workspace.role !== "member";
-  const [owner, setOwner] = useState<OwnerChoice>(admin ? "workspace" : "me");
-  const [usedBy, setUsedBy] = useState<UsedByEntry[]>([]);
+  const [owner, setOwner] = useState<OwnerChoice>(preset?.owner ?? (admin ? "workspace" : "me"));
+  const [usedBy, setUsedBy] = useState<UsedByEntry[]>(preset?.usedBy ?? []);
   const [missing, setMissing] = useState(false);
   const keyed = isKeyProvider(entry);
   const [apiKey, setApiKey] = useState("");

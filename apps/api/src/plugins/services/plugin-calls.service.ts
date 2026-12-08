@@ -22,7 +22,8 @@ import { type AbilityId, abilityLabel as labelOf, abilityOf, type PluginRule, st
 import { actionSummary, buildCard, ruleLabel } from '../lib/cards.js';
 import type { ConnectApi, ConnectCallResult } from '../lib/connect-client.js';
 import { MailError, type MailSku, parseMailInput } from '../lib/mail/mail-client.js';
-import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText } from '../lib/task-accounts.js';
+import { canceledReason, type CanceledCode, notConnectedText, outsideTaskText, teamOfFolder } from '../lib/task-accounts.js';
+import { eachPersonEndedText, eachPersonHint, eachPersonKey, eachPersonMissingText, liveEntries } from '../lib/team-plugins.js';
 import { BLOCK_MESSAGES, ConnectService } from './connect.service.js';
 import { MailClientService } from './mail-client.service.js';
 import { type AccessEntry, type AccountRow, accountReaches, PluginAccountsService, providerName, type Reach } from './plugin-accounts.service.js';
@@ -100,7 +101,17 @@ interface UsableSet {
   task: RunPluginScope | null;
   reach: Reach;
   ctx: CallContext;
+  /**
+   * The team that uses providers `each_person` for this caller, and which (contracts/plugins.md,
+   * "Teamspace plugins"): a task run's task's team; for a chat run or a key, its person's teams.
+   */
+  eachPerson: EachPersonTeams;
+  /** Own accounts in a task run's set that its team no longer uses `each_person`: refused, saying so. */
+  ended: Set<string>;
 }
+
+/** The providers a caller's team (or teams) use `each_person`, with a team's name for the words. */
+type EachPersonTeams = Map<string, string>;
 
 const json = (value: unknown): CallToolResult => ({ content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] });
 
@@ -165,24 +176,82 @@ export class PluginCallsService implements OnModuleInit {
     const { reach, ctx } = await this.reachOf(caller);
     const rows = await this.accounts.rows(caller.workspaceId, `a."status" <> 'disconnected'`);
     const entries = await this.accounts.entries(rows.map((row) => row.id));
+    // A team that uses a provider each person's way never falls back to a shared account of it.
+    const each = await this.eachPersonKeys(caller.workspaceId);
     const reachable = rows
-      .map((account) => ({ account, entries: entries.get(account.id) ?? [] }))
+      .map((account) => ({ account, entries: liveEntries(entries.get(account.id) ?? [], account.provider, each) }))
       .filter((item) => accountReaches(item.account, item.entries, reach));
-    if (ctx.run?.kind !== 'task') return { list: reachable, outside: [], task: null, reach, ctx };
+    const eachPerson = await this.eachPersonTeams(ctx, reach);
+    if (ctx.run?.kind !== 'task') return { list: reachable, outside: [], task: null, reach, ctx, eachPerson, ended: new Set() };
     const task = (await this.runStorage.pluginScopeFor(ctx.run)) ?? { accounts: [], shared: true };
     const allowed = new Set(task.accounts);
+    // Someone's own account in the set of a run whose team had others came in by `each_person`: every
+    // call checks the team still uses that provider so (contracts/plugins.md, "Teamspace plugins").
+    const ended = new Set(
+      reachable
+        .filter((item) => allowed.has(item.account.id) && item.account.owner_kind === 'person' && task.shared && !eachPerson.has(item.account.provider))
+        .map((item) => item.account.id),
+    );
     return {
-      list: reachable.filter((item) => allowed.has(item.account.id)),
-      outside: reachable.filter((item) => !allowed.has(item.account.id)),
+      list: reachable.filter((item) => allowed.has(item.account.id) && !ended.has(item.account.id)),
+      outside: reachable.filter((item) => !allowed.has(item.account.id) || ended.has(item.account.id)),
       task,
       reach,
       ctx,
+      eachPerson,
+      ended,
     };
   }
 
+  /**
+   * The providers a caller's team uses `each_person`, each with the team's name: a task run's, its
+   * task's team; anyone else's, any team of their person (General included).
+   */
+  private async eachPersonTeams(ctx: CallContext, reach: Reach): Promise<EachPersonTeams> {
+    const rows: Array<{ provider: string; name: string }> =
+      reach.kind === 'task'
+        ? reach.folder
+          ? await this.db.query(
+              `SELECT tp."provider", t."name" FROM "team_plugins" tp JOIN "teams" t ON t."id" = tp."team_id"
+                WHERE t."workspace_id" = $1 AND t."root_id" = $2 AND tp."mode" = 'each_person'`,
+              [ctx.workspaceId, reach.folder.rootId],
+            )
+          : []
+        : await this.db.query(
+            `SELECT tp."provider", t."name" FROM "team_plugins" tp JOIN "teams" t ON t."id" = tp."team_id"
+              WHERE t."workspace_id" = $1 AND tp."mode" = 'each_person' AND t."id" = ANY($2::uuid[])
+              ORDER BY t."is_general" DESC, lower(t."name")`,
+            [ctx.workspaceId, [...reach.teamIds]],
+          );
+    const teams: EachPersonTeams = new Map();
+    for (const row of rows) if (!teams.has(row.provider)) teams.set(row.provider, row.name);
+    return teams;
+  }
+
+  /** Every team's `each_person` provider in the workspace, as `eachPersonKey`s. */
+  private async eachPersonKeys(workspaceId: string): Promise<Set<string>> {
+    const rows: Array<{ team_id: string; provider: string }> = await this.db.query(
+      `SELECT "team_id", "provider" FROM "team_plugins" WHERE "workspace_id" = $1 AND "mode" = 'each_person'`,
+      [workspaceId],
+    );
+    return new Set(rows.map((row) => eachPersonKey(row.team_id, row.provider)));
+  }
+
+  /** What an agent hears when its run has no account of a provider: its team's each-person words, or the usual ones. */
+  private async missingText(set: Pick<UsableSet, 'eachPerson' | 'task' | 'ctx'>, provider: string): Promise<string> {
+    const team = set.eachPerson.get(provider);
+    if (team) return eachPersonMissingText(team, providerName(provider), await this.nameOf(set.ctx.userId));
+    return notConnectedText(providerName(provider), set.task);
+  }
+
   /** Why a task run can't use an account its set leaves out, and what to do. */
-  private outsideText(account: AccountRow, set: Pick<UsableSet, 'reach' | 'task'>): string {
-    return outsideTaskText({ handle: account.handle, ownerKind: account.owner_kind, ownerName: account.owner_name }, set.reach.folder?.path, set.task?.shared ?? true);
+  private outsideText(account: AccountRow, set: Pick<UsableSet, 'reach' | 'task' | 'ended'>): string {
+    const team = teamOfFolder(set.reach.folder?.path);
+    if (set.ended.has(account.id)) return eachPersonEndedText(team ?? 'This team', providerName(account.provider), account.handle);
+    const text = outsideTaskText({ handle: account.handle, ownerKind: account.owner_kind, ownerName: account.owner_name }, set.reach.folder?.path, set.task?.shared ?? true);
+    // Its person's own, in a team of several that doesn't use it each person's way: the team could.
+    const ownInTeam = account.owner_kind === 'person' && (set.task?.shared ?? true) && account.owner_user_id === set.reach.userId;
+    return ownInTeam ? `${text}${eachPersonHint(team, providerName(account.provider))}` : text;
   }
 
   private async catalogOf(account: AccountRow): Promise<ConnectApi[]> {
@@ -199,7 +268,7 @@ export class PluginCallsService implements OnModuleInit {
    * An account named by id or handle among the usable ones of a provider. A task run naming one
    * its set leaves out, or with only such accounts of the provider, hears why ("Task runs").
    */
-  private pick(set: Pick<UsableSet, 'list' | 'outside' | 'reach' | 'task'>, provider: string | null, name: string | undefined): Usable {
+  private pick(set: Pick<UsableSet, 'list' | 'outside' | 'reach' | 'task' | 'ended'>, provider: string | null, name: string | undefined, missing?: string): Usable {
     const ofProvider = (item: Usable) => !provider || item.account.provider === provider;
     const candidates = set.list.filter(ofProvider);
     const outside = set.outside.filter(ofProvider);
@@ -219,7 +288,7 @@ export class PluginCallsService implements OnModuleInit {
     if (!candidates.length) {
       throw new ToolError(
         provider
-          ? `This run has no ${providerName(provider)} account to use. Ask the person you work for to connect one in Plugins.`
+          ? (missing ?? `This run has no ${providerName(provider)} account to use. Ask the person you work for to connect one in Plugins.`)
           : 'Name the account with plugin. Use list_plugins to see them.',
       );
     }
@@ -345,7 +414,7 @@ export class PluginCallsService implements OnModuleInit {
           providerName: providerName(provider),
           apis: count,
           reason: left ? 'task_team' : 'not_connected',
-          message: left ? this.outsideText(left.account, set) : notConnectedText(providerName(provider), set.task),
+          message: left ? this.outsideText(left.account, set) : await this.missingText(set, provider),
         });
       }
     }
@@ -394,10 +463,11 @@ export class PluginCallsService implements OnModuleInit {
     if (!row.account_id) throw new ToolError(`${row.account_handle} was disconnected, so the result of ${input.requestId} can't be read any more.`);
     if (ctx.run?.kind === 'task') {
       // A task run reads only results of its set's accounts ("Task runs"), as it calls only them.
-      const task = (await this.runStorage.pluginScopeFor(ctx.run)) ?? { accounts: [], shared: true };
-      if (!task.accounts.includes(row.account_id)) {
+      // An own account its team no longer uses each person's way is refused here too ("Teamspace plugins").
+      const set = await this.usable(caller);
+      if (!set.list.some((item) => item.account.id === row.account_id)) {
         const account = await this.accounts.row(row.account_id);
-        throw new ToolError(account ? this.outsideText(account, { reach, task }) : `${row.account_handle} can't be used in this task run.`);
+        throw new ToolError(account ? this.outsideText(account, { reach, task: set.task, ended: set.ended }) : `${row.account_handle} can't be used in this task run.`);
       }
     }
     // A task run's own-account result is recorded too, so it needs the account's owner.
@@ -436,7 +506,8 @@ export class PluginCallsService implements OnModuleInit {
     if (!providerOfApi) throw new ToolError(`No API ${input.api}. Use find_plugin_apis to find one.`);
     // No account of its provider at all, in or out of a task run's set: the run asked for one ("Agents asked for").
     if (![...set.list, ...set.outside].some((item) => item.account.provider === providerOfApi)) await this.noteAsk(ctx, providerOfApi);
-    const { account } = this.pick(set, providerOfApi, input.plugin);
+    const missing = [...set.list, ...set.outside].some((item) => item.account.provider === providerOfApi) ? undefined : await this.missingText(set, providerOfApi);
+    const { account } = this.pick(set, providerOfApi, input.plugin, missing);
     const api = (await this.catalogOf(account)).find((candidate) => candidate.api === input.api);
     if (!api) throw new ToolError(`${account.handle} has no API ${input.api}. Use find_plugin_apis with plugin to see its APIs.`);
     if (account.status === 'needs_reconnect') throw new ToolError(this.reconnectText(account));

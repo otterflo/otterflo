@@ -382,6 +382,7 @@ async fn a_team_folder_cant_take_a_name_kept_for_everyones_own_files() {
         "Favorites",
         "FAVORITES",
         "Shared with you",
+        "shared WITH you",
     ] {
         let made = app
             .internal(Method::POST, &uri, json!({ "name": name }))

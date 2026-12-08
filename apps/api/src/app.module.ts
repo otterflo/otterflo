@@ -23,6 +23,7 @@ import { DesktopModule } from './desktop/desktop.module.js';
 import { FeedbackModule } from './feedback/feedback.module.js';
 import { FileReviewsModule } from './file-reviews/file-reviews.module.js';
 import { FilesHomeModule } from './files-home/files-home.module.js';
+import { PersonSharesModule } from './person-shares/person-shares.module.js';
 import { FixesModule } from './fixes/fixes.module.js';
 import { GithubModule } from './github/github.module.js';
 import { HealthModule } from './health/health.module.js';
@@ -102,6 +103,8 @@ import { WorkspaceMapModule } from './workspace-map/workspace-map.module.js';
     FilesHomeModule,
     // Each person's UI settings and favorites in a workspace: the side panel (contracts/side-panel.md).
     SidePanelModule,
+    // Sharing a private item with people (contracts/person-shares.md).
+    PersonSharesModule,
     // Chats, and who they are shared with (contracts/chat-sharing.md).
     SharingModule,
     ChatsModule,

@@ -23,6 +23,20 @@ export type RootGrants = Record<string, StorageAction[]>;
 
 export type WorkspaceRole = 'owner' | 'admin' | 'member';
 
+/**
+ * One item of a private root shared with the token's person (contracts/access-token.md, "Items";
+ * contracts/person-shares.md): reached while `node` is live in `root`, at `/Shared with you/<as>`.
+ */
+export interface ItemGrant {
+  node: string;
+  root: string;
+  actions: StorageAction[];
+  as: string;
+}
+
+/** At most this many items in one token: the newest shares (contracts/person-shares.md, "Storage access"). */
+export const MAX_TOKEN_ITEMS = 100;
+
 /** An agent acting for the person (`act` claim). */
 export interface ActingAgent {
   id: string;
@@ -44,6 +58,8 @@ export interface AccessTokenClaims {
    */
   dev?: string;
   roots: RootGrants;
+  /** Items others shared with `sub`; absent when there are none. */
+  items?: ItemGrant[];
   iat: number;
   exp: number;
   jti: string;
@@ -68,6 +84,7 @@ export function accessTokenClaims(input: {
   runId?: string | null;
   /** The device (the `dev` claim), for the desktop app's labeled tokens. */
   device?: string | null;
+  items?: readonly ItemGrant[] | null;
   jti: string;
   now?: number;
 }): AccessTokenClaims {
@@ -82,6 +99,7 @@ export function accessTokenClaims(input: {
     ...(input.agent && input.runId ? { run: input.runId } : {}),
     ...(input.device ? { dev: input.device } : {}),
     roots: input.roots,
+    ...(input.items?.length ? { items: input.items.slice(0, MAX_TOKEN_ITEMS).map((item) => ({ ...item, actions: [...item.actions] })) } : {}),
     iat,
     exp: iat + TOKEN_TTL_SECONDS,
     jti: input.jti,

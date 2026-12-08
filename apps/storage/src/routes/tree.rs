@@ -13,6 +13,7 @@ use crate::AppState;
 use crate::auth::{Access, Action};
 use crate::db::{self, ListingQuery, NodeRow};
 use crate::error::{ApiError, ApiResult};
+use crate::items;
 use crate::model::{Node, TreeListing, TreeResponse, parse_cursor};
 use crate::names::{self, MAX_DEPTH};
 use crate::ops::{self, Caller};
@@ -76,7 +77,7 @@ pub async fn tree(
         .await?;
     let cursor = db::current_seq(&mut tx, access.workspace_id).await?;
     let since = since.filter(|&since| since <= cursor);
-    let (mut nodes, removed) = match since {
+    let (mut nodes, mut removed) = match since {
         None => {
             let rows = db::tree_nodes(&mut tx, access.workspace_id, &roots).await?;
             (with_paths(rows), Vec::new())
@@ -102,6 +103,21 @@ pub async fn tree(
             (nodes, removed)
         }
     };
+    // Items shared with the person, after the roots: each with what is in it, at
+    // `/Shared with you/<as>/…` (`contracts/person-shares.md`).
+    if !access.grants.items.is_empty() {
+        let known: HashSet<Uuid> = nodes.iter().map(|node| node.id).collect();
+        for row in items::subtrees(&mut tx, access.workspace_id, &access.grants, since).await? {
+            if known.contains(&row.node.id) {
+                continue;
+            }
+            if row.node.deleted_at.is_some() {
+                removed.push(row.node.id);
+            } else {
+                nodes.push(row.node.to_node(row.path));
+            }
+        }
+    }
     tx.commit().await?;
     // Parents before children, so clients can apply the list in order.
     nodes.sort_by(|a, b| (depth(&a.path), &a.path, a.id).cmp(&(depth(&b.path), &b.path, b.id)));
@@ -137,11 +153,14 @@ async fn listing(state: &AppState, access: &Access, query: &TreeQuery) -> ApiRes
     let cursor = db::current_seq(&mut tx, access.workspace_id).await?;
     let under = match query.under {
         Some(id) => {
-            let folder = ops::node_for(&mut tx, &Caller::token(access), id, Action::List).await?;
+            let caller = Caller::token(access);
+            let folder = ops::node_for(&mut tx, &caller, id, Action::List).await?;
             if !folder.is_folder() {
                 return Err(ApiError::invalid("under is a file; give a folder"));
             }
             let path = db::path_of(&mut tx, folder.id).await?;
+            // A folder reached through an item lists at `/Shared with you/<as>/…`.
+            let path = caller.shown_path(&mut tx, &folder, path).await?;
             Some((folder.id, path))
         }
         None => None,
@@ -255,7 +274,17 @@ pub async fn resolve(
         }
         (None, None) => None,
     };
-    let mut node = found.ok_or_else(missing)?;
+    let Some(mut node) = found else {
+        // `/Shared with you/<as>/…`: through the items shared with the person.
+        if items::is_shared_path(names[0]) {
+            let (node, path) =
+                items::resolve(&mut conn, access.workspace_id, &access.grants, &names[1..])
+                    .await?
+                    .ok_or_else(missing)?;
+            return Ok(Json(node.to_node(path)));
+        }
+        return Err(missing());
+    };
     let mut path = format!("/{}", node.name);
     for name in &names[1..] {
         if !node.is_folder() {

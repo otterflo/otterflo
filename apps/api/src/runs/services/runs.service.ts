@@ -5,6 +5,7 @@ import { AgentAvailabilityService } from '../../agent-settings/services/agent-av
 import { AgentSettingsService, fastModelFor, includedFastModel } from '../../agent-settings/services/agent-settings.service.js';
 import { type Actor, displayName } from '../../auth/lib/actor.js';
 import { MY_FILES_NOTE } from '../../my-files/lib/my-files.js';
+import { SHARED_WITH_YOU_NOTE } from '../../person-shares/lib/person-shares.js';
 import { User } from '../../users/entities/user.entity.js';
 import { RunTokensService } from '../../auth/services/run-tokens.service.js';
 import { ChatMessage } from '../../chats/entities/chat-message.entity.js';
@@ -1086,7 +1087,12 @@ export class RunsService {
       attached.map((file) => file.path),
     );
     // Their own files, when they let the run reach them (contracts/product-api.md, "Runs and My files").
-    if (run.myFiles && run.kind === 'chat') parts.notes.push(MY_FILES_NOTE);
+    if (run.myFiles && run.kind === 'chat') {
+      parts.notes.push(MY_FILES_NOTE);
+      // And what others shared with them, read only (contracts/person-shares.md, "Agents").
+      const shared: unknown[] = await this.runs.query(`SELECT 1 FROM "person_shares" WHERE "workspace_id" = $1 AND "user_id" = $2 LIMIT 1`, [run.workspaceId, run.startedBy]);
+      if (shared.length) parts.notes.push(SHARED_WITH_YOU_NOTE);
+    }
     const extras = await this.contextParts.for(run, { remote });
     // A woken lead's earlier turns follow its chat's messages (contracts/agent-swarms.md, "Runner protocol").
     const fullHistory = await this.contextParts.history(run, history);

@@ -9,7 +9,8 @@ import type { Env } from '../../config/lib/env.js';
 import { MyFilesService } from '../../my-files/services/my-files.service.js';
 import { TeamsService } from '../../teams/services/teams.service.js';
 import { WorkspaceAccessService } from '../../workspaces/services/workspace-access.service.js';
-import { type ActingAgent, LABEL_AGENTS, type RootGrants, rootGrants } from '../lib/access-token.js';
+import { type ActingAgent, type ItemGrant, LABEL_AGENTS, MAX_TOKEN_ITEMS, type RootGrants, rootGrants } from '../lib/access-token.js';
+import { sharedItemGrants } from '../../person-shares/lib/person-shares.js';
 import { AccessTokensService } from './access-tokens.service.js';
 
 export interface StorageAccess {
@@ -17,6 +18,8 @@ export interface StorageAccess {
   expiresAt: Date;
   storageUrl: string;
   roots: RootGrants;
+  /** Items others shared with the person (the `items` claim); absent from tokens that name none. */
+  items?: ItemGrant[];
 }
 
 /** The grants for `onlyRoots` alone, of the ones in `grants` ("*" reaches every root). */
@@ -125,6 +128,16 @@ export class StorageAccessService {
     // Their My files: a run's only when its person chose it (contracts/product-api.md, "Runs and My files").
     const mine = ofRun ? ofRun.myFilesRoot : options.myFiles ? await this.myFiles.rootOf(workspaceId, actor.userId) : null;
     if (mine) roots[mine] = ofRun || options.myFiles === 'read' ? ['list', 'read'] : ['list', 'read', 'write'];
+    // What others shared with them reaches exactly where their My files does: their session (at each
+    // share's level), a look-up of what they attach, and a chat run they chose their files for, read
+    // only (contracts/person-shares.md, "Storage access").
+    const withItems = ofRun ? !!ofRun.myFilesRoot : !!options.myFiles;
+    const items = withItems
+      ? await sharedItemGrants((sql, params) => this.dataSource.query(sql, params), workspaceId, actor.userId, {
+          readOnly: !!ofRun || options.myFiles === 'read',
+          limit: MAX_TOKEN_ITEMS,
+        })
+      : [];
     const { token, expiresAt } = await this.tokens.mint({
       userId: actor.userId,
       name: displayName(actor),
@@ -133,8 +146,9 @@ export class StorageAccessService {
       agent: agent ?? actorAgent(actor),
       runId: options.runId ?? actor.run?.id ?? null,
       device: options.device ?? null,
+      items,
     });
-    return { token, expiresAt, storageUrl: this.storageUrl, roots };
+    return { token, expiresAt, storageUrl: this.storageUrl, roots, items };
   }
 
   /** The caller's membership of a workspace (`404` when they have none), by id or address. */

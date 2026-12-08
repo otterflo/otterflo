@@ -39,7 +39,7 @@ use super::wire::{
 };
 use super::{HEAP_PER_STATE_BYTE, Live};
 use crate::AppState;
-use crate::auth::{Access, Action};
+use crate::auth::{Access, Action, Actions};
 use crate::db;
 use crate::error::ApiError;
 use crate::ingest;
@@ -579,7 +579,41 @@ impl Room {
     /// Looks the node up: its root, whether it's in a repo folder, its version. When the room
     /// already knew where it was and anything changed, every member's access is checked again.
     /// `Ok(false)` when the node is gone.
+    /// What a token may do with the room's file: its root's actions, and for a file of a private
+    /// root shared with the person, those of the items it is reached through
+    /// (`contracts/person-shares.md`). Fails closed: a lookup that fails adds nothing.
+    async fn actions_for(&self, access: &Access) -> Actions {
+        let grants = &access.grants;
+        let by_root = Actions {
+            list: grants.can(self.root, Action::List),
+            read: grants.can(self.root, Action::Read),
+            write: grants.can(self.root, Action::Write),
+        };
+        if (by_root.list && by_root.read && by_root.write)
+            || grants.items_in(self.root).next().is_none()
+        {
+            return by_root;
+        }
+        let Ok(mut conn) = self.state.db.acquire().await else {
+            return by_root;
+        };
+        let Ok(Some(node)) = db::live_node(&mut conn, self.workspace_id, self.node).await else {
+            return by_root;
+        };
+        match crate::items::reach(&mut conn, grants, &node).await {
+            Ok(Some(item)) => by_root.union(item.actions),
+            _ => by_root,
+        }
+    }
+
     async fn refresh_node(&mut self) -> Result<bool, sqlx::Error> {
+        self.refresh_node_checking(false).await
+    }
+
+    /// `refresh_node`, checking every member's access again when `always`: after a move or a
+    /// delete, which can take the file out of an item shared with a member while it stays in the
+    /// same root (`contracts/person-shares.md`).
+    async fn refresh_node_checking(&mut self, always: bool) -> Result<bool, sqlx::Error> {
         let found = {
             let mut conn = self.state.db.acquire().await?;
             match db::live_node(&mut conn, self.workspace_id, self.node).await? {
@@ -599,7 +633,7 @@ impl Room {
         if let Some(version) = version {
             self.known_version = Some(self.known_version.map_or(version, |k| k.max(version)));
         }
-        let moved = self.looked_up && (root != self.root || in_repo != self.in_repo);
+        let moved = self.looked_up && (always || root != self.root || in_repo != self.in_repo);
         self.root = root;
         self.in_repo = in_repo;
         self.looked_up = true;
@@ -647,20 +681,21 @@ impl Room {
                 return;
             }
         }
-        if !request.access.can(self.root, Action::List) {
+        let actions = self.actions_for(&request.access).await;
+        if !actions.list {
             let _ = request
                 .reply
                 .send(JoinReply::Refused(Code::NotFound, "Node not found".into()));
             return;
         }
-        if !request.access.can(self.root, Action::Read) {
+        if !actions.read {
             let _ = request.reply.send(JoinReply::Refused(
                 Code::Forbidden,
                 "You can't read files in this team folder".into(),
             ));
             return;
         }
-        let can_write = !self.in_repo && request.access.can(self.root, Action::Write);
+        let can_write = !self.in_repo && actions.write;
         if request.kind == Kind::Page
             && let Err(reply) = self.open_page(&request, can_write).await
         {
@@ -1462,14 +1497,19 @@ impl Room {
         let Some(i) = self.index(session) else {
             return;
         };
+        let access = self.members[i].access.clone();
+        let actions = self.actions_for(&access).await;
+        // The member may have left while the lookup ran.
+        let Some(i) = self.index(session) else {
+            return;
+        };
         let member = &self.members[i];
-        let readable = member.access.can(self.root, Action::List)
-            && member.access.can(self.root, Action::Read);
+        let readable = actions.list && actions.read;
         if !readable {
             Box::pin(self.remove(i, Some(Reason::Forbidden))).await;
             return;
         }
-        let can_write = !self.in_repo && member.access.can(self.root, Action::Write);
+        let can_write = !self.in_repo && actions.write;
         if can_write == member.can_write {
             return;
         }
@@ -1843,7 +1883,7 @@ impl Room {
 
     /// The node may have moved, into another root or a repo folder, or gone with a folder.
     async fn recheck(&mut self) {
-        match self.refresh_node().await {
+        match self.refresh_node_checking(true).await {
             Ok(true) => {}
             Ok(false) => self.deleted().await,
             Err(err) => {

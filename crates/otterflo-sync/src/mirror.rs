@@ -60,6 +60,7 @@ use crate::folder_rules::{Checker, FolderRules, Look, skipped_by_name};
 use crate::marks;
 use crate::model::{ItemChanges, ItemKind, ItemVersion, SyncConflict};
 use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name};
+use crate::shared::{SHARED_FOLDER_ID, SHARED_FOLDER_NAME};
 use crate::state::{Held, paths_of};
 
 mod modes;
@@ -364,7 +365,10 @@ impl Mirror {
             // One that finished leaving in this pass is the person's again too (the app may move
             // it to the Trash).
             for item in remote.values() {
-                if item.parent_id.is_none() && item.kind == ItemKind::Folder {
+                // Each item in Shared with you takes its own modes, after the folder's.
+                if item.parent_id.is_none() && item.kind == ItemKind::Folder
+                    || item.parent_id.as_deref() == Some(SHARED_FOLDER_ID)
+                {
                     let lower = item.path.to_lowercase();
                     let read_only = read_only.contains_key(&lower)
                         && !report
@@ -492,12 +496,19 @@ impl Mirror {
         }
     }
 
-    /// The team folders this person can't change, by their path in lower case, with their name.
+    /// The team folders this person can't change, by their path in lower case, with their name;
+    /// and the items shared with them to view (`/shared with you/<as>`), which are read only the
+    /// same way. "Shared with you" itself isn't: what is in it decides.
     fn read_only_teams(&self, remote: &HashMap<String, Remote>) -> HashMap<String, String> {
+        let items = self.engine.shared_items();
         remote
             .values()
             .filter(|item| {
+                if item.parent_id.as_deref() == Some(SHARED_FOLDER_ID) {
+                    return !items.of_path(&item.path).is_some_and(|shared| shared.write);
+                }
                 item.parent_id.is_none()
+                    && item.id != SHARED_FOLDER_ID
                     && item.kind == ItemKind::Folder
                     && !self.engine.writes_root(&item.id)
             })
@@ -1027,6 +1038,12 @@ impl Mirror {
             if parent_path == "/" {
                 report.skipped.push(format!(
                     "{path}: team folders are made in Otterflo, so this stays here"
+                ));
+                continue;
+            }
+            if parent_path.eq_ignore_ascii_case(&format!("/{SHARED_FOLDER_NAME}")) {
+                report.skipped.push(format!(
+                    "{path}: only what others share with you goes in {SHARED_FOLDER_NAME}, so this stays here"
                 ));
                 continue;
             }

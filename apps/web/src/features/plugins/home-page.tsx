@@ -42,7 +42,9 @@ import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
 import { CloudBanners } from "@/features/cloud/banners";
 import type { PluginsHomeSearch } from "./activity";
-import { activityQuery, askedQuery, catalogQuery, pluginsQuery, useDisconnectAccount } from "./api";
+import { activityQuery, askedQuery, catalogQuery, nudgesQuery, pluginsQuery, useDisconnectAccount } from "./api";
+import { isSnoozed } from "./nudges";
+import { PluginNudge } from "./teamspace-plugins";
 import { useAskAdmin, useConnecting } from "./connecting";
 import { canOpen, connectAction, groupTitle, rowSubtitle, rowTitle, serverNotLinked, statusNote, type Role } from "./format";
 import { askedCount, askedPlace, catalogEntries, entryOffer, pluginMatches, pluginTarget, type EntryOffer } from "./home";
@@ -65,7 +67,10 @@ export function PluginsHomePage() {
   const catalog = useQuery(catalogQuery(workspace.id));
   const activity = useQuery(activityQuery(workspace.id));
   const asked = useQuery(askedQuery(workspace.id));
+  const nudges = useQuery(nudgesQuery(workspace.id));
   const { start, dialogs } = useConnecting();
+  // A provider one of the person's teams uses each person's way connects as their own (contracts/plugins.md, "Teamspace plugins").
+  const ownFor = (provider: string, asked = false) => (asked || nudges.data?.some((nudge) => nudge.provider === provider) ? { owner: "me" as const } : {});
   const askAdmin = useAskAdmin();
   const [query, setQuery] = useState(search.q ?? "");
   const category = search.category ?? null;
@@ -74,8 +79,8 @@ export function PluginsHomePage() {
   useEffect(() => {
     if (!search.connect || !catalog.data) return;
     const entry = catalog.data.entries.find((candidate) => candidate.provider === search.connect);
-    if (entry && (connectAction(entry, role) || (entry.kind === "github" && entry.connected > 0))) start(entry);
-    void navigate({ to: ".", search: (previous: PluginsHomeSearch) => ({ ...previous, connect: undefined }), replace: true });
+    if (entry && (connectAction(entry, role) || (entry.kind === "github" && entry.connected > 0))) start(entry, ownFor(entry.provider, search.owner === "me"));
+    void navigate({ to: ".", search: (previous: PluginsHomeSearch) => ({ ...previous, connect: undefined, owner: undefined }), replace: true });
     // Once per address.
   }, [search.connect, catalog.data]);
 
@@ -91,7 +96,7 @@ export function PluginsHomePage() {
     if (offer.kind === "ask") askAdmin.ask(entry);
     else if (offer.kind === "open") void navigate(at.githubPlugin());
     else if (offer.kind === "link") void navigate(at.settings("otterflo-cloud"));
-    else if (offer.kind === "connect") start(entry);
+    else if (offer.kind === "connect") start(entry, ownFor(entry.provider));
   };
 
   return (
@@ -113,6 +118,14 @@ export function PluginsHomePage() {
       <div className="@container min-h-0 flex-1 overflow-y-auto">
         <div className="flex min-w-0 flex-col gap-8 px-6 pt-5 pb-16">
           <CloudBanners place="plugins" />
+          {category
+            ? null
+            : (nudges.data ?? [])
+                .filter((nudge) => !isSnoozed(workspace.id, nudge))
+                .map((nudge) => {
+                  const entry = entries.find((candidate) => candidate.provider === nudge.provider);
+                  return entry ? <PluginNudge key={`${nudge.teamId}:${nudge.provider}`} nudge={nudge} onConnect={() => start(entry, { owner: "me" })} /> : null;
+                })}
           {category ? null : (
             <ConnectedSection
               plugins={connected}

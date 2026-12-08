@@ -25,6 +25,7 @@ use crate::model::{
 };
 use crate::names::{conflict_copy_name, is_valid_name, media_type_for};
 use crate::never_synced::{FAVORITES_FOLDER, is_never_synced, is_never_synced_name, join};
+use crate::shared::{self, ITEMS_META, SHARED_FOLDER_ID, SHARED_FOLDER_NAME, SharedItems};
 use crate::state::{Held, State, StoredItem};
 use crate::token::{Credentials, Tokens, now_ms};
 
@@ -170,6 +171,15 @@ pub(crate) fn repo_place(repo_folders: &[String], path: &str) -> RepoPlace {
     place
 }
 
+/// Where an item is against "Shared with you" (`shared.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SharedPlace {
+    /// The folder itself.
+    Folder,
+    /// In a shared item; `top` for the item's own node.
+    Item { top: bool, read: bool, write: bool },
+}
+
 impl Engine {
     /// Opens a drive's engine: its state, its chunk cache, and an HTTP client. Nothing is
     /// fetched until asked.
@@ -262,6 +272,62 @@ impl Engine {
         self.tokens.roots().allows(root_id, "write")
     }
 
+    /// The items shared with the person, as their last token named them (none before one).
+    pub fn shared_items(&self) -> SharedItems {
+        self.tokens.items().unwrap_or_default()
+    }
+
+    /// Whether the person has items shared with them: the feed doesn't carry their changes, so
+    /// the drive asks for changes every 2 minutes while they do (`feed.rs`).
+    pub fn has_shared_items(&self) -> bool {
+        self.tokens.items().is_some_and(|items| !items.is_empty())
+    }
+
+    /// Adds the "Shared with you" folder to a whole tree (or the team folders' listing) that has
+    /// items in it, parents first, and keeps which items it was read with.
+    fn with_shared_folder(&self, nodes: &mut Vec<Node>) -> Result<()> {
+        let has = nodes
+            .iter()
+            .any(|node| node.parent_id.as_deref() == Some(SHARED_FOLDER_ID));
+        if has && !nodes.iter().any(|node| node.id == SHARED_FOLDER_ID) {
+            nodes.insert(0, shared::folder_node());
+        }
+        Ok(())
+    }
+
+    /// Notes the items the tree was read whole with: when the token's items differ, the
+    /// next changes read it whole again.
+    fn keep_items_read(&self) -> Result<()> {
+        if let Some(items) = self.tokens.items() {
+            self.state.set_meta(ITEMS_META, &items.signature())?;
+        }
+        Ok(())
+    }
+
+    /// Whether the token's items changed since the tree was last read whole.
+    fn items_changed(&self) -> Result<bool> {
+        let Some(items) = self.tokens.items() else {
+            return Ok(false);
+        };
+        let kept = self.state.meta(ITEMS_META)?.unwrap_or_default();
+        Ok(kept != items.signature())
+    }
+
+    /// The items' own nodes, from the server: what the folder holds now. An item the token names
+    /// that the storage service no longer reaches (moved, deleted) is left out.
+    async fn shared_nodes(&self) -> Result<Vec<Node>> {
+        let mut nodes = Vec::new();
+        for item in self.shared_items().items() {
+            match self.client.node(&item.node).await {
+                Ok(node) if node.parent_id.as_deref() == Some(SHARED_FOLDER_ID) => nodes.push(node),
+                Ok(_) => {}
+                Err(failure) if matches!(failure.status(), Some(403 | 404)) => {}
+                Err(failure) => return Err(failure.into()),
+            }
+        }
+        Ok(nodes)
+    }
+
     fn repo_place(&self, path: &str) -> RepoPlace {
         repo_place(
             &self
@@ -350,14 +416,56 @@ impl Engine {
 
     fn to_item(&self, stored: &StoredItem, path: String) -> SyncItem {
         let roots = self.tokens.roots();
-        let read = roots.allows(&stored.root_id, "read");
-        let write = roots.allows(&stored.root_id, "write");
+        // Shared with you (`shared.rs`): an item's own actions, never the roots'. `"*"` doesn't
+        // reach another person's Private, and the folder itself is nobody's.
+        let shared_place = if stored.id == SHARED_FOLDER_ID {
+            Some(SharedPlace::Folder)
+        } else if shared::in_shared_folder(&path) {
+            let items = self.shared_items();
+            let item = items.of_path(&path);
+            Some(SharedPlace::Item {
+                top: stored.parent_id.as_deref() == Some(SHARED_FOLDER_ID),
+                read: item.is_some_and(|item| item.read),
+                write: item.is_some_and(|item| item.write),
+            })
+        } else {
+            None
+        };
+        let (read, write) = match shared_place {
+            Some(SharedPlace::Folder) => (true, false),
+            Some(SharedPlace::Item { read, write, .. }) => (read, write),
+            None => (
+                roots.allows(&stored.root_id, "read"),
+                roots.allows(&stored.root_id, "write"),
+            ),
+        };
         let team = stored.is_team_folder();
         let folder = stored.kind == ItemKind::Folder;
         let repo = self.repo_place(&path);
         let (mark, lock) = self.marks_of(stored, &path);
         // A drive leaves repo folders out; one handed out anyway (a write's answer) can't change.
-        let capabilities = if repo == RepoPlace::Inside {
+        let capabilities = if shared_place == Some(SharedPlace::Folder) {
+            // Nothing is added at its top, and it is never renamed, moved or deleted.
+            ItemCapabilities {
+                read: true,
+                write: false,
+                rename: false,
+                reparent: false,
+                delete: false,
+                add_children: false,
+            }
+        } else if matches!(shared_place, Some(SharedPlace::Item { top: true, .. })) {
+            // Only its owner renames, moves or deletes a shared item; with edit, its content and
+            // what is in it change.
+            ItemCapabilities {
+                read,
+                write: write && !folder && lock != Some(ItemLock::OtterflosFile),
+                rename: false,
+                reparent: false,
+                delete: false,
+                add_children: write && folder,
+            }
+        } else if repo == RepoPlace::Inside {
             ItemCapabilities {
                 read,
                 write: false,
@@ -459,6 +567,12 @@ impl Engine {
         if id == ROOT_ITEM_ID {
             return Ok(self.root_item());
         }
+        if id == SHARED_FOLDER_ID {
+            return match self.stored_item(id)? {
+                Some(item) => Ok(item),
+                None => Err(SyncError::not_found("nothing is shared with you")),
+            };
+        }
         let item = match self.client.node(id).await {
             Ok(node) => self.node_item(&node)?,
             Err(failure) if failure.status() == Some(404) => {
@@ -493,6 +607,9 @@ impl Engine {
         if id == ROOT_ITEM_ID {
             return Ok("/".into());
         }
+        if id == SHARED_FOLDER_ID {
+            return Ok(format!("/{SHARED_FOLDER_NAME}"));
+        }
         if let Some(path) = self.state.path_of(id)? {
             return Ok(path);
         }
@@ -514,9 +631,33 @@ impl Engine {
     ) -> Result<ItemPage> {
         let parent = (container_id != ROOT_ITEM_ID).then_some(container_id);
         let offset = parse_page(page)?;
-        if offset == 0 {
+        if offset == 0 && parent == Some(SHARED_FOLDER_ID) {
+            // The folder is a view: its children are the items' own nodes, asked for one by one.
+            match self.shared_nodes().await {
+                Ok(nodes) => self.state.replace_children(parent, &nodes)?,
+                Err(err) if err.is_offline() => {}
+                Err(err) => return Err(err),
+            }
+        } else if offset == 0 {
             match self.client.listing(parent).await {
-                Ok(listing) => {
+                Ok(mut listing) => {
+                    if parent.is_none() && self.has_shared_items() {
+                        // The folder stays at the top while something in it is shared; its items
+                        // come with the first look when the state has none yet.
+                        let known = !self
+                            .state
+                            .children(Some(SHARED_FOLDER_ID), 0, 1)?
+                            .is_empty();
+                        if known {
+                            listing.nodes.push(shared::folder_node());
+                        } else {
+                            let items = self.shared_nodes().await.unwrap_or_default();
+                            if !items.is_empty() {
+                                self.state.upsert(&items)?;
+                                listing.nodes.push(shared::folder_node());
+                            }
+                        }
+                    }
                     self.state.replace_children(parent, &listing.nodes)?;
                     if self.state.cursor()?.is_none() {
                         self.state.set_cursor(&listing.cursor)?;
@@ -573,9 +714,11 @@ impl Engine {
         let offset = parse_page(page)?;
         if offset == 0 {
             match self.client.tree().await {
-                Ok(tree) => {
+                Ok(mut tree) => {
+                    self.with_shared_folder(&mut tree.nodes)?;
                     self.state.replace_all(&tree.nodes)?;
                     self.state.set_cursor(&tree.cursor)?;
+                    self.keep_items_read()?;
                 }
                 Err(failure) => {
                     let err = SyncError::from(failure);
@@ -626,13 +769,34 @@ impl Engine {
             // The cursor is ahead of the server's journal (a reset database, say).
             return Err(SyncError::AnchorExpired);
         }
-        let marked = self.folders_marks_may_change(&tree.nodes, &tree.removed)?;
-        self.state.upsert(&tree.nodes)?;
+        if self.items_changed()? {
+            // Shared with you changed (a share revoked, left or added, an item moved or renamed):
+            // changes since a cursor can't say what left, so the tree is read whole again.
+            return Err(SyncError::AnchorExpired);
+        }
+        let mut nodes = tree.nodes;
+        let had_folder = self.state.item(SHARED_FOLDER_ID)?.is_some();
+        if !had_folder {
+            self.with_shared_folder(&mut nodes)?;
+        }
+        let marked = self.folders_marks_may_change(&nodes, &tree.removed)?;
+        self.state.upsert(&nodes)?;
         for id in &tree.removed {
             self.state.remove_subtree(id)?;
         }
+        let mut removed = tree.removed;
+        // The folder goes with its last item.
+        if self.state.item(SHARED_FOLDER_ID)?.is_some()
+            && self
+                .state
+                .children(Some(SHARED_FOLDER_ID), 0, 1)?
+                .is_empty()
+        {
+            self.state.remove_subtree(SHARED_FOLDER_ID)?;
+            removed.push(SHARED_FOLDER_ID.into());
+        }
         self.state.advance_cursor(&tree.cursor)?;
-        let (mut updated, deleted) = self.changed_items(&tree.nodes, tree.removed)?;
+        let (mut updated, deleted) = self.changed_items(&nodes, removed)?;
         self.report_marked(&mut updated, &deleted, marked)?;
         Ok(ChangeSet {
             updated,
@@ -754,9 +918,11 @@ impl Engine {
                 other => return other,
             }
         }
-        let tree = self.client.tree().await?;
+        let mut tree = self.client.tree().await?;
+        self.with_shared_folder(&mut tree.nodes)?;
         self.state.replace_all(&tree.nodes)?;
         self.state.set_cursor(&tree.cursor)?;
+        self.keep_items_read()?;
         let updated = tree
             .nodes
             .iter()
@@ -1159,8 +1325,16 @@ impl Engine {
                 "Team folders are made in Otterflo, not in a drive",
             ));
         }
+        if parent_id == SHARED_FOLDER_ID {
+            return Err(SyncError::not_permitted(
+                "Only what others share with you goes in Shared with you",
+            ));
+        }
         let parent_path = self.path_of(parent_id).await?;
         let path = join(&parent_path, name);
+        if let Some(read_only) = self.shared_read_only(&path) {
+            return Err(SyncError::not_permitted(read_only));
+        }
         if self.leaves_out(&path) {
             return Err(SyncError::NeverSynced {
                 name: name.to_string(),
@@ -1248,7 +1422,7 @@ impl Engine {
         agent: Option<&str>,
         progress: Option<&dyn ProgressListener>,
     ) -> Result<WriteOutcome> {
-        if id == ROOT_ITEM_ID {
+        if id == ROOT_ITEM_ID || id == SHARED_FOLDER_ID {
             return Err(SyncError::not_permitted(
                 "the drive's root can't be changed",
             ));
@@ -1279,7 +1453,12 @@ impl Engine {
             Some(ItemLock::OtterflosFile) => moves || changes.contents_path.is_some(),
             Some(ItemLock::FixedFolder) => moves,
             None => false,
-        };
+        } || self.shared_puts_back(
+            &current,
+            moves,
+            changes.contents_path.is_some(),
+            new_parent,
+        )?;
         if put_back {
             tracing::info!(path = %current.path, "Otterflo's own: putting it back");
             return Ok(WriteOutcome {
@@ -1335,6 +1514,58 @@ impl Engine {
             }
         }
         Ok(written(self.node_item(&node)?))
+    }
+
+    /// Why nothing can be added at `path` in Shared with you: an item given to view. None
+    /// elsewhere, and in an item given to edit.
+    fn shared_read_only(&self, path: &str) -> Option<String> {
+        if !shared::in_shared_folder(path) {
+            return None;
+        }
+        let items = self.shared_items();
+        match items.of_path(path) {
+            Some(item) if item.write => None,
+            Some(item) => Some(format!(
+                "{} was shared with you to view, not to change",
+                item.name
+            )),
+            None => Some("that isn't shared with you any more".into()),
+        }
+    }
+
+    /// Whether a change to an item in Shared with you is put back: the item's own node renamed or
+    /// moved, anything in an item given to view changed, or something moved out of its item.
+    fn shared_puts_back(
+        &self,
+        current: &SyncItem,
+        moves: bool,
+        content: bool,
+        new_parent: Option<&str>,
+    ) -> Result<bool> {
+        if !shared::in_shared_folder(&current.path) {
+            return Ok(false);
+        }
+        let caps = &current.capabilities;
+        if (moves && !caps.rename) || (content && !caps.write) {
+            return Ok(true);
+        }
+        if let Some(parent) = new_parent {
+            // A move stays inside its item: the storage service refuses anything else.
+            let parent_path = match self.state.path_of(parent)? {
+                Some(path) => path,
+                None => return Ok(true),
+            };
+            let items = self.shared_items();
+            let from = items.of_path(&current.path).map(|item| item.node.clone());
+            let to = items.of_path(&parent_path).map(|item| item.node.clone());
+            if from.is_none()
+                || from != to
+                || parent_path.eq_ignore_ascii_case(&format!("/{SHARED_FOLDER_NAME}"))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// A content commit hit `409 conflict`: Otterflo's version stays the item and this
@@ -1460,6 +1691,11 @@ impl Engine {
                 "the drive's root can't be deleted",
             ));
         }
+        if id == SHARED_FOLDER_ID {
+            return Err(SyncError::DeletionRejected {
+                message: "Shared with you stays while something is shared with you".into(),
+            });
+        }
         let node = match self.client.node(id).await {
             Ok(node) => node,
             Err(failure) if failure.status() == Some(404) => {
@@ -1474,6 +1710,12 @@ impl Engine {
             ));
         }
         let current = self.node_item(&node)?;
+        if shared::in_shared_folder(&current.path) && !current.capabilities.delete {
+            // Only its owner deletes a shared item, and nothing in one given to view: it stays.
+            return Err(SyncError::DeletionRejected {
+                message: format!("{} is shared with you, so it stays", current.path),
+            });
+        }
         if current.lock.is_some() {
             // Otterflo's own: the system puts it back. A design goes as a whole, with its own
             // files (contracts/desktop.md, "Marks and locks on the drive").

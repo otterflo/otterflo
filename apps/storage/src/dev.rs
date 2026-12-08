@@ -138,6 +138,8 @@ pub struct TokenSpec {
     pub device: Option<String>,
     /// Share root id (or `"*"`) → actions.
     pub roots: BTreeMap<String, Vec<String>>,
+    /// The `items` claim, as sent: items of private roots shared with the person.
+    pub items: Option<serde_json::Value>,
     pub ttl_secs: u64,
     /// Seconds since the epoch; `None` for now.
     pub issued_at: Option<u64>,
@@ -155,6 +157,7 @@ impl TokenSpec {
             run_id: None,
             device: None,
             roots: [("*".to_string(), all_actions())].into(),
+            items: None,
             ttl_secs: 600,
             issued_at: None,
         }
@@ -184,6 +187,9 @@ impl TokenSpec {
         }
         if let Some(device) = &self.device {
             claims["dev"] = serde_json::json!(device);
+        }
+        if let Some(items) = &self.items {
+            claims["items"] = items.clone();
         }
         claims
     }

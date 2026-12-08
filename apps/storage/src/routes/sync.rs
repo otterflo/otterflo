@@ -261,9 +261,9 @@ pub async fn get_chunk(
         // Only chunks of files the token may read: for `"*"`, files in every root but private
         // ones (contracts/access-token.md, "Private roots").
         let readable = access.grants.roots_with(Action::Read);
-        if readable == RootFilter::Only(Vec::new())
-            || !db::chunk_in_roots(&mut conn, access.workspace_id, &hash, &readable).await?
-        {
+        let in_roots = readable != RootFilter::Only(Vec::new())
+            && db::chunk_in_roots(&mut conn, access.workspace_id, &hash, &readable).await?;
+        if !in_roots && !chunk_in_items(&mut conn, &access, &hash).await? {
             return Err(missing());
         }
         size
@@ -639,4 +639,35 @@ async fn hash_chunks(
         tracing::error!(error = %err, "hashing a committed file failed");
         ApiError::internal()
     })
+}
+
+/// Whether a file the token reads through an item shared with it (`items.rs`) has a version that
+/// uses the chunk. Looks at a bounded number of files: a chunk shared by more files than that in
+/// those roots answers as not found, never as found.
+async fn chunk_in_items(
+    conn: &mut sqlx::PgConnection,
+    access: &Access,
+    hash: &Hash,
+) -> ApiResult<bool> {
+    let mut roots: Vec<uuid::Uuid> = access
+        .grants
+        .items
+        .iter()
+        .filter(|item| item.actions.allows(Action::Read))
+        .map(|item| item.root)
+        .collect();
+    roots.sort();
+    roots.dedup();
+    if roots.is_empty() {
+        return Ok(false);
+    }
+    for file in db::chunk_files_in(conn, access.workspace_id, hash, &roots, 50).await? {
+        if crate::items::reach(conn, &access.grants, &file)
+            .await?
+            .is_some_and(|item| item.allows(Action::Read))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

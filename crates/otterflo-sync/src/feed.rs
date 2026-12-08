@@ -41,6 +41,10 @@ pub enum FeedStatus {
 /// Changes this close together make one signal.
 const DEBOUNCE: Duration = Duration::from_millis(250);
 
+/// The feed doesn't carry changes to items shared with the person (`contracts/person-shares.md`,
+/// "On the Mac"), so while they have some, the listener is told this often to look anyway.
+pub const SHARED_ITEMS_EVERY: Duration = Duration::from_secs(120);
+
 /// A running feed. Dropping it doesn't stop it: call [`FeedHandle::stop`].
 pub struct FeedHandle {
     stop: watch::Sender<bool>,
@@ -168,6 +172,9 @@ async fn session(
     let mut pending = false;
     let deadline = sleep_until(Instant::now() + Duration::from_secs(3600));
     tokio::pin!(deadline);
+    let mut shared_tick =
+        tokio::time::interval_at(Instant::now() + SHARED_ITEMS_EVERY, SHARED_ITEMS_EVERY);
+    shared_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         tokio::select! {
             message = read.next() => match message {
@@ -204,6 +211,11 @@ async fn session(
             _ = &mut deadline, if pending => {
                 pending = false;
                 listener.changes_available();
+            }
+            _ = shared_tick.tick() => {
+                if engine.has_shared_items() {
+                    listener.changes_available();
+                }
             }
             _ = stop.changed() => {
                 let _ = write.send(Message::Close(None)).await;

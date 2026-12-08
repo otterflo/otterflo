@@ -1,3 +1,4 @@
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Fragment, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -48,6 +49,7 @@ import {
   StarOffIcon,
   PencilEdit02Icon,
   Upload01Icon,
+  UserMultipleIcon,
 } from "@otterflo/ui/lib/icons";
 import { formatShortcut, matchesShortcut } from "@otterflo/ui/lib/shortcuts";
 import type { TaskStatus } from "@otterflo/ui/lib/tasks";
@@ -86,6 +88,9 @@ import { useFileActions } from "./use-file-actions";
 import { useCanWrite, useTeamsByRoot } from "./use-teams";
 import { fromChatsStorage, FromChatsRows, MyFilesSquare } from "./from-chats";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, isMyFilesRoot } from "./my-files";
+import { ShareItemDialog } from "./share-item-dialog";
+import { TreeShared } from "./shared-with-you";
+import { sharedByMeQuery, sharedPeopleByNode } from "./shares";
 import { copyToFiles } from "@/features/chats/chat-files";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
@@ -146,6 +151,11 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const general = allRoots.find((root) => byRoot.get(root.id)?.isGeneral) ?? allRoots.find((root) => !isMyFilesRoot(root)) ?? null;
   /** Where a new item or a drop with no folder goes: General for teamspaces, Private itself for Private. */
   const home = scope === "private" ? (roots[0] ?? null) : general;
+  // Private's items shared with people (contracts/person-shares.md): a people icon on their rows, and Share in their menus.
+  const myFilesRootId = allRoots.find(isMyFilesRoot)?.id ?? null;
+  const sharedByMe = useQuery({ ...sharedByMeQuery(workspace.id), enabled: myFilesRootId !== null });
+  const sharedPeople = useMemo(() => sharedPeopleByNode(sharedByMe.data), [sharedByMe.data]);
+  const [sharing, setSharing] = useState<TreeNode | null>(null);
 
   const [focusId, setFocusId] = useState<string | null>(null);
   const [menuNodeId, setMenuNodeId] = useState<string | null>(null);
@@ -605,6 +615,8 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                           <TreeSyncing />
                         ) : showsAgentEdit(row.node, files.kept[row.node.id] ?? null) ? (
                           <TreeAgentDot />
+                        ) : sharedPeople.get(row.node.id)?.length ? (
+                          <TreeShared people={sharedPeople.get(row.node.id)!} />
                         ) : row.node.parentId === null && !canWrite(row.node.id) ? (
                           <TreeReadOnly />
                         ) : fileRole(row.node, state) === "project" ? (
@@ -661,11 +673,14 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                     .catch(() => toast.error("Couldn't copy the link"));
                 }}
                 onDelete={(node) => setConfirmDelete(node)}
+                onShare={myFilesRootId ? (node) => (node.rootId === myFilesRootId && node.id !== myFilesRootId ? () => setSharing(node) : null) : undefined}
               />
             </ContextMenuContent>
           </ContextMenu>
         )}
       </div>
+
+      <ShareItemDialog node={sharing} open={sharing !== null} onOpenChange={(open) => !open && setSharing(null)} />
 
       <input
         ref={uploadInput}
@@ -964,11 +979,14 @@ function ExplorerMenu({
   onDownload,
   onCopyLink,
   onDelete,
+  onShare,
 }: {
   node: TreeNode | null;
   writable: boolean;
   /** "Add to Favorites" or "Remove from Favorites"; null where nothing is starred (team folders). */
   favorite: { starred: boolean; toggle: (starred: boolean) => void } | null;
+  /** Share with people: for an item of the person's own Private only (null elsewhere). */
+  onShare?: (node: TreeNode) => (() => void) | null;
   onOpen: (node: TreeNode) => void;
   onOpenInDesign: (node: TreeNode) => void;
   onNewPage: (node: TreeNode | null) => void;
@@ -1008,6 +1026,7 @@ function ExplorerMenu({
           Copy link
         </DropdownMenuItem>
         <FavoriteMenuItem favorite={favorite} />
+        <ShareMenuItem share={node ? (onShare?.(node) ?? null) : null} />
         <DropdownMenuSeparator />
         <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
           <HugeiconsIcon icon={PencilEdit02Icon} strokeWidth={1.5} />
@@ -1050,6 +1069,7 @@ function ExplorerMenu({
       </DropdownMenuItem>
       {node && !isRoot ? (
         <>
+          <ShareMenuItem share={onShare?.(node) ?? null} />
           <DropdownMenuSeparator />
           <FavoriteMenuItem favorite={favorite} />
           <DropdownMenuItem disabled={!writable} onClick={() => onRename(node)}>
@@ -1075,6 +1095,17 @@ function FavoriteMenuItem({ favorite }: { favorite: { starred: boolean; toggle: 
     <DropdownMenuItem onClick={() => favorite.toggle(favorite.starred)}>
       <HugeiconsIcon icon={favorite.starred ? StarOffIcon : StarIcon} strokeWidth={1.5} />
       {favorite.starred ? "Remove from Favorites" : "Add to Favorites"}
+    </DropdownMenuItem>
+  );
+}
+
+/** "Share…": an item of the person's own Private, with people (contracts/person-shares.md). */
+function ShareMenuItem({ share }: { share: (() => void) | null }) {
+  if (!share) return null;
+  return (
+    <DropdownMenuItem onClick={share}>
+      <HugeiconsIcon icon={UserMultipleIcon} strokeWidth={1.5} />
+      Share…
     </DropdownMenuItem>
   );
 }

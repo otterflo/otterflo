@@ -9,6 +9,8 @@ Otterflo is a shared workspace for a team and its AI agents. Files, tasks and ch
 - [A file and a chat side by side](files-and-chats.md): where the chat and an open file sit, swapping sides, closing either and resizing.
 - [Icons, and designs for tasks](icons-and-designs.md): give anything an icon, and link designs to the tasks they are for.
 - [Connect Claude Code](connect-claude-code.md): let Claude Code and other agents work in your workspace as you, with no key to paste.
+- [Share a private file with people](sharing.md): let a few people view or edit something from your Private.
+- [Plugins in a teamspace](teamspace-plugins.md): one shared account, or each person's own.
 - [The Mac app and drive](mac-app.md): your workspaces in Finder, synced both ways, with your own agents on your Mac.
 - [The runner](runner.md): connect a database on a private network that Otterflo can't reach from the internet.
 

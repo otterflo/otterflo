@@ -15,7 +15,7 @@ use crate::db;
 use crate::error::{ApiError, ApiResult};
 use crate::grep::{self, GrepResult, Mode, Searcher, Start};
 use crate::grep_literals;
-use crate::ops::{self, Caller};
+use crate::ops::Caller;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -84,8 +84,12 @@ pub async fn grep(
     // Where the search starts: a folder (or root) and its path, every readable root, or one file.
     let mut folder: Option<(Uuid, Uuid, String)> = None;
     if let Some(id) = request.under {
-        // 404 when the token can't list the node's root, 403 when it can't read it.
-        let node = ops::node_for(&mut conn, &Caller::token(&access), id, Action::Read).await?;
+        // 404 when the token can't list the node's root, 403 when it can't read it. Roots only:
+        // items shared with the person aren't searched (`contracts/person-shares.md`).
+        let node = db::live_node(&mut conn, access.workspace_id, id)
+            .await?
+            .ok_or_else(ApiError::node_not_found)?;
+        Caller::token(&access).authorize(&node, Action::Read)?;
         let path = db::path_of(&mut conn, node.id).await?;
         if node.is_file() {
             let file = grep::FileRow {
