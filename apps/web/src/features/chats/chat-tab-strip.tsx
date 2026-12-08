@@ -149,8 +149,8 @@ function ChatTab({
   const title = isNew ? "New chat" : (chat?.title ?? (single.isError ? "Chat" : "New chat"));
   return (
     <FileTab
-      // Tabs give way in a narrow column, down to a short name, rather than scroll at once.
-      className="min-w-20 shrink"
+      // Tabs give way in a narrow column, down to about a word of their name, then the strip scrolls.
+      className="min-w-28 shrink"
       active={active}
       icon={
         run ? (
