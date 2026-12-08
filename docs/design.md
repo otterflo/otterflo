@@ -281,7 +281,7 @@ Base UI differs from the Radix-era shadcn:
 
 ## Documents
 
-The page editor (`apps/web/src/features/files/editor/page/page.css`) follows Notion's proportions on a 4px grid, with the block design of Paper "Document components · spec". The text column is at most 720px (about 80 characters).
+The page editor (`apps/web/src/features/files/editor/page/page.css`) follows Notion's proportions on a 4px grid, with the block design of Paper "Document components · spec". The text column is at most 720px (about 80 characters). In a pane narrower than 720px (the 500px file panel beside a chat) the side margins drop to 32px at the left and 24px at the right, so the text takes the room; the block handle shows only its ⋮⋮ there. The page's scroll area is the container for this (`@container/page`).
 
 | Block | Size / line | Weight | Space above / below |
 |---|---|---|---|
@@ -297,6 +297,7 @@ The page editor (`apps/web/src/features/files/editor/page/page.css`) follows Not
 - Callouts: tinted (see "Callouts"), radius 8, padding 10 / 14 / 12, a 16px icon and the label (14/20 semibold) in the callout's color, 4px over the text at the body size.
 - Images: radius 8 and a 1px border; the Markdown title (`![alt](photo.png "Caption")`) shows as the caption, 14/20 muted, 8px under the image. The alt text is for screen readers only.
 - An agent's change waiting for review: see "Agents".
+- Breadcrumbs over a file: when the trail doesn't fit, the middle folders fold into "…", a menu of them, and the team folder, the last folder and the file's name stay readable ("Fernway › … › docs › Launch plan.md"). If even that is too wide, the folders give way before the file's name.
 
 ## Density
 

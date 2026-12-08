@@ -4,10 +4,11 @@ import { FileTab, FileTabDot, FileTabs } from "@otterflo/ui/components/file-tabs
 import { Input } from "@otterflo/ui/components/input";
 import { Switch } from "@otterflo/ui/components/switch";
 import { Tree, TreeAgentDot, TreeRow } from "@otterflo/ui/components/tree";
-import { Add01Icon, ArrowLeft01Icon, ArrowRight01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
+import { Add01Icon, ArrowLeft01Icon, HugeiconsIcon, Search01Icon } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
 import { RunningItemView } from "@/features/runs/running-popover";
 import { Page as DocPage } from "@/features/files/editor/page/dev-gallery";
+import { BreadcrumbView } from "@/features/files/editor/file-bar";
 import { FileIcon, FolderIcon, TeamFolderSquare } from "@/features/files/file-icon";
 import { Board as HomeBoard, HomeGalleryProviders } from "@/features/files/home/dev-gallery";
 import { SETTINGS_NAV, SETTINGS_NAV_ROW } from "@/features/settings/settings-layout";
@@ -15,6 +16,7 @@ import { SettingsCard, SettingsPage, SettingsRow, SettingsSection } from "@/feat
 import { ActivityBar } from "@/shell/activity-bar";
 import { HelpMenu } from "@/shell/help-menu";
 import { activities } from "@/shell/registry";
+import type { TreeNode } from "@/lib/tree/tree-state";
 
 /*
  * Development only (`/dev/shell?view=home|doc|split|settings&theme=light|dark`): the shell at
@@ -74,24 +76,41 @@ function SidePanel() {
   );
 }
 
+const folderNode = (id: string, name: string, parentId: string | null): TreeNode => ({
+  id,
+  parentId,
+  rootId: "r-fern",
+  kind: "folder",
+  name,
+  path: "",
+  updatedAt: "2026-12-08T09:00:00Z",
+  updatedBy: { userId: "u-alex", name: "Alex Morgan", agent: null, runId: null },
+});
+
+/** Fernway › Projects › Spring launch › docs › Launch plan.md: long enough to fold in a narrow pane. */
+const CHAIN: TreeNode[] = [
+  folderNode("r-fern", "Fernway", null),
+  folderNode("f-projects", "Projects", "r-fern"),
+  folderNode("f-spring", "Spring launch", "f-projects"),
+  folderNode("f-docs", "docs", "f-spring"),
+];
+
 function Breadcrumbs() {
   return (
-    <div className="flex h-8 shrink-0 items-center gap-1.5 px-4">
-      <TeamFolderSquare team={{ color: "magenta", icon: "design" }} size={14} />
-      {["Hearth & Co.", "Holiday drop", "Docs"].map((part) => (
-        <span key={part} className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-xs text-muted-foreground">{part}</span>
-          <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
-        </span>
-      ))}
-      <span className="truncate text-xs font-medium text-foreground">Holiday drop brief</span>
-      <div className="ml-auto flex shrink-0 items-center gap-2">
-        <span className="text-xs text-muted-foreground">Saved</span>
-        <Button size="sm" variant="outline">
-          Share
-        </Button>
-      </div>
-    </div>
+    <BreadcrumbView
+      chain={CHAIN}
+      team={{ color: "orange", icon: "megaphone" }}
+      name="Launch plan.md"
+      className="pr-3 pl-4"
+      trailing={
+        <>
+          <span className="text-xs text-muted-foreground">Saved</span>
+          <Button size="sm" variant="outline">
+            Share
+          </Button>
+        </>
+      }
+    />
   );
 }
 
