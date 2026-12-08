@@ -66,7 +66,7 @@ export function registerWorkspaceMapTools(server: McpServer, tools: Record<strin
       description:
         'One folder in full, as JSON: its team, files by type, size, last change, its whole note (AGENTS.md or README.md), ' +
         'key files, mounted databases, and its folders one level down.',
-      inputSchema: { path: path.describe('The folder, such as /Marketing/projects/Spring launch') },
+      inputSchema: { path: path.describe('The folder, such as /Marketing/Projects/Spring launch') },
       annotations: { readOnlyHint: true, openWorldHint: false },
     },
     (args) => runTool(open, async (map) => ({ content: [{ type: 'text', text: JSON.stringify(await map.describe(args), null, 2) }] })),

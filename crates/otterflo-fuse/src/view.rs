@@ -325,6 +325,32 @@ impl Tree {
             .copied()
     }
 
+    /// The entry `name` in `parent`, as a path names it: [`Tree::child`], or for `tasks` and
+    /// `projects` in any case, the folder of that name in another case. The workspace's own
+    /// folders were `tasks` and `projects` before 2026-12-08 and are `Tasks` and `Projects`
+    /// now (`contracts/tasks-api.md`, "Capitalized folders"): an agent that writes
+    /// `/Marketing/tasks/x.md` from memory lands in `Tasks`, and never makes a second folder
+    /// beside it. Every other name compares exactly, as on Linux.
+    fn entry_child(&self, parent: Ino, name: &str) -> Option<Ino> {
+        if let Some(ino) = self.child(parent, name) {
+            return Some(ino);
+        }
+        if !is_fixed_folder_name(name) {
+            return None;
+        }
+        let lower = name.to_lowercase();
+        let dir = self.inodes.get(&parent)?.dir.as_ref()?;
+        dir.children
+            .iter()
+            .filter(|(other, _)| other.to_lowercase() == lower)
+            .map(|(_, ino)| *ino)
+            .find(|ino| {
+                self.inodes
+                    .get(ino)
+                    .is_some_and(|inode| inode.kind == Kind::Dir)
+            })
+    }
+
     /// The view path of an inode in the view (`None` once it is out of it).
     pub fn path_of(&self, ino: Ino) -> Option<String> {
         let mut names = Vec::new();
@@ -870,7 +896,7 @@ impl View {
         self.ensure_listed(parent).await?;
         let (ino, root) = {
             let tree = self.tree();
-            let ino = tree.child(parent, name).ok_or(ViewError::NotFound)?;
+            let ino = tree.entry_child(parent, name).ok_or(ViewError::NotFound)?;
             (ino, tree.get(ino)?.root.clone())
         };
         // A team folder looked up from the root shows only its name, as the run's map does: it
@@ -1342,7 +1368,7 @@ impl View {
             .path_of(parent)
             .map(|folder| join_path(&folder, name));
         self.scoped(path)?;
-        if self.tree().child(parent, name).is_some() {
+        if self.tree().entry_child(parent, name).is_some() {
             return Err(ViewError::Exists);
         }
         Ok(origin)
@@ -1496,7 +1522,9 @@ impl View {
             return self.local_child(&mut tree, parent, name);
         }
         self.ensure_listed(parent).await?;
-        self.tree().child(parent, name).ok_or(ViewError::NotFound)
+        self.tree()
+            .entry_child(parent, name)
+            .ok_or(ViewError::NotFound)
     }
 
     /// Refuses changes to virtual files and repo folders' mount points, and changes the token
@@ -1809,7 +1837,7 @@ impl View {
     fn find(&self, tree: &Tree, path: &str) -> Option<Ino> {
         let mut at = ROOT_INO;
         for name in path.split('/').filter(|s| !s.is_empty()) {
-            at = tree.child(at, name)?;
+            at = tree.entry_child(at, name)?;
         }
         Some(at)
     }
@@ -1890,6 +1918,12 @@ impl View {
         }
         Ok((self.resolve(parent_path).await?, name.to_string()))
     }
+}
+
+/// `Tasks` and `Projects`, in any case: the workspace's own folders, which a path finds in either
+/// case (`Tree::entry_child`).
+pub(crate) fn is_fixed_folder_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("tasks") || name.eq_ignore_ascii_case("projects")
 }
 
 /// `name` in the view folder `folder`.

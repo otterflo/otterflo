@@ -95,7 +95,7 @@ Each team folder shows a small rounded square with its color as a gradient (`lin
 
 ### File icons
 
-Folders and files look different at a glance, as in a code editor. A folder is blue with a light fill (`--folder`, `--folder-fill`); a project's folder, a repo's folder and a `tasks` folder take the same blue, and only the folder outline fills. Each file kind has its own color, which wins over the color around it: sheets green, PDFs red, images, video and audio pink, code teal, designs violet. Pages, text and other files stay gray. In a tree's selected row the icons take the selection's color, and a folder fills with its tint. `FileIcon`, `FolderIcon`, `DesignIcon` and `NodeIcon` draw this; `fileIconColor` says each kind's color.
+Folders and files look different at a glance, as in a code editor. A folder is blue with a light fill (`--folder`, `--folder-fill`); a project's folder, a repo's folder and a `Tasks` folder take the same blue, and only the folder outline fills. Each file kind has its own color, which wins over the color around it: sheets green, PDFs red, images, video and audio pink, code teal, designs violet. Pages, text and other files stay gray. In a tree's selected row the icons take the selection's color, and a folder fills with its tint. `FileIcon`, `FolderIcon`, `DesignIcon` and `NodeIcon` draw this; `fileIconColor` says each kind's color.
 
 | Token | Light | Dark |
 |---|---|---|

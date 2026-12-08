@@ -1,5 +1,5 @@
-// My files and From chats (contracts/product-api.md, "My files and From chats"): each person's own
-// private root, named "My files", that only their signed-in session's token names (never "*", never
+// Private and From chats (contracts/product-api.md, "Private and From chats"): each person's own
+// private root, named "Private" ("My files" before 2026-12-08), that only their signed-in session's token names (never "*", never
 // an API key); the view of the chats' files they read; and runs that reach My files only when
 // their person chooses, with what they touched hidden from a shared chat's other readers.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -70,7 +70,7 @@ describe('My files and From chats (e2e)', () => {
     // Again: the same root.
     expect((await sessionToken(alex)).myFilesRootId).toBe(first.myFilesRootId);
     const notes = await upload(first.token, first.myFilesRootId, 'notes.md', '# Alex only');
-    expect(notes.path).toBe('/My files/notes.md');
+    expect(notes.path).toBe('/Private/notes.md');
 
     // Sam's is another root with the same name; each path is its person's own.
     const samToken = await sessionToken(sam);
@@ -80,8 +80,12 @@ describe('My files and From chats (e2e)', () => {
       [first.token, first.myFilesRootId],
       [samToken.token, samToken.myFilesRootId],
     ]) {
-      const found = (await (await store(token, `/v1/resolve?path=${encodeURIComponent('/My files/notes.md')}`)).json()) as Json;
-      expect(found.rootId).toBe(root);
+      // By its name, and by its old one.
+      for (const path of ['/Private/notes.md', '/My files/notes.md']) {
+        const found = (await (await store(token, `/v1/resolve?path=${encodeURIComponent(path)}`)).json()) as Json;
+        expect(found.rootId).toBe(root);
+        expect(found.path).toBe('/Private/notes.md');
+      }
     }
 
     // An admin opens every team folder, never someone's My files: not with "*", not in the tree.
@@ -96,12 +100,42 @@ describe('My files and From chats (e2e)', () => {
     expect(Object.keys(claimsOf(keyed.body.token).roots)).toEqual(['*']);
   });
 
-  it('keeps "My files" and "From chats" from team names', async () => {
-    for (const name of ['My files', 'my FILES', 'From chats']) {
-      await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color: 'indigo' }).expect(400);
+  it('keeps "Private", "My files", "From chats", "Favorites" and "Shared with you" from team names', async () => {
+    for (const name of ['Private', 'PRIVATE', 'My files', 'my FILES', 'From chats', 'Favorites', 'favorites', 'Shared with you']) {
+      const refused = await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name, color: 'indigo' }).expect(400);
+      expect(refused.body.error.message).toBe("That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.");
     }
     const team = (await alex.agent.post(`/v1/workspaces/${ws}/teams`).send({ name: 'Design', color: 'indigo' }).expect(201)).body as Json;
     await alex.agent.patch(`/v1/workspaces/${ws}/teams/${team.id}`).send({ name: 'From Chats' }).expect(400);
+    await alex.agent.patch(`/v1/workspaces/${ws}/teams/${team.id}`).send({ name: 'Shared With You' }).expect(400);
+  });
+
+  it('renames a person root from before, "My files", to "Private" at their next session token, once', async () => {
+    const { myFilesRootId } = await sessionToken(sam);
+    // As it was made before 2026-12-08.
+    t.storage.nodes.get(myFilesRootId)!.name = 'My files';
+    await t.db.query(`UPDATE person_roots SET named_private_at = NULL WHERE workspace_id = $1 AND user_id = $2`, [ws, sam.userId]);
+    const again = await sessionToken(sam);
+    expect(again.myFilesRootId).toBe(myFilesRootId);
+    expect(t.storage.nodes.get(myFilesRootId)!.name).toBe('Private');
+    const row = (await t.db.query(`SELECT named_private_at FROM person_roots WHERE workspace_id = $1 AND user_id = $2`, [ws, sam.userId])).rows[0];
+    expect(row.named_private_at).not.toBeNull();
+  });
+
+  it('keeps "My files" for everyone\'s own in a workspace whose team folder took "Private" before', async () => {
+    const other = (await t.createWorkspace(alex.agent, 'Acme Old')).id;
+    // A team from before the name was kept, made straight in the database and the storage service.
+    const general = ((await alex.agent.get(`/v1/workspaces/${other}/teams`).expect(200)).body as Json[]).find((team) => team.isGeneral)!;
+    const rootId = crypto.randomUUID();
+    t.storage.nodes.set(rootId, { ...t.storage.nodes.get(general.rootId)!, id: rootId, rootId, name: 'Private', versions: [] });
+    await t.db.query(
+      `INSERT INTO teams (id, workspace_id, name, key, color, icon, root_id, is_general) SELECT gen_random_uuid(), workspace_id, 'Private', 'PRV', color, icon, $2, false FROM teams WHERE id = $1`,
+      [general.id, rootId],
+    );
+    const mine = (await alex.agent.post(`/v1/workspaces/${other}/storage-token`).expect(200)).body as Json;
+    expect(t.storage.nodes.get(mine.myFilesRootId)!.name).toBe('My files');
+    const row = (await t.db.query(`SELECT named_private_at FROM person_roots WHERE workspace_id = $1 AND user_id = $2`, [other, alex.userId])).rows[0];
+    expect(row.named_private_at).toBeNull();
   });
 
   it("lists the chats with files a person reads, with a token that reads them and never writes, as the chats' access goes", async () => {
@@ -151,7 +185,7 @@ describe('My files and From chats (e2e)', () => {
     const chosen = (await alex.agent.post(`/v1/chats/${plain.id}/messages`).send({ content: 'Check my notes', agent: { id: 'otterflo', myFiles: true } }).expect(201)).body
       .runId as string;
     const ctx = (await (await internal(chosen, '/context', 'GET')).json()) as Json;
-    expect(ctx.instruction).toContain('/My files');
+    expect(ctx.instruction).toContain('/Private');
     expect(claimsOf(await runToken(chosen)).roots[myFilesRootId]).toEqual(['list', 'read']);
     await finish(chosen);
 
@@ -172,7 +206,7 @@ describe('My files and From chats (e2e)', () => {
     expect(sent.body.attachments).toEqual([{ nodeId: plan.id, myFile: { name: 'salary plan.md', size: 8, mediaType: 'text/markdown' } }]);
     const runId = sent.body.runId as string;
     const context = (await (await internal(runId, '/context', 'GET')).json()) as Json;
-    expect(context.instruction).toContain('Attached: /My files/salary plan.md');
+    expect(context.instruction).toContain('Attached: /Private/salary plan.md');
     expect(claimsOf(await runToken(runId)).roots[myFilesRootId]).toEqual(['list', 'read']);
     await emit(runId, 'run.started', {});
     await emit(runId, 'message.completed', { text: 'Raises are 4%.' });

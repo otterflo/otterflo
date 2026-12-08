@@ -22,7 +22,7 @@ const INSTALLATION = String(800_000 + Math.floor(Math.random() * 100_000));
 const PUBLIC_PROXY = 'https://git.acme.example';
 const LOCAL_MODEL = { provider: 'openai-compatible', id: 'local-model' };
 const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
-const REPO_PATH = '/Engineering/projects/app';
+const REPO_PATH = '/Engineering/Projects/app';
 const LEAD_BRANCH = 'otterflo/ENG-1-rebuild-the-pricing-page';
 
 describe('the agents a run starts, in its repos (e2e)', () => {

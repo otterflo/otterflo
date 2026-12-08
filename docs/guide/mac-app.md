@@ -44,7 +44,7 @@ Right-click a file or folder for:
 | **Remove download** | Frees the space. It stays in Otterflo |
 | **Copy Otterflo link** | Copies its link |
 
-A team's `tasks` and `projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
+Beside your team folders, **Private** holds your own files: only you see it (it was called My files before December 2026). A team's `Tasks` and `Projects` folders, and designs, carry Otterflo's glyph. Those two folders can't be renamed or deleted from Finder, though what's in them can. A file you delete in Finder can be restored from its history in Otterflo. A GitHub repo folder is a clone made by your own git in `~/Otterflo/.repos`, linked at its place in the drive.
 
 ## A workspace folder instead
 

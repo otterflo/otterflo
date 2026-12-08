@@ -8,6 +8,8 @@ import { ProjectIndexRow } from './entities/project-index-row.entity.js';
 import { ProjectsController } from './controllers/projects.controller.js';
 import { ProjectsService } from './services/projects.service.js';
 import { ProjectsFolderMoveService } from './services/projects-folder-move.service.js';
+import { FolderCaseRenameService } from './services/folder-case-rename.service.js';
+import { FolderCaseRename } from './entities/folder-case-rename.entity.js';
 import { FolderMovesService } from './services/folder-moves.service.js';
 import { MyFilesDesignsService } from './services/my-files-designs.service.js';
 import { TeamsModule } from '../teams/teams.module.js';
@@ -32,10 +34,11 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
  * for boards (fed by storage change events on the consumer group `api-tasks`), comments, the
  * task tools of the MCP server, and the one-time move of projects made before the projects folder
  * into it (ProjectsFolderMoveService), which renames designs made before too, and the same rename
- * of designs in a person's own My files, as them (MyFilesDesignsService).
+ * of designs in a person's own files, as them (MyFilesDesignsService); then the one-time rename of
+ * `Tasks` and `Projects` folders to `Tasks` and `Projects` (FolderCaseRenameService).
  */
 @Module({
-  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
+  imports: [TypeOrmModule.forFeature([TaskIndexRow, ProjectIndexRow, ProjectFolderMove, FolderCaseRename, MyFilesDesignRename, TaskComment, User]), WorkspacesModule, TeamsModule, TokensModule, SearchIndexModule, RunLocationsModule],
   controllers: [ProjectsController, TasksController],
   providers: [
     TaskStorageService,
@@ -44,6 +47,7 @@ import { RunLocationsModule } from '../run-locations/run-locations.module.js';
     TaskIndexConsumer,
     ProjectsService,
     ProjectsFolderMoveService,
+    FolderCaseRenameService,
     FolderMovesService,
     MyFilesDesignsService,
     TasksService,

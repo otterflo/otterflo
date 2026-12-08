@@ -317,7 +317,7 @@ export class MockStorage {
     const existing = this.nodes.get(rootId);
     if (existing) return [200, this.view(existing)];
     const name = checkRootName(body.name, isPrivateRoot(rootId));
-    // Private roots' names needn't be unique: every person's own is "My files".
+    // Private roots' names needn't be unique: every person's own is "Private".
     if (!isPrivateRoot(rootId) && this.roots(workspaceId).some((r) => !isPrivateRoot(r.id) && r.name.toLowerCase() === name.toLowerCase())) {
       throw new HttpError(409, 'name_taken', 'A root with that name exists');
     }
@@ -420,9 +420,13 @@ export class MockStorage {
     const segments = path.split('/').filter(Boolean);
     let current: MockNode | undefined;
     for (const segment of segments) {
-      current = this.visible(access).find(
-        (n) => n.parentId === (current?.id ?? null) && n.name.toLowerCase() === segment.toLowerCase(),
-      );
+      const parentId: string | null = current?.id ?? null;
+      current = this.visible(access).find((n) => n.parentId === parentId && n.name.toLowerCase() === segment.toLowerCase());
+      // A person's own root by its other name: "My files" (before 2026-12-08) and "Private", as names.rs's private_alias.
+      const alias = parentId === null ? privateAlias(segment) : null;
+      if (!current && alias) {
+        current = this.visible(access).find((n) => n.parentId === null && isPrivateRoot(n.id) && n.name.toLowerCase() === alias.toLowerCase());
+      }
       if (!current) throw new HttpError(404, 'not_found', `Nothing at ${path}`);
     }
     if (!current) throw new HttpError(404, 'not_found', 'The workspace root is not a node');
@@ -736,11 +740,17 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 /** A private root's id is a version-8 UUID, as the storage service tells them apart. */
-/** A share root's name: a team folder can't take "My files" or "From chats", as the storage service's names.rs. */
+/** The other name of a person's own root, for a path's first name: "Private" for "My files" and back. */
+function privateAlias(name: string): string | null {
+  const key = name.toLowerCase();
+  return key === 'my files' ? 'Private' : key === 'private' ? 'My files' : null;
+}
+
+/** A share root's name: a team folder can't take "Private", "My files", "From chats", "Favorites" or "Shared with you", as the storage service's names.rs. */
 function checkRootName(value: unknown, isPrivate: boolean): string {
   const name = checkName(value);
-  if (!isPrivate && ['my files', 'from chats'].includes(name.toLowerCase())) {
-    throw new HttpError(400, 'invalid', "That name is kept for everyone's own files.");
+  if (!isPrivate && ['private', 'my files', 'from chats', 'favorites', 'shared with you'].includes(name.toLowerCase())) {
+    throw new HttpError(400, 'invalid', "That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.");
   }
   return name;
 }

@@ -248,8 +248,11 @@ impl Mirror {
         &self.engine
     }
 
+    /// Where a storage path is in this folder: its team folder by the name the Mac shows
+    /// ([`crate::names::local_top_path`]: `Favorites (team)` for a team named `Favorites`).
     fn local(&self, path: &str) -> PathBuf {
-        self.root.join(path.trim_start_matches('/'))
+        self.root
+            .join(crate::names::local_top_path(path).trim_start_matches('/'))
     }
 
     fn stat(&self, path: &str) -> Option<Local> {
@@ -745,13 +748,17 @@ impl Mirror {
             if item.path != held_path {
                 let from = self.local(&held_path);
                 let to = self.local(&item.path);
-                if from.symlink_metadata().is_ok() && to.symlink_metadata().is_err() {
+                // A rename that only changes letter case (`tasks` to `Tasks`): on a disk that
+                // ignores case, `to` is `from` itself, and the rename still goes ahead.
+                if from.symlink_metadata().is_ok()
+                    && (to.symlink_metadata().is_err() || same_entry(&from, &to))
+                {
                     modes::open_for_writes(&self.root, &from);
                     modes::open_for_writes(&self.root, &to);
                     if let Some(parent) = to.parent() {
                         std::fs::create_dir_all(parent)?;
                     }
-                    std::fs::rename(&from, &to)?;
+                    rename_entry(&from, &to)?;
                     report
                         .moved_local
                         .push((held_path.clone(), item.path.clone()));
@@ -1426,13 +1433,57 @@ impl Look for FolderLook {
 }
 
 /// `/Marketing/plan.md` for `<root>/Marketing/plan.md`; none outside the root or not UTF-8.
+/// Whether `from` and `to` differ only in letter case and open the same entry: a disk that
+/// ignores case (APFS, as most Macs have it) sees one name where Otterflo renamed it.
+fn same_entry(from: &Path, to: &Path) -> bool {
+    let (Some(a), Some(b)) = (from.to_str(), to.to_str()) else {
+        return false;
+    };
+    if a == b || a.to_lowercase() != b.to_lowercase() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (from.symlink_metadata(), to.symlink_metadata()) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        false
+    }
+}
+
+/// Renames `from` to `to`. A rename only in letter case on a disk that ignores case goes in two
+/// steps, through a hidden name beside it, so the new spelling is what the folder shows; a
+/// second step that fails puts the old name back.
+fn rename_entry(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !same_entry(from, to) {
+        return std::fs::rename(from, to);
+    }
+    let name = to
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = from.with_file_name(format!(".{name}.otterflo-case-{}", std::process::id()));
+    std::fs::rename(from, &temp)?;
+    std::fs::rename(&temp, to).inspect_err(|_| {
+        let _ = std::fs::rename(&temp, from);
+    })
+}
+
 fn storage_path(root: &Path, path: &Path) -> Option<String> {
     let inside = path.strip_prefix(root).ok()?;
     let parts: Vec<&str> = inside
         .components()
         .map(|part| part.as_os_str().to_str())
         .collect::<Option<_>>()?;
-    (!parts.is_empty()).then(|| format!("/{}", parts.join("/")))
+    if parts.is_empty() {
+        return None;
+    }
+    crate::names::storage_top_path(&format!("/{}", parts.join("/")))
 }
 
 fn folder_row(id: &str, path: &str) -> Held {
@@ -1543,7 +1594,16 @@ fn scan_with(
             if prefix.is_empty() && name == WORK_DIR {
                 continue;
             }
-            let path = format!("{prefix}/{name}");
+            // At the top, a team folder by its storage name (`Favorites (team)` is the team
+            // `Favorites`); Otterflo's own folders there (`Favorites`) are never synced.
+            let path = if prefix.is_empty() {
+                match crate::names::storage_top_name(&name) {
+                    Some(top) => format!("/{top}"),
+                    None => continue,
+                }
+            } else {
+                format!("{prefix}/{name}")
+            };
             if is_never_synced_name(&name) || is_never_synced(&path) {
                 continue;
             }
@@ -1566,6 +1626,64 @@ fn scan_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_team_named_like_otterflos_own_folders_is_its_suffixed_folder_here() {
+        let root = crate::test_dir().join(format!(
+            "otterflo-sync-kept-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        // The team "Favorites" shows as "Favorites (team)"; "Favorites" itself is Otterflo's
+        // links folder, which never syncs.
+        for dir in ["Favorites (team)/notes", "Favorites", "Marketing"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+        }
+        std::fs::write(root.join("Favorites (team)/notes/plan.md"), b"x").unwrap();
+        std::fs::write(root.join("Favorites/link.md"), b"x").unwrap();
+        let mut skipped = Vec::new();
+        let found = scan(&root, &mut skipped).unwrap();
+        let mut paths: Vec<&str> = found.keys().map(String::as_str).collect();
+        paths.sort();
+        assert_eq!(
+            paths,
+            [
+                "/Favorites",
+                "/Favorites/notes",
+                "/Favorites/notes/plan.md",
+                "/Marketing"
+            ]
+        );
+        assert_eq!(
+            storage_path(&root, &root.join("Favorites (team)/notes/plan.md")).as_deref(),
+            Some("/Favorites/notes/plan.md")
+        );
+        assert_eq!(storage_path(&root, &root.join("Favorites/link.md")), None);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_rename_only_in_letter_case_takes_on_any_disk() {
+        let root = crate::test_dir().join(format!(
+            "otterflo-sync-case-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(root.join("Marketing/tasks")).unwrap();
+        std::fs::write(root.join("Marketing/tasks/MKT-1 Plan.md"), b"x").unwrap();
+        let (from, to) = (root.join("Marketing/tasks"), root.join("Marketing/Tasks"));
+        rename_entry(&from, &to).unwrap();
+        let names: Vec<String> = std::fs::read_dir(root.join("Marketing"))
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["Tasks"]);
+        assert!(root.join("Marketing/Tasks/MKT-1 Plan.md").is_file());
+        // Two different names are never the same entry.
+        assert!(!same_entry(
+            &root.join("Marketing/Tasks"),
+            &root.join("Marketing/Todo")
+        ));
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn paths() {

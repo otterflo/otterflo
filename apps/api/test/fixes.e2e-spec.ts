@@ -81,7 +81,7 @@ describe('Fix with agent (e2e)', () => {
     await t?.close();
   });
 
-  const PATH = '/Marketing/tasks/MKT-1 Draft launch emails.md';
+  const PATH = '/Marketing/Tasks/MKT-1 Draft launch emails.md';
   const BROKEN = '---\nid: MKT-1\ntitle: Draft launch emails\nstatus: doing!\npriority: high\n---\n\nThree emails.\n';
   let runId: string;
 
@@ -150,7 +150,7 @@ describe('Fix with agent (e2e)', () => {
         const tools = (await client.listTools()).tools.map((tool) => tool.name);
         expect(tools).toEqual(expect.arrayContaining(['read_file', 'write_file']));
         for (const off of ['post_message', 'create_task', 'update_task', 'query_source']) expect(tools).not.toContain(off);
-        for (const path of ['/Marketing/tasks/MKT-2.md', '/Marketing/notes.md', '/Marketing/tasks']) {
+        for (const path of ['/Marketing/Tasks/MKT-2.md', '/Marketing/notes.md', '/Marketing/Tasks']) {
           const refused = (await client.callTool({ name: 'write_file', arguments: { path, content: 'Injected.' } })) as ToolResult;
           expect(refused.isError, path).toBe(true);
           expect(refused.content[0]!.text, path).toBe(`This run can only change ${PATH}.`);
@@ -195,7 +195,7 @@ describe('Fix with agent (e2e)', () => {
       });
       expect((await fix(alex, PATH).expect(400)).body.error.message).toBe(`${PATH} reads cleanly: there is nothing for Otterflo to fix.`);
       await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'Clean task' }).expect(201);
-      await fix(alex, '/Marketing/tasks/MKT-2 Clean task.md').expect(400);
+      await fix(alex, '/Marketing/Tasks/MKT-2 Clean task.md').expect(400);
     });
 
     it('ends a run that could not fix the file with its one sentence, and changes nothing', async () => {
@@ -212,11 +212,11 @@ describe('Fix with agent (e2e)', () => {
     it("answers 404 to a member who can't see the file, and to someone outside the workspace", async () => {
       await fix(sam, PATH).expect(404);
       await fix(robin, PATH).expect(404);
-      await fix(alex, '/Marketing/tasks/Nothing here.md').expect(404);
+      await fix(alex, '/Marketing/Tasks/Nothing here.md').expect(404);
     });
 
     it('answers 400 for a folder and for a file Otterflo reads as it is', async () => {
-      await fix(alex, '/Marketing/tasks').expect(400);
+      await fix(alex, '/Marketing/Tasks').expect(400);
       await alex.agent.post(`/v1/workspaces/${ws}/storage-token`).expect(200);
       const folder = nodeAt('/Marketing')!;
       await storage('POST', `/v1/files?parentId=${folder.id}&name=notes.md`, '# Notes\n');
@@ -239,7 +239,7 @@ describe('Fix with agent (e2e)', () => {
     it("fixes a project.md whose status can't be read", async () => {
       await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201);
       // Projects live in the team's projects/ folder (contracts/tasks-api.md, "The projects folder").
-      const path = '/Marketing/projects/Spring launch/project.md';
+      const path = '/Marketing/Projects/Spring launch/project.md';
       await saveByHand(path, '---\nname: Spring launch\nstatus: sometime\n---\n');
       // A workspace that lets runs go only to Ask before changes: the fix runs in it, and its one
       // save still makes no card, since the button was the ask.

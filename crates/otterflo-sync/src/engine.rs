@@ -399,7 +399,12 @@ impl Engine {
                 .parent_id
                 .clone()
                 .unwrap_or_else(|| ROOT_ITEM_ID.into()),
-            name: stored.name.clone(),
+            // A team folder named like Otterflo's own folders at the top shows as `<name> (team)`.
+            name: if team {
+                crate::names::local_top_name(&stored.name)
+            } else {
+                stored.name.clone()
+            },
             kind: stored.kind,
             path,
             size: if folder { 0 } else { stored.size.unwrap_or(0) },

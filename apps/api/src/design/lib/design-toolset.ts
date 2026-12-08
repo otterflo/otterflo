@@ -203,7 +203,7 @@ export class DesignToolset {
     const path = cleanPath(input.path);
     await this.canWrite(path);
     const segments = path.split('/').filter(Boolean);
-    if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/projects/Spring launch/Social posts.');
+    if (segments.length < 2) throw new DesignError(400, 'Give the path of the new design inside a team folder, such as /Marketing/Projects/Spring launch/Social posts.');
     const name = segments.pop()!;
     const made = await this.files.createDesign({ folder: `/${segments.join('/')}`, name, template: input.template ?? null, createFolders: true });
     return {

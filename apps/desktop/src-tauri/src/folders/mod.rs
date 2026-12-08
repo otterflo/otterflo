@@ -506,11 +506,11 @@ struct DiskLook(PathBuf);
 
 impl otterflo_sync::folder_rules::Look for DiskLook {
     fn exists(&self, path: &str) -> bool {
-        self.0.join(path.trim_start_matches('/')).symlink_metadata().is_ok()
+        self.0.join(otterflo_sync::names::local_top_path(path).trim_start_matches('/')).symlink_metadata().is_ok()
     }
 
     fn gitignore(&self, folder: &str) -> Option<String> {
-        let file = self.0.join(folder.trim_start_matches('/')).join(".gitignore");
+        let file = self.0.join(otterflo_sync::names::local_top_path(folder).trim_start_matches('/')).join(".gitignore");
         let meta = file.metadata().ok()?;
         (meta.is_file() && meta.len() <= 1024 * 1024).then(|| std::fs::read_to_string(file).ok()).flatten()
     }

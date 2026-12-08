@@ -13,7 +13,7 @@ type Person = Awaited<ReturnType<TestApp['signUp']>>;
 type Json = Record<string, any>;
 
 const ZERO = { inputTokens: 0, outputTokens: 0, costCents: 0 };
-const FIX_PATH = '/Marketing/tasks/MKT-2 Plan the webinar.md';
+const FIX_PATH = '/Marketing/Tasks/MKT-2 Plan the webinar.md';
 
 describe('the runs at work a person can open (e2e)', () => {
   let t: TestApp;

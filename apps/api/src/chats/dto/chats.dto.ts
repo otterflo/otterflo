@@ -232,7 +232,7 @@ export class ChatDto {
 }
 
 export class ChatLeadDto {
-  @ApiProperty({ type: String, nullable: true, example: '/My files/plans/Spring launch (4c1f0a2e-6b1d-4f3a-9e2b-7c8d9e0f1a2b).md', description: "Its plan file, the chat's own (named by its id), once its lead wrote it." })
+  @ApiProperty({ type: String, nullable: true, example: '/Private/plans/Spring launch (4c1f0a2e-6b1d-4f3a-9e2b-7c8d9e0f1a2b).md', description: "Its plan file, the chat's own (named by its id), once its lead wrote it." })
   plan: string | null;
 
   @ApiProperty({ example: 2, description: 'Agents its runs started that are going now.' })

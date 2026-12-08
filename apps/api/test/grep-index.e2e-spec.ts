@@ -248,7 +248,7 @@ describe('grep_files with the index (e2e)', () => {
     await upload(marketing.rootId, 'brief.md', 'Campaign brief: keep the budget small.\n');
     const task = (await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: general.id, title: 'Budget sign-off', description: 'Check the totals.\n\n' }).expect(201)).body;
     const taskNode = ((await (await fetch(`${storageUrl}/v1/tree`, { headers: { authorization: `Bearer ${await tokenOf(alex)}` } })).json()) as Json).nodes.find(
-      (node: Json) => node.kind === 'file' && node.path.includes(`/tasks/${task.id}`),
+      (node: Json) => node.kind === 'file' && node.path.includes(`/Tasks/${task.id}`),
     );
     ids.set('task', taskNode.id);
 

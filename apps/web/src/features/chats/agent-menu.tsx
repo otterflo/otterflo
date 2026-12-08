@@ -75,7 +75,7 @@ export function AgentMenu({
   onOpenChange?: (open: boolean) => void;
   disabled?: boolean;
   /**
-   * "Use My files" (contracts/product-api.md, "Runs and My files"): let this chat's runs read the
+   * "Use Private files" (contracts/product-api.md, "Runs and Private"): let this chat's runs read the
    * person's own files, read-only. Left out where runs can't (no My files yet).
    */
   myFiles?: { on: boolean; onChange: (on: boolean) => void } | null;
@@ -211,7 +211,7 @@ export function AgentMenu({
                 <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.5} />
               </span>
               <span className="flex min-w-0 flex-col">
-                <span>Use My files</span>
+                <span>Use Private files</span>
                 <span className="text-xs text-muted-foreground">The agent can read your own files. Only you see them.</span>
               </span>
             </DropdownMenuCheckboxItem>

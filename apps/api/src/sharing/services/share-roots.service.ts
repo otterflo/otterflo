@@ -5,7 +5,7 @@ import { isUuid } from '../../common/lib/ids.js';
 import { TasksService } from '../../tasks/services/tasks.service.js';
 import { primaryRole } from '../../workspaces/services/workspace-access.service.js';
 import { chatFilesRootName } from '../../chats/lib/chat-files.js';
-import { MY_FILES } from '../../my-files/lib/my-files.js';
+import { MY_FILES, OLD_MY_FILES } from '../../my-files/lib/my-files.js';
 import {
   type ChatFilesRoot,
   folderKey,
@@ -222,14 +222,19 @@ export class ShareRootsService {
   ): Promise<StepRoots> {
     const places = stepPlaces(tool, input);
     // The run's chat's own files count as a folder of their own (a private root), and so does its
-    // person's My files when they let the run reach it (`/My files/…`).
+    // person's own files when they let the run reach it (`/Private/…`, or `/My files/…` from before).
     const files = !places.everywhere && places.paths.length ? await this.chatFiles(run.chatId) : null;
     const mine = await this.myFilesOfRun(run);
     const ownTeams: readonly TeamRoot[] = await this.teams(run.workspaceId);
     const teams: readonly TeamRoot[] = [
       ...ownTeams,
       ...(files ? [{ id: files.rootId, name: files.name, key: '', rootId: files.rootId }] : []),
-      ...(mine ? [{ id: mine, name: MY_FILES, key: '', rootId: mine }] : []),
+      ...(mine
+        ? [
+            { id: mine, name: MY_FILES, key: '', rootId: mine },
+            { id: mine, name: OLD_MY_FILES, key: '', rootId: mine },
+          ]
+        : []),
     ];
     const everywhere = async (unplaced: boolean): Promise<StepRoots> => {
       const roots = await this.rootsOf(run.workspaceId, run.startedBy, ownTeams);

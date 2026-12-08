@@ -168,10 +168,10 @@ describe('agents working on tasks (e2e)', () => {
     expect(ctx.instruction).toBe(
       'Work on the task MKT-1: Draft launch emails\n\n' +
         'Three emails: announcement, reminder, last call.\n\n' +
-        "The task's file is /Marketing/projects/Spring launch/tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/projects/Spring launch, " +
+        "The task's file is /Marketing/Projects/Spring launch/Tasks/MKT-1 Draft launch emails.md. Work in the project folder /Marketing/Projects/Spring launch, " +
         "and save what you make there. Don't change the task's status: it moves to In review when you finish.",
     );
-    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'ask_before_changes' }, folder: '/Marketing/projects/Spring launch', rules: {} });
+    expect(ctx).toMatchObject({ run: { id: first.id, kind: 'task', taskId: 'MKT-1', mode: 'ask_before_changes' }, folder: '/Marketing/Projects/Spring launch', rules: {} });
   });
 
   it('answers 409 while a run is on the task; other tasks can run at the same time', async () => {
@@ -231,7 +231,7 @@ describe('agents working on tasks (e2e)', () => {
       status: 'finished',
       summary: 'Drafted the three emails.',
       usage: { inputTokens: 900, outputTokens: 300, costCents: 0.5 },
-      changedFiles: ['/Marketing/projects/Spring launch/Launch emails.md'],
+      changedFiles: ['/Marketing/Projects/Spring launch/Launch emails.md'],
     });
     await waitForTask('MKT-1', 'in_review');
     const reviewed = await task('MKT-1');
@@ -268,7 +268,7 @@ describe('agents working on tasks (e2e)', () => {
           id: first.id,
           status: 'finished',
           summary: 'Drafted the three emails.',
-          changedFiles: ['/Marketing/projects/Spring launch/Launch emails.md'],
+          changedFiles: ['/Marketing/Projects/Spring launch/Launch emails.md'],
           usage: { inputTokens: 900, outputTokens: 300, costCents: 0.5 },
         }),
       },
@@ -348,7 +348,7 @@ describe('agents working on tasks (e2e)', () => {
     await emit(watched.id, 'run.started');
     const approvalId = randomUUID();
     await emit(watched.id, 'approval.requested', {
-      approval: { id: approvalId, tool: 'write_file', title: 'Save banner.md', details: 'Otterflo wants to save /Marketing/projects/Spring launch/banner.md.', input: {} },
+      approval: { id: approvalId, tool: 'write_file', title: 'Save banner.md', details: 'Otterflo wants to save /Marketing/Projects/Spring launch/banner.md.', input: {} },
     });
     await waitForRun(watched.id, 'waiting_approval');
 
@@ -394,7 +394,7 @@ describe('agents working on tasks (e2e)', () => {
     try {
       await alex.agent.post(`/v1/tasks/MKT-1/comments?workspaceId=${ws}`).send({ content: 'Only for Marketing.' }).expect(201);
       // Sam writes a file into General's tasks/ that claims MKT-1, which lives in Marketing.
-      await storageCall(sam, 'POST', `/v1/files?parentId=${nodeAt('/General/tasks')!.id}&name=${encodeURIComponent('MKT-1 copy.md')}`, '---\nid: MKT-1\ntitle: A copy\nstatus: todo\n---\n');
+      await storageCall(sam, 'POST', `/v1/files?parentId=${nodeAt('/General/Tasks')!.id}&name=${encodeURIComponent('MKT-1 copy.md')}`, '---\nid: MKT-1\ntitle: A copy\nstatus: todo\n---\n');
       const copy = await eventually(async () => {
         const found = ((await sam.agent.get(`/v1/workspaces/${ws}/tasks`).expect(200)).body as Json[]).find((item) => item.title === 'A copy');
         return found?.error ? found : undefined;
@@ -429,16 +429,16 @@ describe('agents working on tasks (e2e)', () => {
     // Both claim the task's ID, then move into a tasks/ folder.
     const claim = `---\nid: ${taskId}\ntitle: Claimed late\nstatus: todo\n---\n`;
     await storageCall(sam, 'PUT', `/v1/nodes/${notes.id}/content?baseVersion=1`, claim);
-    await storageCall(sam, 'PATCH', `/v1/nodes/${notes.id}`, { parentId: nodeAt('/General/tasks')!.id });
+    await storageCall(sam, 'PATCH', `/v1/nodes/${notes.id}`, { parentId: nodeAt('/General/Tasks')!.id });
     await storageCall(casey, 'PUT', `/v1/nodes/${draft.id}/content?baseVersion=1`, claim);
-    await storageCall(casey, 'PATCH', `/v1/nodes/${draft.id}`, { parentId: nodeAt('/Marketing/tasks')!.id });
+    await storageCall(casey, 'PATCH', `/v1/nodes/${draft.id}`, { parentId: nodeAt('/Marketing/Tasks')!.id });
     const claimed = await eventually(async () => {
       const rows = ((await alex.agent.get(`/v1/workspaces/${ws}/tasks?q=${encodeURIComponent('Claimed late')}`).expect(200)).body as Json[]).filter((row) => row.id === taskId);
       return rows.length === 2 ? rows : undefined;
     });
     expect(claimed.map((row) => [row.path, row.error]).sort()).toEqual([
-      ['/General/tasks/old notes.md', `${taskId} belongs to a task in another team folder. Give this file another id.`],
-      ['/Marketing/tasks/old draft.md', `${taskId} is also the ID of ${original.path}. Give this file another id.`],
+      ['/General/Tasks/old notes.md', `${taskId} belongs to a task in another team folder. Give this file another id.`],
+      ['/Marketing/Tasks/old draft.md', `${taskId} is also the ID of ${original.path}. Give this file another id.`],
     ]);
     // The task keeps its file, and its runs stay in Marketing.
     expect(await task(taskId)).toMatchObject({ title: 'Bound to Marketing', path: original.path, error: null });

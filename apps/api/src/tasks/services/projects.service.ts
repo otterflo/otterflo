@@ -68,9 +68,9 @@ export class ProjectsService {
   }
 
   /**
-   * Creates /<Team>/projects/<Project>/ with project.md and an empty tasks/ folder, and the team's
+   * Creates /<Team>/Projects/<Project>/ with project.md and an empty Tasks/ folder, and the team's
    * projects/ folder when it isn't there yet (contracts/tasks-api.md, "The projects folder"). A
-   * folder in projects/ that already exists without a project.md becomes the project.
+   * folder in Projects/ that already exists without a project.md becomes the project.
    */
   async create(actor: Actor, workspaceId: string, input: CreateProjectDto): Promise<ProjectDto> {
     checkProjectName(input.name);
@@ -191,7 +191,7 @@ export class ProjectsService {
     return { row, scope };
   }
 
-  /** The project folder in a team's projects/ folder: an existing folder of that name, or a new one. */
+  /** The project folder in a team's Projects/ folder: an existing folder of that name, or a new one. */
   private async projectFolder(storage: TaskStorage, projects: StorageNode, name: string): Promise<StorageNode> {
     const existing = await storage.files.resolve(joinPath(projects.path, name));
     if (existing) {

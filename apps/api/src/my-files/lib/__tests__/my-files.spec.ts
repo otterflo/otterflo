@@ -1,15 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { filesOf, fromChatsFolderNames, isMyFilesPath, isReservedRootName } from '../my-files.js';
+import { filesOf, fromChatsFolderNames, isMyFilesPath, isReservedRootName, personRootName } from '../my-files.js';
 
-describe('My files', () => {
-  it('keeps its names from team folders, in any case', () => {
+describe('Private (was My files)', () => {
+  it('keeps its names, old and new, from team folders, in any case', () => {
+    expect(isReservedRootName('Private')).toBe(true);
+    expect(isReservedRootName(' PRIVATE ')).toBe(true);
+    expect(isReservedRootName('Private notes')).toBe(false);
+    expect(isReservedRootName('favorites')).toBe(true);
+    expect(isReservedRootName(' Shared With You ')).toBe(true);
+    expect(isReservedRootName('Favorites 2')).toBe(false);
     expect(isReservedRootName('My files')).toBe(true);
     expect(isReservedRootName(' my FILES ')).toBe(true);
     expect(isReservedRootName('From chats')).toBe(true);
     expect(isReservedRootName('My files 2')).toBe(false);
   });
 
-  it('knows its paths', () => {
+  it('is named Private, unless a team folder took that name before it was kept', () => {
+    expect(personRootName(false)).toBe('Private');
+    expect(personRootName(true)).toBe('My files');
+  });
+
+  it('knows its paths, by either name', () => {
+    expect(isMyFilesPath('/Private/notes.md')).toBe(true);
+    expect(isMyFilesPath('/private')).toBe(true);
+    expect(isMyFilesPath('/General/Private/notes.md')).toBe(false);
     expect(isMyFilesPath('/My files/notes.md')).toBe(true);
     expect(isMyFilesPath('/my files')).toBe(true);
     expect(isMyFilesPath('/General/My files/notes.md')).toBe(false);

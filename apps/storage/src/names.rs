@@ -34,17 +34,44 @@ pub fn name_key(name: &str) -> String {
     composed.to_uppercase().to_lowercase().nfc().collect()
 }
 
-/// Names kept for every person's own files (contracts/product-api.md, "My files and From
-/// chats"): a share root that isn't private can't take one, so `/My files/…` is always the
-/// person's own.
-pub const RESERVED_ROOT_NAMES: [&str; 2] = ["My files", "From chats"];
+/// Every person's own root's name since 2026-12-08 (contracts/product-api.md, "Private").
+pub const PRIVATE_ROOT_NAME: &str = "Private";
+/// Its name before: paths written then (`/My files/plan.md`) still find it ([`private_alias`]).
+pub const OLD_PRIVATE_ROOT_NAME: &str = "My files";
+
+/// Names kept for Otterflo's own folders (contracts/product-api.md, "Private" and "From chats";
+/// the side panel's Favorites and Shared with you): a share root that isn't private can't take
+/// one, so `/Private/…` (and `/My files/…`, its name before) is always the person's own. A team
+/// folder that took one before it was kept keeps it: for "Private", its workspace's own roots
+/// keep "My files" (the API decides); "Favorites" and "Shared with you" show on the Mac as
+/// "<name> (team)" (the sync engine's `names::local_top_name`).
+pub const RESERVED_ROOT_NAMES: [&str; 5] = [
+    PRIVATE_ROOT_NAME,
+    OLD_PRIVATE_ROOT_NAME,
+    "From chats",
+    "Favorites",
+    "Shared with you",
+];
+
+/// The other name a person's own root goes by, for a path's first name: "Private" for
+/// "My files" and back, compared as names are. `None` for any other name.
+pub fn private_alias(first: &str) -> Option<&'static str> {
+    let key = name_key(first);
+    if key == name_key(OLD_PRIVATE_ROOT_NAME) {
+        Some(PRIVATE_ROOT_NAME)
+    } else if key == name_key(PRIVATE_ROOT_NAME) {
+        Some(OLD_PRIVATE_ROOT_NAME)
+    } else {
+        None
+    }
+}
 
 /// Refuses a reserved name for a share root that isn't private.
 pub fn check_root_name(name: &str, private: bool) -> Result<(), ApiError> {
     let key = name_key(name);
     if !private && RESERVED_ROOT_NAMES.iter().any(|kept| name_key(kept) == key) {
         return Err(ApiError::invalid(
-            "That name is kept for everyone's own files.",
+            "That name is kept for Otterflo's own folders: Private, Favorites, Shared with you and From chats.",
         ));
     }
     Ok(())
@@ -103,6 +130,26 @@ mod tests {
         ] {
             assert!(validate(name).is_err(), "{name:?}");
         }
+    }
+
+    #[test]
+    fn private_roots_answer_to_both_names() {
+        assert_eq!(private_alias("My files"), Some("Private"));
+        assert_eq!(private_alias("my FILES"), Some("Private"));
+        assert_eq!(private_alias("private"), Some("My files"));
+        assert_eq!(private_alias("Marketing"), None);
+        for kept in [
+            "Private",
+            "PRIVATE",
+            "My files",
+            "From chats",
+            "Favorites",
+            "shared WITH you",
+        ] {
+            assert!(check_root_name(kept, false).is_err(), "{kept}");
+            assert!(check_root_name(kept, true).is_ok(), "{kept}");
+        }
+        assert!(check_root_name("Private notes", false).is_ok());
     }
 
     #[test]

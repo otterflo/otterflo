@@ -31,7 +31,7 @@ export class StandingLeadsService implements OnModuleInit {
     this.chatLeads.set((actor, workspaceId, chatIds) => this.leadsOf(actor, workspaceId, chatIds));
   }
 
-  /** A chat run's plan file: `/My files/plans/<chat title> (<chat id>).md`, its own chat's only. Null for any other run. */
+  /** A chat run's plan file: `/Private/plans/<chat title> (<chat id>).md`, its own chat's only. Null for any other run. */
   async planOf(run: Pick<Run, 'kind' | 'chatId'>): Promise<string | null> {
     if (run.kind !== 'chat' || !run.chatId) return null;
     const rows: Array<{ title: string | null }> = await this.dataSource.query(`SELECT "title" FROM "chats" WHERE "id" = $1 AND "deleted_at" IS NULL`, [run.chatId]);

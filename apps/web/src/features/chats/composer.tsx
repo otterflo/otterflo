@@ -500,11 +500,11 @@ export function Composer({
           <Tooltip>
             <TooltipTrigger
               render={
-                <Button variant="ghost" size="sm" className="gap-1 px-1.5 text-xs text-muted-foreground" aria-label="Stop using My files" onClick={() => myFiles.onChange(false)} />
+                <Button variant="ghost" size="sm" className="gap-1 px-1.5 text-xs text-muted-foreground" aria-label="Stop using Private files" onClick={() => myFiles.onChange(false)} />
               }
             >
               <HugeiconsIcon icon={UserLock01Icon} strokeWidth={1.75} data-icon="inline-start" />
-              My files
+              Private
               <HugeiconsIcon icon={Cancel01Icon} strokeWidth={2} className="size-3" />
             </TooltipTrigger>
             <TooltipContent>The agent can read your own files. Click to stop.</TooltipContent>

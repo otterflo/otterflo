@@ -74,7 +74,7 @@ describe('task files that do not read cleanly (e2e)', () => {
     await t?.close();
   });
 
-  const PATH = '/Marketing/tasks/MKT-1 Draft launch emails.md';
+  const PATH = '/Marketing/Tasks/MKT-1 Draft launch emails.md';
   let nodeId: string;
   let notesId: string;
 
@@ -123,14 +123,14 @@ describe('task files that do not read cleanly (e2e)', () => {
   });
 
   it('lists a file that never read cleanly with a null status and no last good read', async () => {
-    const written = await writeFile('/Marketing/tasks', 'Notes.md', "---\ntitle: Call Acme's vendors\nstatus: whenever\n---\n\nAsk about pricing.\n");
+    const written = await writeFile('/Marketing/Tasks', 'Notes.md', "---\ntitle: Call Acme's vendors\nstatus: whenever\n---\n\nAsk about pricing.\n");
     notesId = written.node.id;
     const row = await eventually(async () => await listed((task) => task.nodeId === notesId));
     expect(row).toMatchObject({
       id: null,
       title: "Call Acme's vendors",
       status: null,
-      path: '/Marketing/tasks/Notes.md',
+      path: '/Marketing/Tasks/Notes.md',
       recovered: false,
       lastGoodVersion: null,
       unreadFields: [],
@@ -169,7 +169,7 @@ describe('task files that do not read cleanly (e2e)', () => {
   it("repairs a file that never read cleanly: the team's next ID, its title, status Todo", async () => {
     const res = await repair(alex, { nodeId: notesId }).expect(200);
     expect(res.body).toMatchObject({ id: 'MKT-2', title: "Call Acme's vendors", status: 'todo', priority: 'none', version: 2, error: null, description: 'Ask about pricing.' });
-    expect(textAt('/Marketing/tasks/Notes.md')).toBe("---\nid: MKT-2\ntitle: Call Acme's vendors\nstatus: todo\npriority: none\n---\n\nAsk about pricing.\n");
+    expect(textAt('/Marketing/Tasks/Notes.md')).toBe("---\nid: MKT-2\ntitle: Call Acme's vendors\nstatus: todo\npriority: none\n---\n\nAsk about pricing.\n");
     expect(await listed((task) => task.nodeId === notesId)).toMatchObject({ id: 'MKT-2', status: 'todo', error: null, lastGoodVersion: 2 });
     // The counter moved on.
     expect((await alex.agent.post(`/v1/workspaces/${ws}/tasks`).send({ teamId: marketing.id, title: 'After the repair' }).expect(201)).body.id).toBe('MKT-3');
@@ -187,8 +187,8 @@ describe('task files that do not read cleanly (e2e)', () => {
 
     // Not a task file; a file the person can't see; nothing at all.
     const project = (await alex.agent.post(`/v1/workspaces/${ws}/projects`).send({ teamId: marketing.id, name: 'Spring launch' }).expect(201)).body;
-    const projectFile = nodeAt('/Marketing/projects/Spring launch/project.md')!;
-    expect(project.path).toBe('/Marketing/projects/Spring launch');
+    const projectFile = nodeAt('/Marketing/Projects/Spring launch/project.md')!;
+    expect(project.path).toBe('/Marketing/Projects/Spring launch');
     expect((await repair(alex, { nodeId: projectFile.id }).expect(400)).body.error.message).toMatch(/isn't a task file/);
     await repair(sam, { nodeId }).expect(404);
     await repair(alex, { nodeId: '00000000-0000-4000-8000-000000000000' }).expect(404);
@@ -210,7 +210,7 @@ describe('task files that do not read cleanly (e2e)', () => {
   });
 
   it('checks text as the index would read it at a path, saving nothing, for any member', async () => {
-    const path = '/Marketing/tasks/MKT-9 Plan the webinar.md';
+    const path = '/Marketing/Tasks/MKT-9 Plan the webinar.md';
     expect((await check(alex, { path, text: '---\nid: MKT-9\ntitle: Plan: the webinar\nstatus: wip\n---\n' }).expect(200)).body).toEqual({
       task: true,
       error: null,
@@ -227,7 +227,7 @@ describe('task files that do not read cleanly (e2e)', () => {
   });
 
   it('adds taskProblem when an agent writes a task file that does not read cleanly', async () => {
-    const path = '/Marketing/tasks/MKT-40 From an agent.md';
+    const path = '/Marketing/Tasks/MKT-40 From an agent.md';
     const wrote = await call('write_file', { path, content: '---\nid: MKT-40\ntitle: From an agent\nstatus: whenever\n---\n' });
     expect(wrote.isError, wrote.content[0]?.text).toBeFalsy();
     expect(JSON.parse(wrote.content[0]!.text)).toMatchObject({
@@ -278,9 +278,9 @@ describe('task files that do not read cleanly (e2e)', () => {
       await saveByHand(path, 'Just notes now.\n');
       expect(await listed((row) => row.nodeId === task.nodeId)).toMatchObject({ id: 'SAL-1', status: 'todo', unreadFields: expect.arrayContaining(['status', 'title']) });
       // A file that never read cleanly, whose status then can't be read: unknown is no change.
-      const visit = await writeFile('/Sales/tasks', 'Visit.md', '---\ntitle: Visit Acme\nstatus: in_progress\n---\n');
+      const visit = await writeFile('/Sales/Tasks', 'Visit.md', '---\ntitle: Visit Acme\nstatus: in_progress\n---\n');
       await eventually(async () => await listed((row) => row.nodeId === visit.node.id));
-      await saveByHand('/Sales/tasks/Visit.md', '---\ntitle: Visit Acme\nstatus: soonish\n---\n');
+      await saveByHand('/Sales/Tasks/Visit.md', '---\ntitle: Visit Acme\nstatus: soonish\n---\n');
       expect(await listed((row) => row.nodeId === visit.node.id)).toMatchObject({ status: null, lastGoodVersion: null });
 
       // A real change, after them all.

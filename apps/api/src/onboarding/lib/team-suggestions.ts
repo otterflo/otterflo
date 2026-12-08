@@ -35,7 +35,7 @@ const TEMPLATES: Record<string, Template> = {
   compliance: { name: 'Compliance', starters: ['policies/', 'audits/'] },
   design: { name: 'Design', starters: ['brand/', 'reviews/'] },
   'client-services': { name: 'Client services', icon: 'briefcase', starters: ['clients/', 'briefs/'] },
-  delivery: { name: 'Delivery', icon: 'briefcase', starters: ['projects/', 'retros/'] },
+  delivery: { name: 'Delivery', icon: 'briefcase', starters: ['Projects/', 'retros/'] },
   programs: { name: 'Programs', icon: 'people', starters: ['programs/', 'impact.md'] },
   fundraising: { name: 'Fundraising', icon: 'money', starters: ['donors/', 'grants/'] },
   communications: { name: 'Communications', icon: 'megaphone', starters: ['stories/', 'newsletter/'] },

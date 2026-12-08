@@ -10,7 +10,7 @@ export interface MountEntry {
   teamId: string;
   /** The team folder's share root. */
   rootId: string;
-  /** `/Engineering/projects/acme/app`, with the team folder's name as it is now. */
+  /** `/Engineering/Projects/acme/app`, with the team folder's name as it is now. */
   path: string;
   repo: string;
   defaultBranch: string;
