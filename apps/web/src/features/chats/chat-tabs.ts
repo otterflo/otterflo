@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { readStored, writeStored } from "@/lib/local-storage";
 import { activateTab, closeOtherTabs, closeTab, cycleTab, keepTab, moveTab, openTab, parseTabs, type TabsState } from "@/features/files/tabs";
+import { recordTabUse } from "@/lib/tab-usage";
 
 /*
  * Chat tabs in the chat column beside the files (2026-12-08): one tab per open chat, like the file
@@ -86,7 +87,10 @@ export class ChatTabsStore {
   readonly #listeners = new Set<() => void>();
   #state: ChatTabsState;
 
+  readonly #workspaceId: string;
+
   constructor(userId: string, workspaceId: string) {
+    this.#workspaceId = workspaceId;
     this.#key = chatTabsKey(userId, workspaceId);
     this.#state = parseChatTabs(readStored<unknown>(this.#key, null, (value): value is unknown => true));
   }
@@ -110,6 +114,7 @@ export class ChatTabsStore {
   }
 
   open(chatId: string, options: { background?: boolean; preview?: boolean } = {}): void {
+    if (!options.background) recordTabUse("chats", this.#workspaceId, chatId);
     this.#set({ tabs: openChatTab(this.#state.tabs, chatId, options) });
   }
 
@@ -118,6 +123,7 @@ export class ChatTabsStore {
   }
 
   activate(id: string): void {
+    recordTabUse("chats", this.#workspaceId, id);
     this.#set({ tabs: activateTab(this.#state.tabs, id) });
   }
 

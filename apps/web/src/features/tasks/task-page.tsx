@@ -59,6 +59,7 @@ import { AgentsItStarted } from "@/features/swarms/task-lines";
 import { SummaryText } from "@/features/runs/summary-text";
 import { runSwarmFields } from "@/features/swarms/parse";
 import { useTaskStopConfirm } from "@/features/swarms/stop-confirm";
+import { keepFileInHome } from "@/features/home/home-keeps";
 
 /**
  * A task (W16), with an agent at work (W17) or its work in review (W18), Linear-style: the title,
@@ -73,6 +74,11 @@ export function TaskPage() {
   // `/tasks/MKT-12/{title}`: a missing or old title is put right once the task loads.
   const loaded = task.data?.id ? { id: task.data.id, title: task.data.title } : null;
   useCanonicalAddress(loaded ? at.task(loaded) : null, loaded ? params.title === taskTitleParam(loaded) && taskId === loaded.id : true);
+  // Home keeps what you open: the task's file opens as a tab there too, in the background.
+  const taskNode = task.data?.nodeId ?? null;
+  useEffect(() => {
+    if (taskNode) keepFileInHome(workspace.id, taskNode);
+  }, [taskNode, workspace.id]);
 
   if (task.isPending) return <TaskSkeleton />;
   if (task.isError || !task.data) {

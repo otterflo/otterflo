@@ -32,6 +32,8 @@ import { FilesHome } from "./home/home-page";
 import { isHome, workbenchView } from "./home/home-tab";
 import { useFileActions } from "./use-file-actions";
 import { useTeamsByRoot } from "./use-teams";
+import { HOME_TAB_LIMITS, trimChatTabs, trimFileTabs } from "@/features/home/home-keeps";
+import { chatsListQuery } from "@/features/chats/api";
 
 /**
  * The files routes' search: `?chat=` is the chat beside the file. The file is in the path. On Home,
@@ -221,6 +223,16 @@ export function FilesWorkbench() {
     },
   };
 
+  // Home keeps at most 20 file tabs and 10 chat tabs (features/home/home-keeps.ts).
+  const chatList = useQuery(chatsListQuery(workspace.id));
+  useEffect(() => {
+    if (files.tabs.tabs.length > HOME_TAB_LIMITS.files) trimFileTabs(workspace.id);
+  }, [files.tabs.tabs.length]);
+  useEffect(() => {
+    if (chatTabs.tabs.tabs.length <= HOME_TAB_LIMITS.chats) return;
+    trimChatTabs(me.user.id, workspace.id, new Set((chatList.data ?? []).filter((chat) => chat.activeRun).map((chat) => chat.id)));
+  }, [chatTabs.tabs.tabs.length]);
+
   // ⌘W closes the active chat tab and ⌃Tab / ⌃⇧Tab move between them, while the chat has focus
   // (the editor does the same for files, ./editor/editor-panel.tsx).
   useEffect(() => {
@@ -259,7 +271,14 @@ export function FilesWorkbench() {
     lastLinked.current = linked;
     if (!linked) {
       const tabHasAddress = target.to !== at.home().to || Boolean(target.params);
-      if (first || (before !== undefined && tabHasAddress)) filesStore(workspace.id).goHome();
+      // Home keeps what you open (features/home/home-keeps.ts): arriving at Home shows the tabs
+      // opened here or elsewhere, the latest in view, and the address follows it. Home's New screen
+      // shows for + New (`?ask=1`), with nothing open, or when the address goes Home from a file.
+      if (first ? Boolean(search.ask) : before !== undefined && tabHasAddress) filesStore(workspace.id).goHome();
+      else if (first && files.tabs.active === null && !urlChat) {
+        const chat = chatTabStore.getSnapshot().tabs.active;
+        if (chat) showChatTab(chat);
+      }
       return;
     }
     if (!first && linked === files.tabs.active) return;

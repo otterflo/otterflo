@@ -14,6 +14,12 @@ When you open a file, Otterflo shows it next to your chat, so you can ask an age
 - **A chat from a file** (a chat that used the file) opens beside the file, on the other side.
 - **A new chat about the file you're reading:** with no chat beside it, the chat button at the left of the file's buttons (the chat bubble with a +), or ⌘J, opens a New chat with the file already in your message. With chats open but hidden, the same button (or ⌘J) shows them again.
 
+## Home keeps what you open
+
+Home is where your work collects. A chat you open on the Chats page, a task you open in Tasks and a design you open in Design also open as tabs in Home, behind the scenes: you stay where you are, and when you come back to Home they're all there, the one you opened last in view in each pane. A file you open from Search or the Inbox does the same. Looking around (a board, a list) opens nothing; only opening an item does. Closing a tab in Home doesn't close anything elsewhere, and the other way round.
+
+Home keeps up to 20 files and 10 chats open. Past that, the one you used longest ago closes, never the one in view, a file with unsaved changes or a chat an agent is working in.
+
 ## Preview tabs
 
 A single click on a file in the side panel (Teamspaces, Private, Shared with you, a repo's files, a database's tables) opens it in a **preview tab**, its name in *italic*. The next single click replaces it, so browsing doesn't pile up tabs. There's one preview tab at a time.

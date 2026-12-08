@@ -16,6 +16,7 @@ import {
   retainTabs,
   type TabsState,
 } from "./tabs";
+import { recordTabUse } from "@/lib/tab-usage";
 
 /** Naming a new file or folder, or renaming one, in place in the tree. */
 export type EditIntent =
@@ -65,7 +66,10 @@ export class FilesStore {
   readonly #listeners = new Set<() => void>();
   #state: FilesState;
 
+  readonly #workspaceId: string;
+
   constructor(workspaceId: string) {
+    this.#workspaceId = workspaceId;
     const prefix = `otterflo.files.${workspaceId}`;
     // Per person too: tabs and folders name their items (lib/person-storage.ts).
     this.#keys = {
@@ -113,6 +117,7 @@ export class FilesStore {
    */
   openFile(id: string, options: { background?: boolean; reveal?: readonly string[]; preview?: boolean } = {}): void {
     const tabs = openTab(this.#state.tabs, id, { background: options.background, preview: options.preview });
+    if (!options.background) recordTabUse("files", this.#workspaceId, id);
     const expanded = options.reveal?.length ? this.#expand(options.reveal) : this.#state.expanded;
     this.#set({ tabs, expanded, selectedId: options.background ? this.#state.selectedId : id });
   }
@@ -145,6 +150,7 @@ export class FilesStore {
   }
 
   activate(id: string): void {
+    recordTabUse("files", this.#workspaceId, id);
     this.#set({ tabs: activateTab(this.#state.tabs, id), selectedId: id });
   }
 

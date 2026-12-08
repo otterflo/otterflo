@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createRoute, Link, useNavigate, useParams, type AnyRoute } from "@tanstack/react-router";
 import { Fragment, useEffect, useState } from "react";
 import { Avatar, AvatarFallback } from "@otterflo/ui/components/avatar";
@@ -41,6 +41,7 @@ import { ChatPanel } from "./chat-panel";
 import { shortTimeAgo } from "./format";
 import { SidePanelHeader } from "@/shell/side-panel-header";
 import { RefreshMenuItem } from "@/shell/refresh-menu-item";
+import { keepChatInHome } from "@/features/home/home-keeps";
 
 /*
  * Chats (W04's chat on a page of its own): the person's chats in the side panel, pinned ones
@@ -236,6 +237,14 @@ function ChatsMain() {
   const chatId = idFromSlug(params.chat);
   const chat = useQuery({ ...chatQuery(chatId ?? ""), enabled: Boolean(chatId) });
   const canonical = chat.data && chat.data.id === chatId ? chatParam(chat.data) : null;
+  // Home keeps what you open: the chat opens as a tab in Home's chat column too, in the background.
+  const queryClient = useQueryClient();
+  const { me } = useActiveWorkspace();
+  useEffect(() => {
+    if (!chatId) return;
+    const running = new Set((queryClient.getQueryData<Chat[]>(chatsListQuery(workspace.id).queryKey) ?? []).filter((each) => each.activeRun).map((each) => each.id));
+    keepChatInHome(me.user.id, workspace.id, chatId, running);
+  }, [chatId, workspace.id]);
   useEffect(() => {
     if (canonical && params.chat !== canonical) void navigate({ ...at.chat(chat.data!), search: true, replace: true });
   }, [canonical, params.chat]);

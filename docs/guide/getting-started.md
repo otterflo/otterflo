@@ -80,7 +80,7 @@ A picture in a document shows its Markdown title as a caption under it: write `!
 
 ## Home
 
-Your workspace opens to **Home** whenever no file is open. **+ New** at the top of the side panel brings you back to it with the ask box ready to type in. [Home and teamspaces](home-and-teamspaces.md) has the details.
+**Home keeps what you open:** chats from the Chats page, tasks from Tasks and designs from Design open as tabs in Home too, so you can come back to Home and carry on ([A file and a chat side by side](files-and-chats.md)). Your workspace opens to **Home** whenever no file is open. **+ New** at the top of the side panel brings you back to it with the ask box ready to type in. [Home and teamspaces](home-and-teamspaces.md) has the details.
 
 - **The ask box:** say what you want done and press Enter. Otterflo starts a chat about it right there in Home, and it's listed in Chats too. The chip under the box says where it works: **All of Acme** by default, or one of your teamspaces. Three suggestions below it come from your recent work; picking one puts it in the box for you to send or change. **Or start a** makes a new Doc, Design, Task or Folder in your Private folder, or uploads files there.
 - **Waiting on you:** what needs you from the Inbox, with its buttons: **Approve** or **Look first** on something an agent asks, **Review** on an agent's changes, **Add** or **Not now** on a suggested change to the Guide.

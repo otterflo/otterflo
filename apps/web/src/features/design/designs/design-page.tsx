@@ -19,6 +19,8 @@ import { designOf } from "@/features/files/open-node";
 import { EmptyState } from "@/features/tasks/task-bits";
 import { DesignView } from "../design-view";
 import { designOrigin, designRedirect, type DesignOrigin } from "./routing";
+import { keepFileInHome } from "@/features/home/home-keeps";
+import { isDesignNode } from "@/features/files/display-name";
 
 /*
  * A design, open full width in Design (contracts/design.md, "Where a design opens"; W136b):
@@ -50,6 +52,13 @@ export function DesignPage() {
     return () => clearTimeout(timer);
   }, [fresh]);
   const holding = fresh && !waited;
+
+  // Home keeps what you open: the design opens as a tab there too (its editor), in the background.
+  const designId = node && isDesignNode(node, state) ? node.id : null;
+  const workspaceId = session?.workspaceId ?? null;
+  useEffect(() => {
+    if (designId && workspaceId) keepFileInHome(workspaceId, designId);
+  }, [designId, workspaceId]);
 
   const redirect = state.loaded && !holding ? designRedirect(state, params.design) : null;
   const redirectKey = redirect ? `${redirect.to}|${redirect.params?.design ?? redirect.params?.file ?? ""}` : null;
