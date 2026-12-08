@@ -50,9 +50,15 @@ function PaletteBody({
   const platform = useKbdPlatform();
 
   // Each source is a hook. The registry list never changes at runtime, so the calls keep their order.
+  // Sources that share a heading ("Actions") share its group, in the order they came.
   const groups: CommandGroupResult[] = [];
   for (const source of sources) {
-    for (const group of source.useGroups(query)) if (group.entries.length > 0) groups.push(group);
+    for (const group of source.useGroups(query)) {
+      if (group.entries.length === 0) continue;
+      const same = groups.findIndex((each) => each.heading === group.heading);
+      if (same === -1) groups.push(group);
+      else groups[same] = { ...groups[same]!, entries: [...groups[same]!.entries, ...group.entries] };
+    }
   }
 
   const run = (entry: CommandEntry, event: CommandRunEvent) => {
