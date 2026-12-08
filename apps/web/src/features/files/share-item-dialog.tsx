@@ -48,7 +48,9 @@ export function ShareItemDialog({ node, open, onOpenChange }: { node: { id: stri
         <div className="flex items-center gap-2">
           <Select value={adding} onValueChange={(value) => setAdding(String(value ?? ""))}>
             <SelectTrigger className="min-w-0 flex-1" aria-label="Person to share with">
-              <SelectValue placeholder={candidates.length ? "Add a person" : "Everyone has it"} />
+              <SelectValue placeholder={candidates.length ? "Add a person" : "Everyone has it"}>
+                {(value: string | null) => candidates.find((member) => member.userId === value)?.name ?? (candidates.length ? "Add a person" : "Everyone has it")}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {candidates.map((member) => (
@@ -60,7 +62,7 @@ export function ShareItemDialog({ node, open, onOpenChange }: { node: { id: stri
           </Select>
           <Select value={level} onValueChange={(value) => setLevel(value as ShareLevel)}>
             <SelectTrigger className="w-28" aria-label="What they can do">
-              <SelectValue />
+              <SelectValue>{(value: ShareLevel) => LEVELS[value]}</SelectValue>
             </SelectTrigger>
             <SelectContent>
               <SelectItem value="view">{LEVELS.view}</SelectItem>
@@ -88,7 +90,7 @@ export function ShareItemDialog({ node, open, onOpenChange }: { node: { id: stri
                   onValueChange={(value) => node && changes.put.mutate({ nodeId: node.id, userId: person.userId, level: value as ShareLevel }, { onError: failed })}
                 >
                   <SelectTrigger size="sm" className="w-26" aria-label={`What ${person.name} can do`}>
-                    <SelectValue />
+                    <SelectValue>{(value: ShareLevel) => LEVELS[value]}</SelectValue>
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="view">{LEVELS.view}</SelectItem>
