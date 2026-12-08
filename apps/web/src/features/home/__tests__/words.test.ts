@@ -65,6 +65,10 @@ describe("what Home calls a file", () => {
     expect(itemTitle(file)).toBe("Spring launch");
   });
 
+  it("calls a design's design.json the design", () => {
+    expect(itemTitle({ name: "design.json", path: "/Fernway/Projects/Spring launch/App screens/design.json" }, '{"version":1}')).toBe("App screens");
+  });
+
   it("calls a folder's AGENTS.md its notes, as the Guide does", () => {
     expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" }, "# Sales\n\nShort emails.\n")).toBe("Sales's notes");
     expect(itemTitle({ name: "AGENTS.md", path: "/Sales/AGENTS.md" })).toBe("Sales's notes");
