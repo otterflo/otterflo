@@ -265,12 +265,10 @@ export interface ApprovalSummary {
   createdAt: string;
 }
 
-/**
- * Sign-in methods the API offers besides email and password. Proposed endpoint
- * `GET /v1/auth/providers`; until the API serves it, none.
- */
+/** Sign-in methods the API offers besides email and password (`GET /v1/auth/providers`). Older servers leave `microsoft` out. */
 export interface AuthProviders {
   google: boolean;
+  microsoft: boolean;
 }
 
 /** The desktop app's sign-in (contracts/desktop.md, "Signing in"): what Continue sends. */

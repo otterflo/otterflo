@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AuthError, authCall, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, lastActiveLabel, type Device } from "../account";
+import { AuthError, authCall, connectProblem, DEVICES_UNAVAILABLE, devicesLine, disconnectProblem, lastActiveLabel, type Device } from "../account";
 
 const now = new Date("2026-11-23T15:00:00");
 const daysAgo = (days: number) => new Date(now.getTime() - days * 86_400_000).toISOString();
@@ -64,5 +64,16 @@ describe("disconnecting Google", () => {
     expect(disconnectProblem(notFresh)).toBe("For your security, sign in again before you disconnect Google.");
     const lastWay = new AuthError({ code: "FAILED_TO_UNLINK_LAST_ACCOUNT", message: "You can't unlink your last account" });
     expect(disconnectProblem(lastWay)).toBe(lastWay.message);
+    expect(disconnectProblem(notFresh, "Microsoft")).toBe("For your security, sign in again before you disconnect Microsoft.");
+  });
+
+  it("says why connecting Google or Microsoft didn't finish", () => {
+    expect(connectProblem(null, "Microsoft", "alex@acme.example")).toBeNull();
+    expect(connectProblem("access_denied", "Microsoft", "alex@acme.example")).toBeNull();
+    expect(connectProblem("email_does_not_match", "Microsoft", "alex@acme.example")).toBe("Pick the Microsoft account that uses alex@acme.example.");
+    expect(connectProblem("account_already_linked_to_different_user", "Google", "alex@acme.example")).toBe(
+      "That Google account already signs in to another Otterflo account.",
+    );
+    expect(connectProblem("unable_to_link_account", "Microsoft", "alex@acme.example")).toBe("Couldn't connect Microsoft. Try again.");
   });
 });

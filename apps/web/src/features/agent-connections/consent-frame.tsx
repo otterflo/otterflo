@@ -8,7 +8,7 @@ import { OtterMark } from "@otterflo/ui/components/otter-mark";
 import { toast } from "@otterflo/ui/components/sonner";
 import { HugeiconsIcon, PlugSocketIcon, type IconSvgElement } from "@otterflo/ui/lib/icons";
 import { cn } from "@otterflo/ui/lib/utils";
-import { FormAlert, GoogleButton, PasswordSignInForm } from "@/features/auth/sign-in";
+import { FormAlert, PasswordSignInForm, returnedSignInError, SocialButtons } from "@/features/auth/sign-in";
 import { capabilitiesQuery, sendCode, signInWithCode } from "@/features/onboarding/api";
 import { addressKind } from "@/features/onboarding/email";
 import { CodeField } from "@/features/onboarding/sign-up-page";
@@ -100,7 +100,7 @@ export function SignInCard({ back, onSignedIn }: { back: string; onSignedIn: () 
   if (capabilities.data?.emailCodes) return <CodeSignInCard header={header} redirect={back} onSignedIn={onSignedIn} />;
   return (
     <ShortcutScope className="w-full">
-      <PasswordSignInForm redirect={back} header={header} onSignedIn={onSignedIn} />
+      <PasswordSignInForm redirect={back} header={header} formError={returnedSignInError()} onSignedIn={onSignedIn} />
     </ShortcutScope>
   );
 }
@@ -111,7 +111,10 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>(() => {
+    const form = returnedSignInError();
+    return form ? { form } : {};
+  });
   const turnstile = useTurnstile();
   const address = email.trim().toLowerCase();
   const sent = sentTo !== null && sentTo === address;
@@ -150,7 +153,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
     <ShortcutScope className="w-full">
       <form noValidate onSubmit={(event) => void submit(event)} className={cn(CARD, "gap-4 p-6")}>
         {header}
-        <GoogleButton redirect={redirect} />
+        <SocialButtons redirect={redirect} />
         <FormAlert message={errors.form} />
         <div className="flex flex-col gap-1.5">
           <Input

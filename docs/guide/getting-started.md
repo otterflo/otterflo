@@ -5,7 +5,7 @@ Otterflo runs at https://app.otterflo.com. This page covers making an account, s
 ## Get an account
 
 1. Open https://app.otterflo.com/sign-up. The page is **Create your workspace**.
-2. Choose **Continue with Google**, or type your work email and choose **Email me a code**.
+2. Choose **Continue with Google** or **Continue with Microsoft**, or type your work email and choose **Email me a code**.
 3. Type the six digits from the email under **Code from your inbox**, then choose **Verify and continue**. A code works for 10 minutes. **Resend** sends a new one.
 
 While you check your inbox, Otterflo reads your company's public website, found from your email's domain. With a personal address (gmail.com and the like), it asks for your company's website instead, or you go on with **No website**.
@@ -24,15 +24,23 @@ An invite expires after 7 days. Accepting opens the workspace: there is no setup
 
 ## Sign in
 
-https://app.otterflo.com/sign-in takes three ways in:
+https://app.otterflo.com/sign-in takes these ways in:
 
 | Way | How |
 |---|---|
 | Email code | **Use an email code**, under the form, then the six digits from the email |
 | Password | Your email and password. **Forgot password?** emails a link to set a new one |
 | Google | **Continue with Google**, where the server has it set up |
+| Microsoft | **Continue with Microsoft**, where the server has it set up: a work, school or personal Microsoft account |
 
-An account made with a code or with Google has no password: sign in the way you signed up, or set one in Settings › Account › **Set a password**.
+An account made with a code, Google or Microsoft has no password: sign in the way you signed up, or set one in Settings › Account › **Set a password**. Settings › Account › Sign-in also connects and disconnects Google and Microsoft; the last way you sign in can't be disconnected.
+
+### When Microsoft asks for an email code
+
+Otterflo trusts the email Microsoft sends only when Microsoft confirms the address belongs to you. When it doesn't (some work and school accounts):
+
+- **You already have an Otterflo account with that email:** the page says so. Sign in with **Use an email code**, then connect Microsoft in Settings › Account. From then on, **Continue with Microsoft** signs you in.
+- **You're new:** the page asks you to confirm the address with an email code first. Then connect Microsoft in Settings › Account.
 
 ## Set up your workspace
 

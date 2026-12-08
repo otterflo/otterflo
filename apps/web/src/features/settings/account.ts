@@ -89,8 +89,19 @@ const needsFreshSignIn = (error: unknown) => error instanceof AuthError && error
 /** The Devices row when the list can't be read. Signing out the others still works, so the row keeps that button. */
 export const DEVICES_UNAVAILABLE = { title: "Signed-in devices", detail: "Couldn't load the list" } as const;
 
-/** Why Google couldn't be disconnected, in words for the row. */
-export function disconnectProblem(error: unknown): string {
-  if (needsFreshSignIn(error)) return "For your security, sign in again before you disconnect Google.";
-  return error instanceof Error ? error.message : "Couldn't disconnect Google. Try again.";
+/** Why Google or Microsoft couldn't be disconnected, in words for the row. */
+export function disconnectProblem(error: unknown, provider = "Google"): string {
+  if (needsFreshSignIn(error)) return `For your security, sign in again before you disconnect ${provider}.`;
+  return error instanceof Error ? error.message : `Couldn't disconnect ${provider}. Try again.`;
+}
+
+/**
+ * Why connecting Google or Microsoft didn't finish, from the ?error= and ?via= Better Auth sent the
+ * page back with, or null. It links only the account's own address (contracts/product-api.md, "Auth").
+ */
+export function connectProblem(error: string | null, name: string, email: string): string | null {
+  if (!error || error === "access_denied") return null;
+  if (error === "email_does_not_match") return `Pick the ${name} account that uses ${email}.`;
+  if (error === "account_already_linked_to_different_user") return `That ${name} account already signs in to another Otterflo account.`;
+  return `Couldn't connect ${name}. Try again.`;
 }

@@ -84,7 +84,7 @@ describe('follow-ups: agents, reviews, move tickets (e2e)', () => {
   it('tells anyone, signed in or not, which sign-in methods there are', async () => {
     const res = await fetch(`${t.url}/v1/auth/providers`);
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ google: false });
+    expect(await res.json()).toEqual({ google: false, microsoft: false });
   });
 
   it('lists every agent: kind, logo, what this server can start and why not, models', async () => {

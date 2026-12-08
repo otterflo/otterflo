@@ -27,7 +27,7 @@ import {
   signedInLink,
   type DesktopSignInRequest,
 } from "./desktop-link";
-import { FormAlert, GoogleButton, PasswordSignInForm } from "./sign-in";
+import { FormAlert, PasswordSignInForm, returnedSignInError, SocialButtons } from "./sign-in";
 import { useTurnstile } from "./turnstile";
 
 /*
@@ -273,18 +273,21 @@ function SignedOutCard({ request, onSignedIn }: { request: DesktopSignInRequest;
   if (capabilities.data?.emailCodes) return <CodeSignInCard header={header} redirect={back} onSignedIn={onSignedIn} />;
   return (
     <ShortcutScope className="w-full">
-      <PasswordSignInForm redirect={back} header={header} onSignedIn={onSignedIn} />
+      <PasswordSignInForm redirect={back} header={header} formError={returnedSignInError()} onSignedIn={onSignedIn} />
     </ShortcutScope>
   );
 }
 
-/** Google, or a work email and the code sent to it (W54's way of signing in). */
+/** Google or Microsoft, or a work email and the code sent to it (W54's way of signing in). */
 function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; redirect: string; onSignedIn: () => void }) {
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>({});
+  const [errors, setErrors] = useState<{ email?: string; code?: string; form?: string }>(() => {
+    const form = returnedSignInError();
+    return form ? { form } : {};
+  });
   const turnstile = useTurnstile();
   const address = email.trim().toLowerCase();
   const sent = sentTo !== null && sentTo === address;
@@ -323,7 +326,7 @@ function CodeSignInCard({ header, redirect, onSignedIn }: { header: ReactNode; r
     <ShortcutScope className="w-full">
       <form noValidate onSubmit={(event) => void submit(event)} className={cn(CARD, "gap-4 p-6")}>
         {header}
-        <GoogleButton redirect={redirect} />
+        <SocialButtons redirect={redirect} />
         <FormAlert message={errors.form} />
         <div className="flex flex-col gap-1.5">
           <Input
