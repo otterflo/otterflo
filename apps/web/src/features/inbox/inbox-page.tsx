@@ -37,6 +37,7 @@ import { reviewOutcomeParts, type InboxReview } from "./api";
 import { useRegisteredRows, type RegisteredRow } from "./row-registry";
 import { inboxKeyAction, mergeNewestFirst, moveSelection, selectionAfter } from "./rows";
 import { matchesFilter, type InboxFilter, type InboxSearch } from "./search";
+import { JUST_YOU, matchesTeam, useInboxTeamContext } from "./teams";
 import { useInboxItems, type InboxItem } from "./use-inbox";
 import { inLeadGroup } from "@/features/swarms/group";
 import { isReadableDecision } from "@/features/swarms/decision-card";
@@ -74,13 +75,17 @@ export function InboxPage() {
   const registered = useRegisteredRows({ handled: filter === "done" ? "all" : "today", live: true });
   // A kind with a "From" entry of its own (Routines) shows there too.
   const fromKind = (row: RegisteredRow) => !search.from || row.kind.from?.id === search.from;
-  const registeredNeedsYou = filter === "all" ? registered.needsYou.filter(fromKind) : [];
-  const registeredHandled = filter === "all" || filter === "done" ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
+  // A teamspace's items (`?team=`, the side panel's Teamspaces): registered rows have none, so they stay out.
+  const teamContext = useInboxTeamContext();
+  const inTeam = (item: InboxItem) => matchesTeam(item, search.team, teamContext);
+  const teamLabel = search.team === JUST_YOU ? "Just you" : search.team ? (teamContext.teams.find((team) => team.id === search.team)?.name ?? null) : null;
+  const registeredNeedsYou = filter === "all" && !search.team ? registered.needsYou.filter(fromKind) : [];
+  const registeredHandled = (filter === "all" || filter === "done") && !search.team ? registered.handled.filter((row) => fromKind(row) && (filter === "done" || isToday(row.at))) : [];
 
   // Under All, an agent's card sits in its lead's group (features/swarms/inbox-rows.tsx); filters list it on its own.
-  const grouped = (item: InboxItem) => filter === "all" && !search.from && item.kind === "approval" && inLeadGroup(item.approval);
-  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from) && !grouped(item));
-  const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && (filter === "done" || isToday(item.at)));
+  const grouped = (item: InboxItem) => filter === "all" && !search.from && !search.team && item.kind === "approval" && inLeadGroup(item.approval);
+  const ownNeedsYou = inbox.needsYou.filter((item) => filter !== "done" && matchesFilter(item, filter, search.from) && inTeam(item) && !grouped(item));
+  const ownHandled = inbox.handled.filter((item) => matchesFilter(item, "all", search.from) && inTeam(item) && (filter === "done" || isToday(item.at)));
   const showHandled = inbox.historyAvailable && (filter === "all" || filter === "done");
   // One list by time, whatever kind each row is.
   const needsYou = useMemo(
@@ -255,6 +260,7 @@ export function InboxPage() {
     <ShortcutScope page onKeyDown={onKeyDown} className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <header {...windowDragRegion()} className="flex h-10 shrink-0 items-center gap-2 border-b border-border pr-3 pl-4">
         <h1 className="text-sm font-semibold">Inbox</h1>
+        {teamLabel ? <span className="shrink-0 text-sm text-muted-foreground">· {teamLabel}</span> : null}
         <span className="flex-1 truncate text-xs text-muted-foreground">What your agents need from you, newest first</span>
         <WindowControlsSlot />
       </header>

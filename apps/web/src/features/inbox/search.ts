@@ -10,6 +10,8 @@ export type InboxFilter = "all" | "approvals" | "review" | "done";
 export interface InboxSearch {
   show?: Exclude<InboxFilter, "all">;
   from?: string;
+  /** One teamspace's items (its id), or `none`: the person's own (./teams.ts). */
+  team?: string;
   /** A lead's group to open (a notification about the agents it started, features/swarms/notify.ts): its run, or `connection:<id>`. */
   lead?: string;
 }
@@ -19,6 +21,7 @@ export function validateInboxSearch(search: Record<string, unknown>): InboxSearc
   return {
     show: show === "approvals" || show === "review" || show === "done" ? show : undefined,
     from: typeof search.from === "string" && search.from ? search.from : undefined,
+    team: typeof search.team === "string" && /^[A-Za-z0-9-]{1,64}$/.test(search.team) ? search.team : undefined,
     lead: typeof search.lead === "string" && /^[A-Za-z0-9_:.-]{1,120}$/.test(search.lead) ? search.lead : undefined,
   };
 }
