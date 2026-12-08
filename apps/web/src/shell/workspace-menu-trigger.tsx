@@ -8,8 +8,8 @@ import { WorkspaceAvatar } from "./workspace-avatar";
 
 /*
  * Where the workspace menu opens from (2026-12-08): the shell's footer row. While the side panel
- * shows, one button with the workspace's square (centered under the activity bar's icons), its
- * name and ⌄; else the square alone in the activity bar's 60 px column. Both open the same menu: switch workspace, settings, account, sign out, and the
+ * shows, one button with the workspace's square, its name and ⌄, 8 in from the window's edge;
+ * else the square alone, centered in the activity bar's 60 px column. Both open the same menu: switch workspace, settings, account, sign out, and the
  * workspace's own items (`slots.workspaceMenuItems`: Refresh files, Layout).
  */
 
@@ -26,11 +26,11 @@ export function WorkspaceMenuTrigger({ place, workspace, label }: { place: Works
     return (
       <DropdownMenuTrigger
         aria-label={label}
-        // 6 around the 24px square (top, bottom and left) and 10 after ⌄; the row is 12 in, so the
-        // square's center is 30 in, under the activity bar's icons.
-        className="flex h-9 min-w-0 items-center gap-2.5 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
+        // 6 around the 20px square (top, bottom and left) and 10 after ⌄; the footer row keeps it 8 from
+        // the window's left edge and its own top and bottom, as the side panel's rows are inset.
+        className="flex h-8 min-w-0 items-center gap-2 rounded-lg pr-2.5 pl-1.5 text-sm font-medium text-sidebar-foreground transition-colors outline-none hover:bg-sidebar-accent focus-visible:bg-sidebar-accent aria-expanded:bg-sidebar-accent"
       >
-        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={24} />
+        <WorkspaceAvatar name={workspace.name} logo={workspace.logo} color={workspace.color} size={20} />
         <span className="min-w-0 truncate">{workspace.name}</span>
         <HugeiconsIcon icon={ArrowDown01Icon} strokeWidth={1.75} aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </DropdownMenuTrigger>
