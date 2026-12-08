@@ -83,3 +83,31 @@ export function parseTabs(value: unknown): TabsState {
   const current = typeof active === "string" && clean.includes(active) ? active : (clean[0] ?? null);
   return { tabs: clean, active: current };
 }
+
+/**
+ * What tabs say when two or more have the same name (four mark.svg): each also names the nearest
+ * folder above it that tells them apart, "mark.svg — Coppervale". `folders` are a tab's folders,
+ * nearest first. A tab whose name is its own keeps it as it is (no entry).
+ */
+export function tabHints(tabs: ReadonlyArray<{ id: string; label: string; folders: readonly string[] }>): Map<string, string> {
+  const hints = new Map<string, string>();
+  const byLabel = new Map<string, typeof tabs[number][]>();
+  for (const tab of tabs) byLabel.set(tab.label, [...(byLabel.get(tab.label) ?? []), tab]);
+  for (const group of byLabel.values()) {
+    if (group.length < 2) continue;
+    const deepest = Math.max(...group.map((tab) => tab.folders.length));
+    for (const tab of group) {
+      // The nearest level where this tab's folder isn't another's at the same level.
+      let hint = tab.folders[0];
+      for (let level = 0; level < deepest; level++) {
+        const mine = tab.folders[level];
+        if (mine !== undefined && group.every((other) => other === tab || other.folders[level] !== mine)) {
+          hint = mine;
+          break;
+        }
+      }
+      if (hint) hints.set(tab.id, hint);
+    }
+  }
+  return hints;
+}

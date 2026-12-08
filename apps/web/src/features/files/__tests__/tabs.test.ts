@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FilesStore } from "../files-store";
-import { activateTab, closeOtherTabs, closeTab, emptyTabs, moveTab, openTab, otherTabs, parseTabs, retainTabs, tabsToTheRight } from "../tabs";
+import { activateTab, closeOtherTabs, closeTab, emptyTabs, moveTab, openTab, otherTabs, parseTabs, retainTabs, tabHints, tabsToTheRight } from "../tabs";
 
 describe("file tabs", () => {
   it("open after the active tab and take focus", () => {
@@ -143,5 +143,26 @@ describe("a file tab's menu", () => {
     store.activate("a");
     for (const id of otherTabs(store.getSnapshot().tabs, "b")) store.closeFile(id);
     expect(store.getSnapshot().tabs).toEqual({ tabs: ["b"], active: "b" });
+  });
+});
+
+describe("tabs with the same name", () => {
+  it("name the nearest folder that tells them apart", () => {
+    const hints = tabHints([
+      { id: "g", label: "mark.svg", folders: ["logos", "brand", "Company", "General"] },
+      { id: "c", label: "mark.svg", folders: ["logos", "brand", "Coppervale"] },
+      { id: "x", label: "brief.md", folders: ["docs", "Fernway"] },
+    ]);
+    expect(hints.get("g")).toBe("Company");
+    expect(hints.get("c")).toBe("Coppervale");
+    expect(hints.has("x")).toBe(false);
+  });
+
+  it("names the parent when the parents differ", () => {
+    const hints = tabHints([
+      { id: "a", label: "notes.md", folders: ["docs", "Fernway"] },
+      { id: "b", label: "notes.md", folders: ["reports", "Fernway"] },
+    ]);
+    expect([hints.get("a"), hints.get("b")]).toEqual(["docs", "reports"]);
   });
 });

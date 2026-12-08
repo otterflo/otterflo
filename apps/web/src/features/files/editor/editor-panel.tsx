@@ -33,7 +33,7 @@ import { at } from "@/lib/links";
 import { authorLabel } from "@/lib/storage/authors";
 import type { ConflictError, StorageClient } from "@/lib/storage/client";
 import { useTreeState, useWorkspaceStorage } from "@/lib/storage/workspace-storage";
-import { descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
+import { ancestorsOf, descendantIds, getNode, type TreeNode } from "@/lib/tree/tree-state";
 import { useAgentActivity } from "@/shell/runtime/workspace-runtime";
 import { isTableTab } from "@/features/sources/table-tab";
 import { TableFileTab, TableTabView } from "@/features/sources/table-tab-view";
@@ -49,6 +49,7 @@ import { fileBlobQuery, fileTextQuery, sheetRowsQuery, versionsQuery } from "../
 import { currentPath, displayName, fileRole, isDesignNode, isTaskFilePath } from "../display-name";
 import { fileKind, isSheetKind, isTextKind, maxEditableBytes, type FileKind } from "../file-kinds";
 import { filesStore, useFilesState, type Draft, type FilesState } from "../files-store";
+import { tabHints } from "../tabs";
 import { NodeIcon } from "../node-icon";
 import { ChangeIconButton, ItemIcon, iconNodeId } from "@/features/icons";
 import { recordFileReviews, refreshReviews } from "../file-reviews";
@@ -136,6 +137,18 @@ export function EditorPanel({
     return () => window.removeEventListener("beforeunload", onBeforeUnload);
   }, [dirty]);
 
+  // Tabs with the same name (four mark.svg) also name the folder that tells them apart.
+  const hints = useMemo(
+    () =>
+      tabHints(
+        files.tabs.tabs.flatMap((id) => {
+          const tab = getNode(state, id);
+          return tab ? [{ id, label: displayName(tab, state), folders: ancestorsOf(state, id).map((folder) => displayName(folder, state)).reverse() }] : [];
+        }),
+      ),
+    [files.tabs.tabs, state],
+  );
+
   function requestClose(ids: string[]) {
     if (ids.some((id) => files.drafts[id])) setClosing(ids);
     else for (const id of ids) store.closeFile(id);
@@ -197,7 +210,9 @@ export function EditorPanel({
           ) : null;
           // W74: pages without ".md", tasks with their status, project.md as its project.
           const role = fileRole(tab, state);
-          const label = displayName(tab, state);
+          const name = displayName(tab, state);
+          const hint = hints.get(id);
+          const label = hint ? `${name} — ${hint}` : name;
           // Who else has it open (the live view): faces before the tab's own signal.
           const faces = tab.kind === "file" || isDesignNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
           return wrap(
