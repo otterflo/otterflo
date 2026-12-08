@@ -163,10 +163,11 @@ function FileTab({
           {icon}
         </span>
       ) : null}
-      {/* Both styles laid in one cell, the unused one hidden: the cell is as wide as the wider. */}
+      {/* Both styles laid in one cell, the unused one hidden: the cell is as wide as the wider. The
+          end padding leaves room for an italic last letter's slant, which truncate would clip. */}
       <span data-slot="file-tab-label" data-preview={preview ? "" : undefined} className="grid min-w-0">
-        <span className={cn("col-start-1 row-start-1 min-w-0 truncate", preview && "italic")}>{label}</span>
-        <span aria-hidden className={cn("invisible col-start-1 row-start-1 min-w-0 truncate", !preview && "italic")}>
+        <span className={cn("col-start-1 row-start-1 min-w-0 truncate pr-[0.15em]", preview && "italic")}>{label}</span>
+        <span aria-hidden className={cn("invisible col-start-1 row-start-1 min-w-0 truncate pr-[0.15em]", !preview && "italic")}>
           {label}
         </span>
       </span>
