@@ -37,3 +37,24 @@ describe("a file tab, open or not", () => {
     expect(bar).toContain("shrink-0")
   })
 })
+
+describe("a preview tab", () => {
+  const label = (preview: boolean) =>
+    renderToStaticMarkup(createElement(FileTab, { active: false, preview, label: "plan.md", onClose: () => undefined }))
+
+  it("shows its name in italic, and only that changes", () => {
+    const shown = (markup: string) => /<span data-slot="file-tab-label"[^>]*>(<span[^>]*>)/.exec(markup)?.[1] ?? ""
+    expect(shown(label(true))).toContain("italic")
+    expect(shown(label(false))).not.toContain("italic")
+    expect(classesOf(label(true), "file-tab")).toEqual(classesOf(label(false), "file-tab"))
+  })
+
+  it("keeps the room of both styles, so the tab's box doesn't change when it sticks", () => {
+    for (const preview of [true, false]) {
+      const markup = label(preview)
+      // The name twice in one grid cell: the shown style, and the other one hidden.
+      expect(markup.match(/col-start-1 row-start-1/g)).toHaveLength(2)
+      expect(markup).toMatch(/<span aria-hidden="true" class="invisible col-start-1 row-start-1[^"]*">plan\.md<\/span>/)
+    }
+  })
+})

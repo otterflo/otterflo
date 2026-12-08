@@ -8,6 +8,7 @@ import {
   Copy01Icon,
   HistoryIcon,
   HugeiconsIcon,
+  PinIcon,
   Link01Icon,
   SidebarLeftIcon,
   StarIcon,
@@ -122,6 +123,16 @@ function TabMenuItems({ id, tabs, onClose, onAddToChat }: { id: string; tabs: Ta
 
   return (
     <>
+      {tabs.preview === id ? (
+        <>
+          {/* The preview tab (italic): keep it, so the next single click in the tree doesn't replace it. */}
+          <DropdownMenuItem onClick={() => filesStore(workspace.id).keepTab(id)}>
+            <HugeiconsIcon icon={PinIcon} strokeWidth={1.5} />
+            Keep open
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+        </>
+      ) : null}
       <DropdownMenuItem onClick={() => onClose([id])}>
         <HugeiconsIcon icon={Cancel01Icon} strokeWidth={1.5} />
         Close

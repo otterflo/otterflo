@@ -92,6 +92,7 @@ import { ShareItemDialog } from "./share-item-dialog";
 import { TreeShared } from "./shared-with-you";
 import { sharedByMeQuery, sharedPeopleByNode } from "./shares";
 import { copyToFiles } from "@/features/chats/chat-files";
+import { usePreviewTabs } from "./preview-tabs";
 
 const NODE_DRAG_TYPE = "application/x-otterflo-node";
 
@@ -125,6 +126,8 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   const files = useFilesState(workspace.id);
   const store = filesStore(workspace.id);
   const actions = useFileActions();
+  // Settings › Account › Appearance: a single click opens a file in the preview tab.
+  const [previewTabs] = usePreviewTabs();
   const navigate = useNavigate();
   const { byRoot, order } = useTeamsByRoot();
   const canWrite = useCanWrite();
@@ -251,10 +254,11 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
   }
 
   function activate(node: TreeNode) {
+    const preview = previewTabs;
     setFocusId(node.id);
     // A design is a folder that opens as one file: its editor, here (contracts/design.md, "Where a design opens").
     if (isDesignNode(node, state)) {
-      actions.open(node.id);
+      actions.open(node.id, { preview });
       return;
     }
     if (node.kind === "folder") {
@@ -262,13 +266,14 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
       // A brand kit opens its Kit view too (W107), and stays open in the tree.
       // A repo folder opens its repo's tab too (W114a).
       if ((isKitFolder(node) || repos.mountOf(node)) && files.tabs.active !== node.id) {
-        actions.show(node.id);
+        actions.show(node.id, { preview });
         store.setExpanded(node.id, true);
       } else {
         store.setExpanded(node.id, !files.expanded.has(node.id));
       }
     } else {
-      actions.open(node.id);
+      // A single click opens the preview tab, which the next one replaces (./tabs.ts).
+      actions.open(node.id, { preview });
     }
   }
 
@@ -626,6 +631,7 @@ export function FilesTree({ scope }: { scope: FilesTreeScope }) {
                         ) : null
                       }
                       onActivate={() => activate(row.node)}
+                      onKeep={() => store.keepTab(row.node.id)}
                       onToggle={() => store.setExpanded(row.node.id, !files.expanded.has(row.node.id))}
                       onRename={async (name) => {
                         store.startEdit(null);
@@ -748,6 +754,7 @@ function ExplorerNodeRow({
   trailing,
   presence,
   onActivate,
+  onKeep,
   onToggle,
   onRename,
   onCancelRename,
@@ -776,6 +783,8 @@ function ExplorerNodeRow({
   /** Who else has the file open (the live view). */
   presence?: ReactNode;
   onActivate: () => void;
+  /** Double-click: the file's tab sticks (no longer the preview). */
+  onKeep: () => void;
   onToggle: () => void;
   onRename: (name: string) => Promise<void>;
   onCancelRename: () => void;
@@ -830,6 +839,8 @@ function ExplorerNodeRow({
       draggable={!isRoot && !renaming}
       onToggle={onToggle}
       onClick={onActivate}
+      // A double click makes the file's preview tab stick.
+      onDoubleClick={onKeep}
       onPointerEnter={
         draggableOut
           ? () => {
