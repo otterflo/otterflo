@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FilesStore } from "../files-store";
-import { activateTab, closeOtherTabs, closeTab, emptyTabs, moveTab, openTab, parseTabs, retainTabs } from "../tabs";
+import { activateTab, closeOtherTabs, closeTab, emptyTabs, moveTab, openTab, otherTabs, parseTabs, retainTabs, tabsToTheRight } from "../tabs";
 
 describe("file tabs", () => {
   it("open after the active tab and take focus", () => {
@@ -116,5 +116,32 @@ describe("the files store", () => {
     const store = new FilesStore("ws-create");
     store.startEdit({ mode: "create", parentId: "m", kind: "file" });
     expect(store.getSnapshot().expanded.has("m")).toBe(true);
+  });
+});
+
+describe("a file tab's menu", () => {
+  const state = { tabs: ["a", "b", "c", "d"], active: "b" };
+
+  it("closes the others: every tab but this one", () => {
+    expect(otherTabs(state, "c")).toEqual(["a", "b", "d"]);
+    expect(otherTabs({ tabs: ["a"], active: "a" }, "a")).toEqual([]);
+    expect(otherTabs(state, "x")).toEqual([]);
+  });
+
+  it("closes to the right: the tabs after this one, none after the last", () => {
+    expect(tabsToTheRight(state, "b")).toEqual(["c", "d"]);
+    expect(tabsToTheRight(state, "d")).toEqual([]);
+    expect(tabsToTheRight(state, "x")).toEqual([]);
+  });
+
+  it("leaves this tab in view once the others close, one by one, through the store", () => {
+    const store = new FilesStore("ws-tab-menu");
+    for (const id of state.tabs) store.openFile(id);
+    store.activate("a");
+    for (const id of tabsToTheRight(store.getSnapshot().tabs, "b")) store.closeFile(id);
+    expect(store.getSnapshot().tabs).toEqual({ tabs: ["a", "b"], active: "a" });
+    store.activate("a");
+    for (const id of otherTabs(store.getSnapshot().tabs, "b")) store.closeFile(id);
+    expect(store.getSnapshot().tabs).toEqual({ tabs: ["b"], active: "b" });
   });
 });

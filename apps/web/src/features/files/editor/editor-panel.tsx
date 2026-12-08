@@ -57,6 +57,7 @@ import { showsAgentEdit } from "../review";
 import { useFileActions, type SaveOutcome } from "../use-file-actions";
 import { useCanWrite } from "../use-teams";
 import { HistoryDrawer } from "./history-drawer";
+import { FileTabsMenu } from "./tab-menu";
 import type { BodyMode, FileBodyProps } from "./file-body";
 import { MarkdownBody, MarkdownTrailing } from "./markdown-body";
 import { FileCard, ImagePreview, PdfPreview } from "./media-views";
@@ -153,13 +154,20 @@ export function EditorPanel({
           </>
         }
       >
+        <FileTabsMenu tabs={files.tabs} onClose={requestClose} onAddToChat={() => (maximized ? onToggleMaximize() : undefined)}>
         {files.tabs.tabs.map((id) => {
+          // Each tab in a span the tab menu finds it by (./tab-menu.tsx).
+          const wrap = (tab: ReactNode) => (
+            <span key={id} data-tab-id={id} className="contents">
+              {tab}
+            </span>
+          );
           // A database table opened from the tree (W39).
           if (isTableTab(id)) {
-            return <TableFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+            return wrap(<TableFileTab id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           }
           // A repo's file at a branch (W114b, features/github).
-          if (isCodeTab(id)) return <CodeFileTab key={id} id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />;
+          if (isCodeTab(id)) return wrap(<CodeFileTab id={id} active={id === activeId} onSelect={() => store.activate(id)} onClose={() => requestClose([id])} />);
           const tab = getNode(state, id);
           if (!tab) return null;
           const working = agents.nodes.has(id) || (isDesignNode(tab, state) && descendantIds(state, id).some((each) => agents.nodes.has(each)));
@@ -175,9 +183,8 @@ export function EditorPanel({
           const label = displayName(tab, state);
           // Who else has it open (the live view): faces before the tab's own signal.
           const faces = tab.kind === "file" || isDesignNode(tab, state) ? <NodeFaces nodeId={id} edgeClassName={id === activeId ? "border-background" : "border-sidebar"} /> : null;
-          return (
+          return wrap(
             <FileTab
-              key={id}
               active={id === activeId}
               icon={
                 repos.mountOf(tab) ? (
@@ -212,9 +219,10 @@ export function EditorPanel({
               onSelect={() => store.activate(id)}
               onClose={() => requestClose([id])}
               closeLabel={`Close ${label}`}
-            />
+            />,
           );
         })}
+        </FileTabsMenu>
       </FileTabs>
 
       <ShortcutScope className="flex min-h-0 flex-1">

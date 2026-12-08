@@ -30,6 +30,7 @@ import { fromChatsStorage } from "@/features/files/from-chats";
 import { CHAT_FILE_DRAG_TYPE, decodeDraggedChatFile, type DraggedChatFile, isPrivateRootId } from "@/features/files/my-files";
 import { NodeIcon } from "@/features/files/node-icon";
 import { AgentMenu, type WhereChoice } from "./agent-menu";
+import { subscribeAttachRequests, takeAttachRequests } from "./attach-requests";
 import { comboboxFieldProps, comboboxOptionId } from "./combobox";
 import { composerKeyAction, STOP_SHORTCUT } from "./keys";
 import { mentionAt, removeMention, type Mention } from "./mention";
@@ -191,6 +192,21 @@ export function Composer({
     element?.focus();
     element?.setSelectionRange(element.value.length, element.value.length);
   }, [restoredKey]);
+
+  // Files asked in from elsewhere (a file tab's "Add to chat"): chips here, and the field focused.
+  useEffect(() => {
+    if (disabled) return;
+    const take = () => {
+      const ids = takeAttachRequests();
+      if (!ids.length) return;
+      setPicked((previous) => [...new Set([...previous, ...ids])]);
+      setDismissed((previous) => (previous !== null && ids.includes(previous) ? null : previous));
+      // After the menu that asked has closed and let go of the focus.
+      window.setTimeout(() => textarea.current?.focus(), 0);
+    };
+    take();
+    return subscribeAttachRequests(take);
+  }, [disabled]);
 
   const riding = activeFile && activeFile.nodeId !== dismissed ? activeFile : null;
   const attachments = useMemo(() => {

@@ -35,6 +35,17 @@ export function closeOtherTabs(state: TabsState, id: string): TabsState {
   return { tabs: [id], active: id };
 }
 
+/** The tabs a tab's "Close others" closes: every tab but `id` (none when `id` isn't open). */
+export function otherTabs(state: TabsState, id: string): string[] {
+  return state.tabs.includes(id) ? state.tabs.filter((tab) => tab !== id) : [];
+}
+
+/** The tabs a tab's "Close to the right" closes: those after `id`. */
+export function tabsToTheRight(state: TabsState, id: string): string[] {
+  const index = state.tabs.indexOf(id);
+  return index === -1 ? [] : state.tabs.slice(index + 1);
+}
+
 /** No tab in view, the tabs kept: Files Home shows (features/files/home). */
 export function deactivateTabs(state: TabsState): TabsState {
   return state.active === null ? state : { ...state, active: null };
