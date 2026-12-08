@@ -507,8 +507,9 @@ impl Engine {
                 .parent_id
                 .clone()
                 .unwrap_or_else(|| ROOT_ITEM_ID.into()),
-            // A team folder named like Otterflo's own folders at the top shows as `<name> (team)`.
-            name: if team {
+            // A team folder named like Otterflo's own folders at the top shows as `<name> (team)`;
+            // Shared with you itself, at the top too, is Otterflo's own and keeps its name.
+            name: if team && shared_place != Some(SharedPlace::Folder) {
                 crate::names::local_top_name(&stored.name)
             } else {
                 stored.name.clone()

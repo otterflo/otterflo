@@ -252,8 +252,33 @@ impl Mirror {
     /// Where a storage path is in this folder: its team folder by the name the Mac shows
     /// ([`crate::names::local_top_path`]: `Favorites (team)` for a team named `Favorites`).
     fn local(&self, path: &str) -> PathBuf {
+        if self.in_shared_view(path) {
+            return self.root.join(path.trim_start_matches('/'));
+        }
         self.root
             .join(crate::names::local_top_path(path).trim_start_matches('/'))
+    }
+
+    /// Whether a storage path is in Shared with you (`/Shared with you/<as>/…`), Otterflo's own
+    /// folder at the top, which keeps its name here, rather than in a team folder of that name
+    /// from before the name was kept (that one is `Shared with you (team)`). Without such a team
+    /// it is always the view, also once nothing is shared any more, so what was in it can go.
+    fn in_shared_view(&self, path: &str) -> bool {
+        let top = path.trim_start_matches('/').split('/').next().unwrap_or("");
+        top.eq_ignore_ascii_case(SHARED_FOLDER_NAME) && !self.has_team_named_shared()
+    }
+
+    /// Whether a team folder (not the view) is named `Shared with you`.
+    fn has_team_named_shared(&self) -> bool {
+        self.engine
+            .state()
+            .children(None, 0, 10_000)
+            .is_ok_and(|roots| {
+                roots.iter().any(|root| {
+                    root.id != SHARED_FOLDER_ID
+                        && root.name.eq_ignore_ascii_case(SHARED_FOLDER_NAME)
+                })
+            })
     }
 
     fn stat(&self, path: &str) -> Option<Local> {
@@ -382,7 +407,7 @@ impl Mirror {
             let skip = |path: &str, is_folder: bool| {
                 is_never_synced(path) || checker.skip(path, is_folder).is_some()
             };
-            modes::apply(&self.root, &teams, &skip);
+            modes::apply_at(&teams, &skip, &|team| self.local(team));
             self.keep_owned(&owned, &held);
         }
         Ok(report)
@@ -619,7 +644,7 @@ impl Mirror {
         let skip = |path: &str, is_folder: bool| {
             checker.skip(&format!("{team}{path}"), is_folder).is_some()
         };
-        let found = scan_with(&self.local(team), &mut ignored, &skip)?;
+        let found = scan_with(&self.local(team), &mut ignored, &skip, false)?;
         let left_alone = |path: &str| {
             let lower = path.to_lowercase();
             skipped
@@ -1023,7 +1048,12 @@ impl Mirror {
             }
             None => false,
         };
-        let found = scan_with(&self.root, &mut report.skipped, &skip)?;
+        let found = scan_with(
+            &self.root,
+            &mut report.skipped,
+            &skip,
+            self.engine.has_shared_items(),
+        )?;
         let mut local: Vec<(String, Local)> = found
             .into_iter()
             .filter(|(path, _)| !by_path.contains_key(&path.to_lowercase()))
@@ -1590,14 +1620,17 @@ fn stat(path: &Path) -> Option<Local> {
 /// symbolic links and anything on the "Never synced" list.
 #[cfg(test)]
 fn scan(root: &Path, skipped: &mut Vec<String>) -> Result<HashMap<String, Local>> {
-    scan_with(root, skipped, &|_, _| false)
+    scan_with(root, skipped, &|_, _| false, false)
 }
 
-/// [`scan`], also leaving out what `skip` says (a folder's whole contents with it).
+/// [`scan`], also leaving out what `skip` says (a folder's whole contents with it). With
+/// `shared_view`, a `Shared with you` at the top is Otterflo's own Shared with you (`/Shared with
+/// you/…`, [`Mirror::in_shared_view`]), which syncs.
 fn scan_with(
     root: &Path,
     skipped: &mut Vec<String>,
     skip: &dyn Fn(&str, bool) -> bool,
+    shared_view: bool,
 ) -> Result<HashMap<String, Local>> {
     let mut found = HashMap::new();
     let mut pending = vec![(root.to_path_buf(), String::new())];
@@ -1618,7 +1651,12 @@ fn scan_with(
             }
             // At the top, a team folder by its storage name (`Favorites (team)` is the team
             // `Favorites`); Otterflo's own folders there (`Favorites`) are never synced.
-            let path = if prefix.is_empty() {
+            let path = if prefix.is_empty()
+                && shared_view
+                && name.eq_ignore_ascii_case(SHARED_FOLDER_NAME)
+            {
+                format!("/{name}")
+            } else if prefix.is_empty() {
                 match crate::names::storage_top_name(&name) {
                     Some(top) => format!("/{top}"),
                     None => continue,

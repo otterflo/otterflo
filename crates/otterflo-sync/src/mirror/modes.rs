@@ -114,9 +114,22 @@ pub(super) enum Want {
 
 /// Sets each team folder's modes. `skip` says what the folder's rules leave out (`/Finance/web`,
 /// a folder), which keeps its modes.
+#[cfg(test)]
 pub(super) fn apply(root: &Path, teams: &[(String, Want)], skip: &dyn Fn(&str, bool) -> bool) {
+    apply_at(teams, skip, &|team| {
+        root.join(crate::names::local_top_path(team).trim_start_matches('/'))
+    });
+}
+
+/// [`apply`], with each team folder (or shared item) where `local` says it is on this Mac: the
+/// mirror's own mapping, which keeps Shared with you's name (`Mirror::local`).
+pub(super) fn apply_at(
+    teams: &[(String, Want)],
+    skip: &dyn Fn(&str, bool) -> bool,
+    local: &dyn Fn(&str) -> std::path::PathBuf,
+) {
     for (team, want) in teams {
-        let dir = root.join(crate::names::local_top_path(team).trim_start_matches('/'));
+        let dir = local(team);
         let Ok(meta) = dir.symlink_metadata() else {
             continue;
         };
