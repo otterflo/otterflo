@@ -1,15 +1,24 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { toast } from "@otterflo/ui/components/sonner";
+import { queryKeys } from "@/lib/api/queries";
+import { useActiveWorkspace } from "@/lib/api/use-workspace";
 import { at } from "@/lib/links";
+import { chatsApi } from "@/features/chats/api";
 import { sendInNewChat } from "@/features/chats/new-chat-text";
+import { titleFromMessage } from "@/features/chats/timeline";
 import { useFileActions } from "@/features/files/use-file-actions";
 
 /*
  * What the ask box sends: a new chat whose first message is the person's words, through the chat
  * panel's own start (features/chats/new-chat-text.ts: the agent, model and place it would pick for
  * a message typed there). A teamspace's scope attaches its folder, so the agent works there; files
- * picked with + are uploaded to the person's Private folder first and attached too. The chat opens
- * in Chats.
+ * picked with + are uploaded to the person's Private folder first and attached too. The chat is
+ * made first, named from the words, and opens in Home's center (`/w/{ws}?chat=`), so the person
+ * stays in Home: a file opened from it opens in the panel beside it (the founder's rule,
+ * 2026-12-07: something opens in the tab you're in when that tab can show it). It is listed in
+ * Chats as any chat is.
  */
 
 export interface AskState {
@@ -31,16 +40,19 @@ export function askAttachments(folderId: string | null, files: ReadonlyArray<{ i
 
 export function useAsk(uploadFolderId: string | null): AskState {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const { workspace } = useActiveWorkspace();
   const actions = useFileActions();
   const [text, setText] = useState("");
   const [files, setFiles] = useState<Array<{ id: string; name: string }>>([]);
   const [uploading, setUploading] = useState(false);
+  const [starting, setStarting] = useState(false);
 
   return {
     text,
     setText,
     files,
-    uploading,
+    uploading: uploading || starting,
     attach: (picked) => {
       if (!uploadFolderId) return;
       setUploading(true);
@@ -52,11 +64,19 @@ export function useAsk(uploadFolderId: string | null): AskState {
     removeFile: (id) => setFiles((previous) => previous.filter((file) => file.id !== id)),
     submit: (folderId) => {
       const words = text.trim();
-      if (!words || uploading) return;
-      sendInNewChat({ text: words, attachments: askAttachments(folderId, files) });
-      setText("");
-      setFiles([]);
-      void navigate(at.chats());
+      if (!words || uploading || starting) return;
+      setStarting(true);
+      chatsApi
+        .createChat(workspace.id, titleFromMessage(words))
+        .then((chat) => {
+          sendInNewChat({ chatId: chat.id, text: words, attachments: askAttachments(folderId, files) });
+          setText("");
+          setFiles([]);
+          void queryClient.invalidateQueries({ queryKey: queryKeys.chats(workspace.id) });
+          void navigate({ ...at.home(), search: { chat: chat.id } as never });
+        })
+        .catch((error: unknown) => toast.error("Couldn't start the chat", { description: error instanceof Error ? error.message : undefined }))
+        .finally(() => setStarting(false));
     },
   };
 }

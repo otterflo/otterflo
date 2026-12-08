@@ -6,7 +6,7 @@ Home is where your workspace opens. It has no title bar: it starts with a greeti
 
 ### The ask box
 
-Type what you want done and press **Enter** (**Shift+Enter** starts a new line). Otterflo starts a new chat with your words as its first message, using the agent and model you last picked, and the chat opens in Chats.
+Type what you want done and press **Enter** (**Shift+Enter** starts a new line). Otterflo starts a new chat with your words as its first message, using the agent and model you last picked. The chat opens in the middle of Home, so you stay where you are: a file you open from it shows in the panel beside it. The chat is listed in Chats too, like any other.
 
 - **Where it works:** the chip under the box. **All of Acme** lets the agent work anywhere you can. Pick a teamspace instead, and the chat works in that teamspace's folder.
 - **+** attaches files: they're uploaded to your Private folder and go with the message.
@@ -41,7 +41,7 @@ One card for each teamspace you're in (General only when it's your only one), bu
 Click a teamspace's card on Home, or its name in the side panel, to open its page.
 
 - **At the top:** the teamspace's name, how many members, projects and plugins it has, and its people.
-- **The ask box:** "What should Sales get done?" Chats you start here work in the teamspace's folder, and the line beside the chip says which plugins its agents can use. The suggestions come from the teamspace's own work, and **Or start in Sales** makes things in its folder.
+- **The ask box:** "What should Sales get done?" Chats you start here work in the teamspace's folder and open in Home, and the line beside the chip says which plugins its agents can use. The suggestions come from the teamspace's own work, and **Or start in Sales** makes things in its folder.
 - **Connect yours:** when the teamspace has each person use their own account of a plugin, such as Gmail, and you haven't connected yours, a note asks you to. **Connect Gmail** connects your own account; only you see what agents read with it. **Not now** hides the note on this device for a week.
 - **Plugins:** only this teamspace's agents can use these. Each card says how the team uses it: **Shared** (one account for everyone, with who connected it) or **Each person** (everyone connects their own, with your own status and how many have connected). Owners and admins add a plugin with **Add a plugin** and change or remove one from its **···** menu.
 - **Projects:** the folders in the teamspace's Projects folder, each with its tasks and how many are done. **New project** makes one.

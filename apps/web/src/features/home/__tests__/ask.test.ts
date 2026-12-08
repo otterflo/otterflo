@@ -22,11 +22,13 @@ describe("the ask box's message", () => {
     expect(askAttachments(null, [])).toEqual([]);
   });
 
-  it("is taken once by the next new chat, apart from words to finish", () => {
-    sendInNewChat({ text: "Summarize the week", attachments: ["r-sales"] });
+  it("is taken once, only by the chat made for it, apart from words to finish", () => {
+    sendInNewChat({ chatId: "chat-1", text: "Summarize the week", attachments: ["r-sales"] });
     startNewChatWith("Use Gmail to ");
-    expect(takeNewChatSend()).toEqual({ text: "Summarize the week", attachments: ["r-sales"] });
-    expect(takeNewChatSend()).toBeNull();
+    expect(takeNewChatSend(null)).toBeNull();
+    expect(takeNewChatSend("chat-2")).toBeNull();
+    expect(takeNewChatSend("chat-1")).toEqual({ chatId: "chat-1", text: "Summarize the week", attachments: ["r-sales"] });
+    expect(takeNewChatSend("chat-1")).toBeNull();
     expect(takeNewChatText()).toBe("Use Gmail to ");
   });
 });
