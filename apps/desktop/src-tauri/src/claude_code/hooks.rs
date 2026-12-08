@@ -28,9 +28,23 @@ pub enum MergeError {
 }
 
 /// The hook command: the helper's path, quoted for the shell, and `|| true` so a missing helper
-/// (the app moved or was deleted) never fails a tool call.
+/// (the app moved or was deleted) never fails a tool call. On Windows, no shell syntax at all
+/// ([`windows_command`]).
 pub fn command_for(helper: &Path) -> String {
+    if cfg!(windows) {
+        return windows_command(&helper.display().to_string());
+    }
     format!("{} || true", shell_quote(&helper.display().to_string()))
+}
+
+/// Windows: the helper's path in double quotes, with forward slashes, and nothing else. Claude
+/// Code runs hook commands through Git Bash there, but nothing here may depend on it: this one
+/// form runs the same in Git Bash (where an unquoted backslash would be an escape), in cmd, and
+/// started directly (the quoted program alone). Without `|| true`, a missing helper is a hook
+/// error Claude Code shows and goes on from (only exit code 2 blocks), and the helper itself always
+/// exits 0.
+pub fn windows_command(helper: &str) -> String {
+    format!("\"{}\"", helper.replace('\\', "/"))
 }
 
 pub fn shell_quote(value: &str) -> String {
@@ -323,8 +337,53 @@ mod tests {
 
     #[test]
     fn quotes_paths_for_the_shell() {
-        assert_eq!(command_for(Path::new("/A B/otterflo-hook")), "'/A B/otterflo-hook' || true");
+        if !cfg!(windows) {
+            assert_eq!(command_for(Path::new("/A B/otterflo-hook")), "'/A B/otterflo-hook' || true");
+        }
         assert_eq!(shell_quote("it's"), "'it'\\''s'");
+    }
+
+    #[test]
+    fn a_windows_hook_command_needs_no_shell() {
+        let command = windows_command(r"C:\Users\Alex Morgan\AppData\Local\Otterflo\otterflo-hook.exe");
+        assert_eq!(command, r#""C:/Users/Alex Morgan/AppData/Local/Otterflo/otterflo-hook.exe""#);
+        // No shell operators, no single quotes (cmd has none), still recognized as ours.
+        assert!(!command.contains(['|', '&', ';', '\'', '\\']));
+        assert!(command.contains(MARKER));
+    }
+
+    /// What really runs it on Windows: cmd (`cmd /c`, as a hook runner without Git Bash would),
+    /// and Git Bash's `bash -c` when it is there, each with the helper's command as Claude Code
+    /// stores it. The helper is a stand-in (Windows' own `hostname.exe`, copied) under a path with
+    /// a space; it ran when its output came back.
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_hook_command_runs_under_cmd_and_git_bash() {
+        use std::os::windows::process::CommandExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("Alex Morgan");
+        std::fs::create_dir_all(&folder).unwrap();
+        let helper = folder.join("otterflo-hook.exe");
+        std::fs::copy(crate::platform::system32("hostname.exe"), &helper).unwrap();
+        let expected = String::from_utf8(std::process::Command::new(&helper).output().unwrap().stdout).unwrap();
+        assert!(!expected.trim().is_empty());
+        let command = windows_command(&crate::platform::canonical(&helper).unwrap().display().to_string());
+        // cmd reads its own command line: the command goes as it is, after /c.
+        let ran = std::process::Command::new(crate::platform::system32("cmd.exe")).raw_arg("/c").raw_arg(&command).output().unwrap();
+        assert!(ran.status.success(), "cmd /c {command}: {}", String::from_utf8_lossy(&ran.stderr));
+        assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), expected.trim(), "cmd /c {command}");
+        let bash = ["ProgramFiles", "ProgramW6432"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .map(|dir| PathBuf::from(dir).join("Git").join("bin").join("bash.exe"))
+            .find(|bash| bash.is_file());
+        if let Some(bash) = bash {
+            let ran = std::process::Command::new(&bash).arg("-c").arg(&command).output().unwrap();
+            assert!(ran.status.success(), "bash -c {command}: {}", String::from_utf8_lossy(&ran.stderr));
+            assert_eq!(String::from_utf8_lossy(&ran.stdout).trim(), expected.trim(), "bash -c {command}");
+        } else {
+            eprintln!("no Git Bash here: checked cmd only");
+        }
     }
 
     #[test]

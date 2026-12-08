@@ -1022,6 +1022,11 @@ impl RunRepos {
         if !own_branch {
             return Verdict::Refuse(push_only(&branch));
         }
+        // Its folder after `cd x; …` isn't sure (a failed `cd` leaves it where it was): the shell
+        // rule, never let go here.
+        if !push.folder_sure {
+            return Verdict::Usual;
+        }
         Verdict::Push { mount_id: worktree.repo.mount_id.clone(), branch }
     }
 
@@ -1207,6 +1212,12 @@ fn edited_paths(call: &Value) -> Vec<String> {
 
 /// A command ask's words: Claude Code's and Codex's `command` (a string, or Codex's argument list,
 /// `["bash", "-lc", "<command>"]`), Antigravity's `CommandLine`.
+/// A shell's name from its path: `C:\Windows\System32\cmd.exe` is `cmd`, `/bin/bash` is `bash`.
+fn shell_name(shell: &str) -> String {
+    let name = shell.rsplit(['/', '\\']).next().unwrap_or(shell).to_ascii_lowercase();
+    name.strip_suffix(".exe").map(str::to_string).unwrap_or(name)
+}
+
 fn command_of(input: &Value) -> Option<String> {
     for key in ["command", "cmd", "CommandLine"] {
         match input.get(key) {
@@ -1214,7 +1225,14 @@ fn command_of(input: &Value) -> Option<String> {
             Some(Value::Array(parts)) => {
                 let parts: Vec<&str> = parts.iter().filter_map(Value::as_str).collect();
                 return match parts.as_slice() {
-                    [shell, flag, command] if shell.ends_with("sh") && matches!(*flag, "-c" | "-lc") => Some(command.to_string()),
+                    [shell, flag, command] if shell_name(shell).ends_with("sh") && matches!(*flag, "-c" | "-lc") => Some(command.to_string()),
+                    // Windows: PowerShell's and cmd's own forms.
+                    [shell, flag, command]
+                        if matches!(shell_name(shell).as_str(), "powershell" | "pwsh") && matches!(flag.to_ascii_lowercase().as_str(), "-command" | "-c") =>
+                    {
+                        Some(command.to_string())
+                    }
+                    [shell, flag, command] if shell_name(shell) == "cmd" && flag.eq_ignore_ascii_case("/c") => Some(command.to_string()),
                     // Words that hold spaces can't be read back as one command line.
                     parts if parts.iter().all(|part| !part.contains(char::is_whitespace)) => Some(parts.join(" ")),
                     _ => None,
