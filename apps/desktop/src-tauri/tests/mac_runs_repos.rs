@@ -37,7 +37,8 @@ fn place() -> Option<Place> {
         &config,
         format!(
             "[url \"{0}/\"]\n\tinsteadOf = git@github.com:\n\tinsteadOf = https://github.com/\n[user]\n\tname = Alex Morgan\n\temail = alex@acme.example\n[init]\n\tdefaultBranch = main\n",
-            github.display()
+            // Forward slashes: a backslash in git's config is an escape (Windows' paths).
+            github.display().to_string().replace('\\', "/")
         ),
     )
     .unwrap();
