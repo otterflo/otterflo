@@ -254,7 +254,7 @@ export function SheetGrid({
             "truncate",
             sparkle && "flex-1",
             sparkle && right && "text-right",
-            changed && !header && "underline decoration-agent decoration-dotted decoration-1 underline-offset-4",
+            changed && !header && "underline decoration-agent decoration-dotted decoration-[1.5px] underline-offset-4",
           )}
         >
           {text}

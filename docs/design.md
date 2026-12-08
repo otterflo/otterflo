@@ -27,7 +27,7 @@ Agents are the primary blue (`--agent`, `--agent-tint` and `--agent-foreground` 
 
 - **The sparkle** is the agent mark: a four-point star (`AgentSparkleIcon` in `@otterflo/ui/lib/icons`), in the primary on its own, or white on a primary tile (`AgentTile`, solid). Never a robot, and no longer the wand.
 - **Names stay in the text color.** "Claude Code for Alex Morgan" is ink; only the mark, dots, spinners and the sea carry the blue.
-- **Changes waiting for Keep or Rewind have no fill**: a fill in the selection's blue would read as selected text. In a document the changed text takes a dotted primary underline 4px under it, the sparkle tile sits in the left margin, and hovering the change (or putting the caret in it) shows a small Keep / Rewind pill with the agent's name and when. A sheet's changed cells take the same dotted underline, and their column header the sparkle; a text file's changed lines a 2px blue line at the left.
+- **Changes waiting for Keep or Rewind have no fill**: a fill in the selection's blue would read as selected text. In a document the changed text takes a dotted primary underline, 1.5px dots 4px under it (at 1px a dotted line reads gray), the sparkle tile sits in the left margin, and hovering the change (or putting the caret in it) shows a small Keep / Rewind pill with the agent's name and when. A sheet's changed cells take the same dotted underline, and their column header the sparkle; a text file's changed lines a 2px blue line at the left.
 - **On a design**, agents' outlines, cursors and name flags are the primary blue (`#1559E8` on the canvas, whatever the theme).
 - **In the live view**, an agent's face, cursor and flag are the primary blue; people's eight colors never include a blue (see "Live view colors").
 
@@ -54,13 +54,13 @@ Document callouts (GitHub alerts) are a light fill of their own color, with no r
 
 | Callout | Color | Fill, light | Fill, dark |
 |---|---|---|---|
-| Note | `--primary` | `--tint` (`#EAF1FE`) | `--tint` |
+| Note | `--tint-foreground` (the primary in light, `#A9C4FF` in dark) | `--tint` (`#EAF1FE`) | `--tint` |
 | Tip | `--success` | `#EAF6EE` | 28% green on the ground |
 | Important | `--important` `#6D28D9` | `#F3EEFE` | 30% violet on the ground |
-| Warning | `--warning` | `#FCF4DF` | 30% yellow on the ground |
+| Warning | `--callout-warning-foreground`: `#854D0E` in light, `--warning` in dark | `#FCF4DF` | 30% yellow on the ground |
 | Caution | `--destructive` | `#FDECEC` | 30% red on the ground |
 
-The fills are `--callout-note`, `--callout-tip`, `--callout-important`, `--callout-warning` and `--callout-caution`. Each label is about 4.5:1 or better on its fill (Warning, the lowest, is 4.49:1 in light), in light and dark.
+The fills are `--callout-note`, `--callout-tip`, `--callout-important`, `--callout-warning` and `--callout-caution`. Each label is 4.5:1 or more on its fill, in light and dark (measured: light Note 5.1, Tip 4.5, Important 6.3, Warning 6.3, Caution 5.6; dark Note 7.2, Tip 7.3, Important 7.4, Warning 7.4, Caution 4.6). Warning's label and icon use a darker amber than `--warning`, so its fill stays the same.
 
 ### Live view colors
 

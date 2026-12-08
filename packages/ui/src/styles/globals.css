@@ -77,6 +77,7 @@
   --color-callout-important: var(--callout-important);
   --color-callout-warning: var(--callout-warning);
   --color-callout-caution: var(--callout-caution);
+  --color-callout-warning-foreground: var(--callout-warning-foreground);
   /* Electric blue, for brand moments only. */
   --color-otterflo-blue: var(--otterflo-blue);
   /* Key chips on outline, secondary, ghost and soft destructive buttons. */
@@ -209,6 +210,8 @@
   --callout-important: #f3eefe;
   --callout-warning: #fcf4df;
   --callout-caution: #fdecec;
+  /* The Warning callout's label and icon: a darker amber, 4.5:1 or more on its fill. */
+  --callout-warning-foreground: #854d0e;
   --kbd: #ededf0;
   --kbd-foreground: #5b6478;
   --scrim: rgb(11 27 63 / 10%);
@@ -311,6 +314,7 @@
   --callout-important: color-mix(in oklab, #6d28d9 30%, var(--background));
   --callout-warning: color-mix(in oklab, #a16207 30%, var(--background));
   --callout-caution: color-mix(in oklab, #c10007 30%, var(--background));
+  --callout-warning-foreground: var(--warning);
   --kbd: rgb(255 255 255 / 12%);
   --kbd-foreground: #c2cadb;
   --scrim: rgb(0 0 0 / 40%);

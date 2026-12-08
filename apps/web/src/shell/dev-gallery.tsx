@@ -50,7 +50,7 @@ function IconSheet() {
   const names = Object.keys(ACTIVITY_ICONS) as ActivityIconName[];
   return (
     <div className="flex flex-col gap-3 self-start rounded-lg border border-border bg-background p-4">
-      <div className="grid grid-cols-[72px_repeat(3,56px)] items-center gap-y-2 text-xs text-muted-foreground">
+      <div className="grid grid-cols-[72px_repeat(3,64px)] items-center gap-x-2 gap-y-2 text-xs text-muted-foreground">
         <span />
         <span>Regular</span>
         <span>Open</span>
