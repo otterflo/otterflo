@@ -177,123 +177,6 @@ export function FilesWorkbench() {
     setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false }));
   };
 
-  // A link to a file opens it once the tree has loaded; then the URL follows the open tab. The
-  // workspace's own address is Files Home (W139): arriving there takes the tab out of view, its tabs
-  // kept, unless the tab in view has no address of its own (a repo's file at a branch) and Files was open.
-  // A design's file address opens its editor here (contracts/design.md, "Where a design opens").
-  const linkedNode = linked ? state.nodes.get(linked) : undefined;
-  const linkHandled = useRef(false);
-  const lastLinked = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!state.loaded) return;
-    const first = !linkHandled.current;
-    linkHandled.current = true;
-    const before = lastLinked.current;
-    lastLinked.current = linked;
-    if (!linked) {
-      const tabHasAddress = target.to !== at.home().to || Boolean(target.params);
-      if (first || (before !== undefined && tabHasAddress)) filesStore(workspace.id).goHome();
-      return;
-    }
-    if (!first && linked === files.tabs.active) return;
-    // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
-    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.show(linked);
-    else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
-    // Only a new URL opens a file here; tab changes update the URL below.
-  }, [state.loaded, linked]);
-
-  // The address of the open tab, with the name the reader sees now (a rename puts it right).
-  const tableOpen = isTableTab(files.tabs.active);
-  const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: tableOpen });
-  const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
-  const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
-  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName });
-  const targetKey = target.params ? `${target.to}|${target.params.file ?? ""}|${target.params.source ?? ""}|${target.params.table ?? ""}` : target.to;
-  const showing = showsTarget(params, target);
-  useEffect(() => {
-    if (!linkHandled.current || showing) return;
-    // The store moved on since this render (Home took the tab out of view): the next render decides.
-    if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
-    void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
-  }, [targetKey, showing, navigate]);
-
-  const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
-  // A design's selected layer rides along on its chip (W105).
-  const focus = useDesignFocus(active && isDesignNode(active, state) ? active.id : null);
-  const activeFile = useMemo<ChatPanelFile | null>(
-    () =>
-      active && (active.kind === "file" || isDesignNode(active, state))
-        ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
-        : null,
-    [active, state, focus?.label],
-  );
-
-  // The layout's buttons (the chat header, the tab bar) and the Layout submenu (W78–W79), while a file is open beside the chat.
-  const hasFile = files.tabs.active !== null;
-  // A file opened while the chat was alone (from the chat, the tree, a link) shows in its panel.
-  const lastActive = useRef(files.tabs.active);
-  useEffect(() => {
-    const opened = files.tabs.active !== null && files.tabs.active !== lastActive.current;
-    lastActive.current = files.tabs.active;
-    if (opened) setLayout(showFile);
-  }, [files.tabs.active, setLayout]);
-  const panels: PanelControl[] = hasFile
-    ? [
-        { id: "chat", label: "Chat", place: "middle", open: !layout.maximized, toggle: () => setLayout(toggleChat), shortcut: CHAT_KEY },
-        { id: "file", label: "File panel", place: "right", open: !layout.fileHidden, toggle: () => setLayout(toggleFile), shortcut: FILE_KEY },
-      ]
-    : [];
-  const swapped = swappedOf(chatSide);
-  const side = swapped ? (["file", "chat"] as const) : (["chat", "file"] as const);
-  const presets: LayoutPreset[] = hasFile
-    ? [
-        {
-          id: "both",
-          label: "Chat and file",
-          panes: side,
-          active: !layout.maximized && !layout.fileHidden,
-          select: () => setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false })),
-        },
-        { id: "file", label: "File only", panes: ["file"], active: layout.maximized, select: () => setLayout((previous) => ({ ...previous, maximized: true, fileHidden: false })) },
-        { id: "chat", label: "Chat only", panes: ["chat"], active: Boolean(layout.fileHidden), select: () => setLayout((previous) => ({ ...previous, fileHidden: true, maximized: false })) },
-        {
-          id: "swap",
-          label: "Swap sides",
-          panes: swapped ? ["chat", "file"] : ["file", "chat"],
-          active: false,
-          select: swapSides,
-        },
-        {
-          id: "reset",
-          label: "Reset layout",
-          panes: ["chat", "file"],
-          active: false,
-          select: () => {
-            setLayout(DEFAULT_LAYOUT);
-            setChatSide(DEFAULT_CHAT_SIDE);
-          },
-        },
-      ]
-    : [];
-  useRegisterLayout(panels, presets);
-
-  // ⌘J shows or hides the chat, ⌥⌘B the file panel.
-  useEffect(() => {
-    if (!hasFile) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
-      if (matchesShortcut(event, CHAT_KEY)) {
-        event.preventDefault();
-        setLayout(toggleChat);
-      } else if (matchesShortcut(event, FILE_KEY)) {
-        event.preventDefault();
-        setLayout(toggleFile);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [hasFile, setLayout]);
-
   // The chat column's tabs (features/chats/chat-tabs.ts): the address's `?chat=` opens its chat
   // in a tab (`?chat=new` the New chat tab), and the tab in view is what the column shows.
   const chatTabs = useChatTabs(me.user.id, workspace.id);
@@ -360,6 +243,153 @@ export function FilesWorkbench() {
     return () => window.removeEventListener("keydown", onKeyDown);
   });
 
+
+  // A link to a file opens it once the tree has loaded; then the URL follows the open tab. The
+  // workspace's own address is Files Home (W139): arriving there takes the tab out of view, its tabs
+  // kept, unless the tab in view has no address of its own (a repo's file at a branch) and Files was open.
+  // A design's file address opens its editor here (contracts/design.md, "Where a design opens").
+  const linkedNode = linked ? state.nodes.get(linked) : undefined;
+  const linkHandled = useRef(false);
+  const lastLinked = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!state.loaded) return;
+    const first = !linkHandled.current;
+    linkHandled.current = true;
+    const before = lastLinked.current;
+    lastLinked.current = linked;
+    if (!linked) {
+      const tabHasAddress = target.to !== at.home().to || Boolean(target.params);
+      if (first || (before !== undefined && tabHasAddress)) filesStore(workspace.id).goHome();
+      return;
+    }
+    if (!first && linked === files.tabs.active) return;
+    // A file or a design as itself: a file inside a design too, raw (the problem bar's link to a broken one).
+    if (linkedNode?.kind === "file" || isDesignNode(linkedNode, state)) actions.show(linked);
+    else if (isTableTab(linked)) filesStore(workspace.id).openFile(linked);
+    // Only a new URL opens a file here; tab changes update the URL below.
+  }, [state.loaded, linked]);
+
+  // The address of the open tab, with the name the reader sees now (a rename puts it right).
+  const tableOpen = isTableTab(files.tabs.active);
+  const sources = useQuery({ ...sourcesQuery(workspace.id), enabled: tableOpen });
+  const activeNode = files.tabs.active ? state.nodes.get(files.tabs.active) : undefined;
+  const sourceName = tableOpen ? sources.data?.find((source) => source.id === parseTableTab(files.tabs.active)?.sourceId)?.name : undefined;
+  const target = tabTarget(files.tabs.active, { file: () => activeNode?.name, source: () => sourceName });
+  const targetKey = target.params ? `${target.to}|${target.params.file ?? ""}|${target.params.source ?? ""}|${target.params.table ?? ""}` : target.to;
+  const showing = showsTarget(params, target);
+  useEffect(() => {
+    if (!linkHandled.current || showing) return;
+    // The store moved on since this render (Home took the tab out of view): the next render decides.
+    if (filesStore(workspace.id).getSnapshot().tabs.active !== files.tabs.active) return;
+    void navigate({ ...target, search: (previous: FilesSearch) => previous, replace: true });
+  }, [targetKey, showing, navigate]);
+
+  const active = files.tabs.active ? getNode(state, files.tabs.active) : undefined;
+  // A design's selected layer rides along on its chip (W105).
+  const focus = useDesignFocus(active && isDesignNode(active, state) ? active.id : null);
+  const activeFile = useMemo<ChatPanelFile | null>(
+    () =>
+      active && (active.kind === "file" || isDesignNode(active, state))
+        ? { nodeId: active.id, name: active.name, path: pathOf(state, active.id) ?? active.path, version: active.version ?? null, detail: focus?.label ?? null }
+        : null,
+    [active, state, focus?.label],
+  );
+
+  // The layout's buttons (the chat header, the tab bar) and the Layout submenu (W78–W79), while a file is open beside the chat.
+  const hasFile = files.tabs.active !== null;
+  // A file opened while the chat was alone (from the chat, the tree, a link) shows in its panel.
+  const lastActive = useRef(files.tabs.active);
+  useEffect(() => {
+    const opened = files.tabs.active !== null && files.tabs.active !== lastActive.current;
+    lastActive.current = files.tabs.active;
+    if (opened) setLayout(showFile);
+  }, [files.tabs.active, setLayout]);
+  // The chat beside the file: shown, hidden (File only), or none open. ⌘J and the tab bar's chat
+  // button show it, or with no chat open start a New chat about the file (its chip in the composer).
+  const chatShown = hasChat && !layout.maximized;
+  const focusComposer = () =>
+    requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("[data-pane=chat] textarea")?.focus()));
+  const showOrStartChat = () => {
+    if (!hasChat) {
+      chatTabStore.openNew();
+      showChatTab(NEW_CHAT);
+    }
+    setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false }));
+    focusComposer();
+  };
+  /** ⌘J: show the chat (or start one); in the chat already, hide it, as before. */
+  const chatKey = () => {
+    if (!chatShown) return showOrStartChat();
+    const inChat = document.activeElement instanceof Element && document.activeElement.closest("[data-pane=chat]");
+    if (inChat) setLayout(toggleChat);
+    else focusComposer();
+  };
+  const chatKeyRef = useRef(chatKey);
+  chatKeyRef.current = chatKey;
+  const panels: PanelControl[] = hasFile
+    ? [
+        {
+          id: "chat",
+          label: "Chat",
+          place: "middle",
+          open: chatShown,
+          toggle: () => (chatShown ? setLayout(toggleChat) : showOrStartChat()),
+          shortcut: CHAT_KEY,
+        },
+        { id: "file", label: "File panel", place: "right", open: !layout.fileHidden, toggle: () => setLayout(toggleFile), shortcut: FILE_KEY },
+      ]
+    : [];
+  const swapped = swappedOf(chatSide);
+  const side = swapped ? (["file", "chat"] as const) : (["chat", "file"] as const);
+  const presets: LayoutPreset[] = hasFile
+    ? [
+        {
+          id: "both",
+          label: "Chat and file",
+          panes: side,
+          active: !layout.maximized && !layout.fileHidden,
+          select: () => setLayout((previous) => ({ ...previous, maximized: false, fileHidden: false })),
+        },
+        { id: "file", label: "File only", panes: ["file"], active: layout.maximized, select: () => setLayout((previous) => ({ ...previous, maximized: true, fileHidden: false })) },
+        { id: "chat", label: "Chat only", panes: ["chat"], active: Boolean(layout.fileHidden), select: () => setLayout((previous) => ({ ...previous, fileHidden: true, maximized: false })) },
+        {
+          id: "swap",
+          label: "Swap sides",
+          panes: swapped ? ["chat", "file"] : ["file", "chat"],
+          active: false,
+          select: swapSides,
+        },
+        {
+          id: "reset",
+          label: "Reset layout",
+          panes: ["chat", "file"],
+          active: false,
+          select: () => {
+            setLayout(DEFAULT_LAYOUT);
+            setChatSide(DEFAULT_CHAT_SIDE);
+          },
+        },
+      ]
+    : [];
+  useRegisterLayout(panels, presets);
+
+  // ⌘J shows the chat (or starts one) or hides it, ⌥⌘B the file panel.
+  useEffect(() => {
+    if (!hasFile) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      if (matchesShortcut(event, CHAT_KEY)) {
+        event.preventDefault();
+        chatKeyRef.current();
+      } else if (matchesShortcut(event, FILE_KEY)) {
+        event.preventDefault();
+        setLayout(toggleFile);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasFile, setLayout]);
+
   const selected = files.selectedId ? getNode(state, files.selectedId) : undefined;
   const emptyFolder =
     state.loaded && files.tabs.active === null && selected?.kind === "folder" && childrenOf(state, selected.id).length === 0
@@ -389,6 +419,7 @@ export function FilesWorkbench() {
   const editor =
     files.tabs.active !== null ? (
       <EditorPanel
+        chatButton={chatShown ? null : { kind: hasChat ? "show" : "new", onClick: showOrStartChat }}
         maximized={layout.maximized}
         onToggleMaximize={() => setLayout((previous) => ({ ...previous, maximized: !previous.maximized }))}
         swapped={swapped}
